@@ -1,0 +1,633 @@
+//! Headless speed measurements for prev, on made-up files only. Not part
+//! of the app and never installed.
+//!
+//! ```text
+//! prev-speed fixtures DIR             make the test files
+//! prev-speed tiles DIR [ROUNDS]       time to all visible tiles sharp, by render threads
+//! prev-speed reading DIR [ROUNDS]    the same for screens further into an open document
+//! prev-speed text DIR [ROUNDS]        the same, with text extraction before or after the tiles
+//! prev-speed scroll DIR              trackpad scrolling through a whole PDF window, frame by frame
+//! prev-speed viewer DIR [ROUNDS]     through the viewer: open to sharp, and each page further on
+//! prev-speed paging DIR               tiles drawn paging down ten pages and back, by tile budget
+//! prev-speed heic DIR [ROUNDS]        HEIC decode time, by libheif threads
+//! prev-speed outline DIR [ROUNDS]     open to first page, outline asked for before or after it
+//! prev-speed pinch DIR [THREADS] [SWINGS]  a pinch zoom swing, frame by frame
+//! prev-speed photo-fixtures DIR        make the photo test files (DIR/photos, DIR/folders)
+//! prev-speed photo-save DIR OUT       the same photo edits and exports through the photo window
+//! prev-speed photo-time DIR [ROUNDS]  time to a sharp photo and to all sidebar thumbnails
+//! prev-speed fonts                    time to read the system font list (once per process)
+//! prev-speed save DIR OUT             the same edits, saves and exports, written to OUT
+//! ```
+//!
+//! The benchmark uses a display of 3456 × 2234 pixels at 2× (1728 × 1117
+//! points), a full-screen window whose page area is about 1728 × 1070.
+
+mod fixtures;
+mod photos;
+mod pinch;
+mod scroll;
+mod viewer_bench;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use iced::futures::executor::block_on;
+use iced::futures::{FutureExt, StreamExt};
+use prev::pdf::layout::{self, Area, Fit, ViewMode};
+use prev::pdf::viewer::{PdfMessage, PdfViewer};
+use prev_pdf::engine::{Bitmap, Engine, PageDisplay};
+use prev_pdf::geometry::{PixelRect, Size};
+use prev_pdf::mupdf_engine::MupdfEngine;
+use prev_pdf::worker::{DocumentHandle, DocumentInfo, Opened, RenderPool, Ticket, flatten};
+
+const VIEW: (f32, f32) = (1728.0, 1070.0);
+const DEVICE_SCALE: f32 = 2.0;
+const THREADS: [usize; 6] = [6, 8, 12, 14, 16, 18];
+/// Text extraction's priority before this build, and now.
+const TEXT_BEFORE: u32 = 8;
+const TEXT_AFTER: u32 = 1024;
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let dir = || PathBuf::from(args.get(1).expect("a fixtures folder"));
+    let rounds = |index: usize, default: usize| {
+        args.get(index)
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(default)
+    };
+    match args.first().map(String::as_str) {
+        Some("fixtures") => fixtures::write_all(&dir()).expect("write fixtures"),
+        Some("photo-fixtures") => {
+            fixtures::write_photos(&dir().join("photos")).expect("write photo fixtures");
+            fixtures::write_folders(&dir(), &dir().join("folders")).expect("write folders");
+        }
+        Some("photo-save") => photos::save(
+            &dir().join("photos"),
+            &dir(),
+            &PathBuf::from(args.get(2).expect("an output folder")),
+        ),
+        Some("photo-time") => photos::time(&dir().join("folders"), rounds(2, 3)),
+        Some("photo-release") => photos::release(&dir().join("release")),
+        // Apple's photo engine exists only on the Mac.
+        #[cfg(target_os = "macos")]
+        Some("imageio") => {
+            for name in ["12mp", "24mp", "48mp"] {
+                for format in ["heic", "jpg"] {
+                    let path = dir().join(format!("photo-{name}.{format}"));
+                    let mut times = Vec::new();
+                    for _ in 0..5 {
+                        let started = Instant::now();
+                        let bytes = std::fs::read(&path).unwrap();
+                        let copy =
+                            prev_image::apple::copy(&std::sync::Arc::new(bytes), |(w, h)| {
+                                w.max(h) / if name == "48mp" { 2 } else { 1 }
+                            });
+                        assert!(copy.is_some());
+                        times.push(ms(started.elapsed()));
+                    }
+                    println!("{name} {format}: {}", summary(&times));
+                }
+            }
+        }
+        #[cfg(target_os = "macos")]
+        Some("metal-memory") => scroll::memory::run(&dir(), rounds(2, 384), rounds(3, 8)),
+        Some("tiles") => tiles(&dir(), rounds(2, 7)),
+        Some("text") => text_order(&dir(), rounds(2, 9)),
+        Some("reading") => reading(&dir(), rounds(2, 9)),
+        Some("paging") => paging(&dir()),
+        Some("first-tile") => {
+            // How long a page's first and later tiles take to draw alone, on
+            // one thread: what tells a typed page from a scan.
+            for file in ["packet-300.pdf", "scans-20.pdf"] {
+                let (handle, _) = open(&dir().join(file));
+                let (mut first, mut later) = (Vec::new(), Vec::new());
+                for page in 0..20 {
+                    let display = flatten(block_on(handle.display(page))).unwrap();
+                    for (index, y) in [0, 512, 1024].into_iter().enumerate() {
+                        let area = prev_pdf::geometry::PixelRect {
+                            x: 0,
+                            y,
+                            width: 512,
+                            height: 512,
+                        };
+                        let started = Instant::now();
+                        let _ = display.render(2.0, area);
+                        let took = ms(started.elapsed());
+                        if index == 0 {
+                            first.push(took)
+                        } else {
+                            later.push(took)
+                        }
+                    }
+                }
+                println!(
+                    "{file}: first tile {}; later tiles {}",
+                    summary(&first),
+                    summary(&later)
+                );
+            }
+        }
+        Some("pages") => {
+            for file in ["packet-300.pdf", "scans-20.pdf"] {
+                let (handle, _) = open(&dir().join(file));
+                let (mut display, mut markup, mut links) = (Vec::new(), Vec::new(), Vec::new());
+                for page in 0..20 {
+                    let started = Instant::now();
+                    flatten(block_on(handle.display(page))).unwrap();
+                    display.push(ms(started.elapsed()));
+                    let started = Instant::now();
+                    flatten(block_on(handle.markup(page))).unwrap();
+                    markup.push(ms(started.elapsed()));
+                    let started = Instant::now();
+                    flatten(block_on(handle.links(page))).unwrap();
+                    links.push(ms(started.elapsed()));
+                }
+                println!(
+                    "{file}: display {}\n  markup {}\n  links {}",
+                    summary(&display),
+                    summary(&markup),
+                    summary(&links)
+                );
+            }
+        }
+        Some("scroll") => scroll::run(&dir(), args.get(2).map(String::as_str)),
+        Some("viewer") => viewer_bench::run(&dir(), rounds(2, 5)),
+        Some("heic") => heic(&dir(), rounds(2, 5)),
+        Some("outline") => outline(&dir(), rounds(2, 9)),
+        Some("fonts") => fonts(),
+        Some("pinch") => {
+            let threads = rounds(2, 14);
+            for file in ["packet-300.pdf", "scans-20.pdf"] {
+                pinch::run(&dir().join(file), threads, rounds(3, 5));
+            }
+        }
+        Some("save") => save(
+            &dir(),
+            &PathBuf::from(args.get(2).expect("an output folder")),
+        ),
+        _ => eprintln!("usage: see crates/prev-speed/src/main.rs"),
+    }
+}
+
+fn engine() -> Arc<dyn Engine> {
+    Arc::new(MupdfEngine)
+}
+
+fn open(path: &Path) -> (DocumentHandle, DocumentInfo) {
+    let (handle, opened) = DocumentHandle::open(engine(), path.to_owned());
+    match flatten(block_on(opened)).expect("open the fixture") {
+        Opened::Ready(info) => (handle, info),
+        Opened::NeedsPassword => panic!("fixture is locked"),
+    }
+}
+
+fn ms(duration: Duration) -> f64 {
+    duration.as_secs_f64() * 1000.0
+}
+
+/// Median, lowest and highest.
+fn summary(values: &[f64]) -> String {
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let median = if sorted.is_empty() {
+        0.0
+    } else if sorted.len() % 2 == 1 {
+        sorted[sorted.len() / 2]
+    } else {
+        (sorted[sorted.len() / 2 - 1] + sorted[sorted.len() / 2]) / 2.0
+    };
+    format!(
+        "median {median:8.1} ms  (min {:7.1}, max {:7.1}, n={})",
+        sorted.first().copied().unwrap_or(0.0),
+        sorted.last().copied().unwrap_or(0.0),
+        sorted.len()
+    )
+}
+
+/// The full-screen view's render scale and the tiles of each visible page,
+/// as the viewer works them out.
+fn screen_tiles(info: &DocumentInfo, first: usize) -> (f32, Vec<(usize, PixelRect)>) {
+    let viewport = Size::new(VIEW.0, VIEW.1);
+    let zoom = layout::resolve_zoom(
+        Fit::Width,
+        ViewMode::Continuous,
+        &info.page_sizes,
+        0,
+        viewport,
+    );
+    let laid = layout::layout(ViewMode::Continuous, &info.page_sizes, 0, zoom, viewport);
+    let view = Area {
+        x: 0.0,
+        y: laid.page_area(first).map_or(0.0, |area| area.y),
+        width: VIEW.0,
+        height: VIEW.1,
+    };
+    let scale = layout::points_to_pixels(zoom) * DEVICE_SCALE;
+    let mut tiles = Vec::new();
+    for page in laid.visible_pages(&view) {
+        if let Some(area) = laid.page_area(page) {
+            for tile in layout::visible_tiles(&area, &view, DEVICE_SCALE) {
+                tiles.push((page, tile));
+            }
+        }
+    }
+    (scale, tiles)
+}
+
+struct FirstPaint {
+    tiles: Duration,
+    text: Duration,
+    count: usize,
+}
+
+/// Opens `path` afresh (so MuPDF has decoded none of its images or fonts
+/// yet), then asks for what the viewer asks for on opening — a preview and
+/// the text of each visible page, and every visible tile — and times them.
+fn first_paint(path: &Path, pool: &RenderPool, text_priority: u32) -> FirstPaint {
+    let (handle, info) = open(path);
+    paint(&handle, &info, 0, pool, text_priority)
+}
+
+/// The same for the screen whose top is page `first`.
+fn paint(
+    handle: &DocumentHandle,
+    info: &DocumentInfo,
+    first: usize,
+    pool: &RenderPool,
+    text_priority: u32,
+) -> FirstPaint {
+    let (scale, tiles) = screen_tiles(info, first);
+    let mut displays = std::collections::BTreeMap::new();
+    for (page, _) in &tiles {
+        displays
+            .entry(*page)
+            .or_insert_with(|| flatten(block_on(handle.display(*page))).expect("parse the page"));
+    }
+    let started = Instant::now();
+    let mut previews = Vec::new();
+    let mut texts = Vec::new();
+    for (order, (_, display)) in displays.iter().enumerate() {
+        let size = display.size();
+        let preview_scale = 320.0 / size.width.max(1.0);
+        let (width, height) = prev_pdf::engine::page_pixels(size, preview_scale);
+        let area = PixelRect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        };
+        previews.push(pool.render(
+            Arc::clone(display),
+            preview_scale,
+            area,
+            order as u32,
+            Ticket::new(),
+        ));
+        texts.push(pool.text(Arc::clone(display), text_priority, Ticket::new()));
+    }
+    let pages: Vec<usize> = displays.keys().copied().collect();
+    // PREV_SPEED_PROBE: one tile of each page alone first, timed.
+    if std::env::var_os("PREV_SPEED_PROBE").is_some() {
+        let mut probes = Vec::new();
+        for (page, display) in &displays {
+            if let Some((_, tile)) = tiles.iter().find(|(p, _)| p == page) {
+                let display = Arc::clone(display);
+                let tile = *tile;
+                probes.push(pool.render(display, scale, tile, 0, Ticket::new()));
+            }
+        }
+        for probe in probes {
+            let _ = block_on(probe);
+        }
+        eprintln!("probe {:.1} ms", ms(started.elapsed()));
+    }
+    let receivers: Vec<_> = tiles
+        .iter()
+        .map(|(page, tile)| {
+            let order = pages.iter().position(|p| p == page).unwrap_or(0) as u32;
+            pool.render(
+                Arc::clone(&displays[page]),
+                scale,
+                *tile,
+                16 + order,
+                Ticket::new(),
+            )
+        })
+        .collect();
+    let mut text_done = Duration::ZERO;
+    let mut tiles_done = Duration::ZERO;
+    // Tiles and text race on the pool; note when the last of each lands.
+    let mut pending = iced::futures::stream::FuturesUnordered::new();
+    for receiver in receivers {
+        pending.push(async move { (true, receiver.await.is_ok()) }.boxed());
+    }
+    for receiver in texts {
+        pending.push(async move { (false, receiver.await.is_ok()) }.boxed());
+    }
+    while let Some((is_tile, finished)) = block_on(pending.next()) {
+        assert!(finished, "render");
+        if is_tile {
+            tiles_done = started.elapsed();
+        } else {
+            text_done = started.elapsed();
+        }
+    }
+    for preview in previews {
+        let _ = block_on(preview);
+    }
+    FirstPaint {
+        tiles: tiles_done,
+        text: text_done,
+        count: tiles.len(),
+    }
+}
+
+fn tiles(dir: &Path, rounds: usize) {
+    let documents = [
+        ("text page", dir.join("packet-300.pdf")),
+        ("scanned page", dir.join("scans-20.pdf")),
+    ];
+    let pools = pools();
+    let mut times = vec![vec![Vec::new(); pools.len()]; documents.len()];
+    let mut counts = vec![0; documents.len()];
+    // One warm-up, unrecorded, then rounds in a rotating order.
+    for (_, path) in &documents {
+        let _ = first_paint(path, &pools[0].1, TEXT_AFTER);
+    }
+    for round in 0..rounds {
+        for step in 0..pools.len() {
+            let index = (step + round) % pools.len();
+            for (document, (_, path)) in documents.iter().enumerate() {
+                let paint = first_paint(path, &pools[index].1, TEXT_AFTER);
+                counts[document] = paint.count;
+                times[document][index].push(ms(paint.tiles));
+            }
+        }
+    }
+    for (document, (name, _)) in documents.iter().enumerate() {
+        println!(
+            "{name}: {} tiles of 512 px at {DEVICE_SCALE}x",
+            counts[document]
+        );
+        for (index, (threads, _)) in pools.iter().enumerate() {
+            println!(
+                "  {threads:2} threads  {}",
+                summary(&times[document][index])
+            );
+        }
+    }
+}
+
+/// A pool for each thread count measured: [`THREADS`], or those listed in
+/// `PREV_SPEED_THREAD_LIST` ("1,2,4").
+fn pools() -> Vec<(usize, Arc<RenderPool>)> {
+    let list: Vec<usize> = std::env::var("PREV_SPEED_THREAD_LIST")
+        .ok()
+        .map(|list| {
+            list.split(',')
+                .filter_map(|n| n.trim().parse().ok())
+                .collect()
+        })
+        .unwrap_or_else(|| THREADS.to_vec());
+    list.into_iter()
+        .map(|threads| (threads, RenderPool::new(threads)))
+        .collect()
+}
+
+/// Pages after the first in a document already open: fonts already
+/// drawn, each scanned page's image still to decode. One screen per round,
+/// each on pages not seen before.
+fn reading(dir: &Path, rounds: usize) {
+    let pools = pools();
+    for (name, file, pages) in [
+        ("text pages", "packet-300.pdf", 300),
+        ("scanned pages", "scans-20.pdf", 20),
+    ] {
+        let mut times = vec![Vec::new(); pools.len()];
+        for (index, (_, pool)) in pools.iter().enumerate() {
+            let (handle, info) = open(&dir.join(file));
+            let _ = paint(&handle, &info, 0, pool, TEXT_AFTER);
+            let mut page = 2;
+            for _ in 0..rounds {
+                if page + 1 >= pages {
+                    break;
+                }
+                times[index].push(ms(paint(&handle, &info, page, pool, TEXT_AFTER).tiles));
+                page += 2;
+            }
+        }
+        println!("{name}, a screen further on:");
+        for (index, (threads, _)) in pools.iter().enumerate() {
+            println!("  {threads:2} threads  {}", summary(&times[index]));
+        }
+    }
+}
+
+fn text_order(dir: &Path, rounds: usize) {
+    let threads: usize = std::env::var("PREV_SPEED_THREADS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(6);
+    let pool = RenderPool::new(threads);
+    for (name, path) in [
+        ("text page", dir.join("packet-300.pdf")),
+        ("scanned page", dir.join("scans-20.pdf")),
+    ] {
+        let _ = first_paint(&path, &pool, TEXT_AFTER);
+        let mut results = [(Vec::new(), Vec::new()), (Vec::new(), Vec::new())];
+        for round in 0..rounds {
+            for step in 0..2 {
+                let which = (step + round) % 2;
+                let priority = [TEXT_BEFORE, TEXT_AFTER][which];
+                let paint = first_paint(&path, &pool, priority);
+                results[which].0.push(ms(paint.tiles));
+                results[which].1.push(ms(paint.text));
+            }
+        }
+        println!("{name}, {threads} render threads:");
+        for (which, label) in ["text before tiles (old)", "text after tiles (new)"]
+            .iter()
+            .enumerate()
+        {
+            println!("  {label:24} tiles {}", summary(&results[which].0));
+            println!("  {:24} text  {}", "", summary(&results[which].1));
+        }
+    }
+}
+
+/// Runs a viewer's tasks until none is left, as the app would.
+fn pump(viewer: &mut PdfViewer, task: iced::Task<PdfMessage>) {
+    let mut streams = iced::futures::stream::SelectAll::new();
+    if let Some(stream) = iced_runtime::task::into_stream(task) {
+        streams.push(stream);
+    }
+    while let Some(action) = block_on(streams.next()) {
+        if let iced_runtime::Action::Output(message) = action {
+            let next = viewer.update(message);
+            if let Some(stream) = iced_runtime::task::into_stream(next) {
+                streams.push(stream);
+            }
+        }
+        let _ = viewer.take_requests();
+    }
+}
+
+fn paging(dir: &Path) {
+    let path = dir.join("packet-300.pdf");
+    let pool = RenderPool::new(14);
+    let budgets = [
+        (
+            "128 MB per window (old)",
+            Some(prev::pdf::tile_budget::DEFAULT_WINDOW),
+        ),
+        ("shared budget, one window (new)", None),
+    ];
+    println!(
+        "tile budget on this machine: {} MB shared by the open PDF windows",
+        prev::pdf::tile_budget::total() / (1024 * 1024),
+    );
+    for (label, budget) in budgets {
+        prev::pdf::tile_budget::set_fixed(budget);
+        let (handle, info) = open(&path);
+        let mut viewer = PdfViewer::new(handle, info, Arc::clone(&pool));
+        let task = viewer.update(PdfMessage::ViewChanged(Area {
+            x: 0.0,
+            y: 0.0,
+            width: VIEW.0,
+            height: VIEW.1,
+        }));
+        pump(&mut viewer, task);
+        let task = viewer.update(PdfMessage::DeviceScale(DEVICE_SCALE));
+        pump(&mut viewer, task);
+        let first = viewer.tile_latencies.len();
+        let started = Instant::now();
+        for _ in 0..10 {
+            let task = viewer.update(PdfMessage::NextPage);
+            pump(&mut viewer, task);
+        }
+        let down = viewer.tile_latencies.len();
+        let down_time = started.elapsed();
+        let started = Instant::now();
+        for _ in 0..10 {
+            let task = viewer.update(PdfMessage::PreviousPage);
+            pump(&mut viewer, task);
+        }
+        let back = viewer.tile_latencies.len();
+        println!(
+            "{label}: first view {first} tiles; ten pages down {} tiles drawn ({:.0} ms); ten back up {} tiles drawn ({:.0} ms); now on page {}",
+            down - first,
+            ms(down_time),
+            back - down,
+            ms(started.elapsed()),
+            viewer.current + 1
+        );
+    }
+    prev::pdf::tile_budget::set_fixed(None);
+}
+
+fn heic(dir: &Path, rounds: usize) {
+    use prev_image::heif;
+    if !heif::is_available() {
+        println!("libheif is not available");
+        return;
+    }
+    let library = heif::library_default_threads();
+    let new = heif::decode_threads();
+    println!("libheif default threads: {library:?}; this build's: {new:?}");
+    let mut variants: Vec<(String, Option<usize>)> = vec![("library default (old)".into(), None)];
+    for threads in [8, 12, 16, 18] {
+        variants.push((format!("{threads} threads"), Some(threads)));
+    }
+    variants.push(("this build (new)".into(), new));
+    for (name, _, _) in fixtures::PHOTOS {
+        let bytes = std::fs::read(dir.join(format!("photo-{name}.heic"))).expect("read photo");
+        let reference = heif::decode_with_threads(&bytes, Some(0))
+            .expect("decode")
+            .frames
+            .remove(0)
+            .pixels;
+        let mut times = vec![Vec::new(); variants.len()];
+        let mut identical = true;
+        for round in 0..rounds {
+            for step in 0..variants.len() {
+                let index = (step + round) % variants.len();
+                let started = Instant::now();
+                let decoded = heif::decode_with_threads(&bytes, variants[index].1).expect("decode");
+                times[index].push(ms(started.elapsed()));
+                identical &= decoded.frames[0].pixels == reference;
+            }
+        }
+        println!("{name} HEIC (pixels identical in every run: {identical}):");
+        for (index, (label, _)) in variants.iter().enumerate() {
+            println!("  {label:22} {}", summary(&times[index]));
+        }
+    }
+}
+
+fn outline(dir: &Path, rounds: usize) {
+    let pool = RenderPool::new(14);
+    for (label, file) in [
+        ("no outline", "packet-300.pdf"),
+        ("300-entry outline", "packet-300-outline-300.pdf"),
+        ("3000-entry outline", "packet-300-outline-3000.pdf"),
+    ] {
+        let path = dir.join(file);
+        let mut results = [Vec::new(), Vec::new()];
+        for round in 0..=rounds {
+            for step in 0..2 {
+                let outline_first = (step + round) % 2 == 0;
+                let started = Instant::now();
+                let (handle, _) = open(&path);
+                let (outline, display) = if outline_first {
+                    let outline = handle.outline();
+                    (outline, handle.display(0))
+                } else {
+                    let display = handle.display(0);
+                    (handle.outline(), display)
+                };
+                let display = flatten(block_on(display)).expect("first page");
+                let preview = render_preview(&pool, display);
+                let first_page = started.elapsed();
+                flatten(block_on(outline)).expect("outline");
+                assert!(preview.width > 0);
+                // The first round only warms up.
+                if round > 0 {
+                    results[usize::from(!outline_first)].push(ms(first_page));
+                }
+            }
+        }
+        println!("300-page packet, {label}: open to first page preview");
+        println!("  outline asked first (old)  {}", summary(&results[0]));
+        println!("  first page asked first     {}", summary(&results[1]));
+    }
+}
+
+fn render_preview(pool: &RenderPool, display: Arc<dyn PageDisplay>) -> Bitmap {
+    let size = display.size();
+    let scale = 320.0 / size.width.max(1.0);
+    let (width, height) = prev_pdf::engine::page_pixels(size, scale);
+    let area = PixelRect {
+        x: 0,
+        y: 0,
+        width,
+        height,
+    };
+    flatten(block_on(pool.render(
+        display,
+        scale,
+        area,
+        0,
+        Ticket::new(),
+    )))
+    .expect("preview")
+}
+
+fn fonts() {
+    let started = Instant::now();
+    let _ = iced::advanced::graphics::text::font_system();
+    println!("system font list: {:.1} ms", ms(started.elapsed()));
+}
+
+mod save;
+use save::save;

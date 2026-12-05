@@ -1,0 +1,620 @@
+//! prev's interface: scramble-ui, the Material Design 3 components and
+//! desktop integration shared by Scramble Tools apps, and prev's own
+//! export dialog.
+
+pub use scramble_ui::*;
+
+pub mod bound;
+pub mod export;
+pub mod renew;
+
+use iced::Element;
+
+/// The open button a window's toolbar starts with.
+pub fn open_file<'a, Message: Clone + 'a>(message: Message) -> Element<'a, Message> {
+    component::tool(Icon::FolderOpen, crate::fl!("action-open"), Some(message))
+}
+
+/// The close button for a window without a toolbar, where the window
+/// manager draws no title bar to close it from, such as on Hyprland or
+/// niri.
+pub fn close_window<'a, Message: Clone + 'a>(message: Message) -> Option<Element<'a, Message>> {
+    (!desktop::draws_title_bars())
+        .then(|| component::tool(Icon::Close, crate::fl!("menu-close"), Some(message)))
+}
+
+/// The full screen and close buttons a window's toolbar ends with where
+/// the window manager draws no title bar to have them in.
+pub fn window_buttons<'a, Message: Clone + 'a>(
+    fullscreen: bool,
+    toggle_fullscreen: Message,
+    close: Message,
+) -> Option<Element<'a, Message>> {
+    let (glyph, label) = if fullscreen {
+        (Icon::FullscreenExit, crate::fl!("menu-exit-full-screen"))
+    } else {
+        (Icon::Fullscreen, crate::fl!("menu-full-screen"))
+    };
+    Some(component::group([
+        component::tool(glyph, label, Some(toggle_fullscreen)),
+        close_window(close)?,
+    ]))
+}
+
+/// The width of [`window_buttons`] in a toolbar.
+pub const WINDOW_BUTTONS_WIDTH: f32 = component::TOOL_WIDTH * 2.0 + 4.0;
+
+/// Room for a transparent system title bar `height` tall above `body`, in
+/// the chrome color, so the bar shows prev's toolbar color behind its
+/// buttons and title; a double-click on it gives `double_click`.
+///
+/// When the strip appears or goes, as on going into full screen and out,
+/// the strip and the body start afresh, as when the strip used to be put
+/// in and taken out. Only when `keep` allows it, and names what the
+/// window showed before the change too, do the body's scrollers keep
+/// their scroll positions, but not scrollers inside them (see [`renew`]).
+/// Between such changes the strip stays in the widget
+/// tree at zero height, as in full screen, so that each scroller has the
+/// same place in the tree before and after. A column leaves out a child
+/// of zero fixed height, so the strip sits in a container that shrinks to
+/// it. At zero height it takes no room, draws nothing and no pointer is
+/// ever over it, so the body is laid out, drawn and reached as on its own.
+pub fn title_strip<'a, Message: Clone + 'a>(
+    height: f32,
+    double_click: Message,
+    keep: Option<u64>,
+    body: Element<'a, Message>,
+) -> Element<'a, Message> {
+    window_title_strip(height, false, double_click, keep, body)
+}
+
+/// Keep the same full-screen transition semantics when a PDF draws its
+/// own title row. The native strip then occupies zero additional points.
+pub fn window_title_strip<'a, Message: Clone + 'a>(
+    height: f32,
+    integrated: bool,
+    double_click: Message,
+    keep: Option<u64>,
+    body: Element<'a, Message>,
+) -> Element<'a, Message> {
+    let shown = height > 0.0;
+    let height = if integrated { 0.0 } else { height.max(0.0) };
+    let strip = iced::widget::mouse_area(
+        iced::widget::container(iced::widget::space())
+            .width(iced::Fill)
+            .height(height)
+            .style(move |theme| {
+                if height > 0.0 {
+                    style::chrome(theme)
+                } else {
+                    iced::widget::container::Style::default()
+                }
+            }),
+    )
+    .on_double_click(double_click);
+    let column = iced::widget::column![
+        iced::widget::container(strip)
+            .width(iced::Fill)
+            .height(iced::Shrink),
+        body
+    ];
+    renew::Renew::new(shown, keep, column).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use iced::advanced::renderer::Headless;
+    use iced::advanced::widget::operation::{Operation, Scrollable};
+    use iced::widget::{Id, column, operation, scrollable, space};
+    use iced::{Rectangle, Size, Vector};
+    use iced_runtime::user_interface::{Cache, UserInterface};
+
+    struct Offset(Id, Option<Vector>);
+
+    impl Operation for Offset {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+
+        fn scrollable(
+            &mut self,
+            id: Option<&Id>,
+            _bounds: Rectangle,
+            _content_bounds: Rectangle,
+            translation: Vector,
+            _state: &mut dyn Scrollable,
+        ) {
+            if id == Some(&self.0) {
+                self.1 = Some(translation);
+            }
+        }
+    }
+
+    /// Any window's scrolled content, an image or a Markdown file as well
+    /// as a PDF, keeps its offset when the title bar strip goes in full
+    /// screen and comes back.
+    #[test]
+    fn the_title_strip_keeps_what_is_under_it_scrolled() {
+        let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
+            super::font::TEXT,
+            iced::Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .unwrap();
+        let id = Id::unique();
+        let view = |height: f32| {
+            let content = scrollable(column![space().width(2000).height(5000)])
+                .id(id.clone())
+                .direction(scrollable::Direction::Both {
+                    vertical: scrollable::Scrollbar::default(),
+                    horizontal: scrollable::Scrollbar::default(),
+                });
+            super::title_strip(
+                height,
+                (),
+                Some(0),
+                super::renew::Carried::new(content).into(),
+            )
+        };
+        let size = Size::new(800.0, 600.0);
+        let mut ui = UserInterface::build(view(28.0), size, Cache::default(), &mut renderer);
+        let Some(iced_runtime::Action::Widget(mut scroll)) =
+            iced_runtime::task::into_stream(operation::scroll_to::<()>(
+                id.clone(),
+                scrollable::AbsoluteOffset {
+                    x: Some(300.0),
+                    y: Some(1700.0),
+                },
+            ))
+            .and_then(|mut stream| {
+                use iced::futures::StreamExt;
+                iced::futures::executor::block_on(stream.next())
+            })
+        else {
+            panic!("a widget operation")
+        };
+        ui.operate(&renderer, scroll.as_mut());
+        let mut cache = ui.into_cache();
+        for (height, size) in [
+            (0.0, Size::new(1512.0, 982.0)),
+            (28.0, size),
+            (0.0, size),
+            (28.0, size),
+        ] {
+            let mut ui = UserInterface::build(view(height), size, cache, &mut renderer);
+            let mut offset = Offset(id.clone(), None);
+            ui.operate(&renderer, &mut offset);
+            assert_eq!(
+                offset.1,
+                Some(Vector::new(300.0, 1700.0)),
+                "strip {height} at {size:?}"
+            );
+            cache = ui.into_cache();
+        }
+    }
+
+    /// What a window showed before `title_strip`: the strip only while the
+    /// title bar is there, and the body alone in full screen.
+    fn conditional<'a>(height: f32, body: iced::Element<'a, u8>) -> iced::Element<'a, u8> {
+        if height > 0.0 {
+            column![
+                iced::widget::mouse_area(
+                    iced::widget::container(space())
+                        .width(iced::Fill)
+                        .height(height)
+                        .style(super::style::chrome)
+                )
+                .on_double_click(1),
+                body
+            ]
+            .into()
+        } else {
+            body
+        }
+    }
+
+    /// A body that fills the window, takes a press anywhere and holds a
+    /// scroller, with a coloured band at its top edge.
+    fn body<'a>(id: &Id) -> iced::Element<'a, u8> {
+        iced::widget::mouse_area(column![
+            iced::widget::container(space())
+                .width(iced::Fill)
+                .height(3)
+                .style(|_: &iced::Theme| iced::widget::container::Style {
+                    background: Some(iced::Color::from_rgb(0.9, 0.1, 0.2).into()),
+                    ..Default::default()
+                }),
+            scrollable(column![space().width(2000).height(5000)])
+                .id(id.clone())
+                .width(iced::Fill)
+                .height(iced::Fill),
+        ])
+        .on_press(2)
+        .into()
+    }
+
+    struct Bounds(Id, Option<Rectangle>);
+
+    impl Operation for Bounds {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+
+        fn scrollable(
+            &mut self,
+            id: Option<&Id>,
+            bounds: Rectangle,
+            _content_bounds: Rectangle,
+            _translation: Vector,
+            _state: &mut dyn Scrollable,
+        ) {
+            if id == Some(&self.0) {
+                self.1 = Some(bounds);
+            }
+        }
+    }
+
+    /// With a title bar and without, the strip lays the body out, draws the
+    /// window and hands on presses and double-clicks exactly as the
+    /// conditional column did: at zero height it takes no room, draws no
+    /// pixel and catches no click, even on the window's top row.
+    #[test]
+    fn the_title_strip_looks_and_acts_as_the_window_did() {
+        use iced::advanced::clipboard;
+        use iced::{Event, Point, mouse};
+        let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
+            super::font::TEXT,
+            iced::Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .unwrap();
+        let size = Size::new(400.0, 300.0);
+        let theme = iced::Theme::Light;
+        let id = Id::unique();
+        for height in [0.0, 0.25, 14.5, 27.75, 28.0] {
+            // Laid out, drawn, and what presses and double-clicks give.
+            let mut seen = Vec::new();
+            for strip in [false, true] {
+                let view = || {
+                    if strip {
+                        super::title_strip(height, 1, Some(0), body(&id))
+                    } else {
+                        conditional(height, body(&id))
+                    }
+                };
+                let mut ui = UserInterface::build(view(), size, Cache::default(), &mut renderer);
+                let mut bounds = Bounds(id.clone(), None);
+                ui.operate(&renderer, &mut bounds);
+                ui.draw(
+                    &mut renderer,
+                    &theme,
+                    &iced::advanced::renderer::Style::default(),
+                    mouse::Cursor::Unavailable,
+                );
+                let pixels: Vec<_> = [1.0, 1.5, 2.0]
+                    .map(|scale: f32| {
+                        let size = Size::new((400.0 * scale) as u32, (300.0 * scale) as u32);
+                        renderer.screenshot(size, scale, iced::Color::WHITE)
+                    })
+                    .into();
+                let mut cache = ui.into_cache();
+                let mut messages = Vec::new();
+                for y in [
+                    0.0, 0.125, 0.25, 0.5, 14.0, 14.5, 14.75, 27.5, 27.75, 28.0, 28.25, 150.0,
+                ] {
+                    for _ in 0..2 {
+                        let mut ui = UserInterface::build(view(), size, cache, &mut renderer);
+                        let mut got = Vec::new();
+                        let (_, status) = ui.update(
+                            &[Event::Mouse(mouse::Event::ButtonPressed(
+                                mouse::Button::Left,
+                            ))],
+                            mouse::Cursor::Available(Point::new(200.0, y)),
+                            &mut renderer,
+                            &mut clipboard::Null,
+                            &mut got,
+                        );
+                        messages.push((y, got, status));
+                        cache = ui.into_cache();
+                    }
+                }
+                seen.push((bounds.1, pixels, messages));
+            }
+            let (before, after) = (&seen[0], &seen[1]);
+            assert_eq!(after.0, before.0, "laid out, title bar {height}");
+            assert!(after.0.is_some());
+            assert!(after.1 == before.1, "drawn, title bar {height}");
+            assert_eq!(after.2, before.2, "pressed, title bar {height}");
+        }
+    }
+
+    /// A window with a field, a button and a scroller under its title bar
+    /// strip, shown as `title_strip` shows it or, to compare, as the
+    /// conditional column did, frame after frame with its state kept as
+    /// iced keeps it.
+    struct Lab {
+        strip: bool,
+        height: f32,
+        renderer: iced::Renderer,
+        cache: Option<Cache>,
+        scroller: Id,
+        field: Id,
+        pointer: iced::mouse::Cursor,
+    }
+
+    const LAB: Size = Size::new(400.0, 300.0);
+
+    impl Lab {
+        fn new(strip: bool) -> Self {
+            let renderer = iced::futures::executor::block_on(iced::Renderer::new(
+                super::font::TEXT,
+                iced::Pixels(16.0),
+                Some("tiny-skia"),
+            ))
+            .unwrap();
+            let mut lab = Self {
+                strip,
+                height: 28.0,
+                renderer,
+                cache: None,
+                scroller: Id::unique(),
+                field: Id::unique(),
+                pointer: iced::mouse::Cursor::Unavailable,
+            };
+            lab.events(&[]);
+            lab
+        }
+
+        fn view(&self) -> iced::Element<'static, u8> {
+            let body = column![
+                iced::widget::row![
+                    iced::widget::text_input("", "")
+                        .id(self.field.clone())
+                        .on_input(|_| 5)
+                        .width(200),
+                    iced::widget::button(space().width(100).height(60)).on_press(4),
+                ],
+                super::renew::Carried::new(
+                    scrollable(column![space().width(iced::Fill).height(5000)])
+                        .id(self.scroller.clone())
+                        .width(iced::Fill)
+                        .height(iced::Fill),
+                ),
+            ]
+            .into();
+            if self.strip {
+                super::title_strip(self.height, 1, Some(0), body)
+            } else {
+                conditional(self.height, body)
+            }
+        }
+
+        fn ui(&mut self) -> UserInterface<'static, u8, iced::Theme, iced::Renderer> {
+            UserInterface::build(
+                self.view(),
+                LAB,
+                self.cache.take().unwrap_or_default(),
+                &mut self.renderer,
+            )
+        }
+
+        /// A frame: `events`, then a redraw. What the window says.
+        fn events(&mut self, events: &[iced::Event]) -> Vec<u8> {
+            let mut events = events.to_vec();
+            events.push(iced::Event::Window(iced::window::Event::RedrawRequested(
+                iced::time::Instant::now(),
+            )));
+            let mut ui = self.ui();
+            let mut messages = Vec::new();
+            let _ = ui.update(
+                &events,
+                self.pointer,
+                &mut self.renderer,
+                &mut iced::advanced::clipboard::Null,
+                &mut messages,
+            );
+            self.cache = Some(ui.into_cache());
+            messages
+        }
+
+        fn operate(&mut self, operation: &mut dyn Operation) {
+            let mut ui = self.ui();
+            ui.operate(&self.renderer, operation);
+            self.cache = Some(ui.into_cache());
+        }
+
+        fn task(&mut self, task: iced::Task<()>) {
+            use iced::futures::StreamExt;
+            let mut stream = iced_runtime::task::into_stream(task).unwrap();
+            let Some(iced_runtime::Action::Widget(mut operation)) =
+                iced::futures::executor::block_on(stream.next())
+            else {
+                panic!("a widget operation")
+            };
+            self.operate(operation.as_mut());
+        }
+
+        /// The title bar's strip appears or goes, at the same size.
+        fn title_bar(&mut self, height: f32) -> Vec<u8> {
+            self.height = height;
+            self.events(&[])
+        }
+
+        fn mouse(&mut self, event: iced::mouse::Event) -> Vec<u8> {
+            self.events(&[iced::Event::Mouse(event)])
+        }
+
+        fn point(&mut self, x: f32, y: f32) -> Vec<u8> {
+            let at = iced::Point::new(x, y);
+            self.pointer = iced::mouse::Cursor::Available(at);
+            self.mouse(iced::mouse::Event::CursorMoved { position: at })
+        }
+
+        /// The scroller's bounds, its content's, and how far it is
+        /// scrolled.
+        fn scroller(&mut self) -> (Rectangle, Rectangle, Vector) {
+            struct Find(Id, Option<(Rectangle, Rectangle, Vector)>);
+            impl Operation for Find {
+                fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+                    operate(self);
+                }
+                fn scrollable(
+                    &mut self,
+                    id: Option<&Id>,
+                    bounds: Rectangle,
+                    content_bounds: Rectangle,
+                    translation: Vector,
+                    _state: &mut dyn Scrollable,
+                ) {
+                    if id == Some(&self.0) {
+                        self.1 = Some((bounds, content_bounds, translation));
+                    }
+                }
+            }
+            let mut find = Find(self.scroller.clone(), None);
+            self.operate(&mut find);
+            find.1.expect("the scroller")
+        }
+    }
+
+    const PRESS: iced::mouse::Event = iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left);
+    const RELEASE: iced::mouse::Event =
+        iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left);
+
+    /// Does `sequence` in a window shown by `title_strip` and in one shown
+    /// by the conditional column, each with the title bar's strip going
+    /// in the middle of it (or, for the title bar's own sequence, going
+    /// and coming back) and without; what the windows say must be the same
+    /// in both.
+    fn as_the_column_did(sequence: impl Fn(&mut Lab, bool) -> Vec<u8>) {
+        let mut seen = Vec::new();
+        for strip in [false, true] {
+            for change in [false, true] {
+                seen.push(sequence(&mut Lab::new(strip), change));
+            }
+        }
+        assert_eq!(seen[2..], seen[..2]);
+    }
+
+    /// The strip going in the middle of a sequence, or not.
+    fn gone(change: bool) -> f32 {
+        if change { 0.0 } else { 28.0 }
+    }
+
+    /// When the title bar's strip goes, as on going into full screen, the
+    /// window starts afresh, as it did when the strip was taken out of the
+    /// tree, except that the scroller keeps its place: a scrollbar thumb
+    /// held across the change no longer drags it, and the offset is the
+    /// one from before. The conditional column started again at the top.
+    #[test]
+    fn a_scrollbar_held_across_a_change_of_title_bar_lets_go() {
+        as_the_column_did(|lab, change| {
+            let id = lab.scroller.clone();
+            lab.task(operation::scroll_to(
+                id,
+                scrollable::AbsoluteOffset {
+                    x: None,
+                    y: Some(1700.0),
+                },
+            ));
+            lab.events(&[]);
+            let (bounds, content, offset) = lab.scroller();
+            assert_eq!(offset.y, 1700.0);
+            // The thumb, held at its middle and dragged down.
+            let thumb = bounds.height * bounds.height / content.height;
+            let top = offset.y / (content.height - bounds.height) * (bounds.height - thumb);
+            let x = bounds.x + bounds.width - 5.0;
+            lab.point(x, bounds.y + top + thumb / 2.0);
+            let mut said = lab.mouse(PRESS);
+            said.extend(lab.title_bar(gone(change)));
+            let before = lab.scroller().2;
+            said.extend(lab.point(x, bounds.y + top + 40.0));
+            let after = lab.scroller().2;
+            said.extend(lab.mouse(RELEASE));
+            let strip = lab.strip;
+            if change {
+                assert_eq!(after, before, "strip {strip}: the drag went on");
+                assert_eq!(after.y, if strip { 1700.0 } else { 0.0 }, "strip {strip}");
+            } else {
+                assert!(after.y > before.y + 100.0, "strip {strip}: no drag");
+            }
+            said
+        });
+    }
+
+    /// A button held while the title bar's strip goes is not clicked when
+    /// let go, as when the strip was taken out of the tree.
+    #[test]
+    fn a_button_held_across_a_change_of_title_bar_is_not_clicked() {
+        as_the_column_did(|lab, change| {
+            lab.point(250.0, 50.0);
+            let mut said = lab.mouse(PRESS);
+            said.extend(lab.title_bar(gone(change)));
+            said.extend(lab.mouse(RELEASE));
+            assert_eq!(said.contains(&4), !change, "strip {}: {said:?}", lab.strip);
+            said
+        });
+    }
+
+    /// A click on the title bar, the strip gone for a frame and back, then
+    /// another click make no double-click, as when the strip was taken
+    /// out of the tree and put back.
+    ///
+    /// iced tells a double-click by the clock, two presses at most 300 ms
+    /// apart, so a busy machine could part them further and decide the
+    /// answer either way. The clicks are counted only when both presses
+    /// fell within that time; otherwise the window starts again.
+    #[test]
+    fn clicks_on_either_side_of_a_change_of_title_bar_are_no_double_click() {
+        use std::time::{Duration, Instant};
+        as_the_column_did(|lab, change| {
+            for attempt in 1..=100 {
+                *lab = Lab::new(lab.strip);
+                lab.point(200.0, 10.0);
+                // Before the first press is timed and after the second is.
+                let started = Instant::now();
+                let mut said = lab.mouse(PRESS);
+                said.extend(lab.mouse(RELEASE));
+                said.extend(lab.title_bar(gone(change)));
+                said.extend(lab.title_bar(28.0));
+                said.extend(lab.mouse(PRESS));
+                if started.elapsed() >= Duration::from_millis(300) {
+                    eprintln!("attempt {attempt} too slow: {:?}", started.elapsed());
+                    continue;
+                }
+                assert_eq!(said.contains(&1), !change, "strip {}: {said:?}", lab.strip);
+                return said;
+            }
+            panic!("never two presses within the double-click time");
+        });
+    }
+
+    /// A field with the keyboard before the title bar's strip goes no
+    /// longer has it after, as when the strip was taken out of the tree.
+    #[test]
+    fn a_field_loses_the_keyboard_at_a_change_of_title_bar() {
+        as_the_column_did(|lab, change| {
+            let field = lab.field.clone();
+            lab.task(operation::focus(field));
+            let mut said = lab.title_bar(gone(change));
+            let key = iced::keyboard::Key::Character("3".into());
+            said.extend(
+                lab.events(&[iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                    key: key.clone(),
+                    modified_key: key,
+                    physical_key: iced::keyboard::key::Physical::Code(
+                        iced::keyboard::key::Code::Digit3,
+                    ),
+                    modifiers: iced::keyboard::Modifiers::empty(),
+                    location: iced::keyboard::Location::Standard,
+                    text: Some("3".into()),
+                    repeat: false,
+                })]),
+            );
+            assert_eq!(said.contains(&5), !change, "strip {}: {said:?}", lab.strip);
+            said
+        });
+    }
+}
+
+pub mod reading;

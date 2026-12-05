@@ -1,0 +1,189 @@
+# Vendored dependencies
+
+## smithay-clipboard 0.7.3
+
+Copied from crates.io and wired in with `[patch.crates-io]` in the root
+`Cargo.toml`. License: MIT (see `smithay-clipboard/LICENSE`).
+
+**Why:** winit 0.30 has no file drag and drop on Wayland, and Hyprland
+delivers drag events only to the first `wl_data_device` a client creates.
+iced's clipboard creates that device, so a second device in prev would never
+see a drag.
+
+**Change:** `src/dnd.rs` is new, and `src/state.rs` (whose drag hooks are
+empty upstream) now handles drag and drop both ways, reported to a handler
+installed with `smithay_clipboard::dnd::set_drag_handler`:
+
+- Drops: drags offering any of the types given to `set_accepted_mimes`
+  (a trailing `*` matches by prefix, for Chromium's
+  `application/octet-stream;name="…"` file contents) are accepted in the
+  most preferred one, with copy or move (move while
+  `set_prefer_move` says the user holds Shift). On drop the data is read
+  and reported as `DragEvent::Dropped` with its type and action, before
+  the offer is finished.
+- Drags: `dnd::start_drag` starts a drag from the surface where the
+  pointer button is held (the press serial is tracked from the worker's
+  own pointer), offering each given type with its bytes and an optional
+  icon drawn into a `wl_shm` buffer on its own surface (`wl_compositor`
+  and `wl_shm` are bound for this). `DragEvent::SourceEnded` reports the
+  outcome.
+- Hyprland sends no `action` events, so when none arrives the Shift key
+  decides between copy and move on both sides.
+
+**Change:** `src/lib.rs` shares one worker among all `Clipboard`s on a
+display, and dropping them no longer stops it; `smithay_clipboard::shutdown`
+does, and prev calls it just before exiting, while the Wayland connection
+is still open.
+
+**Why:** iced makes a clipboard per window and drops it with the window.
+When prev replaced its start window with a document window, the worker
+released its data devices just as Hyprland sent them a new selection
+offer. libwayland discards events for destroyed objects without taking
+the server-allocated ids they carry, so the next offer's id left a gap in
+its object map ("not a valid new object id"), and the connection, and
+prev, ended.
+
+Clipboard behaviour is otherwise unchanged. The full diff is
+`smithay-clipboard-dnd.patch` (`diff -ruN` of `src/` against the crates.io
+release).
+
+**Updating:** when iced moves to a newer smithay-clipboard, re-apply the
+patch to that version, or drop the vendored copy if upstream has an
+equivalent drag API.
+
+## iced_graphics and iced_widget
+
+Patched for right to left text input and pick lists; the copies now live
+in [scramble-ui](https://github.com/scrambletools/scramble-ui), with their
+notes in its `vendor/PATCHES.md`. The root `Cargo.toml` patches both from
+the same scramble-ui commit prev depends on, so they move together.
+
+## winit 0.30.13
+
+Copied from crates.io and wired in with `[patch.crates-io]` in the root
+`Cargo.toml`. License: Apache-2.0 (see `LICENSE`).
+
+**Why:** two things winit, under iced, receives from the system but
+keeps to itself:
+
+- the keyboard layout in use on Linux, which sets the side an empty text
+  field starts on (X11 and Wayland tell every client which of the
+  keymap's layouts is active);
+- the files macOS asks the app to open. Finder, the Dock and `open`
+  hand a Mac app its files through the application delegate's
+  `application:openURLs:`, not as arguments, and winit owns the
+  delegate;
+- drags over a window on macOS, of which winit takes only file names;
+- and on macOS it gets in the way of a menu bar (see the last two
+  changes).
+
+**Changes:**
+
+- `src/platform_impl/linux/common/xkb/state.rs`: the XKB state keeps the
+  keymap it was made from, and whenever the active layout changes (and
+  when the state is made) it looks up what that layout types on the
+  three letter rows.
+- `src/platform/keyboard_layout.rs` (new): `letters()` returns those
+  letters. prev tells the layout's direction from their script
+  (`crates/prev/src/input.rs`), so it needs no list of layout names.
+- `src/platform_impl/macos/app_state.rs`: the application delegate
+  implements `application:openURLs:` and hands the file paths to
+  `src/platform/open_files.rs` (new), which keeps them until prev sets a
+  handler; `Cargo.toml` adds the `NSURL` feature it needs.
+- `src/platform_impl/macos/window_delegate.rs`: the window's dragging
+  destination methods (and `draggingUpdated:`, which it adds) hand the
+  `NSWindow` and the `NSDraggingInfo` to a hook in
+  `src/platform/drag_drop.rs` (new) when prev has set one, and return
+  its drag operation; without a hook they behave as before. prev reads
+  the drag's pasteboard with its own bindings (`crates/prev/src/dnd_macos.rs`).
+- `src/platform/mod.rs`: the new modules.
+- `src/platform_impl/macos/app_state.rs`: winit's default menu goes up
+  only when the application has none, since iced starts prev, which puts
+  up its menu bar, before winit's launch handler runs.
+- `src/platform_impl/macos/view.rs`: the view answers `cut:`, `copy:`,
+  `paste:` and `selectAll:` from the menu bar by handing the application
+  the Command key press, the one that chose the item or, when it was
+  chosen with the mouse, one made for it; without this, the menu's key
+  equivalents would keep those keys from prev's text fields.
+- `src/platform_impl/macos/window_delegate.rs` and `view.rs`: a new
+  cursor is also set straight away when the pointer is over the view.
+  winit sets it through cursor rects alone, which AppKit applies only
+  when the mouse moves and not while a button is held, so a cursor prev
+  sets on a key press or as a drag starts waited for the pointer to
+  move.
+- `src/platform_impl/macos/window_delegate.rs`: each window also
+  watches the application's `effectiveAppearance`, which follows the
+  system. iced sets every window's appearance to the app's theme, and
+  winit ignored appearance changes of such windows, so a switch between
+  light and dark in System Settings never reached an app following the
+  system.
+- `src/platform_impl/macos/view.rs`: precise scrolls (touchpads, and
+  the many mice macOS reports the same way) are sent in points, as macOS
+  gives them, not device pixels. iced takes pixel deltas as points, so
+  on a Retina display the view scrolled twice as far as the fingers
+  moved; Preview's moves with them.
+- `src/platform_impl/macos/view.rs`: a trackpad pinch is also sent as
+  a Command-scroll: Command alone down, a scroll by pixels, then the keys
+  held before. iced has no pinch event and drops winit's `PinchGesture`,
+  and prev zooms with Command-scroll about the pointer. The scroll is
+  sized so the view grows by `1 + magnification` each time, as in
+  Preview, given prev's 1.1 per 3 points. It is sent only while prev
+  says, through `src/platform/pinch.rs` (new), that the pointer is over
+  a page or an image, so a pinch leaves lists and sliders alone.
+- `src/window.rs`: `set_cursor` shows the standard arrow for
+  `CursorIcon::Pointer`. prev shows no pointing hand on controls, and
+  iced's own widgets, such as buttons, checkboxes and menus, ask for
+  it; this one place catches them all, on every system. The open and closed hands,
+  `CursorIcon::Grab` and `CursorIcon::Grabbing`, show as they are: the
+  page and image canvases ask for them where a drag pans, and iced's
+  sliders while they are hovered and dragged. `CursorIcon::Alias`,
+  which no widget uses, shows the pointing hand: the page canvas asks
+  for it over links, as Preview shows the hand there, and Markdown
+  windows ask for it in place of the `Pointer` their links ask for
+  (`crates/prev/src/markdown/links.rs`). The rule is the function
+  `shown_cursor`, with tests beside it.
+- `src/platform_impl/macos/view.rs`: when a click on a trackpad presses
+  through to a force click, the place is noted in
+  `src/platform/force_click.rs` (new) and a cursor move is sent, on
+  which prev takes it, for Look Up and the peek at where a link goes.
+  iced drops winit's pressure events.
+
+- `src/platform_impl/macos/view/display_link.rs` and
+  `src/platform/macos/pacing.rs` add a display link for the active PDF or
+  photo view. On macOS 14 and later AppKit follows the view to its current
+  screen. The window delegate updates the preferred rate when the screen
+  changes. Losing focus, becoming hidden or miniaturized, closing, app
+  deactivation and the one-second inactivity timeout invalidate the link.
+- `src/event.rs`, `view.rs`, `app_state.rs` and `src/platform/macos.rs`
+  deliver ordered wheel and pinch samples to Iced. Each sample keeps its
+  original delta, units, gesture and momentum phases, and cursor anchor.
+  The Command-wheel compatibility events travel with their source pinch.
+  Real key and mouse events, native menu commands and the drag hook flush
+  pending movement before handling the new input. The presence of
+  `PREV_DISABLE_FRAME_PACING` keeps ordinary event-driven redraws.
+
+The full diff is `winit.patch` (`diff -ruN` of `src/` and `Cargo.toml`
+against the crates.io release).
+
+**Updating:** when iced moves to a newer winit, re-apply the patch to that
+version, or drop the copy if winit comes to expose both.
+
+## iced_winit and iced_wgpu 0.14
+
+The vendored Iced shell consumes a window's accumulated input on its display
+callback and reports the resulting viewport before a command can act. Each
+tick requests one presentation. Other windows retain their widget caches
+until they need them. Low-level tile completions can join the pending update
+for their own window. Unrelated commands retain ordinary dispatch.
+
+The recorder hooks in both crates measure CPU submission and actual PDF tile
+uploads. Its v2 columns add input totals and the display link's timestamps.
+The Metal surface keeps the existing FIFO present mode and buffer count.
+
+## iced_tiny_skia 0.14.1
+
+The software renderer drew a quad's shadow across the edge of its layer.
+The page's shadow could therefore cover the reading bar above the scroller.
+In `src/engine.rs`, the shadow uses the layer's existing clipping mask when
+its own bounds extend beyond the layer. The page fill keeps its own bounds
+check. Compare this file with the crates.io release when updating iced.

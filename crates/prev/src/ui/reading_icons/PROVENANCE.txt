@@ -1,0 +1,30 @@
+Provenance and Licensing of Reading-Bar Mask Files
+===================================================
+
+This directory contains 12 pre-rasterized Retina alpha `.mask` files for
+custom and open-source reading-bar icons. Zero Apple SF Symbols or other
+Apple artwork are stored in this directory. Cove loads macOS system symbols
+from AppKit at runtime and falls back to the bundled Material Symbols Rounded
+font where a system symbol is unavailable.
+
+Original Cove/prev SVG artwork (AGPL-3.0-or-later):
+- sidebar.mask
+- window/sidebar.mask
+  Rounded rectangle outline with vertical sidebar divider.
+- pen.mask
+- window/pen.mask
+  Hollow diagonal pen outline for toggling the markup strip.
+- more.mask
+- window/more.mask
+  Three horizontal dots for the overflow menu.
+
+Material Symbols Rounded artwork (Apache-2.0, Google Material Symbols):
+- prev.rotate-right-crisp.mask
+- window/prev.rotate-right-crisp.mask
+  Derived from Material Symbols Rounded `rotate_right` (U+E41A).
+- prev.rotate-left-crisp.mask
+- window/prev.rotate-left-crisp.mask
+  Derived from Material Symbols Rounded `rotate_left` (U+E419).
+- sticky_note_thin.mask
+- window/sticky_note_thin.mask
+  Derived from Material Symbols Rounded `sticky_note_2` (U+F1FC), thinned.

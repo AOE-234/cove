@@ -1,0 +1,508 @@
+//! File > Share offers the system's services for the front window's file.
+//!
+//! A file is handed to a service only while it exists and the window
+//! reports ([`ShareStatus`]) that every acknowledged edit is written and
+//! nothing it shows is missing from the file: no caption not yet applied,
+//! and no markup over an image, exported or not.
+//!
+//! When the window's only lack is edits it can write itself (edits not
+//! yet saved, or text being typed in a PDF's note or field, which counts
+//! as one), the services are listed all the same. Choosing a service
+//! always asks the app to write the window's edits first
+//! ([`set_save_handler`]), which also catches an edit the document thread
+//! has not answered for yet; the file is handed over once the app reports
+//! them written ([`share_pending`]), checked again as when chosen. If the
+//! write fails or takes too long, nothing is shared ([`drop_pending`]).
+//!
+//! Once a whole-document PDF export (no page selection: plain, with a
+//! password, flattened or reduced alike) has been asked for in a PDF
+//! window, from the export dialog or the automation tool, Share stays off
+//! for that window until it closes. The rule is unconditional, because
+//! the engine's whole-document export changes the open document in ways
+//! the window cannot see: it can take a pending edit with it so the file
+//! never receives it, and on a password-protected PDF it removes the
+//! encryption entry, so a later save of the original, even one made long
+//! after a clean export, writes it without its password and with notes
+//! unreadable. Whether the export succeeded, what was unwritten when it
+//! was asked for, and any acknowledgement that arrives later therefore do
+//! not matter. Exports of selected pages and to images do not write the
+//! open document and leave Share as it was.
+//!
+//! Not caught: the file itself after such an export (Share is off in that
+//! window, but a later save can still damage the original on disk, and
+//! closing and reopening it, another prev window with the same file open,
+//! the Finder and other apps all share it as it is); two writes of the
+//! same image that overlap and finish in the other order, leaving older
+//! pixels in the file; an ink stroke or shape still being drawn; a
+//! caption draft left behind when the inspector closes; and writes from
+//! elsewhere, by another app or another prev window with the same file
+//! open.
+
+#![allow(unsafe_code)]
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+
+use objc2::rc::Retained;
+use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2_app_kit::{
+    NSApplication, NSMenu, NSMenuDelegate, NSMenuItem, NSSharingService,
+    NSSharingServiceNameComposeEmail, NSSharingServiceNameComposeMessage,
+    NSSharingServiceNameSendViaAirDrop,
+};
+use objc2_foundation::{NSArray, NSString, NSURL};
+
+use crate::menu_macos::native::{file_menu, file_url, menu_item, show_image};
+
+thread_local! {
+    static DELEGATE: RefCell<Option<Retained<ShareMenu>>> = const { RefCell::new(None) };
+    /// How the app last settled a Share waiting for its file's edits:
+    /// handed over (true) or dropped, for the tests, which have no menu.
+    static SETTLED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// How the app last settled a Share waiting for its file's edits, since
+/// asked last: handed over or dropped. For tests.
+pub fn take_settled() -> Option<bool> {
+    SETTLED.take()
+}
+
+/// What a window reports about its file, for File > Share.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub struct ShareStatus {
+    /// The window's latest acknowledged edit; text being typed in a PDF's
+    /// note or field counts as one more, as the window writes it when asked.
+    pub edited: u64,
+    /// The latest of those edits written to the file.
+    pub saved: u64,
+    /// Something shown that the file does not hold and the window cannot
+    /// write when asked: a caption not yet applied, or markup over an
+    /// image.
+    pub draft: bool,
+    /// A whole-document PDF export was asked for in the window, after
+    /// which the file may hold neither its edits nor its password intact.
+    pub stale: bool,
+}
+
+impl ShareStatus {
+    pub fn permits(self, file_exists: bool) -> bool {
+        file_exists && !self.draft && !self.stale && self.edited == self.saved
+    }
+
+    /// Whether the file lacks only edits the window can write when asked,
+    /// after which it may be shared.
+    pub fn waits_for_save(self, file_exists: bool) -> bool {
+        file_exists && !self.draft && !self.stale && self.edited > self.saved
+    }
+}
+
+type SaveHandler = Box<dyn Fn() + Send>;
+static SAVE_HANDLER: std::sync::Mutex<Option<SaveHandler>> = std::sync::Mutex::new(None);
+
+/// Calls `handler` when a service is chosen for a file whose window has
+/// edits to write first; the app then writes the front window's edits
+/// and calls [`share_pending`] once they are written.
+pub fn set_save_handler(handler: impl Fn() + Send + 'static) {
+    *SAVE_HANDLER.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(handler));
+}
+
+struct State {
+    item: Retained<NSMenuItem>,
+    document: RefCell<Option<(usize, PathBuf, ShareStatus)>>,
+    listed_url: RefCell<Option<Retained<NSURL>>>,
+    /// A service chosen for a file whose edits are being written first.
+    pending: RefCell<Option<(Retained<NSSharingService>, Retained<NSURL>)>>,
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "PrevShareMenu"]
+    #[ivars = State]
+    struct ShareMenu;
+
+    unsafe impl NSObjectProtocol for ShareMenu {}
+
+    unsafe impl NSMenuDelegate for ShareMenu {
+        #[unsafe(method(menuNeedsUpdate:))]
+        fn menu_needs_update(&self, _menu: &NSMenu) {
+            if let Some(share) = self.ivars().item.submenu() {
+                self.fill(&share);
+                self.ivars().item.setEnabled(share.numberOfItems() > 0);
+            }
+        }
+    }
+
+    impl ShareMenu {
+        #[unsafe(method(shareFile:))]
+        fn share_file(&self, item: &NSMenuItem) {
+            self.perform(item);
+        }
+    }
+);
+
+/// The named system services, in their preferred menu order.
+fn preferred_services() -> Vec<Retained<NSSharingService>> {
+    // SAFETY: these AppKit constants are available since macOS 10.8.
+    unsafe {
+        [
+            NSSharingServiceNameSendViaAirDrop,
+            NSSharingServiceNameComposeEmail,
+            NSSharingServiceNameComposeMessage,
+        ]
+    }
+    .into_iter()
+    .filter_map(NSSharingService::sharingServiceNamed)
+    .collect()
+}
+
+/// A single local file URL is the complete payload for discovery and delivery.
+fn attachment(url: &NSURL) -> Retained<NSArray> {
+    NSArray::from_slice(&[url])
+}
+
+impl ShareMenu {
+    fn fill(&self, menu: &NSMenu) {
+        menu.removeAllItems();
+        let url = self.listed_front_url();
+        if let Some(url) = &url {
+            // SAFETY: the file URL conforms to NSPasteboardWriting.
+            #[allow(deprecated)]
+            let offered = unsafe { NSSharingService::sharingServicesForItems(&attachment(url)) };
+            let preferred = preferred_services();
+            let mut services: Vec<_> = offered.iter().collect();
+            services.sort_by_key(|service| {
+                preferred
+                    .iter()
+                    .position(|s| s == service)
+                    .unwrap_or(preferred.len())
+            });
+            for service in services {
+                self.add_service(menu, &service);
+            }
+        }
+        self.ivars().listed_url.replace(url);
+    }
+
+    fn perform(&self, item: &NSMenuItem) {
+        let Some(service) = item
+            .representedObject()
+            .and_then(|object| object.downcast::<NSSharingService>().ok())
+        else {
+            return;
+        };
+        let Some(url) = self.listed_front_url() else {
+            return;
+        };
+        if self.ivars().listed_url.borrow().as_ref() != Some(&url) {
+            return;
+        }
+        // The window writes what it holds first, edits the document
+        // thread has not answered for yet included; with nothing to write
+        // that takes a moment.
+        let handler = SAVE_HANDLER.lock().unwrap_or_else(|e| e.into_inner());
+        match &*handler {
+            Some(handler) => {
+                self.ivars().pending.replace(Some((service, url)));
+                handler();
+            }
+            None if self.front_url().as_ref() == Some(&url) => hand_over(&service, &url),
+            None => {}
+        }
+    }
+
+    fn add_service(&self, menu: &NSMenu, service: &NSSharingService) {
+        let item = menu_item(
+            self.mtm(),
+            &service.title().to_string(),
+            Some(sel!(shareFile:)),
+        );
+        // SAFETY: the delegate answers shareFile: and reads the represented NSSharingService.
+        unsafe {
+            item.setTarget(Some(self));
+            item.setRepresentedObject(Some(service));
+        }
+        item.setImage(Some(&service.image()));
+        show_image(&item);
+        menu.addItem(&item);
+    }
+
+    /// iced supplies its content view and path. Check the key window again
+    /// while the native menu tracks, before handing a file to another app.
+    fn front_url(&self) -> Option<Retained<NSURL>> {
+        let view = self.key_view()?;
+        let target = self.ivars().document.borrow();
+        file_url(front_file(view, target.as_ref())?)
+    }
+
+    /// The front window's file, to list services for: one it may share
+    /// now, or once its edits are written.
+    fn listed_front_url(&self) -> Option<Retained<NSURL>> {
+        let view = self.key_view()?;
+        let target = self.ivars().document.borrow();
+        file_url(listed_file(view, target.as_ref())?)
+    }
+
+    fn key_view(&self) -> Option<usize> {
+        let view = NSApplication::sharedApplication(self.mtm())
+            .keyWindow()?
+            .contentView()?;
+        Some(Retained::as_ptr(&view) as usize)
+    }
+}
+
+fn hand_over(service: &NSSharingService, url: &NSURL) {
+    let items = attachment(url);
+    // SAFETY: both calls take the same single file URL.
+    unsafe {
+        if service.canPerformWithItems(Some(&items)) {
+            service.performWithItems(&items);
+        }
+    }
+}
+
+/// The app has written the front window's edits: the service chosen for
+/// its file gets the file, if the key window, the file and the window's
+/// status still permit it, as when a service is chosen.
+pub fn share_pending() {
+    SETTLED.set(Some(true));
+    DELEGATE.with_borrow(|slot| {
+        let Some(delegate) = slot else { return };
+        let Some((service, url)) = delegate.ivars().pending.take() else {
+            return;
+        };
+        if delegate.front_url().as_ref() == Some(&url) {
+            hand_over(&service, &url);
+        }
+    });
+}
+
+/// The edits could not be written: nothing is shared.
+pub fn drop_pending() {
+    SETTLED.set(Some(false));
+    DELEGATE.with_borrow(|slot| {
+        if let Some(delegate) = slot {
+            delegate.ivars().pending.replace(None);
+        }
+    });
+}
+
+/// Whether a service chosen is waiting for its file's edits.
+pub fn is_pending() -> bool {
+    DELEGATE.with_borrow(|slot| {
+        slot.as_ref()
+            .is_some_and(|delegate| delegate.ivars().pending.borrow().is_some())
+    })
+}
+
+/// The file to share: the reported document's, when it belongs to the key
+/// window's content view at `key_view`, exists, and its window's status
+/// permits it.
+fn front_file(key_view: usize, document: Option<&(usize, PathBuf, ShareStatus)>) -> Option<&Path> {
+    let (surface, path, status) = document?;
+    (*surface == key_view && status.permits(path.is_file())).then_some(path.as_path())
+}
+
+/// The file to list services for: the front file, or the reported
+/// document's when its window has edits to write before it may be shared.
+fn listed_file(key_view: usize, document: Option<&(usize, PathBuf, ShareStatus)>) -> Option<&Path> {
+    let (surface, path, status) = document?;
+    let exists = path.is_file();
+    (*surface == key_view && (status.permits(exists) || status.waits_for_save(exists)))
+        .then_some(path.as_path())
+}
+
+/// Follows focus, the Settings overlay and the selection in an image window.
+pub fn set_document(target: Option<(usize, &Path, ShareStatus)>) {
+    DELEGATE.with_borrow(|slot| {
+        let Some(delegate) = slot else { return };
+        let state = delegate.ivars();
+        let mut document = state.document.borrow_mut();
+        if document
+            .as_ref()
+            .map(|(surface, path, status)| (*surface, path.as_path(), *status))
+            == target
+        {
+            return;
+        }
+        *document = target.map(|(surface, path, status)| (surface, path.to_owned(), status));
+        state.listed_url.replace(None);
+        state.item.setEnabled(false);
+    });
+}
+
+/// Installs a native submenu immediately after Export.
+pub fn install_menu(title: &str, export: &str) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let Some(file) = file_menu(mtm) else { return };
+    let after = file.indexOfItemWithTitle(&NSString::from_str(export));
+    if after < 0 {
+        return;
+    }
+    let item = menu_item(mtm, title, None);
+    let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(title));
+    menu.setAutoenablesItems(false);
+    let delegate: Retained<ShareMenu> = {
+        let this = ShareMenu::alloc(mtm).set_ivars(State {
+            item: item.clone(),
+            document: RefCell::new(None),
+            listed_url: RefCell::new(None),
+            pending: RefCell::new(None),
+        });
+        unsafe { msg_send![super(this), init] }
+    };
+    menu.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+    file.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+    item.setSubmenu(Some(&menu));
+    item.setEnabled(false);
+    file.insertItem_atIndex(&item, after + 1);
+    DELEGATE.with_borrow_mut(|slot| *slot = Some(delegate));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn share_requires_an_existing_file_with_all_acknowledged_edits_saved() {
+        let clean = ShareStatus {
+            edited: 3,
+            saved: 3,
+            draft: false,
+            stale: false,
+        };
+        assert!(clean.permits(true));
+        assert!(!clean.permits(false));
+        assert!(
+            !ShareStatus {
+                draft: true,
+                ..clean
+            }
+            .permits(true)
+        );
+        // A PDF redaction or image edit advances the edit generation. The saved
+        // generation stays behind during the delay, during the write and on error.
+        let unsaved = ShareStatus { edited: 4, ..clean };
+        assert!(!unsaved.permits(true));
+        assert!(
+            ShareStatus {
+                saved: 4,
+                ..unsaved
+            }
+            .permits(true)
+        );
+        // After an export that may leave the file without its edits, the
+        // window's file stays unshared, saved generations or not.
+        assert!(
+            !ShareStatus {
+                stale: true,
+                ..clean
+            }
+            .permits(true)
+        );
+    }
+
+    /// The native menu asks [`front_file`] for the file each time it fills
+    /// and again when a service is chosen; that check holds the key
+    /// window, the file and the window's status together.
+    #[test]
+    fn the_front_file_needs_the_key_window_the_file_and_a_permitting_status() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("graded.pdf");
+        std::fs::write(&path, "sample").unwrap();
+        let clean = ShareStatus::default();
+        let document = |status| Some((7, path.clone(), status));
+        assert_eq!(
+            front_file(7, document(clean).as_ref()),
+            Some(path.as_path())
+        );
+        assert_eq!(front_file(8, document(clean).as_ref()), None);
+        assert_eq!(front_file(7, None), None);
+        for status in [
+            ShareStatus { edited: 1, ..clean },
+            ShareStatus {
+                draft: true,
+                ..clean
+            },
+            ShareStatus {
+                stale: true,
+                ..clean
+            },
+        ] {
+            assert!(!status.permits(true));
+            assert_eq!(front_file(7, document(status).as_ref()), None);
+        }
+        let missing = Some((7, dir.path().join("gone.pdf"), clean));
+        assert_eq!(front_file(7, missing.as_ref()), None);
+    }
+
+    /// Edits the window can write itself leave the services listed;
+    /// choosing one then waits for the write, and the file is handed over
+    /// only once [`front_file`] permits it. Text not applied, markup and
+    /// the export latch keep Share off as before.
+    #[test]
+    fn share_lists_services_for_edits_the_window_writes_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("form.pdf");
+        std::fs::write(&path, "sample").unwrap();
+        let clean = ShareStatus::default();
+        let document = |status| Some((7, path.clone(), status));
+        let unsaved = ShareStatus {
+            edited: 2,
+            saved: 1,
+            ..clean
+        };
+        assert!(unsaved.waits_for_save(true));
+        assert!(!unsaved.waits_for_save(false));
+        assert_eq!(
+            listed_file(7, document(unsaved).as_ref()),
+            Some(path.as_path())
+        );
+        assert_eq!(front_file(7, document(unsaved).as_ref()), None);
+        assert_eq!(listed_file(8, document(unsaved).as_ref()), None);
+        // Written: listed, and handed over.
+        let written = ShareStatus {
+            saved: 2,
+            ..unsaved
+        };
+        assert_eq!(
+            front_file(7, document(written).as_ref()),
+            Some(path.as_path())
+        );
+        for status in [
+            ShareStatus {
+                draft: true,
+                ..unsaved
+            },
+            ShareStatus {
+                stale: true,
+                ..unsaved
+            },
+            ShareStatus {
+                stale: true,
+                ..clean
+            },
+        ] {
+            assert!(!status.waits_for_save(true));
+            assert_eq!(listed_file(7, document(status).as_ref()), None);
+        }
+        let missing = Some((7, dir.path().join("gone.pdf"), unsaved));
+        assert_eq!(listed_file(7, missing.as_ref()), None);
+    }
+
+    #[test]
+    fn the_only_shared_item_is_the_local_file_url() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Notes #1 — 50%.md");
+        std::fs::write(&path, "sample").unwrap();
+        let url = file_url(&path).unwrap();
+        let items = attachment(&url);
+        assert_eq!(items.count(), 1);
+        let file = items.objectAtIndex(0).downcast::<NSURL>().unwrap();
+        assert!(file.isFileURL());
+        assert_eq!(file.path().unwrap().to_string(), path.to_string_lossy());
+    }
+}

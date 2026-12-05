@@ -1,0 +1,781 @@
+//! Photos through the Mac's own photo engine (ImageIO), for showing only.
+//! iPhone photos (HEIC) decode on the chip's media engine, and a JPEG can
+//! be decoded straight at a reduced size, so a screen-sized or thumbnail
+//! copy comes far sooner than the full decode that editing and exporting
+//! start from. That full decode stays with prev's own decoders.
+//!
+//! The copy keeps the photo's own colour numbers, as prev's own decoders
+//! do: it is drawn into a bitmap in the photo's own colour space, so no
+//! colour conversion happens, and a Display P3 photo shows exactly as it
+//! did before. Photos ImageIO cannot read, or whose colours are not RGB
+//! (greyscale, CMYK), give `None`, and the caller uses its own decoders.
+
+#![allow(unsafe_code)]
+
+use std::ffi::{c_int, c_long, c_void};
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::ImageFormat;
+use crate::decode::Frame;
+
+type CFTypeRef = *const c_void;
+type CFIndex = c_long;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CGRect {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+const CF_NUMBER_SINT64: CFIndex = 4;
+const CF_NUMBER_INT: CFIndex = 9;
+const CG_COLOR_SPACE_MODEL_RGB: c_int = 1;
+const CG_IMAGE_STATUS_COMPLETE: c_int = 0;
+/// Premultiplied alpha last, default (big-endian) byte order: R, G, B, A.
+const CG_IMAGE_ALPHA_PREMULTIPLIED_LAST: u32 = 1;
+const CG_BLEND_MODE_COPY: c_int = 17;
+const CG_INTERPOLATION_NONE: c_int = 1;
+
+/// Core Foundation's description of an allocator: here one that frees
+/// nothing itself and only keeps a photo's bytes alive while it lives.
+#[repr(C)]
+struct CFAllocatorContext {
+    version: CFIndex,
+    info: *mut c_void,
+    retain: Option<unsafe extern "C" fn(*const c_void) -> *const c_void>,
+    release: Option<unsafe extern "C" fn(*const c_void)>,
+    copy_description: Option<unsafe extern "C" fn(*const c_void) -> CFTypeRef>,
+    allocate: Option<unsafe extern "C" fn(CFIndex, usize, *mut c_void) -> *mut c_void>,
+    reallocate:
+        Option<unsafe extern "C" fn(*mut c_void, CFIndex, usize, *mut c_void) -> *mut c_void>,
+    deallocate: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
+    preferred_size: Option<unsafe extern "C" fn(CFIndex, usize, *mut c_void) -> CFIndex>,
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    static kCFBooleanTrue: CFTypeRef;
+    static kCFBooleanFalse: CFTypeRef;
+    static kCFTypeDictionaryKeyCallBacks: c_void;
+    static kCFTypeDictionaryValueCallBacks: c_void;
+    fn CFRelease(object: CFTypeRef);
+    fn CFAllocatorCreate(allocator: CFTypeRef, context: *mut CFAllocatorContext) -> CFTypeRef;
+    fn CFDataCreateWithBytesNoCopy(
+        allocator: CFTypeRef,
+        bytes: *const u8,
+        length: CFIndex,
+        bytes_deallocator: CFTypeRef,
+    ) -> CFTypeRef;
+    fn CFNumberCreate(allocator: CFTypeRef, kind: CFIndex, value: *const c_void) -> CFTypeRef;
+    fn CFNumberGetValue(number: CFTypeRef, kind: CFIndex, value: *mut c_void) -> bool;
+    fn CFDictionaryCreate(
+        allocator: CFTypeRef,
+        keys: *const CFTypeRef,
+        values: *const CFTypeRef,
+        count: CFIndex,
+        key_callbacks: *const c_void,
+        value_callbacks: *const c_void,
+    ) -> CFTypeRef;
+    fn CFDictionaryGetValue(dictionary: CFTypeRef, key: CFTypeRef) -> CFTypeRef;
+}
+
+#[link(name = "ImageIO", kind = "framework")]
+unsafe extern "C" {
+    static kCGImageSourceCreateThumbnailFromImageAlways: CFTypeRef;
+    static kCGImageSourceCreateThumbnailWithTransform: CFTypeRef;
+    static kCGImageSourceThumbnailMaxPixelSize: CFTypeRef;
+    static kCGImageSourceShouldCacheImmediately: CFTypeRef;
+    static kCGImageSourceShouldCache: CFTypeRef;
+    static kCGImagePropertyPixelWidth: CFTypeRef;
+    static kCGImagePropertyPixelHeight: CFTypeRef;
+    static kCGImagePropertyOrientation: CFTypeRef;
+    fn CGImageSourceCreateWithData(data: CFTypeRef, options: CFTypeRef) -> CFTypeRef;
+    fn CGImageSourceGetStatus(source: CFTypeRef) -> c_int;
+    fn CGImageSourceGetCount(source: CFTypeRef) -> usize;
+    fn CGImageSourceGetPrimaryImageIndex(source: CFTypeRef) -> usize;
+    fn CGImageSourceCopyPropertiesAtIndex(
+        source: CFTypeRef,
+        index: usize,
+        options: CFTypeRef,
+    ) -> CFTypeRef;
+    fn CGImageSourceCreateThumbnailAtIndex(
+        source: CFTypeRef,
+        index: usize,
+        options: CFTypeRef,
+    ) -> CFTypeRef;
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGMainDisplayID() -> u32;
+    fn CGDisplayCopyDisplayMode(display: u32) -> CFTypeRef;
+    fn CGDisplayModeGetPixelWidth(mode: CFTypeRef) -> usize;
+    fn CGDisplayModeGetPixelHeight(mode: CFTypeRef) -> usize;
+    fn CGImageGetWidth(image: CFTypeRef) -> usize;
+    fn CGImageGetHeight(image: CFTypeRef) -> usize;
+    fn CGImageGetColorSpace(image: CFTypeRef) -> CFTypeRef;
+    fn CGColorSpaceGetModel(space: CFTypeRef) -> c_int;
+    fn CGBitmapContextCreate(
+        data: *mut c_void,
+        width: usize,
+        height: usize,
+        bits_per_component: usize,
+        bytes_per_row: usize,
+        space: CFTypeRef,
+        bitmap_info: u32,
+    ) -> CFTypeRef;
+    fn CGContextSetBlendMode(context: CFTypeRef, mode: c_int);
+    fn CGContextSetInterpolationQuality(context: CFTypeRef, quality: c_int);
+    fn CGContextDrawImage(context: CFTypeRef, rect: CGRect, image: CFTypeRef);
+}
+
+/// Releases a Core Foundation object when dropped.
+struct Owned(CFTypeRef);
+
+impl Owned {
+    fn new(object: CFTypeRef) -> Option<Self> {
+        if object.is_null() {
+            None
+        } else {
+            Some(Self(object))
+        }
+    }
+}
+
+impl Drop for Owned {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` is a non-null object this code created or copied.
+        unsafe { CFRelease(self.0) }
+    }
+}
+
+/// The formats whose copies come from ImageIO: phone photos. Others use
+/// prev's own decoders throughout.
+pub fn handles(format: ImageFormat) -> bool {
+    matches!(
+        format,
+        ImageFormat::Heif | ImageFormat::Avif | ImageFormat::Jpeg
+    )
+}
+
+/// A copy of a photo, for showing.
+#[derive(Debug, Clone)]
+pub struct Copy {
+    /// The copy, turned upright, RGBA with straight alpha.
+    pub frame: Frame,
+    /// The whole photo's size, upright, as ImageIO reads it.
+    pub size: (u32, u32),
+}
+
+/// An image source and the index of its primary image.
+struct Source {
+    source: Owned,
+    index: usize,
+}
+
+/// Gives back the share of a photo's bytes an allocator held.
+unsafe extern "C" fn let_go(info: *const c_void) {
+    // SAFETY: `info` is the share `Arc::into_raw` made in `held`, given
+    // back once, when Core Foundation frees the allocator.
+    unsafe { drop(Arc::from_raw(info.cast::<Vec<u8>>())) }
+}
+
+/// Frees nothing: the bytes belong to the share the allocator holds.
+unsafe extern "C" fn keep(_: *mut c_void, _: *mut c_void) {}
+
+/// Allocates nothing: this allocator is only ever asked to free.
+unsafe extern "C" fn none(_: CFIndex, _: usize, _: *mut c_void) -> *mut c_void {
+    std::ptr::null_mut()
+}
+
+/// The photo's bytes as Core Foundation data, without copying them: the
+/// data holds a share of `bytes` for as long as it, or anything in ImageIO
+/// that keeps it, lives, so they cannot be freed under it.
+fn held(bytes: &Arc<Vec<u8>>) -> Option<Owned> {
+    let length = CFIndex::try_from(bytes.len()).ok()?;
+    let mut context = CFAllocatorContext {
+        version: 0,
+        info: Arc::into_raw(Arc::clone(bytes)).cast_mut().cast(),
+        retain: None,
+        release: Some(let_go),
+        copy_description: None,
+        allocate: Some(none),
+        reallocate: None,
+        deallocate: Some(keep),
+        preferred_size: None,
+    };
+    // SAFETY: the context is copied by the call; from here the allocator
+    // owns the share in `info` and gives it back through `let_go`.
+    let Some(allocator) =
+        Owned::new(unsafe { CFAllocatorCreate(std::ptr::null(), &raw mut context) })
+    else {
+        // SAFETY: no allocator took the share, so it is given back here.
+        unsafe { let_go(context.info) };
+        return None;
+    };
+    // SAFETY: the bytes stay put while the allocator's share lives, and the
+    // data retains the allocator until it is freed itself.
+    Owned::new(unsafe {
+        CFDataCreateWithBytesNoCopy(std::ptr::null(), bytes.as_ptr(), length, allocator.0)
+    })
+}
+
+fn open(bytes: &Arc<Vec<u8>>) -> Option<Source> {
+    let data = held(bytes)?;
+    // SAFETY: the key and kCFBooleanFalse are framework constants.
+    let options = Owned::new(unsafe {
+        let keys = [kCGImageSourceShouldCache];
+        let values = [kCFBooleanFalse];
+        CFDictionaryCreate(
+            std::ptr::null(),
+            keys.as_ptr(),
+            values.as_ptr(),
+            keys.len() as CFIndex,
+            &raw const kCFTypeDictionaryKeyCallBacks,
+            &raw const kCFTypeDictionaryValueCallBacks,
+        )
+    })?;
+    // SAFETY: `data` is a valid CFData, which the source retains; it is
+    // told not to keep the decoded photo, only the copy asked for.
+    let source = Owned::new(unsafe { CGImageSourceCreateWithData(data.0, options.0) })?;
+    // SAFETY: `source` is a valid image source. ImageIO traps when asked
+    // for the primary image of a source that read nothing, so the count
+    // and status come first.
+    unsafe {
+        if CGImageSourceGetStatus(source.0) != CG_IMAGE_STATUS_COMPLETE
+            || CGImageSourceGetCount(source.0) == 0
+        {
+            return None;
+        }
+    }
+    // SAFETY: as above, now with at least one image.
+    let (count, index) = unsafe {
+        (
+            CGImageSourceGetCount(source.0),
+            CGImageSourceGetPrimaryImageIndex(source.0),
+        )
+    };
+    (index < count).then(|| Source { source, index })
+}
+
+fn number(dictionary: CFTypeRef, key: CFTypeRef) -> Option<i64> {
+    // SAFETY: both are valid; the value is borrowed from the dictionary.
+    let value = unsafe { CFDictionaryGetValue(dictionary, key) };
+    if value.is_null() {
+        return None;
+    }
+    let mut out: i64 = 0;
+    // SAFETY: `value` is a CFNumber, read into an i64 of the asked kind.
+    unsafe { CFNumberGetValue(value, CF_NUMBER_SINT64, (&raw mut out).cast()) }.then_some(out)
+}
+
+/// The primary image's size, turned upright by its orientation.
+fn upright_size(source: &Source) -> Option<(u32, u32)> {
+    // SAFETY: `source` is valid and `index` one of its images.
+    let properties = Owned::new(unsafe {
+        CGImageSourceCopyPropertiesAtIndex(source.source.0, source.index, std::ptr::null())
+    })?;
+    // SAFETY: the keys are ImageIO's own constants.
+    let (width, height, orientation) = unsafe {
+        (
+            number(properties.0, kCGImagePropertyPixelWidth)?,
+            number(properties.0, kCGImagePropertyPixelHeight)?,
+            number(properties.0, kCGImagePropertyOrientation).unwrap_or(1),
+        )
+    };
+    let (width, height) = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
+    if width == 0 || height == 0 {
+        return None;
+    }
+    Some(if (5..=8).contains(&orientation) {
+        (height, width)
+    } else {
+        (width, height)
+    })
+}
+
+/// A copy of the photo in `bytes` (a file's contents, read once by the
+/// caller so that prev's own decoder can be given the very same bytes),
+/// upright, whose longer side is `longest(size)` pixels at most, where
+/// `size` is the whole photo's upright size; `None` when ImageIO cannot
+/// make one.
+pub fn copy(bytes: &Arc<Vec<u8>>, longest: impl FnOnce((u32, u32)) -> u32) -> Option<Copy> {
+    let source = open(bytes)?;
+    let size = upright_size(&source)?;
+    let longest = longest(size).clamp(1, size.0.max(size.1));
+    let side = c_int::try_from(longest).ok()?;
+    // SAFETY: a CFNumber from an int on the stack, copied by the call.
+    let side = Owned::new(unsafe {
+        CFNumberCreate(std::ptr::null(), CF_NUMBER_INT, (&raw const side).cast())
+    })?;
+    // SAFETY: the keys and kCFBooleanTrue are framework constants; the
+    // dictionary retains what it holds.
+    let options = Owned::new(unsafe {
+        let keys = [
+            kCGImageSourceCreateThumbnailFromImageAlways,
+            kCGImageSourceCreateThumbnailWithTransform,
+            kCGImageSourceShouldCacheImmediately,
+            kCGImageSourceThumbnailMaxPixelSize,
+        ];
+        let values = [kCFBooleanTrue, kCFBooleanTrue, kCFBooleanTrue, side.0];
+        CFDictionaryCreate(
+            std::ptr::null(),
+            keys.as_ptr(),
+            values.as_ptr(),
+            keys.len() as CFIndex,
+            &raw const kCFTypeDictionaryKeyCallBacks,
+            &raw const kCFTypeDictionaryValueCallBacks,
+        )
+    })?;
+    // SAFETY: `source`, its index and `options` are valid.
+    let image = Owned::new(unsafe {
+        CGImageSourceCreateThumbnailAtIndex(source.source.0, source.index, options.0)
+    })?;
+    let frame = draw(&image)?;
+    Some(Copy { frame, size })
+}
+
+/// The main display's size in pixels (3456 × 2234 on a 16-inch MacBook
+/// Pro at its default setting), the most a window there can show.
+pub fn main_display_pixels() -> Option<(u32, u32)> {
+    // SAFETY: the mode is copied, so released by `Owned`.
+    let mode = Owned::new(unsafe { CGDisplayCopyDisplayMode(CGMainDisplayID()) })?;
+    // SAFETY: `mode` is a valid display mode.
+    let (width, height) = unsafe {
+        (
+            CGDisplayModeGetPixelWidth(mode.0),
+            CGDisplayModeGetPixelHeight(mode.0),
+        )
+    };
+    Some((u32::try_from(width).ok()?, u32::try_from(height).ok()?))
+        .filter(|(w, h)| *w > 0 && *h > 0)
+}
+
+/// The image's pixels as RGBA in its own colour space: no colour matching.
+fn draw(image: &Owned) -> Option<Frame> {
+    // SAFETY: `image` is a valid CGImage; the colour space is borrowed.
+    let (width, height, space) = unsafe {
+        (
+            CGImageGetWidth(image.0),
+            CGImageGetHeight(image.0),
+            CGImageGetColorSpace(image.0),
+        )
+    };
+    // SAFETY: `space` is the image's own, valid while `image` lives.
+    if width == 0
+        || height == 0
+        || space.is_null()
+        || unsafe { CGColorSpaceGetModel(space) } != CG_COLOR_SPACE_MODEL_RGB
+    {
+        return None;
+    }
+    let row = width.checked_mul(4)?;
+    let mut pixels = vec![0u8; row.checked_mul(height)?];
+    // SAFETY: `pixels` holds `height` rows of `row` bytes and outlives the
+    // context, which draws into it.
+    let context = Owned::new(unsafe {
+        CGBitmapContextCreate(
+            pixels.as_mut_ptr().cast(),
+            width,
+            height,
+            8,
+            row,
+            space,
+            CG_IMAGE_ALPHA_PREMULTIPLIED_LAST,
+        )
+    })?;
+    // SAFETY: the context and image are valid; the copy blend mode writes
+    // the image's pixels as they are, at their own size.
+    unsafe {
+        CGContextSetBlendMode(context.0, CG_BLEND_MODE_COPY);
+        CGContextSetInterpolationQuality(context.0, CG_INTERPOLATION_NONE);
+        CGContextDrawImage(
+            context.0,
+            CGRect {
+                x: 0.0,
+                y: 0.0,
+                width: width as f64,
+                height: height as f64,
+            },
+            image.0,
+        );
+    }
+    drop(context);
+    unpremultiply(&mut pixels);
+    Some(Frame {
+        width: u32::try_from(width).ok()?,
+        height: u32::try_from(height).ok()?,
+        pixels,
+        delay: Duration::ZERO,
+    })
+}
+
+fn unpremultiply(pixels: &mut [u8]) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        let alpha = u16::from(pixel[3]);
+        if alpha != 0 && alpha != 255 {
+            for channel in &mut pixel[..3] {
+                *channel = ((u16::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
+            }
+        }
+    }
+}
+
+/// The average colour of each cell of a `cells` × `cells` grid over an
+/// RGBA image, from every `step`th pixel each way: a small picture of the
+/// image, for checking that two decodes show the same thing the same way
+/// up.
+#[cfg(test)]
+fn grid(pixels: &[u8], width: u32, height: u32, cells: u32, step: u32) -> Vec<[f32; 3]> {
+    let (width, height) = (width.max(1), height.max(1));
+    let step = step.max(1);
+    let mut sums = vec![([0f64; 3], 0u32); (cells * cells) as usize];
+    let mut y = step / 2;
+    while y < height {
+        let cell_y = (y * cells / height).min(cells - 1);
+        let mut x = step / 2;
+        while x < width {
+            let cell_x = (x * cells / width).min(cells - 1);
+            let at = ((y * width + x) * 4) as usize;
+            if let Some(pixel) = pixels.get(at..at + 3) {
+                let cell = &mut sums[(cell_y * cells + cell_x) as usize];
+                for (sum, value) in cell.0.iter_mut().zip(pixel) {
+                    *sum += f64::from(*value);
+                }
+                cell.1 += 1;
+            }
+            x += step;
+        }
+        y += step;
+    }
+    sums.into_iter()
+        .map(|(sum, count)| {
+            let count = f64::from(count.max(1));
+            [
+                (sum[0] / count) as f32,
+                (sum[1] / count) as f32,
+                (sum[2] / count) as f32,
+            ]
+        })
+        .collect()
+}
+
+/// The mean difference between two grids, per channel, 0 to 255.
+#[cfg(test)]
+fn grid_difference(a: &[[f32; 3]], b: &[[f32; 3]]) -> f32 {
+    if a.len() != b.len() || a.is_empty() {
+        return f32::INFINITY;
+    }
+    let total: f32 = a
+        .iter()
+        .zip(b)
+        .flat_map(|(a, b)| a.iter().zip(b).map(|(a, b)| (a - b).abs()))
+        .sum();
+    total / (a.len() * 3) as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn unpremultiplies_with_rounding() {
+        let mut pixels = vec![64, 32, 0, 128, 10, 20, 30, 255, 5, 5, 5, 0];
+        unpremultiply(&mut pixels);
+        assert_eq!(pixels, vec![128, 64, 0, 128, 10, 20, 30, 255, 5, 5, 5, 0]);
+    }
+
+    #[test]
+    fn grids_tell_a_turned_picture_from_an_upright_one() {
+        let frame = |turned: bool| {
+            let (width, height) = if turned { (30, 40) } else { (40, 30) };
+            let mut pixels = Vec::new();
+            for y in 0..height {
+                for x in 0..width {
+                    // Bright at the upright picture's left edge.
+                    let left = if turned { y } else { x };
+                    let value = if left < 10 { 250 } else { 20 };
+                    pixels.extend_from_slice(&[value, value, value, 255]);
+                }
+            }
+            Frame {
+                width,
+                height,
+                pixels,
+                delay: Duration::ZERO,
+            }
+        };
+        let of = |frame: Frame, step| grid(&frame.pixels, frame.width, frame.height, 4, step);
+        let upright = of(frame(false), 1);
+        assert!(grid_difference(&upright, &of(frame(false), 3)) < 1.0);
+        assert!(grid_difference(&upright, &of(frame(true), 1)) > 40.0);
+    }
+
+    /// A test photo: smooth colour fields, saturated corners and edges,
+    /// more detail on the left than the right, so a turn shows.
+    fn photo(width: u32, height: u32, alpha: bool) -> image::RgbaImage {
+        image::RgbaImage::from_fn(width, height, |x, y| {
+            let fx = x as f32 / width as f32;
+            let fy = y as f32 / height as f32;
+            let stripe = if fx < 0.3 && (y / 12) % 2 == 0 {
+                60.0
+            } else {
+                0.0
+            };
+            let red = (255.0 * (1.0 - fy)).min(255.0 - stripe);
+            let green = 255.0 * fx * fy;
+            let blue = 255.0 * (1.0 - fx) * fy;
+            let a = if alpha {
+                (255.0 * (0.2 + 0.8 * fx)) as u8
+            } else {
+                255
+            };
+            image::Rgba([red as u8, green as u8, blue as u8, a])
+        })
+    }
+
+    struct Folder(std::path::PathBuf);
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn folder(name: &str) -> Folder {
+        let dir = std::env::temp_dir().join(format!("prev-apple-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Folder(dir)
+    }
+
+    fn run(program: &str, args: &[&std::ffi::OsStr]) -> bool {
+        std::process::Command::new(program)
+            .args(args)
+            .output()
+            .is_ok_and(|output| output.status.success())
+    }
+
+    /// Converts `png` with macOS's own `sips`, tagged Display P3 first.
+    fn sips(png: &Path, format: &str, out: &Path) -> bool {
+        let profile = Path::new("/System/Library/ColorSync/Profiles/Display P3.icc");
+        run(
+            "/usr/bin/sips",
+            &[
+                "--embedProfile".as_ref(),
+                profile.as_os_str(),
+                png.as_os_str(),
+            ],
+        ) && run(
+            "/usr/bin/sips",
+            &[
+                "-s".as_ref(),
+                "format".as_ref(),
+                format.as_ref(),
+                "-s".as_ref(),
+                "formatOptions".as_ref(),
+                "95".as_ref(),
+                png.as_os_str(),
+                "--out".as_ref(),
+                out.as_os_str(),
+            ],
+        )
+    }
+
+    /// The photo engine's full-size copy and prev's own decode of `path`
+    /// side by side: mean and largest difference per channel, RGBA.
+    fn compare(path: &Path, format: ImageFormat) -> (f32, u8) {
+        let ours = crate::decode::decode(&std::fs::read(path).unwrap(), format)
+            .unwrap()
+            .frames
+            .remove(0);
+        let apple = copy(
+            &Arc::new(std::fs::read(path).unwrap()),
+            |(width, height)| width.max(height),
+        )
+        .expect("ImageIO reads it");
+        assert_eq!(apple.size, (ours.width, ours.height), "{}", path.display());
+        assert_eq!(
+            (apple.frame.width, apple.frame.height),
+            (ours.width, ours.height),
+            "{}",
+            path.display()
+        );
+        let mut total = 0u64;
+        let mut largest = 0u8;
+        for (a, b) in apple.frame.pixels.iter().zip(&ours.pixels) {
+            let difference = a.abs_diff(*b);
+            total += u64::from(difference);
+            largest = largest.max(difference);
+        }
+        (total as f32 / ours.pixels.len() as f32, largest)
+    }
+
+    /// The copies keep the photo's own colour numbers: a Display P3 photo
+    /// comes out as prev's own decoders give it, not converted to sRGB
+    /// (which would move saturated colours by tens of levels).
+    #[test]
+    fn display_p3_photos_keep_their_colour_numbers() {
+        let dir = folder("p3");
+        let png = dir.0.join("p3.png");
+        photo(1200, 900, false).save(&png).unwrap();
+        for (format, extension, kind) in [
+            ("jpeg", "jpg", ImageFormat::Jpeg),
+            ("heic", "heic", ImageFormat::Heif),
+        ] {
+            let out = dir.0.join(format!("p3.{extension}"));
+            if !sips(&png, format, &out) {
+                eprintln!("sips could not make a {format}; skipped");
+                continue;
+            }
+            if kind == ImageFormat::Heif && !crate::heif::is_available() {
+                eprintln!("libheif is not installed; skipped");
+                continue;
+            }
+            let (mean, largest) = compare(&out, kind);
+            eprintln!("{format}: mean difference {mean:.2}, largest {largest}");
+            assert!(mean < 1.5, "{format}: mean difference {mean}");
+        }
+    }
+
+    /// Inserts an EXIF block saying `orientation` after a JPEG's start.
+    fn with_orientation(jpeg: &[u8], orientation: u16) -> Vec<u8> {
+        let mut tiff = b"MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01".to_vec();
+        tiff.extend_from_slice(&orientation.to_be_bytes());
+        tiff.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+        let mut segment = b"Exif\0\0".to_vec();
+        segment.extend_from_slice(&tiff);
+        let mut out = jpeg[..2].to_vec();
+        out.extend_from_slice(&[0xff, 0xe1]);
+        out.extend_from_slice(&((segment.len() + 2) as u16).to_be_bytes());
+        out.extend_from_slice(&segment);
+        out.extend_from_slice(&jpeg[2..]);
+        out
+    }
+
+    /// ImageIO reads the photo's own bytes, not a copy, and lets go of its
+    /// share of them once the copy is made.
+    #[test]
+    fn the_photos_bytes_are_shared_and_let_go() {
+        let mut jpeg = Vec::new();
+        image::DynamicImage::ImageRgba8(photo(300, 200, false))
+            .to_rgb8()
+            .write_to(
+                &mut std::io::Cursor::new(&mut jpeg),
+                image::ImageFormat::Jpeg,
+            )
+            .unwrap();
+        let bytes = Arc::new(jpeg);
+        let made = copy(&bytes, |(width, height)| width.max(height)).expect("a copy");
+        assert_eq!(made.size, (300, 200));
+        assert_eq!(Arc::strong_count(&bytes), 1, "ImageIO keeps no share");
+    }
+
+    /// Photos turned by their EXIF orientation come out the same size and
+    /// the same way up as prev's own decoder turns them.
+    #[test]
+    fn turned_photos_come_out_the_same_way_up() {
+        let dir = folder("turned");
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 95)
+            .encode_image(&image::DynamicImage::ImageRgba8(photo(800, 600, false)).to_rgb8())
+            .unwrap();
+        for orientation in [1, 3, 6, 8] {
+            let path = dir.0.join(format!("turned-{orientation}.jpg"));
+            std::fs::write(&path, with_orientation(&jpeg, orientation)).unwrap();
+            let ours = crate::decode::decode(&std::fs::read(&path).unwrap(), ImageFormat::Jpeg)
+                .unwrap()
+                .frames
+                .remove(0);
+            let expected = if orientation >= 5 {
+                (600, 800)
+            } else {
+                (800, 600)
+            };
+            assert_eq!(
+                (ours.width, ours.height),
+                expected,
+                "prev's own, {orientation}"
+            );
+            let (mean, _) = compare(&path, ImageFormat::Jpeg);
+            assert!(
+                mean < 1.5,
+                "orientation {orientation}: mean difference {mean}"
+            );
+            // And a reduced copy, as shown, matches the same way.
+            let small = copy(&Arc::new(std::fs::read(&path).unwrap()), |_| 200).unwrap();
+            let grid_ours = grid(&ours.pixels, ours.width, ours.height, 8, 1);
+            let grid_small = grid(
+                &small.frame.pixels,
+                small.frame.width,
+                small.frame.height,
+                8,
+                1,
+            );
+            assert!(
+                grid_difference(&grid_ours, &grid_small) < 6.0,
+                "{orientation}"
+            );
+        }
+    }
+
+    /// A HEIC with transparency, and one holding several images, made with
+    /// libheif's own encoder where it is installed.
+    #[test]
+    fn transparent_and_multi_image_heics_match() {
+        let encoder = Path::new("/opt/homebrew/bin/heif-enc");
+        if !encoder.exists() || !crate::heif::is_available() {
+            eprintln!("heif-enc or libheif is not installed; skipped");
+            return;
+        }
+        let dir = folder("heics");
+        let clear = dir.0.join("clear.png");
+        photo(640, 480, true).save(&clear).unwrap();
+        let other = dir.0.join("other.png");
+        image::RgbaImage::from_pixel(320, 200, image::Rgba([10, 200, 30, 255]))
+            .save(&other)
+            .unwrap();
+        let alpha = dir.0.join("alpha.heic");
+        let multi = dir.0.join("multi.heic");
+        assert!(run(
+            encoder.to_str().unwrap(),
+            &[
+                "-q".as_ref(),
+                "95".as_ref(),
+                clear.as_os_str(),
+                "-o".as_ref(),
+                alpha.as_os_str()
+            ]
+        ));
+        assert!(run(
+            encoder.to_str().unwrap(),
+            &[
+                "-q".as_ref(),
+                "95".as_ref(),
+                clear.as_os_str(),
+                other.as_os_str(),
+                "-o".as_ref(),
+                multi.as_os_str()
+            ]
+        ));
+        for path in [&alpha, &multi] {
+            let (mean, largest) = compare(path, ImageFormat::Heif);
+            eprintln!(
+                "{}: mean difference {mean:.2}, largest {largest}",
+                path.display()
+            );
+            assert!(mean < 2.5, "{}: mean difference {mean}", path.display());
+        }
+    }
+
+    #[test]
+    fn bytes_that_are_no_photo_give_nothing() {
+        assert!(copy(&Arc::new(Vec::new()), |_| 100).is_none());
+        let bytes = Arc::new(b"not a photo at all".to_vec());
+        assert!(copy(&bytes, |_| 100).is_none());
+        assert_eq!(Arc::strong_count(&bytes), 1, "let go");
+    }
+}

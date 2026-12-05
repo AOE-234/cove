@@ -1,0 +1,408 @@
+use super::*;
+use editing::{AgentEdit, EditMessage};
+use iced::futures::{StreamExt, executor::block_on};
+use prev_pdf::annotation::{Annotation, Field, Kind, StampContent};
+use prev_pdf::mupdf_engine::MupdfEngine;
+use prev_pdf::worker::{Opened, flatten};
+use tempfile::TempDir;
+
+#[path = "../../../../prev-pdf/tests/common/mod.rs"]
+mod fixture;
+
+// Collect a real worker acknowledgement without delivering it to the viewer yet.
+fn reply(task: Task<PdfMessage>) -> PdfMessage {
+    let mut stream = iced_runtime::task::into_stream(task).expect("an edit was sent");
+    while let Some(action) = block_on(stream.next()) {
+        if let iced_runtime::Action::Output(message) = action {
+            return message;
+        }
+    }
+    panic!("missing acknowledgement")
+}
+
+fn agent(viewer: &mut PdfViewer, edit: AgentEdit) -> PdfMessage {
+    reply(viewer.update(PdfMessage::Editing(EditMessage::Agent(Box::new(edit)))))
+}
+
+fn deliver(viewer: &mut PdfViewer, reply: PdfMessage) -> usize {
+    let _ = viewer.update(reply);
+    viewer
+        .take_requests()
+        .iter()
+        .filter(|r| matches!(r, Request::Changed))
+        .count()
+}
+
+fn step(viewer: &mut PdfViewer, command: EditMessage) {
+    let message = reply(viewer.update(PdfMessage::Editing(command)));
+    assert_eq!(deliver(viewer, message), 1);
+}
+
+fn saved(viewer: &PdfViewer, dir: &TempDir) -> DocumentHandle {
+    let path = dir.path().join("navigation.pdf");
+    let dest = path.clone();
+    flatten(block_on(viewer.handle.save(Box::new(move |bytes| {
+        std::fs::write(dest, bytes).map_err(|err| err.to_string())
+    }))))
+    .unwrap();
+    let (handle, opened) = DocumentHandle::open(Arc::new(MupdfEngine), path);
+    assert!(matches!(
+        flatten(block_on(opened)).unwrap(),
+        Opened::Ready(_)
+    ));
+    handle
+}
+
+fn open_fixture(bytes: Vec<u8>) -> (TempDir, PdfViewer) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("navigation.pdf");
+    std::fs::write(&path, bytes).unwrap();
+    let (handle, opened) = DocumentHandle::open(Arc::new(MupdfEngine), path);
+    let Opened::Ready(info) = flatten(block_on(opened)).unwrap() else {
+        panic!("locked fixture")
+    };
+    (dir, PdfViewer::new(handle, info, RenderPool::new(1)))
+}
+
+fn add_stamp(viewer: &mut PdfViewer, x: i32, color: [u8; 4]) -> Annotation {
+    let annotation = Annotation::new(
+        format!("stamp-{x}"),
+        Kind::Stamp,
+        Rect::new(x as f32, 20., (x + 100) as f32, 120.),
+    );
+    let content = StampContent::Image {
+        image: Arc::new(Bitmap {
+            width: 1,
+            height: 1,
+            pixels: color.to_vec(),
+        }),
+        round: false,
+        border: None,
+    };
+    let message = agent(
+        viewer,
+        AgentEdit::AddStamp {
+            page: 0,
+            annotation: annotation.clone(),
+            content,
+        },
+    );
+    assert_eq!(deliver(viewer, message), 1);
+    annotation
+}
+
+fn colored_pixels(handle: &DocumentHandle, x: i32, channel: usize) -> usize {
+    let display = flatten(block_on(handle.display(0))).unwrap();
+    let bitmap = display
+        .render(
+            1.,
+            PixelRect {
+                x,
+                y: 20,
+                width: 100,
+                height: 100,
+            },
+        )
+        .unwrap();
+    bitmap
+        .pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| p[channel] > 120 && p[(channel + 1) % 3] < 65 && p[(channel + 2) % 3] < 65)
+        .count()
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Structure {
+    Rotate,
+    Delete,
+    Reorder,
+}
+
+fn structure(viewer: &mut PdfViewer, op: Structure) -> PdfMessage {
+    reply(match op {
+        Structure::Rotate => viewer.rotate_pages(1),
+        Structure::Delete => viewer.remove_pages(),
+        Structure::Reorder => viewer.move_pages(&[0], 2),
+    })
+}
+
+fn stamps_after_structure(op: Structure, late: bool, two: bool) {
+    let (dir, mut viewer) = tests::navigation_pdf();
+    let mut stamps = vec![add_stamp(&mut viewer, 20, [0, 180, 0, 255])];
+    if two {
+        stamps.push(add_stamp(&mut viewer, 180, [0, 0, 180, 255]));
+    }
+    let regions = [(20, 1), (180, 2)];
+    let before: Vec<_> = regions[..stamps.len()]
+        .iter()
+        .map(|&(x, c)| colored_pixels(&viewer.handle, x, c))
+        .collect();
+    assert!(before.iter().all(|&pixels| pixels == 10_000));
+
+    let mut removals: Vec<_> = stamps
+        .iter()
+        .map(|annotation| {
+            agent(
+                &mut viewer,
+                AgentEdit::Remove {
+                    page: 0,
+                    annotation: annotation.clone(),
+                },
+            )
+        })
+        .collect();
+    let pages = structure(&mut viewer, op);
+    let changed: usize = if late {
+        assert_eq!(deliver(&mut viewer, pages), 1);
+        removals.reverse();
+        removals.into_iter().map(|r| deliver(&mut viewer, r)).sum()
+    } else {
+        let n = removals.into_iter().map(|r| deliver(&mut viewer, r)).sum();
+        assert_eq!(deliver(&mut viewer, pages), 1);
+        n
+    };
+    for _ in 0..=stamps.len() {
+        step(&mut viewer, EditMessage::Undo);
+    }
+    let reopened = saved(&viewer, &dir);
+    let after: Vec<_> = regions[..stamps.len()]
+        .iter()
+        .map(|&(x, c)| colored_pixels(&reopened, x, c))
+        .collect();
+    assert_eq!(
+        after, before,
+        "{op:?}, late={late}, reopened colored pixels"
+    );
+    assert_eq!(changed, stamps.len());
+    for _ in 0..=stamps.len() {
+        step(&mut viewer, EditMessage::Redo);
+    }
+    let reopened = saved(&viewer, &dir);
+    for page in 0..viewer.page_count() {
+        assert!(
+            flatten(block_on(reopened.markup(page)))
+                .unwrap()
+                .annotations
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn stamp_replies_in_order_preserve_the_saved_image() {
+    stamps_after_structure(Structure::Rotate, false, false);
+}
+
+#[test]
+fn late_removal_across_rotation_preserves_the_saved_image() {
+    stamps_after_structure(Structure::Rotate, true, false);
+}
+
+#[test]
+fn two_late_removals_restore_their_own_images() {
+    stamps_after_structure(Structure::Rotate, true, true);
+}
+
+#[test]
+fn late_removal_across_page_deletion_preserves_the_saved_image() {
+    stamps_after_structure(Structure::Delete, true, false);
+}
+
+#[test]
+fn late_removal_across_reordering_preserves_the_saved_image() {
+    stamps_after_structure(Structure::Reorder, true, false);
+}
+
+fn name_field(handle: &DocumentHandle) -> Field {
+    flatten(block_on(handle.markup(0)))
+        .unwrap()
+        .fields
+        .into_iter()
+        .find(|f| f.name == "name")
+        .unwrap()
+}
+
+#[test]
+fn late_field_edit_survives_rotation_undo_and_redo() {
+    let (dir, mut viewer) = open_fixture(fixture::form_fixture());
+    let field = name_field(&viewer.handle);
+    let original = field.value.clone();
+    let change = agent(
+        &mut viewer,
+        AgentEdit::Field {
+            page: 0,
+            field: Box::new(field),
+            value: "Grade A".into(),
+        },
+    );
+    let rotate = structure(&mut viewer, Structure::Rotate);
+    assert_eq!(deliver(&mut viewer, rotate), 1);
+    let changed = deliver(&mut viewer, change);
+    for _ in 0..2 {
+        step(&mut viewer, EditMessage::Undo);
+    }
+    assert_eq!(name_field(&saved(&viewer, &dir)).value, original);
+    for _ in 0..2 {
+        step(&mut viewer, EditMessage::Redo);
+    }
+    assert_eq!(name_field(&saved(&viewer, &dir)).value, "Grade A");
+    assert_eq!(changed, 1);
+}
+
+#[test]
+fn an_edit_acknowledgement_belongs_to_its_original_viewer() {
+    let (_dir, mut original) = tests::navigation_pdf();
+    let stamp = add_stamp(&mut original, 20, [0, 180, 0, 255]);
+    let removed = agent(
+        &mut original,
+        AgentEdit::Remove {
+            page: 0,
+            annotation: stamp,
+        },
+    );
+    let (_dir, mut replacement) = tests::navigation_pdf();
+    assert_eq!(deliver(&mut replacement, removed), 0);
+    assert!(replacement.displays.is_empty());
+}
+
+fn note(id: &str, contents: &str) -> Annotation {
+    let mut annotation = Annotation::new(id, Kind::Note, Rect::new(30., 30., 60., 60.));
+    annotation.contents = contents.into();
+    annotation
+}
+
+fn failed_edit(kind: &str) {
+    let (dir, mut viewer) = open_fixture(fixture::form_fixture());
+    let first = agent(
+        &mut viewer,
+        AgentEdit::Add {
+            page: 0,
+            annotation: note("first", "First grade"),
+        },
+    );
+    assert_eq!(deliver(&mut viewer, first), 1);
+    let bad = match kind {
+        "add" => AgentEdit::Add {
+            page: 99,
+            annotation: note("missing", ""),
+        },
+        "update" => AgentEdit::Change {
+            page: 0,
+            before: Box::new(note("missing", "")),
+            after: Box::new(note("missing", "Updated")),
+        },
+        "remove" => AgentEdit::Remove {
+            page: 0,
+            annotation: note("missing", ""),
+        },
+        _ => {
+            let mut field = name_field(&viewer.handle);
+            field.id = 999;
+            AgentEdit::Field {
+                page: 0,
+                field: Box::new(field),
+                value: "Missing".into(),
+            }
+        }
+    };
+    let failure = agent(&mut viewer, bad);
+    let last = agent(
+        &mut viewer,
+        AgentEdit::Add {
+            page: 0,
+            annotation: note("last", "Last grade"),
+        },
+    );
+    assert_eq!(deliver(&mut viewer, last), 1);
+    let _ = viewer.update(failure);
+    let requests = viewer.take_requests();
+    assert!(requests.iter().any(|r| matches!(r, Request::Notice(_))));
+    assert!(!requests.iter().any(|r| matches!(r, Request::Changed)));
+    step(&mut viewer, EditMessage::Undo);
+    let after_one = flatten(block_on(viewer.handle.markup(0))).unwrap();
+    assert_eq!(after_one.annotations.len(), 1);
+    assert_eq!(after_one.annotations[0].id, "first");
+    let undo = reply(viewer.update(PdfMessage::Editing(EditMessage::Undo)));
+    let changed = deliver(&mut viewer, undo);
+    let markup = flatten(block_on(saved(&viewer, &dir).markup(0))).unwrap();
+    assert!(
+        markup.annotations.is_empty(),
+        "{kind}: an Undo was consumed by a failed edit"
+    );
+    assert_eq!(changed, 1);
+}
+
+#[test]
+fn failed_add_leaves_undo_for_the_last_real_change() {
+    failed_edit("add");
+}
+
+#[test]
+fn failed_update_leaves_undo_for_the_last_real_change() {
+    failed_edit("update");
+}
+
+#[test]
+fn failed_remove_leaves_undo_for_the_last_real_change() {
+    failed_edit("remove");
+}
+
+#[test]
+fn failed_field_leaves_undo_for_the_last_real_change() {
+    failed_edit("field");
+}
+
+#[test]
+fn an_applied_edit_signals_changed_when_the_page_cannot_be_read_back() {
+    // A Screen annotation without a rectangle can be rendered, but its
+    // interaction metadata cannot be read.
+    let bytes = fixture::assemble_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Annots [4 0 R] >>".to_vec(),
+        b"<< /Type /Annot /Subtype /Screen /NM (screen) >>".to_vec(),
+    ]);
+    let (dir, mut viewer) = open_fixture(bytes);
+    assert!(
+        flatten(block_on(viewer.handle.markup(0))).is_err(),
+        "fixture must fail metadata read"
+    );
+    let annotation = Annotation::new("image", Kind::Stamp, Rect::new(20., 20., 120., 120.));
+    let content = StampContent::Image {
+        image: Arc::new(Bitmap {
+            width: 1,
+            height: 1,
+            pixels: vec![0, 180, 0, 255],
+        }),
+        round: false,
+        border: None,
+    };
+    let added = agent(
+        &mut viewer,
+        AgentEdit::AddStamp {
+            page: 0,
+            annotation: annotation.clone(),
+            content,
+        },
+    );
+    let changed = deliver(&mut viewer, added);
+    assert_eq!(
+        colored_pixels(&saved(&viewer, &dir), 20, 1),
+        10_000,
+        "engine applied the edit"
+    );
+    assert_eq!(changed, 1, "window learns that the edit succeeded");
+    let removed = agent(
+        &mut viewer,
+        AgentEdit::Remove {
+            page: 0,
+            annotation,
+        },
+    );
+    assert_eq!(deliver(&mut viewer, removed), 1);
+    assert_eq!(colored_pixels(&saved(&viewer, &dir), 20, 1), 0);
+    step(&mut viewer, EditMessage::Undo);
+    assert_eq!(colored_pixels(&saved(&viewer, &dir), 20, 1), 10_000);
+}

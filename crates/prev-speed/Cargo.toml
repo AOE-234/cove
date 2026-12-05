@@ -1,0 +1,32 @@
+[package]
+name = "prev-speed"
+description = "Headless speed measurements for prev; not installed."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+prev = { path = "../prev" }
+prev-image.workspace = true
+prev-pdf.workspace = true
+iced = { version = "0.14", features = ["advanced", "canvas", "highlighter", "image-without-codecs", "markdown"] }
+iced_runtime = "0.14"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+
+[features]
+default = ["early"]
+# The Mac photo engine's early copies, which older builds lack.
+early = []
+
+[target.'cfg(target_os = "macos")'.dependencies]
+iced_wgpu = { version = "0.14", features = ["frame-memory-measurements"] }
+metal = "0.32"
+libc = "0.2"
+objc = "0.2"
+iced_winit = { version = "0.14", default-features = false }

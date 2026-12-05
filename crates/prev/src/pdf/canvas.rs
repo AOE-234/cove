@@ -1,0 +1,1538 @@
+//! Draws the visible pages of a `PdfViewer` and turns mouse input into
+//! viewer messages. Sized to the whole document; meant to sit inside a
+//! scrollable, and only draws what the scrollable shows.
+
+#[cfg(target_os = "macos")]
+use super::viewer::HandDrag;
+use iced::advanced::image::{FilterMethod, Image};
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::mouse::click::{self, Click};
+use iced::advanced::renderer::{self, Quad};
+use iced::advanced::widget::{self, Tree, Widget};
+use iced::advanced::{Clipboard, Shell};
+use iced::keyboard::{self, Modifiers};
+use iced::mouse::{self, Cursor, ScrollDelta};
+use iced::{
+    Background, Border, Color, Element, Event, Length, Rectangle, Shadow, Size, Theme, window,
+};
+
+use super::layout::{Area, visible_tiles};
+use super::markup::{self, Handle, Tool};
+use super::overlay::{self, Mapping};
+use super::viewer::{PdfMessage, PdfViewer, Zoom};
+use prev_pdf::annotation::{FieldKind, Kind};
+
+const LINE_SCROLL_ZOOM: f32 = 1.1;
+
+pub struct PageCanvas<'a, Message> {
+    viewer: &'a PdfViewer,
+    scroller_reports: bool,
+    on_message: Box<dyn Fn(PdfMessage) -> Message + 'a>,
+    #[cfg(target_os = "macos")]
+    pub(super) on_context: Option<fn(f32, f32) -> Message>,
+    /// Page background, black in slideshow.
+    backdrop: Option<Color>,
+}
+
+impl<'a, Message> PageCanvas<'a, Message> {
+    pub fn new(
+        viewer: &'a PdfViewer,
+        on_message: impl Fn(PdfMessage) -> Message + 'a,
+        scroller_reports: bool,
+    ) -> Self {
+        Self {
+            viewer,
+            scroller_reports,
+            on_message: Box::new(on_message),
+            backdrop: None,
+            #[cfg(target_os = "macos")]
+            on_context: None,
+        }
+    }
+
+    pub fn backdrop(mut self, color: Color) -> Self {
+        self.backdrop = Some(color);
+        self
+    }
+}
+
+#[derive(Default)]
+struct State {
+    pressed: bool,
+    /// Where a pan last had the pointer, in window coordinates.
+    pan_from: Option<iced::Point>,
+    /// Where the pointer last moved to, in window coordinates, which a pan
+    /// starts from, so the content follows the pointer from the press on.
+    /// The cursor a press comes with is offset by the scroll position.
+    /// `None` until a move since this state was made, when the pan starts
+    /// at its first move instead.
+    pointer: Option<iced::Point>,
+    /// Whether a pan is under way, as this canvas last saw; `None` once its
+    /// state is made anew, when the viewer's copy says.
+    panning: Option<bool>,
+    /// Whether Command and Shift are held, as this canvas last saw and told
+    /// the viewer; `None` once its state is made anew, when the viewer's
+    /// copy, a message behind, says.
+    command: Option<bool>,
+    shift: Option<bool>,
+    last_click: Option<Click>,
+    modifiers: Modifiers,
+    reported_view: Option<Area>,
+}
+
+/// The part of the canvas shown by the enclosing scrollable, in document space.
+fn visible_area(bounds: Rectangle, viewport: &Rectangle) -> Area {
+    Area {
+        x: viewport.x - bounds.x,
+        y: viewport.y - bounds.y,
+        width: viewport.width,
+        height: viewport.height,
+    }
+}
+
+/// Pixels of scrolling that make one zoom step. macOS reports most mice,
+/// not only touchpads, as moving by pixels, a few at a time, so a notch
+/// there is only a handful of them; they are points there, on any display
+/// (see the winit patch).
+const PIXELS_PER_ZOOM_STEP: f32 = if cfg!(target_os = "macos") { 3.0 } else { 40.0 };
+
+/// How many zoom steps a wheel event makes. A mouse wheel moves by whole
+/// lines, and a slow notch reported as a fraction of one still counts for
+/// a step; touchpads, and on macOS most mice, move by pixels.
+pub fn wheel_steps(delta: &ScrollDelta) -> f32 {
+    match *delta {
+        ScrollDelta::Lines { y, .. } if y != 0.0 => y.signum() * y.abs().max(1.0),
+        ScrollDelta::Lines { .. } => 0.0,
+        ScrollDelta::Pixels { y, .. } => y / PIXELS_PER_ZOOM_STEP,
+    }
+}
+
+impl<Message> PageCanvas<'_, Message> {
+    /// The cursor for markup tools, annotations and form fields.
+    fn editing_interaction(&self, x: f32, y: f32) -> Option<mouse::Interaction> {
+        let viewer = self.viewer;
+        if self.backdrop.is_some() {
+            return None;
+        }
+        match viewer.edit.tool {
+            Tool::Select => {}
+            Tool::Highlight(_) => return Some(mouse::Interaction::Text),
+            Tool::Area => {
+                let handle = viewer
+                    .dragged_handle()
+                    .or_else(|| viewer.area_handle_at(x, y).map(|(_, _, handle, _)| handle));
+                return Some(handle.map_or(mouse::Interaction::Crosshair, handle_interaction));
+            }
+            Tool::Redact => {
+                let handle = viewer
+                    .dragged_handle()
+                    .or_else(|| viewer.redaction_at(x, y).map(|(_, _, handle, _)| handle));
+                return Some(match handle {
+                    Some(Handle::Body) => mouse::Interaction::Idle,
+                    Some(handle) => handle_interaction(handle),
+                    None => mouse::Interaction::Crosshair,
+                });
+            }
+            _ => return Some(mouse::Interaction::Crosshair),
+        }
+        // A drag keeps its pointer, wherever it goes.
+        if let Some(handle) = viewer.dragged_handle() {
+            return Some(match handle {
+                Handle::Body => mouse::Interaction::Idle,
+                handle => handle_interaction(handle),
+            });
+        }
+        let per_pixel = 1.0 / super::layout::points_to_pixels(viewer.layout.zoom);
+        if let Some((page, annotation)) = viewer.selected_annotation() {
+            let point = viewer.layout.to_page(page, x, y)?;
+            match markup::hit_handle(annotation, point, markup::HANDLE_PIXELS * per_pixel) {
+                Some(Handle::Body) if markup::movable(annotation) => {
+                    return Some(mouse::Interaction::Idle);
+                }
+                Some(Handle::Body) | None => {}
+                Some(handle) => return Some(handle_interaction(handle)),
+            }
+        }
+        let (page, point) = viewer.layout.hit(x, y)?;
+        let markup = viewer.markup.get(&page)?;
+        let slop = markup::HIT_SLOP * per_pixel.max(1.0);
+        if markup::hit_annotation(&markup.annotations, point, slop).is_some() {
+            return Some(mouse::Interaction::Idle);
+        }
+        let field = markup
+            .fields
+            .iter()
+            .find(|field| field.rect.contains(point) && !field.read_only)?;
+        Some(match field.kind {
+            FieldKind::Text { .. } => mouse::Interaction::Text,
+            FieldKind::Button | FieldKind::Signature => return None,
+            _ => mouse::Interaction::Idle,
+        })
+    }
+}
+
+impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message> {
+    fn tag(&self) -> widget::tree::Tag {
+        widget::tree::Tag::of::<State>()
+    }
+
+    fn state(&self) -> widget::tree::State {
+        widget::tree::State::new(State::default())
+    }
+
+    fn size(&self) -> Size<Length> {
+        let content = self.viewer.layout.content;
+        Size::new(Length::Fixed(content.width), Length::Fixed(content.height))
+    }
+
+    fn layout(
+        &mut self,
+        _tree: &mut Tree,
+        _renderer: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let content = self.viewer.layout.content;
+        layout::Node::new(limits.resolve(
+            Length::Fixed(content.width),
+            Length::Fixed(content.height),
+            Size::new(content.width, content.height),
+        ))
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: Cursor,
+        _renderer: &iced::Renderer,
+        _clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        let state = tree.state.downcast_mut::<State>();
+        let bounds = layout.bounds();
+
+        // Report the visible area whenever it changes: scrolling and resizing.
+        let view = visible_area(bounds, viewport);
+        if state.reported_view != Some(view) && view.width > 0.0 && view.height > 0.0 {
+            state.reported_view = Some(view);
+            // The scroller reports precise offsets, including resizes, on redraw.
+            // Keep the canvas report for fitting content and for a changed
+            // translation already visible to input before that redraw.
+            let fits = bounds.width <= viewport.width && bounds.height <= viewport.height;
+            let previous = self.viewer.view;
+            if !self.scroller_reports {
+                if view != previous {
+                    shell.publish((self.on_message)(PdfMessage::ViewChanged(view)));
+                }
+            } else if (fits || (view.width, view.height) == (previous.width, previous.height))
+                && view != previous.drawn()
+            {
+                shell.publish((self.on_message)(PdfMessage::CanvasView(view)));
+            }
+        }
+
+        let to_document = |point: iced::Point| (point.x - bounds.x, point.y - bounds.y);
+        // The viewer's copy is a message behind: a press and its release
+        // that come together would otherwise leave a pan going.
+        #[cfg(target_os = "macos")]
+        if self.viewer.hand_drag.get() == HandDrag::Interrupted
+            || (self.viewer.hand_drag.get() == HandDrag::Held
+                && (!self.viewer.hand_active()
+                    || matches!(
+                        event,
+                        Event::Window(window::Event::Unfocused)
+                            | Event::Mouse(mouse::Event::CursorLeft)
+                    )))
+        {
+            self.viewer.hand_drag.set(HandDrag::Idle);
+            state.pan_from = None;
+            state.panning = Some(false);
+            shell.publish((self.on_message)(PdfMessage::Panning(false)));
+        }
+        let panning = state.panning.unwrap_or(self.viewer.panning());
+        let pointer = state.pointer;
+        match event {
+            Event::Mouse(mouse::Event::CursorMoved { position }) => {
+                state.pointer = Some(*position);
+                // A pinch zooms only over the page, not lists and sliders.
+                #[cfg(target_os = "macos")]
+                winit::platform::pinch::set_zooms(cursor.is_over(*viewport));
+                // A force click on a word looks it up, as in Preview. It
+                // comes as a cursor move with the place noted by winit.
+                #[cfg(target_os = "macos")]
+                if let Some(at) = winit::platform::force_click::take()
+                    && let Some(over) = cursor.position_over(*viewport)
+                {
+                    // The event has window coordinates; the cursor given to
+                    // this widget is already moved by the scroll offset.
+                    let (x, y) = (over.x - bounds.x, over.y - bounds.y);
+                    if self.viewer.link_at(x, y).is_some() {
+                        shell.publish((self.on_message)(PdfMessage::Peek { x, y }));
+                    } else {
+                        let _ = show_lookup_word(self.viewer, x, y, at);
+                    }
+                }
+            }
+            // Positions from before may be in another scale, or stale.
+            Event::Mouse(mouse::Event::CursorLeft) | Event::Window(window::Event::Rescaled(_)) => {
+                state.pointer = None;
+                #[cfg(target_os = "macos")]
+                winit::platform::pinch::set_zooms(false);
+            }
+            _ => {}
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(open) = self.on_context
+            && let Event::Mouse(mouse::Event::ButtonPressed(button)) = event
+            && super::context_macos::secondary(*button, state.modifiers)
+            && let Some(at) = cursor.position_over(*viewport)
+        {
+            let (x, y) = to_document(at);
+            if self.viewer.layout.hit(x, y).is_some() {
+                shell.publish(open(x, y));
+            }
+            shell.capture_event();
+            return;
+        }
+        // Middle click over a PDF word opens macOS Look Up without modifying
+        // selection, sending Command, activating Hand panning, following a
+        // link preview, or starting middle-button auto-scroll.
+        //
+        // Compute both the hit-test and native anchor from the press-time
+        // pointer (`state.pointer` translated by scroll offset) so a later
+        // pointer movement in the same event batch never picks an adjacent word.
+        #[cfg(target_os = "macos")]
+        let middle_point = || -> Option<(iced::Point, (f64, f64))> {
+            let scroll_x = (viewport.x - bounds.x).max(0.0);
+            let scroll_y = (viewport.y - bounds.y).max(0.0);
+            if let Some(win_p) = pointer {
+                let translated = iced::Point::new(win_p.x + scroll_x, win_p.y + scroll_y);
+                return viewport
+                    .contains(translated)
+                    .then_some((translated, (f64::from(win_p.x), f64::from(win_p.y))));
+            }
+            let over = cursor.position_over(*viewport)?;
+            let window_at = crate::lookup_macos::pointer_in_key_window()
+                .unwrap_or_else(|| (f64::from(over.x - scroll_x), f64::from(over.y - scroll_y)));
+            Some((over, window_at))
+        };
+        #[cfg(target_os = "macos")]
+        if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle)) = event
+            && let Some((over, window_at)) = middle_point()
+        {
+            if self.viewer.peek.is_some() {
+                let inside = peek_rect(self.viewer, bounds, viewport)
+                    .is_some_and(|rect| rect.contains(over));
+                if inside {
+                    shell.capture_event();
+                    return;
+                }
+                shell.publish((self.on_message)(PdfMessage::Unpeek));
+            }
+            let (x, y) = to_document(over);
+            let _ = show_lookup_word(self.viewer, x, y, window_at);
+            shell.capture_event();
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if let Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Middle)) = event
+            && middle_point().is_some()
+        {
+            shell.capture_event();
+            return;
+        }
+        if self.viewer.peek.is_some() {
+            match event {
+                // Hand can dismiss an open link preview, but its left press
+                // still belongs to the page pan below and cannot navigate.
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+                    if self.viewer.hand_active() =>
+                {
+                    shell.publish((self.on_message)(PdfMessage::Unpeek));
+                }
+                // A click in the peek goes there, one elsewhere closes it.
+                Event::Mouse(mouse::Event::ButtonPressed(_)) => {
+                    let inside = peek_rect(self.viewer, bounds, viewport)
+                        .zip(cursor.position())
+                        .is_some_and(|(rect, point)| rect.contains(point));
+                    shell.publish((self.on_message)(if inside {
+                        PdfMessage::OpenPeek
+                    } else {
+                        PdfMessage::Unpeek
+                    }));
+                    shell.capture_event();
+                    return;
+                }
+                Event::Mouse(mouse::Event::WheelScrolled { .. })
+                | Event::Keyboard(keyboard::Event::KeyPressed { .. }) => {
+                    shell.publish((self.on_message)(PdfMessage::Unpeek));
+                }
+                _ => {}
+            }
+        }
+        match event {
+            Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
+                // Compared with what this canvas last told the viewer, as
+                // the viewer's copy is a message behind: a key pressed and
+                // let go in one batch, as a pinch does with Command, would
+                // otherwise send the press and not the release.
+                if modifiers.shift() != state.shift.unwrap_or(self.viewer.shift()) {
+                    shell.publish((self.on_message)(PdfMessage::Shift(modifiers.shift())));
+                }
+                // With the command key, a drag pans and the pointer stays
+                // the plain arrow over text.
+                if modifiers.command() != state.command.unwrap_or(self.viewer.command()) {
+                    shell.publish((self.on_message)(PdfMessage::Command(modifiers.command())));
+                }
+                state.shift = Some(modifiers.shift());
+                state.command = Some(modifiers.command());
+                state.modifiers = *modifiers
+            }
+            // With the command key (Ctrl, ⌘ on macOS), dragging moves the
+            // view around whatever tool is chosen. On macOS, middle click
+            // over the PDF canvas triggers Look Up above instead of auto-scroll.
+            // The canvas's own record comes first: the viewer's copy is a
+            // message behind, so a click straight after the key went down
+            // would select text instead, and one straight after it came up
+            // would pan.
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+                if self.viewer.hand_active() || state.command.unwrap_or(self.viewer.command()) =>
+            {
+                if cursor.position_over(*viewport).is_some() {
+                    #[cfg(target_os = "macos")]
+                    self.viewer.hand_drag.set(if self.viewer.hand_active() {
+                        HandDrag::Held
+                    } else {
+                        HandDrag::Idle
+                    });
+                    state.pan_from = pointer;
+                    state.panning = Some(true);
+                    shell.publish((self.on_message)(PdfMessage::Panning(true)));
+                    shell.capture_event();
+                }
+            }
+            Event::Mouse(mouse::Event::CursorMoved { position }) if panning => {
+                if let Some(from) = state.pan_from.replace(*position) {
+                    // The content moves under the pointer, so scroll against it.
+                    let (dx, dy) = (from.x - position.x, from.y - position.y);
+                    if dx != 0.0 || dy != 0.0 {
+                        shell.publish((self.on_message)(PdfMessage::Pan { dx, dy }));
+                    }
+                    shell.capture_event();
+                }
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if panning => {
+                #[cfg(target_os = "macos")]
+                self.viewer.hand_drag.set(HandDrag::Idle);
+                state.pan_from = None;
+                state.panning = Some(false);
+                shell.publish((self.on_message)(PdfMessage::Panning(false)));
+                shell.capture_event();
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                let Some(position) = cursor.position_over(*viewport) else {
+                    return;
+                };
+                let click = Click::new(position, mouse::Button::Left, state.last_click);
+                state.last_click = Some(click);
+                state.pressed = true;
+                let clicks = match click.kind() {
+                    click::Kind::Single => 1,
+                    click::Kind::Double => 2,
+                    click::Kind::Triple => 3,
+                };
+                let (x, y) = to_document(position);
+                shell.publish((self.on_message)(PdfMessage::Press { x, y, clicks }));
+                shell.capture_event();
+            }
+            Event::Mouse(mouse::Event::CursorMoved { .. }) if state.pressed => {
+                // The event has window coordinates; the cursor given to this
+                // widget is already moved by the scroll offset. Past the
+                // view's edge the scrollable hands it on as levitating; a
+                // drag goes on following it there.
+                let Some(position) = cursor.land().position() else {
+                    return;
+                };
+                let (x, y) = to_document(position);
+                shell.publish((self.on_message)(PdfMessage::Drag { x, y }));
+            }
+            // A drag out of the window took the pointer, and with it the
+            // release; the press is over.
+            Event::Mouse(mouse::Event::CursorLeft) if state.pressed => {
+                state.pressed = false;
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
+                state.pressed = false;
+                let (x, y) = cursor.land().position().map_or((0.0, 0.0), to_document);
+                shell.publish((self.on_message)(PdfMessage::Release { x, y }));
+            }
+            // A wheel or touchpad brushed during a pan would zoom about the
+            // pointer and throw the view; the drag keeps it.
+            Event::Mouse(mouse::Event::WheelScrolled { .. }) if panning => {
+                shell.capture_event();
+            }
+            Event::Mouse(mouse::Event::WheelScrolled { delta }) if state.modifiers.command() => {
+                let Some(position) = cursor.position_over(*viewport) else {
+                    return;
+                };
+                let lines = wheel_steps(delta);
+                if lines != 0.0 {
+                    let factor = LINE_SCROLL_ZOOM.powf(lines);
+                    let anchor = (position.x - viewport.x, position.y - viewport.y);
+                    shell.publish((self.on_message)(PdfMessage::Zoom(Zoom::By {
+                        factor,
+                        anchor,
+                    })));
+                }
+                shell.capture_event();
+            }
+            Event::Window(window::Event::RedrawRequested(_)) => {}
+            _ => {}
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: Cursor,
+        viewport: &Rectangle,
+        _renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        let state = tree.state.downcast_ref::<State>();
+        // A closed hand while panning, an open one with the command key
+        // held, as a drag will pan.
+        if state.panning.unwrap_or(self.viewer.panning()) {
+            return mouse::Interaction::Grabbing;
+        }
+        if (self.viewer.command() || self.viewer.hand_active()) && cursor.is_over(*viewport) {
+            return mouse::Interaction::Grab;
+        }
+        let Some(position) = cursor.position_over(*viewport) else {
+            return mouse::Interaction::None;
+        };
+        let bounds = layout.bounds();
+        let (x, y) = (position.x - bounds.x, position.y - bounds.y);
+        if let Some(interaction) = self.editing_interaction(x, y) {
+            return interaction;
+        }
+        if self.viewer.link_at(x, y).is_some() {
+            // A pointing hand over links, as in Preview and browsers. The
+            // vendored winit shows the arrow for `Pointer`, which iced's
+            // buttons ask for, and the pointing hand for `Alias`.
+            mouse::Interaction::Alias
+        } else if self.viewer.is_over_text(x, y) {
+            mouse::Interaction::Text
+        } else {
+            mouse::Interaction::None
+        }
+    }
+
+    fn draw(
+        &self,
+        _tree: &Tree,
+        renderer: &mut iced::Renderer,
+        theme: &Theme,
+        _style: &renderer::Style,
+        layout: Layout<'_>,
+        _cursor: Cursor,
+        viewport: &Rectangle,
+    ) {
+        use iced::advanced::Renderer as _;
+        use iced::advanced::image::Renderer as _;
+
+        let bounds = layout.bounds();
+        let viewer = self.viewer;
+        if let Some(color) = self.backdrop {
+            renderer.fill_quad(
+                Quad {
+                    bounds: *viewport,
+                    ..Quad::default()
+                },
+                Background::Color(color),
+            );
+        }
+        let view = visible_area(bounds, viewport);
+        let scale = viewer.render_scale();
+        let points_to_pixels = scale / viewer.device_scale;
+        let palette = theme.extended_palette();
+        let selection_color = Color {
+            a: 0.35,
+            ..palette.primary.base.color
+        };
+
+        let pages: Vec<(usize, Rectangle)> = viewer
+            .layout
+            .visible_pages(&view)
+            .into_iter()
+            .filter_map(|page| {
+                let area = viewer.layout.page_area(page)?;
+                Some((
+                    page,
+                    snapped_page(bounds, viewport, &area, viewer.device_scale),
+                ))
+            })
+            .collect();
+
+        // Previews and tiles share the linear filter: iced batches images by
+        // filter method, which would otherwise reorder them.
+        for &(page, page_rect) in &pages {
+            let shadow = if self.backdrop.is_some() {
+                Shadow::default()
+            } else {
+                crate::ui::elevation::shadow(&crate::ui::Scheme::of(theme), 2)
+            };
+            // Quads soften their edges over about a pixel, so the white
+            // backing sits a device pixel inside the page, where the tiles
+            // drawn over it hide that edge.
+            let inset = 1.0 / viewer.device_scale.max(0.01);
+            renderer.fill_quad(
+                Quad {
+                    bounds: Rectangle {
+                        x: page_rect.x + inset,
+                        y: page_rect.y + inset,
+                        width: (page_rect.width - 2.0 * inset).max(0.0),
+                        height: (page_rect.height - 2.0 * inset).max(0.0),
+                    },
+                    border: Border::default(),
+                    shadow,
+                    snap: false,
+                },
+                Background::Color(Color::WHITE),
+            );
+            let area = viewer.layout.page_area(page).unwrap_or_default();
+            let tiles: Vec<_> = visible_tiles(&area, &view, viewer.device_scale)
+                .into_iter()
+                .map(|tile| {
+                    let rect = Rectangle::new(
+                        iced::Point::new(
+                            page_rect.x + tile.x as f32 / viewer.device_scale,
+                            page_rect.y + tile.y as f32 / viewer.device_scale,
+                        ),
+                        Size::new(
+                            tile.width as f32 / viewer.device_scale,
+                            tile.height as f32 / viewer.device_scale,
+                        ),
+                    );
+                    (rect, viewer.tile(&viewer.tile_key(page, &tile)))
+                })
+                .collect();
+            // While tiles render, as after a zoom, the page's tiles from the
+            // zooms before stand in, over its preview for what they miss.
+            if tiles.iter().any(|(_, handle)| handle.is_none()) {
+                if let Some(preview) = viewer.previews.get(&page) {
+                    renderer.draw_image(
+                        Image::new(preview.clone()).filter_method(FilterMethod::Linear),
+                        page_rect,
+                        *viewport,
+                    );
+                }
+                for (pixels, scale, handle) in viewer.stand_in_tiles(page) {
+                    let per_pixel = points_to_pixels / scale;
+                    let rect = Rectangle::new(
+                        iced::Point::new(
+                            page_rect.x + pixels.x as f32 * per_pixel,
+                            page_rect.y + pixels.y as f32 * per_pixel,
+                        ),
+                        Size::new(
+                            pixels.width as f32 * per_pixel,
+                            pixels.height as f32 * per_pixel,
+                        ),
+                    );
+                    if rect.intersects(viewport) {
+                        prev_frame_timing::tile(handle.id());
+                        renderer.draw_image(
+                            Image::new(handle.clone()).filter_method(FilterMethod::Linear),
+                            rect,
+                            *viewport,
+                        );
+                    }
+                }
+            }
+            for (rect, handle) in tiles {
+                if let Some(handle) = handle {
+                    prev_frame_timing::tile(handle.id());
+                    renderer.draw_image(
+                        Image::new(handle.clone()).filter_method(FilterMethod::Linear),
+                        rect,
+                        *viewport,
+                    );
+                }
+            }
+            // An annotation being moved: the page without it where it was,
+            // then the annotation where it is going.
+            if let Some((without, from, alone, to)) = viewer.lift_images(page) {
+                let on_page = |rect: prev_pdf::geometry::Rect| {
+                    Rectangle::new(
+                        iced::Point::new(
+                            page_rect.x + rect.x0 * points_to_pixels,
+                            page_rect.y + rect.y0 * points_to_pixels,
+                        ),
+                        Size::new(
+                            rect.width() * points_to_pixels,
+                            rect.height() * points_to_pixels,
+                        ),
+                    )
+                };
+                for (handle, rect) in [(without, from), (alone, to)] {
+                    renderer.draw_image(
+                        Image::new(handle.clone()).filter_method(FilterMethod::Linear),
+                        on_page(rect),
+                        page_rect,
+                    );
+                }
+            }
+        }
+
+        // Quads draw before images within a layer, so highlights need their own.
+        renderer.with_layer(*viewport, |renderer| {
+            for &(page, page_rect) in &pages {
+                let to_screen = |rect: prev_pdf::geometry::Rect| {
+                    Rectangle::new(
+                        iced::Point::new(
+                            page_rect.x + rect.x0 * points_to_pixels,
+                            page_rect.y + rect.y0 * points_to_pixels,
+                        ),
+                        Size::new(
+                            rect.width() * points_to_pixels,
+                            rect.height() * points_to_pixels,
+                        ),
+                    )
+                };
+                for (rect, current) in viewer.page_matches(page) {
+                    let color = if current {
+                        Color::from_rgba8(255, 150, 0, 0.55)
+                    } else {
+                        Color::from_rgba8(255, 230, 0, 0.45)
+                    };
+                    renderer.fill_quad(
+                        Quad {
+                            bounds: to_screen(rect),
+                            ..Quad::default()
+                        },
+                        Background::Color(color),
+                    );
+                }
+                // An area an agent points at, outlined in the accent.
+                if let Some((pointed_page, rect, _)) = viewer.pointed
+                    && pointed_page == page
+                {
+                    let accent = theme.palette().primary;
+                    // Room around the area, and a shadow that sets the
+                    // outline off on light and dark pages alike.
+                    let bounds = to_screen(rect).expand(6.0);
+                    renderer.fill_quad(
+                        Quad {
+                            bounds,
+                            border: Border {
+                                color: accent,
+                                width: 4.0,
+                                radius: 8.0.into(),
+                            },
+                            shadow: Shadow {
+                                color: Color::from_rgba8(0, 0, 0, 0.45),
+                                offset: iced::Vector::ZERO,
+                                blur_radius: 10.0,
+                            },
+                            ..Quad::default()
+                        },
+                        Background::Color(Color { a: 0.15, ..accent }),
+                    );
+                }
+                // Fillable form fields get Preview's light blue tint.
+                if viewer.edit.tool == Tool::Select
+                    && self.backdrop.is_none()
+                    && let Some(markup) = viewer.markup.get(&page)
+                {
+                    for field in markup.fields.iter().filter(|field| {
+                        !field.read_only
+                            && !matches!(field.kind, FieldKind::Button | FieldKind::Signature)
+                    }) {
+                        let bounds = to_screen(field.rect);
+                        // Radio buttons are round, so their tint is too.
+                        let radius = if field.kind == FieldKind::Radio {
+                            bounds.width.min(bounds.height) / 2.0
+                        } else {
+                            0.0
+                        };
+                        renderer.fill_quad(
+                            Quad {
+                                bounds,
+                                border: Border {
+                                    radius: radius.into(),
+                                    ..Border::default()
+                                },
+                                ..Quad::default()
+                            },
+                            Background::Color(Color::from_rgba8(80, 140, 255, 0.12)),
+                        );
+                    }
+                }
+                if let (Some(selection), Some(text)) =
+                    (viewer.page_selection(page), viewer.texts.get(&page))
+                {
+                    for rect in text.highlight(selection) {
+                        renderer.fill_quad(
+                            Quad {
+                                bounds: to_screen(rect),
+                                ..Quad::default()
+                            },
+                            Background::Color(selection_color),
+                        );
+                    }
+                }
+            }
+        });
+
+        if self.backdrop.is_some() {
+            return;
+        }
+        // Annotations being made or moved, and the selection, as vector
+        // geometry above everything else.
+        use iced::advanced::graphics::geometry::Renderer as _;
+        let accent = crate::ui::Scheme::of(theme).primary;
+        let mut frame = iced::widget::canvas::Frame::new(renderer, viewport.size());
+        let mapping_for = |page: usize| {
+            let (_, page_rect) = pages.iter().find(|(visible, _)| *visible == page)?;
+            Some(Mapping {
+                origin: iced::Point::new(page_rect.x - viewport.x, page_rect.y - viewport.y),
+                scale: points_to_pixels,
+            })
+        };
+        let preview = viewer.preview();
+        // A moved annotation shows as its own image. Until that is ready it
+        // stays as the page shows it, rather than as an outline, which is
+        // all text boxes and images would get here.
+        let lifted = |page: usize, id: &str| {
+            viewer
+                .edit
+                .lift
+                .as_ref()
+                .is_some_and(|lift| lift.page == page && lift.id == id)
+        };
+        // Redaction marks have no outline of their own; the selected one
+        // gets its handles with it below.
+        let selected = viewer.selected_annotation();
+        for (page, _) in pages.iter() {
+            let (Some(markup), Some(mapping)) = (viewer.markup.get(page), mapping_for(*page))
+            else {
+                continue;
+            };
+            for mark in &markup.annotations {
+                let chosen =
+                    selected.is_some_and(|(at, chosen)| at == *page && chosen.id == mark.id);
+                if mark.kind == Kind::Redact && !chosen {
+                    overlay::redaction_outline(&mut frame, mark, &mapping, viewer.device_scale);
+                }
+            }
+        }
+        if let Some((page, annotation)) = &preview
+            && let Some(mapping) = mapping_for(*page)
+            && !lifted(*page, &annotation.id)
+        {
+            overlay::paint(&mut frame, annotation, &mapping, viewer.device_scale);
+        }
+        if let Some((page, annotation)) = viewer.selected_annotation()
+            && let Some(mapping) = mapping_for(page)
+        {
+            let shown = match &preview {
+                Some((_, moved)) if moved.id == annotation.id => moved,
+                _ => annotation,
+            };
+            if viewer.edit.text.is_none() {
+                overlay::selection(&mut frame, shown, &mapping, viewer.device_scale);
+            }
+        }
+        if let Some((page, area, handles)) = viewer.shown_area()
+            && let Some(mapping) = mapping_for(page)
+        {
+            overlay::area(
+                &mut frame,
+                area,
+                &mapping,
+                accent,
+                handles,
+                viewer.device_scale,
+            );
+        }
+        let geometry = frame.into_geometry();
+        renderer.with_layer(*viewport, |renderer| {
+            renderer.with_translation(iced::Vector::new(viewport.x, viewport.y), |renderer| {
+                renderer.draw_geometry(geometry);
+            });
+        });
+        // A link's peek, as a card over everything.
+        if let Some(rect) = peek_rect(viewer, bounds, viewport)
+            && let Some(image) = viewer.peek.as_ref().and_then(|peek| peek.image.clone())
+        {
+            let scheme = crate::ui::Scheme::of(theme);
+            renderer.with_layer(*viewport, |renderer| {
+                let pad = 6.0;
+                renderer.fill_quad(
+                    Quad {
+                        bounds: Rectangle {
+                            x: rect.x - pad,
+                            y: rect.y - pad,
+                            width: rect.width + 2.0 * pad,
+                            height: rect.height + 2.0 * pad,
+                        },
+                        border: Border {
+                            color: scheme.outline_variant,
+                            width: 1.0,
+                            radius: 14.0.into(),
+                        },
+                        shadow: crate::ui::elevation::shadow(&scheme, 3),
+                        snap: false,
+                    },
+                    Background::Color(Color::WHITE),
+                );
+                renderer.draw_image(
+                    Image::new(image).filter_method(FilterMethod::Linear),
+                    rect,
+                    rect,
+                );
+            });
+        }
+    }
+}
+
+impl<'a, Message: 'a> From<PageCanvas<'a, Message>> for Element<'a, Message> {
+    fn from(canvas: PageCanvas<'a, Message>) -> Self {
+        Element::new(canvas)
+    }
+}
+
+/// The pointer over a handle that reshapes an annotation.
+pub fn handle_interaction(handle: Handle) -> mouse::Interaction {
+    match handle {
+        Handle::Edge { x: 0, .. } => mouse::Interaction::ResizingVertically,
+        Handle::Edge { y: 0, .. } => mouse::Interaction::ResizingHorizontally,
+        Handle::Edge { x, y } if x == y => mouse::Interaction::ResizingDiagonallyDown,
+        Handle::Edge { .. } => mouse::Interaction::ResizingDiagonallyUp,
+        Handle::LineStart | Handle::LineEnd | Handle::Body => mouse::Interaction::Crosshair,
+    }
+}
+
+/// A page's rectangle, moved and sized to whole device pixels on screen:
+/// its tiles are drawn pixel for pixel, so no edge falls between pixels
+/// and lets the shadow behind the page show. The scrollable draws the
+/// content moved by `viewport - bounds`, which the snapping must include.
+/// Where a link's peek shows: under the force-clicked point, or above it
+/// when there is no room below, kept inside the view.
+fn peek_rect(viewer: &PdfViewer, bounds: Rectangle, viewport: &Rectangle) -> Option<Rectangle> {
+    let peek = viewer.peek.as_ref()?;
+    peek.image.as_ref()?;
+    let (page_width, depth) = peek.size;
+    let width = crate::pdf::viewer::PEEK_WIDTH
+        .min(viewport.width - 24.0)
+        .max(80.0);
+    let height = width * depth / page_width.max(1.0);
+    let (x, y) = (bounds.x + peek.anchor.0, bounds.y + peek.anchor.1);
+    let left = (x - 40.0).clamp(
+        viewport.x + 12.0,
+        (viewport.x + viewport.width - width - 12.0).max(viewport.x),
+    );
+    let below = y + 16.0;
+    let top = if below + height <= viewport.y + viewport.height - 12.0 {
+        below
+    } else {
+        (y - 16.0 - height).max(viewport.y + 12.0)
+    };
+    Some(Rectangle::new(
+        iced::Point::new(left, top),
+        Size::new(width, height),
+    ))
+}
+
+fn snapped_page(
+    bounds: Rectangle,
+    viewport: &Rectangle,
+    area: &Area,
+    device_scale: f32,
+) -> Rectangle {
+    let device_scale = device_scale.max(0.01);
+    let (shift_x, shift_y) = (viewport.x - bounds.x, viewport.y - bounds.y);
+    let snap = |content: f32, shift: f32| {
+        ((content - shift) * device_scale).round() / device_scale + shift
+    };
+    let x = snap(bounds.x + area.x, shift_x);
+    let y = snap(bounds.y + area.y, shift_y);
+    // As `visible_tiles` counts the page's pixels.
+    let width = (area.width * device_scale - 0.01).ceil();
+    let height = (area.height * device_scale - 0.01).ceil();
+    Rectangle::new(
+        iced::Point::new(x, y),
+        Size::new(width / device_scale, height / device_scale),
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn show_lookup_word(viewer: &PdfViewer, x: f32, y: f32, at: (f64, f64)) -> bool {
+    let Some((word, origin, height)) = viewer.word_at(x, y) else {
+        return false;
+    };
+    let view = (
+        at.0 + f64::from(origin.0 - x),
+        at.1 + f64::from(origin.1 - y),
+    );
+    crate::lookup_macos::show(&word, view, f64::from(height / 1.2));
+    true
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod lookup_tests {
+    use super::*;
+    use iced::advanced::widget::operation;
+    use iced::widget::{container, scrollable};
+    use iced_runtime::user_interface::{Cache, UserInterface};
+    use prev_pdf::geometry::{Point, Rect};
+    use prev_pdf::text::{TextChar, TextLayout, TextLine};
+
+    #[derive(Debug, Clone)]
+    enum TestMsg {
+        Pdf(PdfMessage),
+        Context(f32, f32),
+    }
+
+    fn two_page_pdf_with_word() -> (tempfile::TempDir, PdfViewer) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lookup.pdf");
+        // Minimal two-page PDF (612 x 792 pt each).
+        let mut out = Vec::new();
+        out.extend_from_slice(b"%PDF-1.4\n");
+        let mut offsets = vec![0usize];
+        let mut obj = |body: &str| {
+            offsets.push(out.len());
+            let id = offsets.len() - 1;
+            out.extend_from_slice(format!("{id} 0 obj\n{body}\nendobj\n").as_bytes());
+        };
+        obj("<< /Type /Catalog /Pages 2 0 R >>");
+        obj("<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>");
+        obj("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>");
+        obj("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>");
+        let xref = out.len();
+        out.extend_from_slice(format!("xref\n0 {}\n", offsets.len()).as_bytes());
+        out.extend_from_slice(b"0000000000 65535 f \n");
+        for offset in &offsets[1..] {
+            out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        out.extend_from_slice(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+                offsets.len()
+            )
+            .as_bytes(),
+        );
+        std::fs::write(&path, out).unwrap();
+
+        let (handle, opened) = prev_pdf::worker::DocumentHandle::open(
+            std::sync::Arc::new(prev_pdf::mupdf_engine::MupdfEngine),
+            path,
+        );
+        let prev_pdf::worker::Opened::Ready(info) =
+            iced::futures::executor::block_on(opened).unwrap().unwrap()
+        else {
+            panic!("expected unlocked PDF");
+        };
+        let mut viewer = PdfViewer::new(handle, info, prev_pdf::worker::RenderPool::new(1));
+        let _ = viewer.update(PdfMessage::ViewChanged(Area {
+            x: 0.0,
+            y: 0.0,
+            width: 700.0,
+            height: 600.0,
+        }));
+        // Put selectable text on page 1 (second sheet) so scrolled-page coordinates are exercised.
+        let chars: Vec<TextChar> = "Aldosterone regulates sodium"
+            .chars()
+            .enumerate()
+            .map(|(i, character)| TextChar {
+                character,
+                quad: Rect::new(80.0 + i as f32 * 8.0, 120.0, 88.0 + i as f32 * 8.0, 135.0).into(),
+            })
+            .collect();
+        viewer.texts.insert(
+            1,
+            std::sync::Arc::new(TextLayout {
+                lines: vec![TextLine {
+                    bounds: Rect::new(80.0, 120.0, 304.0, 135.0),
+                    chars,
+                }],
+            }),
+        );
+        (dir, viewer)
+    }
+
+    #[test]
+    fn middle_click_looks_up_word_on_scrolled_page_without_selection_command_or_panning() {
+        use iced::advanced::renderer::Headless;
+
+        let (_dir, viewer) = two_page_pdf_with_word();
+        let scroll_id = iced::widget::Id::unique();
+        let sidebar = 180.0_f32;
+        let top_bar = 54.0_f32;
+        let window_size = Size::new(sidebar + 700.0, top_bar + 600.0);
+        let scroll_y = 950.0_f32;
+
+        // Place page 1's word "Aldosterone" in view by scrolling down 950 pt.
+        let (doc_x, doc_y) = viewer
+            .layout
+            .to_document(1, Point::new(110.0, 127.0))
+            .unwrap();
+        let (_, expected_origin, expected_height) = viewer.word_at(doc_x, doc_y).unwrap();
+        let win_x = sidebar + doc_x;
+        let win_y = top_bar + doc_y - scroll_y;
+        assert!(
+            win_y > top_bar + 10.0 && win_y < window_size.height - 10.0,
+            "test word should be visible on scrolled page: win_y={win_y}"
+        );
+
+        fn build<'a>(
+            viewer: &'a PdfViewer,
+            scroll_id: &iced::widget::Id,
+            top_bar: f32,
+            sidebar: f32,
+        ) -> Element<'a, TestMsg> {
+            let mut canvas = PageCanvas::new(viewer, TestMsg::Pdf, true);
+            canvas.on_context = Some(TestMsg::Context);
+            let scroller = scrollable(canvas)
+                .id(scroll_id.clone())
+                .width(iced::Length::Fill)
+                .height(iced::Length::Fill);
+            container(scroller)
+                .padding(iced::Padding {
+                    top: top_bar,
+                    right: 0.0,
+                    bottom: 0.0,
+                    left: sidebar,
+                })
+                .width(iced::Length::Fill)
+                .height(iced::Length::Fill)
+                .into()
+        }
+        let build = |viewer| build(viewer, &scroll_id, top_bar, sidebar);
+
+        let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
+            crate::ui::font::TEXT,
+            iced::Pixels(14.0),
+            Some("tiny-skia"),
+        ))
+        .unwrap();
+        let mut cache = Cache::default();
+
+        // Scroll the real iced scrollable to y = 950.
+        let mut ui = UserInterface::build(build(&viewer), window_size, cache, &mut renderer);
+        let mut op = operation::scrollable::scroll_to(
+            scroll_id.clone(),
+            scrollable::AbsoluteOffset {
+                x: Some(0.0),
+                y: Some(scroll_y),
+            },
+        );
+        ui.operate(&renderer, &mut op);
+        cache = ui.into_cache();
+
+        // 1. Middle click over "Aldosterone" with NO text selected.
+        let _ = crate::lookup_macos::take_recorded();
+        let point = iced::Point::new(win_x, win_y);
+        let mut ui = UserInterface::build(build(&viewer), window_size, cache, &mut renderer);
+        let mut messages = Vec::new();
+        let (_, statuses) = ui.update(
+            &[
+                Event::Mouse(mouse::Event::CursorMoved { position: point }),
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle)),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Middle)),
+            ],
+            Cursor::Available(point),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        cache = ui.into_cache();
+
+        assert_eq!(statuses[1], iced::event::Status::Captured);
+        let calls = crate::lookup_macos::take_recorded();
+        assert_eq!(
+            calls.len(),
+            1,
+            "expected exactly one Look Up call: {calls:?}"
+        );
+        assert_eq!(calls[0].0, "Aldosterone");
+        let expected_win_origin_x = f64::from(win_x + (expected_origin.0 - doc_x));
+        let expected_win_origin_y = f64::from(win_y + (expected_origin.1 - doc_y));
+        assert!((calls[0].1.0 - expected_win_origin_x).abs() < 0.01);
+        assert!((calls[0].1.1 - expected_win_origin_y).abs() < 0.01);
+        assert!((calls[0].2 - f64::from(expected_height / 1.2)).abs() < 0.01);
+        assert!(
+            !messages.iter().any(|m| matches!(
+                m,
+                TestMsg::Pdf(
+                    PdfMessage::Command(_)
+                        | PdfMessage::Panning(_)
+                        | PdfMessage::Press { .. }
+                        | PdfMessage::Pan { .. }
+                ) | TestMsg::Context(_, _)
+            )),
+            "Middle click must not trigger Command, panning, selection, or context menu: {messages:?}"
+        );
+        assert!(viewer.selection.is_none());
+        assert!(!viewer.panning());
+        assert!(!viewer.command());
+
+        // 2. Middle click outside text (blank margin) leaves document alone and opens no Look Up.
+        let blank = iced::Point::new(sidebar + 20.0, top_bar + 40.0);
+        let mut ui = UserInterface::build(build(&viewer), window_size, cache, &mut renderer);
+        let mut messages = Vec::new();
+        let (_, statuses) = ui.update(
+            &[
+                Event::Mouse(mouse::Event::CursorMoved { position: blank }),
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle)),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Middle)),
+            ],
+            Cursor::Available(blank),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        cache = ui.into_cache();
+        assert_eq!(statuses[1], iced::event::Status::Captured);
+        assert!(crate::lookup_macos::take_recorded().is_empty());
+        assert!(
+            !messages.iter().any(|m| matches!(
+                m,
+                TestMsg::Pdf(
+                    PdfMessage::Command(_)
+                        | PdfMessage::Panning(_)
+                        | PdfMessage::Press { .. }
+                        | PdfMessage::Pan { .. }
+                )
+            )),
+            "Middle click outside text must leave document alone: {messages:?}"
+        );
+
+        // 3. Controls: left-button press still starts selection, right-click opens context menu,
+        // Command+left starts panning, and genuine Force Click opens Look Up.
+        let mut ui = UserInterface::build(build(&viewer), window_size, cache, &mut renderer);
+        let mut messages = Vec::new();
+        let _ = ui.update(
+            &[
+                Event::Mouse(mouse::Event::CursorMoved { position: point }),
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+            ],
+            Cursor::Available(point),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        cache = ui.into_cache();
+        assert!(
+            messages
+                .iter()
+                .any(|m| matches!(m, TestMsg::Pdf(PdfMessage::Press { .. })))
+        );
+
+        let mut ui = UserInterface::build(build(&viewer), window_size, cache, &mut renderer);
+        let mut messages = Vec::new();
+        let _ = ui.update(
+            &[Event::Mouse(mouse::Event::ButtonPressed(
+                mouse::Button::Right,
+            ))],
+            Cursor::Available(point),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        cache = ui.into_cache();
+        assert!(messages.iter().any(|m| matches!(
+            m,
+            TestMsg::Context(x, y) if (*x - doc_x).abs() < 1.0 && (*y - doc_y).abs() < 1.0
+        )));
+
+        let mut ui = UserInterface::build(build(&viewer), window_size, cache, &mut renderer);
+        let mut messages = Vec::new();
+        let _ = ui.update(
+            &[
+                Event::Keyboard(keyboard::Event::ModifiersChanged(Modifiers::COMMAND)),
+                Event::Mouse(mouse::Event::CursorMoved { position: point }),
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+                Event::Keyboard(keyboard::Event::ModifiersChanged(Modifiers::empty())),
+            ],
+            Cursor::Available(point),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        let _ = ui.into_cache();
+        assert!(
+            messages
+                .iter()
+                .any(|m| matches!(m, TestMsg::Pdf(PdfMessage::Panning(true))))
+        );
+
+        // Shared Force Click / Middle Click word-lookup helper places the popover on the word.
+        let _ = crate::lookup_macos::take_recorded();
+        assert!(show_lookup_word(
+            &viewer,
+            doc_x,
+            doc_y,
+            (f64::from(win_x), f64::from(win_y))
+        ));
+        let force_calls = crate::lookup_macos::take_recorded();
+        assert_eq!(force_calls.len(), 1);
+        assert_eq!(force_calls[0].0, "Aldosterone");
+        assert!((force_calls[0].1.0 - expected_win_origin_x).abs() < 0.01);
+        assert!((force_calls[0].1.1 - expected_win_origin_y).abs() < 0.01);
+    }
+
+    #[test]
+    fn middle_click_uses_press_time_position_and_respects_open_link_preview() {
+        use iced::advanced::renderer::Headless;
+
+        let (_dir, mut viewer) = two_page_pdf_with_word();
+        let scroll_id = iced::widget::Id::unique();
+        let sidebar = 143.0_f32;
+        let top_bar = 61.0_f32;
+        let window_size = Size::new(sidebar + 700.0, top_bar + 600.0);
+        let scroll_y = 950.0_f32;
+
+        // "Aldosterone" occupies x=80..168, space 168..176, "regulates" 176..248 on page 1.
+        let (doc_press_x, doc_press_y) = viewer
+            .layout
+            .to_document(1, Point::new(164.0, 127.0))
+            .unwrap();
+        let (doc_after_x, doc_after_y) = viewer
+            .layout
+            .to_document(1, Point::new(180.0, 127.0))
+            .unwrap();
+        let (word_press, expected_origin, _) = viewer.word_at(doc_press_x, doc_press_y).unwrap();
+        assert_eq!(word_press, "Aldosterone");
+        assert_eq!(
+            viewer.word_at(doc_after_x, doc_after_y).unwrap().0,
+            "regulates"
+        );
+
+        let press_win = iced::Point::new(sidebar + doc_press_x, top_bar + doc_press_y - scroll_y);
+        let after_win = iced::Point::new(sidebar + doc_after_x, top_bar + doc_after_y - scroll_y);
+
+        fn build<'a>(
+            viewer: &'a PdfViewer,
+            scroll_id: &iced::widget::Id,
+            top_bar: f32,
+            sidebar: f32,
+        ) -> Element<'a, TestMsg> {
+            let mut canvas = PageCanvas::new(viewer, TestMsg::Pdf, true);
+            canvas.on_context = Some(TestMsg::Context);
+            let scroller = scrollable(canvas)
+                .id(scroll_id.clone())
+                .width(iced::Length::Fill)
+                .height(iced::Length::Fill);
+            container(scroller)
+                .padding(iced::Padding {
+                    top: top_bar,
+                    right: 0.0,
+                    bottom: 0.0,
+                    left: sidebar,
+                })
+                .width(iced::Length::Fill)
+                .height(iced::Length::Fill)
+                .into()
+        }
+
+        let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
+            crate::ui::font::TEXT,
+            iced::Pixels(14.0),
+            Some("tiny-skia"),
+        ))
+        .unwrap();
+        let mut cache = Cache::default();
+
+        let mut ui = UserInterface::build(
+            build(&viewer, &scroll_id, top_bar, sidebar),
+            window_size,
+            cache,
+            &mut renderer,
+        );
+        let mut op = operation::scrollable::scroll_to(
+            scroll_id.clone(),
+            scrollable::AbsoluteOffset {
+                x: Some(0.0),
+                y: Some(scroll_y),
+            },
+        );
+        ui.operate(&renderer, &mut op);
+        cache = ui.into_cache();
+
+        // 1. Press on the end of "Aldosterone", then move onto "regulates" in the SAME batch.
+        // Batch cursor reflects `after_win`, but Look Up must use press-time `press_win`.
+        let _ = crate::lookup_macos::take_recorded();
+        let mut ui = UserInterface::build(
+            build(&viewer, &scroll_id, top_bar, sidebar),
+            window_size,
+            cache,
+            &mut renderer,
+        );
+        let mut messages = Vec::new();
+        let (_, statuses) = ui.update(
+            &[
+                Event::Mouse(mouse::Event::CursorMoved {
+                    position: press_win,
+                }),
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle)),
+                Event::Mouse(mouse::Event::CursorMoved {
+                    position: after_win,
+                }),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Middle)),
+            ],
+            Cursor::Available(after_win),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        cache = ui.into_cache();
+        assert_eq!(statuses[1], iced::event::Status::Captured);
+        let calls = crate::lookup_macos::take_recorded();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "Aldosterone");
+        let expected_win_x = f64::from(press_win.x + (expected_origin.0 - doc_press_x));
+        let expected_win_y = f64::from(press_win.y + (expected_origin.1 - doc_press_y));
+        assert!((calls[0].1.0 - expected_win_x).abs() < 0.01);
+        assert!((calls[0].1.1 - expected_win_y).abs() < 0.01);
+
+        // 2. Open a link preview positioned below y=300 on page 1 (above y=127 stays exposed).
+        let (anchor_x, anchor_y) = viewer
+            .layout
+            .to_document(1, Point::new(140.0, 260.0))
+            .unwrap();
+        viewer.links.insert(
+            1,
+            vec![prev_pdf::engine::Link {
+                bounds: Rect::new(120.0, 250.0, 180.0, 270.0),
+                target: prev_pdf::engine::LinkTarget::Page {
+                    index: 0,
+                    point: None,
+                },
+            }],
+        );
+        let _ = viewer.update(PdfMessage::Peek {
+            x: anchor_x,
+            y: anchor_y,
+        });
+        let peek = viewer.peek.as_mut().expect("peek should open");
+        peek.size = (612.0, 180.0);
+        peek.image = Some(iced::widget::image::Handle::from_rgba(1, 1, vec![255; 4]));
+
+        let bounds = Rectangle::new(
+            iced::Point::new(sidebar, top_bar),
+            Size::new(viewer.layout.content.width, viewer.layout.content.height),
+        );
+        let viewport = Rectangle::new(
+            iced::Point::new(sidebar, top_bar + scroll_y),
+            Size::new(700.0, 600.0),
+        );
+        let rect = peek_rect(&viewer, bounds, &viewport).expect("peek rect should exist");
+        let inside_win = iced::Point::new(
+            rect.x + rect.width / 2.0,
+            rect.y + rect.height / 2.0 - scroll_y,
+        );
+
+        // 2a. Middle click INSIDE the preview must NOT follow the link (no OpenPeek).
+        let _ = crate::lookup_macos::take_recorded();
+        let mut ui = UserInterface::build(
+            build(&viewer, &scroll_id, top_bar, sidebar),
+            window_size,
+            cache,
+            &mut renderer,
+        );
+        let mut messages = Vec::new();
+        let (_, statuses) = ui.update(
+            &[
+                Event::Mouse(mouse::Event::CursorMoved {
+                    position: inside_win,
+                }),
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle)),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Middle)),
+            ],
+            Cursor::Available(inside_win),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        cache = ui.into_cache();
+        assert_eq!(statuses[1], iced::event::Status::Captured);
+        assert!(
+            !messages
+                .iter()
+                .any(|m| matches!(m, TestMsg::Pdf(PdfMessage::OpenPeek))),
+            "middle click inside peek must not navigate: {messages:?}"
+        );
+        assert!(crate::lookup_macos::take_recorded().is_empty());
+
+        // 2b. Middle click on exposed word OUTSIDE the preview dismisses it and looks up the word.
+        let mut ui = UserInterface::build(
+            build(&viewer, &scroll_id, top_bar, sidebar),
+            window_size,
+            cache,
+            &mut renderer,
+        );
+        let mut messages = Vec::new();
+        let (_, statuses) = ui.update(
+            &[
+                Event::Mouse(mouse::Event::CursorMoved {
+                    position: press_win,
+                }),
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle)),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Middle)),
+            ],
+            Cursor::Available(press_win),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        cache = ui.into_cache();
+        assert_eq!(statuses[1], iced::event::Status::Captured);
+        assert!(
+            messages
+                .iter()
+                .any(|m| matches!(m, TestMsg::Pdf(PdfMessage::Unpeek)))
+        );
+        assert!(
+            !messages
+                .iter()
+                .any(|m| matches!(m, TestMsg::Pdf(PdfMessage::OpenPeek)))
+        );
+        let calls = crate::lookup_macos::take_recorded();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "Aldosterone");
+
+        // 2c. Control: left click INSIDE the preview still follows the link (OpenPeek).
+        let mut ui = UserInterface::build(
+            build(&viewer, &scroll_id, top_bar, sidebar),
+            window_size,
+            cache,
+            &mut renderer,
+        );
+        let mut messages = Vec::new();
+        let _ = ui.update(
+            &[
+                Event::Mouse(mouse::Event::CursorMoved {
+                    position: inside_win,
+                }),
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+            ],
+            Cursor::Available(inside_win),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        let _ = ui.into_cache();
+        assert!(
+            messages
+                .iter()
+                .any(|m| matches!(m, TestMsg::Pdf(PdfMessage::OpenPeek)))
+        );
+    }
+}

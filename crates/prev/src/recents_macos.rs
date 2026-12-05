@@ -1,0 +1,447 @@
+//! Recent files on macOS, as Preview keeps them. Each file prev opens is
+//! noted with the shared document controller, which keeps the list that
+//! the Dock shows when prev's icon is right-clicked; choosing one there
+//! reaches prev as Finder's opens do, through the application delegate.
+//! File > Open Recent shows the newest of the same list. AppKit fills that
+//! menu itself only in apps whose menus come from a nib, so here a
+//! delegate fills it each time it opens.
+//!
+//! The controller keeps as many files as `NSRecentDocumentsLimit` says,
+//! which it reads when it is first made: System Settings' "Recent
+//! documents" when set there, ten otherwise. prev registers [`KEPT`] as
+//! its own default before that, so the start window can list more; a
+//! value set in System Settings still wins. Each read of the list cuts
+//! the stored list to the limit in force, so every use goes through
+//! [`controller`].
+
+#![allow(unsafe_code)]
+
+use std::cell::RefCell;
+use std::fs::Metadata;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, Once};
+
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2_app_kit::{NSDocumentController, NSMenu, NSMenuDelegate, NSMenuItem, NSWorkspace};
+use objc2_foundation::{NSDictionary, NSNumber, NSSize, NSString, NSURL, NSUserDefaults};
+
+use crate::menu_macos::native::{file_menu, file_url, menu_item, show_image};
+
+pub enum Event {
+    Open(PathBuf),
+    Cleared,
+}
+
+type Handler = Box<dyn Fn(Event) + Send>;
+static HANDLER: Mutex<Option<Handler>> = Mutex::new(None);
+
+thread_local! {
+    /// The Open Recent menu's delegate; the menu holds it weakly.
+    static DELEGATE: RefCell<Option<Retained<RecentMenu>>> = const { RefCell::new(None) };
+}
+
+/// How many recent files prev asks AppKit to keep, for the start window's
+/// full list.
+pub const KEPT: usize = 50;
+
+/// How many of the newest File > Open Recent lists, as many as the
+/// system's own default.
+pub const MENU_LIMIT: usize = 10;
+
+/// The shared document controller, made only after prev's limit for
+/// recent files is registered.
+fn controller(mtm: MainThreadMarker) -> Retained<NSDocumentController> {
+    static LIMIT: Once = Once::new();
+    LIMIT.call_once(register_limit);
+    NSDocumentController::sharedDocumentController(mtm)
+}
+
+/// Registers [`KEPT`] as prev's `NSRecentDocumentsLimit`. Registered
+/// defaults live in memory only and give way to any value set in a
+/// defaults domain, such as the one System Settings writes.
+fn register_limit() {
+    let key = NSString::from_str("NSRecentDocumentsLimit");
+    let limit = NSNumber::new_usize(KEPT);
+    let value: &AnyObject = &limit;
+    let defaults = NSDictionary::from_slices(&[&*key], &[value]);
+    // SAFETY: the dictionary maps a string key to a property list number.
+    unsafe { NSUserDefaults::standardUserDefaults().registerDefaults(&defaults) };
+}
+
+/// Calls `handler` when a recent file is chosen or the list is cleared.
+pub fn set_handler(handler: impl Fn(Event) + Send + 'static) {
+    *HANDLER.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(handler));
+}
+
+/// Adds `path` to the top of prev's recent files, unless it is a file of
+/// the moment: in the temporary folder, or one prev wrote for a drag.
+/// Call it on the main thread, where iced runs.
+pub fn note(path: &Path) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    if is_disposable(path) || !path.is_file() {
+        return;
+    }
+    let Some(url) = file_url(path) else {
+        return;
+    };
+    controller(mtm).noteNewRecentDocumentURL(&url);
+}
+
+/// The recent files as AppKit keeps them, newest first, not yet looked
+/// for on disk: see [`start_paths`]. Call it on the main thread.
+pub fn recent_paths() -> Vec<PathBuf> {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return Vec::new();
+    };
+    let urls = controller(mtm).recentDocumentURLs();
+    urls.iter().map(|url| url_path(&url)).collect()
+}
+
+/// The recent files still on disk, newest first, as AppKit keeps them,
+/// each with what the look found about it: up to `wanted` of them, and
+/// whether there may be more.
+pub fn recent_files(wanted: usize) -> (Vec<(PathBuf, Metadata)>, bool) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return (Vec::new(), false);
+    };
+    let urls = controller(mtm).recentDocumentURLs();
+    start_paths(urls.iter().map(|url| url_path(&url)), wanted)
+}
+
+/// The first `wanted` of `paths` that are files, up to [`KEPT`], with
+/// their metadata, and whether the look stopped there with paths still
+/// unchecked. Every path is looked at in order until enough are found,
+/// however many before them are missing: the controller's list is bounded
+/// by its own limit.
+pub fn start_paths(
+    paths: impl Iterator<Item = PathBuf>,
+    wanted: usize,
+) -> (Vec<(PathBuf, Metadata)>, bool) {
+    let wanted = wanted.min(KEPT);
+    let mut found = Vec::new();
+    let mut paths = paths.peekable();
+    while found.len() < wanted {
+        let Some(path) = paths.next() else {
+            return (found, false);
+        };
+        if let Ok(metadata) = std::fs::metadata(&path)
+            && metadata.is_file()
+        {
+            found.push((path, metadata));
+        }
+    }
+    let more = paths.peek().is_some();
+    (found, more)
+}
+
+/// The newest [`MENU_LIMIT`] of `entries`, which come newest first, for
+/// File > Open Recent.
+fn menu_entries<T>(entries: impl Iterator<Item = T>) -> Vec<T> {
+    entries.take(MENU_LIMIT).collect()
+}
+
+fn is_disposable(path: &Path) -> bool {
+    [std::env::temp_dir(), crate::drag::drag_folder()]
+        .into_iter()
+        .any(|folder| path.starts_with(std::fs::canonicalize(&folder).unwrap_or(folder)))
+}
+
+/// The path of the file `url` names, from its bytes.
+fn url_path(url: &NSURL) -> PathBuf {
+    use std::os::unix::ffi::OsStrExt;
+    // SAFETY: a file URL's path, NUL-terminated, valid while `url` lives.
+    let bytes = unsafe { std::ffi::CStr::from_ptr(url.fileSystemRepresentation().as_ptr()) };
+    PathBuf::from(std::ffi::OsStr::from_bytes(bytes.to_bytes()))
+}
+
+/// What the menu calls each file: its name, with as many of its folders
+/// as tell it from others of the same name, nearest first, as Preview's
+/// menu does.
+fn titles(paths: &[PathBuf]) -> Vec<String> {
+    let name = |path: &Path, depth: usize| {
+        let mut parts = path
+            .iter()
+            .rev()
+            .map(|part| part.to_string_lossy().into_owned());
+        let file = parts.next().unwrap_or_default();
+        let folders: Vec<String> = parts.take(depth).collect();
+        if folders.is_empty() {
+            file
+        } else {
+            format!("{file} — {}", folders.join(" ‹ "))
+        }
+    };
+    paths
+        .iter()
+        .map(|path| {
+            let others: Vec<&PathBuf> = paths
+                .iter()
+                .filter(|other| *other != path && other.file_name() == path.file_name())
+                .collect();
+            let depth = (0..path.iter().count())
+                .find(|&depth| {
+                    others
+                        .iter()
+                        .all(|other| name(other, depth) != name(path, depth))
+                })
+                .unwrap_or(0);
+            name(path, depth)
+        })
+        .collect()
+}
+
+define_class!(
+    /// Fills File > Open Recent as it opens, and answers its items.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "PrevRecentMenu"]
+    #[ivars = String]
+    struct RecentMenu;
+
+    unsafe impl NSObjectProtocol for RecentMenu {}
+
+    unsafe impl NSMenuDelegate for RecentMenu {
+        #[unsafe(method(menuNeedsUpdate:))]
+        fn menu_needs_update(&self, menu: &NSMenu) {
+            self.fill(menu);
+        }
+    }
+
+    impl RecentMenu {
+        #[unsafe(method(openRecent:))]
+        fn open_recent(&self, item: &NSMenuItem) {
+            let Some(object) = item.representedObject() else {
+                return;
+            };
+            let Ok(url) = object.downcast::<NSURL>() else {
+                return;
+            };
+            let path = url_path(&url);
+            if let Some(handler) = &*HANDLER.lock().unwrap_or_else(|e| e.into_inner()) {
+                handler(Event::Open(path));
+            }
+        }
+
+        #[unsafe(method(clearRecent:))]
+        fn clear_recent(&self, _item: &NSMenuItem) {
+            let mtm = self.mtm();
+            // SAFETY: the sender is only passed on as the action's sender.
+            unsafe { controller(mtm).clearRecentDocuments(None) };
+            if let Some(handler) = &*HANDLER.lock().unwrap_or_else(|e| e.into_inner()) {
+                handler(Event::Cleared);
+            }
+        }
+    }
+);
+
+impl RecentMenu {
+    /// The newest [`MENU_LIMIT`] recent files, each with its icon, then
+    /// Clear Menu, which is dimmed when there are none. Files that share a
+    /// name show their folder too, as Preview's do.
+    fn fill(&self, menu: &NSMenu) {
+        let mtm = self.mtm();
+        menu.removeAllItems();
+        let urls = controller(mtm).recentDocumentURLs();
+        let paths: Vec<(Retained<NSURL>, PathBuf)> = menu_entries(urls.iter().map(|url| {
+            let path = url_path(&url);
+            (url, path)
+        }));
+        let titles = titles(
+            &paths
+                .iter()
+                .map(|(_, path)| path.clone())
+                .collect::<Vec<_>>(),
+        );
+        let workspace = NSWorkspace::sharedWorkspace();
+        for ((url, _), title) in paths.iter().zip(&titles) {
+            let item = menu_item(mtm, title, Some(sel!(openRecent:)));
+            unsafe { item.setTarget(Some(self)) };
+            unsafe { item.setRepresentedObject(Some(url)) };
+            let Some(name) = url.path() else {
+                continue;
+            };
+            let icon = workspace.iconForFile(&name);
+            icon.setSize(NSSize::new(16.0, 16.0));
+            item.setImage(Some(&icon));
+            show_image(&item);
+            menu.addItem(&item);
+        }
+        if !paths.is_empty() {
+            menu.addItem(&NSMenuItem::separatorItem(mtm));
+        }
+        let action = (!paths.is_empty()).then_some(sel!(clearRecent:));
+        let clear = menu_item(mtm, self.ivars(), action);
+        if action.is_some() {
+            unsafe { clear.setTarget(Some(self)) };
+        }
+        menu.addItem(&clear);
+    }
+}
+
+/// Puts File > Open Recent after the item at `after` in the File menu,
+/// the menu bar's second, after the app menu. Call it after the menu bar
+/// is installed.
+pub fn install_menu(title: &str, clear: &str, after: isize) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let Some(file) = file_menu(mtm) else {
+        return;
+    };
+    let delegate: Retained<RecentMenu> = {
+        let this = RecentMenu::alloc(mtm).set_ivars(clear.to_owned());
+        unsafe { msg_send![super(this), init] }
+    };
+    let recent = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(title));
+    recent.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+    // A first fill, so the menu shows as having items before it opens.
+    delegate.fill(&recent);
+    let item = menu_item(mtm, title, None);
+    item.setSubmenu(Some(&recent));
+    file.insertItem_atIndex(&item, after + 1);
+    DELEGATE.with(|slot| *slot.borrow_mut() = Some(delegate));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// [`start_paths`]' paths, without their metadata.
+    fn paths_of(paths: impl Iterator<Item = PathBuf>, wanted: usize) -> (Vec<PathBuf>, bool) {
+        let (found, more) = start_paths(paths, wanted);
+        (found.into_iter().map(|(path, _)| path).collect(), more)
+    }
+
+    #[test]
+    fn start_rows_skip_missing_files_and_folders_and_keep_up_to_the_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let files: Vec<_> = (0..KEPT + 2)
+            .map(|i| dir.path().join(format!("{i}.pdf")))
+            .collect();
+        for file in &files {
+            std::fs::write(file, []).unwrap();
+        }
+        let entries = [dir.path().join("missing"), dir.path().to_owned()]
+            .into_iter()
+            .chain(files.iter().cloned());
+        // Fifty, whatever the constant says.
+        assert_eq!(KEPT, 50);
+        assert_eq!(paths_of(entries, usize::MAX), (files[..50].to_vec(), true));
+        assert_eq!(
+            paths_of(files[..12].iter().cloned(), KEPT),
+            (files[..12].to_vec(), false)
+        );
+    }
+
+    /// Paths `paths` gives, counting each one taken.
+    fn counted(
+        paths: Vec<PathBuf>,
+        taken: &std::cell::Cell<usize>,
+    ) -> impl Iterator<Item = PathBuf> {
+        paths
+            .into_iter()
+            .inspect(move |_| taken.set(taken.get() + 1))
+    }
+
+    #[test]
+    fn a_read_of_the_list_stops_once_it_has_what_it_needs() {
+        let dir = tempfile::tempdir().unwrap();
+        let files: Vec<_> = (0..20)
+            .map(|i| dir.path().join(format!("{i}.pdf")))
+            .collect();
+        for file in &files {
+            std::fs::write(file, []).unwrap();
+        }
+        let taken = std::cell::Cell::new(0);
+        assert_eq!(
+            paths_of(counted(files.clone(), &taken), 6),
+            (files[..6].to_vec(), true)
+        );
+        // Six checked, and one more seen, unchecked, to tell there are more.
+        assert_eq!(taken.get(), 7);
+        // Exactly as many as wanted, and no more: the list is whole.
+        assert_eq!(
+            paths_of(files[..6].iter().cloned(), 6),
+            (files[..6].to_vec(), false)
+        );
+    }
+
+    /// However many missing entries come first, a file after them is
+    /// found: the whole list is looked at, in order.
+    #[test]
+    fn a_read_of_the_list_finds_a_file_after_any_number_of_missing_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let present = dir.path().join("present.pdf");
+        std::fs::write(&present, []).unwrap();
+        let gone = |count: usize| -> Vec<PathBuf> {
+            (0..count)
+                .map(|i| dir.path().join(format!("gone {i}.pdf")))
+                .collect()
+        };
+        for missing in [60, 200, 250, 5_000] {
+            let mut paths = gone(missing);
+            paths.push(present.clone());
+            let taken = std::cell::Cell::new(0);
+            assert_eq!(
+                paths_of(counted(paths, &taken), KEPT),
+                (vec![present.clone()], false),
+                "{missing}"
+            );
+            assert_eq!(taken.get(), missing + 1);
+        }
+        // For the compact view, the look still stops once it has found
+        // what it needs.
+        let mut paths = gone(250);
+        paths.push(present.clone());
+        paths.extend(gone(10));
+        let taken = std::cell::Cell::new(0);
+        assert_eq!(paths_of(counted(paths, &taken), 1), (vec![present], true));
+        assert_eq!(taken.get(), 252);
+    }
+
+    #[test]
+    fn the_menu_lists_the_newest_ten_of_the_kept_files() {
+        let kept: Vec<usize> = (0..KEPT).collect();
+        assert_eq!(menu_entries(kept.iter().copied()), kept[..10]);
+        assert_eq!(menu_entries(kept[..3].iter().copied()), kept[..3]);
+        assert_eq!(
+            paths_of(std::iter::empty(), KEPT),
+            (Vec::<PathBuf>::new(), false)
+        );
+    }
+
+    fn titled(paths: &[&str]) -> Vec<String> {
+        titles(&paths.iter().map(PathBuf::from).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn names_alone_when_they_differ() {
+        assert_eq!(
+            titled(&["/a/one.pdf", "/b/two.pdf"]),
+            ["one.pdf", "two.pdf"]
+        );
+    }
+
+    #[test]
+    fn same_names_show_their_folders() {
+        assert_eq!(
+            titled(&["/a/Week 2/report.pdf", "/a/Week 3/report.pdf", "/c/x.png"]),
+            ["report.pdf — Week 2", "report.pdf — Week 3", "x.png"]
+        );
+    }
+
+    #[test]
+    fn same_folders_show_more_of_the_path() {
+        assert_eq!(
+            titled(&["/ClientA/Scans/report.pdf", "/ClientB/Scans/report.pdf"]),
+            [
+                "report.pdf — Scans ‹ ClientA",
+                "report.pdf — Scans ‹ ClientB"
+            ]
+        );
+    }
+}

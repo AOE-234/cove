@@ -1,0 +1,48 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+exclude = ["vendor"]
+
+[workspace.package]
+version = "2.4.2"
+edition = "2024"
+rust-version = "1.95"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/AOE-234/cove"
+
+[workspace.dependencies]
+prev-image = { path = "crates/prev-image", version = "2.2.2" }
+prev-pdf = { path = "crates/prev-pdf", version = "2.2.2" }
+prev-store = { path = "crates/prev-store", version = "2.2.2" }
+prev-assist = { path = "crates/prev-assist", version = "2.2.2" }
+# Material Design 3 for iced, shared by Scramble Tools apps.
+scramble-ui = { git = "https://github.com/scrambletools/scramble-ui", rev = "710393266c16d17f3af468f2f3cd27f5d7c97d9c", version = "0.1.0" }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+# Adds file drag and drop to the clipboard's data device; see vendor/PATCHES.md.
+[patch.crates-io]
+iced_tiny_skia = { path = "vendor/iced_tiny_skia" }
+iced_winit = { path = "vendor/iced_winit" }
+iced_wgpu = { path = "vendor/iced_wgpu" }
+smithay-clipboard = { path = "vendor/smithay-clipboard" }
+# Right to left text in text inputs; the copies live with scramble-ui, see
+# its vendor/PATCHES.md.
+iced_graphics = { path = "vendor/scramble-ui/vendor/iced_graphics" }
+iced_widget = { path = "vendor/scramble-ui/vendor/iced_widget" }
+# The keyboard layout in use, for the side empty text fields start on; see
+# vendor/PATCHES.md.
+winit = { path = "vendor/winit" }
+
+# Cove’s vendored interface library.
+[patch."https://github.com/scrambletools/scramble-ui"]
+scramble-ui = { path = "vendor/scramble-ui" }
