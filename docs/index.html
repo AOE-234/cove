@@ -1,0 +1,1004 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Cove for Mac</title>
+  <meta name="description" content="Cove is a free Mac app for reading PDFs, viewing photos, taking quiet notes, and marking up documents — built for the little things Preview doesn't do." />
+  <link rel="icon" type="image/png" href="screenshots/cove-icon.png" />
+  <style>
+    :root {
+      color-scheme: light dark;
+      --paper: #f8f4ee;
+      --well: #efe7dd;
+      --surface: #fcf9f5;
+      --title: #3d342e;
+      --ink: #6a5d53;
+      --hint: #7b6d62;
+      --accent: #b8573b;
+      --accent-hover: #9f482f;
+      --accent-soft: rgba(184, 87, 59, 0.10);
+      --hairline: rgba(61, 52, 46, 0.12);
+      --kbd-bg: #fcf9f5;
+      --kbd-border: rgba(61, 52, 46, 0.18);
+      --shadow-win: 0 18px 44px rgba(61, 52, 46, 0.12), 0 1px 4px rgba(61, 52, 46, 0.08);
+      --shadow-pop: 0 14px 36px rgba(61, 52, 46, 0.18), 0 2px 6px rgba(61, 52, 46, 0.10);
+      --on-accent: #fffaf6;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --paper: #24201d;
+        --well: #1b1816;
+        --surface: #2d2824;
+        --title: #f1e7dd;
+        --ink: #b9aaa0;
+        --hint: #96877a;
+        --accent: #e8805f;
+        --accent-hover: #f19477;
+        --accent-soft: rgba(232, 128, 95, 0.15);
+        --hairline: rgba(241, 231, 221, 0.13);
+        --kbd-bg: #332f2d;
+        --kbd-border: rgba(241, 231, 221, 0.20);
+        --shadow-win: 0 22px 50px rgba(0, 0, 0, 0.45), 0 1px 5px rgba(0, 0, 0, 0.30);
+        --shadow-pop: 0 18px 42px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
+        --on-accent: #1d1612;
+      }
+    }
+
+    :root[data-theme="dark"] {
+      --paper: #24201d;
+      --well: #1b1816;
+      --surface: #2d2824;
+      --title: #f1e7dd;
+      --ink: #b9aaa0;
+      --hint: #96877a;
+      --accent: #e8805f;
+      --accent-hover: #f19477;
+      --accent-soft: rgba(232, 128, 95, 0.15);
+      --hairline: rgba(241, 231, 221, 0.13);
+      --kbd-bg: #332f2d;
+      --kbd-border: rgba(241, 231, 221, 0.20);
+      --shadow-win: 0 22px 50px rgba(0, 0, 0, 0.45), 0 1px 5px rgba(0, 0, 0, 0.30);
+      --shadow-pop: 0 18px 42px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
+      --on-accent: #1d1612;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif;
+      background: var(--paper);
+      color: var(--title);
+      font-size: 15.5px;
+      line-height: 1.62;
+      -webkit-font-smoothing: antialiased;
+      transition: background 0.18s ease, color 0.18s ease;
+    }
+
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    .wrap {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Simple top bar */
+    header {
+      padding: 20px 0;
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .topbar-links {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      font-size: 14px;
+    }
+
+    .topbar-links a { color: var(--ink); }
+    .topbar-links a:hover { color: var(--title); text-decoration: none; }
+
+    .theme-btn {
+      appearance: none;
+      border: 1px solid var(--hairline);
+      background: var(--well);
+      color: var(--ink);
+      border-radius: 8px;
+      padding: 5px 11px;
+      font-size: 13px;
+      font-family: inherit;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .theme-btn:hover { color: var(--title); background: var(--surface); }
+
+    /* Grounded indie-Mac intro */
+    .intro {
+      padding: 44px 0 32px;
+    }
+
+    .app-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      margin-bottom: 28px;
+    }
+
+    .app-id {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .app-icon {
+      width: 64px;
+      height: 64px;
+      display: block;
+      flex-shrink: 0;
+    }
+
+    .app-id h1 {
+      margin: 0 0 2px;
+      font-size: 28px;
+      line-height: 1.15;
+      letter-spacing: -0.02em;
+      font-weight: 700;
+    }
+
+    .app-id p {
+      margin: 0;
+      color: var(--ink);
+      font-size: 15.5px;
+    }
+
+    .download-block {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 5px;
+    }
+
+    .dl-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 11px 20px;
+      border-radius: 10px;
+      background: var(--accent);
+      color: var(--on-accent);
+      font-size: 15px;
+      font-weight: 600;
+      transition: background 0.14s ease;
+    }
+    .dl-btn:hover { background: var(--accent-hover); color: var(--on-accent); text-decoration: none; }
+
+    .dl-meta {
+      font-size: 12.5px;
+      color: var(--hint);
+    }
+
+    .window-frame {
+      margin: 0;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1px solid var(--hairline);
+      background: var(--surface);
+      box-shadow: var(--shadow-win);
+    }
+    .window-frame img { width: 100%; height: auto; display: block; }
+
+    /* Sections */
+    section {
+      padding: 36px 0;
+      border-top: 1px solid var(--hairline);
+    }
+
+    h2 {
+      margin: 0 0 12px;
+      font-size: 21px;
+      line-height: 1.25;
+      letter-spacing: -0.018em;
+      color: var(--title);
+    }
+
+    .story {
+      max-width: 680px;
+    }
+    .story p {
+      margin: 0 0 13px;
+      color: var(--ink);
+      font-size: 15.8px;
+    }
+    .story p:first-of-type {
+      color: var(--title);
+    }
+    .story p:last-child { margin-bottom: 0; }
+
+    /* Editorial two-column notes (no pastel icon boxes) */
+    .things-list {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 24px 36px;
+      margin-top: 18px;
+    }
+
+    .thing h3 {
+      margin: 0 0 4px;
+      font-size: 15.5px;
+      font-weight: 650;
+      color: var(--title);
+    }
+
+    .thing p {
+      margin: 0;
+      font-size: 14.5px;
+      color: var(--ink);
+      line-height: 1.56;
+    }
+
+    /* Interactive Look Up try-it box */
+    .lookup-demo {
+      margin-top: 22px;
+      background: var(--well);
+      border: 1px solid var(--hairline);
+      border-radius: 14px;
+      padding: 18px 20px;
+    }
+
+    .lookup-label {
+      font-size: 12.5px;
+      font-weight: 650;
+      color: var(--accent);
+      margin: 0 0 6px;
+    }
+
+    .lookup-demo p {
+      margin: 0;
+      font-size: 15.5px;
+      color: var(--title);
+      line-height: 1.65;
+    }
+
+    .lookup-hint {
+      margin-top: 8px !important;
+      font-size: 13px !important;
+      color: var(--hint) !important;
+    }
+
+    .try-word {
+      border-bottom: 1.5px dotted var(--accent);
+      cursor: help;
+      padding: 0 1px;
+      border-radius: 3px;
+      transition: background 0.12s ease;
+    }
+    .try-word:hover,
+    .try-word.is-active {
+      background: var(--accent-soft);
+    }
+
+    /* Compact shortcuts table */
+    .keys-list {
+      margin: 18px 0 0;
+      padding: 0;
+      list-style: none;
+      border-top: 1px solid var(--hairline);
+    }
+
+    .keys-list li {
+      display: grid;
+      grid-template-columns: 205px 1fr;
+      gap: 16px;
+      align-items: baseline;
+      padding: 11px 0;
+      border-bottom: 1px solid var(--hairline);
+      font-size: 14.5px;
+    }
+
+    .key-col {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px;
+      color: var(--hint);
+      font-size: 13px;
+    }
+
+    kbd {
+      display: inline-block;
+      padding: 2px 7px;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--title);
+      background: var(--kbd-bg);
+      border: 1px solid var(--kbd-border);
+      border-radius: 6px;
+    }
+
+    .key-desc { color: var(--ink); }
+    .key-desc strong { color: var(--title); font-weight: 600; }
+
+    /* Screenshots gallery */
+    .gallery {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      margin-top: 18px;
+    }
+
+    .shot {
+      margin: 0;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid var(--hairline);
+      background: var(--surface);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .shot-frame {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--well);
+    }
+
+    .shot img { width: 100%; height: auto; display: block; }
+    .shot-frame img.img-dark { display: none; }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) .shot-frame img.img-light { display: none; }
+      :root:not([data-theme="light"]) .shot-frame img.img-dark { display: block; }
+    }
+    :root[data-theme="dark"] .shot-frame img.img-light { display: none; }
+    :root[data-theme="dark"] .shot-frame img.img-dark { display: block; }
+
+    .shot figcaption {
+      padding: 10px 14px;
+      border-top: 1px solid var(--hairline);
+      font-size: 13.2px;
+      color: var(--ink);
+    }
+    .shot figcaption strong { color: var(--title); font-weight: 600; }
+
+    /* 3-step install */
+    .install-steps {
+      margin: 16px 0 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      gap: 12px;
+    }
+
+    .install-steps li {
+      display: grid;
+      grid-template-columns: 28px 1fr;
+      gap: 12px;
+      align-items: start;
+      background: var(--well);
+      border: 1px solid var(--hairline);
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+
+    .num {
+      width: 26px;
+      height: 26px;
+      border-radius: 999px;
+      background: var(--accent);
+      color: var(--on-accent);
+      font-size: 13px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin-top: 1px;
+    }
+
+    .step-title {
+      display: block;
+      font-size: 15px;
+      font-weight: 650;
+      color: var(--title);
+      margin-bottom: 2px;
+    }
+
+    .install-steps p {
+      margin: 0;
+      font-size: 14.3px;
+      color: var(--ink);
+    }
+
+    details.alt-tip { margin-top: 12px; font-size: 13.5px; color: var(--hint); }
+    details.alt-tip summary { cursor: pointer; color: var(--ink); }
+
+    .cmd-row {
+      margin-top: 8px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: 9px;
+      padding: 8px 12px;
+    }
+    .cmd-row code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+      font-size: 12.5px;
+      color: var(--title);
+      flex: 1;
+      word-break: break-all;
+    }
+    .copy-btn {
+      appearance: none;
+      border: 1px solid var(--hairline);
+      background: var(--well);
+      color: var(--title);
+      border-radius: 7px;
+      padding: 4px 10px;
+      font-size: 12.5px;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .copy-btn:hover { color: var(--accent); }
+
+    /* Support & Footer */
+    .support-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .support-row p {
+      margin: 0;
+      max-width: 580px;
+      font-size: 14.5px;
+      color: var(--ink);
+    }
+    .support-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .ghost-btn {
+      display: inline-flex;
+      align-items: center;
+      padding: 9px 15px;
+      border-radius: 9px;
+      border: 1px solid var(--hairline);
+      background: var(--well);
+      color: var(--title);
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .ghost-btn:hover { background: var(--surface); text-decoration: none; }
+
+    footer {
+      border-top: 1px solid var(--hairline);
+      padding: 24px 0 42px;
+      font-size: 13px;
+      color: var(--hint);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    /* Native-feeling Look Up popover */
+    .lookup-popover {
+      position: fixed;
+      z-index: 100;
+      width: min(320px, calc(100vw - 24px));
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: 13px;
+      box-shadow: var(--shadow-pop);
+      padding: 14px 16px 13px;
+      display: none;
+    }
+    .lookup-popover.open { display: block; }
+
+    .lookup-pop-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 4px;
+    }
+    .lookup-word {
+      font-size: 17px;
+      font-weight: 700;
+      color: var(--title);
+    }
+    .lookup-phonetic {
+      font-size: 12.5px;
+      color: var(--hint);
+      margin-left: 6px;
+      font-weight: 400;
+    }
+    .lookup-close {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--hint);
+      font-size: 16px;
+      line-height: 1;
+      cursor: pointer;
+      padding: 2px 4px;
+      border-radius: 5px;
+    }
+    .lookup-close:hover { background: var(--well); color: var(--title); }
+
+    .lookup-pos {
+      font-size: 12px;
+      font-style: italic;
+      color: var(--accent);
+      margin-bottom: 5px;
+    }
+    .lookup-def {
+      margin: 0;
+      font-size: 13.8px;
+      line-height: 1.5;
+      color: var(--ink);
+    }
+    .lookup-foot {
+      margin-top: 9px;
+      padding-top: 8px;
+      border-top: 1px solid var(--hairline);
+      font-size: 11.8px;
+      color: var(--hint);
+    }
+
+    @media (max-width: 680px) {
+      .topbar-links .hide-sm { display: none; }
+      .download-block { align-items: flex-start; }
+      .things-list, .gallery { grid-template-columns: 1fr; }
+      .keys-list li { grid-template-columns: 1fr; gap: 5px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap topbar">
+      <div class="topbar-links">
+        <a href="#why">Why I built it</a>
+        <a class="hide-sm" href="#shortcuts">Shortcuts</a>
+        <a class="hide-sm" href="#install">How to install</a>
+        <a class="hide-sm" href="https://github.com/AOE-234/cove">GitHub</a>
+      </div>
+      <button class="theme-btn" id="themeToggle" type="button" aria-label="Switch light or dark theme">
+        <span id="themeIcon" aria-hidden="true">☀</span>
+        <span id="themeLabel">Paper</span>
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <div class="wrap">
+      <!-- Intro & Hero Window -->
+      <div class="intro">
+        <div class="app-row">
+          <div class="app-id">
+            <img class="app-icon" src="screenshots/cove-icon.png" alt="Cove app icon" width="64" height="64" />
+            <div>
+              <h1>Cove</h1>
+              <p>A warm, fast PDF, photo, and note reader for Mac.</p>
+            </div>
+          </div>
+          <div class="download-block">
+            <a class="dl-btn" href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.3.0-arm64.dmg">Download for Mac</a>
+            <span class="dl-meta">Free · Apple Silicon (M1–M5) · v0.3</span>
+          </div>
+        </div>
+
+        <figure class="window-frame">
+          <img src="screenshots/cove-reading-bar-hero.png" alt="Cove reading a PDF in warm paper light mode" />
+        </figure>
+      </div>
+
+      <!-- Story -->
+      <section id="why">
+        <div class="story">
+          <h2>Why I built Cove</h2>
+          <p>
+            I was sick of the little things Preview on Mac doesn’t do, and wanted to do something about it. Eventually I caved and built Cove.
+          </p>
+          <p>
+            Preview still doesn’t give you a real eraser for markup, won’t let mouse users zoom with <strong>⌘ + Scroll</strong> or middle-click a word to Look Up, names every bookmark just “Page 25,” leaves the Table of Contents blank when a PDF’s outline is missing, won’t open Markdown files, and only gives you harsh cold white or grey. Eventually I got tired of wishing someone would fix those things and built Cove instead.
+          </p>
+        </div>
+      </section>
+
+      <!-- What it does -->
+      <section id="features">
+        <h2>Little touches that make everyday reading nicer</h2>
+        <div class="things-list">
+          <div class="thing">
+            <h3>A real Eraser &amp; quiet notes</h3>
+            <p>Click or swipe with the Eraser beside the Pen to lift markup right off the page — with full Undo. Sticky notes use small coral pins and a warm paper card (<kbd>⌘↩</kbd> saves and closes) instead of giant yellow boxes.</p>
+          </div>
+
+          <div class="thing">
+            <h3>Built for mouse &amp; trackpad users alike</h3>
+            <p>Hold <kbd>⌘</kbd> and scroll with a regular mouse to zoom smoothly right at your pointer, or middle-click any word to pop open Apple’s built-in Dictionary without needing a trackpad.</p>
+          </div>
+
+          <div class="thing">
+            <h3>Smarter bookmarks &amp; auto Contents</h3>
+            <p>Bookmarks automatically name themselves from the page heading or first line instead of “Page 25,” and rename inline. Even PDFs missing a formal outline can build clickable Contents from a hyperlinked contents page.</p>
+          </div>
+
+          <div class="thing">
+            <h3>Direct toolbar editing &amp; page drag-out</h3>
+            <p>Drag buttons right on the reading bar to arrange your tools, and drag selected page thumbnails sideways onto your Desktop or Finder to spin off a new PDF with your live edits inside.</p>
+          </div>
+
+          <div class="thing">
+            <h3>PDFs, photos &amp; Markdown in one calm app</h3>
+            <p>Open PDFs, iPhone HEIC photos, and Markdown files in Cove’s warm Paper light mode or Espresso dark mode, with your favorite Mac AI app (or a built-in side panel) one click away.</p>
+          </div>
+
+          <div class="thing">
+            <h3>Safe saving built in</h3>
+            <p>Cove finishes saving before closing or sharing, checks every PDF before replacing the original, keeps your Mac tags and creation dates, and refuses to overwrite a file another app replaced behind the scenes.</p>
+          </div>
+        </div>
+
+        <div class="gallery">
+          <figure class="shot">
+            <div class="shot-frame">
+              <img src="screenshots/bar-windowed-900-light.png" alt="Cove in warm paper light mode with Table of Contents" />
+            </div>
+            <figcaption><strong>Paper light mode</strong> — clean reading bar and clickable Table of Contents</figcaption>
+          </figure>
+
+          <figure class="shot">
+            <div class="shot-frame">
+              <img src="screenshots/bar-fullscreen-1512-dark.png" alt="Cove full-screen reading bar in dark espresso mode" />
+            </div>
+            <figcaption><strong>Espresso dark mode</strong> — warm full-screen reading for late nights</figcaption>
+          </figure>
+
+          <figure class="shot">
+            <div class="shot-frame">
+              <img src="screenshots/markup-strip-light.png" alt="Cove markup bar with pen, eraser, highlighter, text, shapes, notes, signatures, and redaction" />
+            </div>
+            <figcaption><strong>Markup &amp; forms</strong> — Pen, Eraser, Highlighter, Text, Notes, Signatures, and Redact</figcaption>
+          </figure>
+
+          <figure class="shot">
+            <div class="shot-frame">
+              <img src="screenshots/more-menu-light.png" alt="Cove More menu showing Page layout, Bookmarks, Page tools, Customize Toolbar, and Share" />
+            </div>
+            <figcaption><strong>Everything tidy under ⋯</strong> — One or Two pages, smart Bookmarks, Page tools, and Customize Toolbar</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <!-- Shortcuts + Interactive Middle-Click Look Up preview -->
+      <section id="shortcuts">
+        <h2>Shortcuts &amp; fun little tricks</h2>
+
+        <div class="lookup-demo" id="lookupDemo">
+          <div class="lookup-label">Try it right here — Middle-click Look Up</div>
+          <p>
+            In Cove, middle-clicking any word opens Apple’s built-in Dictionary right on the page. Try <strong>middle-clicking</strong> (scroll-wheel click) any word on this website — or click a dotted word if you’re on a trackpad:
+            <span class="try-word" data-word="cove">cove</span>,
+            <span class="try-word" data-word="marginalia">marginalia</span>,
+            <span class="try-word" data-word="serendipity">serendipity</span>, or
+            <span class="try-word" data-word="halcyon">halcyon</span>.
+          </p>
+          <p class="lookup-hint">Press Esc or click outside the card to close it.</p>
+        </div>
+
+        <ul class="keys-list">
+          <li>
+            <span class="key-col"><kbd>⌘</kbd> + <kbd>Scroll</kbd></span>
+            <span class="key-desc"><strong>Smooth zoom at your pointer</strong> — hold Command and scroll with a mouse, or pinch on your trackpad.</span>
+          </li>
+          <li>
+            <span class="key-col"><kbd>Middle-click</kbd></span>
+            <span class="key-desc"><strong>Instant Mac Look Up</strong> — look up any word’s definition without leaving the page (also in right-click → Look Up).</span>
+          </li>
+          <li>
+            <span class="key-col"><kbd>Drag pages sideways</kbd></span>
+            <span class="key-desc"><strong>Make a new PDF from selected pages</strong> — drag thumbnails sideways out of the sidebar to your Desktop, Finder, or Mail.</span>
+          </li>
+          <li>
+            <span class="key-col"><kbd>⌘</kbd> + <kbd>↩ Return</kbd></span>
+            <span class="key-desc"><strong>Save &amp; close a sticky note</strong> — plain <kbd>Return</kbd> adds a new line; <kbd>⌘↩</kbd> finishes the note.</span>
+          </li>
+          <li>
+            <span class="key-col"><kbd>⌘</kbd> + <kbd>[</kbd> / <kbd>⌘</kbd> + <kbd>]</kbd></span>
+            <span class="key-desc"><strong>Jump Back &amp; Forward</strong> — hop right back to your exact spot after following a link or searching.</span>
+          </li>
+          <li>
+            <span class="key-col"><kbd>⌘</kbd> + <kbd>9</kbd> · <kbd>⌘</kbd> + <kbd>0</kbd></span>
+            <span class="key-desc"><strong>Fit to Window &amp; Actual Size</strong> — same familiar Preview shortcuts, plus One-page and Two-page views under <strong>⋯</strong>.</span>
+          </li>
+          <li>
+            <span class="key-col"><kbd>Click file name</kbd></span>
+            <span class="key-desc"><strong>Rename in place</strong> — click the file name in the top bar and press Return.</span>
+          </li>
+          <li>
+            <span class="key-col"><kbd>⌘</kbd> + <kbd>⌫ Delete</kbd></span>
+            <span class="key-desc"><strong>Accident-proof page delete</strong> — only deletes pages when you mean to; normal Backspace never removes a page while searching.</span>
+          </li>
+          <li>
+            <span class="key-col"><kbd>Assistant button</kbd></span>
+            <span class="key-desc"><strong>Your AI, your way</strong> — pick in Settings whether it opens a Mac AI app you already use (like ChatGPT or Claude) or Cove’s built-in side panel.</span>
+          </li>
+        </ul>
+      </section>
+
+      <!-- Simple 3-step install -->
+      <section id="install">
+        <h2>How to install on your Mac</h2>
+        <p style="margin: 0; color: var(--ink);">Works on Macs with an Apple M1, M2, M3, M4, or M5 chip. Takes about 30 seconds.</p>
+
+        <ol class="install-steps">
+          <li>
+            <span class="num">1</span>
+            <div>
+              <span class="step-title">Download Cove</span>
+              <p>Click <a href="https://github.com/AOE-234/cove/releases/latest"><strong>Download for Mac</strong></a>, grab the <strong>.dmg</strong> file on the release page, and double-click it once it finishes downloading.</p>
+            </div>
+          </li>
+          <li>
+            <span class="num">2</span>
+            <div>
+              <span class="step-title">Drag Cove into Applications</span>
+              <p>Drag the coral <strong>Cove</strong> icon onto the <strong>Applications</strong> folder shortcut in that window.</p>
+            </div>
+          </li>
+          <li>
+            <span class="num">3</span>
+            <div>
+              <span class="step-title">Allow it once on first launch</span>
+              <p>Cove isn’t notarized by Apple yet (Apple charges $99/year for a developer membership — something I’m working toward!), so your Mac will double-check once the first time you open it. Open <strong>System Settings → Privacy &amp; Security</strong>, scroll down to Cove, and click <strong>Open Anyway</strong>. After that, it opens normally every time.</p>
+            </div>
+          </li>
+        </ol>
+
+        <details class="alt-tip">
+          <summary>Prefer a one-line Terminal command instead?</summary>
+          <div class="cmd-row">
+            <code id="quarantineCmd">xattr -dr com.apple.quarantine /Applications/Cove.app</code>
+            <button class="copy-btn" id="copyBtn" type="button">Copy</button>
+          </div>
+        </details>
+      </section>
+
+      <!-- Support -->
+      <section>
+        <h2>Free &amp; open source</h2>
+        <div class="support-row">
+          <p>
+            No accounts, no paywalls, no tracking. If Cove makes reading on your Mac nicer, optional support goes toward working up to the <strong>$99/year Apple Developer membership</strong> so future downloads open with zero first-time Mac warnings.
+          </p>
+          <div class="support-links">
+            <a class="dl-btn" href="https://github.com/sponsors/AOE-234">Support on GitHub</a>
+            <a class="ghost-btn" href="https://github.com/AOE-234/cove">Source code</a>
+          </div>
+        </div>
+      </section>
+
+      <footer>
+        <div>
+          <strong>Cove</strong> · Built on <a href="https://github.com/scrambletoolsllc/prev">prev</a> by Scramble Tools LLC and <a href="https://mupdf.com">MuPDF</a> by Artifex Software · <a href="https://github.com/AOE-234/cove/blob/main/LICENSE">AGPL-3.0-or-later</a>
+        </div>
+        <div style="display: flex; gap: 16px;">
+          <a href="https://github.com/AOE-234/cove/releases/latest">Releases</a>
+          <a href="https://github.com/AOE-234/cove/issues">Feedback</a>
+          <a href="https://github.com/AOE-234/cove/blob/main/docs/THIRD-PARTY.md">Licenses</a>
+        </div>
+      </footer>
+    </div>
+  </main>
+
+  <!-- Live Look Up Popover -->
+  <div class="lookup-popover" id="lookupPopover" role="dialog" aria-live="polite" aria-label="Dictionary Look Up preview">
+    <div class="lookup-pop-top">
+      <div>
+        <span class="lookup-word" id="lookupWord">cove</span>
+        <span class="lookup-phonetic" id="lookupPhonetic">/kōv/</span>
+      </div>
+      <button class="lookup-close" id="lookupClose" type="button" aria-label="Close Look Up">×</button>
+    </div>
+    <div class="lookup-pos" id="lookupPos">noun</div>
+    <p class="lookup-def" id="lookupDef"></p>
+    <div class="lookup-foot" id="lookupFoot">Look Up preview — in Cove, middle-clicking any PDF word opens Apple’s built-in Dictionary.</div>
+  </div>
+
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var btn = document.getElementById('themeToggle');
+      var icon = document.getElementById('themeIcon');
+      var label = document.getElementById('themeLabel');
+      var mq = window.matchMedia('(prefers-color-scheme: dark)');
+
+      function currentTheme() {
+        var forced = root.getAttribute('data-theme');
+        if (forced === 'dark' || forced === 'light') return forced;
+        return mq.matches ? 'dark' : 'light';
+      }
+
+      function syncButton() {
+        var dark = currentTheme() === 'dark';
+        if (icon) icon.textContent = dark ? '☾' : '☀';
+        if (label) label.textContent = dark ? 'Espresso' : 'Paper';
+      }
+
+      if (btn) {
+        btn.addEventListener('click', function () {
+          var next = currentTheme() === 'dark' ? 'light' : 'dark';
+          root.setAttribute('data-theme', next);
+          syncButton();
+        });
+      }
+      if (mq.addEventListener) mq.addEventListener('change', syncButton);
+      syncButton();
+
+      var copyBtn = document.getElementById('copyBtn');
+      var cmd = document.getElementById('quarantineCmd');
+      if (copyBtn && cmd && navigator.clipboard) {
+        copyBtn.addEventListener('click', function () {
+          navigator.clipboard.writeText(cmd.textContent).then(function () {
+            copyBtn.textContent = 'Copied';
+            setTimeout(function () { copyBtn.textContent = 'Copy'; }, 1600);
+          });
+        });
+      }
+
+      /* Interactive Middle-Click Look Up preview */
+      var dict = {
+        cove: ['/kōv/', 'noun', 'A small sheltered bay along a coast — a calm, quiet spot out of the wind.'],
+        marginalia: ['/ˌmärjəˈnālēə/', 'plural noun', 'Notes, markings, and thoughts written in the margins of a book or document while reading.'],
+        serendipity: ['/ˌserənˈdipədē/', 'noun', 'Finding something helpful or delightful by happy chance.'],
+        halcyon: ['/ˈhalsēən/', 'adjective', 'Calm, peaceful, and unhurried — the mood of a good reading session.'],
+        preview: ['/ˈprēˌvyo͞o/', 'noun', 'Mac’s built-in PDF and image viewer — handy for basics, and the reason Cove exists.'],
+        bookmarks: ['/ˈbo͝okˌmärks/', 'plural noun', 'Saved spots in a long document. In Cove, they name themselves from the page heading and rename inline.'],
+        bookmark: ['/ˈbo͝okˌmärk/', 'noun', 'A saved spot in a document so you can jump straight back to it later.'],
+        eraser: ['/əˈrāsər/', 'noun', 'Click or swipe over markup in Cove to lift it right off the page — with full Undo if you change your mind.'],
+        toolbar: ['/ˈto͞olˌbär/', 'noun', 'The row of controls at the top of Cove. Drag icons into your own order or drag extras off anytime.'],
+        desktop: ['/ˈdeskˌtäp/', 'noun', 'Drag one or more page thumbnails sideways out of Cove’s sidebar onto your Desktop to create a fresh PDF.'],
+        finder: ['/ˈfīndər/', 'noun', 'Your Mac’s file browser. Drag pages sideways out of Cove into any Finder folder with your edits intact.'],
+        trackpad: ['/ˈtrakˌpad/', 'noun', 'Pinch to zoom, two-finger scroll smoothly, or hold Command and scroll with a mouse.'],
+        espresso: ['/eˈspresō/', 'noun', 'Cove’s warm dark theme — dark roasted charcoal and soft coral instead of harsh blue-black.'],
+        paper: ['/ˈpāpər/', 'noun', 'Cove’s warm light theme — soft cream tones that stay gentle on your eyes during long reads.'],
+        grading: ['/ˈɡrādiNG/', 'noun', 'Reviewing and marking student papers. Cove saves reliably, protects replaced files, and keeps edits intact when exporting.'],
+        markup: ['/ˈmärkˌəp/', 'noun', 'Pen strokes, highlights, shapes, signatures, redactions, and notes added right onto a PDF.'],
+        dictionary: ['/ˈdikSHəˌnerē/', 'noun', 'In Cove on macOS, middle-clicking any word pops open Apple’s built-in Dictionary right where you’re reading.'],
+        caved: ['/kāvd/', 'verb', 'Finally gave in and built the thing yourself after wishing someone else would.'],
+        notes: ['/nōts/', 'plural noun', 'Small coral note pins in Cove that open a warm paper editor card — hit ⌘Return to finish and save.'],
+        redact: ['/rəˈdakt/', 'verb', 'Permanently black out sensitive text or info before sharing a PDF.']
+      };
+
+      var pop = document.getElementById('lookupPopover');
+      var popWord = document.getElementById('lookupWord');
+      var popPhon = document.getElementById('lookupPhonetic');
+      var popPos = document.getElementById('lookupPos');
+      var popDef = document.getElementById('lookupDef');
+      var popFoot = document.getElementById('lookupFoot');
+      var popClose = document.getElementById('lookupClose');
+      var activeTry = null;
+
+      function closePop() {
+        if (pop) pop.classList.remove('open');
+        if (activeTry) { activeTry.classList.remove('is-active'); activeTry = null; }
+      }
+
+      function showLookup(rawWord, x, y, el) {
+        var clean = (rawWord || '').replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, '');
+        if (!clean || !pop) return;
+        var key = clean.toLowerCase();
+        var entry = dict[key];
+        if (activeTry) activeTry.classList.remove('is-active');
+        if (el && el.classList && el.classList.contains('try-word')) {
+          activeTry = el;
+          activeTry.classList.add('is-active');
+        }
+        popWord.textContent = entry ? key : clean;
+        if (entry) {
+          popPhon.textContent = entry[0];
+          popPos.textContent = entry[1];
+          popDef.textContent = entry[2];
+          popFoot.textContent = 'Look Up preview — in Cove on your Mac, middle-clicking any PDF word opens Apple’s built-in Dictionary.';
+        } else {
+          popPhon.textContent = '';
+          popPos.textContent = 'macOS Dictionary preview';
+          popDef.textContent = 'Middle-click works on any word! In Cove on your Mac, this opens Apple’s built-in Dictionary right here for “' + clean + '”.';
+          popFoot.textContent = 'Try middle-clicking “cove”, “marginalia”, “serendipity”, or “halcyon” for sample definitions.';
+        }
+        pop.classList.add('open');
+        var rect = pop.getBoundingClientRect();
+        var left = Math.max(12, Math.min(x - rect.width / 2, window.innerWidth - rect.width - 12));
+        var top = y - rect.height - 14;
+        if (top < 12) top = y + 18;
+        pop.style.left = left + 'px';
+        pop.style.top = top + 'px';
+      }
+
+      function wordAtPoint(x, y) {
+        var range = null;
+        if (document.caretRangeFromPoint) {
+          range = document.caretRangeFromPoint(x, y);
+        } else if (document.caretPositionFromPoint) {
+          var pos = document.caretPositionFromPoint(x, y);
+          if (pos) {
+            range = document.createRange();
+            range.setStart(pos.offsetNode, pos.offset);
+            range.setEnd(pos.offsetNode, pos.offset);
+          }
+        }
+        if (!range || !range.startContainer || range.startContainer.nodeType !== 3) return '';
+        var text = range.startContainer.textContent || '';
+        var i = range.startOffset;
+        if (i >= text.length) i = text.length - 1;
+        if (i < 0) return '';
+        var isWord = function (ch) { return /[A-Za-z'-]/.test(ch); };
+        if (!isWord(text[i]) && i > 0 && isWord(text[i - 1])) i -= 1;
+        if (!isWord(text[i])) return '';
+        var start = i, end = i;
+        while (start > 0 && isWord(text[start - 1])) start--;
+        while (end < text.length && isWord(text[end])) end++;
+        return text.slice(start, end);
+      }
+
+      document.addEventListener('mousedown', function (e) {
+        if (e.button !== 1) return;
+        if (e.target && e.target.closest('a, button')) return;
+        var word = (e.target && e.target.dataset && e.target.dataset.word) || wordAtPoint(e.clientX, e.clientY);
+        if (word) {
+          e.preventDefault();
+          showLookup(word, e.clientX, e.clientY, e.target);
+        }
+      });
+
+      document.addEventListener('auxclick', function (e) {
+        if (e.button !== 1) return;
+        if (e.target && e.target.closest('a, button')) return;
+        var word = (e.target && e.target.dataset && e.target.dataset.word) || wordAtPoint(e.clientX, e.clientY);
+        if (word) e.preventDefault();
+      });
+
+      document.querySelectorAll('.try-word').forEach(function (el) {
+        el.addEventListener('click', function (e) {
+          e.stopPropagation();
+          var r = el.getBoundingClientRect();
+          showLookup(el.dataset.word || el.textContent, r.left + r.width / 2, r.top, el);
+        });
+      });
+
+      if (popClose) popClose.addEventListener('click', closePop);
+      document.addEventListener('click', function (e) {
+        if (pop && pop.classList.contains('open') && !pop.contains(e.target)) closePop();
+      });
+      document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') closePop();
+      });
+    })();
+  </script>
+</body>
+</html>

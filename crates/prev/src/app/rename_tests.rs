@@ -1079,15 +1079,38 @@ fn page_move_drop_into_renaming_window_keeps_sheet_in_source_while_control_moves
     }
 }
 
-/// Finds the version-store subdirectory whose `index.toml` records `doc_path`.
+/// Finds the exact version-store subdirectory for `doc_path` without scanning
+/// sibling folders (which may belong to parallel tests using blocking pipes).
 fn version_folder_for(versions_root: &Path, doc_path: &Path) -> Option<PathBuf> {
-    let expected = doc_path.to_string_lossy();
-    for entry in std::fs::read_dir(versions_root).ok()?.flatten() {
-        let index = entry.path().join("index.toml");
-        if let Ok(text) = std::fs::read_to_string(&index)
-            && text.contains(expected.as_ref())
+    let candidates = [
+        Some(doc_path.to_path_buf()),
+        std::fs::canonicalize(doc_path).ok(),
+    ];
+    for candidate in candidates.into_iter().flatten() {
+        #[cfg(unix)]
+        let bytes = {
+            use std::os::unix::ffi::OsStrExt;
+            candidate.as_os_str().as_bytes().to_vec()
+        };
+        #[cfg(windows)]
+        let bytes = {
+            use std::os::windows::ffi::OsStrExt;
+            candidate
+                .as_os_str()
+                .encode_wide()
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<u8>>()
+        };
+        let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
+        });
+        let folder = versions_root.join(format!("{hash:016x}"));
+        let index = folder.join("index.toml");
+        if std::fs::symlink_metadata(&index).is_ok_and(|meta| meta.file_type().is_file())
+            && let Ok(text) = std::fs::read_to_string(&index)
+            && text.contains(candidate.to_string_lossy().as_ref())
         {
-            return Some(entry.path());
+            return Some(folder);
         }
     }
     None
