@@ -146,10 +146,12 @@ plutil -lint "$app/Contents/Info.plist" >/dev/null
 # has been built for this kind of Mac (the release does); else, for a
 # build on this Mac only, Homebrew's, with the libraries it needs.
 licenses="$app/Contents/Resources/licenses"
+mkdir -p "$licenses"
+cp "$root/LICENSE" "$licenses/LICENSE-COVE-AGPL-3.0.txt"
+cp "$root/docs/THIRD-PARTY.md" "$licenses/THIRD-PARTY.md"
 libheif="$target/libheif/$arch"
 if [ -e "$libheif/lib/libheif.1.dylib" ]; then
     cp "$libheif/lib/libheif.1.dylib" "$app/Contents/Frameworks/"
-    mkdir -p "$licenses"
     cp "$libheif"/{COPYING-*,LICENSE-*,PATENTS-*} "$licenses/"
 elif [ -n "${PREV_PRODUCTION:-}" ]; then
     echo "Run packaging/macos/build-libheif.sh --arch $arch before packaging Cove." >&2
