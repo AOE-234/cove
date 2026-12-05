@@ -21,6 +21,10 @@
 Cove is a standalone macOS viewer and lightweight PDF markup app built in Rust on top of [prev](https://github.com/scrambletoolsllc/prev) and [MuPDF](https://mupdf.com). It focuses on comfortable long-form reading, smooth trackpad panning and pinch-to-zoom, warm paper surfaces in light and dark themes, and safe, predictable saving for everyday reading, form filling, and grading.
 
 <p align="center">
+  <img src="docs/screenshots/cove-reading-bar-hero.png" alt="Cove reading bar and page thumbnails in light mode" width="840" />
+</p>
+
+<p align="center">
   <img src="docs/screenshots/bar-windowed-900-light.png" alt="Cove reading bar and table of contents in light mode" width="840" />
 </p>
 
