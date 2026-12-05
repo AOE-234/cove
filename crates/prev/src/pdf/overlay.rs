@@ -199,7 +199,8 @@ pub fn paint(frame: &mut Frame, annotation: &Annotation, mapping: &Mapping, devi
                 }
             }
         }
-        Kind::FreeText | Kind::Note | Kind::Stamp | Kind::Other(_) => {
+        Kind::Note => note_pin(frame, annotation, mapping),
+        Kind::FreeText | Kind::Stamp | Kind::Other(_) => {
             let (origin, size) = mapping.rect(annotation.rect);
             frame.stroke(
                 &Path::rectangle(origin, size),
@@ -214,6 +215,72 @@ pub fn paint(frame: &mut Frame, annotation: &Annotation, mapping: &Mapping, devi
                 },
             );
         }
+    }
+}
+
+/// A draft note uses the same pin geometry as the saved PDF appearance.
+pub fn note_pin(frame: &mut Frame, annotation: &Annotation, mapping: &Mapping) {
+    let center = mapping.point(markup::frame(annotation).center());
+    let paper = Color::from_rgb8(255, 253, 250);
+    frame.fill(
+        &Path::circle(center, 5.5 * mapping.scale),
+        Color::from_rgba8(184, 87, 59, 0.92),
+    );
+    frame.stroke(
+        &Path::circle(center, 6.0 * mapping.scale),
+        Stroke::default()
+            .with_color(paper)
+            .with_width(mapping.scale),
+    );
+    for (half, y) in [(2.25, -0.9), (1.5, 0.9)] {
+        let at = |x| iced::Point::new(center.x + x * mapping.scale, center.y + y * mapping.scale);
+        frame.stroke(
+            &Path::line(at(-half), at(half)),
+            Stroke::default()
+                .with_color(paper)
+                .with_width(0.9 * mapping.scale),
+        );
+    }
+}
+
+pub fn note_focus(frame: &mut Frame, annotation: &Annotation, mapping: &Mapping, color: Color) {
+    let rect = markup::frame(annotation);
+    let radius = rect.width().min(rect.height()) * mapping.scale / 2.0;
+    frame.stroke(
+        &Path::circle(mapping.point(rect.center()), radius),
+        Stroke::default().with_color(color).with_width(1.5),
+    );
+}
+
+pub fn eraser_outline(frame: &mut Frame, annotation: &Annotation, mapping: &Mapping) {
+    let color = Color::from_rgba8(184, 87, 59, 0.6);
+    if annotation.kind == Kind::Note {
+        note_focus(frame, annotation, mapping, color);
+        return;
+    }
+    let stroke = Stroke {
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        ..Stroke::default().with_color(color).with_width(1.5)
+    };
+    let mut outline =
+        |points: &[Point], closed| frame.stroke(&polyline(points, mapping, closed), stroke);
+    match &annotation.kind {
+        Kind::Ink(strokes) => {
+            for points in strokes {
+                outline(points, false);
+            }
+        }
+        Kind::Line { start, end, .. } => outline(&[*start, *end], false),
+        Kind::PolyLine(points) => outline(points, false),
+        Kind::Polygon(points) => outline(points, true),
+        Kind::Circle => outline(&ellipse_points(annotation.rect), true),
+        Kind::Markup { quads, .. } => {
+            for quad in quads {
+                outline(&[quad.ul, quad.ur, quad.lr, quad.ll], true);
+            }
+        }
+        _ => outline(&rect_points(markup::frame(annotation)), true),
     }
 }
 

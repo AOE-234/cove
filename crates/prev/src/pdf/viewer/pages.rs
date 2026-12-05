@@ -243,6 +243,8 @@ impl PdfViewer {
         entry: Option<Entry>,
         select: Option<Vec<usize>>,
     ) -> Task<PdfMessage> {
+        self.edits_sent += 1;
+        self.edits_in_flight += 1;
         let receiver = self.handle.pages(edit.clone());
         let sent = PagesSent {
             edit,
@@ -264,6 +266,7 @@ impl PdfViewer {
         sent: PagesSent,
         result: Result<Restructured, String>,
     ) -> Task<PdfMessage> {
+        self.edits_in_flight = self.edits_in_flight.saturating_sub(1);
         let restructured = match result {
             Ok(restructured) => restructured,
             Err(error) => {
@@ -359,7 +362,9 @@ impl PdfViewer {
             }
         };
         self.requests.push(Request::Changed);
-        self.requests.push(Request::PagesChanged);
+        self.requests.push(Request::PagesChanged {
+            follow_thumbnail: !matches!(sent.edit, PageEdit::Reorder(_)),
+        });
         let search = if self.search.query.trim().is_empty() {
             Task::none()
         } else {

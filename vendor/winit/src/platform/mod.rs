@@ -16,6 +16,8 @@ pub mod keyboard_layout;
 pub mod drag_drop;
 #[cfg(any(macos_platform, docsrs))]
 pub mod open_files;
+#[cfg(macos_platform)]
+pub mod termination;
 #[cfg(any(macos_platform, docsrs))]
 pub mod pinch;
 #[cfg(any(macos_platform, docsrs))]

@@ -63,8 +63,7 @@ the same scramble-ui commit prev depends on, so they move together.
 Copied from crates.io and wired in with `[patch.crates-io]` in the root
 `Cargo.toml`. License: Apache-2.0 (see `LICENSE`).
 
-**Why:** two things winit, under iced, receives from the system but
-keeps to itself:
+**Why:** winit owns system callbacks that prev needs through iced:
 
 - the keyboard layout in use on Linux, which sets the side an empty text
   field starts on (X11 and Wayland tell every client which of the
@@ -74,6 +73,7 @@ keeps to itself:
   `application:openURLs:`, not as arguments, and winit owns the
   delegate;
 - drags over a window on macOS, of which winit takes only file names;
+- requests from macOS to quit, for which prev must finish saving edits;
 - and on macOS it gets in the way of a menu bar (see the last two
   changes).
 
@@ -90,6 +90,18 @@ keeps to itself:
   implements `application:openURLs:` and hands the file paths to
   `src/platform/open_files.rs` (new), which keeps them until prev sets a
   handler; `Cargo.toml` adds the `NSURL` feature it needs.
+- `src/platform/termination.rs` and `src/platform_impl/macos/app_state.rs`
+  let the application defer Dock Quit, logout and restart using
+  `applicationShouldTerminate:`. Without an installed handler, winit
+  still answers immediately. A pending request calls the handler once
+  and takes one affirmative or negative reply on the main thread.
+  `observer.rs` allows termination replies and deferred window events
+  through the modal-panel run loop while AppKit waits. The existing
+  event proxy, waker and observers already use common modes. Ordinary
+  deferred events keep default-mode delivery, and nested handlers still
+  cannot re-enter one another. If a synchronous native menu has trapped
+  the event handler on the stack, winit cancels the system request so
+  macOS does not wait for an event Iced cannot process yet.
 - `src/platform_impl/macos/window_delegate.rs`: the window's dragging
   destination methods (and `draggingUpdated:`, which it adds) hand the
   `NSWindow` and the `NSDraggingInfo` to a hook in
@@ -105,12 +117,15 @@ keeps to itself:
   the Command key press, the one that chose the item or, when it was
   chosen with the mouse, one made for it; without this, the menu's key
   equivalents would keep those keys from prev's text fields.
-- `src/platform_impl/macos/window_delegate.rs` and `view.rs`: a new
-  cursor is also set straight away when the pointer is over the view.
-  winit sets it through cursor rects alone, which AppKit applies only
-  when the mouse moves and not while a button is held, so a cursor prev
-  sets on a key press or as a drag starts waited for the pointer to
-  move.
+- `src/platform_impl/macos/view.rs`: the client view returns false from
+  `mouseDownCanMoveWindow`. The unified title bar leaves tool and text drags
+  to Cove. Empty reading-bar space still starts AppKit's native window drag.
+- `src/platform_impl/macos/view.rs` and `window_delegate.rs`: an always-active
+  tracking area delivers movement over an exposed unfocused window. Both
+  movement and direct cursor updates check that AppKit reports this window
+  under the pointer, so a covered window cannot take the front app's cursor.
+  Cursor rects still handle ordinary focused movement. Setting the cursor
+  directly also keeps a change on key press or drag start immediate.
 - `src/platform_impl/macos/window_delegate.rs`: each window also
   watches the application's `effectiveAppearance`, which follows the
   system. iced sets every window's appearance to the app's theme, and
@@ -169,6 +184,10 @@ against the crates.io release).
 version, or drop the copy if winit comes to expose both.
 
 ## iced_winit and iced_wgpu 0.14
+
+While AppKit is waiting for a termination reply, the Iced runner
+continues to process save messages and redraws even if a normal exit
+action was already queued.
 
 The vendored Iced shell consumes a window's accumulated input on its display
 callback and reports the resulting viewport before a command can act. Each

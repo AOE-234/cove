@@ -1,0 +1,856 @@
+//! Toolbar arrangement and hit geometry, independent of iced widgets.
+use super::{BarScale, Glyph, LEFT, OrdinaryBar, RIGHT};
+use iced::keyboard::Key;
+use iced::keyboard::key::Named;
+use iced::{Point, Rectangle, Size, Vector};
+use prev_store::settings::ReadingBar;
+
+macro_rules! items {
+    ($($item:ident => ($key:literal, $glyph:ident, $label:literal)),+ $(,)?) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub(crate) enum Item { $($item),+ }
+
+        impl Item {
+            pub const ALL: [Self; 19] = [$(Self::$item),+];
+
+            pub fn key(self) -> &'static str {
+                match self { $(Self::$item => $key),+ }
+            }
+
+            pub fn from_key(key: &str) -> Option<Self> {
+                Self::ALL.into_iter().find(|item| key.trim().eq_ignore_ascii_case(item.key()))
+            }
+
+            pub fn glyph(self) -> Glyph {
+                match self { $(Self::$item => Glyph::$glyph),+ }
+            }
+
+            pub fn label(self) -> String {
+                match self { $(Self::$item => crate::fl!($label)),+ }
+            }
+        }
+    };
+}
+
+items! {
+    Sidebar => ("sidebar", Sidebar, "toolbar-item-sidebar"),
+    Back => ("back", Back, "toolbar-item-back"),
+    Forward => ("forward", Forward, "toolbar-item-forward"),
+    Assistant => ("assistant", Assistant, "toolbar-item-assistant"),
+    FitWidth => ("fit-width", Width, "toolbar-item-fit-width"),
+    FitPage => ("fit-page", Page, "toolbar-item-fit-page"),
+    RotateRight => ("rotate-right", Rotate, "toolbar-item-rotate-right"),
+    MarkUp => ("mark-up", Pen, "toolbar-item-mark-up"),
+    Info => ("info", Info, "toolbar-item-info"),
+    Share => ("share", Share, "toolbar-item-share"),
+    Bookmark => ("bookmark", Bookmark, "toolbar-item-bookmark"),
+    Notes => ("notes", Notes, "toolbar-item-notes"),
+    Undo => ("undo", Undo, "toolbar-item-undo"),
+    Redo => ("redo", Redo, "toolbar-item-redo"),
+    RotateLeft => ("rotate-left", RotateLeft, "toolbar-item-rotate-left"),
+    ZoomOut => ("zoom-out", ZoomOut, "toolbar-item-zoom-out"),
+    ZoomIn => ("zoom-in", ZoomIn, "toolbar-item-zoom-in"),
+    OnePage => ("one-page", OneColumn, "toolbar-item-one-page"),
+    TwoPages => ("two-pages", TwoPages, "toolbar-item-two-pages"),
+}
+
+pub(crate) const HIDE_ORDER: [Item; 19] = [
+    Item::ZoomOut,
+    Item::ZoomIn,
+    Item::TwoPages,
+    Item::OnePage,
+    Item::Notes,
+    Item::Redo,
+    Item::Undo,
+    Item::RotateLeft,
+    Item::Bookmark,
+    Item::Assistant,
+    Item::Share,
+    Item::Info,
+    Item::FitPage,
+    Item::RotateRight,
+    Item::FitWidth,
+    Item::MarkUp,
+    Item::Sidebar,
+    Item::Back,
+    Item::Forward,
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Layout {
+    pub(super) left: Vec<Item>,
+    pub(super) right: Vec<Item>,
+}
+
+impl Layout {
+    pub fn standard() -> Self {
+        let item = |g| {
+            Item::ALL
+                .into_iter()
+                .find(|item| item.glyph() == g)
+                .unwrap()
+        };
+        Self {
+            left: LEFT.into_iter().map(item).collect(),
+            right: RIGHT[..7].iter().copied().map(item).collect(),
+        }
+    }
+
+    pub fn is_standard(&self) -> bool {
+        self.left.iter().map(|item| item.glyph()).eq(LEFT)
+            && self
+                .right
+                .iter()
+                .map(|item| item.glyph())
+                .eq(RIGHT[..7].iter().copied())
+    }
+
+    pub(super) fn tray(&self) -> Vec<Item> {
+        Item::ALL
+            .into_iter()
+            .filter(|&item| self.location(item).is_none())
+            .collect()
+    }
+
+    pub fn from_settings(saved: Option<&ReadingBar>) -> Self {
+        let Some(saved) = saved else {
+            return Self::standard();
+        };
+        let mut seen = Vec::new();
+        let mut parse = |keys: &[String]| {
+            keys.iter()
+                .filter_map(|key| Item::from_key(key))
+                .filter(|item| {
+                    if seen.contains(item) {
+                        return false;
+                    }
+                    seen.push(*item);
+                    true
+                })
+                .collect()
+        };
+        Self {
+            left: parse(&saved.left),
+            right: parse(&saved.right),
+        }
+    }
+
+    pub fn to_settings(&self) -> Option<ReadingBar> {
+        (!self.is_standard()).then(|| ReadingBar {
+            left: self.left.iter().map(|item| item.key().to_owned()).collect(),
+            right: self
+                .right
+                .iter()
+                .map(|item| item.key().to_owned())
+                .collect(),
+        })
+    }
+
+    pub(super) fn zone(&self, zone: Zone) -> &[Item] {
+        match zone {
+            Zone::Left => &self.left,
+            Zone::Right => &self.right,
+        }
+    }
+
+    fn zone_mut(&mut self, zone: Zone) -> &mut Vec<Item> {
+        match zone {
+            Zone::Left => &mut self.left,
+            Zone::Right => &mut self.right,
+        }
+    }
+
+    pub(super) fn location(&self, item: Item) -> Option<(Zone, usize)> {
+        [Zone::Left, Zone::Right].into_iter().find_map(|zone| {
+            self.zone(zone)
+                .iter()
+                .position(|&at| at == item)
+                .map(|index| (zone, index))
+        })
+    }
+
+    pub(super) fn tools(&self) -> impl Iterator<Item = Item> + '_ {
+        self.left.iter().chain(&self.right).copied()
+    }
+
+    fn apply(&self, item: Item, target: Target) -> Option<Self> {
+        if target == Target::Nowhere {
+            return None;
+        }
+        let mut changed = self.clone();
+        let source = self.location(item);
+        if let Some((zone, index)) = source {
+            changed.zone_mut(zone).remove(index);
+        }
+        if let Target::Gap(gap) = target {
+            let shift = usize::from(
+                source.is_some_and(|(zone, index)| zone == gap.zone && index < gap.index),
+            );
+            changed.zone_mut(gap.zone).insert(gap.index - shift, item);
+        }
+        (changed != *self).then_some(changed)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Zone {
+    Left,
+    Right,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Gap {
+    pub zone: Zone,
+    /// Insertion index in the full zone, including hidden items.
+    pub index: usize,
+    pub x: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Target {
+    Gap(Gap),
+    Tray,
+    Nowhere,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Source {
+    Bar(Zone, usize),
+    Tray,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Drag {
+    pub item: Item,
+    pub source: Source,
+    pub press: Point,
+    pub grab: Vector,
+    pub at: Point,
+    pub started: bool,
+    pub target: Target,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Customizing {
+    pub drag: Option<Drag>,
+    pub selected: Option<Item>,
+}
+
+impl Customizing {
+    pub fn active_drag(&self) -> Option<Drag> {
+        self.drag.filter(|drag| drag.started)
+    }
+
+    pub(super) fn press(&mut self, p: Point, g: &Geometry, layout: &Layout) -> bool {
+        let rect = g
+            .tools
+            .iter()
+            .chain(&g.tiles)
+            .find(|(_, rect)| rect.contains(p));
+        if let Some(&(item, rect)) = rect {
+            let source = layout
+                .location(item)
+                .map_or(Source::Tray, |(zone, index)| Source::Bar(zone, index));
+            self.drag = Some(Drag {
+                item,
+                source,
+                press: p,
+                at: p,
+                grab: p - rect.center(),
+                started: false,
+                target: Target::Nowhere,
+            });
+        }
+        rect.is_some() || g.bar.contains(p)
+    }
+
+    pub(super) fn moved(&mut self, p: Point, g: &Geometry, window: Size) {
+        if let Some(drag) = &mut self.drag {
+            drag.at = p;
+            drag.started |= p.distance(drag.press) > 4.;
+            if drag.started {
+                drag.target = g.target(p, window, drag.source);
+            }
+        }
+    }
+
+    pub fn left_window(&mut self) {
+        if let Some(drag) = &mut self.drag {
+            drag.target = Target::Nowhere;
+        }
+    }
+
+    pub(super) fn released(
+        &mut self,
+        p: Option<Point>,
+        g: &Geometry,
+        window: Size,
+        layout: &Layout,
+    ) -> Option<Layout> {
+        let drag = self.drag.take()?;
+        let p = p.filter(|p| Rectangle::with_size(window).contains(*p))?;
+        if drag.started {
+            let target = g.target(p, window, drag.source);
+            let changed = layout.apply(drag.item, target)?;
+            if self.selected == Some(drag.item) && target == Target::Tray {
+                self.selected = None;
+            }
+            return Some(changed);
+        }
+        self.selected = Some(drag.item);
+        if drag.source == Source::Tray {
+            return layout.apply(
+                drag.item,
+                Target::Gap(Gap {
+                    zone: Zone::Right,
+                    index: layout.right.len(),
+                    x: 0.,
+                }),
+            );
+        }
+        None
+    }
+
+    /// Returns true when Escape should leave customize mode.
+    pub fn escape(&mut self) -> bool {
+        self.drag.take().is_none_or(|drag| !drag.started)
+    }
+
+    pub fn takes_key(&self, key: &Key) -> bool {
+        self.selected.is_some()
+            && matches!(
+                key.as_ref(),
+                Key::Named(Named::ArrowLeft | Named::ArrowRight | Named::Delete | Named::Backspace)
+            )
+    }
+
+    pub fn key(&mut self, key: &Key, layout: &Layout) -> Option<Layout> {
+        let item = self.selected?;
+        let (zone, index) = layout.location(item)?;
+        let (zone, index) = match key.as_ref() {
+            Key::Named(Named::ArrowLeft) if index > 0 => (zone, index - 1),
+            Key::Named(Named::ArrowLeft) if zone == Zone::Right => (Zone::Left, layout.left.len()),
+            Key::Named(Named::ArrowRight) if index + 1 < layout.zone(zone).len() => {
+                (zone, index + 2)
+            }
+            Key::Named(Named::ArrowRight) if zone == Zone::Left => (Zone::Right, 0),
+            Key::Named(Named::Backspace | Named::Delete) => {
+                let changed = layout.apply(item, Target::Tray)?;
+                let tools = changed.zone(zone);
+                self.selected = tools.get(index).or_else(|| tools.last()).copied();
+                return Some(changed);
+            }
+            _ => return None,
+        };
+        layout.apply(item, Target::Gap(Gap { zone, index, x: 0. }))
+    }
+}
+
+pub(super) const SIDE: f32 = 20.;
+pub(super) const HEADER: f32 = 40.;
+pub(super) const TILE_WIDTH: f32 = 76.;
+pub(super) const TILE_HEIGHT: f32 = 62.;
+pub(super) const TILE_GAP: f32 = 6.;
+pub(super) const BOTTOM: f32 = 12.;
+
+pub(super) fn columns(width: f32) -> usize {
+    (((width - 2. * SIDE + TILE_GAP) / (TILE_WIDTH + TILE_GAP)).floor() as usize).max(1)
+}
+
+pub(super) fn tray_height(width: f32, tiles: usize) -> f32 {
+    let rows = tiles.div_ceil(columns(width)).max(1) as f32;
+    2. + HEADER + rows * TILE_HEIGHT + (rows - 1.) * TILE_GAP + BOTTOM
+}
+
+pub(super) struct Placement {
+    pub item: Item,
+    pub index: usize,
+    pub start: f32,
+    pub width: f32,
+}
+
+pub(super) struct Zones {
+    pub left: Vec<Placement>,
+    pub right: Vec<Placement>,
+    pub right_start: f32,
+}
+
+pub(super) fn place_zones(fit: &OrdinaryBar, layout: &Layout, scale: BarScale) -> Zones {
+    let place = |zone, x: &mut f32| {
+        layout
+            .zone(zone)
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|(_, item)| !fit.hidden.contains(item))
+            .map(|(index, item)| {
+                let width = item.glyph().width_at(scale) + fit.gap;
+                let placement = Placement {
+                    item,
+                    index,
+                    start: *x,
+                    width,
+                };
+                *x += width;
+                placement
+            })
+            .collect()
+    };
+    let mut x = fit.leading;
+    let left = place(Zone::Left, &mut x);
+    // Sum in the same order as the intervening widgets in the bar's row.
+    x += fit.left_to_title;
+    x += fit.title_width;
+    x += fit.between;
+    x += fit.search_width;
+    x += fit.remaining - fit.between;
+    let right_start = x;
+    let right = place(Zone::Right, &mut x);
+    Zones {
+        left,
+        right,
+        right_start,
+    }
+}
+
+pub(super) struct Geometry {
+    pub bar: Rectangle,
+    pub tools: Vec<(Item, Rectangle)>,
+    pub gaps: Vec<Gap>,
+    pub tray: Rectangle,
+    pub tiles: Vec<(Item, Rectangle)>,
+}
+
+impl Geometry {
+    fn target(&self, p: Point, window: Size, source: Source) -> Target {
+        if !Rectangle::with_size(window).contains(p) {
+            return Target::Nowhere;
+        }
+        if p.y <= self.bar.height {
+            // Right gaps come last, so min_by_key's first-wins rule is
+            // reversed here before comparing distances.
+            return self
+                .gaps
+                .iter()
+                .rev()
+                .min_by(|a, b| (a.x - p.x).abs().total_cmp(&(b.x - p.x).abs()))
+                .copied()
+                .map_or(Target::Nowhere, Target::Gap);
+        }
+        match source {
+            Source::Bar(..) => Target::Tray,
+            Source::Tray => Target::Nowhere,
+        }
+    }
+}
+
+pub(super) fn geometry(
+    width: f32,
+    fit: &OrdinaryBar,
+    layout: &Layout,
+    scale: BarScale,
+    bar_height: f32,
+) -> Geometry {
+    let zones = place_zones(fit, layout, scale);
+    let height = scale.points(26.);
+    let y = (bar_height - height) / 2.;
+    let mut tools = Vec::new();
+    let mut gaps = Vec::new();
+    for (zone, start, placed) in [
+        (Zone::Left, fit.leading, zones.left),
+        (Zone::Right, zones.right_start, zones.right),
+    ] {
+        gaps.push(Gap {
+            zone,
+            index: 0,
+            x: start,
+        });
+        for placement in placed {
+            tools.push((
+                placement.item,
+                Rectangle {
+                    x: placement.start,
+                    y,
+                    width: placement.width,
+                    height,
+                },
+            ));
+            gaps.push(Gap {
+                zone,
+                index: placement.index + 1,
+                x: placement.start + placement.width,
+            });
+        }
+    }
+    let items = layout.tray();
+    let tray = Rectangle {
+        x: 0.,
+        y: bar_height,
+        width,
+        height: tray_height(width, items.len()),
+    };
+    let columns = columns(width);
+    let tiles = items
+        .into_iter()
+        .enumerate()
+        .map(|(index, item)| {
+            (
+                item,
+                Rectangle {
+                    x: SIDE + (index % columns) as f32 * (TILE_WIDTH + TILE_GAP),
+                    y: tray.y + 1. + HEADER + (index / columns) as f32 * (TILE_HEIGHT + TILE_GAP),
+                    width: TILE_WIDTH,
+                    height: TILE_HEIGHT,
+                },
+            )
+        })
+        .collect();
+    Geometry {
+        bar: Rectangle::with_size(Size::new(width, bar_height)),
+        tools,
+        gaps,
+        tray,
+        tiles,
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum Customize {
+    Open,
+    Press(Point, f32),
+    Move(Point, f32, Size),
+    Release(Option<Point>, f32, Size),
+    Leave,
+    Key(Key),
+    Reset,
+    Done,
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+    use Item::*;
+
+    fn sized(layout: &Layout, width: f32) -> Geometry {
+        let scale = BarScale::Windowed;
+        let fit = OrdinaryBar::fit(width, false, scale, 144., 73., layout);
+        geometry(width, &fit, layout, scale, 54.)
+    }
+
+    fn point(positions: &[(Item, Rectangle)], item: Item) -> Point {
+        positions
+            .iter()
+            .find(|(at, _)| *at == item)
+            .unwrap()
+            .1
+            .center()
+    }
+
+    fn drag(layout: &Layout, item: Item, end: Point, geometry: &Geometry) -> Option<Layout> {
+        let mut state = Customizing::default();
+        let from = if layout.location(item).is_some() {
+            &geometry.tools
+        } else {
+            &geometry.tiles
+        };
+        assert!(state.press(point(from, item), geometry, layout));
+        let window = Size::new(geometry.bar.width, 700.);
+        state.moved(end, geometry, window);
+        assert!(state.active_drag().is_some());
+        state.released(Some(end), geometry, window, layout)
+    }
+
+    fn gap(g: &Geometry, zone: Zone, index: usize) -> Point {
+        let gap = g
+            .gaps
+            .iter()
+            .find(|g| g.zone == zone && g.index == index)
+            .unwrap();
+        Point::new(gap.x, g.bar.center_y())
+    }
+
+    #[test]
+    fn standard_layout_is_todays_bar() {
+        let layout = Layout::standard();
+        assert_eq!(
+            layout.left.iter().map(|i| i.glyph()).collect::<Vec<_>>(),
+            LEFT
+        );
+        assert_eq!(
+            layout.right.iter().map(|i| i.glyph()).collect::<Vec<_>>(),
+            RIGHT[..7]
+        );
+        assert_eq!(
+            layout.tray(),
+            [
+                Bookmark, Notes, Undo, Redo, RotateLeft, ZoomOut, ZoomIn, OnePage, TwoPages
+            ]
+        );
+    }
+
+    #[test]
+    fn drag_from_tray_to_every_gap() {
+        let layout = Layout::standard();
+        let g = sized(&layout, 889.);
+        assert_eq!(g.tray.height, 116.);
+        assert_eq!(g.gaps.len(), 12);
+        for gap in &g.gaps {
+            let after = drag(&layout, Bookmark, Point::new(gap.x, g.bar.center_y()), &g).unwrap();
+            assert_eq!(after.location(Bookmark), Some((gap.zone, gap.index)));
+        }
+    }
+
+    #[test]
+    fn drag_out_removes_and_tray_restores_canonical_order() {
+        let original = Layout::standard();
+        let g = sized(&original, 889.);
+        let layout = drag(&original, Share, Point::new(700., 500.), &g).unwrap();
+        assert_eq!(layout.tray()[..2], [Share, Bookmark]);
+        let g = sized(&layout, 889.);
+        let layout = drag(&layout, Sidebar, Point::new(600., 130.), &g).unwrap();
+        assert_eq!(layout.tray()[..3], [Sidebar, Share, Bookmark]);
+    }
+
+    #[test]
+    fn reorder_within_left_and_within_right() {
+        let layout = Layout::standard();
+        let g = sized(&layout, 889.);
+        for (item, zone, insertion, final_index) in [
+            (Back, Zone::Left, 3, 2),
+            (Back, Zone::Left, 0, 0),
+            (FitPage, Zone::Right, 5, 4),
+            (FitPage, Zone::Right, 0, 0),
+        ] {
+            let changed = drag(&layout, item, gap(&g, zone, insertion), &g).unwrap();
+            assert_eq!(changed.location(item), Some((zone, final_index)));
+            let other = if zone == Zone::Left {
+                Zone::Right
+            } else {
+                Zone::Left
+            };
+            assert_eq!(changed.zone(other), layout.zone(other));
+        }
+    }
+
+    #[test]
+    fn cross_zone_moves() {
+        let layout = Layout::standard();
+        let g = sized(&layout, 889.);
+        for (item, zone, index) in [
+            (Back, Zone::Right, layout.right.len()),
+            (Share, Zone::Left, 0),
+        ] {
+            let changed = drag(&layout, item, gap(&g, zone, index), &g).unwrap();
+            assert_eq!(changed.location(item), Some((zone, index)));
+        }
+    }
+
+    #[test]
+    fn dropping_in_own_gap_is_no_change() {
+        let layout = Layout::standard();
+        let g = sized(&layout, 889.);
+        for index in [1, 2] {
+            assert!(drag(&layout, Back, gap(&g, Zone::Left, index), &g).is_none());
+        }
+    }
+
+    #[test]
+    fn under_threshold_release_selects_and_never_sends_a_command() {
+        let layout = Layout::standard();
+        let g = sized(&layout, 889.);
+        let mut state = Customizing::default();
+        let start = point(&g.tools, RotateRight);
+        let end = start + Vector::new(0., 4.);
+        let window = Size::new(889., 700.);
+        assert!(state.press(start, &g, &layout));
+        state.moved(end, &g, window);
+        assert!(state.active_drag().is_none());
+        assert!(state.released(Some(end), &g, window, &layout).is_none());
+        assert_eq!(state.selected, Some(RotateRight));
+        assert!(state.drag.is_none());
+    }
+
+    #[test]
+    fn tray_click_adds_before_more() {
+        let layout = Layout::standard();
+        let g = sized(&layout, 889.);
+        let mut state = Customizing::default();
+        let p = point(&g.tiles, Bookmark);
+        assert!(state.press(p, &g, &layout));
+        let changed = state
+            .released(Some(p), &g, Size::new(889., 700.), &layout)
+            .unwrap();
+        assert_eq!(changed.right.last(), Some(&Bookmark));
+        assert_eq!(state.selected, Some(Bookmark));
+    }
+
+    #[test]
+    fn escape_cancels_a_drag_then_closes() {
+        let layout = Layout::standard();
+        let g = sized(&layout, 889.);
+        let mut state = Customizing::default();
+        assert!(state.press(point(&g.tiles, Bookmark), &g, &layout));
+        state.moved(point(&g.tools, Share), &g, Size::new(889., 700.));
+        assert!(!state.escape());
+        assert!(state.drag.is_none());
+        assert!(state.escape());
+    }
+
+    #[test]
+    fn keys_move_across_zones_and_delete_returns_to_tray() {
+        let mut state = Customizing {
+            selected: Some(Assistant),
+            ..Default::default()
+        };
+        let layout = Layout::standard();
+        let changed = state.key(&Key::Named(Named::ArrowLeft), &layout).unwrap();
+        assert_eq!(changed.left.last(), Some(&Assistant));
+        let restored = state.key(&Key::Named(Named::ArrowRight), &changed).unwrap();
+        assert_eq!(restored, layout);
+        let removed = state.key(&Key::Named(Named::Backspace), &restored).unwrap();
+        assert_eq!(removed.tray()[0], Assistant);
+        assert_eq!(state.selected, Some(FitWidth));
+        state.selected = Some(Sidebar);
+        assert!(state.key(&Key::Named(Named::ArrowLeft), &removed).is_none());
+    }
+
+    #[test]
+    fn no_duplicates_and_more_never_movable() {
+        // Deterministic random input, with no dependency on a PRNG crate.
+        let mut seed = 42_u32;
+        let mut random = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            seed >> 12
+        };
+        let mut layout = Layout::standard();
+        for step in 0..2_000 {
+            if step % 20 == 0 {
+                layout = Layout {
+                    left: Vec::new(),
+                    right: Vec::new(),
+                };
+                for item in Item::ALL {
+                    match random() % 3 {
+                        0 => layout.left.push(item),
+                        1 => layout.right.push(item),
+                        _ => {}
+                    }
+                }
+            }
+            let width = 320. + (random() % 1409) as f32;
+            let window = Size::new(width, 700.);
+            let g = sized(&layout, width);
+            let mut state = Customizing::default();
+            let targets: Vec<_> = g.tools.iter().chain(&g.tiles).collect();
+            let mut p = Point::new(width - 12., 27.); // More is swallowed, with no tool.
+            if !targets.is_empty() && random() % 5 != 0 {
+                p = targets[random() as usize % targets.len()].1.center();
+            }
+            state.press(p, &g, &layout);
+            let end = Point::new((random() % 1840) as f32, (random() % 800) as f32);
+            state.moved(end, &g, window);
+            if let Some(after) = state.released(Some(end), &g, window, &layout) {
+                layout = after;
+            }
+            let items: Vec<_> = layout.tools().collect();
+            assert_eq!(
+                items.len(),
+                items.iter().collect::<std::collections::HashSet<_>>().len()
+            );
+            assert!(
+                !items
+                    .iter()
+                    .any(|item| matches!(item.glyph(), Glyph::More | Glyph::Search))
+            );
+        }
+    }
+
+    #[test]
+    fn reset_gives_standard_and_writes_no_key() {
+        use super::super::super::tests::open_test_pdf;
+        let (_dir, mut pdf) = open_test_pdf();
+        pdf.reading_bar.right.push(Bookmark);
+        let _ = pdf.customize(Customize::Open);
+        let _ = pdf.customize(Customize::Reset);
+        assert_eq!(pdf.reading_bar, Layout::standard());
+        assert!(pdf.reading_bar.to_settings().is_none());
+    }
+
+    #[test]
+    fn damaged_names_are_discarded_and_empty_zones_are_honored() {
+        let loaded = Layout::from_settings(Some(&ReadingBar {
+            left: vec!["  SHARE ".into(), "title".into(), "search".into()],
+            right: vec!["share".into(), "unknown".into(), "more".into()],
+        }));
+        assert_eq!(loaded.left, [Share]);
+        assert!(loaded.right.is_empty());
+        assert_eq!(
+            Layout::from_settings(Some(&ReadingBar::default())).tray(),
+            Item::ALL
+        );
+    }
+
+    pub(in crate::pdf::window::reading_bar) fn custom_layouts() -> [Layout; 4] {
+        let standard = Layout::standard();
+        [
+            Layout {
+                left: standard.left.clone(),
+                right: standard
+                    .right
+                    .iter()
+                    .copied()
+                    .chain(standard.tray())
+                    .collect(),
+            },
+            Layout {
+                left: vec![],
+                right: standard.right.clone(),
+            },
+            Layout {
+                left: standard.left.clone(),
+                right: vec![],
+            },
+            Layout {
+                left: vec![Bookmark, ZoomIn, Notes],
+                right: vec![ZoomOut, RotateLeft, Undo, Redo, OnePage, TwoPages],
+            },
+        ]
+    }
+
+    #[test]
+    fn narrow_bars_hide_in_order_and_keep_more() {
+        for layout in custom_layouts() {
+            let order: Vec<_> = HIDE_ORDER
+                .into_iter()
+                .filter(|&item| layout.location(item).is_some())
+                .collect();
+            let mut last = 0;
+            for width in (114..=1728).rev() {
+                let width = width as f32;
+                let fit = OrdinaryBar::fit(width, false, BarScale::Windowed, 720., 58., &layout);
+                assert_eq!(fit.hidden, order[..fit.hidden.len()]);
+                assert!(
+                    (last..=last + 1).contains(&fit.hidden.len()),
+                    "{width}: {layout:?}"
+                );
+                let right = place_zones(&fit, &layout, BarScale::Windowed);
+                let more_left = right
+                    .right
+                    .last()
+                    .map_or(right.right_start, |p| p.start + p.width);
+                // Iced may shorten the padded hit area at its minimum
+                // width. The More ink still has room after the other tools.
+                assert!(
+                    more_left + Glyph::More.width_at(BarScale::Windowed) <= width - fit.trailing,
+                    "{width}: {layout:?}"
+                );
+                assert!(!fit.hidden.iter().any(|item| item.glyph() == Glyph::More));
+                if fit.search_width == 0. {
+                    assert!(fit.hidden.len() >= order.len().saturating_sub(3));
+                }
+                last = fit.hidden.len();
+            }
+            assert_eq!(last, order.len());
+        }
+    }
+}

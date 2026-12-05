@@ -37,6 +37,9 @@ mod print_macos;
 mod print_windows;
 #[cfg(target_os = "macos")]
 pub mod recents_macos;
+pub mod rename;
+#[cfg(target_os = "macos")]
+pub mod rename_macos;
 pub mod saving;
 #[cfg(target_os = "macos")]
 pub mod share_macos;

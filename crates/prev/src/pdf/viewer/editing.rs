@@ -2,6 +2,7 @@
 //! annotations, the select tool moves and resizes them, and every change
 //! goes to the document thread and into the undo history.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use iced::Task;
@@ -59,6 +60,9 @@ pub struct FieldEdit {
 
 #[derive(Debug, Clone)]
 pub(super) enum Drag {
+    Erase {
+        last: Point,
+    },
     Stroke {
         page: usize,
         points: Vec<Point>,
@@ -79,7 +83,10 @@ pub(super) enum Drag {
     },
     /// A press on selected text or a chosen area, which becomes a drag to
     /// other windows and apps once the pointer moves.
-    Out { start: (f32, f32), out: Outgoing },
+    Out {
+        start: (f32, f32),
+        out: Outgoing,
+    },
     /// A handle of the chosen area, reshaping it as the pointer moves.
     Area {
         page: usize,
@@ -115,6 +122,9 @@ pub struct Editing {
     pub markup_color: Rgb,
     pub selected: Option<(usize, String)>,
     pub(super) drag: Option<Drag>,
+    /// An erased annotation can still be in the last page snapshot until
+    /// its edit reply arrives. Do not queue its removal twice.
+    erasing: HashMap<u64, (usize, String)>,
     pub history: History,
     pub text: Option<TextEdit>,
     pub field: Option<FieldEdit>,
@@ -293,6 +303,7 @@ impl Default for Editing {
             markup_color: HIGHLIGHT_YELLOW,
             selected: None,
             drag: None,
+            erasing: HashMap::new(),
             history: History::default(),
             text: None,
             field: None,
@@ -564,7 +575,7 @@ impl PdfViewer {
                 start,
                 current,
             } => Some((*page, redaction(markup::normalized(*start, *current)))),
-            Drag::Create { .. } | Drag::Out { .. } | Drag::Area { .. } => None,
+            Drag::Create { .. } | Drag::Out { .. } | Drag::Area { .. } | Drag::Erase { .. } => None,
             Drag::Move {
                 page,
                 original,
@@ -664,6 +675,86 @@ impl PdfViewer {
         })
     }
 
+    fn pending_erase(&self, page: usize, id: &str) -> bool {
+        self.edit
+            .erasing
+            .values()
+            .any(|(p, pending)| *p == page && pending == id)
+    }
+
+    pub fn eraser_at(&self, x: f32, y: f32) -> Option<(usize, &Annotation)> {
+        let (page, point) = self.layout.hit(x, y)?;
+        self.markup
+            .get(&page)?
+            .annotations
+            .iter()
+            .rev()
+            .filter(|annotation| !self.pending_erase(page, &annotation.id))
+            .find(|annotation| {
+                markup::eraser_hits(
+                    annotation,
+                    point,
+                    point,
+                    markup::HIT_SLOP * self.points_per_pixel(),
+                )
+            })
+            .map(|annotation| (page, annotation))
+    }
+
+    fn erase(&mut self, page: usize, id: String) -> Task<PdfMessage> {
+        let task = self.remove_id(page, id.clone());
+        self.edit.erasing.insert(self.edits_sent, (page, id));
+        task
+    }
+
+    fn erase_segment(&mut self, a: Point, b: Point) -> Task<PdfMessage> {
+        let visible = Rect::new(
+            self.view.x,
+            self.view.y,
+            self.view.right(),
+            self.view.bottom(),
+        );
+        let Some((a, b)) = markup::clip_segment(visible, a, b) else {
+            return Task::none();
+        };
+        if a == b {
+            return Task::none();
+        }
+        let slop = markup::HIT_SLOP * self.points_per_pixel();
+        let mut hits = Vec::new();
+        for page in self.layout.visible_pages(&self.view) {
+            let Some(data) = self.markup.get(&page) else {
+                continue;
+            };
+            let size = self.info.page_sizes[page];
+            let Some((a, b)) = markup::clip_segment(
+                Rect::new(0.0, 0.0, size.width, size.height),
+                self.page_point(page, a.x, a.y),
+                self.page_point(page, b.x, b.y),
+            ) else {
+                continue;
+            };
+            hits.extend(
+                data.annotations
+                    .iter()
+                    .filter(|note| {
+                        !self.pending_erase(page, &note.id) && markup::eraser_hits(note, a, b, slop)
+                    })
+                    .map(|note| (page, note.id.clone())),
+            );
+        }
+        Task::batch(hits.into_iter().map(|(page, id)| self.erase(page, id)))
+    }
+
+    pub(super) fn erase_drag(&mut self, x: f32, y: f32) -> Option<Task<PdfMessage>> {
+        let Some(Drag::Erase { last }) = self.edit.drag.as_mut() else {
+            return None;
+        };
+        let point = Point::new(x, y);
+        let previous = std::mem::replace(last, point);
+        Some(self.erase_segment(previous, point))
+    }
+
     /// Handles a press for the markup tools, annotations and form fields.
     /// `None` leaves it to text selection.
     pub(super) fn editing_press(&mut self, x: f32, y: f32, clicks: u8) -> Option<Task<PdfMessage>> {
@@ -685,6 +776,16 @@ impl PdfViewer {
             })
         };
         match self.edit.tool {
+            Tool::Eraser => {
+                self.edit.selected = None;
+                self.edit.drag = Some(Drag::Erase {
+                    last: Point::new(x, y),
+                });
+                if let Some((page, annotation)) = self.eraser_at(x, y) {
+                    tasks.push(self.erase(page, annotation.id.clone()));
+                }
+                return Some(Task::batch(tasks));
+            }
             Tool::Draw | Tool::Sketch => {
                 self.edit.selected = None;
                 self.edit.drag = hit.map(|(page, point)| Drag::Stroke {
@@ -970,7 +1071,7 @@ impl PdfViewer {
         match &self.edit.drag {
             Some(Drag::Stroke { .. } | Drag::Create { .. } | Drag::Area { .. }) => true,
             Some(Drag::Move { .. }) => self.moving(),
-            Some(Drag::Out { .. }) | None => false,
+            Some(Drag::Out { .. } | Drag::Erase { .. }) | None => false,
         }
     }
 
@@ -1267,7 +1368,7 @@ impl PdfViewer {
             Drag::Stroke { page, .. } | Drag::Create { page, .. } | Drag::Move { page, .. } => {
                 *page
             }
-            Drag::Area { .. } => return true,
+            Drag::Area { .. } | Drag::Erase { .. } => return true,
             Drag::Out { start, out } => {
                 // Past a small move, the drag leaves for other windows.
                 if (x - start.0).abs() + (y - start.1).abs() > 4.0 {
@@ -1283,13 +1384,16 @@ impl PdfViewer {
         match drag {
             Drag::Stroke { points, .. } => points.push(point),
             Drag::Create { current, .. } | Drag::Move { current, .. } => *current = point,
-            Drag::Out { .. } | Drag::Area { .. } => {}
+            Drag::Out { .. } | Drag::Area { .. } | Drag::Erase { .. } => {}
         }
         true
     }
 
-    pub(super) fn editing_release(&mut self, _x: f32, _y: f32) -> Option<Task<PdfMessage>> {
+    pub(super) fn editing_release(&mut self, x: f32, y: f32) -> Option<Task<PdfMessage>> {
         let Some(drag) = self.edit.drag.take() else {
+            if self.edit.tool == Tool::Eraser {
+                return Some(Task::none());
+            }
             if let Tool::Highlight(style) = self.edit.tool {
                 self.press = None;
                 return Some(self.highlight_selection(style));
@@ -1307,6 +1411,7 @@ impl PdfViewer {
                 Task::none()
             }
             Drag::Out { .. } | Drag::Area { .. } => Task::none(),
+            Drag::Erase { last } => self.erase_segment(last, Point::new(x, y)),
             Drag::Stroke {
                 page,
                 points,
@@ -1455,11 +1560,15 @@ impl PdfViewer {
             }
             Creation::Note => {
                 let size = markup::NOTE_SIZE;
-                let rect = Rect::new(start.x, start.y - size, start.x + size, start.y);
+                let rect = self.placed(page, size, size, self.layout.to_document(page, start));
                 let mut annotation = Annotation::new(new_id(), Kind::Note, rect);
-                annotation.style.color = Some(HIGHLIGHT_YELLOW);
+                annotation.style.color = Some(Rgb::from_rgb8(184, 87, 59));
                 annotation.subject = Some("Note".into());
-                self.add(page, annotation, None, true)
+                self.open_text(page, &annotation);
+                if let Some(edit) = &mut self.edit.text {
+                    edit.fresh = true;
+                }
+                Task::none()
             }
         }
     }
@@ -1612,8 +1721,18 @@ impl PdfViewer {
         };
         let text = edit.content.text().trim_end_matches('\n').to_owned();
         let before = edit.annotation;
-        if text.trim().is_empty() && (edit.fresh || before.kind == Kind::FreeText) {
-            // Empty text boxes and new empty notes go away, as in Preview.
+        if edit.fresh && before.kind == Kind::Note {
+            // Only a finished note reaches the document and its undo history.
+            self.edit.selected = None;
+            if text.trim().is_empty() {
+                return Task::none();
+            }
+            let mut note = before;
+            note.contents = text;
+            return self.add(edit.page, note, None, false);
+        }
+        if text.trim().is_empty() && before.kind == Kind::FreeText {
+            // Empty text boxes go away, as in Preview.
             self.edit.selected = None;
             return self.remove(edit.page, before);
         }
@@ -1720,17 +1839,21 @@ impl PdfViewer {
     }
 
     fn remove(&mut self, page: usize, annotation: Annotation) -> Task<PdfMessage> {
-        let id = annotation.id.clone();
+        self.remove_id(page, annotation.id)
+    }
+
+    fn remove_id(&mut self, page: usize, id: String) -> Task<PdfMessage> {
+        let removed = prev_pdf::worker::RemovalToken::default();
         let entry = self.edit.history.record(Change::Removed {
             page,
-            annotation,
-            removed: None,
+            id: id.clone(),
+            removed: removed.clone(),
         });
         let sent = Sent {
             entry: Some(entry),
             ..Sent::plain(self)
         };
-        self.send(page, Edit::Remove(id), sent)
+        self.send(page, Edit::RemoveForUndo(id, removed), sent)
     }
 
     /// Sends an undo or redo step for the change `entry`.
@@ -1750,6 +1873,7 @@ impl PdfViewer {
 
     fn send(&mut self, page: usize, edit: Edit, mut sent: Sent) -> Task<PdfMessage> {
         self.edits_sent += 1;
+        self.edits_in_flight += 1;
         sent.order = self.edits_sent;
         let receiver = self.handle.edit(page, edit);
         Task::perform(receiver, move |result| {
@@ -1770,6 +1894,8 @@ impl PdfViewer {
         if !self.alive.is(&sent.viewer) {
             return Task::none();
         }
+        self.edits_in_flight = self.edits_in_flight.saturating_sub(1);
+        self.edit.erasing.remove(&sent.order);
         let edited = match result {
             Ok(edited) => edited,
             Err(error) => {
@@ -2107,6 +2233,16 @@ impl PdfViewer {
                 self.change(page, before, after, None, None)
             }
             EditMessage::Delete => {
+                if self
+                    .edit
+                    .text
+                    .as_ref()
+                    .is_some_and(|edit| edit.fresh && edit.annotation.kind == Kind::Note)
+                {
+                    self.edit.text = None;
+                    self.edit.selected = None;
+                    return Task::none();
+                }
                 let Some((page, annotation)) = self
                     .selected_annotation()
                     .map(|(page, annotation)| (page, annotation.clone()))
@@ -2127,9 +2263,12 @@ impl PdfViewer {
                 self.edit.tool = Tool::Select;
                 Task::batch([commit, field])
             }
+            EditMessage::Undo | EditMessage::Redo
+                if self.edit.text.is_some() || self.edit.field.is_some() =>
+            {
+                Task::none()
+            }
             EditMessage::Undo => {
-                self.edit.text = None;
-                self.edit.field = None;
                 self.edit.selected = None;
                 match self.edit.history.undo() {
                     Some((step, entry)) => self.send_step(step, entry),
@@ -2137,8 +2276,6 @@ impl PdfViewer {
                 }
             }
             EditMessage::Redo => {
-                self.edit.text = None;
-                self.edit.field = None;
                 self.edit.selected = None;
                 match self.edit.history.redo() {
                     Some((step, entry)) => self.send_step(step, entry),

@@ -14,18 +14,26 @@ const HOLD: Duration = Duration::from_millis(600);
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Kind {
     Page,
+    Menu,
     Sidebar,
 }
 impl Kind {
     fn margin(self) -> f32 {
         match self {
             Self::Page => 5.,
+            Self::Menu => 3.,
             Self::Sidebar => 2.,
+        }
+    }
+    fn hit_zone(self) -> f32 {
+        match self {
+            Self::Menu => 9.,
+            Self::Page | Self::Sidebar => ZONE,
         }
     }
     fn rest(self) -> f32 {
         match self {
-            Self::Page => 3.,
+            Self::Page | Self::Menu => 3.,
             Self::Sidebar => 6.,
         }
     }
@@ -111,6 +119,8 @@ struct State {
 
 struct Rail {
     track: Rectangle,
+    hit: Rectangle,
+    native_x: f32,
     native: f32,
     thumb: f32,
     position: f32,
@@ -142,8 +152,18 @@ impl Rail {
             width: ZONE,
             height,
         };
+        let hit_width = kind.hit_zone();
+        let hit = Rectangle {
+            x: bounds.x + bounds.width - hit_width,
+            y: bounds.y,
+            width: hit_width,
+            height,
+        };
+        let native_x = bounds.x + bounds.width - kind.margin() - kind.rest() / 2.;
         Some(Self {
             track,
+            hit,
+            native_x,
             native,
             thumb,
             position: track.y + (height - thumb) * fraction,
@@ -159,7 +179,7 @@ impl Rail {
             0.
         };
         Cursor::Available(Point::new(
-            self.track.center_x(),
+            self.native_x,
             self.track.y
                 + self.native / 2.
                 + fraction.clamp(0., 1.) * (self.track.height - self.native),
@@ -226,7 +246,7 @@ impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
             _ => Instant::now(),
         };
         let rail = Rail::from_layout(layout, state.offset, self.kind);
-        let over = rail.as_ref().is_some_and(|g| cursor.is_over(g.track));
+        let over = rail.as_ref().is_some_and(|g| cursor.is_over(g.hit));
         let mut input = cursor;
         if let Some(g) = &rail
             && let Some(p) = cursor.position()
@@ -300,6 +320,9 @@ impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
         let Some(clip) = g.track.intersection(viewport) else {
             return;
         };
+        if self.kind == Kind::Menu {
+            menu_fades(r, theme, layout, state.offset, viewport);
+        }
         let t = state.motion.value;
         let w = self.kind.rest() + (9. - self.kind.rest()) * t;
         let track = Rectangle {
@@ -318,7 +341,7 @@ impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
                 r.fill_quad(quad(track), ink.scale_alpha(0.06 * t));
             }
             let thumb = match self.kind {
-                Kind::Page => crate::ui::reading::accent(theme).into(),
+                Kind::Page | Kind::Menu => crate::ui::reading::accent(theme).into(),
                 Kind::Sidebar => {
                     crate::ui::style::scrollbar(
                         theme,
@@ -366,6 +389,70 @@ impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
             .as_widget_mut()
             .overlay(&mut tree.children[0], layout, r, viewport, translation)
     }
+}
+
+fn menu_fades(
+    r: &mut iced::Renderer,
+    theme: &Theme,
+    layout: Layout<'_>,
+    offset: f32,
+    viewport: &Rectangle,
+) {
+    use crate::ui::{Icon, font, reading as bar};
+    use iced::advanced::text::{self, Renderer as _};
+    use iced::gradient::Linear;
+
+    let bounds = layout.bounds();
+    let Some(clip) = bounds.intersection(viewport) else {
+        return;
+    };
+    let fill = bar::menu_fill(theme);
+    let fade = |y, height, top, bottom| {
+        (
+            renderer::Quad {
+                bounds: Rectangle {
+                    y,
+                    height,
+                    ..bounds
+                },
+                ..Default::default()
+            },
+            Linear::new(iced::Radians::PI)
+                .add_stop(0., top)
+                .add_stop(1., bottom),
+        )
+    };
+    r.with_layer(clip, |r| {
+        if offset > 1. {
+            let (quad, gradient) = fade(bounds.y, 16., fill, fill.scale_alpha(0.));
+            r.fill_quad(quad, gradient);
+        }
+        if layout
+            .children()
+            .next()
+            .is_some_and(|content| offset + bounds.height < content.bounds().height - 1.)
+        {
+            let bottom = bounds.y + bounds.height;
+            let (quad, gradient) = fade(bottom - 28., 28., fill.scale_alpha(0.), fill);
+            r.fill_quad(quad, gradient);
+            r.fill_text(
+                text::Text {
+                    content: Icon::KeyboardArrowDown.codepoint().to_string(),
+                    bounds: Size::new(24., 14.),
+                    size: iced::Pixels(14.),
+                    line_height: text::LineHeight::Absolute(iced::Pixels(14.)),
+                    font: font::ICONS,
+                    align_x: text::Alignment::Center,
+                    align_y: iced::alignment::Vertical::Top,
+                    shaping: text::Shaping::Advanced,
+                    wrapping: text::Wrapping::None,
+                },
+                Point::new(bounds.center_x(), bottom - 17.),
+                bar::paper_hint(theme),
+                clip,
+            );
+        }
+    });
 }
 
 #[cfg(test)]

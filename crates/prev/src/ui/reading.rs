@@ -109,6 +109,8 @@ pub enum Glyph {
     Back,
     Forward,
     Search,
+    SearchTool,
+    ClearSearch,
     Assistant,
     Width,
     Page,
@@ -166,7 +168,8 @@ impl Glyph {
             Self::Sidebar => (Icon::LeftPanelOpen, false),
             Self::Back => (Icon::ChevronLeft, false),
             Self::Forward => (Icon::ChevronRight, false),
-            Self::Search => (Icon::Search, false),
+            Self::Search | Self::SearchTool => (Icon::Search, false),
+            Self::ClearSearch => (Icon::Close, false),
             Self::Assistant => (Icon::SmartToy, false),
             Self::Width => (Icon::FitWidth, false),
             Self::Page => (Icon::FitPage, false),
@@ -192,7 +195,7 @@ impl Glyph {
 
     fn fallback_size(self, scale: BarScale) -> f32 {
         let base = match self {
-            Self::Search => 12.0,
+            Self::Search | Self::ClearSearch => 12.0,
             Self::Back | Self::Forward => 14.0,
             Self::ZoomOut | Self::ZoomIn => 14.0,
             _ => 15.0,
@@ -227,8 +230,21 @@ impl Glyph {
         self.image_at(BarScale::Standard)
     }
     pub(crate) fn image_at<'a, M: 'a>(self, scale: BarScale) -> Element<'a, M> {
+        self.image_at_opacity(scale, 1.)
+    }
+
+    pub(crate) fn image_at_opacity<'a, M: 'a>(
+        self,
+        scale: BarScale,
+        opacity: f32,
+    ) -> Element<'a, M> {
         match self.mask(scale) {
-            Some(mask) => mask_image(mask),
+            Some(mask) => Element::new(Mask(mask, opacity)),
+            None if opacity < 1. => container(self.fallback_image(scale))
+                .style(move |theme| {
+                    container::Style::default().color(ink(theme).scale_alpha(opacity))
+                })
+                .into(),
             None => self.fallback_image(scale),
         }
     }
@@ -239,6 +255,7 @@ impl Glyph {
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub enum MarkGlyph {
     Pen,
+    Eraser,
     Highlight,
     Text,
     Shape,
@@ -260,27 +277,26 @@ impl MarkGlyph {
         }
     }
 
-    fn fallback_icon(self) -> (crate::ui::Icon, bool) {
-        use crate::ui::Icon;
-        match self {
-            Self::Pen => (Icon::Draw, false),
-            Self::Highlight => (Icon::InkHighlighter, false),
-            Self::Text => (Icon::TextFields, false),
-            Self::Shape => (Icon::Shapes, false),
-            Self::Note => (Icon::StickyNote, false),
-            Self::Sign => (Icon::Signature, false),
-            Self::Redact => (Icon::Rectangle, true),
-        }
-    }
-
     fn fallback_image<'a, M: 'a>(self) -> Element<'a, M> {
-        let (glyph, filled) = self.fallback_icon();
-        let text_icon = if filled {
+        use crate::ui::Icon;
+        let glyph = match self {
+            Self::Eraser => {
+                return iced::widget::canvas(EraserIcon).width(15).height(15).into();
+            }
+            Self::Pen => Icon::Draw,
+            Self::Highlight => Icon::InkHighlighter,
+            Self::Text => Icon::TextFields,
+            Self::Shape => Icon::Shapes,
+            Self::Note => Icon::StickyNote,
+            Self::Sign => Icon::Signature,
+            Self::Redact => Icon::Rectangle,
+        };
+        let icon = if self == Self::Redact {
             crate::ui::icon::filled(glyph, 14.0)
         } else {
             crate::ui::icon::icon(glyph, 14.0)
         };
-        container(text_icon).center_x(15.0).center_y(15.0).into()
+        container(icon).center_x(15.0).center_y(15.0).into()
     }
 
     pub fn image<'a, M: 'a>(self) -> Element<'a, M> {
@@ -291,9 +307,50 @@ impl MarkGlyph {
     }
 }
 
-struct Mask(&'static [u8]);
+struct EraserIcon;
+
+impl<M> iced::widget::canvas::Program<M> for EraserIcon {
+    type State = ();
+
+    fn draw(
+        &self,
+        _: &(),
+        renderer: &iced::Renderer,
+        theme: &Theme,
+        bounds: Rectangle,
+        _: mouse::Cursor,
+    ) -> Vec<iced::widget::canvas::Geometry> {
+        use iced::Point;
+        use iced::widget::canvas::{Frame, LineCap, LineJoin, Path, Stroke};
+        let point = Point::new;
+        let shape = Path::new(|path| {
+            path.move_to(point(5.5, 12.5));
+            path.line_to(point(2.0, 9.0));
+            path.line_to(point(9.0, 2.0));
+            path.line_to(point(13.0, 6.0));
+            path.line_to(point(6.5, 12.5));
+            path.close();
+            path.move_to(point(5.0, 6.0));
+            path.line_to(point(9.0, 10.0));
+            path.move_to(point(6.5, 12.5));
+            path.line_to(point(13.0, 12.5));
+        });
+        let mut frame = Frame::new(renderer, bounds.size());
+        frame.stroke(
+            &shape,
+            Stroke {
+                line_cap: LineCap::Round,
+                line_join: LineJoin::Round,
+                ..Stroke::default().with_color(ink(theme)).with_width(1.2)
+            },
+        );
+        vec![frame.into_geometry()]
+    }
+}
+
+struct Mask(&'static [u8], f32);
 pub fn mask_image<'a, M: 'a>(mask: &'static [u8]) -> Element<'a, M> {
-    Element::new(Mask(mask))
+    Element::new(Mask(mask, 1.))
 }
 thread_local! { static MASKS: RefCell<HashMap<(usize, [u8; 4]), Handle>> = RefCell::default(); }
 impl<M> Widget<M, Theme, iced::Renderer> for Mask {
@@ -335,7 +392,11 @@ impl<M> Widget<M, Theme, iced::Renderer> for Mask {
                 })
                 .clone()
         });
-        renderer.draw_image(Image::new(handle), layout.bounds(), *viewport);
+        renderer.draw_image(
+            Image::new(handle).opacity(self.1),
+            layout.bounds(),
+            *viewport,
+        );
     }
 }
 pub fn hover<'a, M: 'a>(control: impl Into<Element<'a, M>>, label: String) -> Element<'a, M> {
@@ -385,10 +446,20 @@ pub fn glyph_button<'a, M: Clone + 'a>(
     active: bool,
     gap: f32,
 ) -> Element<'a, M> {
-    glyph_button_with_tail(glyph, label, message, active, gap, 0., BarScale::Standard)
+    glyph_button_with_tail(
+        glyph,
+        label,
+        message,
+        active,
+        gap,
+        0.,
+        BarScale::Standard,
+        false,
+    )
 }
 
 /// Extend the click area on the trailing side without disturbing ink spacing.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn glyph_button_with_tail<'a, M: Clone + 'a>(
     glyph: Glyph,
     label: String,
@@ -397,6 +468,7 @@ pub(crate) fn glyph_button_with_tail<'a, M: Clone + 'a>(
     gap: f32,
     tail: f32,
     scale: BarScale,
+    held: bool,
 ) -> Element<'a, M> {
     reading_glyph(
         glyph,
@@ -407,6 +479,7 @@ pub(crate) fn glyph_button_with_tail<'a, M: Clone + 'a>(
         tail,
         false,
         scale,
+        held,
     )
 }
 
@@ -418,7 +491,80 @@ pub(crate) fn boxed_glyph<'a, M: Clone + 'a>(
     width: f32,
     scale: BarScale,
 ) -> Element<'a, M> {
-    reading_glyph(glyph, label, message, active, width, 0., true, scale)
+    reading_glyph(glyph, label, message, active, width, 0., true, scale, false)
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy)]
+pub(crate) enum Arrangement {
+    Fixed,
+    Tool {
+        selected: bool,
+        dragging: bool,
+        source: bool,
+    },
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn arranged_glyph<'a, M: Clone + 'a>(
+    glyph: Glyph,
+    width: f32,
+    tail: f32,
+    scale: BarScale,
+    arrangement: Arrangement,
+) -> Element<'a, M> {
+    let height = scale.points(26.);
+    let source = matches!(arrangement, Arrangement::Tool { source: true, .. });
+    let icon = container(glyph.image_at_opacity(scale, if source { 0.3 } else { 1. }))
+        .padding(iced::Padding::default().right(tail))
+        .center_x(Length::Fill)
+        .center_y(height);
+    let face = if let Arrangement::Tool {
+        selected,
+        dragging,
+        source: false,
+    } = arrangement
+    {
+        iced::widget::stack![icon]
+            .push_under(Element::new(tile::ArrangedTile {
+                width: glyph.width_at(scale) + scale.points(7.),
+                height,
+                radius: scale.points(7.),
+                selected,
+                dragging,
+            }))
+            .into()
+    } else {
+        Element::from(icon)
+    };
+    // The input layer owns arranging. The underlying button has no command,
+    // even if a release reaches it after a normal button press.
+    let face = crate::ui::bound::Bound::new(
+        glyph,
+        button(face)
+            .width(width)
+            .height(height)
+            .padding(0)
+            .on_press_maybe(None)
+            .style(|theme, _| button::Style {
+                text_color: ink(theme),
+                ..Default::default()
+            }),
+    );
+    if matches!(
+        arrangement,
+        Arrangement::Tool {
+            dragging: false,
+            ..
+        }
+    ) {
+        hover(
+            iced::widget::mouse_area(face).interaction(mouse::Interaction::Grab),
+            crate::fl!("toolbar-customize-tool-tip"),
+        )
+    } else {
+        Element::new(face)
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -431,6 +577,7 @@ fn reading_glyph<'a, M: Clone + 'a>(
     tail: f32,
     boxed: bool,
     scale: BarScale,
+    held: bool,
 ) -> Element<'a, M> {
     let enabled = message.is_some();
     let tile_height = if boxed {
@@ -455,9 +602,11 @@ fn reading_glyph<'a, M: Clone + 'a>(
         },
         height: tile_height,
         radius: tile_radius,
+        outset: None,
         tail,
         active,
         enabled,
+        held,
     };
     let content = iced::widget::stack![icon].push_under(Element::new(tile));
     let button = button(content)
@@ -494,9 +643,11 @@ pub(crate) fn find_arrow<'a, M: Clone + 'a>(
         width: scale.points(21.),
         height: scale.points(20.),
         radius: scale.points(7.),
+        outset: None,
         tail: 0.,
         active: false,
         enabled,
+        held: false,
     };
     button(iced::widget::stack![icon].push_under(Element::new(tile)))
         .padding(0)
@@ -508,13 +659,33 @@ pub(crate) fn find_arrow<'a, M: Clone + 'a>(
         .into()
 }
 
+/// Paint behind the filename while leaving the measured title box alone.
+#[cfg(target_os = "macos")]
+pub(crate) fn title_tile<'a, M: 'a>(title: Element<'a, M>, active: bool) -> Element<'a, M> {
+    iced::widget::stack![title]
+        .push_under(Element::new(Tile {
+            width: 0.,
+            height: 0.,
+            radius: 7.,
+            outset: Some(iced::Padding::from([2., 6.])),
+            tail: 0.,
+            active,
+            enabled: true,
+            held: false,
+        }))
+        .into()
+}
+
 pub fn choice_style(t: &Theme, s: button::Status, selected: bool) -> button::Style {
-    let hov = matches!(s, button::Status::Hovered | button::Status::Pressed);
+    use button::Status::*;
     button::Style {
-        background: if selected {
-            Some(tone(t, 0xf4ddd3, 0x3d2a22).into())
-        } else {
-            hov.then(|| field(t).into())
+        background: match (selected, s) {
+            (true, Hovered) => Some(tone(t, 0xf0d3c6, 0x47312a).into()),
+            (true, Pressed) => Some(tone(t, 0xeac8b9, 0x523830).into()),
+            (true, _) => Some(tone(t, 0xf4ddd3, 0x3d2a22).into()),
+            (false, Hovered) => Some(field(t).into()),
+            (false, Pressed) => Some(tone(t, 0xe6dccf, 0x3d3835).into()),
+            (false, _) => None,
         },
         text_color: if s == button::Status::Disabled {
             tone(t, 0xc9bcb0, 0x5c524a)
@@ -526,6 +697,85 @@ pub fn choice_style(t: &Theme, s: button::Status, selected: bool) -> button::Sty
         border: iced::border::rounded(7),
         ..Default::default()
     }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn menu_row_style(t: &Theme, status: button::Status, open: bool) -> button::Style {
+    use button::Status::*;
+    let fill = match status {
+        Disabled => None,
+        Pressed => Some(tone(t, 0xe5d7c8, 0x4b4039)),
+        Hovered => Some(tone(t, 0xf0e6db, 0x3f3631)),
+        Active if open => Some(tone(t, 0xf0e6db, 0x3f3631)),
+        Active => None,
+    };
+    button::Style {
+        background: fill.map(Into::into),
+        text_color: if status == Disabled {
+            tone(t, 0xc9bcb0, 0x5c524a)
+        } else if fill.is_some() {
+            title(t)
+        } else {
+            ink(t)
+        },
+        border: iced::border::rounded(6),
+        ..Default::default()
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn segment_style(t: &Theme, status: button::Status, chosen: bool) -> button::Style {
+    use button::Status::*;
+    let fill = match (chosen, status) {
+        (true, Pressed) => Some(tone(t, 0xf7f1ea, 0x4d3f36)),
+        (true, _) => Some(tone(t, 0xfffdfa, 0x44372f)),
+        (false, Pressed) => Some(tone(t, 0xddd1c3, 0x474038)),
+        (false, Hovered) => Some(tone(t, 0xe6dccf, 0x3d3835)),
+        (false, _) => None,
+    };
+    button::Style {
+        background: fill.map(Into::into),
+        text_color: if chosen {
+            tone(t, 0x9a4027, 0xf0947a)
+        } else if fill.is_some() {
+            title(t)
+        } else {
+            ink(t)
+        },
+        border: iced::border::rounded(7),
+        shadow: if chosen {
+            iced::Shadow {
+                color: Color::from_rgba8(50, 34, 26, 0.10),
+                offset: iced::Vector::new(0., 1.),
+                blur_radius: 2.,
+            }
+        } else {
+            Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn menu_fill(t: &Theme) -> Color {
+    tone(t, 0xfffdfa, 0x302a26)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn menu_surface(t: &Theme) -> container::Style {
+    container::Style::default()
+        .background(menu_fill(t))
+        .color(ink(t))
+        .border(
+            iced::border::rounded(12)
+                .width(1)
+                .color(tone(t, 0xe4d9ce, 0x51463e)),
+        )
+        .shadow(iced::Shadow {
+            color: Color::from_rgba8(50, 34, 26, 0.18),
+            offset: iced::Vector::new(0., 4.),
+            blur_radius: 12.,
+        })
 }
 
 /// The photo and Markdown layouts have no drawn replacement. Match only

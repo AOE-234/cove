@@ -1,7 +1,15 @@
 diff -ruN a/Cargo.toml b/Cargo.toml
---- a/Cargo.toml	2026-12-03 23:17:21
-+++ b/Cargo.toml	2026-12-03 23:17:21
-@@ -507,8 +507,11 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -485,6 +485,7 @@
+     "NSTextInputClient",
+     "NSTextInputContext",
+     "NSView",
++    "NSTrackingArea",
+     "NSWindow",
+     "NSWindowScripting",
+     "NSWindowTabGroup",
+@@ -507,8 +508,11 @@
      "NSPathUtilities",
      "NSProcessInfo",
      "NSRunLoop",
@@ -12,8 +20,8 @@ diff -ruN a/Cargo.toml b/Cargo.toml
 +    "NSURL",
      "NSValue",
  ]
- 
-@@ -551,3 +554,8 @@
+
+@@ -551,3 +555,8 @@
      "Win32_UI_TextServices",
      "Win32_UI_WindowsAndMessaging",
  ]
@@ -292,25 +300,149 @@ diff -ruN a/src/platform/macos.rs b/src/platform/macos.rs
      fn simple_fullscreen(&self) -> bool {
          self.window.maybe_wait_on_main(|w| w.simple_fullscreen())
 diff -ruN a/src/platform/mod.rs b/src/platform/mod.rs
---- a/src/platform/mod.rs	2026-12-03 23:17:21
-+++ b/src/platform/mod.rs	2026-12-03 23:17:21
-@@ -11,6 +11,16 @@
+--- a/src/platform/mod.rs
++++ b/src/platform/mod.rs
+@@ -10,6 +10,18 @@
+ pub mod macos;
  #[cfg(any(orbital_platform, docsrs))]
  pub mod orbital;
- #[cfg(any(x11_platform, wayland_platform, docsrs))]
++#[cfg(any(x11_platform, wayland_platform, docsrs))]
 +pub mod keyboard_layout;
 +#[cfg(any(macos_platform, docsrs))]
 +pub mod drag_drop;
 +#[cfg(any(macos_platform, docsrs))]
 +pub mod open_files;
++#[cfg(macos_platform)]
++pub mod termination;
 +#[cfg(any(macos_platform, docsrs))]
 +pub mod pinch;
 +#[cfg(any(macos_platform, docsrs))]
 +pub mod force_click;
-+#[cfg(any(x11_platform, wayland_platform, docsrs))]
+ #[cfg(any(x11_platform, wayland_platform, docsrs))]
  pub mod startup_notify;
  #[cfg(any(wayland_platform, docsrs))]
- pub mod wayland;
+diff -ruN a/src/platform/termination.rs b/src/platform/termination.rs
+--- a/src/platform/termination.rs
++++ b/src/platform/termination.rs
+@@ -0,0 +1,118 @@
++//! Handle macOS application termination requests asynchronously.
++
++use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
++use std::sync::OnceLock;
++
++use objc2_app_kit::{NSApplication, NSApplicationTerminateReply};
++use objc2_foundation::MainThreadMarker;
++
++type Handler = Box<dyn Fn() + Send + Sync>;
++
++#[derive(Default)]
++struct Termination {
++    handler: OnceLock<Handler>,
++    pending: AtomicBool,
++    reply_queued: AtomicBool,
++}
++
++static TERMINATION: Termination = Termination {
++    handler: OnceLock::new(),
++    pending: AtomicBool::new(false),
++    reply_queued: AtomicBool::new(false),
++};
++
++/// Installs the process's termination handler. The handler must post a
++/// message to the application so it can finish its work and call [`reply`].
++/// AppKit calls the handler on the main thread. Install it only once.
++pub fn set_handler(handler: impl Fn() + Send + Sync + 'static) {
++    assert!(TERMINATION.handler.set(Box::new(handler)).is_ok());
++}
++
++/// Whether AppKit is waiting for the application's answer.
++pub fn is_pending() -> bool {
++    TERMINATION.pending.load(Relaxed)
++}
++
++pub(crate) fn requested() -> NSApplicationTerminateReply {
++    TERMINATION.requested()
++}
++
++/// Answers a pending termination request on the main thread. Extra replies
++/// for the same request are ignored. Call this in place of exiting the
++/// event loop when AppKit initiated the quit.
++pub fn reply(should_terminate: bool) {
++    let mtm = MainThreadMarker::new().expect("reply to AppKit on the main thread");
++    if TERMINATION.queue_reply() {
++        // AppKit can synchronously emit applicationWillTerminate: on yes.
++        // Send the answer after winit's non-reentrant event handler returns.
++        crate::platform_impl::queue_termination_reply(mtm, move || {
++            TERMINATION.send_reply(|| {
++                // SAFETY: AppKit requested this answer and it is sent on the main thread.
++                unsafe {
++                    NSApplication::sharedApplication(mtm)
++                        .replyToApplicationShouldTerminate(should_terminate);
++                }
++            });
++        });
++    }
++}
++
++impl Termination {
++    fn requested(&self) -> NSApplicationTerminateReply {
++        if let Some(handler) = self.handler.get() {
++            if !self.pending.swap(true, Relaxed) {
++                handler();
++            }
++            NSApplicationTerminateReply::NSTerminateLater
++        } else {
++            NSApplicationTerminateReply::NSTerminateNow
++        }
++    }
++
++    fn queue_reply(&self) -> bool {
++        self.pending.load(Relaxed) && !self.reply_queued.swap(true, Relaxed)
++    }
++
++    fn send_reply(&self, send: impl FnOnce()) {
++        self.reply_queued.store(false, Relaxed);
++        if self.pending.swap(false, Relaxed) {
++            send();
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::sync::{atomic::AtomicUsize, Arc};
++
++    #[test]
++    fn appkit_waits_for_one_answer_per_request_only_with_hook() {
++        let termination = Termination::default();
++        assert_eq!(termination.requested().0, 1);
++        assert!(!termination.queue_reply());
++
++        let calls = Arc::new(AtomicUsize::new(0));
++        let callback_calls = calls.clone();
++        assert!(termination
++            .handler
++            .set(Box::new(move || {
++                callback_calls.fetch_add(1, Relaxed);
++            }))
++            .is_ok());
++        let mut answers = Vec::new();
++        for answer in [false, true] {
++            assert_eq!(termination.requested().0, 2);
++            assert_eq!(termination.requested().0, 2);
++            assert_eq!(calls.load(Relaxed), answers.len() + 1);
++            assert!(termination.queue_reply());
++            assert!(!termination.queue_reply());
++            assert_eq!(termination.requested().0, 2);
++            assert_eq!(calls.load(Relaxed), answers.len() + 1);
++            termination.send_reply(|| answers.push(answer));
++            assert!(!termination.queue_reply());
++            termination.send_reply(|| panic!("duplicate reply"));
++        }
++        assert_eq!(answers, [false, true]);
++    }
++}
 diff -ruN a/src/platform/open_files.rs b/src/platform/open_files.rs
 --- a/src/platform/open_files.rs	1969-12-31 17:00:00
 +++ b/src/platform/open_files.rs	2026-12-03 23:17:21
@@ -466,32 +598,60 @@ diff -ruN a/src/platform_impl/linux/common/xkb/state.rs b/src/platform_impl/linu
      }
  
 diff -ruN a/src/platform_impl/macos/app_state.rs b/src/platform_impl/macos/app_state.rs
---- a/src/platform_impl/macos/app_state.rs	2026-12-03 23:17:21
-+++ b/src/platform_impl/macos/app_state.rs	2026-12-03 23:17:21
-@@ -8,7 +8,9 @@
+--- a/src/platform_impl/macos/app_state.rs
++++ b/src/platform_impl/macos/app_state.rs
+@@ -6,9 +6,12 @@
+ use objc2::rc::Retained;
+ use objc2::{declare_class, msg_send_id, mutability, ClassType, DeclaredClass};
  use objc2_app_kit::{
-     NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSRunningApplication,
+-    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSRunningApplication,
++    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSApplicationTerminateReply,
++    NSRunningApplication,
  };
 -use objc2_foundation::{MainThreadMarker, NSNotification, NSObject, NSObjectProtocol};
 +use objc2_foundation::{
 +    MainThreadMarker, NSArray, NSNotification, NSObject, NSObjectProtocol, NSURL,
 +};
- 
+
  use super::event_handler::EventHandler;
  use super::event_loop::{notify_windows_of_exit, stop_app_immediately, ActiveEventLoop, PanicInfo};
-@@ -66,10 +68,28 @@
+@@ -16,6 +19,7 @@
+ use super::{menu, WindowId, DEVICE_ID};
+ use crate::event::{DeviceEvent, Event, StartCause, WindowEvent};
+ use crate::event_loop::{ActiveEventLoop as RootActiveEventLoop, ControlFlow};
++use crate::platform::termination;
+ use crate::window::WindowId as RootWindowId;
+
+ #[derive(Debug)]
+@@ -66,9 +70,43 @@
              self.did_finish_launching(notification)
          }
- 
+
 +        #[method(applicationDidResignActive:)]
 +        fn app_did_resign_active(&self, _: &NSNotification) {
 +            super::view::stop_document_scroll();
 +        }
 +
++        #[method(applicationShouldTerminate:)]
++        fn app_should_terminate(&self, _: &NSApplication) -> NSApplicationTerminateReply {
++            let already_pending = termination::is_pending();
++            let reply = termination::requested();
++            if !already_pending && reply == NSApplicationTerminateReply::NSTerminateLater {
++                self.clear_exit();
++                if self.ivars().event_handler.in_use() {
++                    // AppKit can ask while a synchronous native menu is
++                    // still on the stack. Iced cannot re-enter that handler
++                    // to drain saves. Veto so macOS need not time out.
++                    termination::reply(false);
++                }
++            }
++            reply
++        }
++
          #[method(applicationWillTerminate:)]
          fn app_will_terminate(&self, notification: &NSNotification) {
              self.will_terminate(notification)
-         }
++        }
 +
 +        // prev: files Finder, the Dock or `open` hand the app, at launch
 +        // and while it runs.
@@ -504,14 +664,13 @@ diff -ruN a/src/platform_impl/macos/app_state.rs b/src/platform_impl/macos/app_s
 +                .map(|path| std::path::PathBuf::from(path.to_string()))
 +                .collect();
 +            crate::platform::open_files::deliver(paths);
-+        }
+         }
      }
  );
- 
-@@ -136,7 +156,9 @@
+@@ -136,7 +174,9 @@
          #[allow(deprecated)]
          app.activateIgnoringOtherApps(self.ivars().activate_ignoring_other_apps);
- 
+
 -        if self.ivars().default_menu {
 +        // prev: only when the application has no menu yet; iced starts
 +        // the application, which may put up its own, before this runs.
@@ -519,10 +678,10 @@ diff -ruN a/src/platform_impl/macos/app_state.rs b/src/platform_impl/macos/app_s
              // The menubar initialization should be before the `NewEvents` event, to allow
              // overriding of the default menu even if it's created
              menu::initialize(&app);
-@@ -262,11 +284,26 @@
+@@ -262,11 +302,26 @@
          self.ivars().control_flow.get()
      }
- 
+
 +    pub(super) fn can_deliver_tick(&self) -> bool {
 +        self.ivars().event_handler.ready()
 +            && !self.ivars().event_handler.in_use()
@@ -540,23 +699,200 @@ diff -ruN a/src/platform_impl/macos/app_state.rs b/src/platform_impl/macos/app_s
 +        }
          self.maybe_queue_event(Event::WindowEvent { window_id: RootWindowId(window_id), event });
      }
- 
+
      pub fn handle_window_event(&self, window_id: WindowId, event: WindowEvent) {
 +        super::view::flush_document_scroll();
          self.handle_event(Event::WindowEvent { window_id: RootWindowId(window_id), event });
      }
- 
+
+@@ -314,9 +369,21 @@
+             self.handle_event(event);
+         } else {
+             tracing::debug!(?event, "had to queue event since another is currently being handled");
+-            let this = self.retain();
+-            self.ivars().run_loop.queue_closure(move || this.handle_event(event));
+-        }
++            self.queue_event(event, termination::is_pending());
++        }
++    }
++
++    fn queue_event(&self, event: Event<HandlePendingUserEvents>, allow_modal: bool) {
++        let this = self.retain();
++        self.ivars().run_loop.queue_in_mode(allow_modal, move || {
++            if allow_modal && this.ivars().event_handler.in_use() {
++                // A blocking native modal can spin inside an event handler.
++                // Keep that event deferred until the outer handler returns.
++                this.queue_event(event, false);
++            } else {
++                this.handle_event(event);
++            }
++        });
+     }
+
+     #[track_caller]
+@@ -444,3 +511,15 @@
+         }
+     })
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn delegate_registers_the_appkit_termination_selector() {
++        assert!(ApplicationDelegate::class()
++            .instance_method(objc2::sel!(applicationShouldTerminate:))
++            .is_some());
++    }
++}
 diff -ruN a/src/platform_impl/macos/mod.rs b/src/platform_impl/macos/mod.rs
---- a/src/platform_impl/macos/mod.rs	2026-12-03 23:17:21
-+++ b/src/platform_impl/macos/mod.rs	2026-12-03 23:17:21
-@@ -12,6 +12,7 @@
+--- a/src/platform_impl/macos/mod.rs
++++ b/src/platform_impl/macos/mod.rs
+@@ -11,7 +11,9 @@
+ mod menu;
  mod monitor;
  mod observer;
++pub(crate) use observer::queue_termination_reply;
  mod view;
 +pub(crate) use view::{flush_document_scroll, take_document_scroll};
  mod window;
  mod window_delegate;
- 
+
+diff -ruN a/src/platform_impl/macos/observer.rs b/src/platform_impl/macos/observer.rs
+--- a/src/platform_impl/macos/observer.rs
++++ b/src/platform_impl/macos/observer.rs
+@@ -129,6 +129,8 @@
+                 context,
+             )
+         };
++        // These observers drain user events and redraws in AppKit's modal
++        // panel mode as well as the ordinary event loop.
+         unsafe { CFRunLoopAddObserver(self.0, observer, kCFRunLoopCommonModes) };
+     }
+
+@@ -166,6 +168,10 @@
+     /// put the event at the very front of the queue, to be handled as soon as possible after
+     /// handling whatever event it's currently handling.
+     pub fn queue_closure(&self, closure: impl FnOnce() + 'static) {
++        self.queue_in_mode(false, closure);
++    }
++
++    pub fn queue_in_mode(&self, allow_modal: bool, closure: impl FnOnce() + 'static) {
+         extern "C" {
+             fn CFRunLoopPerformBlock(rl: CFRunLoopRef, mode: CFTypeRef, block: &Block<dyn Fn()>);
+         }
+@@ -180,26 +186,24 @@
+             }
+         });
+
+-        // There are a few common modes (`kCFRunLoopCommonModes`) defined by Cocoa:
+-        // - `NSDefaultRunLoopMode`, alias of `kCFRunLoopDefaultMode`.
+-        // - `NSEventTrackingRunLoopMode`, used when mouse-dragging and live-resizing a window.
+-        // - `NSModalPanelRunLoopMode`, used when running a modal inside the Winit event loop.
+-        // - `NSConnectionReplyMode`: TODO.
+-        //
+-        // We only want to run event handlers in the default mode, as we support running a blocking
+-        // modal inside a Winit event handler (see [#1779]) which outrules the modal panel mode, and
+-        // resizing such panel window enters the event tracking run loop mode, so we can't directly
+-        // trigger events inside that mode either.
+-        //
+-        // Any events that are queued while running a modal or when live-resizing will instead wait,
+-        // and be delivered to the application afterwards.
+-        //
+-        // [#1779]: https://github.com/rust-windowing/winit/issues/1779
+-        let mode = unsafe { kCFRunLoopDefaultMode as CFTypeRef };
+-
+-        // SAFETY: The runloop is valid, the mode is a `CFStringRef`, and the block is `'static`.
+-        unsafe { CFRunLoopPerformBlock(self.0, mode, &block) }
+-    }
++        // Ordinary deferred events wait for default mode so they do not
++        // re-enter an event handler running a blocking native modal (#1779).
++        // AppKit waits in modal-panel mode after NSTerminateLater. Work for
++        // that request must be eligible there too, like the event proxy,
++        // timers and observers already registered in the common modes.
++        let mode = unsafe {
++            if allow_modal { kCFRunLoopCommonModes } else { kCFRunLoopDefaultMode }
++        };
++        // SAFETY: The run loop is valid, the mode is a CFStringRef, and the block is 'static.
++        unsafe { CFRunLoopPerformBlock(self.0, mode as CFTypeRef, &block) };
++        if allow_modal {
++            self.wakeup();
++        }
++    }
++}
++
++pub(crate) fn queue_termination_reply(mtm: MainThreadMarker, reply: impl FnOnce() + 'static) {
++    RunLoop::main(mtm).queue_in_mode(true, reply);
+ }
+
+ pub fn setup_control_flow_observers(mtm: MainThreadMarker, panic_info: Weak<PanicInfo>) {
+@@ -253,6 +257,10 @@
+
+ impl EventLoopWaker {
+     pub(crate) fn new() -> Self {
++        Self::for_run_loop(unsafe { CFRunLoopGetMain() })
++    }
++
++    fn for_run_loop(run_loop: CFRunLoopRef) -> Self {
+         extern "C" fn wakeup_main_loop(_timer: CFRunLoopTimerRef, _info: *mut c_void) {}
+         unsafe {
+             // Create a timer with a 0.1µs interval (1ns does not work) to mimic polling.
+@@ -267,7 +275,7 @@
+                 wakeup_main_loop,
+                 ptr::null_mut(),
+             );
+-            CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
++            CFRunLoopAddTimer(run_loop, timer, kCFRunLoopCommonModes);
+             Self { timer, start_instant: Instant::now(), next_fire_date: None }
+         }
+     }
+@@ -310,3 +318,45 @@
+         }
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use core_foundation::base::TCFType;
++    use core_foundation::runloop::{
++        CFRunLoopAddCommonMode, CFRunLoopContainsTimer, CFRunLoopGetCurrent, CFRunLoopRunInMode,
++        CFRunLoopStop,
++    };
++    use core_foundation::string::CFString;
++    use std::rc::Rc;
++
++    #[test]
++    fn termination_work_runs_in_modal_panel_mode() {
++        let run_loop = RunLoop(unsafe { CFRunLoopGetCurrent() });
++        let modal = CFString::new("NSModalPanelRunLoopMode");
++        let modal = modal.as_concrete_TypeRef();
++        // AppKit makes modal-panel mode common on its main run loop. This
++        // test uses its own Core Foundation run loop and never starts AppKit.
++        unsafe { CFRunLoopAddCommonMode(run_loop.0, modal) };
++        let waker = EventLoopWaker::for_run_loop(run_loop.0);
++        assert_ne!(unsafe { CFRunLoopContainsTimer(run_loop.0, waker.timer, modal) }, 0);
++
++        let normal = Rc::new(Cell::new(false));
++        let normal_block = normal.clone();
++        run_loop.queue_closure(move || normal_block.set(true));
++
++        let termination = Rc::new(Cell::new(false));
++        let termination_block = termination.clone();
++        let raw_loop = run_loop.0;
++        run_loop.queue_in_mode(true, move || {
++            termination_block.set(true);
++            unsafe { CFRunLoopStop(raw_loop) };
++        });
++        unsafe { CFRunLoopRunInMode(modal, 0.2, 0) };
++        assert!(termination.get());
++        assert!(!normal.get());
++
++        unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, 0) };
++        assert!(normal.get());
++    }
++}
 diff -ruN a/src/platform_impl/macos/view/display_link.rs b/src/platform_impl/macos/view/display_link.rs
 --- a/src/platform_impl/macos/view/display_link.rs	1969-12-31 17:00:00
 +++ b/src/platform_impl/macos/view/display_link.rs	2026-12-03 23:17:21
@@ -829,12 +1165,28 @@ diff -ruN a/src/platform_impl/macos/view/display_link.rs b/src/platform_impl/mac
 +    }
 +}
 diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
---- a/src/platform_impl/macos/view.rs	2026-12-03 23:17:21
-+++ b/src/platform_impl/macos/view.rs	2026-12-03 23:17:21
-@@ -16,6 +16,10 @@
+--- a/src/platform_impl/macos/view.rs
++++ b/src/platform_impl/macos/view.rs
+@@ -1,14 +1,13 @@
+ #![allow(clippy::unnecessary_cast)]
+ use std::cell::{Cell, RefCell};
+ use std::collections::{HashMap, VecDeque};
+-use std::ptr;
+
+ use objc2::rc::{Retained, WeakId};
+ use objc2::runtime::{AnyObject, Sel};
+ use objc2::{declare_class, msg_send_id, mutability, sel, ClassType, DeclaredClass};
+ use objc2_app_kit::{
+     NSApplication, NSCursor, NSEvent, NSEventPhase, NSResponder, NSTextInputClient,
+-    NSTrackingRectTag, NSView, NSViewFrameDidChangeNotification,
++    NSTrackingArea, NSTrackingAreaOptions, NSView, NSViewFrameDidChangeNotification, NSWindow,
+ };
+ use objc2_foundation::{
+     MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSCopying,
+@@ -16,6 +15,10 @@
      NSPoint, NSRange, NSRect, NSSize, NSString, NSUInteger,
  };
- 
+
 +use objc2_quartz_core::CADisplayLink;
 +mod display_link;
 +pub(crate) use display_link::{flush_document_scroll, stop_document_scroll, take_document_scroll};
@@ -842,7 +1194,7 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
  use super::app_state::ApplicationDelegate;
  use super::cursor::{default_cursor, invisible_cursor};
  use super::event::{
-@@ -24,7 +28,7 @@
+@@ -24,7 +27,7 @@
  };
  use super::window::WinitWindow;
  use super::DEVICE_ID;
@@ -851,10 +1203,10 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
  use crate::event::{
      DeviceEvent, ElementState, Ime, KeyEvent, Modifiers, MouseButton, MouseScrollDelta, TouchPhase,
      WindowEvent,
-@@ -113,6 +117,11 @@
+@@ -113,12 +116,17 @@
      /// Strong reference to the global application state.
      app_delegate: Retained<ApplicationDelegate>,
- 
+
 +    pacing_enabled: Cell<bool>,
 +    link: RefCell<Option<Retained<CADisplayLink>>>,
 +    expiry: RefCell<Option<Retained<objc2_foundation::NSTimer>>>,
@@ -863,9 +1215,16 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
      cursor_state: RefCell<CursorState>,
      ime_position: Cell<NSPoint>,
      ime_size: Cell<NSSize>,
-@@ -156,6 +165,16 @@
+     modifiers: Cell<Modifiers>,
+     phys_modifiers: RefCell<HashMap<Key, ModLocationMask>>,
+-    tracking_rect: Cell<Option<NSTrackingRectTag>>,
++    tracking_area: RefCell<Option<Retained<NSTrackingArea>>>,
+     ime_state: Cell<ImeState>,
+     input_source: RefCell<String>,
+
+@@ -156,41 +164,51 @@
      }
- 
+
      unsafe impl WinitView {
 +        #[method(prevScrollExpiry:)]
 +        fn scroll_expiry(&self, timer: &objc2_foundation::NSTimer) {
@@ -880,18 +1239,76 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
          #[method(isFlipped)]
          fn is_flipped(&self) -> bool {
              // `winit` uses the upper-left corner as the origin.
-@@ -524,6 +543,29 @@
-             self.update_modifiers(event, true);
+             true
          }
- 
+
+-        #[method(viewDidMoveToWindow)]
+-        fn view_did_move_to_window(&self) {
+-            trace_scope!("viewDidMoveToWindow");
+-            if let Some(tracking_rect) = self.ivars().tracking_rect.take() {
+-                self.removeTrackingRect(tracking_rect);
+-            }
++        #[method(mouseDownCanMoveWindow)]
++        fn mouse_down_can_move_window(&self) -> bool {
++            false
++        }
+
+-            let rect = self.frame();
+-            let tracking_rect = unsafe {
+-                self.addTrackingRect_owner_userData_assumeInside(rect, self, ptr::null_mut(), false)
++        #[method(updateTrackingAreas)]
++        fn update_tracking_areas(&self) {
++            let _: () = unsafe { objc2::msg_send![super(self), updateTrackingAreas] };
++            if let Some(area) = self.ivars().tracking_area.take() {
++                unsafe { self.removeTrackingArea(&area) };
++            }
++            let options = NSTrackingAreaOptions::NSTrackingMouseEnteredAndExited
++                | NSTrackingAreaOptions::NSTrackingMouseMoved
++                | NSTrackingAreaOptions::NSTrackingActiveAlways
++                | NSTrackingAreaOptions::NSTrackingInVisibleRect;
++            let mtm = MainThreadMarker::from(self);
++            let area = unsafe {
++                NSTrackingArea::initWithRect_options_owner_userInfo(
++                    mtm.alloc(), self.bounds(), options, Some(self), None,
++                )
+             };
+-            assert_ne!(tracking_rect, 0, "failed adding tracking rect");
+-            self.ivars().tracking_rect.set(Some(tracking_rect));
++            unsafe { self.addTrackingArea(&area) };
++            self.ivars().tracking_area.replace(Some(area));
+         }
+
+         #[method(frameDidChange:)]
+         fn frame_did_change(&self, _event: &NSEvent) {
+             trace_scope!("frameDidChange:");
+-            if let Some(tracking_rect) = self.ivars().tracking_rect.take() {
+-                self.removeTrackingRect(tracking_rect);
+-            }
+-
+             let rect = self.frame();
+-            let tracking_rect = unsafe {
+-                self.addTrackingRect_owner_userData_assumeInside(rect, self, ptr::null_mut(), false)
+-            };
+-            assert_ne!(tracking_rect, 0, "failed adding tracking rect");
+-            self.ivars().tracking_rect.set(Some(tracking_rect));
+-
+             // Emit resize event here rather than from windowDidResize because:
+             // 1. When a new window is created as a tab, the frame size may change without a window resize occurring.
+             // 2. Even when a window resize does occur on a new tabbed window, it contains the wrong size (includes tab height).
+@@ -522,8 +540,31 @@
+             trace_scope!("flagsChanged:");
+
+             self.update_modifiers(event, true);
++        }
++
 +        // prev: the menu bar's Cut, Copy, Paste and Select All take their
 +        // keys before the view sees them; these hand the keys on, so the
 +        // application handles them as it does without a menu.
 +        #[method(cut:)]
 +        fn cut(&self, _sender: Option<&AnyObject>) {
 +            self.edit_key("x", 7);
-+        }
-+
+         }
+
 +        #[method(copy:)]
 +        fn copy(&self, _sender: Option<&AnyObject>) {
 +            self.edit_key("c", 8);
@@ -910,10 +1327,39 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
          #[method(insertTab:)]
          fn insert_tab(&self, _sender: Option<&AnyObject>) {
              trace_scope!("insertTab:");
-@@ -663,18 +705,21 @@
+@@ -624,7 +665,12 @@
+
+         #[method(mouseMoved:)]
+         fn mouse_moved(&self, event: &NSEvent) {
+-            self.mouse_motion(event);
++            if window_under_pointer(&self.window()) {
++                if !self.window().isKeyWindow() && self.cursor_visible() {
++                    unsafe { self.cursor_icon().set() };
++                }
++                self.mouse_motion(event);
++            }
+         }
+
+         #[method(mouseDragged:)]
+@@ -645,9 +691,11 @@
+         #[method(mouseEntered:)]
+         fn mouse_entered(&self, _event: &NSEvent) {
+             trace_scope!("mouseEntered:");
+-            self.queue_event(WindowEvent::CursorEntered {
+-                device_id: DEVICE_ID,
+-            });
++            if window_under_pointer(&self.window()) {
++                self.queue_event(WindowEvent::CursorEntered {
++                    device_id: DEVICE_ID,
++                });
++            }
+         }
+
+         #[method(mouseExited:)]
+@@ -663,18 +711,21 @@
          fn scroll_wheel(&self, event: &NSEvent) {
              trace_scope!("scrollWheel:");
- 
+
 -            self.mouse_motion(event);
 -
              let delta = {
@@ -929,16 +1375,16 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
                      MouseScrollDelta::LineDelta(x as f32, y as f32)
                  }
              };
- 
+
 +            self.begin_scroll(event, delta, None);
 +            self.motion(event, true);
 +
              // The "momentum phase," if any, has higher priority than touch phase (the two should
              // be mutually exclusive anyhow, which is why the API is rather incoherent). If no momentum
              // phase is recorded (or rather, the started/ended cases of the momentum phase) then we
-@@ -693,33 +738,39 @@
+@@ -693,33 +744,39 @@
              self.update_modifiers(event, false);
- 
+
              self.ivars().app_delegate.maybe_queue_device_event(DeviceEvent::MouseWheel { delta });
 -            self.queue_event(WindowEvent::MouseWheel {
 +            self.queue_gesture_event(WindowEvent::MouseWheel {
@@ -948,11 +1394,11 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
              });
 +            self.finish_scroll();
          }
- 
+
          #[method(magnifyWithEvent:)]
          fn magnify_with_event(&self, event: &NSEvent) {
              trace_scope!("magnifyWithEvent:");
- 
+
 -            self.mouse_motion(event);
 -
              #[allow(non_upper_case_globals)]
@@ -964,7 +1410,7 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
 -                _ => return,
 +                _ => { self.mouse_motion(event); return; },
              };
- 
+
 -            self.queue_event(WindowEvent::PinchGesture {
 +            let magnification = unsafe { event.magnification() };
 +            self.begin_scroll(event, MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 0.0)), Some(magnification));
@@ -980,9 +1426,9 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
 +            self.queue_pinch_as_command_scroll(magnification);
 +            self.finish_scroll();
          }
- 
+
          #[method(smartMagnifyWithEvent:)]
-@@ -764,6 +815,14 @@
+@@ -764,6 +821,14 @@
                  pressure: unsafe { event.pressure() },
                  stage: unsafe { event.stage() } as i64,
              });
@@ -995,11 +1441,11 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
 +                self.mouse_motion(event);
 +            }
          }
- 
+
          // Allows us to receive Ctrl-Tab and Ctrl-Esc.
-@@ -784,6 +843,50 @@
+@@ -784,6 +849,50 @@
  );
- 
+
  impl WinitView {
 +    /// prev: sends the application Command and `character` (virtual key
 +    /// `key_code`), for an edit command from the menu bar. When the menu
@@ -1048,7 +1494,7 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
      pub(super) fn new(
          app_delegate: &ApplicationDelegate,
          window: &WinitWindow,
-@@ -793,6 +896,11 @@
+@@ -793,12 +902,17 @@
          let mtm = MainThreadMarker::from(window);
          let this = mtm.alloc().set_ivars(ViewState {
              app_delegate: app_delegate.retain(),
@@ -1060,25 +1506,32 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
              cursor_state: Default::default(),
              ime_position: Default::default(),
              ime_size: Default::default(),
-@@ -835,6 +943,14 @@
+             modifiers: Default::default(),
+             phys_modifiers: Default::default(),
+-            tracking_rect: Default::default(),
++            tracking_area: Default::default(),
+             ime_state: Default::default(),
+             input_source: Default::default(),
+             ime_allowed: Default::default(),
+@@ -833,6 +947,14 @@
+         //
+         // unsafe { msg_send_id![self, window] }
          self.ivars()._ns_window.load().expect("view to have a window")
-     }
- 
++    }
++
 +    fn queue_gesture_event(&self, event: WindowEvent) {
 +        if let Some(sample) = self.ivars().captured.borrow_mut().as_mut() {
 +            sample.events.push(event);
 +            return;
 +        }
 +        self.queue_event(event);
-+    }
-+
-     fn queue_event(&self, event: WindowEvent) {
-         self.ivars().app_delegate.maybe_queue_window_event(self.window().id(), event);
      }
-@@ -859,6 +975,10 @@
+
+     fn queue_event(&self, event: WindowEvent) {
+@@ -859,6 +981,10 @@
          self.ivars().cursor_state.borrow().cursor.clone()
      }
- 
+
 +    pub(super) fn cursor_visible(&self) -> bool {
 +        self.ivars().cursor_state.borrow().visible
 +    }
@@ -1086,10 +1539,13 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
      pub(super) fn set_cursor_icon(&self, icon: Retained<NSCursor>) {
          let mut cursor_state = self.ivars().cursor_state.borrow_mut();
          cursor_state.cursor = icon;
-@@ -910,6 +1030,42 @@
-         }
-     }
- 
+@@ -907,7 +1033,43 @@
+         if !self.ivars().modifiers.get().state().is_empty() {
+             self.ivars().modifiers.set(Modifiers::default());
+             self.queue_event(WindowEvent::ModifiersChanged(self.ivars().modifiers.get()));
++        }
++    }
++
 +    /// Sends a trackpad pinch as a Command-scroll, which prev zooms with
 +    /// about the pointer, as Preview does a pinch; only while prev says the
 +    /// pointer is over something a pinch zooms (`platform::pinch`), so
@@ -1115,7 +1571,7 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
 +        if changed {
 +            let command = Modifiers::from(ModifiersState::SUPER);
 +            self.queue_gesture_event(WindowEvent::ModifiersChanged(command));
-+        }
+         }
 +        self.queue_gesture_event(WindowEvent::MouseWheel {
 +            device_id: DEVICE_ID,
 +            delta: MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, pixels)),
@@ -1124,14 +1580,12 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
 +        if changed {
 +            self.queue_gesture_event(WindowEvent::ModifiersChanged(held));
 +        }
-+    }
-+
+     }
+
      pub(super) fn set_option_as_alt(&self, value: OptionAsAlt) {
-         self.ivars().option_as_alt.set(value)
+@@ -1059,6 +1221,10 @@
      }
-@@ -1059,6 +1215,10 @@
-     }
- 
+
      fn mouse_motion(&self, event: &NSEvent) {
 +        self.motion(event, false);
 +    }
@@ -1140,10 +1594,10 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
          let window_point = unsafe { event.locationInWindow() };
          let view_point = self.convertPoint_fromView(window_point, None);
          let frame = self.frame();
-@@ -1079,10 +1239,11 @@
- 
+@@ -1079,13 +1245,24 @@
+
          self.update_modifiers(event, false);
- 
+
 -        self.queue_event(WindowEvent::CursorMoved {
 +        let moved = WindowEvent::CursorMoved {
              device_id: DEVICE_ID,
@@ -1153,10 +1607,32 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
 +        if gesture_anchor { self.queue_gesture_event(moved); } else { self.queue_event(moved); }
      }
  }
- 
+
++/// Inactive tracking areas can report movement through a covering window.
++pub(super) fn window_under_pointer(window: &NSWindow) -> bool {
++    unsafe {
++        NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(
++            NSEvent::mouseLocation(), 0, MainThreadMarker::from(window),
++        )
++            == window.windowNumber()
++    }
++}
++
+ /// Get the mouse button from the NSEvent.
+ fn mouse_button(event: &NSEvent) -> MouseButton {
+     // The buttonNumber property only makes sense for the mouse events:
 diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos/window_delegate.rs
---- a/src/platform_impl/macos/window_delegate.rs	2026-12-03 23:17:21
-+++ b/src/platform_impl/macos/window_delegate.rs	2026-12-03 23:17:21
+--- a/src/platform_impl/macos/window_delegate.rs
++++ b/src/platform_impl/macos/window_delegate.rs
+@@ -9,7 +9,7 @@
+ use monitor::VideoModeHandle;
+ use objc2::rc::{autoreleasepool, Retained};
+ use objc2::runtime::{AnyObject, ProtocolObject};
+-use objc2::{declare_class, msg_send_id, mutability, sel, ClassType, DeclaredClass};
++use objc2::{declare_class, msg_send, msg_send_id, mutability, sel, ClassType, DeclaredClass};
+ use objc2_app_kit::{
+     NSAppKitVersionNumber, NSAppKitVersionNumber10_12, NSAppearance, NSAppearanceCustomization,
+     NSAppearanceNameAqua, NSApplication, NSApplicationPresentationOptions, NSBackingStoreType,
 @@ -151,6 +151,7 @@
          #[method(windowWillClose:)]
          fn window_will_close(&self, _: Option<&AnyObject>) {
@@ -1173,14 +1649,62 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
              // It happens rather often, e.g. when the user is Cmd+Tabbing, that the
              // NSWindowDelegate will receive a didResignKey event despite no event
              // being received when the modifiers are released.  This is because
-@@ -349,12 +351,19 @@
+@@ -276,15 +278,9 @@
+             // still want to make this configurable for borderless fullscreen. Right now
+             // we don't, for consistency. If we do, it should be documented that the
+             // user-provided options are ignored in exclusive fullscreen.
+-            let mut options = proposed_options;
+-            let fullscreen = self.ivars().fullscreen.borrow();
+-            if let Some(Fullscreen::Exclusive(_)) = &*fullscreen {
+-                options = NSApplicationPresentationOptions::NSApplicationPresentationFullScreen
+-                    | NSApplicationPresentationOptions::NSApplicationPresentationHideDock
+-                    | NSApplicationPresentationOptions::NSApplicationPresentationHideMenuBar;
+-            }
+-
+-            options
++            let exclusive = matches!(&*self.ivars().fullscreen.borrow(), Some(Fullscreen::Exclusive(_)));
++            let toolbar: *mut AnyObject = unsafe { msg_send![&*self.window(), toolbar] };
++            fullscreen_presentation_options(proposed_options, exclusive, !toolbar.is_null())
+         }
+
+         /// Invoked when entered fullscreen
+@@ -296,6 +292,9 @@
+             if let Some(target_fullscreen) = self.ivars().target_fullscreen.take() {
+                 self.set_fullscreen(target_fullscreen);
+             }
++            // Re-emit the settled size after fullscreen state updates so iced
++            // re-queries window::mode once the transition is complete.
++            self.emit_view_resized_event();
+         }
+
+         /// Invoked when exited fullscreen
+@@ -308,6 +307,10 @@
+             if let Some(target_fullscreen) = self.ivars().target_fullscreen.take() {
+                 self.set_fullscreen(target_fullscreen);
+             }
++            // `restore_state_from_fullscreen` clears `fullscreen` after the
++            // animation's final frameDidChange; notify iced so windowed chrome
++            // leaves full-screen mode immediately.
++            self.emit_view_resized_event();
+         }
+
+         /// Invoked when fail to enter fullscreen
+@@ -341,6 +344,7 @@
+                 };
+             } else {
+                 self.restore_state_from_fullscreen();
++                self.emit_view_resized_event();
+             }
+         }
+
+@@ -349,12 +353,19 @@
          fn window_did_change_occlusion_state(&self, _: Option<&AnyObject>) {
              trace_scope!("windowDidChangeOcclusionState:");
              let visible = self.window().occlusionState().contains(NSWindowOcclusionState::Visible);
 +            if !visible { self.view().stop_display_link(); }
              self.queue_event(WindowEvent::Occluded(!visible));
          }
- 
+
 +        #[method(windowDidMiniaturize:)]
 +        fn window_did_miniaturize(&self, _: Option<&AnyObject>) {
 +            self.view().stop_display_link();
@@ -1193,20 +1717,20 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
              let is_simple_fullscreen = self.ivars().is_simple_fullscreen.get();
              if is_simple_fullscreen {
                  if let Some(screen) = self.window().screen() {
-@@ -367,15 +376,19 @@
+@@ -367,15 +378,19 @@
      unsafe impl NSDraggingDestination for WindowDelegate {
          /// Invoked when the dragged image enters destination bounds or frame
          #[method(draggingEntered:)]
 -        fn dragging_entered(&self, sender: &NSObject) -> bool {
 +        fn dragging_entered(&self, sender: &NSObject) -> usize {
              trace_scope!("draggingEntered:");
- 
+
 +            if let Some(operation) = self.drag_hook(crate::platform::drag_drop::Phase::Entered, Some(sender)) {
 +                return operation;
 +            }
 +
              use std::path::PathBuf;
- 
+
              let pb: Retained<NSPasteboard> = unsafe { msg_send_id![sender, draggingPasteboard] };
              let filenames = match pb.propertyListForType(unsafe { NSFilenamesPboardType }) {
                  Some(filenames) => filenames,
@@ -1214,16 +1738,16 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
 +                None => return 0,
              };
              let filenames: Retained<NSArray<NSString>> = unsafe { Retained::cast(filenames) };
- 
-@@ -384,9 +397,18 @@
+
+@@ -384,9 +399,18 @@
                  self.queue_event(WindowEvent::HoveredFile(path));
              });
- 
+
 -            true
 +            // NSDragOperationCopy
 +            1
          }
- 
+
 +        /// Invoked while the drag moves over the window
 +        #[method(draggingUpdated:)]
 +        fn dragging_updated(&self, sender: &NSObject) -> usize {
@@ -1235,19 +1759,19 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
          /// Invoked when the image is released
          #[method(prepareForDragOperation:)]
          fn prepare_for_drag_operation(&self, _sender: &NSObject) -> bool {
-@@ -399,6 +421,10 @@
+@@ -399,6 +423,10 @@
          fn perform_drag_operation(&self, sender: &NSObject) -> bool {
              trace_scope!("performDragOperation:");
- 
+
 +            if let Some(taken) = self.drag_hook(crate::platform::drag_drop::Phase::Perform, Some(sender)) {
 +                return (taken != 0).into();
 +            }
 +
              use std::path::PathBuf;
- 
+
              let pb: Retained<NSPasteboard> = unsafe { msg_send_id![sender, draggingPasteboard] };
-@@ -424,8 +450,11 @@
- 
+@@ -424,8 +452,11 @@
+
          /// Invoked when the dragging operation is cancelled
          #[method(draggingExited:)]
 -        fn dragging_exited(&self, _sender: Option<&NSObject>) {
@@ -1259,7 +1783,7 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
              self.queue_event(WindowEvent::HoveredFileCancelled);
          }
      }
-@@ -436,7 +465,7 @@
+@@ -436,7 +467,7 @@
          fn observe_value(
              &self,
              key_path: Option<&NSString>,
@@ -1268,10 +1792,11 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
              change: Option<&NSDictionary<NSKeyValueChangeKey, AnyObject>>,
              _context: *mut c_void,
          ) {
-@@ -458,10 +487,19 @@
- 
+@@ -457,11 +488,20 @@
+                 let new: &NSAppearance = unsafe { &*new };
+
                  trace!(old = %unsafe { old.name() }, new = %unsafe { new.name() }, "effectiveAppearance changed");
- 
++
 +                // The application's appearance follows the system's even when
 +                // the window's is set, as iced sets it to the app's theme: a
 +                // change there is the system's, which the app should hear of.
@@ -1280,7 +1805,7 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
 +                let from_app = object.is_some_and(|object| {
 +                    ptr::eq(object as *const AnyObject, Retained::as_ptr(&app).cast())
 +                });
-+
+
                  // Ignore the change if the window's theme is customized by the user (since in that
                  // case the `effectiveAppearance` is only emitted upon said customization, and then
                  // it's triggered directly by a user action, and we don't want to emit the event).
@@ -1288,8 +1813,8 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
 +                if !from_app && unsafe { self.window().appearance() }.is_some() {
                      return;
                  }
- 
-@@ -486,6 +524,8 @@
+
+@@ -486,6 +526,8 @@
      fn drop(&mut self) {
          unsafe {
              self.window().removeObserver_forKeyPath(self, ns_string!("effectiveAppearance"));
@@ -1298,9 +1823,9 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
          }
      }
  }
-@@ -673,6 +713,19 @@
+@@ -673,6 +715,19 @@
  }
- 
+
  impl WindowDelegate {
 +    /// prev: hands a dragging destination call to the application's hook,
 +    /// if one is set.
@@ -1318,33 +1843,53 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
      pub(super) fn new(
          app_delegate: &ApplicationDelegate,
          attrs: WindowAttributes,
-@@ -756,6 +809,15 @@
-                 NSKeyValueObservingOptions::NSKeyValueObservingOptionNew
-                     | NSKeyValueObservingOptions::NSKeyValueObservingOptionOld,
-                 ptr::null_mut(),
-+            );
-+            // And the application's, which follows the system's when the
-+            // window's appearance is set; see `observe_value`.
-+            NSApplication::sharedApplication(mtm).addObserver_forKeyPath_options_context(
+@@ -751,6 +806,15 @@
+         // SAFETY: The observer is un-registered in the `Drop` of the delegate.
+         unsafe {
+             window.addObserver_forKeyPath_options_context(
 +                &delegate,
 +                ns_string!("effectiveAppearance"),
 +                NSKeyValueObservingOptions::NSKeyValueObservingOptionNew
 +                    | NSKeyValueObservingOptions::NSKeyValueObservingOptionOld,
 +                ptr::null_mut(),
-             )
++            );
++            // And the application's, which follows the system's when the
++            // window's appearance is set; see `observe_value`.
++            NSApplication::sharedApplication(mtm).addObserver_forKeyPath_options_context(
+                 &delegate,
+                 ns_string!("effectiveAppearance"),
+                 NSKeyValueObservingOptions::NSKeyValueObservingOptionNew
+@@ -844,6 +908,13 @@
+         app_delegate.handle_window_event(window.id(), WindowEvent::Resized(physical_size));
+     }
+
++    fn emit_view_resized_event(&self) {
++        let rect = self.view().frame();
++        let logical_size = LogicalSize::new(rect.size.width as f64, rect.size.height as f64);
++        let size = logical_size.to_physical::<u32>(self.scale_factor());
++        self.queue_event(WindowEvent::Resized(size));
++    }
++
+     fn emit_move_event(&self) {
+         let position = flip_window_screen_coordinates(self.window().frame());
+         if self.ivars().previous_position.get() == position {
+@@ -1111,12 +1182,21 @@
+             Cursor::Custom(cursor) => cursor.inner.0,
          };
- 
-@@ -1115,8 +1177,19 @@
-             return;
+
+-        if view.cursor_icon() == cursor {
+-            return;
++        if view.cursor_icon() != cursor {
++            view.set_cursor_icon(cursor.clone());
++            self.window().invalidateCursorRectsForView(&view);
          }
- 
+-
 -        view.set_cursor_icon(cursor);
-+        view.set_cursor_icon(cursor.clone());
-         self.window().invalidateCursorRectsForView(&view);
+-        self.window().invalidateCursorRectsForView(&view);
 +        // AppKit applies cursor rects only when the mouse moves, and not at
 +        // all while a button is held, so a cursor changed by a key or a
 +        // press would wait; set it now when the pointer is over the view.
-+        if view.cursor_visible() {
++        if view.cursor_visible() && super::view::window_under_pointer(self.window()) {
 +            let mouse = unsafe { self.window().mouseLocationOutsideOfEventStream() };
 +            let point = view.convertPoint_fromView(mouse, None);
 +            let size = view.bounds().size;
@@ -1353,11 +1898,11 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
 +            }
 +        }
      }
- 
+
      #[inline]
-@@ -1725,6 +1798,16 @@
+@@ -1725,6 +1805,16 @@
  }
- 
+
  impl WindowExtMacOS for WindowDelegate {
 +    fn set_document_pacing(&self, enabled: bool) {
 +        self.view().set_document_pacing(enabled);
@@ -1372,6 +1917,48 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
      #[inline]
      fn simple_fullscreen(&self) -> bool {
          self.ivars().is_simple_fullscreen.get()
+@@ -1895,6 +1985,41 @@
+     }
+ }
+
++fn fullscreen_presentation_options(
++    proposed_options: NSApplicationPresentationOptions,
++    exclusive: bool,
++    has_toolbar: bool,
++) -> NSApplicationPresentationOptions {
++    if exclusive {
++        NSApplicationPresentationOptions::NSApplicationPresentationFullScreen
++            | NSApplicationPresentationOptions::NSApplicationPresentationHideDock
++            | NSApplicationPresentationOptions::NSApplicationPresentationHideMenuBar
++    } else if has_toolbar
++        && proposed_options
++            .contains(NSApplicationPresentationOptions::NSApplicationPresentationFullScreen)
++        && !proposed_options
++            .contains(NSApplicationPresentationOptions::NSApplicationPresentationHideMenuBar)
++    {
++        // A unified NSToolbar used for steady windowed controls must auto-hide
++        // in native full screen rather than pinning a blank toolbar strip over
++        // the app's own full-screen bar. AppKit also requires a Dock option
++        // whenever AutoHideMenuBar is set; add AutoHideDock only if neither
++        // Dock flag was supplied so an existing HideDock choice stays intact.
++        let mut options = proposed_options
++            | NSApplicationPresentationOptions::NSApplicationPresentationAutoHideMenuBar
++            | NSApplicationPresentationOptions::NSApplicationPresentationAutoHideToolbar;
++        if !options.intersects(
++            NSApplicationPresentationOptions::NSApplicationPresentationAutoHideDock
++                | NSApplicationPresentationOptions::NSApplicationPresentationHideDock,
++        ) {
++            options |= NSApplicationPresentationOptions::NSApplicationPresentationAutoHideDock;
++        }
++        options
++    } else {
++        proposed_options
++    }
++}
++
+ fn theme_to_appearance(theme: Option<Theme>) -> Option<Retained<NSAppearance>> {
+     let appearance = match theme? {
+         Theme::Light => unsafe { NSAppearance::appearanceNamed(NSAppearanceNameAqua) },
 diff -ruN a/src/window.rs b/src/window.rs
 --- a/src/window.rs	2026-12-03 23:17:21
 +++ b/src/window.rs	2026-12-03 23:17:21

@@ -4332,6 +4332,7 @@ version = "2.4.2"
 dependencies = [
  "ashpd",
  "base64 0.22.1",
+ "block2 0.6.2",
  "bytes",
  "chrono",
  "clipboard-win",

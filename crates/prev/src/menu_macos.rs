@@ -265,8 +265,8 @@ fn build() -> muda::Result<Menu> {
     let separator = PredefinedMenuItem::separator;
     let about = AboutMetadata {
         name: Some("Cove".into()),
-        version: Some("0.1".into()),
-        short_version: Some("Build 1".into()),
+        version: Some("0.3".into()),
+        short_version: Some("Build 3".into()),
         credits: Some(
             "Built on prev by Scramble Tools (AGPL-3.0-or-later)\nhttps://github.com/AOE-234/cove"
                 .into(),

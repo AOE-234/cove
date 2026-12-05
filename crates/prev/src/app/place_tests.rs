@@ -145,6 +145,7 @@ impl App {
     }
 
     fn open_with(name: &str, write: impl FnOnce(&Path), load: fn(&mut App, Task<Message>)) -> Self {
+        super::save_tests::isolate_stores();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(name);
         write(&path);
@@ -3167,6 +3168,145 @@ mod display_pacing {
             assert_eq!(queue.drain().len(), 1);
             queue.stop();
             assert!(!queue.needs_tick(start + Duration::from_secs(4)));
+        }
+    }
+
+    fn gesture_sample(x: f64, y: f64, dy: f64, pinch: Option<f64>) -> MacScrollSample {
+        let device_id = DeviceId::dummy();
+        let delta = |v| MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, v));
+        let mut events = vec![WindowEvent::CursorMoved {
+            device_id,
+            position: PhysicalPosition::new(x, y),
+        }];
+        if let Some(mag) = pinch {
+            events.push(WindowEvent::PinchGesture {
+                device_id,
+                delta: mag,
+                phase: TouchPhase::Moved,
+            });
+            events.push(WindowEvent::ModifiersChanged(
+                winit::keyboard::ModifiersState::SUPER.into(),
+            ));
+        }
+        let motion = pinch.map_or(dy, |m| 3.0 * m.ln_1p() / 1.1_f64.ln());
+        events.push(WindowEvent::MouseWheel {
+            device_id,
+            delta: delta(motion),
+            phase: TouchPhase::Moved,
+        });
+        if pinch.is_some() {
+            events.push(WindowEvent::ModifiersChanged(
+                winit::keyboard::ModifiersState::empty().into(),
+            ));
+        }
+        MacScrollSample {
+            received: Instant::now(),
+            delta: delta(dy),
+            magnification: pinch,
+            touch_phase: 4,
+            momentum_phase: 0,
+            events,
+        }
+    }
+
+    // Match the shell's per-anchor widget updates, first viewport pass, two
+    // possible application updates and subsequent layout/viewport reports.
+    // This adapter has no AppKit delivery, asynchronous subscriptions or surface.
+    fn flush_motion(app: &mut App, samples: Vec<MacScrollSample>) {
+        assert!(app.pending.is_empty());
+        let redraw = Event::Window(iced::window::Event::RedrawRequested(Instant::now()));
+        let mut messages = vec![];
+        let mut ui = UserInterface::build(
+            app.prev.view(app.id),
+            app.size,
+            app.cache.take().unwrap_or_default(),
+            &mut app.renderer,
+        );
+        for group in ordered_groups(samples) {
+            let mut inputs = Vec::new();
+            for event in group {
+                if let Some(input) = iced_winit::conversion::window_event(
+                    event.event,
+                    1.0,
+                    winit::keyboard::ModifiersState::empty(),
+                ) {
+                    if let Event::Mouse(mouse::Event::CursorMoved { position }) = &input {
+                        app.pointer = mouse::Cursor::Available(*position);
+                    }
+                    inputs.push(input);
+                }
+            }
+            let _ = ui.update(
+                &inputs,
+                app.pointer,
+                &mut app.renderer,
+                &mut clipboard::Null,
+                &mut messages,
+            );
+        }
+        let _ = ui.update(
+            std::slice::from_ref(&redraw),
+            app.pointer,
+            &mut app.renderer,
+            &mut clipboard::Null,
+            &mut messages,
+        );
+        app.cache = Some(ui.into_cache());
+        for _ in 0..2 {
+            if messages.is_empty() {
+                return;
+            }
+            app.deliver(messages);
+            messages = app.pass(std::slice::from_ref(&redraw));
+        }
+        assert!(
+            messages.is_empty(),
+            "motion exceeded the shell's two update passes"
+        );
+    }
+
+    #[test]
+    fn mixed_gestures_keep_each_native_step_in_order() {
+        let open = || {
+            let mut app = App::open_pdf("numbered.pdf", |p| numbered_packet(p, &[(600, 800); 8]));
+            app.shortcut(Action::ActualSize);
+            app.wheel_to(1100.0);
+            assert_eq!(app.offset().y, 1100.0);
+            assert_eq!(app.pdf().viewer().unwrap().current, 1);
+            app
+        };
+        let wheel = gesture_sample(255., 281., -44., None);
+        let pinch = gesture_sample(255., 281., 0., Some(0.05));
+        let other = gesture_sample(555., 366., 0., Some(0.04));
+        for (label, packets, expected_y, expected_zoom) in [
+            (
+                "wheel then pinch",
+                vec![wheel.clone(), pinch.clone()],
+                1212.,
+                1.05,
+            ),
+            ("two pinches", vec![pinch.clone(), other], 1224., 1.092),
+            ("pinch then wheel", vec![pinch, wheel], 1210., 1.05),
+        ] {
+            let mut batched = open();
+            let mut separate = open();
+            flush_motion(&mut batched, packets.clone());
+            for packet in packets {
+                flush_motion(&mut separate, vec![packet]);
+            }
+            let batched_offset = batched.offset();
+            let separate_offset = separate.offset();
+            eprintln!("{label}: batched {batched_offset:?}, separate {separate_offset:?}");
+            assert_eq!(batched_offset, separate_offset, "{label}");
+            assert_eq!(separate_offset.y, expected_y, "{label}");
+            for app in [&batched, &separate] {
+                let viewer = app.pdf().viewer().unwrap();
+                assert!((viewer.view.x - separate_offset.x).abs() < 1.0);
+                assert!((viewer.view.y - separate_offset.y).abs() < 1.0);
+                assert_eq!(viewer.current, 1);
+                assert_eq!(viewer.layout.visible_pages(&viewer.view), vec![1]);
+                assert!((viewer.layout.zoom - expected_zoom).abs() < 0.0001);
+            }
         }
     }
 

@@ -1,14 +1,18 @@
 //! The Settings dialog: a fixed header with the title, close button and
 //! tabs, and below it the chosen tab's settings, which scroll.
 
+#[cfg(not(target_os = "macos"))]
+use iced::Theme;
 use iced::widget::{container, mouse_area, opaque, space, toggler};
-use iced::{Center, Element, Fill, Length, Theme};
+use iced::{Center, Element, Fill, Length};
 use prev::ui::button::Kind;
 use prev::ui::component::Backdrop;
 use prev::ui::dir::row;
 use prev::ui::{self, Icon, Type, component, style};
 use prev::{column, row};
 use prev_store::settings::Appearance;
+#[cfg(target_os = "macos")]
+use prev_store::settings::AssistantMode;
 
 use iced::window;
 
@@ -50,6 +54,7 @@ fn switch_row<'a>(
 }
 
 /// A setting with a title, a note, its value and a slider.
+#[cfg(not(target_os = "macos"))]
 fn slider_row<'a>(
     title: String,
     note: String,
@@ -125,11 +130,11 @@ impl Prev {
                 ui::styled(error, Type::BodyMedium).style(style::error_text),
             ));
         }
-        let version = "0.1";
+        let version = "0.3";
         let build = prev::fl!(
             "settings-version",
             version = version,
-            build = concat!("Build 1 · ", env!("COVE_BUILT_DATE"))
+            build = concat!("Build 3 · ", env!("COVE_BUILT_DATE"))
         );
         let footer = container(ui::styled(build, Type::BodySmall).style(style::on_surface_variant))
             .padding(iced::Padding {
@@ -234,15 +239,7 @@ impl Prev {
         } else {
             prev::fl!("settings-animations-reduced")
         };
-        let recent_previews = cfg!(target_os = "macos").then(|| {
-            switch_row(
-                prev::fl!("settings-recent-previews"),
-                prev::fl!("settings-recent-previews-note"),
-                self.recent_previews,
-                Message::RecentPreviewsToggled,
-            )
-        });
-        column![
+        let content = column![
             component::connected(vec![
                 choice(
                     Icon::Settings,
@@ -269,20 +266,33 @@ impl Prev {
             ),
             swatches.map_or_else(|| Element::from(space()), Element::from),
             component::section(prev::fl!("settings-windows")),
-            switch_row(
-                prev::fl!("settings-auto-hide"),
-                prev::fl!("settings-auto-hide-note"),
-                self.settings.auto_hide_toolbar,
-                Message::AutoHideToolbarToggled,
-            ),
-            switch_row(
-                prev::fl!("settings-animations"),
-                animations_note,
-                self.settings.animations,
-                Message::AnimationsToggled,
-            ),
-            // Only macOS lists recent files in the start window.
-            recent_previews.unwrap_or_else(|| Element::from(space())),
+        ]
+        .spacing(12);
+        #[cfg(not(target_os = "macos"))]
+        let content = content.push(switch_row(
+            prev::fl!("settings-auto-hide"),
+            prev::fl!("settings-auto-hide-note"),
+            self.settings.auto_hide_toolbar,
+            Message::AutoHideToolbarToggled,
+        ));
+        let content = content.push(switch_row(
+            prev::fl!("settings-animations"),
+            animations_note,
+            self.settings.animations,
+            Message::AnimationsToggled,
+        ));
+        let content = if cfg!(target_os = "macos") {
+            content.push(switch_row(
+                prev::fl!("settings-recent-previews"),
+                prev::fl!("settings-recent-previews-note"),
+                self.recent_previews,
+                Message::RecentPreviewsToggled,
+            ))
+        } else {
+            content
+        };
+        #[cfg(not(target_os = "macos"))]
+        let content = content.extend([
             slider_row(
                 prev::fl!("settings-corner-radius"),
                 prev::fl!("settings-corner-radius-note"),
@@ -307,8 +317,8 @@ impl Prev {
                 5.0,
                 Message::OverlayTransparency,
             ),
-        ]
-        .spacing(12)
+        ]);
+        content
     }
 
     /// Outside control: whether agents may control prev, and what prev
@@ -327,8 +337,70 @@ impl Prev {
         .spacing(12)
     }
 
-    /// The models the assistant panel can use, and adding one.
     fn assistant_settings(&self, _id: window::Id) -> iced::widget::Column<'_, Message> {
+        #[cfg(target_os = "macos")]
+        {
+            let choice = |icon, label, mode| {
+                ui::with_icon(Kind::Tonal, icon, label)
+                    .selected(self.settings.assistant_mode == mode)
+                    .on_press(Message::AssistantModeSelected(mode))
+            };
+            let modes = component::connected(vec![
+                choice(
+                    Icon::OpenInNew,
+                    prev::fl!("settings-assistant-external"),
+                    AssistantMode::ExternalApp,
+                ),
+                choice(
+                    Icon::SmartToy,
+                    prev::fl!("settings-assistant-panel"),
+                    AssistantMode::SidePanel,
+                ),
+            ]);
+            let section = if self.settings.uses_assistant_panel() {
+                self.assistant_models_settings()
+            } else {
+                let app = self.settings.reading_assistant_app.as_ref();
+                let chosen = app
+                    .and_then(|path| path.file_stem())
+                    .and_then(|name| name.to_str())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| prev::fl!("reading-no-app"));
+                let picker = row![
+                    ui::styled(chosen, Type::BodyMedium),
+                    space::horizontal(),
+                    ui::button(Kind::Text, prev::fl!("settings-assistant-choose"))
+                        .on_press(Message::ChooseReadingApp(_id)),
+                ]
+                .align_y(Center);
+                let picker = if app.is_some() {
+                    picker.push(
+                        ui::button(Kind::Text, prev::fl!("settings-assistant-clear"))
+                            .on_press(Message::ClearReadingApp),
+                    )
+                } else {
+                    picker
+                };
+                column![
+                    ui::aligned(
+                        ui::styled(
+                            prev::fl!("settings-assistant-external-note"),
+                            Type::BodyMedium
+                        )
+                        .style(style::on_surface_variant)
+                    ),
+                    picker,
+                ]
+                .spacing(8)
+            };
+            column![modes, section].spacing(12)
+        }
+        #[cfg(not(target_os = "macos"))]
+        self.assistant_models_settings()
+    }
+
+    /// The models the assistant panel can use, and adding one.
+    fn assistant_models_settings(&self) -> iced::widget::Column<'_, Message> {
         use super::assistant::{
             ContextSize, Found, ModelMessage, ProviderChoice, choice_of, context_sizes,
             provider_label, shown_name,
@@ -345,30 +417,6 @@ impl Prev {
                 .size(ui::button::Size::ExtraSmall)
         };
         let mut models = column![note(prev::fl!("settings-assistant-note"))].spacing(8);
-        #[cfg(target_os = "macos")]
-        {
-            let chosen = self
-                .settings
-                .reading_assistant_app
-                .as_ref()
-                .and_then(|p| p.file_stem())
-                .and_then(|n| n.to_str())
-                .map(str::to_owned)
-                .unwrap_or_else(|| prev::fl!("reading-no-app"));
-            let app_row = row![
-                ui::styled(chosen, Type::BodyMedium),
-                space::horizontal(),
-                ui::button(Kind::Text, prev::fl!("reading-choose-app"))
-                    .on_press(Message::ChooseReadingApp(_id))
-            ]
-            .align_y(Center);
-            models = column![
-                component::section(prev::fl!("reading-assistant-app")),
-                app_row,
-                models
-            ]
-            .spacing(8);
-        }
         if self.assistant_models.is_empty() {
             models = models.push(note(prev::fl!("settings-assistant-none")));
         }

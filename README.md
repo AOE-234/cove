@@ -34,13 +34,22 @@ Cove is a standalone macOS viewer and lightweight PDF markup app built in Rust o
 
 ## Download & Install (macOS Apple Silicon)
 
-1. Download **`Cove-0.1.0-arm64.dmg`** from the [latest GitHub Release](https://github.com/AOE-234/cove/releases/latest).
+1. Download **`Cove-0.3.0-arm64.dmg`** from the [latest GitHub Release](https://github.com/AOE-234/cove/releases/latest).
 2. Open the disk image and drag **Cove.app** into **Applications**.
 3. **First launch:** This build is ad-hoc signed. It has no Apple notarization ticket. On first launch, macOS Gatekeeper may show a warning:
    - Open **System Settings → Privacy & Security**, scroll to the message about **Cove**, and click **Open Anyway**, or
    - Run `xattr -dr com.apple.quarantine /Applications/Cove.app` in Terminal.
 
 Cove bundles a self-contained, decode-only `libheif` for HEIC and AVIF photos (see `Contents/Resources/licenses/` inside the app bundle) and loads macOS system toolbar icons live from AppKit at runtime.
+
+## New in Cove 0.3
+
+- **Customizable Cream Coral reading bar.** Choose, arrange, and reorder its controls.
+- **Minimal PDF notes.** Write a note on the page and press `⌘Return` to finish.
+- **Markup Eraser.** Erase markup and use Undo or Redo to step through the changes.
+- **Smart Bookmarks and Contents.** Rename bookmarks inline. When a PDF lacks an outline, Cove can use its hyperlinked contents pages.
+- **Drag pages to Finder.** Drag selected page thumbnails out to save them as a PDF.
+- **Assistant in Settings.** Choose the built-in chat sidebar or open a Mac app of your choice.
 
 ## Features
 
@@ -68,7 +77,7 @@ Cove bundles a self-contained, decode-only `libheif` for HEIC and AVIF photos (s
 - **Validated atomic saves:** PDFs are serialized, re-opened, and verified for readability, password consistency, and page count before replacing the original file.
 - **Mac metadata preserved:** Finder tags and original **Date Created** timestamps survive saves.
 - **Version history:** originals are backed up before edits and photo self-exports so you can revert safely.
-- **Close & Quit waits:** closing a window or quitting with `⌘Q` waits for pending edits across all open windows before exiting.
+- **Close & Quit waits:** closing a window waits for its pending edits. Cove also handles macOS quit requests so pending edits can finish across open windows.
 
 <p align="center">
   <img src="docs/screenshots/welcome-light.png" alt="Cove start screen in light mode" width="415" />
@@ -77,9 +86,8 @@ Cove bundles a self-contained, decode-only `libheif` for HEIC and AVIF photos (s
 
 ## Known Limitations
 
-Cove is an early `0.1` open-source release. Please be aware of a few current limitations:
+Cove is an early open-source release. Version 0.3 has a few current limitations.
 - **Not notarized yet:** macOS requires one-time Gatekeeper approval on first launch (see installation steps above).
-- **Dock Quit / macOS logout or restart:** `⌘Q` and **Cove → Quit Cove** wait for every pending save across all open windows. Quitting directly from the Dock icon or during macOS system logout/restart does not yet hook `applicationShouldTerminate:` to wait for in-flight saves; save or use `⌘Q` first when you have active edits.
 - **Narrow rename race window:** Cove checks file identity both before starting a save and immediately before renaming the new file into place, leaving only the brief OS-level atomic rename window.
 - **Apple Silicon binaries only:** pre-built releases target Apple Silicon (`arm64`) Macs. Intel Macs can build from source.
 - **Physical device variations:** mouse middle-click Look Up and multi-display full-screen transitions have been verified in automated headless checks and are undergoing ongoing testing across mice and displays.

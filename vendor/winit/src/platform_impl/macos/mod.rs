@@ -11,6 +11,7 @@ mod ffi;
 mod menu;
 mod monitor;
 mod observer;
+pub(crate) use observer::queue_termination_reply;
 mod view;
 pub(crate) use view::{flush_document_scroll, take_document_scroll};
 mod window;

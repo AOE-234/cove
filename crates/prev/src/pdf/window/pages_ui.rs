@@ -8,11 +8,12 @@ use std::sync::{Arc, Mutex};
 use crate::{column, row};
 use iced::keyboard::Modifiers;
 use iced::widget::{container, space};
-use iced::{Center, Element, Fill, Task};
+use iced::{Center, Element, Fill, Point, Task};
 use prev_pdf::annotation::Kind;
 use prev_pdf::engine::{ExportOptions, PageDisplay, Reduce};
 use prev_pdf::worker::flatten;
 
+use super::drag_ui::PagesDragFile;
 #[cfg(not(target_os = "macos"))]
 use super::markup_ui::Menu;
 use super::{Message, PdfWindow, State, THUMBNAIL_SPACING, thumbnail_height};
@@ -39,7 +40,8 @@ pub(super) fn has_copied_pages() -> bool {
 }
 
 /// How far the pointer moves before a press on a thumbnail becomes a drag.
-const DRAG_THRESHOLD: f32 = 6.0;
+const DRAG_THRESHOLD: f32 = 8.0;
+const REORDER_THRESHOLD: f32 = 18.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PageAction {
@@ -61,13 +63,19 @@ pub enum PageAction {
 #[derive(Debug, Clone)]
 pub struct ThumbnailDrag {
     pages: Vec<usize>,
-    /// Pointer height in the list where the press began, once known.
-    start: Option<f32>,
-    current: f32,
+    /// Pointer position in the fixed sidebar viewport where the press began,
+    /// once known. Keeping this outside the scrolling list prevents automatic
+    /// scrolling under a stationary cursor from looking like a drag.
+    start: Option<Point>,
+    /// Latest pointer position inside the scrolling thumbnail list, used to
+    /// locate the drop gap during a deliberate vertical reorder.
+    current: Point,
     dragging: bool,
-    /// A plain press on a selected page selects only it on release,
-    /// unless the press became a drag of the whole selection.
-    select_on_release: Option<usize>,
+    reordering: bool,
+    within_sidebar: bool,
+    /// A press that would remove pages from the selection waits for a
+    /// click to finish, so a drag carries the whole selection.
+    select_on_release: Option<(usize, Pick)>,
 }
 
 #[derive(Debug, Clone)]
@@ -146,7 +154,9 @@ impl PdfWindow {
 
     pub(super) fn page_action(&mut self, action: PageAction) -> Task<Message> {
         self.menu = None;
-        self.overflow = None;
+        if !matches!(action, PageAction::RotateLeft | PageAction::RotateRight) {
+            self.overflow = None;
+        }
         let Some(viewer) = self.viewer_mut() else {
             return Task::none();
         };
@@ -324,13 +334,18 @@ impl PdfWindow {
         let Some(viewer) = self.viewer_mut() else {
             return Task::none();
         };
+        let already_selected = viewer.selected_pages.contains(&page);
         let mut select_on_release = None;
         if modifiers.command() {
-            viewer.pick_page(page, Pick::Toggle);
+            if already_selected {
+                select_on_release = Some((page, Pick::Toggle));
+            } else {
+                viewer.pick_page(page, Pick::Toggle);
+            }
         } else if modifiers.shift() {
             viewer.pick_page(page, Pick::Extend);
-        } else if viewer.selected_pages.contains(&page) {
-            select_on_release = Some(page);
+        } else if already_selected {
+            select_on_release = Some((page, Pick::Only));
         } else {
             viewer.pick_page(page, Pick::Only);
         }
@@ -341,9 +356,11 @@ impl PdfWindow {
             } else {
                 vec![page]
             },
-            start: None,
-            current: 0.0,
+            start: self.thumbnail_viewport_pointer,
+            current: self.thumbnail_pointer.unwrap_or_default(),
             dragging: false,
+            reordering: false,
+            within_sidebar: true,
             select_on_release,
         });
         if modifiers.shift() || modifiers.command() {
@@ -352,16 +369,34 @@ impl PdfWindow {
         self.viewer_update(PdfMessage::GoTo { page, point: None })
     }
 
-    pub(super) fn thumbnails_moved(&mut self, y: f32) {
+    pub(super) fn thumbnails_moved(&mut self, point: Point) {
+        self.thumbnail_pointer = Some(point);
+        if let Some(drag) = self.thumbnail_drag.as_mut() {
+            drag.current = point;
+        }
+    }
+
+    pub(super) fn thumbnails_viewport_moved(&mut self, point: Point) {
+        self.thumbnail_viewport_pointer = Some(point);
         let Some(drag) = self.thumbnail_drag.as_mut() else {
             return;
         };
-        let start = *drag.start.get_or_insert(y);
-        drag.current = y;
-        if (y - start).abs() > DRAG_THRESHOLD && !drag.dragging {
+        let start = *drag.start.get_or_insert(point);
+        drag.within_sidebar = (0.0..=self.sidebar_width.value).contains(&point.x);
+        // A sideways drag may be taking pages out without reordering them.
+        let dx = (point.x - start.x).abs();
+        let dy = (point.y - start.y).abs();
+        drag.reordering |= dy >= REORDER_THRESHOLD && dy > dx * 1.25;
+        if !drag.dragging && point.distance(start) > DRAG_THRESHOLD {
             drag.dragging = true;
             // Leaving the window takes the pages to other windows and apps.
             crate::drag::watch_pointer(true);
+        }
+    }
+
+    pub fn thumbnail_drag_moved_in_window(&mut self, x: f32) {
+        if let Some(drag) = &mut self.thumbnail_drag {
+            drag.within_sidebar = (0.0..=self.sidebar_width.value).contains(&x);
         }
     }
 
@@ -373,14 +408,38 @@ impl PdfWindow {
         let Some(drag) = self.thumbnail_drag.take().filter(|drag| drag.dragging) else {
             return Task::none();
         };
-        let State::Ready(viewer) = &self.state else {
-            return Task::none();
-        };
+        let commit = self.commit_typing();
         let pages = drag.pages;
-        let receiver = viewer.handle.extract(pages.clone());
-        Task::perform(receiver, move |result| {
-            Message::PagesDragReady(pages, flatten(result).map_err(|error| error.describe()))
-        })
+        let Some(viewer) = self.viewer() else {
+            return commit;
+        };
+        let name = self.page_drag_name(viewer, &pages);
+        let (send_file, file) = iced::futures::channel::oneshot::channel();
+        // The worker takes the edits above first and validates the exported
+        // PDF before calling the writer.
+        let receiver = viewer.handle.export(
+            ExportOptions {
+                pages: Some(pages.clone()),
+                ..Default::default()
+            },
+            Box::new(move |bytes| {
+                let path =
+                    crate::drag::temp_file(&name, bytes).map_err(|error| error.to_string())?;
+                let _ = send_file.send(PagesDragFile {
+                    path,
+                    bytes: bytes.to_vec(),
+                });
+                Ok(())
+            }),
+        );
+        let prepare = Task::perform(
+            async move {
+                flatten(receiver.await).map_err(|error| error.describe())?;
+                file.await.map_err(|_| crate::fl!("pages-export-stopped"))
+            },
+            move |result| Message::PagesDragReady(pages, result),
+        );
+        Task::batch([commit, prepare])
     }
 
     pub(super) fn thumbnails_released(&mut self) -> Task<Message> {
@@ -388,7 +447,7 @@ impl PdfWindow {
         let Some(drag) = self.thumbnail_drag.take() else {
             return Task::none();
         };
-        let gap = drag.dragging.then(|| self.drop_gap(drag.current)).flatten();
+        let gap = self.reorder_gap(&drag);
         let Some(viewer) = self.viewer_mut() else {
             return Task::none();
         };
@@ -398,8 +457,10 @@ impl PdfWindow {
                 self.viewer_task(task)
             }
             None => {
-                if let Some(page) = drag.select_on_release {
-                    viewer.pick_page(page, Pick::Only);
+                if !drag.dragging
+                    && let Some((page, pick)) = drag.select_on_release
+                {
+                    viewer.pick_page(page, pick);
                 }
                 Task::none()
             }
@@ -427,10 +488,24 @@ impl PdfWindow {
     /// The gap a drag would drop into now, for drawing the marker.
     pub(super) fn dragging_gap(&self) -> Option<usize> {
         match self.thumbnail_drag.as_ref().filter(|drag| drag.dragging) {
-            Some(drag) => self.drop_gap(drag.current),
+            Some(drag) => self.reorder_gap(drag),
             // Something dragged in from another window or app.
             None => self.drop_hover,
         }
+    }
+
+    fn reorder_gap(&self, drag: &ThumbnailDrag) -> Option<usize> {
+        if !drag.reordering || !drag.within_sidebar {
+            return None;
+        }
+        self.drop_gap(drag.current.y)
+            .filter(|&gap| !is_noop_move(&drag.pages, gap))
+    }
+
+    pub(super) fn reordering_thumbnails(&self) -> bool {
+        self.thumbnail_drag
+            .as_ref()
+            .is_some_and(|drag| drag.reordering)
     }
 
     pub(super) fn is_dragged(&self, page: usize) -> bool {
@@ -518,17 +593,44 @@ impl PdfWindow {
             .count()
     }
 
+    /// Deletes stored versions for the current path and every earlier path
+    /// whose version history failed to relocate on rename. Retains any path
+    /// whose cleanup still fails and returns an honest warning if any failed.
+    pub(super) fn forget_versions(&mut self) -> Option<String> {
+        let Some(store) = prev_store::versions::VersionStore::default_location() else {
+            if !self.unrelocated_version_paths.is_empty() {
+                return Some(crate::fl!(
+                    "pages-forget-versions-failed",
+                    error = "version storage is unavailable"
+                ));
+            }
+            return None;
+        };
+        let path = self.path.clone();
+        let mut first_error = self.load_version_cleanup(&store, &path).err();
+        let earlier = &self.unrelocated_version_paths;
+        for location in std::iter::once(&path).chain(earlier.iter().filter(|old| **old != path)) {
+            if let Err(error) = store.forget_after_rename(location, earlier) {
+                first_error.get_or_insert(error);
+            }
+        }
+        if first_error.is_none() {
+            first_error = store.set_pending_cleanup(&path, &[]).err();
+            if first_error.is_none() {
+                self.unrelocated_version_paths.clear();
+            }
+        }
+        first_error
+            .map(|error| crate::fl!("pages-forget-versions-failed", error = error.to_string()))
+    }
+
     pub(super) fn apply_redactions(&mut self) -> Task<Message> {
         self.redact_confirm = false;
         // The original must not survive as a version either.
         self.original_kept = true;
-        if let Some(store) = prev_store::versions::VersionStore::default_location()
-            && let Err(error) = store.forget(&self.path)
-        {
-            self.notice = Some(crate::fl!(
-                "pages-forget-versions-failed",
-                error = error.to_string()
-            ));
+        self.redaction_version_warning = self.forget_versions();
+        if let Some(warning) = &self.redaction_version_warning {
+            self.notice = Some(warning.clone());
         }
         let Some(viewer) = self.viewer_mut() else {
             return Task::none();
@@ -665,6 +767,7 @@ impl PdfWindow {
                 flatten: export.flatten,
             };
             let destination = target.clone();
+            let export_guard = self.start_export();
             let receiver = viewer.handle.export(
                 options,
                 Box::new(move |bytes| {
@@ -677,13 +780,20 @@ impl PdfWindow {
                         .map_err(|error| error.to_string())
                 }),
             );
-            let exported = Task::perform(receiver, move |result| {
-                Message::Export(ExportMessage::Done(
-                    flatten(result)
-                        .map(|()| crate::fl!("pages-export-done", name = name.as_str()))
-                        .map_err(|error| error.describe()),
-                ))
-            });
+            let exported = Task::perform(
+                async move {
+                    let result = receiver.await;
+                    drop(export_guard);
+                    result
+                },
+                move |result| {
+                    Message::Export(ExportMessage::Done(
+                        flatten(result)
+                            .map(|()| crate::fl!("pages-export-done", name = name.as_str()))
+                            .map_err(|error| error.describe()),
+                    ))
+                },
+            );
             return Task::batch([save, exported]);
         }
         let displays: Vec<_> = pages
@@ -691,15 +801,19 @@ impl PdfWindow {
             .map(|page| viewer.handle.display(*page))
             .collect();
         let (format, dpi, quality) = (export.format, export.dpi, export.quality);
+        let export_guard = self.start_export();
         let exported = Task::perform(
             async move {
                 let mut rendered: Vec<Arc<dyn PageDisplay>> = Vec::new();
                 for display in displays {
                     rendered.push(flatten(display.await).map_err(|error| error.describe())?);
                 }
-                spawn(move || export::write_images(&target, &rendered, format, dpi, quality))
-                    .await
-                    .unwrap_or_else(|_| Err(crate::fl!("pages-export-stopped")))
+                let result =
+                    spawn(move || export::write_images(&target, &rendered, format, dpi, quality))
+                        .await
+                        .unwrap_or_else(|_| Err(crate::fl!("pages-export-stopped")));
+                drop(export_guard);
+                result
             },
             move |result| {
                 Message::Export(ExportMessage::Done(result.map(
@@ -869,20 +983,70 @@ impl PdfWindow {
     }
 }
 
-/// The marker between thumbnails where dragged pages will go.
-pub(super) fn drop_marker<'a>(shown: bool) -> Element<'a, Message> {
-    let marker = container(space().height(3).width(Fill));
-    if shown {
-        marker
-            .style(|theme: &iced::Theme| iced::widget::container::Style {
-                background: Some(crate::ui::Scheme::of(theme).primary.into()),
-                border: iced::border::rounded(2),
-                ..Default::default()
-            })
-            .into()
-    } else {
-        marker.into()
+/// Pages are in increasing order. A contiguous run stays put when dropped
+/// at either end of the run or in any gap within it.
+fn is_noop_move(pages: &[usize], gap: usize) -> bool {
+    let Some((&first, &last)) = pages.first().zip(pages.last()) else {
+        return true;
+    };
+    pages.len() - 1 == last - first && (first..=last + 1).contains(&gap)
+}
+
+/// The marker fits the existing three-point gap. Its dot paints two points
+/// beyond it so the thumbnail list does not shift while dragging.
+pub(super) fn drop_marker<'a>(shown: bool, width: f32) -> Element<'a, Message> {
+    if !shown {
+        return space().width(width).height(3).into();
     }
+    struct Marker(f32);
+    impl iced::advanced::Widget<Message, iced::Theme, iced::Renderer> for Marker {
+        fn size(&self) -> iced::Size<iced::Length> {
+            iced::Size::new(self.0.into(), 3.0.into())
+        }
+
+        fn layout(
+            &mut self,
+            _: &mut iced::advanced::widget::Tree,
+            _: &iced::Renderer,
+            limits: &iced::advanced::layout::Limits,
+        ) -> iced::advanced::layout::Node {
+            iced::advanced::layout::Node::new(limits.resolve(
+                self.0,
+                3.0,
+                iced::Size::new(self.0, 3.0),
+            ))
+        }
+
+        fn draw(
+            &self,
+            _: &iced::advanced::widget::Tree,
+            renderer: &mut iced::Renderer,
+            theme: &iced::Theme,
+            _: &iced::advanced::renderer::Style,
+            layout: iced::advanced::Layout<'_>,
+            _: iced::mouse::Cursor,
+            _: &iced::Rectangle,
+        ) {
+            use iced::advanced::Renderer as _;
+            let line = layout.bounds();
+            let dot = iced::Rectangle::new(
+                Point::new(line.x - 3.5, line.center_y() - 3.5),
+                iced::Size::new(7.0, 7.0),
+            );
+            let coral = ui::reading::accent(theme);
+            for (bounds, radius) in [(line, 1.5), (dot, 3.5)] {
+                renderer.fill_quad(
+                    iced::advanced::renderer::Quad {
+                        bounds,
+                        border: iced::border::rounded(radius),
+                        ..Default::default()
+                    },
+                    coral,
+                );
+            }
+        }
+    }
+    Element::new(Marker(width))
 }
 
 /// A one-page PDF of `image` fitted on a page of `size`.

@@ -8,7 +8,10 @@ mod marking_row;
 use crate::ui::dir::{column, row};
 use crate::{column, row};
 use iced::widget::image::Handle as ImageHandle;
-use iced::widget::{container, image, pin, space, stack, text, text_editor, text_input};
+use iced::widget::{
+    container, image, mouse_area, opaque, pin, responsive, space, stack, text, text_editor,
+    text_input,
+};
 use iced::{Center, Color, Element, Fill, Length, Task, Theme};
 use prev_pdf::annotation::{Align, Annotation, FieldKind, Font, Kind, Rgb, TextMarkup};
 use prev_pdf::engine::Bitmap;
@@ -26,6 +29,7 @@ use crate::pdf::signature_pad::signature_pad;
 use crate::pdf::viewer::PdfMessage;
 use crate::pdf::viewer::PdfViewer;
 use crate::pdf::viewer::editing::{EditMessage, StyleChange};
+use crate::shortcuts::Action;
 use crate::ui::button::{self, Kind as ButtonKind};
 use crate::ui::component::{self, Backdrop};
 use crate::ui::dropdown::{self, Entry, Segment, Swatch};
@@ -843,6 +847,15 @@ impl PdfWindow {
         ];
         // Images have no text to highlight.
         if !self.image_mode {
+            let eraser = iced::widget::button(
+                container(ui::reading::MarkGlyph::Eraser.image()).center(TOOL_WIDTH),
+            )
+            .padding(0)
+            .style(move |theme, status| {
+                ui::reading::choice_style(theme, status, tool == Tool::Eraser)
+            })
+            .on_press(edit(EditMessage::SetTool(Tool::Eraser)));
+            drawing_tools.insert(2, component::tip(eraser, crate::fl!("markup-tool-eraser")));
             drawing_tools.push(menu_button(
                 highlight_tool.map_or(Icon::InkHighlighter, markup_icon),
                 crate::fl!("markup-tool-highlight"),
@@ -984,12 +997,16 @@ impl PdfWindow {
                     component::tool(
                         Icon::Undo,
                         crate::fl!("markup-undo"),
-                        history.can_undo().then(|| edit(EditMessage::Undo)),
+                        history
+                            .can_undo()
+                            .then_some(Message::ReadingShortcut(Action::Undo)),
                     ),
                     component::tool(
                         Icon::Redo,
                         crate::fl!("markup-redo"),
-                        history.can_redo().then(|| edit(EditMessage::Redo)),
+                        history
+                            .can_redo()
+                            .then_some(Message::ReadingShortcut(Action::Redo)),
                     ),
                 ]),
                 tools(3.0) + DIVIDER_WIDTH + 4.0,
@@ -1087,97 +1104,115 @@ impl PdfWindow {
                 edit.page,
                 prev_pdf::geometry::Point::new(annotation.rect.x0, annotation.rect.y0),
             )?;
+            if annotation.kind == Kind::Note {
+                let editor_id = self.text_editor_id.clone();
+                return Some(
+                    responsive(move |size| {
+                        let editor = text_editor(&edit.content)
+                            .id(editor_id.clone())
+                            .on_action(|action| Message::Edit(EditMessage::TextAction(action)))
+                            .key_binding(note_key);
+                        let beside = origin.0
+                            + annotation.rect.width().min(crate::pdf::markup::NOTE_SIZE) * scale
+                            + 8.0;
+                        let x = if beside + NOTE_CARD_WIDTH <= size.width {
+                            beside
+                        } else {
+                            (origin.0 - NOTE_CARD_WIDTH - 8.0).max(0.0)
+                        };
+                        let y = origin
+                            .1
+                            .clamp(0.0, (size.height - NOTE_CARD_HEIGHT).max(0.0));
+                        mouse_area(placed(opaque(note_card(editor)), (x, y)))
+                            .on_press(Message::Edit(EditMessage::CommitText))
+                            .into()
+                    })
+                    .into(),
+                );
+            }
             let editor = text_editor(&edit.content)
                 .id(self.text_editor_id.clone())
                 .on_action(|action| Message::Edit(EditMessage::TextAction(action)));
-            let mut editor_shift = (0.0, 0.0);
-            let element: Element<'a, Message> = if annotation.kind == Kind::FreeText {
-                let face = page_face(annotation.style.font);
-                let font = face.font;
-                let text_color = to_color(annotation.style.text_color);
-                let lines = crate::pdf::rich_editor::Lines::new(&edit.runs, font);
-                let editor = editor
-                    .key_binding(|press| {
-                        // Ctrl+B and Ctrl+I style the selection, as in a
-                        // word processor; other keys do what they always do.
-                        let change = match press.key.as_ref() {
-                            iced::keyboard::Key::Character("b") if press.modifiers.command() => {
-                                Some(RunChange::Bold)
-                            }
-                            iced::keyboard::Key::Character("i") if press.modifiers.command() => {
-                                Some(RunChange::Italic)
-                            }
-                            _ => None,
-                        };
-                        match change {
-                            Some(change) => Some(iced::widget::text_editor::Binding::Custom(
-                                Message::Edit(EditMessage::TextRun(change)),
-                            )),
-                            None => iced::widget::text_editor::Binding::from_key_press(press),
+            let face = page_face(annotation.style.font);
+            let font = face.font;
+            let text_color = to_color(annotation.style.text_color);
+            let lines = crate::pdf::rich_editor::Lines::new(&edit.runs, font);
+            let editor = editor
+                .key_binding(|press| {
+                    // Ctrl+B and Ctrl+I style the selection, as in a
+                    // word processor; other keys do what they always do.
+                    let change = match press.key.as_ref() {
+                        iced::keyboard::Key::Character("b") if press.modifiers.command() => {
+                            Some(RunChange::Bold)
                         }
-                    })
-                    .highlight_with::<crate::pdf::rich_editor::RunHighlighter>(
-                        lines,
-                        crate::pdf::rich_editor::format,
-                    );
-                // The editor's text sits where the page draws it: inside
-                // twice the border, as MuPDF insets it, with its lines 1.2
-                // sizes apart and its first baseline where MuPDF's falls.
-                let size = annotation.style.font_size * scale;
-                let border = if annotation.style.color.is_some() {
-                    annotation.style.line_width
-                } else {
-                    0.0
-                };
-                let inset = 2.0 * border * scale;
-                // Rich text is laid out as HTML, which places its first
-                // line as the editor does, by the font's ascent; plain
-                // text at a fixed 0.8 sizes. (Measured: the box and its
-                // editor then fall within a pixel of each other.)
-                let page_baseline = if prev_pdf::rich::is_styled(&edit.runs) {
-                    MUPDF_SANS_ASCENT
-                } else {
-                    MUPDF_PLAIN_BASELINE
-                };
-                let drop = (page_baseline - face.ascent) * size;
-                let field = container(
-                    editor
-                        .font(font)
-                        .size(size)
-                        .line_height(iced::widget::text::LineHeight::Relative(LINE_HEIGHT))
-                        .padding(EDITOR_PAD)
-                        .height(Length::Shrink)
-                        .style(move |theme: &Theme, _status| {
-                            let scheme = Scheme::of(theme);
-                            iced::widget::text_editor::Style {
-                                background: Color::WHITE.into(),
-                                border: iced::Border {
-                                    color: scheme.primary,
-                                    width: 2.0,
-                                    radius: 2.0.into(),
-                                },
-                                placeholder: scheme.outline,
-                                value: text_color,
-                                selection: crate::ui::faded(scheme.primary, 0.3),
-                            }
-                        }),
-                )
-                .width((annotation.rect.width() * scale - 2.0 * inset).max(0.0) + 2.0 * EDITOR_PAD);
-                editor_shift = (inset - EDITOR_PAD, inset - EDITOR_PAD + drop);
-                column![text_run_bar(), field].spacing(4).into()
+                        iced::keyboard::Key::Character("i") if press.modifiers.command() => {
+                            Some(RunChange::Italic)
+                        }
+                        _ => None,
+                    };
+                    match change {
+                        Some(change) => Some(iced::widget::text_editor::Binding::Custom(
+                            Message::Edit(EditMessage::TextRun(change)),
+                        )),
+                        None => iced::widget::text_editor::Binding::from_key_press(press),
+                    }
+                })
+                .highlight_with::<crate::pdf::rich_editor::RunHighlighter>(
+                    lines,
+                    crate::pdf::rich_editor::format,
+                );
+            // The editor's text sits where the page draws it: inside
+            // twice the border, as MuPDF insets it, with its lines 1.2
+            // sizes apart and its first baseline where MuPDF's falls.
+            let size = annotation.style.font_size * scale;
+            let border = if annotation.style.color.is_some() {
+                annotation.style.line_width
             } else {
-                note_card(editor, edit.page, annotation)
+                0.0
             };
-            let position = if annotation.kind == Kind::Note {
-                (origin.0 + annotation.rect.width() * scale + 8.0, origin.1)
+            let inset = 2.0 * border * scale;
+            // Rich text is laid out as HTML, which places its first
+            // line as the editor does, by the font's ascent; plain
+            // text at a fixed 0.8 sizes. (Measured: the box and its
+            // editor then fall within a pixel of each other.)
+            let page_baseline = if prev_pdf::rich::is_styled(&edit.runs) {
+                MUPDF_SANS_ASCENT
             } else {
-                // The style bar sits above the box, which stays in place.
-                (
-                    origin.0 + editor_shift.0,
-                    origin.1 + editor_shift.1 - TEXT_RUN_BAR_HEIGHT - 4.0,
-                )
+                MUPDF_PLAIN_BASELINE
             };
-            return Some(placed(element, position));
+            let drop = (page_baseline - face.ascent) * size;
+            let field = container(
+                editor
+                    .font(font)
+                    .size(size)
+                    .line_height(iced::widget::text::LineHeight::Relative(LINE_HEIGHT))
+                    .padding(EDITOR_PAD)
+                    .height(Length::Shrink)
+                    .style(move |theme: &Theme, _status| {
+                        let scheme = Scheme::of(theme);
+                        iced::widget::text_editor::Style {
+                            background: Color::WHITE.into(),
+                            border: iced::Border {
+                                color: scheme.primary,
+                                width: 2.0,
+                                radius: 2.0.into(),
+                            },
+                            placeholder: scheme.outline,
+                            value: text_color,
+                            selection: crate::ui::faded(scheme.primary, 0.3),
+                        }
+                    }),
+            )
+            .width((annotation.rect.width() * scale - 2.0 * inset).max(0.0) + 2.0 * EDITOR_PAD);
+            // The style bar sits above the box, which stays in place.
+            let position = (
+                origin.0 + inset - EDITOR_PAD,
+                origin.1 + inset - EDITOR_PAD + drop - TEXT_RUN_BAR_HEIGHT - 4.0,
+            );
+            return Some(placed(
+                column![text_run_bar(), field].spacing(4).into(),
+                position,
+            ));
         }
         if let Some(edit) = &viewer.edit.field {
             let field = &edit.field;
@@ -1456,82 +1491,122 @@ fn pen_controls<'a>(dialog: &SignatureDialog, width: bool) -> Element<'a, Messag
     controls.width(PAD.width).into()
 }
 
-/// Ink on a note: the note is always yellow, so its icons use a fixed dark
-/// color rather than the theme's, which is faint on yellow in dark mode.
-const NOTE_INK: Color = Color::from_rgb(0.24, 0.22, 0.1);
+const NOTE_CARD_WIDTH: f32 = 264.0;
+const NOTE_CARD_HEIGHT: f32 = 189.0;
 
-/// A small icon button on a note.
-fn note_button<'a>(glyph: Icon, message: Message) -> Element<'a, Message> {
-    button::custom(
-        ButtonKind::Standard,
-        icon::icon(glyph, 20).style(|_| text::Style {
-            color: Some(NOTE_INK),
-        }),
-    )
-    .size(button::Size::ExtraSmall)
-    .on_press(message)
-    .into()
+fn note_key(press: text_editor::KeyPress) -> Option<text_editor::Binding<Message>> {
+    use iced::keyboard::{Key, Modifiers, key::Named};
+    use text_editor::{Binding, Status};
+    if matches!(press.status, Status::Focused { .. })
+        && (press.modifiers == Modifiers::LOGO && press.key == Key::Named(Named::Enter)
+            || press.modifiers.is_empty() && press.key == Key::Named(Named::Escape))
+    {
+        return Some(Binding::Custom(edit(EditMessage::CommitText)));
+    }
+    Binding::from_key_press(press)
 }
 
 fn note_card<'a>(
     editor: iced::widget::TextEditor<'a, iced::advanced::text::highlighter::PlainText, Message>,
-    page: usize,
-    annotation: &'a Annotation,
 ) -> Element<'a, Message> {
-    let _ = page;
-    let yellow = Color::from_rgb(1.0, 0.96, 0.72);
-    container(
-        column![
-            row![
-                icon::icon(Icon::StickyNote, 18).style(|_| text::Style {
-                    color: Some(NOTE_INK)
-                }),
-                ui::aligned(ui::styled(
-                    annotation
-                        .author
-                        .clone()
-                        .unwrap_or_else(|| crate::fl!("markup-kind-note")),
-                    Type::LabelLarge
-                )),
-                component::tip(
-                    note_button(Icon::Delete, edit(EditMessage::Delete)),
-                    crate::fl!("markup-note-delete")
-                ),
-                component::tip(
-                    note_button(Icon::Check, edit(EditMessage::CommitText)),
-                    crate::fl!("markup-note-done")
-                ),
-            ]
-            .spacing(6)
-            .align_y(Center),
-            editor
-                .height(140)
-                .size(14)
-                .placeholder(crate::fl!("markup-note-placeholder"))
-                .style(move |theme: &Theme, _status| {
-                    let scheme = Scheme::of(theme);
-                    iced::widget::text_editor::Style {
-                        background: Color::TRANSPARENT.into(),
-                        border: iced::Border::default(),
-                        placeholder: Color::from_rgb(0.5, 0.5, 0.4),
-                        value: Color::from_rgb(0.1, 0.1, 0.1),
-                        selection: crate::ui::faded(scheme.primary, 0.3),
-                    }
-                }),
-        ]
-        .spacing(4),
-    )
-    .padding(crate::ui::dir::padding(6.0, 6.0, 10.0, 12.0))
-    .width(260)
-    .style(move |theme: &Theme| {
-        let scheme = Scheme::of(theme);
-        iced::widget::container::Style {
-            background: Some(yellow.into()),
-            text_color: Some(Color::from_rgb(0.15, 0.15, 0.1)),
-            border: iced::border::rounded(shape::MEDIUM),
-            shadow: crate::ui::elevation::shadow(&scheme, 3),
+    use crate::ui::reading as bar;
+    use iced::widget::button as action;
+    let hint = |theme: &Theme| text::Style {
+        color: Some(bar::paper_hint(theme)),
+    };
+    let dot = container(space()).width(8).height(8).style(|theme| {
+        container::Style::default()
+            .background(bar::accent(theme))
+            .border(iced::border::rounded(4))
+    });
+    let delete = action(container(icon::icon(Icon::Delete, 14)).center(22))
+        .padding(0)
+        .on_press(edit(EditMessage::Delete))
+        .style(|theme, status| action::Style {
+            text_color: if matches!(status, action::Status::Hovered | action::Status::Pressed) {
+                bar::tone(theme, 0xa24435, 0xef917c)
+            } else {
+                bar::paper_hint(theme)
+            },
             ..Default::default()
-        }
+        });
+    let done = action(container(text(crate::fl!("markup-note-done")).size(11)).center_y(24))
+        .height(24)
+        .padding([0, 10])
+        .on_press(edit(EditMessage::CommitText))
+        .style(|theme, status| action::Style {
+            background: Some(
+                match status {
+                    action::Status::Hovered => bar::tone(theme, 0xa94c33, 0xf0947a),
+                    action::Status::Pressed => bar::tone(theme, 0x943e28, 0xd67354),
+                    _ => bar::accent(theme),
+                }
+                .into(),
+            ),
+            text_color: bar::tone(theme, 0xfffdfa, 0x24201d),
+            border: iced::border::rounded(7),
+            ..Default::default()
+        });
+    let header = row![
+        dot,
+        text(crate::fl!("markup-kind-note"))
+            .size(11)
+            .font(iced::Font {
+                weight: iced::font::Weight::Semibold,
+                ..iced::Font::DEFAULT
+            })
+            .style(hint),
+        space::horizontal(),
+        component::tip(delete, crate::fl!("markup-note-delete")),
+    ]
+    .spacing(6)
+    .align_y(Center)
+    .height(22);
+    let divider = container(space())
+        .width(Fill)
+        .height(1)
+        .style(|theme| container::Style::default().background(bar::ink(theme).scale_alpha(0.10)));
+    let footer = container(
+        row![
+            text(crate::fl!("markup-note-save-hint"))
+                .size(10.5)
+                .style(hint),
+            space::horizontal(),
+            done,
+        ]
+        .align_y(Center),
+    )
+    .padding(iced::Padding::default().top(6));
+    container(column![
+        header,
+        editor
+            .height(116)
+            .size(13)
+            .padding([4, 0])
+            .placeholder(crate::fl!("markup-note-placeholder"))
+            .style(|theme, _| text_editor::Style {
+                background: Color::TRANSPARENT.into(),
+                border: iced::Border::default(),
+                placeholder: bar::field_hint(theme),
+                value: bar::title(theme),
+                selection: bar::accent(theme).scale_alpha(0.22),
+            }),
+        divider,
+        footer,
+    ])
+    .padding([10, 12])
+    .width(NOTE_CARD_WIDTH)
+    .style(|theme: &Theme| container::Style {
+        background: Some(bar::tone(theme, 0xfffdfa, 0x302a26).into()),
+        border: iced::border::rounded(12)
+            .width(1)
+            .color(bar::search_outline(theme)),
+        shadow: iced::Shadow {
+            color: Color::from_rgba8(50, 34, 26, 0.18),
+            offset: iced::Vector::new(0.0, 6.0),
+            blur_radius: 18.0,
+        },
+        ..Default::default()
     })
     .into()
 }

@@ -7,6 +7,7 @@
 #![allow(unsafe_code)]
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -30,6 +31,7 @@ type Handler = Box<dyn Fn(DragEvent) + Send + Sync>;
 static HANDLER: RwLock<Option<Handler>> = RwLock::new(None);
 static ACCEPTED: RwLock<Vec<String>> = RwLock::new(Vec::new());
 static PREFER_MOVE: AtomicBool = AtomicBool::new(false);
+static BLOCKED_SURFACES: RwLock<Option<HashSet<usize>>> = RwLock::new(None);
 
 const TEXT_MIME: &str = "text/plain;charset=utf-8";
 const PAGES_MIME: &str = crate::paste::PAGES_TYPE;
@@ -74,6 +76,28 @@ pub fn set_accepted_mimes(mimes: Vec<String>) {
 
 pub fn set_prefer_move(prefer: bool) {
     PREFER_MOVE.store(prefer, Ordering::Relaxed);
+}
+
+/// Marks `surface` (a window's content view) as refusing or accepting drops,
+/// such as while a PDF window's file is being renamed.
+pub fn set_surface_blocked(surface: usize, blocked: bool) {
+    let mut guard = BLOCKED_SURFACES
+        .write()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let set = guard.get_or_insert_with(HashSet::new);
+    if blocked {
+        set.insert(surface);
+    } else {
+        set.remove(&surface);
+    }
+}
+
+pub fn is_surface_blocked(surface: usize) -> bool {
+    BLOCKED_SURFACES
+        .read()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .as_ref()
+        .is_some_and(|set| set.contains(&surface))
 }
 
 fn emit(event: DragEvent) {
@@ -218,13 +242,14 @@ fn surface(window: &NSWindow) -> usize {
 /// AppKit is handling, which carries the keys of remote and synthetic
 /// input too, or by the keyboard.
 fn move_held() -> bool {
-    let moves = |flags: NSEventModifierFlags| {
-        flags.intersects(NSEventModifierFlags::Shift | NSEventModifierFlags::Command)
-    };
     let current = MainThreadMarker::new()
         .and_then(|mtm| NSApplication::sharedApplication(mtm).currentEvent())
-        .is_some_and(|event| moves(event.modifierFlags()));
-    current || moves(NSEvent::modifierFlags_class())
+        .is_some_and(|event| move_modifiers(event.modifierFlags()));
+    current || move_modifiers(NSEvent::modifierFlags_class())
+}
+
+fn move_modifiers(flags: NSEventModifierFlags) -> bool {
+    flags.intersects(NSEventModifierFlags::Shift | NSEventModifierFlags::Command)
 }
 
 /// Whether Control, which sends a drop to the sidebar, is held. Asked of
@@ -262,11 +287,21 @@ fn over_window(
     let surface = surface(window);
     match (phase, info) {
         (Phase::Entered, Some(info)) => {
+            let (x, y) = local(window, info);
+            if is_surface_blocked(surface) {
+                CHOSEN.with(|slot| *slot.borrow_mut() = None);
+                emit(DragEvent::Entered {
+                    surface,
+                    x,
+                    y,
+                    accepted: false,
+                });
+                return 0;
+            }
             let pasteboard = info.draggingPasteboard();
             let chosen = choose_mime(&offered(&pasteboard));
             let accepted = chosen.is_some();
             CHOSEN.with(|slot| *slot.borrow_mut() = chosen);
-            let (x, y) = local(window, info);
             emit(DragEvent::Entered {
                 surface,
                 x,
@@ -276,6 +311,10 @@ fn over_window(
             if accepted { operation(info).0 } else { 0 }
         }
         (Phase::Updated, Some(info)) => {
+            if is_surface_blocked(surface) {
+                CHOSEN.with(|slot| *slot.borrow_mut() = None);
+                return 0;
+            }
             let (x, y) = local(window, info);
             emit(DragEvent::Moved { surface, x, y });
             if CHOSEN.with(|slot| slot.borrow().is_some()) {
@@ -285,6 +324,10 @@ fn over_window(
             }
         }
         (Phase::Perform, Some(info)) => {
+            if is_surface_blocked(surface) {
+                CHOSEN.with(|slot| *slot.borrow_mut() = None);
+                return 0;
+            }
             let Some(mime) = CHOSEN.with(|slot| slot.borrow_mut().take()) else {
                 return 0;
             };
@@ -315,6 +358,18 @@ fn over_window(
 
 // --- Drags out of prev -------------------------------------------------
 
+fn source_mask(
+    context: NSDraggingContext,
+    allow_move: bool,
+    move_held: impl FnOnce() -> bool,
+) -> NSDragOperation {
+    if context == NSDraggingContext::WithinApplication && allow_move && move_held() {
+        NSDragOperation::Move
+    } else {
+        NSDragOperation::Copy
+    }
+}
+
 define_class!(
     /// Reports how a drag prev started ended.
     #[unsafe(super(NSObject))]
@@ -326,21 +381,15 @@ define_class!(
     unsafe impl NSObjectProtocol for DragSource {}
 
     unsafe impl NSDraggingSource for DragSource {
-        /// Copy, or move while Shift or Command is held when the drag
-        /// allows it; Finder would otherwise move files dropped on the
-        /// same disk.
+        /// Always copy to Finder and other apps. Shift and Command may
+        /// request a move within this app when the drag allows it.
         #[unsafe(method(draggingSession:sourceOperationMaskForDraggingContext:))]
         fn mask(
             &self,
             _session: &NSDraggingSession,
-            _context: NSDraggingContext,
+            context: NSDraggingContext,
         ) -> NSDragOperation {
-            if *self.ivars() && move_held() {
-                // Only move: offered both, Finder copies what an app drags.
-                NSDragOperation::Move
-            } else {
-                NSDragOperation::Copy
-            }
+            source_mask(context, *self.ivars(), move_held)
         }
 
         /// What prev offers decides alone: AppKit would otherwise narrow
@@ -380,12 +429,14 @@ thread_local! {
 /// The pasteboard items for `data`: one per file, the first also carrying
 /// the other types, or one item when there are no files.
 fn items(data: &[(String, Vec<u8>)]) -> Vec<Retained<NSPasteboardItem>> {
-    let files: Vec<String> = data
+    let files = data
         .iter()
         .filter(|(mime, _)| mime == URI_LIST_MIME)
         .flat_map(|(_, bytes)| crate::dnd::parse_uri_list(&String::from_utf8_lossy(bytes)))
         .filter(|uri| uri.starts_with("file://"))
-        .collect();
+        .filter_map(|uri| NSURL::URLWithString(&NSString::from_str(&uri)))
+        .filter(|url| url.isFileURL())
+        .filter_map(|url| url.absoluteString());
     let first = NSPasteboardItem::new();
     for (mime, bytes) in data {
         match mime.as_str() {
@@ -416,7 +467,7 @@ fn items(data: &[(String, Vec<u8>)]) -> Vec<Retained<NSPasteboardItem>> {
         }
     }
     let mut items = vec![first];
-    for (index, file) in files.iter().enumerate() {
+    for (index, file) in files.enumerate() {
         let item = if index == 0 {
             items[0].clone()
         } else {
@@ -424,7 +475,7 @@ fn items(data: &[(String, Vec<u8>)]) -> Vec<Retained<NSPasteboardItem>> {
             items.push(item.clone());
             item
         };
-        item.setString_forType(&NSString::from_str(file), &NSString::from_str(FILE_URL));
+        item.setString_forType(&file, &NSString::from_str(FILE_URL));
     }
     items
 }
@@ -562,4 +613,97 @@ pub fn start_drag(drag: Drag) -> bool {
     );
     SOURCE.with(|slot| *slot.borrow_mut() = Some(source));
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use objc2::ClassType;
+    use prev_pdf::engine::{Bitmap, Engine};
+    use prev_pdf::geometry::Size;
+    use prev_pdf::mupdf_engine::MupdfEngine;
+
+    #[test]
+    fn drag_mask_only_offers_move_inside_cove() {
+        for flags in [
+            NSEventModifierFlags::empty(),
+            NSEventModifierFlags::Command,
+            NSEventModifierFlags::Shift,
+            NSEventModifierFlags::Command | NSEventModifierFlags::Shift,
+        ] {
+            for allow_move in [false, true] {
+                assert_eq!(
+                    source_mask(NSDraggingContext::OutsideApplication, allow_move, || {
+                        move_modifiers(flags)
+                    }),
+                    NSDragOperation::Copy
+                );
+                assert_eq!(
+                    source_mask(NSDraggingContext::WithinApplication, allow_move, || {
+                        move_modifiers(flags)
+                    }),
+                    if allow_move && !flags.is_empty() {
+                        NSDragOperation::Move
+                    } else {
+                        NSDragOperation::Copy
+                    }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn native_pasteboard_reads_the_dragged_pdf_as_a_file_url() {
+        let source = prev_pdf::image_page_document(
+            &Bitmap {
+                width: 1,
+                height: 1,
+                pixels: vec![255; 4],
+            },
+            Size::new(200., 300.),
+        )
+        .unwrap();
+        let bytes = MupdfEngine
+            .open_bytes(&source)
+            .unwrap()
+            .extract_pages(&[0])
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Grade #1 pâge.pdf");
+        std::fs::write(&file, &bytes).unwrap();
+        let data = [
+            (URI_LIST_MIME.to_owned(), crate::drag::uri_list(&file)),
+            (PAGES_MIME.to_owned(), bytes.clone()),
+            ("application/pdf".to_owned(), bytes.clone()),
+        ];
+        let items = items(&data);
+        assert_eq!(items.len(), 1);
+        let pasteboard = NSPasteboard::pasteboardWithUniqueName();
+        let writers = NSArray::from_slice(&[ProtocolObject::from_ref(&*items[0])]);
+        assert!(pasteboard.writeObjects(&writers));
+        let url_type = NSString::from_str(FILE_URL);
+        let url = pasteboard.stringForType(&url_type).unwrap();
+        assert!(url.to_string().starts_with("file://"));
+        // SAFETY: NSURL conforms to NSPasteboardReading; no reading options.
+        let urls = unsafe {
+            pasteboard.readObjectsForClasses_options(&NSArray::from_slice(&[NSURL::class()]), None)
+        }
+        .unwrap();
+        assert_eq!(urls.count(), 1);
+        let url = urls.firstObject().unwrap().downcast::<NSURL>().unwrap();
+        assert!(url.isFileURL());
+        let path = url.path().unwrap().to_string();
+        assert_eq!(std::path::Path::new(&path), file);
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+        for kind in ["com.adobe.pdf", "run.prev.pages"] {
+            assert_eq!(
+                pasteboard
+                    .dataForType(&NSString::from_str(kind))
+                    .unwrap()
+                    .to_vec(),
+                bytes
+            );
+        }
+        pasteboard.clearContents();
+    }
 }

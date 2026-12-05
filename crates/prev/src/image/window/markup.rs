@@ -198,6 +198,7 @@ impl ImageWindow {
             file,
             scale,
             exported: 0,
+            exporting: 0,
         });
         Task::batch([opening, device]).map(wrap(index))
     }
@@ -319,11 +320,22 @@ impl ImageWindow {
         generation: Option<u64>,
     ) -> Option<Task<Message>> {
         let index = self.current;
-        let edits = self.items[index].markup.as_ref()?.window.edits();
+        // Commit any live typed text into the markup layer before capturing
+        // its edit count and queueing the annotation-layer render on the same
+        // FIFO document worker.
+        let (commit, queued) = self.items[index]
+            .markup
+            .as_mut()?
+            .window
+            .commit_markup_typing();
+        let commit = commit.map(wrap(index));
+        let markup = self.items[index].markup.as_mut()?;
+        markup.exporting += 1;
+        let edits = markup.window.edits() + queued;
         let marked = self.marked_frame(index, frame, crate::fl!("export-stopped"));
         let original = self.items[index].path.clone();
         let PendingExport { path, format, .. } = pending;
-        Some(Task::perform(
+        let export = Task::perform(
             async move {
                 let burned = marked.await?;
                 spawn(move || editor::export(&original, &burned, &path, format).map(|()| path))
@@ -331,7 +343,8 @@ impl ImageWindow {
                     .unwrap_or_else(|_| Err(crate::fl!("export-stopped")))
             },
             move |result| Message::MarkupExported(index, edits, generation, result),
-        ))
+        );
+        Some(Task::batch([commit, export]))
     }
 
     /// `frame`, drawn off the interface's thread, with image `index`'s
@@ -384,13 +397,15 @@ impl ImageWindow {
         generation: Option<u64>,
         result: Result<PathBuf, String>,
     ) -> Task<Message> {
-        if result.is_ok()
-            && let Some(markup) = self
-                .items
-                .get_mut(index)
-                .and_then(|item| item.markup.as_mut())
+        if let Some(markup) = self
+            .items
+            .get_mut(index)
+            .and_then(|item| item.markup.as_mut())
         {
-            markup.exported = edits;
+            markup.exporting = markup.exporting.saturating_sub(1);
+            if result.is_ok() {
+                markup.exported = edits;
+            }
         }
         self.exported(index, generation, result);
         Task::none()

@@ -15,3 +15,7 @@ pub mod signature_pad;
 pub mod tile_budget;
 pub mod viewer;
 pub mod window;
+
+#[cfg(test)]
+#[path = "../../../prev-pdf/tests/common/mod.rs"]
+pub(super) mod test_fixtures;

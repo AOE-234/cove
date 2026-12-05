@@ -347,11 +347,23 @@ pub enum StampContent {
     },
 }
 
-/// A deleted annotation, kept so the deletion can be undone exactly.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Removed {
+/// One removed entry from a page's `/Annots` array, kept with its original index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RemovedEntry {
     pub(crate) object: i32,
+    pub(crate) position: Option<u32>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RemovedEntries {
+    pub(crate) entries: [Option<RemovedEntry>; 2],
+}
+
+/// A deleted annotation, kept so the deletion can be undone exactly.
+///
+/// Includes any associated `/Popup` entry that MuPDF removed alongside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Removed(pub(crate) Box<RemovedEntries>);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum FieldKind {
@@ -402,6 +414,9 @@ pub fn new_id() -> String {
     let count = COUNTER.fetch_add(1, Ordering::Relaxed);
     format!("prev-{nanos:x}-{count}")
 }
+
+/// Side of Cove's sticky-note pin in PDF points.
+pub const NOTE_ICON: f32 = 14.0;
 
 /// How dark a redaction mark shades what it covers, as prev draws it.
 pub const REDACTION_SHADE: f32 = 0.35;

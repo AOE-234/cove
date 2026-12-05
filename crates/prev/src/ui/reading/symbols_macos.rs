@@ -34,7 +34,7 @@ const STANDARD_POINT: f64 = 14.0;
 const STANDARD_MARGIN_ALPHA: u8 = 20;
 const WINDOWED_MARGIN_ALPHA: u8 = 8;
 const SOLID_INK_ALPHA: u8 = 41;
-const READING_SYMBOL_COUNT: usize = 18;
+const READING_SYMBOL_COUNT: usize = 20;
 
 #[derive(Clone, Copy)]
 enum SymbolWeight {
@@ -62,7 +62,7 @@ static GLYPH_CACHE: [OnceLock<Option<Vec<u8>>>; READING_SYMBOL_COUNT * 2] =
     [const { OnceLock::new() }; READING_SYMBOL_COUNT * 2];
 
 /// One cache slot per markup-strip SF Symbol.
-static MARK_CACHE: [OnceLock<Option<Vec<u8>>>; 7] = [const { OnceLock::new() }; 7];
+static MARK_CACHE: [OnceLock<Option<Vec<u8>>>; 8] = [const { OnceLock::new() }; 8];
 
 /// Look up or rasterize a reading-bar SF Symbol mask for `(glyph, scale)`.
 pub(super) fn glyph_mask(glyph: Glyph, scale: BarScale) -> Option<&'static [u8]> {
@@ -85,6 +85,8 @@ pub(super) fn glyph_mask(glyph: Glyph, scale: BarScale) -> Option<&'static [u8]>
         Glyph::Hand => (15, "hand.raised", 38.5, 66),
         Glyph::ZoomOut => (16, "minus.magnifyingglass", 42.5, 67),
         Glyph::ZoomIn => (17, "plus.magnifyingglass", 42.5, 67),
+        Glyph::SearchTool => (18, "magnifyingglass", 38.25, 69),
+        Glyph::ClearSearch => (19, "xmark.circle.fill", 28.0, 69),
         Glyph::Sidebar
         | Glyph::Rotate
         | Glyph::Pen
@@ -102,7 +104,7 @@ pub(super) fn glyph_mask(glyph: Glyph, scale: BarScale) -> Option<&'static [u8]>
             match scale {
                 BarScale::Standard => {
                     let (point, baseline, weight) = match glyph {
-                        Glyph::Search => (10.5, 10.5, SymbolWeight::Regular),
+                        Glyph::Search | Glyph::ClearSearch => (10.5, 10.5, SymbolWeight::Regular),
                         Glyph::ZoomOut | Glyph::ZoomIn => {
                             (12.2, STANDARD_POINT, SymbolWeight::Regular)
                         }
@@ -121,6 +123,7 @@ pub(super) fn glyph_mask(glyph: Glyph, scale: BarScale) -> Option<&'static [u8]>
 pub(super) fn mark_mask(mark: MarkGlyph) -> Option<&'static [u8]> {
     let (slot, name) = match mark {
         MarkGlyph::Pen => (0, "pencil"),
+        MarkGlyph::Eraser => (7, "eraser"),
         MarkGlyph::Highlight => (1, "highlighter"),
         MarkGlyph::Text => (2, "textformat"),
         MarkGlyph::Shape => (3, "square.on.circle"),
@@ -437,6 +440,7 @@ mod tests {
         }
         for mark in [
             MarkGlyph::Pen,
+            MarkGlyph::Eraser,
             MarkGlyph::Highlight,
             MarkGlyph::Text,
             MarkGlyph::Shape,

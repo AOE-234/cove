@@ -1,7 +1,7 @@
 //! Markup tools: what each tool makes, the shapes' geometry, sketch
 //! recognition, and hit testing for selecting, moving and resizing.
 
-use prev_pdf::annotation::{Annotation, Kind, LineEnd, Style, TextMarkup, new_id};
+use prev_pdf::annotation::{Annotation, Kind, LineEnd, NOTE_ICON, Style, TextMarkup, new_id};
 use prev_pdf::geometry::{Point, Rect};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +79,7 @@ pub enum Tool {
     Area,
     Sketch,
     Draw,
+    Eraser,
     Shape(Shape),
     TextBox,
     Highlight(TextMarkup),
@@ -88,12 +89,21 @@ pub enum Tool {
 }
 
 impl Tool {
+    pub fn has_markup_colors(self) -> bool {
+        !matches!(self, Tool::Note | Tool::Eraser)
+    }
+
     /// Whether the tool stays on after one use, as Preview's highlight and
     /// drawing tools do.
     pub fn is_sticky(self) -> bool {
         matches!(
             self,
-            Tool::Highlight(_) | Tool::Draw | Tool::Sketch | Tool::Area | Tool::Redact
+            Tool::Highlight(_)
+                | Tool::Draw
+                | Tool::Eraser
+                | Tool::Sketch
+                | Tool::Area
+                | Tool::Redact
         )
     }
 }
@@ -117,10 +127,7 @@ pub const HIT_SLOP: f32 = 4.0;
 pub const HANDLE_PIXELS: f32 = 8.0;
 /// Size of a shape made by clicking without dragging.
 pub const DEFAULT_SHAPE: f32 = 100.0;
-pub const NOTE_SIZE: f32 = 24.0;
-/// The side of the icon MuPDF draws for a note, in points, in the top-left
-/// corner of its rect, which it keeps larger.
-pub const NOTE_ICON: f32 = 16.0;
+pub const NOTE_SIZE: f32 = NOTE_ICON;
 
 /// The box the selection draws and the handles resize: an annotation's
 /// own outline, which a thick line straddles, as a drawing app frames a
@@ -176,6 +183,64 @@ pub fn hits(annotation: &Annotation, point: Point, slop: f32) -> bool {
             .windows(2)
             .any(|pair| distance_to_segment(point, pair[0], pair[1]) <= reach),
         // Filled or text-like annotations are hit anywhere inside.
+        _ => true,
+    }
+}
+
+/// The part of a pointer segment inside the given rectangle.
+pub fn clip_segment(rect: Rect, a: Point, b: Point) -> Option<(Point, Point)> {
+    let (mut enter, mut leave) = (0.0_f32, 1.0_f32);
+    for (start, end, low, high) in [(a.x, b.x, rect.x0, rect.x1), (a.y, b.y, rect.y0, rect.y1)] {
+        let delta = end - start;
+        if delta == 0.0 {
+            if start < low || start > high {
+                return None;
+            }
+            continue;
+        }
+        let first = (low - start) / delta;
+        let last = (high - start) / delta;
+        enter = enter.max(first.min(last));
+        leave = leave.min(first.max(last));
+        if enter > leave {
+            return None;
+        }
+    }
+    let at = |t| Point::new(a.x + t * (b.x - a.x), a.y + t * (b.y - a.y));
+    Some((at(enter), at(leave)))
+}
+
+/// Tests the whole sweep, including strokes the pointer jumped across
+/// between events. Thin strokes use their path rather than their box.
+pub fn eraser_hits(annotation: &Annotation, a: Point, b: Point, slop: f32) -> bool {
+    let reach = slop + annotation.style.line_width / 2.0;
+    if !annotation.kind.is_editable()
+        || clip_segment(expand(frame(annotation), reach), a, b).is_none()
+    {
+        return false;
+    }
+    let near = |u: Point, v: Point| {
+        let cross =
+            |p: Point, q: Point, r: Point| (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+        let crosses =
+            cross(a, b, u) * cross(a, b, v) < 0.0 && cross(u, v, a) * cross(u, v, b) < 0.0;
+        crosses
+            || distance_to_segment(a, u, v) <= reach
+            || distance_to_segment(b, u, v) <= reach
+            || distance_to_segment(u, a, b) <= reach
+            || distance_to_segment(v, a, b) <= reach
+    };
+    let follows = |points: &[Point]| points.windows(2).any(|pair| near(pair[0], pair[1]));
+    match &annotation.kind {
+        Kind::Ink(strokes) => strokes.iter().any(|stroke| match stroke.as_slice() {
+            [dot] => near(*dot, *dot),
+            points => follows(points),
+        }),
+        Kind::Line { start, end, .. } => near(*start, *end),
+        Kind::PolyLine(points) => follows(points),
+        Kind::Markup { quads, .. } => quads
+            .iter()
+            .any(|quad| clip_segment(expand(quad.bounds(), reach), a, b).is_some()),
         _ => true,
     }
 }
@@ -722,6 +787,87 @@ mod tests {
         let fitted = bounds(&points);
         assert!((fitted.y0 - 0.0).abs() < 0.01, "top tip touches the top");
         assert!(fitted.x0 >= -0.01 && fitted.x1 <= 100.01);
+    }
+
+    #[test]
+    fn eraser_sweeps_editable_markup_including_thin_lines_but_skips_other_annotations() {
+        use prev_pdf::geometry::Quad;
+
+        let rect = Rect::new(20., 20., 40., 40.);
+        let start = Point::new(20., 20.);
+        let end = Point::new(40., 40.);
+        let points = vec![start, Point::new(40., 20.), end];
+        let kinds = [
+            Kind::Ink(vec![vec![start, end]]),
+            Kind::Line {
+                start,
+                end,
+                endings: (LineEnd::None, LineEnd::None),
+            },
+            Kind::PolyLine(points.clone()),
+            Kind::Polygon(points),
+            Kind::Square,
+            Kind::Circle,
+            Kind::FreeText,
+            Kind::Note,
+            Kind::Stamp,
+            Kind::Redact,
+            Kind::Markup {
+                style: TextMarkup::Highlight,
+                quads: vec![Quad::from(rect)],
+            },
+            Kind::Markup {
+                style: TextMarkup::Underline,
+                quads: vec![Quad::from(rect)],
+            },
+            Kind::Markup {
+                style: TextMarkup::StrikeOut,
+                quads: vec![Quad::from(rect)],
+            },
+        ];
+        for kind in kinds {
+            let annotation = Annotation::new("test", kind, rect);
+            assert!(
+                eraser_hits(&annotation, Point::new(0., 30.), Point::new(60., 30.), 0.),
+                "{:?}",
+                annotation.kind
+            );
+            let hit = match annotation.kind {
+                Kind::PolyLine(_) => Point::new(40., 30.),
+                _ => Point::new(30., 30.),
+            };
+            assert!(
+                eraser_hits(&annotation, hit, hit, 0.),
+                "{:?}",
+                annotation.kind
+            );
+        }
+        let link = Annotation::new("link", Kind::Other("Link".into()), rect);
+        assert!(!eraser_hits(&link, start, end, HIT_SLOP));
+        let stroke = Annotation::new("stroke", Kind::Ink(vec![vec![start, end]]), rect);
+        assert!(!eraser_hits(
+            &stroke,
+            Point::new(37., 21.),
+            Point::new(40., 25.),
+            HIT_SLOP
+        ));
+        let two_lines = Annotation::new(
+            "two-lines",
+            Kind::Markup {
+                style: TextMarkup::Highlight,
+                quads: vec![
+                    Quad::from(Rect::new(20., 20., 40., 25.)),
+                    Quad::from(Rect::new(20., 35., 40., 40.)),
+                ],
+            },
+            rect,
+        );
+        assert!(!eraser_hits(
+            &two_lines,
+            Point::new(0., 30.),
+            Point::new(60., 30.),
+            0.
+        ));
     }
 
     #[test]

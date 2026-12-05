@@ -17,6 +17,8 @@ pub(crate) enum External {
     OpenPaths(Vec<PathBuf>),
     #[cfg(target_os = "macos")]
     RecentsCleared,
+    #[cfg(target_os = "macos")]
+    SystemQuitRequested,
     /// A menu bar item was chosen.
     #[cfg(target_os = "macos")]
     Menu(prev::shortcuts::Action),
@@ -182,12 +184,17 @@ fn main() -> iced::Result {
                         | External::Assistant(_, _)
                         | External::OpenPaths(_)
                         | External::SaveForShare
+                        | External::SystemQuitRequested
                 ))
             )
         });
         let files = sender.clone();
         winit::platform::open_files::set_handler(move |paths| {
             send(&files, External::OpenPaths(paths))
+        });
+        let termination = sender.clone();
+        winit::platform::termination::set_handler(move || {
+            send(&termination, External::SystemQuitRequested)
         });
         let menu = sender.clone();
         prev::menu_macos::set_handler(move |action| send(&menu, External::Menu(action)));

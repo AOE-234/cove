@@ -21,6 +21,9 @@ pub use pages::Pick;
 use prev_pdf::worker::{Edited, PageMarkup, Restructured};
 
 #[cfg(test)]
+pub(super) use super::test_fixtures as fixture;
+
+#[cfg(test)]
 mod edit_history_tests;
 pub mod editing;
 pub mod pages;
@@ -324,7 +327,9 @@ pub enum Request {
     Changed,
     /// Pages were added, removed, moved or changed: thumbnails, outline
     /// and notes need loading again.
-    PagesChanged,
+    PagesChanged {
+        follow_thumbnail: bool,
+    },
     Notice(String),
     /// Selected text or an area is being dragged out of the document.
     DragOut(editing::Outgoing),
@@ -418,6 +423,9 @@ pub struct PdfViewer {
     /// earlier look of the page back.
     edits_sent: u64,
     edits_shown: HashMap<usize, u64>,
+    /// Edits or page edits sent to the document thread whose reply has not
+    /// yet arrived.
+    edits_in_flight: usize,
     /// Cancelled when the viewer goes, so its previews and text still
     /// queued are skipped.
     alive: Ticket,
@@ -467,6 +475,8 @@ pub struct PdfViewer {
     /// Kept here rather than in the canvas, whose state is made anew when
     /// the layout around it changes, as a redraw can.
     command: bool,
+    /// A canvas has published a zoom that this viewer has yet to apply.
+    pub(super) wheel_zoom_queued: std::cell::Cell<bool>,
     #[cfg(target_os = "macos")]
     pub(super) reading_pointer: std::cell::Cell<ReadingPointer>,
     /// A drag begun by Hand alone must stop if its toolbar choice disappears.
@@ -497,6 +507,17 @@ impl PdfViewer {
     /// Resident CPU tile payload and its current share of the process budget.
     pub fn tile_memory(&self) -> (usize, usize) {
         (self.tile_bytes, super::tile_budget::per_window())
+    }
+
+    /// Whether any edit or page edit is still in flight on the document thread.
+    pub fn has_edits_in_flight(&self) -> bool {
+        self.edits_in_flight > 0
+    }
+
+    /// Total edit and page-edit requests dispatched to the document thread so
+    /// far, in FIFO channel order.
+    pub fn edits_sent(&self) -> u64 {
+        self.edits_sent
     }
 
     pub fn new(handle: DocumentHandle, info: DocumentInfo, pool: Arc<RenderPool>) -> Self {
@@ -553,6 +574,7 @@ impl PdfViewer {
             tile_costs: HashMap::new(),
             edits_sent: 0,
             edits_shown: HashMap::new(),
+            edits_in_flight: 0,
             alive: Ticket::new(),
             slow_pages: false,
             zooming: None,
@@ -582,6 +604,7 @@ impl PdfViewer {
             edit: Editing::default(),
             shift: false,
             command: false,
+            wheel_zoom_queued: std::cell::Cell::new(false),
             #[cfg(target_os = "macos")]
             reading_pointer: std::cell::Cell::new(ReadingPointer::Hidden),
             #[cfg(target_os = "macos")]
@@ -972,6 +995,9 @@ impl PdfViewer {
             PdfMessage::FollowLink(target) => self.follow_link(target),
             PdfMessage::Press { x, y, clicks } => self.press(x, y, clicks),
             PdfMessage::Drag { x, y } => {
+                if let Some(task) = self.erase_drag(x, y) {
+                    return task;
+                }
                 self.drag(x, y);
                 self.edge = self.edge_scrolls().then_some((x, y));
                 Task::batch([self.request_draft(), self.start_edge_scroll()])
@@ -1267,6 +1293,7 @@ impl PdfViewer {
     }
 
     fn zoom(&mut self, zoom: Zoom) -> Task<PdfMessage> {
+        self.wheel_zoom_queued.set(false);
         self.page_cause = PageChangeCause::Relaid(Some(self.current));
         let timer = if matches!(zoom, Zoom::By { .. }) {
             let rested = match self.zooming {

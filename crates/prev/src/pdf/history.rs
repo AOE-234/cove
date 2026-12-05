@@ -8,7 +8,7 @@ use prev_pdf::annotation::{Annotation, Removed, StampContent};
 use prev_pdf::engine::{CropBox, RemovedPage};
 use prev_pdf::geometry::{Rect, Size};
 use prev_pdf::pages;
-use prev_pdf::worker::{Edit, PageEdit, PageOutcome};
+use prev_pdf::worker::{Edit, PageEdit, PageOutcome, RemovalToken};
 
 /// A change to the document's pages, with what undoing it needs.
 #[derive(Debug, Clone)]
@@ -141,8 +141,8 @@ pub enum Change {
     },
     Removed {
         page: usize,
-        annotation: Annotation,
-        removed: Option<Removed>,
+        id: String,
+        removed: RemovalToken,
     },
     Updated {
         page: usize,
@@ -162,11 +162,19 @@ pub enum Change {
 
 impl Change {
     /// The step that makes this change (again).
-    pub fn forward_step(&self) -> Step {
+    fn redo_step(&mut self) -> Step {
         match self {
             Change::Pages(change) => Step::Pages(change.forward()),
+            Change::Removed { page, id, removed } => {
+                // Give each removal its own slot, even when several history
+                // commands are queued before their replies come back.
+                *removed = RemovalToken::default();
+                Step::Annotation(
+                    *page,
+                    Box::new(Edit::RemoveForUndo(id.clone(), removed.clone())),
+                )
+            }
             Change::Added { page, .. }
-            | Change::Removed { page, .. }
             | Change::Updated { page, .. }
             | Change::Field { page, .. } => Step::Annotation(*page, Box::new(self.forward())),
         }
@@ -185,7 +193,7 @@ impl Change {
     }
 
     /// The edit that makes this change (again).
-    pub fn forward(&self) -> Edit {
+    fn forward(&self) -> Edit {
         match self {
             Change::Added {
                 removed: Some(removed),
@@ -196,7 +204,6 @@ impl Change {
                 content,
                 ..
             } => Edit::Add(annotation.clone(), content.clone()),
-            Change::Removed { annotation, .. } => Edit::Remove(annotation.id.clone()),
             Change::Updated {
                 after,
                 content_after,
@@ -206,7 +213,7 @@ impl Change {
                 id: *id,
                 value: after.clone(),
             },
-            Change::Pages(_) => unreachable!("page changes have page edits"),
+            Change::Pages(_) | Change::Removed { .. } => unreachable!("handled in redo_step"),
         }
     }
 
@@ -214,12 +221,7 @@ impl Change {
     pub fn backward(&self) -> Edit {
         match self {
             Change::Added { annotation, .. } => Edit::Remove(annotation.id.clone()),
-            Change::Removed {
-                removed: Some(removed),
-                ..
-            } => Edit::Restore(removed.clone()),
-            // Not back from the document thread yet: add it again instead.
-            Change::Removed { annotation, .. } => Edit::Add(annotation.clone(), None),
+            Change::Removed { removed, .. } => Edit::RestoreAfterRemoval(removed.clone()),
             Change::Updated {
                 before,
                 content_before,
@@ -233,13 +235,10 @@ impl Change {
         }
     }
 
-    /// Keeps what a removal returned, for putting the annotation back.
-    pub fn set_removed(&mut self, token: Removed) {
-        match self {
-            Change::Added { removed, .. } | Change::Removed { removed, .. } => {
-                *removed = Some(token)
-            }
-            Change::Updated { .. } | Change::Field { .. } | Change::Pages(_) => {}
+    /// Keeps the object removed by undoing an addition, to reuse on redo.
+    fn set_removed(&mut self, token: Removed) {
+        if let Change::Added { removed, .. } = self {
+            *removed = Some(token);
         }
     }
 }
@@ -270,6 +269,10 @@ impl History {
         !self.done.is_empty()
     }
 
+    pub fn recorded(&self) -> u64 {
+        self.next
+    }
+
     pub fn can_redo(&self) -> bool {
         !self.undone.is_empty()
     }
@@ -284,8 +287,8 @@ impl History {
     }
 
     pub fn redo(&mut self) -> Option<(Step, Entry)> {
-        let (entry, change) = self.undone.pop()?;
-        let step = change.forward_step();
+        let (entry, mut change) = self.undone.pop()?;
+        let step = change.redo_step();
         self.done.push((entry, change));
         Some((step, entry))
     }

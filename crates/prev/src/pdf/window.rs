@@ -24,6 +24,7 @@ use super::layout::{Area, Fit, Placement, ViewMode};
 use super::viewer::editing::EditMessage;
 use super::viewer::{PdfMessage, PdfViewer, Request, Zoom};
 
+mod bookmarks_ui;
 mod drag_ui;
 #[cfg(target_os = "macos")]
 mod first_draw;
@@ -36,9 +37,15 @@ mod place_tests;
 #[cfg(target_os = "macos")]
 mod reading_bar;
 #[cfg(target_os = "macos")]
+use reading_bar::customize::Customizing;
+#[cfg(target_os = "macos")]
+pub use reading_bar::customize::{Customize, Layout as ReadingBarLayout};
+#[cfg(target_os = "macos")]
 mod reading_scroll;
 #[cfg(all(test, target_os = "macos"))]
 mod save_tests;
+#[cfg(target_os = "macos")]
+mod tips;
 use crate::i18n::Describe;
 use crate::image::editor::spawn;
 use crate::portal;
@@ -57,6 +64,19 @@ const THUMBNAIL_SPACING: f32 = 41.0;
 const LINE_SCROLL: f32 = 48.0;
 /// Quiet time after an edit before the document is written.
 const AUTOSAVE_DELAY: std::time::Duration = std::time::Duration::from_millis(1500);
+/// How long Return in the name popover waits for saves/exports to settle before
+/// reporting "Still saving. Try again in a moment.".
+#[cfg(target_os = "macos")]
+const RENAME_SETTLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Decrements a PDF window's running-export counter when dropped.
+pub struct ExportGuard(Arc<std::sync::atomic::AtomicUsize>);
+
+impl Drop for ExportGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
 
 fn write_document(
     path: &Path,
@@ -213,9 +233,25 @@ pub enum Message {
     #[cfg(target_os = "macos")]
     ReadingBarPressed,
     #[cfg(target_os = "macos")]
+    Customize(Customize),
+    #[cfg(target_os = "macos")]
+    ReadingBarChanged(ReadingBarLayout),
+    #[cfg(target_os = "macos")]
     ReadingShortcut(Action),
     #[cfg(target_os = "macos")]
     ChooseReadingHand,
+    #[cfg(target_os = "macos")]
+    ToggleNamePopover,
+    #[cfg(target_os = "macos")]
+    CloseNamePopover,
+    #[cfg(target_os = "macos")]
+    NamePopoverAction(iced::widget::text_editor::Action),
+    #[cfg(target_os = "macos")]
+    RenameSubmitted,
+    #[cfg(target_os = "macos")]
+    RenameWaitOver(u64),
+    #[cfg(target_os = "macos")]
+    Renamed(Result<prev_pdf::worker::RenameMove, prev_pdf::engine::Error>),
     ShowSidebar(Option<Sidebar>),
     ThumbnailsScrolled(Viewport),
     PageInputChanged(String),
@@ -224,8 +260,18 @@ pub enum Message {
     PageInputLeft,
     /// The search field gained or lost keyboard focus.
     SearchFocusChanged(bool),
+    #[cfg(target_os = "macos")]
+    SearchDropdown(bool),
+    #[cfg(target_os = "macos")]
+    ClearSearch,
+    #[cfg(target_os = "macos")]
+    Tips(bool),
     ModeSelected(ModeChoice),
     ToggleBookmark(usize),
+    RenameBookmark(usize),
+    BookmarkTitleChanged(String),
+    SaveBookmarkTitle,
+    BookmarkTitleLoaded(usize, u64, String),
     OutlineLoaded(Vec<OutlineItem>),
     BenchIdleDone,
     Print,
@@ -238,10 +284,10 @@ pub enum Message {
     SidebarResized(Drag),
     InspectorResized(Drag),
     AutosaveDue(u64),
-    Saved(u64, Result<(), String>),
+    Saved(u64, u64, Result<(), String>),
     /// A save found nothing the file lacked, by the engine's account,
     /// and wrote nothing.
-    SavedNothing(u64),
+    SavedNothing(u64, u64),
     /// The answer to closing with edits prev could not write.
     Unsaved(UnsavedChoice),
     ToggleMarkupBar,
@@ -273,6 +319,7 @@ pub enum Message {
     InsertRead(Result<Vec<Vec<u8>>, String>),
     ThumbnailPressed(usize),
     ThumbnailsMoved(iced::Point),
+    ThumbnailsViewportMoved(iced::Point),
     ThumbnailsLeft,
     /// The mouse button was let go anywhere in the window.
     ThumbnailsReleased,
@@ -313,7 +360,7 @@ pub enum Message {
     /// An area dragged out of the document, rendered.
     AreaDragReady(Result<prev_pdf::engine::Bitmap, String>),
     /// Pages dragged out of the window, as a PDF.
-    PagesDragReady(Vec<usize>, Result<Vec<u8>, String>),
+    PagesDragReady(Vec<usize>, Result<drag_ui::PagesDragFile, String>),
     /// An image file dropped on a page, decoded, and where it goes.
     DroppedImage(Option<prev_pdf::engine::Bitmap>, Option<(f32, f32)>),
 }
@@ -365,6 +412,21 @@ const MODES: [ModeChoice; 2] = [
     ModeChoice(ViewMode::TwoPages),
 ];
 
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RenamePhase {
+    Editing,
+    WaitingToSettle { target: PathBuf, wait_id: u64 },
+    Renaming { target: PathBuf },
+}
+
+#[cfg(target_os = "macos")]
+pub struct NamePopoverState {
+    pub content: iced::widget::text_editor::Content,
+    pub phase: RenamePhase,
+    pub error: Option<String>,
+}
+
 pub struct PdfWindow {
     pub path: PathBuf,
     state: State,
@@ -375,6 +437,18 @@ pub struct PdfWindow {
     first_draw: first_draw::FirstDraw,
     search_id: Id,
     search_focused: bool,
+    #[cfg(target_os = "macos")]
+    search_compact: std::cell::Cell<bool>,
+    #[cfg(target_os = "macos")]
+    search_open: std::cell::Cell<bool>,
+    #[cfg(target_os = "macos")]
+    tips: bool,
+    #[cfg(target_os = "macos")]
+    tips_body_height: std::cell::Cell<f32>,
+    #[cfg(target_os = "macos")]
+    reading_bar: ReadingBarLayout,
+    #[cfg(target_os = "macos")]
+    customizing: Option<Customizing>,
     thumbnails_id: Id,
     /// Scroll offset and height of the thumbnail list.
     thumbnails_view: (f32, f32),
@@ -387,20 +461,38 @@ pub struct PdfWindow {
     slideshow: Option<(ViewMode, Fit)>,
     device_scale: f32,
     bookmarks: Vec<Bookmark>,
+    editing_bookmark: Option<(usize, String)>,
+    bookmark_input_id: Id,
+    bookmark_title_request: u64,
+    pending_bookmark_titles: std::collections::HashMap<usize, u64>,
     outline_loaded: bool,
     bench: Option<Bench>,
     notice: Option<String>,
     effects: Vec<Effect>,
     save_generation: u64,
     saved_generation: u64,
+    /// Latest `viewer.edits_sent()` count already covered by a completed save
+    /// queued behind those edits on the document thread.
+    edits_covered_by_save: u64,
     /// A whole-document PDF export (no page selection; plain, password,
     /// flattened or reduced) has been asked for in this window, after
     /// which the file may never receive later edits intact. Set once and
     /// never cleared; only File > Share reads it.
     exported_unwritten: bool,
     original_kept: bool,
+    /// Previous file paths whose version history could not be relocated on
+    /// rename, kept so redaction still forgets them once storage recovers.
+    unrelocated_version_paths: Vec<PathBuf>,
+    /// Honest warning from a failed version cleanup during redaction, kept so
+    /// the redaction-applied notice does not hide it.
+    redaction_version_warning: Option<String>,
+    /// On-disk identity recorded when the document opened and refreshed after
+    /// each successful save or rename.
+    last_known_stamp: Option<prev_pdf::worker::FileStamp>,
     /// Saves asked of the document thread whose answer has not come.
     saves_running: usize,
+    /// Whole-document or image exports currently in flight for this window.
+    exports_running: Arc<std::sync::atomic::AtomicUsize>,
     /// The last save failed and none has written the file since, so the
     /// document may hold edits the file lacks even when the engine finds
     /// nothing more to write.
@@ -416,6 +508,12 @@ pub struct PdfWindow {
     menu: Option<Menu>,
     /// The toolbar whose "More" menu is open.
     overflow: Option<Bar>,
+    #[cfg(target_os = "macos")]
+    name_popover_id: Id,
+    #[cfg(target_os = "macos")]
+    name_popover: Option<NamePopoverState>,
+    #[cfg(target_os = "macos")]
+    rename_waits: u64,
     signatures: Vec<LoadedSignature>,
     signature_dialog: Option<markup_ui::SignatureDialog>,
     notes: Vec<(usize, Vec<prev_pdf::annotation::Annotation>)>,
@@ -423,6 +521,8 @@ pub struct PdfWindow {
     field_input_id: Id,
     modifiers: Modifiers,
     thumbnail_drag: Option<pages_ui::ThumbnailDrag>,
+    thumbnail_pointer: Option<iced::Point>,
+    thumbnail_viewport_pointer: Option<iced::Point>,
     /// Whether the page thumbnails were clicked last, so Delete, Ctrl+C
     /// and Ctrl+A act on pages.
     pages_focus: bool,
@@ -557,6 +657,18 @@ impl PdfWindow {
             first_draw: Default::default(),
             search_id: Id::unique(),
             search_focused: false,
+            #[cfg(target_os = "macos")]
+            search_compact: false.into(),
+            #[cfg(target_os = "macos")]
+            search_open: false.into(),
+            #[cfg(target_os = "macos")]
+            tips: false,
+            #[cfg(target_os = "macos")]
+            tips_body_height: std::cell::Cell::default(),
+            #[cfg(target_os = "macos")]
+            reading_bar: ReadingBarLayout::standard(),
+            #[cfg(target_os = "macos")]
+            customizing: None,
             thumbnails_id: Id::unique(),
             thumbnails_view: (0.0, 600.0),
             page_input_id: Id::unique(),
@@ -565,21 +677,36 @@ impl PdfWindow {
             slideshow: None,
             device_scale: 1.0,
             bookmarks: Vec::new(),
+            editing_bookmark: None,
+            bookmark_input_id: Id::unique(),
+            bookmark_title_request: 0,
+            pending_bookmark_titles: Default::default(),
             outline_loaded: false,
             bench: Bench::from_env(),
             notice: None,
             effects: Vec::new(),
             save_generation: 0,
             saved_generation: 0,
+            edits_covered_by_save: 0,
             exported_unwritten: false,
             original_kept: false,
+            unrelocated_version_paths: Vec::new(),
+            redaction_version_warning: None,
+            last_known_stamp: None,
             saves_running: 0,
+            exports_running: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             save_failed: false,
             unsaved_prompt: false,
             discarded: false,
             markup_bar: false,
             menu: None,
             overflow: None,
+            #[cfg(target_os = "macos")]
+            name_popover_id: Id::unique(),
+            #[cfg(target_os = "macos")]
+            name_popover: None,
+            #[cfg(target_os = "macos")]
+            rename_waits: 0,
             signatures: Vec::new(),
             signature_dialog: None,
             notes: Vec::new(),
@@ -587,6 +714,8 @@ impl PdfWindow {
             field_input_id: Id::unique(),
             modifiers: Modifiers::default(),
             thumbnail_drag: None,
+            thumbnail_pointer: None,
+            thumbnail_viewport_pointer: None,
             pages_focus: false,
             export_dialog: None,
             redact_confirm: false,
@@ -663,9 +792,31 @@ impl PdfWindow {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn reading_bar_layout(&self) -> &ReadingBarLayout {
+        &self.reading_bar
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn set_reading_bar_layout(&mut self, layout: ReadingBarLayout) {
+        self.reading_bar = layout;
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn is_customizing(&self) -> bool {
+        self.customizing.is_some()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn cancel_customizing(&mut self) {
+        self.customizing = None;
+    }
+
     /// Shows the full screen button as the window is.
     pub fn set_fullscreen(&mut self, fullscreen: bool) {
         if self.fullscreen != fullscreen {
+            #[cfg(target_os = "macos")]
+            self.cancel_customizing();
             self.search_focused = false;
         }
         self.fullscreen = fullscreen;
@@ -699,20 +850,38 @@ impl PdfWindow {
         self.save_generation
     }
 
+    /// Whether an edit has been queued on the document thread whose reply has
+    /// not returned yet and which no completed save has covered yet.
+    pub fn has_unsaved_in_flight_edits(&self) -> bool {
+        self.viewer().is_some_and(|viewer| {
+            viewer.has_edits_in_flight() && viewer.edits_sent() > self.edits_covered_by_save
+        })
+    }
+
     #[cfg(target_os = "macos")]
     pub fn share_status(&self) -> crate::share_macos::ShareStatus {
-        // Text being typed goes in as an edit when Share writes first.
-        let typing = self.is_typing();
+        // Text being typed and unacknowledged edits queued on the document
+        // thread both wait for a write before Share hands the file over.
+        let typing = self.is_typing_pdf_edit();
+        let in_flight = self.has_unsaved_in_flight_edits();
         crate::share_macos::ShareStatus {
-            edited: self.save_generation + u64::from(typing),
+            edited: self.save_generation + u64::from(typing) + u64::from(in_flight),
             saved: self.saved_generation,
-            draft: false,
+            draft: self.rename_in_progress(),
             stale: self.exported_unwritten,
         }
     }
 
-    /// Whether text is being typed in a note or form field.
+    pub fn cancel_bookmark_rename(&mut self) -> bool {
+        self.editing_bookmark.take().is_some()
+    }
+
+    /// Whether a text field is editing a bookmark, note or form.
     pub fn is_typing(&self) -> bool {
+        self.editing_bookmark.is_some() || self.is_typing_pdf_edit()
+    }
+
+    fn is_typing_pdf_edit(&self) -> bool {
         self.viewer()
             .is_some_and(|v| v.edit.text.is_some() || v.edit.field.is_some())
     }
@@ -726,6 +895,51 @@ impl PdfWindow {
     /// asked for: Share stays off for this window until it closes.
     pub fn note_whole_export(&mut self) {
         self.exported_unwritten = true;
+    }
+
+    /// Marks an export as running until the returned guard is dropped.
+    pub fn start_export(&self) -> ExportGuard {
+        self.exports_running
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        ExportGuard(Arc::clone(&self.exports_running))
+    }
+
+    pub fn has_exports_running(&self) -> bool {
+        self.exports_running
+            .load(std::sync::atomic::Ordering::SeqCst)
+            > 0
+    }
+
+    pub fn save_failed(&self) -> bool {
+        self.save_failed
+    }
+
+    pub fn set_notice(&mut self, notice: String) {
+        self.notice = Some(notice);
+    }
+
+    /// Remembers an earlier file path whose version history could not be
+    /// relocated on rename, so a later redaction still erases its backups.
+    pub fn note_unrelocated_version_path(&mut self, path: PathBuf) {
+        if !self.unrelocated_version_paths.contains(&path) {
+            self.unrelocated_version_paths.push(path);
+        }
+    }
+
+    pub fn load_version_cleanup(
+        &mut self,
+        store: &prev_store::versions::VersionStore,
+        document: &Path,
+    ) -> std::io::Result<()> {
+        for path in store.pending_cleanup(document)? {
+            self.note_unrelocated_version_path(path);
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn unrelocated_version_paths(&self) -> &[PathBuf] {
+        &self.unrelocated_version_paths
     }
 
     /// The zoom, in view pixels per page point.
@@ -762,30 +976,65 @@ impl PdfWindow {
         self.viewer_update(PdfMessage::Zoom(Zoom::By { factor, anchor }))
     }
 
-    /// One device pixel along the bar's lower edge, over the page and
-    /// taking no room. Hidden while the first page's top edge is in view,
-    /// as when a document opens; faded in over the next eight points.
+    /// One device pixel along the bar's lower edge, spanning only the
+    /// visible page width(s) scrolled beneath the bar so the side paper
+    /// margins flow seamlessly into the bar. Hidden while a page's top edge
+    /// is at or below the bar; faded in over the next eight points.
     #[cfg(target_os = "macos")]
     fn scrolled_edge<'a>(&self, viewer: &PdfViewer) -> Element<'a, Message> {
-        let top = viewer
+        let scale = self.device_scale.max(1.);
+        let thickness = 1. / scale;
+        let view_w = viewer.view.width.max(0.);
+        let drawn_x = viewer.view.x.round();
+        let mut spans: Vec<(f32, f32, f32)> = viewer
             .layout
             .pages
             .iter()
             .flatten()
-            .map(|page| page.y)
-            .fold(f32::INFINITY, f32::min);
-        let shown = if top.is_finite() {
-            (viewer.view.y - top) / 8.
-        } else {
-            0.
-        };
-        container(space())
-            .width(Fill)
-            .height(1. / self.device_scale.max(1.))
-            .style(move |theme| {
-                container::Style::default().background(ui::reading::scrolled_edge(theme, shown))
+            .filter_map(|page| {
+                if page.y >= viewer.view.y || page.bottom() <= viewer.view.y {
+                    return None;
+                }
+                let shown = ((viewer.view.y - page.y) / 8.).clamp(0., 1.);
+                if shown <= 0. {
+                    return None;
+                }
+                let x = ((page.x - drawn_x) * scale).round() / scale;
+                let width = (page.width * scale - 0.01).ceil().max(0.) / scale;
+                let left = x.clamp(0., view_w);
+                let right = (x + width).clamp(0., view_w);
+                (right > left).then_some((left, right, shown))
             })
-            .into()
+            .collect();
+        spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        let mut row = iced::widget::Row::new().height(thickness);
+        let mut cursor = 0.0_f32;
+        for (left, right, shown) in spans {
+            let start = left.max(cursor);
+            if right <= start {
+                continue;
+            }
+            if start > cursor {
+                row = row.push(space().width(start - cursor).height(thickness));
+            }
+            row = row.push(
+                container(space())
+                    .width(right - start)
+                    .height(thickness)
+                    .style(move |theme| {
+                        container::Style::default()
+                            .background(ui::reading::scrolled_edge(theme, shown))
+                    }),
+            );
+            cursor = right;
+        }
+        row.width(Fill).into()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn dismiss_overflow(&mut self) {
+        self.overflow = None;
     }
 
     pub fn markup_bar_shown(&self) -> bool {
@@ -828,7 +1077,239 @@ impl PdfWindow {
     /// Whether menus or dialogs opened from the markup bar are open, so a
     /// floating bar stays.
     pub fn holds_bars(&self) -> bool {
-        self.menu.is_some() || self.overflow.is_some() || self.signature_dialog.is_some()
+        #[cfg(target_os = "macos")]
+        let popover = self.name_popover.is_some();
+        #[cfg(not(target_os = "macos"))]
+        let popover = false;
+        self.menu.is_some() || self.overflow.is_some() || self.signature_dialog.is_some() || popover
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn rename_in_progress(&self) -> bool {
+        self.name_popover
+            .as_ref()
+            .is_some_and(|p| matches!(p.phase, RenamePhase::Renaming { .. }))
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn rename_in_progress(&self) -> bool {
+        false
+    }
+
+    /// Destination path reserved while a rename is in flight on the document
+    /// thread; cleared once the rename completes or fails.
+    #[cfg(target_os = "macos")]
+    pub fn pending_rename_target(&self) -> Option<&Path> {
+        match self.name_popover.as_ref().map(|p| &p.phase) {
+            Some(RenamePhase::Renaming { target }) => Some(target.as_path()),
+            _ => None,
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn pending_rename_target(&self) -> Option<&Path> {
+        None
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn name_popover_open(&self) -> bool {
+        self.name_popover.is_some()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn name_popover_phase(&self) -> Option<&RenamePhase> {
+        self.name_popover.as_ref().map(|p| &p.phase)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn name_popover_error(&self) -> Option<&str> {
+        self.name_popover.as_ref().and_then(|p| p.error.as_deref())
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn name_popover_text(&self) -> Option<String> {
+        self.name_popover.as_ref().map(|p| p.content.text())
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn name_popover_selection(&self) -> Option<String> {
+        self.name_popover
+            .as_ref()
+            .and_then(|p| p.content.selection())
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn open_name_popover_with_text(&mut self, text: &str) -> Task<Message> {
+        self.overflow = None;
+        self.menu = None;
+        let mut content = iced::widget::text_editor::Content::with_text(text);
+        let stem_end = crate::rename::stem_end_bytes(text);
+        content.move_to(iced::widget::text_editor::Cursor {
+            position: iced::widget::text_editor::Position {
+                line: 0,
+                column: stem_end,
+            },
+            selection: Some(iced::widget::text_editor::Position { line: 0, column: 0 }),
+        });
+        self.name_popover = Some(NamePopoverState {
+            content,
+            phase: RenamePhase::Editing,
+            error: None,
+        });
+        Task::batch([
+            self.search_dropdown(false),
+            operation::focus(self.name_popover_id.clone()),
+        ])
+    }
+
+    /// Whether the window is settled for a rename: no live typing, no edits in
+    /// flight, no unsaved edits, no writes or exports running, and no earlier
+    /// save failure.
+    #[cfg(target_os = "macos")]
+    pub fn is_settled(&self) -> bool {
+        let Some(viewer) = self.viewer() else {
+            return false;
+        };
+        !self.image_mode
+            && !self.save_failed
+            && !self.is_typing()
+            && !viewer.has_edits_in_flight()
+            && self.save_generation == self.saved_generation
+            && self.saves_running == 0
+            && !self.has_exports_running()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn needs_write_to_settle(&self) -> bool {
+        let Some(viewer) = self.viewer() else {
+            return false;
+        };
+        !self.image_mode
+            && !self.save_failed
+            && !self.rename_in_progress()
+            && self.saves_running == 0
+            && !viewer.has_edits_in_flight()
+            && self.save_generation > self.saved_generation
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn write_owed_for_rename(&mut self) -> Task<Message> {
+        if !self.needs_write_to_settle() {
+            return Task::none();
+        }
+        let generation = self.save_generation;
+        self.write(generation)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn set_name_popover_error(&mut self, error: String) {
+        if let Some(popover) = self.name_popover.as_mut() {
+            popover.phase = RenamePhase::Editing;
+            popover.error = Some(error);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn close_name_popover(&mut self) -> Task<Message> {
+        self.name_popover = None;
+        unfocus_widget(self.name_popover_id.clone())
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn cancel_name_popover_if_not_renaming(&mut self) {
+        if !self.rename_in_progress() {
+            self.name_popover = None;
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn wait_for_rename_settle(&mut self, target: PathBuf) -> Task<Message> {
+        let Some(popover) = self.name_popover.as_mut() else {
+            return Task::none();
+        };
+        self.rename_waits += 1;
+        let wait_id = self.rename_waits;
+        popover.phase = RenamePhase::WaitingToSettle { target, wait_id };
+        popover.error = None;
+        Task::perform(
+            spawn(|| std::thread::sleep(RENAME_SETTLE_TIMEOUT)),
+            move |_| Message::RenameWaitOver(wait_id),
+        )
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn waiting_rename_target(&self) -> Option<PathBuf> {
+        match self.name_popover.as_ref().map(|p| &p.phase) {
+            Some(RenamePhase::WaitingToSettle { target, .. }) => Some(target.clone()),
+            _ => None,
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn begin_rename(&mut self, new_path: PathBuf) -> Task<Message> {
+        let State::Ready(viewer) = &self.state else {
+            return Task::none();
+        };
+        if let Some(popover) = self.name_popover.as_mut() {
+            popover.phase = RenamePhase::Renaming {
+                target: new_path.clone(),
+            };
+            popover.error = None;
+        }
+        let receiver = viewer.handle.rename(Box::new(move |old_path, expected| {
+            crate::rename_macos::rename_file(old_path, &new_path, expected)
+        }));
+        Task::perform(receiver, |result| Message::Renamed(flatten(result)))
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn has_saves_running(&self) -> bool {
+        self.saves_running > 0
+    }
+
+    /// Checks whether the file on disk at `self.path` still exists, is not a
+    /// symbolic link, and matches the identity last recorded by the document
+    /// thread on open, save, or rename.
+    #[cfg(target_os = "macos")]
+    pub fn disk_identity_matches(&self) -> bool {
+        let Some(expected) = self.last_known_stamp else {
+            return false;
+        };
+        let Ok(meta) = std::fs::symlink_metadata(&self.path) else {
+            return false;
+        };
+        if meta.file_type().is_symlink() {
+            return false;
+        }
+        prev_pdf::worker::FileStamp::from_metadata(&meta) == expected
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn apply_renamed_path(
+        &mut self,
+        new_path: PathBuf,
+        identity: Option<prev_pdf::worker::FileStamp>,
+    ) -> Task<Message> {
+        self.path = new_path;
+        self.last_known_stamp = identity;
+        self.close_name_popover()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn mark_rename_stopped(&mut self, message: String) {
+        if let State::Ready(viewer) = &self.state {
+            viewer.handle.stop_writes();
+        }
+        self.save_failed = true;
+        self.lasting_notice = Some(crate::fl!("pdf-save-stopped"));
+        self.set_name_popover_error(message);
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn mark_save_failed_for_rename(&mut self) {
+        self.save_failed = true;
+        self.lasting_notice = Some(crate::fl!("pdf-save-stopped"));
+        self.set_name_popover_error(crate::fl!("rename-save-failed"));
     }
 
     pub fn title(&self) -> Option<String> {
@@ -962,6 +1443,16 @@ impl PdfWindow {
             self.pages_focus = false;
             self.search_focused = false;
         }
+        let is_redacted = matches!(
+            &message,
+            PdfMessage::Restructured(
+                _,
+                Ok(prev_pdf::worker::Restructured {
+                    outcome: prev_pdf::worker::PageOutcome::Redacted(_),
+                    ..
+                })
+            )
+        );
         let page_before = viewer.current;
         let text_before = viewer.edit.text.is_some();
         let field_before = viewer.edit.field.as_ref().map(|field| field.field.id);
@@ -988,18 +1479,31 @@ impl PdfWindow {
             viewer.selection_cleared();
         }
         let requests = viewer.take_requests();
-        let follow = if viewer.current == page_before {
+        // Page edits decide separately whether to follow their landing page.
+        let follow = if viewer.current == page_before
+            || requests
+                .iter()
+                .any(|request| matches!(request, Request::PagesChanged { .. }))
+        {
             Task::none()
         } else {
             self.follow_thumbnail()
         };
+        let performed: Vec<Task<Message>> = requests
+            .into_iter()
+            .map(|request| self.perform_request(request))
+            .collect();
+        if is_redacted {
+            let warning = self
+                .forget_versions()
+                .or_else(|| self.redaction_version_warning.take());
+            if let Some(warning) = warning {
+                self.notice = Some(warning);
+            }
+        }
         Task::batch(
             std::iter::once(task)
-                .chain(
-                    requests
-                        .into_iter()
-                        .map(|request| self.perform_request(request)),
-                )
+                .chain(performed)
                 .chain(std::iter::once(follow)),
         )
     }
@@ -1069,7 +1573,7 @@ impl PdfWindow {
                 Task::none()
             }
             Request::DragOut(out) => self.drag_out(out),
-            Request::PagesChanged => {
+            Request::PagesChanged { follow_thumbnail } => {
                 let State::Ready(viewer) = &self.state else {
                     return Task::none();
                 };
@@ -1080,7 +1584,11 @@ impl PdfWindow {
                         Message::OutlineLoaded(flatten(result).unwrap_or_default())
                     }),
                     self.thumbnails_for(offset, height),
-                    self.follow_thumbnail(),
+                    if follow_thumbnail {
+                        self.follow_thumbnail()
+                    } else {
+                        Task::none()
+                    },
                 ])
             }
         }
@@ -1089,7 +1597,11 @@ impl PdfWindow {
     /// Saves edits the autosave has not written yet, for a closing window,
     /// unless the reader chose to close without them.
     pub fn flush(&mut self) -> Option<Task<Message>> {
-        let owed = self.save_generation > self.saved_generation;
+        if self.rename_in_progress() {
+            return None;
+        }
+        let owed =
+            self.save_generation > self.saved_generation || self.has_unsaved_in_flight_edits();
         (!self.image_mode && !self.discarded && owed).then(|| {
             let generation = self.save_generation;
             self.autosave(generation)
@@ -1102,6 +1614,9 @@ impl PdfWindow {
     /// about yet included, as it takes requests in order. With nothing
     /// to write it writes nothing.
     pub fn save_everything(&mut self) -> Task<Message> {
+        if self.rename_in_progress() {
+            return Task::none();
+        }
         let commit = self.commit_typing();
         // After a failed write the document thread writes the original no
         // more (a retry could leave it unreadable), so closing asks
@@ -1116,6 +1631,27 @@ impl PdfWindow {
 
     /// Text being typed in a note or form field goes into the document,
     /// ahead of anything asked of the document thread after.
+    /// Commits text being typed in a note or form field, without triggering a
+    /// PDF autosave (used before exporting image markup). Returns the task and
+    /// how many worker edits were queued that will each bump `edits()`.
+    pub fn commit_markup_typing(&mut self) -> (Task<Message>, u64) {
+        if !matches!(self.state, State::Ready(_)) {
+            return (Task::none(), 0);
+        }
+        let mut queued = 0;
+        let text_before = self.viewer().map_or(0, |v| v.edit.history.recorded());
+        let text = self.viewer_update(PdfMessage::Editing(EditMessage::CommitText));
+        if self.viewer().map_or(0, |v| v.edit.history.recorded()) > text_before {
+            queued += 1;
+        }
+        let field_before = self.viewer().map_or(0, |v| v.edit.history.recorded());
+        let field = self.viewer_update(PdfMessage::Editing(EditMessage::CommitField));
+        if self.viewer().map_or(0, |v| v.edit.history.recorded()) > field_before {
+            queued += 1;
+        }
+        (Task::batch([text, field]), queued)
+    }
+
     pub fn commit_typing(&mut self) -> Task<Message> {
         if self.image_mode || !matches!(self.state, State::Ready(_)) {
             return Task::none();
@@ -1135,7 +1671,7 @@ impl PdfWindow {
         if self.image_mode || self.discarded {
             return SaveState::Saved;
         }
-        if self.saves_running > 0 {
+        if self.rename_in_progress() || self.saves_running > 0 {
             return SaveState::Saving;
         }
         // Edits owed are asked of the document thread first, which knows
@@ -1144,7 +1680,10 @@ impl PdfWindow {
             return SaveState::Failed;
         }
         let typing = viewer.edit.text.is_some() || viewer.edit.field.is_some();
-        if self.save_generation > self.saved_generation || typing {
+        if self.save_generation > self.saved_generation
+            || typing
+            || self.has_unsaved_in_flight_edits()
+        {
             return SaveState::Owed;
         }
         SaveState::Saved
@@ -1156,6 +1695,7 @@ impl PdfWindow {
     /// screen. Never the file itself: it may lack edits not yet written.
     /// Printing writes nothing to the file.
     fn print(&mut self) -> Task<Message> {
+        self.overflow = None;
         let commit = self.commit_typing();
         let State::Ready(viewer) = &self.state else {
             return commit;
@@ -1229,7 +1769,7 @@ impl PdfWindow {
     /// Writes the document with its edits in place, keeping the original
     /// as a version the first time.
     fn autosave(&mut self, generation: u64) -> Task<Message> {
-        if generation != self.save_generation {
+        if self.rename_in_progress() || generation != self.save_generation {
             return Task::none();
         }
         self.write(generation)
@@ -1238,6 +1778,9 @@ impl PdfWindow {
     /// Asks the document thread to write the document if it has changes,
     /// answering whether it wrote.
     fn write(&mut self, generation: u64) -> Task<Message> {
+        if self.rename_in_progress() {
+            return Task::none();
+        }
         let State::Ready(viewer) = &self.state else {
             return Task::none();
         };
@@ -1248,6 +1791,7 @@ impl PdfWindow {
         }
         let path = self.path.clone();
         let keep_original = !self.original_kept;
+        let covered = viewer.edits_sent();
         let wrote = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let written = Arc::clone(&wrote);
         let receiver = viewer.handle.save_guarded(Box::new(move |bytes, expected| {
@@ -1265,9 +1809,9 @@ impl PdfWindow {
             },
             move |result| match result {
                 Ok(()) if !wrote.load(std::sync::atomic::Ordering::SeqCst) => {
-                    Message::SavedNothing(generation)
+                    Message::SavedNothing(generation, covered)
                 }
-                result => Message::Saved(generation, result),
+                result => Message::Saved(generation, covered, result),
             },
         )
     }
@@ -1306,10 +1850,94 @@ impl PdfWindow {
             Message::ContextMenu { .. }
             | Message::ShowShareMenu
             | Message::OpenReadingAssistant
-            | Message::ReadingBarPressed => Task::none(), // The app supplies the native view.
+            | Message::ReadingBarPressed
+            | Message::ReadingBarChanged(_)
+            | Message::RenameSubmitted
+            | Message::Renamed(_) => Task::none(), // The app handles native views, toolbar persistence, and rename orchestration.
+            #[cfg(target_os = "macos")]
+            Message::Customize(event) => self.customize(event),
+            #[cfg(target_os = "macos")]
+            Message::ToggleNamePopover => {
+                if self.image_mode
+                    || self.customizing.is_some()
+                    || self.tips
+                    || !matches!(self.state, State::Ready(_))
+                {
+                    return Task::none();
+                }
+                if self.rename_in_progress() {
+                    return Task::none();
+                }
+                if self.name_popover.is_some() {
+                    self.name_popover = None;
+                    return unfocus_widget(self.name_popover_id.clone());
+                }
+                let name = self
+                    .path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                self.open_name_popover_with_text(&name)
+            }
+            #[cfg(target_os = "macos")]
+            Message::CloseNamePopover => {
+                if self.rename_in_progress() {
+                    return Task::none();
+                }
+                self.name_popover = None;
+                unfocus_widget(self.name_popover_id.clone())
+            }
+            #[cfg(target_os = "macos")]
+            Message::NamePopoverAction(action) => {
+                use iced::widget::text_editor::{Action as EditorAction, Edit};
+                let Some(popover) = self.name_popover.as_mut() else {
+                    return Task::none();
+                };
+                if !matches!(popover.phase, RenamePhase::Editing) {
+                    return Task::none();
+                }
+                match action {
+                    EditorAction::Edit(Edit::Enter)
+                    | EditorAction::Edit(Edit::Insert('\r' | '\n' | '\t')) => {}
+                    EditorAction::Edit(Edit::Paste(text)) => {
+                        let cleaned: String = text
+                            .chars()
+                            .filter(|&c| !matches!(c, '\r' | '\n'))
+                            .collect();
+                        popover
+                            .content
+                            .perform(EditorAction::Edit(Edit::Paste(Arc::new(cleaned))));
+                        popover.error = None;
+                    }
+                    EditorAction::Edit(edit) => {
+                        popover.content.perform(EditorAction::Edit(edit));
+                        popover.error = None;
+                    }
+                    other => popover.content.perform(other),
+                }
+                Task::none()
+            }
+            #[cfg(target_os = "macos")]
+            Message::RenameWaitOver(wait_id) => {
+                if let Some(popover) = self.name_popover.as_mut()
+                    && matches!(
+                        popover.phase,
+                        RenamePhase::WaitingToSettle {
+                            wait_id: active,
+                            ..
+                        } if active == wait_id
+                    )
+                {
+                    popover.phase = RenamePhase::Editing;
+                    popover.error = Some(crate::fl!("rename-still-saving"));
+                    return operation::focus(self.name_popover_id.clone());
+                }
+                Task::none()
+            }
             Message::Opened(Ok(Opened::Ready(info))) => self.ready(info),
             Message::Opened(Ok(Opened::NeedsPassword)) => {
                 if let State::Opening(handle) = &self.state {
+                    self.last_known_stamp = handle.last_stamp();
                     self.state = State::Locked {
                         handle: handle.clone(),
                         password: String::new(),
@@ -1379,9 +2007,11 @@ impl PdfWindow {
                 }
                 task
             }
-            #[cfg(target_os = "macos")]
             Message::ReadingShortcut(action) => self.shortcut(action).unwrap_or_else(Task::none),
             Message::ShowSidebar(sidebar) => {
+                if sidebar != Some(Sidebar::Bookmarks) {
+                    self.editing_bookmark = None;
+                }
                 self.sidebar = sidebar;
                 self.thumbnails_view = (0.0, self.thumbnails_view.1);
                 Task::batch([
@@ -1409,6 +2039,15 @@ impl PdfWindow {
                 self.page_input_from = None;
                 Task::none()
             }
+            #[cfg(target_os = "macos")]
+            Message::SearchDropdown(open) => self.search_dropdown(open),
+            #[cfg(target_os = "macos")]
+            Message::ClearSearch => Task::batch([
+                self.viewer_update(PdfMessage::SearchChanged(String::new())),
+                operation::focus(self.search_id.clone()),
+            ]),
+            #[cfg(target_os = "macos")]
+            Message::Tips(open) => self.show_tips(open),
             Message::SearchFocusChanged(focused) => {
                 self.search_focused = focused;
                 if focused {
@@ -1455,10 +2094,29 @@ impl PdfWindow {
                 }
                 Task::none()
             }
-            Message::ToggleBookmark(page) => {
-                self.toggle_bookmark(page);
+            Message::ToggleBookmark(page) => self.toggle_bookmark(page),
+            Message::RenameBookmark(page) => self.edit_bookmark(page),
+            Message::BookmarkTitleChanged(title) => {
+                if let Some((_, draft)) = &mut self.editing_bookmark {
+                    *draft = title;
+                }
                 Task::none()
             }
+            Message::SaveBookmarkTitle => {
+                if let Some((page, title)) = self.editing_bookmark.take() {
+                    self.pending_bookmark_titles.remove(&page);
+                    self.rename_bookmark(page, title.trim(), false);
+                }
+                Task::none()
+            }
+            Message::BookmarkTitleLoaded(page, request, title) => {
+                if self.pending_bookmark_titles.get(&page) == Some(&request) {
+                    self.pending_bookmark_titles.remove(&page);
+                    self.rename_bookmark(page, &title, true);
+                }
+                Task::none()
+            }
+            Message::Print if self.rename_in_progress() => Task::none(),
             Message::Print => self.print(),
             Message::PrintReady(Ok(file)) => {
                 let title = self
@@ -1492,13 +2150,17 @@ impl PdfWindow {
                 self.notice = Some(crate::fl!("pdf-nothing-to-paste"));
                 Task::none()
             }
-            Message::Saved(generation, result) => {
+            Message::Saved(generation, covered, result) => {
                 self.saves_running = self.saves_running.saturating_sub(1);
                 match result {
                     Ok(()) => {
                         self.original_kept = true;
                         self.save_failed = false;
                         self.saved_generation = self.saved_generation.max(generation);
+                        self.edits_covered_by_save = self.edits_covered_by_save.max(covered);
+                        if let Some(handle) = self.document() {
+                            self.last_known_stamp = handle.last_stamp();
+                        }
                     }
                     Err(error) => {
                         self.save_failed = true;
@@ -1510,13 +2172,14 @@ impl PdfWindow {
                 }
                 Task::none()
             }
-            Message::SavedNothing(generation) => {
+            Message::SavedNothing(generation, covered) => {
                 self.saves_running = self.saves_running.saturating_sub(1);
                 if self.save_failed {
                     // The failed write's edits are only in the window.
                     self.notice = Some(crate::fl!("pdf-save-unwritten"));
                 } else {
                     self.saved_generation = self.saved_generation.max(generation);
+                    self.edits_covered_by_save = self.edits_covered_by_save.max(covered);
                 }
                 Task::none()
             }
@@ -1539,10 +2202,24 @@ impl PdfWindow {
                 }
                 Task::none()
             }
-            Message::Overflow(bar) => {
-                self.overflow = bar;
+            #[cfg(target_os = "macos")]
+            Message::Menu(Some(Menu::Pages)) if self.overflow == Some(Bar::Main) => {
+                self.menu = Some(Menu::Pages);
                 Task::none()
             }
+            Message::Overflow(bar) => {
+                if self.overflow == Some(Bar::Main) && self.menu == Some(Menu::Pages) {
+                    self.menu = None;
+                }
+                self.overflow = bar;
+                #[cfg(target_os = "macos")]
+                if bar.is_some() {
+                    self.cancel_name_popover_if_not_renaming();
+                    return self.search_dropdown(false);
+                }
+                Task::none()
+            }
+            Message::Edit(_) if self.rename_in_progress() => Task::none(),
             Message::ToggleMarkupBar
             | Message::Menu(_)
             | Message::Edit(_)
@@ -1565,27 +2242,36 @@ impl PdfWindow {
             | Message::SaveSignature
             | Message::SignatureSaved(_)
             | Message::CancelSignature => self.markup_update(message),
+            Message::PageAction(_) if self.rename_in_progress() => Task::none(),
             Message::PageAction(action) => self.page_action(action),
             Message::PagesCopied(count, result) => {
                 self.pages_copied(count, result);
                 Task::none()
             }
+            Message::InsertChosen(_) if self.rename_in_progress() => Task::none(),
             Message::InsertChosen(Ok(paths)) => self.insert_files(paths),
             Message::InsertChosen(Err(error)) => {
                 self.notice = Some(crate::fl!("pdf-file-dialog-failed", error = error));
                 Task::none()
             }
+            Message::InsertRead(_) if self.rename_in_progress() => Task::none(),
             Message::InsertRead(result) => self.insert_read(result),
             Message::ThumbnailPressed(page) => self.thumbnail_pressed(page),
             Message::ThumbnailsMoved(point) => {
-                self.thumbnails_moved(point.y);
+                self.thumbnails_moved(point);
                 self.pointer_over_sidebar = self.drop_gap(point.y);
                 if self.moving_image() {
                     self.drop_hover = self.pointer_over_sidebar;
                 }
                 Task::none()
             }
+            Message::ThumbnailsViewportMoved(point) => {
+                self.thumbnails_viewport_moved(point);
+                Task::none()
+            }
             Message::ThumbnailsLeft => {
+                self.thumbnail_pointer = None;
+                self.thumbnail_viewport_pointer = None;
                 self.pointer_over_sidebar = None;
                 if self.moving_image() {
                     self.drop_hover = None;
@@ -1593,13 +2279,20 @@ impl PdfWindow {
                 Task::none()
             }
             Message::ThumbnailsReleased => self.thumbnails_released(),
+            Message::Export(message)
+                if self.rename_in_progress() && !matches!(message, ExportMessage::Done(_)) =>
+            {
+                Task::none()
+            }
             Message::Export(message) => self.export_update(message),
             Message::ConfirmRedactions(show) => {
                 self.redact_confirm = show;
                 Task::none()
             }
+            Message::ApplyRedactions if self.rename_in_progress() => Task::none(),
             Message::ApplyRedactions => self.apply_redactions(),
             Message::Unsaved(choice) => self.unsaved_choice(choice),
+            Message::DroppedPdfs(_) if self.rename_in_progress() => Task::none(),
             Message::DroppedPdfs(choice) => self.dropped_pdfs_choice(choice),
             Message::AnnotationRendered(result, gap, page, id, moving) => {
                 self.annotation_rendered(result, gap, page, id, moving)
@@ -1630,12 +2323,23 @@ impl PdfWindow {
             State::Opening(handle) | State::Locked { handle, .. } => handle.clone(),
             _ => return Task::none(),
         };
+        self.last_known_stamp = handle.last_stamp();
         if info.page_sizes.is_empty() {
             self.state = State::Failed(crate::fl!("pdf-no-pages"));
             return Task::none();
         }
+        self.pending_bookmark_titles.clear();
+        self.editing_bookmark = None;
         if let Some(store) = bookmarks::default_path() {
             self.bookmarks = BookmarkStore::load_from(&store).get(&self.path).to_vec();
+        }
+        if let Some(store) = prev_store::versions::VersionStore::default_location()
+            && let Err(error) = self.load_version_cleanup(&store, &self.path.clone())
+        {
+            self.notice = Some(crate::fl!(
+                "pages-forget-versions-failed",
+                error = error.to_string()
+            ));
         }
         let outline = handle.outline();
         self.state = State::Ready(Box::new(PdfViewer::new(handle, info, render_pool())));
@@ -1700,6 +2404,67 @@ impl PdfWindow {
     /// Handles a shortcut meant for this window. Returns `None` for actions
     /// that it does not handle.
     pub fn shortcut(&mut self, action: Action) -> Option<Task<Message>> {
+        if self.editing_bookmark.is_some() {
+            match action {
+                Action::Escape => {
+                    self.cancel_bookmark_rename();
+                    return Some(Task::none());
+                }
+                Action::HideSidebar
+                | Action::Thumbnails
+                | Action::Contents
+                | Action::NotesSidebar
+                | Action::BookmarksSidebar
+                | Action::Open
+                | Action::CloseWindow
+                | Action::Quit
+                | Action::Settings => {}
+                _ => return Some(Task::none()),
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            if self.tips {
+                match action {
+                    Action::FirstPage => return self.tips_key(&Key::Named(Named::Home)),
+                    Action::LastPage => return self.tips_key(&Key::Named(Named::End)),
+                    Action::Open
+                    | Action::CloseWindow
+                    | Action::Quit
+                    | Action::Settings
+                    | Action::ToggleFullscreen
+                    | Action::Escape => {}
+                    _ => return Some(Task::none()),
+                }
+            }
+            if self.customizing.is_some() {
+                if action == Action::Escape {
+                    if let Some(state) = &mut self.customizing
+                        && state.escape()
+                    {
+                        self.customizing = None;
+                    }
+                    return Some(Task::none());
+                }
+                if let Some(binding) = crate::shortcuts::binding(action)
+                    && !binding.command()
+                    && !binding.shift()
+                    && !binding.alt()
+                    && let Some(named) = binding.named()
+                    && let Some(task) = self.customize_key(&Key::Named(named), Modifiers::empty())
+                {
+                    return Some(task);
+                }
+                return match action {
+                    Action::Open
+                    | Action::CloseWindow
+                    | Action::Quit
+                    | Action::Settings
+                    | Action::ToggleFullscreen => None,
+                    _ => Some(Task::none()),
+                };
+            }
+        }
         // Marking up an image, the image window handles everything but
         // editing the markup.
         if self.image_mode
@@ -1718,6 +2483,8 @@ impl PdfWindow {
         {
             return None;
         }
+        #[cfg(target_os = "macos")]
+        let search_dropdown_shown = self.search_dropdown_shown();
         let State::Ready(viewer) = &mut self.state else {
             return None;
         };
@@ -1742,6 +2509,8 @@ impl PdfWindow {
                 self.redact_confirm = false;
                 Task::none()
             }
+            #[cfg(target_os = "macos")]
+            Action::Escape if self.name_popover.is_some() => self.update(Message::CloseNamePopover),
             Action::Copy => match viewer.copy_area() {
                 Some(task) => task.map(Message::Viewer),
                 None => viewer.copy_selection().map(Message::Viewer),
@@ -1752,13 +2521,11 @@ impl PdfWindow {
             }
             // The search so far chosen, so typing replaces it.
             Action::Find => {
-                self.search_focused = true;
-                self.pages_focus = false;
-                viewer.clear_page_selection();
-                Task::batch([
-                    operation::focus(self.search_id.clone()),
-                    operation::select_all(self.search_id.clone()),
-                ])
+                #[cfg(target_os = "macos")]
+                if self.search_compact.get() || self.rename_in_progress() {
+                    return Some(self.search_dropdown(true));
+                }
+                self.focus_search()
             }
             Action::FindNext => self.viewer_update(PdfMessage::NextMatch),
             Action::FindPrevious => self.viewer_update(PdfMessage::PreviousMatch),
@@ -1820,6 +2587,10 @@ impl PdfWindow {
             }
             Action::Escape if self.menu.is_some() => self.update(Message::Menu(None)),
             Action::Escape if self.overflow.is_some() => self.update(Message::Overflow(None)),
+            #[cfg(target_os = "macos")]
+            Action::Escape if self.tips => self.show_tips(false),
+            #[cfg(target_os = "macos")]
+            Action::Escape if search_dropdown_shown => self.search_dropdown(false),
             Action::Escape
                 if viewer.edit.text.is_some()
                     || viewer.edit.field.is_some()
@@ -1840,6 +2611,45 @@ impl PdfWindow {
             _ => return None,
         };
         Some(task)
+    }
+
+    fn focus_search(&mut self) -> Task<Message> {
+        let State::Ready(viewer) = &mut self.state else {
+            return Task::none();
+        };
+        self.search_focused = true;
+        self.pages_focus = false;
+        viewer.clear_page_selection();
+        Task::batch([
+            operation::focus(self.search_id.clone()),
+            operation::select_all(self.search_id.clone()),
+        ])
+    }
+
+    #[cfg(target_os = "macos")]
+    fn search_dropdown_shown(&self) -> bool {
+        self.search_compact.get() && (self.search_open.get() || self.search_focused)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn search_dropdown(&mut self, open: bool) -> Task<Message> {
+        if open {
+            if self.rename_in_progress() || self.customizing.is_some() || self.tips {
+                return Task::none();
+            }
+            self.overflow = None;
+            self.menu = None;
+            self.name_popover = None;
+            self.search_open.set(true);
+            self.focus_search()
+        } else {
+            self.search_open.set(false);
+            if std::mem::take(&mut self.search_focused) {
+                unfocus_widget(self.search_id.clone())
+            } else {
+                Task::none()
+            }
+        }
     }
 
     /// Pastes what the clipboard holds, whatever tool is chosen: an image
@@ -1873,26 +2683,6 @@ impl PdfWindow {
             // Without wl-clipboard, text still comes through iced.
             Err(_) => iced::clipboard::read().map(Message::PastedText),
         }
-    }
-
-    /// Adds or removes a bookmark, rereading the file first so other windows'
-    /// changes are kept.
-    fn toggle_bookmark(&mut self, page: usize) {
-        let State::Ready(viewer) = &self.state else {
-            return;
-        };
-        let title = bookmark_title(viewer, page);
-        let Some(store_path) = bookmarks::default_path() else {
-            self.notice = Some(crate::fl!("pdf-bookmarks-no-home"));
-            return;
-        };
-        let mut store = BookmarkStore::load_from(&store_path);
-        store.toggle(&self.path, page, title);
-        self.bookmarks = store.get(&self.path).to_vec();
-        self.notice = store
-            .save_to(&store_path)
-            .err()
-            .map(|error| crate::fl!("pdf-bookmarks-save-failed", error = error.to_string()));
     }
 
     fn toggle_slideshow(&mut self) -> Task<Message> {
@@ -1937,10 +2727,39 @@ impl PdfWindow {
     }
 
     /// Navigation and deletion keys.
+    #[cfg(target_os = "macos")]
+    pub fn customize_key(&mut self, key: &Key, modifiers: Modifiers) -> Option<Task<Message>> {
+        let state = self.customizing.as_ref()?;
+        if modifiers.control() || modifiers.alt() || modifiers.logo() {
+            return None;
+        }
+        if matches!(key.as_ref(), Key::Named(Named::Enter)) && !self.is_typing() {
+            return Some(self.customize(Customize::Done));
+        }
+        state
+            .takes_key(key)
+            .then(|| self.customize(Customize::Key(key.clone())))
+    }
+
     pub fn key(&mut self, key: &Key, modifiers: Modifiers) -> Option<Task<Message>> {
+        if self.editing_bookmark.is_some() {
+            return Some(Task::none());
+        }
+        #[cfg(target_os = "macos")]
+        if self.tips {
+            return self.tips_key(key);
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(task) = self.customize_key(key, modifiers) {
+            return Some(task);
+        }
         let State::Ready(viewer) = &self.state else {
             return None;
         };
+        #[cfg(target_os = "macos")]
+        if self.name_popover.is_some() {
+            return Some(Task::none());
+        }
         let deletes = matches!(key.as_ref(), Key::Named(Named::Delete | Named::Backspace));
         let page_command = if cfg!(target_os = "macos") {
             modifiers.logo() && !modifiers.control()
@@ -2071,20 +2890,26 @@ impl PdfWindow {
                     };
                 let markup = self.markup_bar.then(|| self.markup_toolbar(viewer));
                 #[cfg(target_os = "macos")]
-                let bars: Element<'_, Message> = iced::widget::column![
-                    self.toolbar(viewer),
-                    markup.unwrap_or_else(|| space().into()),
-                    iced::widget::stack![
+                let bars: Element<'_, Message> = iced::widget::stack![
+                    iced::widget::column![
+                        self.toolbar(viewer),
+                        self.customize_tray(viewer),
+                        markup.unwrap_or_else(|| space().into()),
                         container(iced::widget::row![
                             sidebar,
                             handle,
-                            self.canvas(viewer, None)
+                            iced::widget::stack![
+                                self.canvas(viewer, None),
+                                self.scrolled_edge(viewer),
+                            ]
+                            .width(Fill)
+                            .height(Fill),
                         ])
                         .height(Fill)
                         .width(Fill)
                         .style(ui::reading::paper),
-                        self.scrolled_edge(viewer),
-                    ]
+                    ],
+                    self.arrange_layer(viewer)
                 ]
                 .into();
                 #[cfg(not(target_os = "macos"))]
@@ -2163,6 +2988,10 @@ impl PdfWindow {
         } else if self.dropped_pdfs.is_some() {
             self.dropped_pdfs_dialog(full())
         } else {
+            #[cfg(target_os = "macos")]
+            if self.tips {
+                return iced::widget::stack![body, notice, self.tips_view(full())].into();
+            }
             space().into()
         };
         iced::widget::stack![body, notice, dialog].into()
@@ -2501,12 +3330,16 @@ impl PdfWindow {
                 component::tool(
                     Icon::Undo,
                     crate::fl!("pdf-undo"),
-                    history.can_undo().then(|| Message::Edit(EditMessage::Undo)),
+                    history
+                        .can_undo()
+                        .then_some(Message::ReadingShortcut(Action::Undo)),
                 ),
                 component::tool(
                     Icon::Redo,
                     crate::fl!("pdf-redo"),
-                    history.can_redo().then(|| Message::Edit(EditMessage::Redo)),
+                    history
+                        .can_redo()
+                        .then_some(Message::ReadingShortcut(Action::Redo)),
                 ),
             ])
         };
@@ -2858,15 +3691,14 @@ impl PdfWindow {
                                 )
                             });
                     column(thumbnails)
-                        .push(pages_ui::drop_marker(gap == Some(count)))
+                        .push(pages_ui::drop_marker(gap == Some(count), width))
                         .spacing(0)
                         .width(Fill)
                         .align_x(Center)
                 });
                 let list = mouse_area(container(list).width(Fill).padding([0, 16]))
-                    .on_move(Message::ThumbnailsMoved)
-                    .on_exit(Message::ThumbnailsLeft);
-                ui::probe::probe(
+                    .on_move(Message::ThumbnailsMoved);
+                mouse_area(ui::probe::probe(
                     self.sidebar_scroll(
                         component::scroll(list)
                             .on_scroll(Message::ThumbnailsScrolled)
@@ -2874,7 +3706,15 @@ impl PdfWindow {
                             .height(Fill),
                     ),
                     &self.thumbnails_bounds,
-                )
+                ))
+                .on_move(Message::ThumbnailsViewportMoved)
+                .on_exit(Message::ThumbnailsLeft)
+                .interaction(if self.reordering_thumbnails() {
+                    iced::mouse::Interaction::Grabbing
+                } else {
+                    iced::mouse::Interaction::None
+                })
+                .into()
             }
             Sidebar::Contents if !self.outline_loaded => {
                 component::empty_state(Icon::Toc, crate::fl!("pdf-loading"), "")
@@ -2893,39 +3733,7 @@ impl PdfWindow {
                     None => crate::fl!("pdf-no-bookmarks-detail-unbound"),
                 },
             ),
-            Sidebar::Bookmarks => self.sidebar_scroll(
-                component::scroll(
-                    column(self.bookmarks.iter().map(|bookmark| {
-                        let label =
-                            format!("{}  {}", viewer.page_label(bookmark.page), bookmark.title);
-                        row![
-                            component::content_list_row(
-                                Some(Icon::Bookmark),
-                                label,
-                                0.0,
-                                bookmark.page == viewer.current,
-                                Some(Message::Viewer(PdfMessage::GoTo {
-                                    page: bookmark.page,
-                                    point: None
-                                })),
-                            ),
-                            component::tip(
-                                ui::icon_button(Icon::Close)
-                                    .size(button::Size::ExtraSmall)
-                                    .on_press(Message::ToggleBookmark(bookmark.page)),
-                                crate::fl!("pdf-remove-bookmark")
-                            ),
-                        ]
-                        .spacing(4)
-                        .align_y(Center)
-                        .into()
-                    }))
-                    .spacing(2)
-                    .padding(12)
-                    .width(Fill),
-                )
-                .height(Fill),
-            ),
+            Sidebar::Bookmarks => self.bookmarks_view(viewer),
             Sidebar::Contents => {
                 let mut entries = Vec::new();
                 outline_entries(&viewer.info.outline, 0, viewer.current, &mut entries);
@@ -3000,13 +3808,17 @@ fn thumbnail(
             .width(width)
             .height(height)
             .border_radius(style::THUMBNAIL_RADIUS)
-            .opacity(if dragged { 0.4_f32 } else { 1.0 })
+            .opacity(if dragged { 0.45_f32 } else { 1.0 })
             .into(),
         None => container(space::horizontal())
             .width(width)
             .height(height)
-            .style(|_| container::Style {
-                background: Some(Color::WHITE.into()),
+            .style(move |_| container::Style {
+                background: Some(
+                    Color::WHITE
+                        .scale_alpha(if dragged { 0.45 } else { 1.0 })
+                        .into(),
+                ),
                 border: iced::border::rounded(style::THUMBNAIL_RADIUS),
                 ..container::Style::default()
             })
@@ -3018,9 +3830,20 @@ fn thumbnail(
     } else {
         viewer.selected_pages.contains(&page) || viewer.result_highlights.contains(&page)
     };
-    let framed = container(picture)
-        .padding(style::THUMBNAIL_RING)
-        .style(move |theme: &iced::Theme| style::thumbnail(theme, selected));
+    let framed =
+        container(picture)
+            .padding(style::THUMBNAIL_RING)
+            .style(move |theme: &iced::Theme| {
+                if dragged {
+                    container::Style::default().border(
+                        iced::border::rounded(style::THUMBNAIL_RADIUS + style::THUMBNAIL_RING)
+                            .width(1.5)
+                            .color(ui::reading::accent(theme).scale_alpha(0.45)),
+                    )
+                } else {
+                    style::thumbnail(theme, selected)
+                }
+            });
     let label = ui::styled(viewer.page_label(page), Type::LabelMedium);
     let label = if current {
         label.style(style::primary_text)
@@ -3028,10 +3851,9 @@ fn thumbnail(
         label.style(style::on_surface_variant)
     };
     column![
-        pages_ui::drop_marker(marker),
+        pages_ui::drop_marker(marker, width),
         mouse_area(column![framed, label].align_x(Center).spacing(4))
-            .on_press(Message::ThumbnailPressed(page))
-            .interaction(iced::mouse::Interaction::Idle),
+            .on_press(Message::ThumbnailPressed(page)),
     ]
     .align_x(Center)
     .spacing(4)
@@ -3070,28 +3892,6 @@ fn outline_entries<'a>(
         );
         outline_entries(&item.children, depth + 1, current, entries);
     }
-}
-
-/// The title of the last outline entry starting at or before `page`, or the
-/// page label.
-fn bookmark_title(viewer: &PdfViewer, page: usize) -> String {
-    fn walk<'a>(items: &'a [OutlineItem], page: usize, best: &mut Option<(usize, &'a str)>) {
-        for item in items {
-            if let Some(LinkTarget::Page { index, .. }) = item.target
-                && index <= page
-                && best.is_none_or(|(best_index, _)| index >= best_index)
-            {
-                *best = Some((index, &item.title));
-            }
-            walk(&item.children, page, best);
-        }
-    }
-    let mut best = None;
-    walk(&viewer.info.outline, page, &mut best);
-    best.map_or_else(
-        || crate::fl!("pdf-bookmark-page", page = viewer.page_label(page)),
-        |(_, title)| title.to_owned(),
-    )
 }
 
 /// Unfocus only the named widget if it is still focused when the operation
@@ -3142,6 +3942,7 @@ fn resolve_page(input: &str, viewer: &PdfViewer) -> Option<usize> {
 #[cfg(all(test, target_os = "macos"))]
 pub(super) mod tests {
     use super::*;
+    use crate::pdf::viewer::fixture;
     pub(super) fn test_output<T>(task: iced::Task<T>) -> T {
         use iced::futures::{StreamExt, executor::block_on};
         let mut stream = iced_runtime::task::into_stream(task).expect("expected a task");
@@ -3163,9 +3964,9 @@ pub(super) mod tests {
         // a write and receiving a write error both leave its generation unpaid.
         let _ = pdf.perform_request(Request::Changed);
         assert!(!pdf.share_status().permits(true));
-        let _ = pdf.update(Message::Saved(1, Err("write failed".into())));
+        let _ = pdf.update(Message::Saved(1, 0, Err("write failed".into())));
         assert!(!pdf.share_status().permits(true));
-        let _ = pdf.update(Message::Saved(1, Ok(())));
+        let _ = pdf.update(Message::Saved(1, 0, Ok(())));
         assert!(pdf.share_status().permits(true));
 
         let path = dir.path().join("image.png");
@@ -3240,6 +4041,241 @@ pub(super) mod tests {
         assert!(!image.request_close());
     }
 
+    fn open_fixture(bytes: Vec<u8>) -> (tempfile::TempDir, PdfWindow) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fixture.pdf");
+        std::fs::write(&path, bytes).unwrap();
+        let (mut pdf, task) = PdfWindow::open(path);
+        let _ = pdf.update(test_output(task));
+        (dir, pdf)
+    }
+
+    #[test]
+    fn undoing_and_redoing_a_page_move_keeps_the_thumbnail_view() {
+        let mut objects = vec![b"<< /Type /Catalog /Pages 2 0 R >>".to_vec()];
+        let kids = (3..15)
+            .map(|n| format!("{n} 0 R"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        objects.push(format!("<< /Type /Pages /Kids [{kids}] /Count 12 >>").into_bytes());
+        objects.extend((3..15).map(|n| {
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 {}] >>",
+                77 + n
+            )
+            .into_bytes()
+        }));
+        let (_dir, mut pdf) = open_fixture(fixture::assemble_pdf(&objects));
+        let _ = pdf.update(Message::ShowSidebar(Some(Sidebar::Thumbnails)));
+        let view = (800.0, 500.0);
+        pdf.thumbnails_view = view;
+        let original = pdf.viewer().unwrap().info.page_sizes.clone();
+        let moved = test_output(pdf.viewer_mut().unwrap().move_pages(&[10], 12));
+        let _ = pdf.update(Message::Viewer(moved));
+        assert_ne!(pdf.viewer().unwrap().info.page_sizes, original);
+        let after_move = pdf.thumbnails_view;
+
+        // The document is on page one while the reader looks down the sidebar.
+        let _ = pdf.update(Message::Viewer(PdfMessage::GoTo {
+            page: 0,
+            point: None,
+        }));
+        pdf.thumbnails_view = view;
+        let undo = test_output(pdf.shortcut(Action::Undo).unwrap());
+        let thumbnails = all_outputs(pdf.update(undo));
+        assert_eq!(pdf.viewer().unwrap().current, 0);
+        assert_eq!(pdf.viewer().unwrap().info.page_sizes, original);
+        assert_eq!(pdf.thumbnails_view, view, "Undo followed page one");
+        assert_eq!(after_move, view, "the move followed the selected page");
+        assert!(
+            thumbnails.iter().any(|message| matches!(
+                message,
+                Message::Viewer(PdfMessage::Fresh(_, message))
+                    if matches!(message.as_ref(), PdfMessage::DisplayReady(7.., Some(_)))
+            )),
+            "the sidebar did not refresh where it was scrolled"
+        );
+
+        let redo = test_output(pdf.shortcut(Action::Redo).unwrap());
+        let _ = pdf.update(redo);
+        assert_eq!(pdf.thumbnails_view, view);
+        assert_ne!(pdf.viewer().unwrap().info.page_sizes, original);
+
+        let _ = pdf.update(Message::Viewer(PdfMessage::GoTo {
+            page: 11,
+            point: None,
+        }));
+        assert!(pdf.thumbnails_view.0 > view.0, "a page jump still follows");
+    }
+
+    // On macOS, the generic markup bar with its own history buttons is
+    // used by image markup. Build that toolbar without opening a window.
+    fn markup_bar_button(pdf: &PdfWindow, action: Action) -> Message {
+        use iced::advanced::{clipboard, renderer::Headless};
+        use iced::futures::executor::block_on;
+        use iced::{Event, Point, Size, mouse};
+        use iced_runtime::user_interface::UserInterface;
+        let mut renderer = block_on(iced::Renderer::new(
+            ui::font::TEXT,
+            iced::Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .unwrap();
+        let size = Size::new(1100.0, markup_ui::MARKUP_BAR_HEIGHT);
+        let mut toolbar = UserInterface::build(
+            pdf.markup_toolbar(pdf.viewer().unwrap()),
+            size,
+            Default::default(),
+            &mut renderer,
+        );
+        let from_right = if action == Action::Undo { 72.0 } else { 28.0 };
+        let center = Point::new(size.width - from_right, size.height / 2.0);
+        let mut messages = vec![];
+        let _ = toolbar.update(
+            &[
+                Event::Mouse(mouse::Event::CursorMoved { position: center }),
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+            ],
+            mouse::Cursor::Available(center),
+            &mut renderer,
+            &mut clipboard::Null,
+            &mut messages,
+        );
+        assert!(
+            matches!(messages.as_slice(), [Message::ReadingShortcut(found)] if *found == action),
+            "{messages:?}"
+        );
+        messages.pop().unwrap()
+    }
+
+    fn draft_survives_document_undo_and_redo(form: bool) {
+        use crate::pdf::viewer::editing::{AgentEdit, FieldEdit, TextEdit};
+        use iced::advanced::text::editor::{Action as TextAction, Edit as TextChange};
+        use iced::futures::executor::block_on;
+        use prev_pdf::annotation::{Annotation, Kind};
+        use prev_pdf::geometry::Rect;
+
+        let (_dir, mut pdf) = open_fixture(fixture::form_fixture());
+        let mut earlier = Annotation::new("earlier", Kind::Note, Rect::new(20., 20., 50., 50.));
+        earlier.contents = "Earlier grade".into();
+        let draft = Annotation::new("draft", Kind::Note, Rect::new(80., 20., 110., 50.));
+        let expendable = Annotation::new("redo", Kind::Note, Rect::new(140., 20., 170., 50.));
+        for annotation in [earlier, draft.clone(), expendable] {
+            let task = pdf.update(Message::Edit(EditMessage::Agent(Box::new(
+                AgentEdit::Add {
+                    page: 0,
+                    annotation,
+                },
+            ))));
+            deliver(&mut pdf, all_outputs(task));
+        }
+        let undo = pdf.shortcut(Action::Undo).unwrap();
+        deliver(&mut pdf, all_outputs(undo));
+        let get_markup = |handle: &DocumentHandle| flatten(block_on(handle.markup(0))).unwrap();
+        let field = || {
+            get_markup(pdf.document().unwrap())
+                .fields
+                .into_iter()
+                .find(|field| field.name == "name")
+                .unwrap()
+        };
+        let typing = if form {
+            let field = field();
+            pdf.viewer_mut().unwrap().edit.field = Some(FieldEdit {
+                page: 0,
+                value: field.value.clone(),
+                field,
+            });
+            EditMessage::FieldInput("Typed grade".into())
+        } else {
+            pdf.viewer_mut().unwrap().edit.text = Some(TextEdit {
+                page: 0,
+                annotation: draft,
+                content: iced::widget::text_editor::Content::new(),
+                runs: vec![],
+                fresh: true,
+            });
+            EditMessage::TextAction(TextAction::Edit(TextChange::Paste(Arc::new(
+                "Typed grade".into(),
+            ))))
+        };
+        let _ = pdf.update(Message::Edit(typing));
+
+        let key = Key::Character("z".into());
+        for (action, modifiers) in [
+            (Action::Undo, Modifiers::LOGO),
+            (Action::Redo, Modifiers::LOGO | Modifiers::SHIFT),
+        ] {
+            // The reading bar and More use this dispatch. Native Undo and
+            // Redo resolve the shortcut and then call the same handler.
+            let _ = pdf.update(Message::ReadingShortcut(action));
+            let keyboard = crate::shortcuts::lookup(&key, modifiers).unwrap();
+            assert_eq!(keyboard, action);
+            let _ = pdf.shortcut(keyboard).unwrap();
+
+            pdf.image_mode = true;
+            let markup = markup_bar_button(&pdf, action);
+            let _ = pdf.update(markup);
+            pdf.image_mode = false;
+
+            assert_eq!(pdf.viewer().unwrap().edit.field.is_some(), form);
+            assert_eq!(pdf.viewer().unwrap().edit.text.is_some(), !form);
+        }
+        let direct = if form {
+            EditMessage::Redo
+        } else {
+            EditMessage::Undo
+        };
+        let task = pdf.update(Message::Edit(direct));
+        deliver(&mut pdf, all_outputs(task));
+        let close = pdf.save_everything();
+        let results = all_outputs(close);
+        assert!(
+            results
+                .iter()
+                .any(|message| matches!(message, Message::Saved(_, _, Ok(()))))
+        );
+        let (reopened, ready) = DocumentHandle::open(engine(), pdf.path.clone());
+        assert!(matches!(
+            flatten(block_on(ready)).unwrap(),
+            Opened::Ready(_)
+        ));
+        let markup = get_markup(&reopened);
+        assert!(
+            markup
+                .annotations
+                .iter()
+                .any(|a| a.id == "earlier" && a.contents == "Earlier grade")
+        );
+        assert!(!markup.annotations.iter().any(|a| a.id == "redo"));
+        if form {
+            assert!(
+                markup
+                    .fields
+                    .iter()
+                    .any(|field| field.name == "name" && field.value == "Typed grade")
+            );
+        } else {
+            assert!(
+                markup
+                    .annotations
+                    .iter()
+                    .any(|a| a.id == "draft" && a.contents == "Typed grade")
+            );
+        }
+    }
+
+    #[test]
+    fn typing_a_note_survives_document_undo() {
+        draft_survives_document_undo_and_redo(false);
+    }
+
+    #[test]
+    fn typing_a_form_value_survives_document_redo() {
+        draft_survives_document_undo_and_redo(true);
+    }
+
     /// Asks `pdf` for an export to `name` in `dir` with the dialog's
     /// `choices`, and runs it, giving the messages it ends with, not yet
     /// delivered.
@@ -3291,7 +4327,7 @@ pub(super) mod tests {
             assert!(pdf.share_status().permits(true), "{name}");
             // Every edit written: the generations are equal throughout.
             let _ = pdf.perform_request(Request::Changed);
-            let _ = pdf.update(Message::Saved(1, Ok(())));
+            let _ = pdf.update(Message::Saved(1, 0, Ok(())));
             assert!(pdf.share_status().permits(true), "{name}");
             let done = export_with(&mut pdf, &dir, &choices, "out.pdf");
             assert_eq!(pdf.share_status().permits(true), shareable, "{name}");
@@ -3302,7 +4338,7 @@ pub(super) mod tests {
             assert_eq!(status.permits(true), shareable, "{name}");
             // Later edits, saves and exports never turn it back on.
             let _ = pdf.perform_request(Request::Changed);
-            let _ = pdf.update(Message::Saved(2, Ok(())));
+            let _ = pdf.update(Message::Saved(2, 0, Ok(())));
             let done = export_with(
                 &mut pdf,
                 &dir,
@@ -3337,7 +4373,7 @@ pub(super) mod tests {
         pdf.note_whole_export();
         assert!(!pdf.share_status().permits(true));
         let _ = pdf.perform_request(Request::Changed);
-        let _ = pdf.update(Message::Saved(1, Ok(())));
+        let _ = pdf.update(Message::Saved(1, 0, Ok(())));
         assert!(!pdf.share_status().permits(true));
     }
 

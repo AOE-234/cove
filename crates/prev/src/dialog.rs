@@ -322,7 +322,7 @@ fn path_from_bytes(bytes: Vec<u8>) -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
 }
 
-/// `/C:/Users/...` from a `file:///C:/Users/...` URI becomes `C:/Users/...`.
+/// `/C:/Profiles/...` from a `file:///C:/Profiles/...` URI becomes `C:/Profiles/...`.
 #[cfg(not(unix))]
 fn path_from_bytes(bytes: Vec<u8>) -> Option<PathBuf> {
     let path = String::from_utf8(bytes).ok()?;

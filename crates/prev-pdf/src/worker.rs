@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 use futures_channel::{mpsc as stream, oneshot};
@@ -228,6 +228,10 @@ pub enum SearchEvent {
     Finished,
 }
 
+/// Filled by the document thread before processing the next edit. An undo
+/// queued while a removal reply is in flight can still use the exact object.
+pub type RemovalToken = Arc<OnceLock<Removed>>;
+
 /// A change to a page's annotations or form fields.
 #[derive(Debug, Clone)]
 pub enum Edit {
@@ -235,6 +239,8 @@ pub enum Edit {
     Update(Annotation, Option<StampContent>),
     Remove(String),
     Restore(Removed),
+    RemoveForUndo(String, RemovalToken),
+    RestoreAfterRemoval(RemovalToken),
     SetField { id: i32, value: String },
 }
 
@@ -319,7 +325,7 @@ pub struct Restructured {
 }
 
 /// The revision of the file used to open or last save a document.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileStamp {
     pub len: u64,
     #[cfg(unix)]
@@ -366,6 +372,25 @@ pub type GuardedWriter = Box<
     dyn FnOnce(&[u8], Option<&FileStamp>) -> std::result::Result<Option<FileStamp>, String> + Send,
 >;
 
+/// Outcome of a rename performed on the document thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RenameMove {
+    /// The file moved to `path`, which now has `identity`.
+    Moved {
+        path: PathBuf,
+        identity: Option<FileStamp>,
+    },
+    /// The rename was refused or failed safely; the file stays at its old path.
+    Refused(String),
+    /// The file changed before or during the move: stop further writes so prev never
+    /// writes over the wrong file.
+    Stopped(String),
+}
+
+/// Moves the document's file on the document thread, given its current path
+/// and the identity recorded when it was opened or last saved.
+pub type Renamer = Box<dyn FnOnce(&std::path::Path, Option<FileStamp>) -> RenameMove + Send>;
+
 /// Annotations of every page that has any.
 pub type DocumentAnnotations = Vec<(usize, Vec<Annotation>)>;
 
@@ -382,6 +407,8 @@ enum Request {
     Edit(usize, Box<Edit>, oneshot::Sender<Result<Edited>>),
     Save(GuardedWriter, oneshot::Sender<Result<()>>),
     DiskMatchesOpened(oneshot::Sender<bool>),
+    StopWrites,
+    Rename(Renamer, oneshot::Sender<Result<RenameMove>>),
     Pages(PageEdit, oneshot::Sender<Result<Restructured>>),
     Extract(Vec<usize>, oneshot::Sender<Result<Vec<u8>>>),
     Lift(usize, String, oneshot::Sender<Result<Lifted>>),
@@ -411,6 +438,7 @@ enum Request {
 #[derive(Clone)]
 pub struct DocumentHandle {
     requests: mpsc::Sender<Request>,
+    stamp: Arc<Mutex<Option<FileStamp>>>,
 }
 
 impl std::fmt::Debug for DocumentHandle {
@@ -427,6 +455,8 @@ impl DocumentHandle {
     ) -> (Self, oneshot::Receiver<Result<Opened>>) {
         let (requests, receiver) = mpsc::channel();
         let (opened_sender, opened) = oneshot::channel();
+        let shared_stamp = Arc::new(Mutex::new(None));
+        let worker_stamp = Arc::clone(&shared_stamp);
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -441,7 +471,7 @@ impl DocumentHandle {
                         return;
                     }
                 };
-                let mut thread = DocumentThread::new(document, engine, path, stamp);
+                let mut thread = DocumentThread::new(document, engine, path, stamp, worker_stamp);
                 let _ = opened_sender.send(if thread.document.needs_password() {
                     Ok(Opened::NeedsPassword)
                 } else {
@@ -450,7 +480,22 @@ impl DocumentHandle {
                 thread.run(receiver);
             })
             .expect("spawn document thread");
-        (Self { requests }, opened)
+        (
+            Self {
+                requests,
+                stamp: shared_stamp,
+            },
+            opened,
+        )
+    }
+
+    /// The on-disk identity last recorded when the document opened, saved, or
+    /// renamed.
+    pub fn last_stamp(&self) -> Option<FileStamp> {
+        *self
+            .stamp
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
     }
 
     fn request<T>(&self, make: impl FnOnce(oneshot::Sender<T>) -> Request) -> oneshot::Receiver<T> {
@@ -508,6 +553,18 @@ impl DocumentHandle {
     /// Saves as in [`Self::save`], with the expected revision for the writer.
     pub fn save_guarded(&self, write: GuardedWriter) -> oneshot::Receiver<Result<()>> {
         self.request(|sender| Request::Save(write, sender))
+    }
+
+    /// Runs a file rename on the document thread, serialized with saves so no
+    /// save can run during the move.
+    pub fn rename(&self, move_file: Renamer) -> oneshot::Receiver<Result<RenameMove>> {
+        self.request(|sender| Request::Rename(move_file, sender))
+    }
+
+    /// Stops writes to the original after the window detects a disk conflict.
+    /// The open document stays available for edits and recovery exports.
+    pub fn stop_writes(&self) {
+        let _ = self.requests.send(Request::StopWrites);
     }
 
     /// Whether the path still holds the revision opened or last saved.
@@ -598,6 +655,7 @@ struct DocumentThread {
     engine: Arc<dyn Engine>,
     path: PathBuf,
     expected_stamp: Option<FileStamp>,
+    shared_stamp: Arc<Mutex<Option<FileStamp>>>,
     /// The password that unlocked the document, to open it again.
     password: Option<String>,
     displays: HashMap<usize, Arc<dyn PageDisplay>>,
@@ -615,12 +673,17 @@ impl DocumentThread {
         engine: Arc<dyn Engine>,
         path: PathBuf,
         expected_stamp: Option<FileStamp>,
+        shared_stamp: Arc<Mutex<Option<FileStamp>>>,
     ) -> Self {
+        *shared_stamp
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = expected_stamp;
         Self {
             document,
             engine,
             path,
             expected_stamp,
+            shared_stamp,
             password: None,
             displays: HashMap::new(),
             recent: VecDeque::new(),
@@ -681,6 +744,19 @@ impl DocumentThread {
             }
             Edit::Remove(id) => removed = Some(self.document.remove_annotation(page, id)?),
             Edit::Restore(removed) => self.document.restore_annotation(page, removed)?,
+            Edit::RemoveForUndo(id, token) => {
+                let object = self.document.remove_annotation(page, id)?;
+                let _ = token.set(object.clone());
+                removed = Some(object);
+            }
+            Edit::RestoreAfterRemoval(token) => {
+                let object = token.get().ok_or_else(|| {
+                    Error::Engine(
+                        "the annotation could not be restored because removal failed".into(),
+                    )
+                })?;
+                self.document.restore_annotation(page, object)?;
+            }
             Edit::SetField { id, value } => self.document.set_field(page, *id, value)?,
         }
         // The cached display shows the page as it was.
@@ -737,9 +813,35 @@ impl DocumentThread {
             self.recent.clear();
             Error::Write(error)
         })?;
-        self.expected_stamp = new_stamp;
+        self.set_expected_stamp(new_stamp);
         self.edited = false;
         Ok(())
+    }
+
+    fn set_expected_stamp(&mut self, stamp: Option<FileStamp>) {
+        self.expected_stamp = stamp;
+        *self
+            .shared_stamp
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = stamp;
+    }
+
+    fn rename(&mut self, move_file: Renamer) -> Result<RenameMove> {
+        if let Some(stop) = self.stopped {
+            return Err(Error::WritesStopped(stop));
+        }
+        let outcome = move_file(&self.path, self.expected_stamp);
+        match &outcome {
+            RenameMove::Moved { path, identity } => {
+                self.path = path.clone();
+                self.set_expected_stamp(*identity);
+            }
+            RenameMove::Stopped(_) => {
+                self.stopped = Some(WriteStop::Failed);
+            }
+            RenameMove::Refused(_) => {}
+        }
+        Ok(outcome)
     }
 
     /// The document `bytes` hold, if it opens without repair, asks for the
@@ -969,6 +1071,12 @@ impl DocumentThread {
             Request::Save(write, reply) => {
                 let _ = reply.send(self.save(write));
             }
+            Request::Rename(move_file, reply) => {
+                let _ = reply.send(self.rename(move_file));
+            }
+            Request::StopWrites => {
+                self.stopped.get_or_insert(WriteStop::Failed);
+            }
             Request::DiskMatchesOpened(reply) => {
                 let _ = reply.send(FileStamp::of_path(&self.path).ok() == self.expected_stamp);
             }
@@ -1050,4 +1158,136 @@ impl DocumentThread {
 /// Maps a failed or cancelled future result into the engine error type.
 pub fn flatten<T>(result: std::result::Result<Result<T>, Canceled>) -> Result<T> {
     result.unwrap_or_else(|_| Err(Error::Closed))
+}
+
+#[cfg(all(test, unix))]
+mod identity_tests {
+    use super::*;
+    use crate::annotation::{Annotation, Kind, new_id};
+    use crate::mupdf_engine::MupdfEngine;
+    use futures::executor::block_on;
+
+    fn sample_pdf() -> Vec<u8> {
+        let mut doc = crate::PictureDocument::new();
+        let bitmap = Bitmap {
+            width: 8,
+            height: 8,
+            pixels: vec![255; 8 * 8 * 4],
+        };
+        doc.add(
+            &bitmap,
+            Size::new(200.0, 200.0),
+            Rect::new(0.0, 0.0, 200.0, 200.0),
+        )
+        .unwrap();
+        doc.finish().unwrap()
+    }
+
+    #[test]
+    fn worker_records_identity_at_open_and_after_save_and_updates_on_rename() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("paper.pdf");
+        let new = dir.path().join("graded.pdf");
+        std::fs::write(&old, sample_pdf()).unwrap();
+        let open_id = FileStamp::of_path(&old).unwrap();
+
+        let (handle, opened) = DocumentHandle::open(Arc::new(MupdfEngine), old.clone());
+        assert!(matches!(flatten(block_on(opened)), Ok(Opened::Ready(_))));
+        assert_eq!(handle.last_stamp(), Some(open_id));
+
+        // First rename probe sees the identity recorded at open.
+        let seen = flatten(block_on(handle.rename(Box::new(move |path, identity| {
+            assert_eq!(path, old.as_path());
+            assert_eq!(identity, Some(open_id));
+            RenameMove::Refused("probe".into())
+        }))))
+        .unwrap();
+        assert_eq!(seen, RenameMove::Refused("probe".into()));
+
+        // An edit + save replaces the file atomically (new inode/size) and refreshes identity.
+        let mut note = Annotation::new(new_id(), Kind::Note, Rect::new(10.0, 10.0, 40.0, 40.0));
+        note.contents = "95".into();
+        flatten(block_on(handle.edit(0, Edit::Add(note, None)))).unwrap();
+        let old_for_save = dir.path().join("paper.pdf");
+        flatten(block_on(handle.save_guarded(Box::new(
+            move |bytes, expected| {
+                assert_eq!(expected, Some(&open_id));
+                let tmp = old_for_save.with_extension("tmp");
+                std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+                std::fs::rename(&tmp, &old_for_save).map_err(|e| e.to_string())?;
+                FileStamp::of_path(&old_for_save)
+                    .map(Some)
+                    .map_err(|e| e.to_string())
+            },
+        ))))
+        .unwrap();
+        let saved_id = FileStamp::of_path(&dir.path().join("paper.pdf")).unwrap();
+        assert_ne!(saved_id.ino, open_id.ino);
+        assert_eq!(handle.last_stamp(), Some(saved_id));
+
+        // Move the file via Request::Rename and confirm worker path + identity update.
+        let new_for_move = new.clone();
+        let moved = flatten(block_on(handle.rename(Box::new(move |path, identity| {
+            assert_eq!(identity, Some(saved_id));
+            std::fs::rename(path, &new_for_move).unwrap();
+            let after = FileStamp::of_path(&new_for_move).unwrap();
+            RenameMove::Moved {
+                path: new_for_move,
+                identity: Some(after),
+            }
+        }))))
+        .unwrap();
+        let moved_id = FileStamp::of_path(&new).unwrap();
+        assert_eq!(
+            moved,
+            RenameMove::Moved {
+                path: new.clone(),
+                identity: Some(moved_id),
+            }
+        );
+        assert_eq!(handle.last_stamp(), Some(moved_id));
+        assert!(block_on(handle.disk_matches_opened()).unwrap());
+
+        // A subsequent rename sees the new path and updated identity.
+        let new_check = new.clone();
+        let probe = flatten(block_on(handle.rename(Box::new(move |path, identity| {
+            assert_eq!(path, new_check.as_path());
+            assert_eq!(identity, Some(moved_id));
+            RenameMove::Refused("ok".into())
+        }))))
+        .unwrap();
+        assert_eq!(probe, RenameMove::Refused("ok".into()));
+    }
+
+    #[test]
+    fn rename_stopped_latches_writes_stopped_on_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("paper.pdf");
+        std::fs::write(&path, sample_pdf()).unwrap();
+
+        let (handle, opened) = DocumentHandle::open(Arc::new(MupdfEngine), path.clone());
+        assert!(matches!(flatten(block_on(opened)), Ok(Opened::Ready(_))));
+
+        let stopped =
+            flatten(block_on(handle.rename(Box::new(|_, _| {
+                RenameMove::Stopped("swap detected".into())
+            }))))
+            .unwrap();
+        assert_eq!(stopped, RenameMove::Stopped("swap detected".into()));
+
+        // A later edit and save must refuse with WritesStopped(Failed) without calling Writer.
+        let mut note = Annotation::new(new_id(), Kind::Note, Rect::new(10.0, 10.0, 40.0, 40.0));
+        note.contents = "99".into();
+        flatten(block_on(handle.edit(0, Edit::Add(note, None)))).unwrap();
+        let result = flatten(block_on(handle.save(Box::new(|_| {
+            panic!("writer must not be called after RenameMove::Stopped");
+        }))));
+        assert_eq!(result, Err(Error::WritesStopped(WriteStop::Failed)));
+
+        // Another rename also refuses with WritesStopped(Failed).
+        let again = flatten(block_on(handle.rename(Box::new(|_, _| {
+            panic!("renamer must not be called after WritesStopped");
+        }))));
+        assert_eq!(again, Err(Error::WritesStopped(WriteStop::Failed)));
+    }
 }

@@ -253,6 +253,29 @@ impl Previews {
         self.revealed.insert(path);
     }
 
+    /// Drop every cached, queued, running, and revealed entry for a file that
+    /// no longer lives at `path` (for example after a rename).
+    pub(in crate::app) fn forget(&mut self, path: &Path) {
+        self.order.retain(|key| key.path != path);
+        self.made.retain(|key, value| {
+            if key.path != path {
+                return true;
+            }
+            self.bytes -= value.as_ref().map_or(0, |v| pixel_bytes(&v.handle));
+            false
+        });
+        self.failed.retain(|k, _| k.path != path);
+        self.tries.retain(|k, _| k.path != path);
+        self.counted.retain(|k| k.path != path);
+        self.waiting.retain(|k| k.path != path);
+        for (key, cancel) in &self.running {
+            if key.path == path {
+                cancel.store(true, Ordering::Relaxed);
+            }
+        }
+        self.revealed.remove(path);
+    }
+
     pub(in crate::app) fn tile_revealed(&self, path: &Path) -> bool {
         self.revealed.contains(path)
     }

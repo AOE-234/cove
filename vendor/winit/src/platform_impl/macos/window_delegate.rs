@@ -1182,16 +1182,14 @@ impl WindowDelegate {
             Cursor::Custom(cursor) => cursor.inner.0,
         };
 
-        if view.cursor_icon() == cursor {
-            return;
+        if view.cursor_icon() != cursor {
+            view.set_cursor_icon(cursor.clone());
+            self.window().invalidateCursorRectsForView(&view);
         }
-
-        view.set_cursor_icon(cursor.clone());
-        self.window().invalidateCursorRectsForView(&view);
         // AppKit applies cursor rects only when the mouse moves, and not at
         // all while a button is held, so a cursor changed by a key or a
         // press would wait; set it now when the pointer is over the view.
-        if view.cursor_visible() {
+        if view.cursor_visible() && super::view::window_under_pointer(self.window()) {
             let mouse = unsafe { self.window().mouseLocationOutsideOfEventStream() };
             let point = view.convertPoint_fromView(mouse, None);
             let size = view.bounds().size;

@@ -36,6 +36,8 @@ mod preview_open;
 mod previews_switch;
 #[cfg(target_os = "macos")]
 mod reading_assistant;
+#[cfg(all(test, target_os = "macos"))]
+mod rename_tests;
 #[cfg(all(test, unix))]
 mod save_tests;
 mod settings_view;
@@ -55,13 +57,22 @@ fn app_id() -> String {
 }
 
 /// The document window of `windows` showing the file at `path`, if any:
-/// as its document, or among its images.
+/// as its document, as its in-flight rename destination, or among its images.
 fn showing(windows: &BTreeMap<window::Id, Window>, path: &Path) -> Option<window::Id> {
     windows
         .iter()
         .find_map(|(id, window)| match &window.content {
             Content::Document(document)
                 if document.path == path
+                    || document
+                        .pdf
+                        .as_deref()
+                        .and_then(PdfWindow::pending_rename_target)
+                        .is_some_and(|target| {
+                            target == path
+                                || prev_store::paths::canonical(target)
+                                    == prev_store::paths::canonical(path)
+                        })
                     || document
                         .images
                         .as_ref()
@@ -77,13 +88,19 @@ fn showing(windows: &BTreeMap<window::Id, Window>, path: &Path) -> Option<window
 #[cfg(target_os = "macos")]
 fn shown_documents(windows: &BTreeMap<window::Id, Window>) -> impl Iterator<Item = &Path> {
     windows.values().flat_map(|window| {
-        let (path, images) = match &window.content {
-            Content::Document(document) => {
-                (Some(document.path.as_path()), document.images.as_deref())
-            }
-            Content::Start(_) => (None, None),
+        let (path, pending, images) = match &window.content {
+            Content::Document(document) => (
+                Some(document.path.as_path()),
+                document
+                    .pdf
+                    .as_deref()
+                    .and_then(PdfWindow::pending_rename_target),
+                document.images.as_deref(),
+            ),
+            Content::Start(_) => (None, None, None),
         };
         path.into_iter()
+            .chain(pending)
             .chain(images.into_iter().flat_map(|images| images.paths()))
     })
 }
@@ -177,6 +194,13 @@ pub struct Prev {
     close_waits: u64,
     /// Quit was chosen: prev ends once every window's edits are written.
     quitting: bool,
+    /// AppKit asked to quit. Its request needs a reply even if a menu
+    /// quit was already waiting for the same documents.
+    system_terminating: bool,
+    system_quit_ticket: u64,
+    system_quit_check_queued: bool,
+    #[cfg(all(test, target_os = "macos"))]
+    system_quit_replies: Vec<bool>,
     /// The window whose edits File > Share is writing before it hands the
     /// file over, with the number of the wait.
     #[cfg(target_os = "macos")]
@@ -322,19 +346,10 @@ fn may_keep(window: &Window) -> Option<u64> {
 /// allows; every other window starts afresh at the top, as the installed
 /// build always did.
 fn keep_scrolling(window: &Window) -> Option<u64> {
-    use std::hash::{Hash, Hasher};
-    let Content::Document(Document {
-        path,
-        pdf: Some(pdf),
-        ..
-    }) = &window.content
-    else {
+    let Content::Document(Document { pdf: Some(pdf), .. }) = &window.content else {
         return None;
     };
-    let shown = pdf.place_to_keep()?;
-    let mut hasher = std::hash::DefaultHasher::new();
-    (path, shown).hash(&mut hasher);
-    Some(hasher.finish())
+    pdf.place_to_keep()
 }
 
 /// A path as the settings dialog shows it, with `~` for the home folder.
@@ -557,11 +572,14 @@ pub enum Message {
     /// The pointer entered (`true`) or left a window.
     Pointer(window::Id, bool),
     CloseSettings(window::Id),
+    #[cfg(not(target_os = "macos"))]
     CornerRadius(f32),
+    #[cfg(not(target_os = "macos"))]
     OverlayTransparency(f32),
     AnimationsToggled(bool),
     /// The Settings switch for previews of recent files.
     RecentPreviewsToggled(bool),
+    #[cfg(not(target_os = "macos"))]
     SliderReleased,
     StorageDraft(Storage, String),
     StorageApply(Storage),
@@ -586,6 +604,10 @@ pub enum Message {
     ModelSettings(assistant::ModelMessage),
     #[cfg(target_os = "macos")]
     ChooseReadingApp(window::Id),
+    #[cfg(target_os = "macos")]
+    AssistantModeSelected(settings::AssistantMode),
+    #[cfg(target_os = "macos")]
+    ClearReadingApp,
     #[cfg(target_os = "macos")]
     ReadingAppChosen(window::Id, bool, Option<PathBuf>),
     #[cfg(target_os = "macos")]
@@ -649,6 +671,11 @@ pub enum Message {
     /// A window waiting to close has waited CLOSE_WAIT for its edits to be
     /// written.
     CloseWaitOver(window::Id, u64),
+    /// Check again once Iced has applied its current batch of input.
+    SystemQuitReady(u64),
+    /// Bounds the whole AppKit request, including any later round of saves.
+    #[cfg(target_os = "macos")]
+    SystemQuitWaitOver(u64),
     /// File > Share has waited CLOSE_WAIT for a window's edits.
     #[cfg(target_os = "macos")]
     ShareWaitOver(u64),
@@ -778,6 +805,11 @@ impl Prev {
             closing: BTreeMap::new(),
             close_waits: 0,
             quitting: false,
+            system_terminating: false,
+            system_quit_ticket: 0,
+            system_quit_check_queued: false,
+            #[cfg(all(test, target_os = "macos"))]
+            system_quit_replies: Vec::new(),
             #[cfg(target_os = "macos")]
             share_wait: None,
             storage_drafts: Default::default(),
@@ -962,6 +994,11 @@ impl Prev {
         if !self.windows.contains_key(&id) {
             return Task::none();
         }
+        #[cfg(target_os = "macos")]
+        if let Some(pdf) = self.pdf_mut(id) {
+            pdf.cancel_customizing();
+            pdf.cancel_name_popover_if_not_renaming();
+        }
         let saving = self.start_saving(id);
         self.close_waits += 1;
         let wait = self.close_waits;
@@ -976,8 +1013,11 @@ impl Prev {
     /// Closes the windows whose edits are now written, asks again of
     /// those with edits still owed, and keeps open those whose write
     /// failed. Once quitting and every window is written, prev ends.
-    fn settle_closing(&mut self) -> Task<Message> {
-        if self.closing.is_empty() && !self.quitting {
+    fn settle_closing(&mut self, confirm_system_quit: bool) -> Task<Message> {
+        if confirm_system_quit {
+            self.system_quit_check_queued = false;
+        }
+        if self.closing.is_empty() && !self.quit_in_progress() {
             return Task::none();
         }
         let mut tasks = Vec::new();
@@ -990,7 +1030,7 @@ impl Prev {
             match self.save_state(id) {
                 SaveState::Saved => {
                     self.closing.remove(&id);
-                    if !self.quitting {
+                    if !self.quit_in_progress() {
                         tasks.push(window::close(id));
                     }
                 }
@@ -1000,13 +1040,17 @@ impl Prev {
                     // The window shows why, and asks whether to close
                     // without the edits or export a copy; nothing closes
                     // on its own.
+                    let was_quitting = self.quit_in_progress();
                     self.stop_closing(id);
                     self.ask_unsaved(id);
                     tasks.push(window::gain_focus(id));
+                    if was_quitting {
+                        return Task::batch(tasks);
+                    }
                 }
             }
         }
-        if self.quitting && self.closing.is_empty() {
+        if self.quit_in_progress() && self.closing.is_empty() {
             // A window that finished early could have taken another edit
             // while Quit was still waiting for a different window.
             let mut still_saving = Vec::new();
@@ -1016,7 +1060,7 @@ impl Prev {
                     .images_mut(id)
                     .is_some_and(|images| !images.request_close())
                 {
-                    self.quitting = false;
+                    self.cancel_quit();
                     tasks.push(window::gain_focus(id));
                     return Task::batch(tasks);
                 }
@@ -1024,19 +1068,33 @@ impl Prev {
                     SaveState::Saved => {}
                     SaveState::Owed | SaveState::Saving => still_saving.push(id),
                     SaveState::Failed => {
-                        self.quitting = false;
+                        self.cancel_quit();
                         self.ask_unsaved(id);
                         tasks.push(window::gain_focus(id));
                         return Task::batch(tasks);
                     }
                 }
             }
-            if still_saving.is_empty() {
+            if !still_saving.is_empty() {
+                tasks.extend(still_saving.into_iter().map(|id| self.begin_close(id)));
+            } else if self.system_terminating {
+                if self.pending_saves == 0 {
+                    if confirm_system_quit {
+                        prev::drag::clean_up();
+                        self.reply_to_system_quit(true);
+                    } else if !self.system_quit_check_queued {
+                        // A clean window can still have a text-input message
+                        // behind the quit or save result in Iced's batch.
+                        self.system_quit_check_queued = true;
+                        tasks.push(Task::done(Message::SystemQuitReady(
+                            self.system_quit_ticket,
+                        )));
+                    }
+                }
+            } else {
                 self.quitting = false;
                 prev::drag::clean_up();
                 tasks.push(quit());
-            } else {
-                tasks.extend(still_saving.into_iter().map(|id| self.begin_close(id)));
             }
         }
         Task::batch(tasks)
@@ -1135,15 +1193,79 @@ impl Prev {
     /// under way stops, leaving every window open.
     fn stop_closing(&mut self, id: window::Id) {
         self.closing.remove(&id);
-        if self.quitting {
-            self.quitting = false;
-            self.closing.clear();
+        if self.quit_in_progress() {
+            self.cancel_quit();
         }
+    }
+
+    fn quit_in_progress(&self) -> bool {
+        self.quitting || self.system_terminating
+    }
+
+    fn cancel_quit(&mut self) {
+        self.quitting = false;
+        self.closing.clear();
+        if self.system_terminating {
+            self.reply_to_system_quit(false);
+        }
+    }
+
+    fn reply_to_system_quit(&mut self, should_terminate: bool) {
+        self.system_terminating = false;
+        self.system_quit_check_queued = false;
+        #[cfg(all(target_os = "macos", not(test)))]
+        winit::platform::termination::reply(should_terminate);
+        #[cfg(all(test, target_os = "macos"))]
+        self.system_quit_replies.push(should_terminate);
+        #[cfg(not(target_os = "macos"))]
+        let _ = should_terminate;
+    }
+
+    #[cfg(target_os = "macos")]
+    fn system_quit_requested(&mut self) -> Task<Message> {
+        // A native request received inside a blocking menu is already
+        // vetoed by winit before Iced regains control of the event loop.
+        #[cfg(not(test))]
+        if !winit::platform::termination::is_pending() {
+            return Task::none();
+        }
+        if self.system_terminating {
+            return Task::none();
+        }
+        self.system_terminating = true;
+        self.quitting = false;
+        self.close_waits += 1;
+        let ticket = self.close_waits;
+        self.system_quit_ticket = ticket;
+        let saving = self.begin_quit();
+        if !self.system_terminating {
+            return saving;
+        }
+        let limit = Task::perform(
+            prev::image::editor::spawn(|| std::thread::sleep(CLOSE_WAIT)),
+            move |_| Message::SystemQuitWaitOver(ticket),
+        );
+        Task::batch([saving, limit])
+    }
+
+    fn close_wait_over(&mut self, id: window::Id) -> Task<Message> {
+        self.stop_closing(id);
+        if let Some(window) = self.windows.get_mut(&id) {
+            window.notice = Some(prev::fl!("app-still-saving"));
+        }
+        window::gain_focus(id)
     }
 
     /// Quit: windows with markup that would be lost ask first; otherwise
     /// every window's edits are written, and prev ends once they are.
     fn quit_when_saved(&mut self) -> Task<Message> {
+        if self.system_terminating {
+            return Task::none();
+        }
+        self.begin_quit()
+    }
+
+    fn begin_quit(&mut self) -> Task<Message> {
         let ids: Vec<window::Id> = self.windows.keys().copied().collect();
         let asking: Vec<window::Id> = ids
             .iter()
@@ -1154,9 +1276,12 @@ impl Prev {
             })
             .collect();
         if let Some(first) = asking.first() {
+            if self.system_terminating {
+                self.cancel_quit();
+            }
             return window::gain_focus(*first);
         }
-        self.quitting = true;
+        self.quitting = !self.system_terminating;
         Task::batch(
             ids.into_iter()
                 .map(|id| self.begin_close(id))
@@ -1176,6 +1301,14 @@ impl Prev {
         let kind = filetype::detect_path(&path).map_err(|error| error.to_string());
         if matches!(kind, Ok(Some(FileKind::Pdf))) {
             let (pdf, opening) = PdfWindow::open(path.clone());
+            #[cfg(target_os = "macos")]
+            let pdf = {
+                let mut pdf = pdf;
+                pdf.set_reading_bar_layout(pdf_window::ReadingBarLayout::from_settings(
+                    self.settings.reading_bar.as_ref(),
+                ));
+                pdf
+            };
             let (id, opened) = self.open_window_with_id(Content::Document(Document {
                 path,
                 kind,
@@ -1238,7 +1371,8 @@ impl Prev {
             .map(|effect| match effect {
                 Effect::EnterFullscreen => self.set_fullscreen(id, Some(true)),
                 Effect::LeaveFullscreen => self.set_fullscreen(id, Some(false)),
-                Effect::Quit => quit(),
+                Effect::Quit if !self.system_terminating => quit(),
+                Effect::Quit => Task::none(),
                 Effect::Open(paths) => self.open_paths_if_any(paths),
                 Effect::ToSidebar(_) => Task::none(),
             })
@@ -1522,13 +1656,54 @@ impl Prev {
         })
     }
 
+    #[cfg(target_os = "macos")]
+    fn customizing_window(&self) -> Option<window::Id> {
+        self.windows
+            .iter()
+            .find_map(|(&id, window)| match &window.content {
+                Content::Document(Document { pdf: Some(pdf), .. }) if pdf.is_customizing() => {
+                    Some(id)
+                }
+                _ => None,
+            })
+    }
+
     pub fn update(&mut self, message: Message) -> Task<Message> {
         #[cfg(target_os = "macos")]
+        let customizing = self.customizing_window();
+        #[cfg(target_os = "macos")]
         let check = self.observe_preview_open(&message);
+        let confirm_system_quit = matches!(
+            &message, Message::SystemQuitReady(ticket)
+                if self.system_terminating && *ticket == self.system_quit_ticket
+        );
         let task = self.update_inner(message);
+        #[cfg(target_os = "macos")]
+        let task = {
+            let current = self.customizing_window();
+            if current == customizing {
+                task
+            } else {
+                let sync = |id, movable| {
+                    with_live_title_bar(id, move |handle| {
+                        prev::title_bar_macos::set_movable(handle, movable);
+                        Message::Nothing
+                    })
+                };
+                Task::batch(
+                    customizing
+                        .map(|id| sync(id, true))
+                        .into_iter()
+                        .chain(current.map(|id| sync(id, false)))
+                        .chain(std::iter::once(task)),
+                )
+            }
+        };
         // Windows waiting to close, or prev to quit, look again now that
         // something may have been written.
-        let task = Task::batch([task, self.settle_closing()]);
+        let task = Task::batch([task, self.settle_closing(confirm_system_quit)]);
+        #[cfg(target_os = "macos")]
+        let task = Task::batch([task, self.settle_renames()]);
         #[cfg(target_os = "macos")]
         let task = if let Some(check) = check {
             Task::batch([task, check])
@@ -1611,6 +1786,16 @@ impl Prev {
                 status,
             ))
         }));
+        #[cfg(target_os = "macos")]
+        for window in self.windows.values() {
+            if let Some(surface) = window.surface {
+                let blocked = matches!(
+                    &window.content,
+                    Content::Document(Document { pdf: Some(pdf), .. }) if pdf.rename_in_progress()
+                );
+                prev::dnd::set_surface_blocked(surface, blocked);
+            }
+        }
         // After the Share menu has the window's new status: a file waiting
         // for its edits goes to the service chosen once they are written.
         #[cfg(target_os = "macos")]
@@ -1881,6 +2066,12 @@ impl Prev {
                 }
             }
             Message::EscapeCaptured(id) => {
+                if self
+                    .pdf_mut(id)
+                    .is_some_and(PdfWindow::cancel_bookmark_rename)
+                {
+                    return Task::none();
+                }
                 #[cfg(target_os = "macos")]
                 if let Some(viewer) = self.pdf_mut(id).and_then(|pdf| pdf.viewer()) {
                     viewer.release_hand();
@@ -1902,6 +2093,8 @@ impl Prev {
                     _ => Task::none(),
                 }
             }
+            #[cfg(target_os = "macos")]
+            Message::External(External::SystemQuitRequested) => self.system_quit_requested(),
             Message::External(External::OpenPaths(paths)) => self.open_paths(paths),
             #[cfg(target_os = "macos")]
             Message::RecentFilesRead(read, found) => {
@@ -1956,17 +2149,23 @@ impl Prev {
             }
             #[cfg(target_os = "macos")]
             Message::WindowUnfocused(id) => {
-                if let Some(viewer) = self.pdf_mut(id).and_then(|pdf| pdf.viewer()) {
-                    viewer.interrupt_hand_drag();
+                if let Some(pdf) = self.pdf_mut(id) {
+                    pdf.cancel_customizing();
+                    if let Some(viewer) = pdf.viewer() {
+                        viewer.interrupt_hand_drag();
+                    }
                 }
                 Task::none()
             }
             Message::WindowFocused(id) => {
                 #[cfg(target_os = "macos")]
                 if let Some(previous) = self.focused.filter(|old| *old != id)
-                    && let Some(viewer) = self.pdf_mut(previous).and_then(|pdf| pdf.viewer())
+                    && let Some(pdf) = self.pdf_mut(previous)
                 {
-                    viewer.interrupt_hand_drag();
+                    pdf.cancel_customizing();
+                    if let Some(viewer) = pdf.viewer() {
+                        viewer.interrupt_hand_drag();
+                    }
                 }
                 self.focused = Some(id);
                 #[cfg(target_os = "macos")]
@@ -2078,13 +2277,7 @@ impl Prev {
             | Message::Image(id, image_window::Message::ToggleAssistant)
             | Message::Markdown(id, markdown::Message::ToggleAssistant)
             | Message::ToggleAssistant(id) => {
-                if cfg!(target_os = "macos")
-                    && !self
-                        .windows
-                        .get(&id)
-                        .and_then(|w| w.assistant.as_ref())
-                        .is_some_and(|panel| panel.open)
-                {
+                if !self.settings.uses_assistant_panel() {
                     return Task::none();
                 }
                 self.toggle_assistant(id)
@@ -2110,6 +2303,7 @@ impl Prev {
                     .windows
                     .get(&id)
                     .is_some_and(|w| w.pdf_chrome() && !w.fullscreen)
+                    && self.pdf_mut(id).is_some_and(|pdf| !pdf.is_customizing())
                 {
                     with_live_title_bar(id, |handle| {
                         prev::title_bar_macos::reading_bar_pressed(handle);
@@ -2120,10 +2314,83 @@ impl Prev {
                 }
             }
             #[cfg(target_os = "macos")]
+            Message::Pdf(id, pdf_window::Message::Customize(pdf_window::Customize::Open)) => {
+                for (other, window) in &mut self.windows {
+                    if *other != id
+                        && let Content::Document(document) = &mut window.content
+                        && let Some(pdf) = &mut document.pdf
+                    {
+                        let _ =
+                            pdf.update(pdf_window::Message::Customize(pdf_window::Customize::Done));
+                    }
+                }
+                self.with_pdf(id, |pdf| {
+                    pdf.update(pdf_window::Message::Customize(pdf_window::Customize::Open))
+                })
+            }
+            #[cfg(target_os = "macos")]
+            Message::Pdf(_, pdf_window::Message::ReadingBarChanged(layout)) => {
+                self.settings.reading_bar = layout.to_settings();
+                self.save_settings();
+                for window in self.windows.values_mut() {
+                    if let Content::Document(document) = &mut window.content
+                        && let Some(pdf) = &mut document.pdf
+                    {
+                        pdf.set_reading_bar_layout(layout.clone());
+                    }
+                }
+                Task::none()
+            }
+            #[cfg(target_os = "macos")]
             Message::Pdf(id, pdf_window::Message::OpenReadingAssistant)
             | Message::Markdown(id, markdown::Message::OpenReadingAssistant)
             | Message::Image(id, image_window::Message::OpenReadingAssistant) => {
-                self.reading_assistant(id, false)
+                if let Some(window) = self.windows.get_mut(&id)
+                    && let Content::Document(document) = &mut window.content
+                    && let Some(pdf) = &mut document.pdf
+                {
+                    pdf.dismiss_overflow();
+                }
+                if self.settings.uses_assistant_panel() {
+                    self.toggle_assistant(id)
+                } else {
+                    self.reading_assistant(id, false)
+                }
+            }
+            #[cfg(target_os = "macos")]
+            Message::AssistantModeSelected(mode) => {
+                let previous = self.settings.assistant_mode;
+                self.settings.assistant_mode = mode;
+                self.save_settings();
+                if self.settings_error.is_some() {
+                    self.settings.assistant_mode = previous;
+                    return Task::none();
+                }
+                if self.settings.uses_assistant_panel() {
+                    self.assistant_tab_shown()
+                } else {
+                    let open: Vec<_> = self
+                        .windows
+                        .iter()
+                        .filter_map(|(&id, window)| {
+                            window
+                                .assistant
+                                .as_ref()
+                                .is_some_and(|p| p.open)
+                                .then_some(id)
+                        })
+                        .collect();
+                    Task::batch(open.into_iter().map(|id| self.toggle_assistant(id)))
+                }
+            }
+            #[cfg(target_os = "macos")]
+            Message::ClearReadingApp => {
+                let previous = self.settings.reading_assistant_app.take();
+                self.save_settings();
+                if self.settings_error.is_some() {
+                    self.settings.reading_assistant_app = previous;
+                }
+                Task::none()
             }
             #[cfg(target_os = "macos")]
             Message::ChooseReadingApp(id) => self.reading_assistant(id, true),
@@ -2142,8 +2409,15 @@ impl Prev {
             }
             #[cfg(target_os = "macos")]
             Message::Pdf(id, pdf_window::Message::ShowShareMenu) => {
-                if let Some(surface) = self.windows.get(&id).and_then(|w| w.surface) {
-                    prev::menu_macos::present_share_menu(surface);
+                if let Some(window) = self.windows.get_mut(&id) {
+                    if let Content::Document(document) = &mut window.content
+                        && let Some(pdf) = &mut document.pdf
+                    {
+                        pdf.dismiss_overflow();
+                    }
+                    if let Some(surface) = window.surface {
+                        prev::menu_macos::present_share_menu(surface);
+                    }
                 }
                 Task::none()
             }
@@ -2154,8 +2428,33 @@ impl Prev {
                 };
                 self.with_pdf(id, |pdf| pdf.context_menu(surface, x, y))
             }
-            Message::Pdf(id, message) => self.with_pdf(id, |pdf| pdf.update(message)),
+            #[cfg(target_os = "macos")]
+            Message::Pdf(id, pdf_window::Message::RenameSubmitted) => self.submit_rename(id),
+            #[cfg(target_os = "macos")]
+            Message::Pdf(id, pdf_window::Message::Renamed(result)) => {
+                self.finish_rename(id, result)
+            }
+            Message::Pdf(id, message) => {
+                if self.system_terminating
+                    && matches!(
+                        message,
+                        pdf_window::Message::Unsaved(pdf_window::UnsavedChoice::Cancel)
+                    )
+                {
+                    self.stop_closing(id);
+                }
+                self.with_pdf(id, |pdf| pdf.update(message))
+            }
             Message::Image(id, message) => {
+                if self.system_terminating
+                    && matches!(
+                        message,
+                        image_window::Message::Unsaved(pdf_window::UnsavedChoice::Cancel)
+                            | image_window::Message::Close(image_window::CloseChoice::Cancel)
+                    )
+                {
+                    self.stop_closing(id);
+                }
                 // An export with markup finishes as MarkupExported.
                 if let image_window::Message::Exported(_, _, result)
                 | image_window::Message::MarkupExported(_, _, _, result) = &message
@@ -2221,15 +2520,17 @@ impl Prev {
             Message::WindowClosed(id) => {
                 self.closing.remove(&id);
                 self.window_gone(id);
-                let flush = self
-                    .windows
-                    .remove(&id)
-                    .and_then(|window| match window.content {
-                        Content::Document(Document {
-                            pdf: Some(mut pdf), ..
-                        }) => pdf.flush(),
-                        _ => None,
-                    });
+                let removed = self.windows.remove(&id);
+                #[cfg(target_os = "macos")]
+                if let Some(surface) = removed.as_ref().and_then(|window| window.surface) {
+                    prev::dnd::set_surface_blocked(surface, false);
+                }
+                let flush = removed.and_then(|window| match window.content {
+                    Content::Document(Document {
+                        pdf: Some(mut pdf), ..
+                    }) => pdf.flush(),
+                    _ => None,
+                });
                 if let Some(flush) = flush {
                     // Finish writing edits before the last window's exit.
                     self.pending_saves += 1;
@@ -2257,6 +2558,15 @@ impl Prev {
                 }
             }
             Message::Resized(id, size) => {
+                #[cfg(target_os = "macos")]
+                if self
+                    .windows
+                    .get(&id)
+                    .is_some_and(|window| size.width < window.size.width)
+                    && let Some(pdf) = self.pdf_mut(id)
+                {
+                    pdf.cancel_customizing();
+                }
                 if let Some(window) = self.windows.get_mut(&id) {
                     window.size = size;
                 }
@@ -2276,6 +2586,9 @@ impl Prev {
                 Task::none()
             }
             Message::PointerMoved(id, point) => {
+                if let Some(pdf) = self.pdf_mut(id) {
+                    pdf.thumbnail_drag_moved_in_window(point.x);
+                }
                 if let Some(images) = self.images_mut(id) {
                     images.pointer_at(point);
                 }
@@ -2307,6 +2620,10 @@ impl Prev {
                     .images_mut(id)
                     .is_some_and(|images| !images.request_close())
                 {
+                    if self.system_terminating {
+                        self.stop_closing(id);
+                        return window::gain_focus(id);
+                    }
                     return Task::none();
                 }
                 self.begin_close(id)
@@ -2351,11 +2668,18 @@ impl Prev {
             }
             Message::CloseWaitOver(id, wait) => {
                 if self.closing.get(&id) == Some(&wait) {
-                    self.stop_closing(id);
-                    if let Some(window) = self.windows.get_mut(&id) {
-                        window.notice = Some(prev::fl!("app-still-saving"));
+                    return self.close_wait_over(id);
+                }
+                Task::none()
+            }
+            Message::SystemQuitReady(_) => Task::none(),
+            #[cfg(target_os = "macos")]
+            Message::SystemQuitWaitOver(ticket) => {
+                if self.system_terminating && self.system_quit_ticket == ticket {
+                    if let Some(id) = self.closing.keys().next().copied() {
+                        return self.close_wait_over(id);
                     }
-                    return window::gain_focus(id);
+                    self.cancel_quit();
                 }
                 Task::none()
             }
@@ -2368,20 +2692,7 @@ impl Prev {
                     iced::widget::operation::focus_next()
                 }
             }
-            Message::Key(id, key, modifiers) => match shortcuts::lookup(&key, modifiers) {
-                Some(action) => self.shortcut(id, action),
-                None => {
-                    let handled = self.pdf_mut(id).and_then(|pdf| pdf.key(&key, modifiers));
-                    if let Some(task) = handled {
-                        let task = task.map(move |message| Message::Pdf(id, message));
-                        return Task::batch([task, self.with_pdf(id, |_| Task::none())]);
-                    }
-                    self.images_mut(id)
-                        .and_then(|images| images.key(&key, modifiers))
-                        .map(|task| task.map(move |message| Message::Image(id, message)))
-                        .unwrap_or_else(Task::none)
-                }
-            },
+            Message::Key(id, key, modifiers) => self.document_key(id, key, modifiers),
             Message::Modifiers(id, modifiers) => {
                 // Shift, or Command on macOS, moves dropped pages instead of
                 // copying them; Ctrl puts drops in the sidebar.
@@ -2495,17 +2806,20 @@ impl Prev {
                 let switched = Task::none();
                 switched
             }
+            #[cfg(not(target_os = "macos"))]
             Message::OverlayTransparency(percent) => {
                 self.settings.overlay_transparency = percent;
                 ui::component::set_floating_transparency(percent);
                 Task::none()
             }
+            #[cfg(not(target_os = "macos"))]
             Message::CornerRadius(radius) => {
                 self.settings.corner_radius = radius;
                 ui::shape::set_surface(radius);
                 Task::none()
             }
             // Sliders save when let go, not on every step.
+            #[cfg(not(target_os = "macos"))]
             Message::SliderReleased => {
                 self.save_settings();
                 Task::none()
@@ -2656,8 +2970,274 @@ impl Prev {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    fn submit_rename(&mut self, id: window::Id) -> Task<Message> {
+        let closing = self.closing.contains_key(&id) || self.quitting;
+        let share_waiting = self
+            .share_wait
+            .as_ref()
+            .is_some_and(|waiting| waiting.window == id);
+        let Some(pdf) = self.pdf_mut(id) else {
+            return Task::none();
+        };
+        if !matches!(
+            pdf.name_popover_phase(),
+            Some(pdf_window::RenamePhase::Editing)
+        ) {
+            return Task::none();
+        }
+        if closing {
+            return self.with_pdf(id, pdf_window::PdfWindow::close_name_popover);
+        }
+        if pdf.save_failed() {
+            pdf.set_name_popover_error(prev::fl!("rename-save-failed"));
+            return Task::none();
+        }
+        if share_waiting {
+            pdf.set_name_popover_error(prev::fl!("rename-share-wait"));
+            return Task::none();
+        }
+        let typed = pdf.name_popover_text().unwrap_or_default();
+        let old_path = pdf.path().to_path_buf();
+        let current_name = old_path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let new_name = match prev::rename::validate_name(&typed, &current_name) {
+            Ok(prev::rename::NameChoice::Unchanged) => {
+                return self.with_pdf(id, pdf_window::PdfWindow::close_name_popover);
+            }
+            Ok(prev::rename::NameChoice::Rename(name)) => name,
+            Err(message) => {
+                pdf.set_name_popover_error(message);
+                return Task::none();
+            }
+        };
+        let new_path = old_path.with_file_name(&new_name);
+        if self
+            .window_showing(&new_path)
+            .is_some_and(|other| other != id)
+        {
+            if let Some(pdf) = self.pdf_mut(id) {
+                pdf.set_name_popover_error(prev::fl!("rename-taken"));
+            }
+            return Task::none();
+        }
+        let saves_running = self.pdf_mut(id).is_some_and(|pdf| pdf.has_saves_running());
+        if !saves_running
+            && self
+                .pdf_mut(id)
+                .is_some_and(|pdf| !pdf.disk_identity_matches())
+        {
+            if let Some(pdf) = self.pdf_mut(id) {
+                pdf.mark_rename_stopped(prev::fl!("rename-changed"));
+            }
+            return Task::none();
+        }
+        if saves_running {
+            return self.with_pdf(id, move |pdf| pdf.wait_for_rename_settle(new_path));
+        }
+        // Commit any field or note being typed first.
+        let commit = self.with_pdf(id, pdf_window::PdfWindow::commit_typing);
+        let settled = self.pdf_mut(id).is_some_and(|pdf| pdf.is_settled());
+        if settled {
+            let rename = self.with_pdf(id, move |pdf| pdf.begin_rename(new_path));
+            return Task::batch([commit, rename]);
+        }
+        // Not settled: trigger any owed save immediately and wait up to 10 s.
+        let save = self.with_pdf(id, pdf_window::PdfWindow::write_owed_for_rename);
+        let wait = self.with_pdf(id, move |pdf| pdf.wait_for_rename_settle(new_path));
+        Task::batch([commit, save, wait])
+    }
+
+    #[cfg(target_os = "macos")]
+    fn settle_renames(&mut self) -> Task<Message> {
+        let waiting: Vec<(window::Id, PathBuf)> = self
+            .windows
+            .iter()
+            .filter_map(|(&id, window)| match &window.content {
+                Content::Document(Document { pdf: Some(pdf), .. }) => {
+                    pdf.waiting_rename_target().map(|target| (id, target))
+                }
+                _ => None,
+            })
+            .collect();
+        if waiting.is_empty() {
+            return Task::none();
+        }
+        let mut tasks = Vec::new();
+        for (id, target) in waiting {
+            if self.closing.contains_key(&id) || self.quitting {
+                tasks.push(self.with_pdf(id, pdf_window::PdfWindow::close_name_popover));
+                continue;
+            }
+            if self
+                .share_wait
+                .as_ref()
+                .is_some_and(|waiting| waiting.window == id)
+            {
+                if let Some(pdf) = self.pdf_mut(id) {
+                    pdf.set_name_popover_error(prev::fl!("rename-share-wait"));
+                }
+                continue;
+            }
+            let Some(pdf) = self.pdf_mut(id) else {
+                continue;
+            };
+            if pdf.save_failed() {
+                pdf.set_name_popover_error(prev::fl!("rename-save-failed"));
+                continue;
+            }
+            if pdf.has_saves_running() {
+                continue;
+            }
+            if !pdf.disk_identity_matches() {
+                pdf.mark_rename_stopped(prev::fl!("rename-changed"));
+                continue;
+            }
+            if pdf.is_typing() {
+                tasks.push(self.with_pdf(id, pdf_window::PdfWindow::commit_typing));
+                continue;
+            }
+            if pdf.is_settled() {
+                if self
+                    .window_showing(&target)
+                    .is_some_and(|other| other != id)
+                {
+                    if let Some(pdf) = self.pdf_mut(id) {
+                        pdf.set_name_popover_error(prev::fl!("rename-taken"));
+                    }
+                } else {
+                    tasks.push(self.with_pdf(id, move |pdf| pdf.begin_rename(target)));
+                }
+            } else if pdf.needs_write_to_settle() {
+                tasks.push(self.with_pdf(id, pdf_window::PdfWindow::write_owed_for_rename));
+            }
+        }
+        Task::batch(tasks)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn finish_rename(
+        &mut self,
+        id: window::Id,
+        result: Result<prev_pdf::worker::RenameMove, prev_pdf::engine::Error>,
+    ) -> Task<Message> {
+        use prev_pdf::engine::Error as PdfError;
+        use prev_pdf::worker::RenameMove;
+
+        match result {
+            Ok(RenameMove::Moved {
+                path: new_path,
+                identity,
+            }) => {
+                let Some(window) = self.windows.get_mut(&id) else {
+                    return Task::none();
+                };
+                let Content::Document(document) = &mut window.content else {
+                    return Task::none();
+                };
+                let Some(pdf) = document.pdf.as_mut() else {
+                    return Task::none();
+                };
+                let old_path = pdf.path().to_path_buf();
+                // Update window path, document record, and close popover in one turn.
+                document.path = new_path.clone();
+                let close_task = pdf
+                    .apply_renamed_path(new_path.clone(), identity)
+                    .map(move |message| Message::Pdf(id, message));
+
+                // Relocate version history and bookmarks; keep the document rename
+                // if a secondary store fails, showing a passing notice instead.
+                let mut notices = Vec::new();
+                if let Some(store) = prev_store::versions::VersionStore::default_location() {
+                    let pending = pdf.load_version_cleanup(&store, &old_path);
+                    if let Err(error) = store.relocate(&old_path, &new_path) {
+                        pdf.note_unrelocated_version_path(old_path.clone());
+                        notices.push(prev::fl!(
+                            "rename-versions-failed",
+                            error = error.to_string()
+                        ));
+                    }
+                    let recorded = pending.and_then(|()| {
+                        store.set_pending_cleanup(&new_path, pdf.unrelocated_version_paths())?;
+                        store.set_pending_cleanup(&old_path, &[])
+                    });
+                    if let Err(error) = recorded {
+                        notices.push(prev::fl!(
+                            "rename-version-cleanup-not-recorded",
+                            error = error.to_string()
+                        ));
+                    }
+                } else {
+                    pdf.note_unrelocated_version_path(old_path.clone());
+                    notices.push(prev::fl!(
+                        "rename-version-cleanup-not-recorded",
+                        error = "version storage is unavailable"
+                    ));
+                }
+                if let Some(store_path) = prev_store::bookmarks::default_path() {
+                    let mut store = prev_store::bookmarks::BookmarkStore::load_from(&store_path);
+                    if store.relocate(&old_path, &new_path)
+                        && let Err(error) = store.save_to(&store_path)
+                    {
+                        notices.push(prev::fl!(
+                            "rename-bookmarks-failed",
+                            error = error.to_string()
+                        ));
+                    }
+                }
+                if !notices.is_empty() {
+                    pdf.set_notice(notices.join(" "));
+                }
+
+                let save_owed = pdf
+                    .write_owed_for_rename()
+                    .map(move |message| Message::Pdf(id, message));
+
+                // Clear stale Start-window caches for old_path and note new_path
+                // in macOS recent files.
+                window.preview_open = None;
+                prev::recents_macos::note(&new_path);
+                self.previews.forget(&old_path);
+                self.checking_clicks.remove(&old_path);
+                self.recent_files.retain(|entry| entry.path != old_path);
+                let refresh = if self.start_shown() {
+                    self.refresh_recent_files()
+                } else {
+                    Task::none()
+                };
+                Task::batch([close_task, save_owed, refresh])
+            }
+            Ok(RenameMove::Stopped(message)) => {
+                if let Some(pdf) = self.pdf_mut(id) {
+                    pdf.mark_rename_stopped(message);
+                }
+                Task::none()
+            }
+            Ok(RenameMove::Refused(message)) => {
+                if let Some(pdf) = self.pdf_mut(id) {
+                    pdf.set_name_popover_error(message);
+                }
+                self.with_pdf(id, pdf_window::PdfWindow::write_owed_for_rename)
+            }
+            Err(PdfError::WritesStopped(_)) => {
+                if let Some(pdf) = self.pdf_mut(id) {
+                    pdf.mark_save_failed_for_rename();
+                }
+                Task::none()
+            }
+            Err(_) => {
+                if let Some(pdf) = self.pdf_mut(id) {
+                    pdf.set_name_popover_error(prev::fl!("rename-failed"));
+                }
+                self.with_pdf(id, pdf_window::PdfWindow::write_owed_for_rename)
+            }
+        }
+    }
+
     fn exit_if_done(&self) -> Task<Message> {
-        if self.windows.is_empty() && self.pending_saves == 0 {
+        if !self.system_terminating && self.windows.is_empty() && self.pending_saves == 0 {
             prev::drag::clean_up();
             quit()
         } else {
@@ -2691,8 +3271,10 @@ impl Prev {
             Content::Document(Document { pdf: Some(pdf), .. }) => Some(pdf),
             _ => None,
         };
+        let renaming = pdf.as_ref().is_some_and(|pdf| pdf.rename_in_progress());
         match event {
             DragEvent::Entered { accepted, x, y, .. } => {
+                let accepted = accepted && !renaming;
                 window.drag_hover = accepted;
                 if let Some(pdf) = pdf {
                     pdf.drag_over(accepted.then_some((x as f32, y as f32)));
@@ -2705,7 +3287,12 @@ impl Prev {
                 }
             }
             DragEvent::Moved { x, y, .. } => {
-                if let Some(pdf) = pdf
+                if renaming {
+                    window.drag_hover = false;
+                    if let Some(pdf) = pdf {
+                        pdf.drag_over(None);
+                    }
+                } else if let Some(pdf) = pdf
                     && window.drag_hover
                 {
                     pdf.drag_over(Some((x as f32, y as f32)));
@@ -2720,6 +3307,15 @@ impl Prev {
                 ..
             } => {
                 window.drag_hover = false;
+                if renaming {
+                    if action == prev::drag::Action::Move
+                        && let Some(origin) = self.drag_origin
+                        && let Some(src) = self.pdf_mut(origin)
+                    {
+                        src.cancel_outgoing_move();
+                    }
+                    return Task::none();
+                }
                 let (x, y) = (x as f32, y as f32);
                 let to_panel = self.control || prev::dnd::control_held();
                 // Pictures joining an image window's images need files.
@@ -2765,33 +3361,57 @@ impl Prev {
         dropped: prev::drag::Dropped,
         to_panel: bool,
     ) -> Task<Message> {
+        let is_page_move =
+            action == prev::drag::Action::Move && matches!(dropped, prev::drag::Dropped::Pages(_));
         let from_here = self.drag_origin == Some(id);
         let Some(window) = self.windows.get_mut(&id) else {
+            if is_page_move
+                && let Some(origin) = self.drag_origin
+                && let Some(src) = self.pdf_mut(origin)
+            {
+                src.cancel_outgoing_move();
+            }
             return Task::none();
         };
-        let (task, files) = match &mut window.content {
+        let (task, files, accepted) = match &mut window.content {
             Content::Document(Document { pdf: Some(pdf), .. }) => {
-                let (task, files) = pdf.drop_in(x, y, dropped, action, to_panel);
-                (task.map(move |message| Message::Pdf(id, message)), files)
+                let (task, files, accepted) = pdf.drop_in_checked(x, y, dropped, action, to_panel);
+                (
+                    task.map(move |message| Message::Pdf(id, message)),
+                    files,
+                    accepted,
+                )
             }
             // An image dragged out of the sidebar and let go over it again.
             Content::Document(Document {
                 images: Some(_), ..
             }) if from_here && matches!(dropped, prev::drag::Dropped::Files(_)) => {
-                (Task::none(), Vec::new())
+                (Task::none(), Vec::new(), true)
             }
             Content::Document(Document {
                 images: Some(images),
                 ..
             }) => {
+                let accepted = !matches!(dropped, prev::drag::Dropped::Pages(_));
                 let (task, files) = images.drop_in(x, y, dropped, action, to_panel);
-                (task.map(move |message| Message::Image(id, message)), files)
+                (
+                    task.map(move |message| Message::Image(id, message)),
+                    files,
+                    accepted,
+                )
             }
             _ => match dropped {
-                prev::drag::Dropped::Files(files) => (Task::none(), files),
-                _ => (Task::none(), Vec::new()),
+                prev::drag::Dropped::Files(files) => (Task::none(), files, true),
+                _ => (Task::none(), Vec::new(), false),
             },
         };
+        if is_page_move
+            && !accepted
+            && let Some(origin) = self.drag_origin
+            && let Some(src) = self.pdf_mut(origin)
+        {
+            src.cancel_outgoing_move();
+        }
         // Updates that start drags or change windows run as usual.
         let after = self.with_pdf(id, |_| Task::none());
         Task::batch([task, after, self.open_paths_if_any(files)])
@@ -2807,9 +3427,52 @@ impl Prev {
         }
     }
 
+    fn document_key(
+        &mut self,
+        id: window::Id,
+        key: Key,
+        modifiers: keyboard::Modifiers,
+    ) -> Task<Message> {
+        #[cfg(target_os = "macos")]
+        if let Some(task) = self
+            .pdf_mut(id)
+            .and_then(|pdf| pdf.customize_key(&key, modifiers))
+        {
+            return task.map(move |message| Message::Pdf(id, message));
+        }
+        match shortcuts::lookup(&key, modifiers) {
+            Some(action) => self.shortcut(id, action),
+            None => {
+                let handled = self.pdf_mut(id).and_then(|pdf| pdf.key(&key, modifiers));
+                if let Some(task) = handled {
+                    let task = task.map(move |message| Message::Pdf(id, message));
+                    return Task::batch([task, self.with_pdf(id, |_| Task::none())]);
+                }
+                self.images_mut(id)
+                    .and_then(|images| images.key(&key, modifiers))
+                    .map(|task| task.map(move |message| Message::Image(id, message)))
+                    .unwrap_or_else(Task::none)
+            }
+        }
+    }
+
     /// Runs `action` in window `id`, from its shortcut or a menu item: the
     /// window's document takes it first, then the app.
     fn shortcut(&mut self, id: window::Id, action: Action) -> Task<Message> {
+        #[cfg(target_os = "macos")]
+        if action == Action::Escape
+            && !self
+                .windows
+                .get(&id)
+                .is_some_and(|window| window.settings_open)
+            && let Some(pdf) = self.pdf_mut(id)
+            && pdf.is_customizing()
+        {
+            return pdf
+                .shortcut(action)
+                .unwrap_or_else(Task::none)
+                .map(move |message| Message::Pdf(id, message));
+        }
         #[cfg(target_os = "macos")]
         if action == Action::Escape
             && let Some(viewer) = self.pdf_mut(id).and_then(|pdf| pdf.viewer())

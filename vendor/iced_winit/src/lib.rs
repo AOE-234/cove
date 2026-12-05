@@ -423,6 +423,12 @@ where
                                 );
                             }
                             Control::Exit => {
+                                // Keep consuming tasks while AppKit waits for
+                                // the app to answer its termination request.
+                                #[cfg(target_os = "macos")]
+                                if winit::platform::termination::is_pending() {
+                                    continue;
+                                }
                                 self.process_event(event_loop, Event::Exit);
                                 event_loop.exit();
                                 break;

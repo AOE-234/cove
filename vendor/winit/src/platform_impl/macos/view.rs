@@ -1,14 +1,13 @@
 #![allow(clippy::unnecessary_cast)]
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
-use std::ptr;
 
 use objc2::rc::{Retained, WeakId};
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{declare_class, msg_send_id, mutability, sel, ClassType, DeclaredClass};
 use objc2_app_kit::{
     NSApplication, NSCursor, NSEvent, NSEventPhase, NSResponder, NSTextInputClient,
-    NSTrackingRectTag, NSView, NSViewFrameDidChangeNotification,
+    NSTrackingArea, NSTrackingAreaOptions, NSView, NSViewFrameDidChangeNotification, NSWindow,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSCopying,
@@ -127,7 +126,7 @@ pub struct ViewState {
     ime_size: Cell<NSSize>,
     modifiers: Cell<Modifiers>,
     phys_modifiers: RefCell<HashMap<Key, ModLocationMask>>,
-    tracking_rect: Cell<Option<NSTrackingRectTag>>,
+    tracking_area: RefCell<Option<Retained<NSTrackingArea>>>,
     ime_state: Cell<ImeState>,
     input_source: RefCell<String>,
 
@@ -181,35 +180,35 @@ declare_class!(
             true
         }
 
-        #[method(viewDidMoveToWindow)]
-        fn view_did_move_to_window(&self) {
-            trace_scope!("viewDidMoveToWindow");
-            if let Some(tracking_rect) = self.ivars().tracking_rect.take() {
-                self.removeTrackingRect(tracking_rect);
-            }
+        #[method(mouseDownCanMoveWindow)]
+        fn mouse_down_can_move_window(&self) -> bool {
+            false
+        }
 
-            let rect = self.frame();
-            let tracking_rect = unsafe {
-                self.addTrackingRect_owner_userData_assumeInside(rect, self, ptr::null_mut(), false)
+        #[method(updateTrackingAreas)]
+        fn update_tracking_areas(&self) {
+            let _: () = unsafe { objc2::msg_send![super(self), updateTrackingAreas] };
+            if let Some(area) = self.ivars().tracking_area.take() {
+                unsafe { self.removeTrackingArea(&area) };
+            }
+            let options = NSTrackingAreaOptions::NSTrackingMouseEnteredAndExited
+                | NSTrackingAreaOptions::NSTrackingMouseMoved
+                | NSTrackingAreaOptions::NSTrackingActiveAlways
+                | NSTrackingAreaOptions::NSTrackingInVisibleRect;
+            let mtm = MainThreadMarker::from(self);
+            let area = unsafe {
+                NSTrackingArea::initWithRect_options_owner_userInfo(
+                    mtm.alloc(), self.bounds(), options, Some(self), None,
+                )
             };
-            assert_ne!(tracking_rect, 0, "failed adding tracking rect");
-            self.ivars().tracking_rect.set(Some(tracking_rect));
+            unsafe { self.addTrackingArea(&area) };
+            self.ivars().tracking_area.replace(Some(area));
         }
 
         #[method(frameDidChange:)]
         fn frame_did_change(&self, _event: &NSEvent) {
             trace_scope!("frameDidChange:");
-            if let Some(tracking_rect) = self.ivars().tracking_rect.take() {
-                self.removeTrackingRect(tracking_rect);
-            }
-
             let rect = self.frame();
-            let tracking_rect = unsafe {
-                self.addTrackingRect_owner_userData_assumeInside(rect, self, ptr::null_mut(), false)
-            };
-            assert_ne!(tracking_rect, 0, "failed adding tracking rect");
-            self.ivars().tracking_rect.set(Some(tracking_rect));
-
             // Emit resize event here rather than from windowDidResize because:
             // 1. When a new window is created as a tab, the frame size may change without a window resize occurring.
             // 2. Even when a window resize does occur on a new tabbed window, it contains the wrong size (includes tab height).
@@ -666,7 +665,12 @@ declare_class!(
 
         #[method(mouseMoved:)]
         fn mouse_moved(&self, event: &NSEvent) {
-            self.mouse_motion(event);
+            if window_under_pointer(&self.window()) {
+                if !self.window().isKeyWindow() && self.cursor_visible() {
+                    unsafe { self.cursor_icon().set() };
+                }
+                self.mouse_motion(event);
+            }
         }
 
         #[method(mouseDragged:)]
@@ -687,9 +691,11 @@ declare_class!(
         #[method(mouseEntered:)]
         fn mouse_entered(&self, _event: &NSEvent) {
             trace_scope!("mouseEntered:");
-            self.queue_event(WindowEvent::CursorEntered {
-                device_id: DEVICE_ID,
-            });
+            if window_under_pointer(&self.window()) {
+                self.queue_event(WindowEvent::CursorEntered {
+                    device_id: DEVICE_ID,
+                });
+            }
         }
 
         #[method(mouseExited:)]
@@ -906,7 +912,7 @@ impl WinitView {
             ime_size: Default::default(),
             modifiers: Default::default(),
             phys_modifiers: Default::default(),
-            tracking_rect: Default::default(),
+            tracking_area: Default::default(),
             ime_state: Default::default(),
             input_source: Default::default(),
             ime_allowed: Default::default(),
@@ -1244,6 +1250,16 @@ impl WinitView {
             position: view_point.to_physical(self.scale_factor()),
         };
         if gesture_anchor { self.queue_gesture_event(moved); } else { self.queue_event(moved); }
+    }
+}
+
+/// Inactive tracking areas can report movement through a covering window.
+pub(super) fn window_under_pointer(window: &NSWindow) -> bool {
+    unsafe {
+        NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(
+            NSEvent::mouseLocation(), 0, MainThreadMarker::from(window),
+        )
+            == window.windowNumber()
     }
 }
 

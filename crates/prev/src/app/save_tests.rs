@@ -6,6 +6,9 @@
 //! (`window::close`), and quitting is its `iced::exit()`; the tests then
 //! tell the app the window is gone, as iced does.
 
+#[cfg(target_os = "macos")]
+mod system_quit;
+
 use super::*;
 use iced::futures::{FutureExt, StreamExt, stream::BoxStream};
 use iced_runtime::Action as Run;
@@ -35,6 +38,8 @@ pub(super) struct Driver {
     streams: Vec<BoxStream<'static, Run<Message>>>,
     /// Windows the app asked iced to close, in order.
     pub closed: Vec<window::Id>,
+    #[cfg(target_os = "macos")]
+    focused: Vec<window::Id>,
     /// The app asked iced to end.
     pub exited: bool,
     /// What a PDF window handed to the print sheet, in order; no sheet is
@@ -49,6 +54,8 @@ impl Driver {
             prev: Prev::with_settings(Settings::default(), None, None, None),
             streams: Vec::new(),
             closed: Vec::new(),
+            #[cfg(target_os = "macos")]
+            focused: Vec::new(),
             exited: false,
             printed: Vec::new(),
         }
@@ -82,6 +89,10 @@ impl Driver {
                         Some(Some(Run::Output(message))) => outputs.push(message),
                         Some(Some(Run::Window(iced_runtime::window::Action::Close(id)))) => {
                             closes.push(id);
+                        }
+                        #[cfg(target_os = "macos")]
+                        Some(Some(Run::Window(iced_runtime::window::Action::GainFocus(id)))) => {
+                            self.focused.push(id);
                         }
                         Some(Some(Run::Exit)) => self.exited = true,
                         Some(Some(Run::Image(iced_runtime::image::Action::Allocate(
@@ -921,6 +932,60 @@ fn after_share_image_edits_wait_for_the_autosave_again() {
 /// Test documents shared with the PDF engine's own tests.
 #[path = "../../../prev-pdf/tests/common/mod.rs"]
 pub(super) mod fixture;
+
+#[test]
+fn moving_past_the_window_edge_prepares_the_thumbnail_drag() {
+    use iced::Point;
+
+    let (_dir, path) = round2::student_in_folder("Grade");
+    let mut driver = Driver::new();
+    let id = driver.open(&path);
+    let _ = driver
+        .prev
+        .update(Message::Resized(id, Size::new(800., 600.)));
+    let _ = driver.prev.update(Message::Pdf(
+        id,
+        pdf_window::Message::ThumbnailsViewportMoved(Point::new(50., 80.)),
+    ));
+    let _ = driver.prev.update(Message::Pdf(
+        id,
+        pdf_window::Message::ThumbnailsMoved(Point::new(50., 80.)),
+    ));
+    let _ = driver
+        .prev
+        .update(Message::Pdf(id, pdf_window::Message::ThumbnailPressed(0)));
+    let _ = driver.prev.update(Message::Pdf(
+        id,
+        pdf_window::Message::ThumbnailsViewportMoved(Point::new(30., 80.)),
+    ));
+    let _ = driver.prev.update(Message::Pdf(
+        id,
+        pdf_window::Message::ThumbnailsMoved(Point::new(30., 80.)),
+    ));
+    let _ = driver
+        .prev
+        .update(Message::PointerMoved(id, Point::new(30., 80.)));
+    assert!(driver.pdf(id).unwrap().wants_release());
+    let outside = driver
+        .prev
+        .update(Message::PointerMoved(id, Point::new(-1., 80.)));
+    assert!(!driver.pdf(id).unwrap().wants_release());
+    let actions = iced::futures::executor::block_on(
+        iced_runtime::task::into_stream(outside)
+            .unwrap()
+            .collect::<Vec<_>>(),
+    );
+    let result = actions.into_iter().find_map(|action| match action {
+        Run::Output(Message::Pdf(window, pdf_window::Message::PagesDragReady(pages, result))) => {
+            assert_eq!(window, id);
+            assert_eq!(pages, [0]);
+            Some(result)
+        }
+        _ => None,
+    });
+    assert!(result.expect("outside the window prepares a PDF").is_ok());
+    prev::drag::clean_up();
+}
 
 #[path = "save_round2_tests.rs"]
 mod round2;

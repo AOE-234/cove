@@ -116,10 +116,17 @@ impl MupdfDocument {
     /// Converts a destination to a target in top-left page space. MuPDF
     /// already moves each page's crop box origin to (0, 0), so destination
     /// coordinates need no per-page offset.
-    fn target(&self, dest: Option<mupdf::link::LinkDestination>, uri: &str) -> Option<LinkTarget> {
+    fn target(
+        dest: Option<mupdf::link::LinkDestination>,
+        uri: &str,
+        page_count: usize,
+    ) -> Option<LinkTarget> {
         match dest {
             Some(dest) => {
-                let index = dest.loc.page_number as usize;
+                let index = usize::try_from(dest.loc.page_number).ok()?;
+                if index >= page_count {
+                    return None;
+                }
                 let point = match dest.kind {
                     DestinationKind::XYZ { left, top, .. } => {
                         Some(Point::new(left.unwrap_or(0.0), top.unwrap_or(0.0)))
@@ -135,15 +142,116 @@ impl MupdfDocument {
         }
     }
 
-    fn outline_items(&self, items: Vec<mupdf::Outline>) -> Vec<OutlineItem> {
+    fn outline_items(items: Vec<mupdf::Outline>, page_count: usize) -> Vec<OutlineItem> {
         items
             .into_iter()
             .map(|item| OutlineItem {
-                target: self.target(item.dest, item.uri.as_deref().unwrap_or_default()),
+                target: Self::target(
+                    item.dest,
+                    item.uri.as_deref().unwrap_or_default(),
+                    page_count,
+                ),
                 title: item.title,
-                children: self.outline_items(item.down),
+                children: Self::outline_items(item.down, page_count),
             })
             .collect()
+    }
+    fn linked_contents(&self, page_count: usize) -> Vec<OutlineItem> {
+        // Find the cue across the entire opening range before choosing a block.
+        let opening: Vec<_> = (0..page_count.min(20))
+            .map(|index| self.contents_page(index, page_count).unwrap_or_default())
+            .collect();
+        let cue = opening.iter().position(|page| page.cue);
+        let (first, minimum) = cue.map_or((0, 4), |index| (index, 3));
+        let qualifies =
+            |page: &ContentsPage| page.destinations >= minimum && page.entries.len() >= minimum;
+        let Some(start) = (first..opening.len())
+            .take_while(|&index| cue.is_some() || index < 10)
+            .find(|&index| qualifies(&opening[index]))
+        else {
+            return Vec::new();
+        };
+        let mut entries = Vec::new();
+        for entry in opening
+            .into_iter()
+            .skip(start)
+            .take_while(qualifies)
+            .flat_map(|p| p.entries)
+        {
+            let same_destination = matches!(
+                (entries.last(), &entry),
+                (Some(OutlineItem { title, target: Some(LinkTarget::Page { index, .. }), .. }),
+                 OutlineItem { title: next, target: Some(LinkTarget::Page { index: next_index, .. }), .. })
+                    if title == next && index == next_index
+            );
+            if !same_destination {
+                entries.push(entry);
+            }
+        }
+        entries
+    }
+
+    fn contents_page(&self, index: usize, page_count: usize) -> Result<ContentsPage> {
+        let page = self
+            .document
+            .load_page(index as i32)
+            .map_err(engine_error)?;
+        let origin = page.bounds().map_err(engine_error)?;
+        let text = page
+            .to_text_page(TextPageFlags::empty())
+            .map_err(engine_error)?;
+        let layout = text_layout(text, origin);
+        let lines: Vec<_> = layout
+            .lines
+            .iter()
+            .map(|line| {
+                (
+                    line.bounds,
+                    line.chars.iter().map(|c| c.character).collect::<String>(),
+                )
+            })
+            .collect();
+        let cue = lines.iter().any(|(_, line)| {
+            let line = line.trim().to_lowercase();
+            line.split(|c: char| !c.is_alphabetic())
+                .any(|word| word == "contents")
+        });
+        let mut links: Vec<_> = page
+            .links()
+            .map_err(engine_error)?
+            .filter_map(|link| {
+                let target = Self::target(link.dest, &link.uri, page_count)?;
+                matches!(target, LinkTarget::Page { index: target, .. } if target > index)
+                    .then(|| (offset_rect(link.bounds, origin), target))
+            })
+            .collect();
+        links.sort_by(|(a, _), (b, _)| a.y0.total_cmp(&b.y0).then(a.x0.total_cmp(&b.x0)));
+        let mut destinations = std::collections::BTreeSet::new();
+        let mut entries = Vec::new();
+        let mut previous_y: Option<f32> = None;
+        let mut rows = 0;
+        for (bounds, target) in links {
+            let LinkTarget::Page { index, .. } = target else {
+                continue;
+            };
+            if let Some((y, title)) = contents_label(bounds, &lines) {
+                destinations.insert(index);
+                if previous_y.is_none_or(|previous| (y - previous).abs() > 3.) {
+                    rows += 1;
+                    previous_y = Some(y);
+                }
+                entries.push(OutlineItem {
+                    title,
+                    target: Some(target),
+                    children: Vec::new(),
+                });
+            }
+        }
+        Ok(ContentsPage {
+            cue,
+            destinations: destinations.len().min(rows),
+            entries,
+        })
     }
 }
 
@@ -224,16 +332,22 @@ impl Document for MupdfDocument {
 
     fn outline(&self) -> Result<Vec<OutlineItem>> {
         let outlines = self.document.outlines().map_err(engine_error)?;
-        Ok(self.outline_items(outlines))
+        let page_count = self.page_count()?;
+        if outlines.is_empty() {
+            Ok(self.linked_contents(page_count))
+        } else {
+            Ok(Self::outline_items(outlines, page_count))
+        }
     }
 
     fn links(&self, index: usize) -> Result<Vec<Link>> {
         let page = self.load_page(index)?;
         let origin = page.bounds().map_err(engine_error)?;
         let links = page.links().map_err(engine_error)?;
+        let page_count = self.page_count()?;
         Ok(links
             .filter_map(|link| {
-                let target = self.target(link.dest, &link.uri)?;
+                let target = Self::target(link.dest, &link.uri, page_count)?;
                 let bounds = offset_rect(link.bounds, origin);
                 Some(Link { bounds, target })
             })
@@ -508,32 +622,7 @@ impl PageDisplay for MupdfPage {
             .list
             .to_text_page(TextPageFlags::empty())
             .map_err(engine_error)?;
-        let mut lines = Vec::new();
-        for block in page
-            .blocks()
-            .filter(|block| block.r#type() == TextBlockType::Text)
-        {
-            for line in block.lines() {
-                let chars: Vec<TextChar> = line
-                    .chars()
-                    .filter_map(|char| {
-                        Some(TextChar {
-                            character: char.char()?,
-                            quad: offset_quad(char.quad(), &self.bounds),
-                        })
-                    })
-                    .collect();
-                if !chars.is_empty() {
-                    lines.push(TextLine {
-                        bounds: offset_rect(line.bounds(), self.bounds),
-                        chars,
-                    });
-                }
-            }
-        }
-        let mut layout = TextLayout { lines };
-        layout.normalize_reading_order();
-        Ok(layout)
+        Ok(text_layout(page, self.bounds))
     }
 
     fn search(&self, needle: &str) -> Result<Vec<Quad>> {
@@ -549,6 +638,79 @@ impl PageDisplay for MupdfPage {
             .map(|quad| offset_quad(quad.clone(), &self.bounds))
             .collect())
     }
+}
+
+#[derive(Default)]
+struct ContentsPage {
+    cue: bool,
+    destinations: usize,
+    entries: Vec<OutlineItem>,
+}
+
+fn contents_label(link: Rect, lines: &[(Rect, String)]) -> Option<(f32, String)> {
+    let center = |rect: Rect| (rect.y0 + rect.y1) / 2.;
+    let (hit, _) = lines
+        .iter()
+        .filter(|(rect, _)| {
+            rect.x0 < link.x1 && link.x0 < rect.x1 && rect.y0 < link.y1 && link.y0 < rect.y1
+        })
+        .min_by(|(a, _), (b, _)| {
+            (center(*a) - center(link))
+                .abs()
+                .total_cmp(&(center(*b) - center(link)).abs())
+        })?;
+    let y = center(*hit);
+    // MuPDF may split a title, its leaders, and the page number into
+    // separate text lines even when they share a baseline.
+    let mut row: Vec<_> = lines
+        .iter()
+        .filter(|(rect, _)| (center(*rect) - y).abs() <= 3.)
+        .collect();
+    row.sort_by(|(a, _), (b, _)| a.x0.total_cmp(&b.x0));
+    let text = row
+        .iter()
+        .flat_map(|(_, text)| text.split_whitespace())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let trimmed = text.trim_end_matches(char::is_numeric);
+    let title = if trimmed.len() != text.len() && trimmed.ends_with([' ', '.', '…']) {
+        trimmed.trim_end_matches([' ', '.', '…'])
+    } else {
+        text.as_str()
+    };
+    title
+        .chars()
+        .any(char::is_alphabetic)
+        .then(|| (y, title.to_owned()))
+}
+
+fn text_layout(page: mupdf::TextPage, bounds: mupdf::Rect) -> TextLayout {
+    let mut lines = Vec::new();
+    for block in page
+        .blocks()
+        .filter(|block| block.r#type() == TextBlockType::Text)
+    {
+        for line in block.lines() {
+            let chars: Vec<TextChar> = line
+                .chars()
+                .filter_map(|char| {
+                    Some(TextChar {
+                        character: char.char()?,
+                        quad: offset_quad(char.quad(), &bounds),
+                    })
+                })
+                .collect();
+            if !chars.is_empty() {
+                lines.push(TextLine {
+                    bounds: offset_rect(line.bounds(), bounds),
+                    chars,
+                });
+            }
+        }
+    }
+    let mut layout = TextLayout { lines };
+    layout.normalize_reading_order();
+    layout
 }
 
 fn dictionary_rect(page: &PdfObject, key: &str) -> Option<Rect> {

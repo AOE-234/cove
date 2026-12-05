@@ -44,10 +44,16 @@ over a zoomable view scrolled instead of zooming.
   on the right and the handle on the left. The text is measured and
   drawn from its left edge, since right aligned text laid out wider than
   itself is misplaced.
+- `iced_widget/src/button.rs`: a button's hover and press are kept in
+  its tree state and worked out from the pointer when it is drawn, so a
+  button rebuilt on every layout (inside `responsive` or a popover)
+  still repaints when the pointer enters, leaves, presses or releases it,
+  and is never painted as disabled while enabled.
 - `iced_widget/src/tooltip.rs`: a tooltip is not shown while its content
   shows an overlay of its own, so a tooltip on a drop-down no longer
   covers the drop-down's open menu; and operations reach a shown
-  tooltip's content, so tests can find its text.
+  tooltip's content, so tests can find its text; and a tooltip closes
+  when its control is pressed and stays closed until the pointer leaves it.
 
 - `iced_widget/src/scrollable.rs`: a change of modifier keys ends the
   scroll transaction, in which a scrollable just scrolled keeps wheel
@@ -55,8 +61,9 @@ over a zoomable view scrolled instead of zooming.
   with them.
 
 The full diffs are `iced_graphics-rtl.patch`, `iced_widget-rtl.patch`,
-`iced_widget-tooltip.patch` and `iced_widget-scrollable.patch` (`diff -ruN` of `src/` against the
-crates.io releases). Tests in
+`iced_widget-button.patch`, `iced_widget-tooltip.patch` and
+`iced_widget-scrollable.patch` (`diff -ruN` of `src/` against the crates.io
+releases). Tests in
 `src/font.rs` check the cursor positions and that right to left text
 stays within its width however it is aligned.
 

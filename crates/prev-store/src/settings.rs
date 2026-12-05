@@ -76,8 +76,17 @@ pub struct Settings {
     /// The id of the model the panel uses, of those in the file the
     /// apps share.
     pub assistant_model: Option<String>,
+    #[serde(default)]
+    pub assistant_mode: AssistantMode,
     /// Mac application activated by the reading bar.
     pub reading_assistant_app: Option<PathBuf>,
+    /// Tools on the PDF reading bar, by name, in order. Unknown names are skipped.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_reading_bar"
+    )]
+    pub reading_bar: Option<ReadingBar>,
 }
 
 impl Default for Settings {
@@ -106,9 +115,58 @@ impl Default for Settings {
             ask_before: AskBefore::default(),
             assistant_models: Vec::new(),
             assistant_model: None,
+            assistant_mode: AssistantMode::default(),
             reading_assistant_app: None,
+            reading_bar: None,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AssistantMode {
+    #[default]
+    ExternalApp,
+    SidePanel,
+}
+
+impl Settings {
+    pub fn uses_assistant_panel(&self) -> bool {
+        !cfg!(target_os = "macos") || self.assistant_mode == AssistantMode::SidePanel
+    }
+}
+
+/// The PDF reading bar's arrangement. An absent table means standard.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct ReadingBar {
+    pub left: Vec<String>,
+    pub right: Vec<String>,
+}
+
+fn lenient_reading_bar<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<ReadingBar>, D::Error> {
+    let value = Option::<toml::Value>::deserialize(deserializer)?;
+    let Some(toml::Value::Table(table)) = value else {
+        return Ok(None);
+    };
+    let (left, right) = (
+        table.get("left").and_then(toml::Value::as_array),
+        table.get("right").and_then(toml::Value::as_array),
+    );
+    let names = |values: Option<&Vec<toml::Value>>| {
+        values
+            .into_iter()
+            .flatten()
+            .filter_map(toml::Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    };
+    Ok((left.is_some() || right.is_some()).then(|| ReadingBar {
+        left: names(left),
+        right: names(right),
+    }))
 }
 
 /// Whether prev asks before an agent's tool of each kind runs. Signing,
@@ -286,6 +344,38 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn assistant_mode_defaults_for_existing_settings_and_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        std::fs::write(
+            &path,
+            r#"
+reading-assistant-app = "/Applications/Claude.app"
+assistant-model = "saved-model"
+"#,
+        )
+        .unwrap();
+        let mut settings = Settings::load_from(&path).unwrap();
+        assert_eq!(settings.assistant_mode, AssistantMode::ExternalApp);
+        for (mode, value) in [
+            (AssistantMode::SidePanel, "side-panel"),
+            (AssistantMode::ExternalApp, "external-app"),
+        ] {
+            settings.assistant_mode = mode;
+            settings.save_to(&path).unwrap();
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(text.contains(&format!("assistant-mode = {value:?}")));
+            let read = Settings::load_from(&path).unwrap();
+            assert_eq!(read.assistant_mode, mode);
+            assert_eq!(
+                read.reading_assistant_app.as_deref(),
+                Some(Path::new("/Applications/Claude.app"))
+            );
+            assert_eq!(read.assistant_model.as_deref(), Some("saved-model"));
+        }
+    }
 
     #[test]
     fn missing_file_gives_defaults() {
@@ -491,5 +581,74 @@ mod tests {
         assert_eq!(settings.chosen_input_language(), Some("ar"));
         let text = toml::to_string(&Settings::default()).unwrap();
         assert!(text.contains("input-language = \"system\""), "{text}");
+    }
+}
+
+#[cfg(test)]
+mod reading_bar_tests {
+    use super::*;
+
+    #[test]
+    fn existing_settings_file_loads_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prev-dev.toml");
+        // Include every field written by the previous settings schema.
+        Settings::default().save_to(&path).unwrap();
+        let mut before = b"# Keep this comment and the file bytes\n".to_vec();
+        before.extend(std::fs::read(&path).unwrap());
+        std::fs::write(&path, &before).unwrap();
+        assert_eq!(
+            Settings::load_or_create(&path, None).unwrap().reading_bar,
+            None
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn damaged_reading_bar_never_fails_loading() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("testing.toml");
+        for (value, expected) in [
+            ("reading-bar = 3", None),
+            ("reading-bar = \"x\"", None),
+            ("[reading-bar]\nleft = 5", None),
+            (
+                "[reading-bar]\nleft = 5\nright = [\"share\", 7, \"nonsense\", \"more\", \"share\"]",
+                Some(ReadingBar {
+                    left: vec![],
+                    right: ["share", "nonsense", "more", "share"]
+                        .map(str::to_owned)
+                        .to_vec(),
+                }),
+            ),
+        ] {
+            std::fs::write(&path, format!("appearance = \"dark\"\n{value}")).unwrap();
+            let settings = Settings::load_or_create(&path, None).unwrap();
+            assert_eq!(settings.appearance, Appearance::Dark);
+            assert_eq!(settings.reading_bar, expected);
+        }
+    }
+
+    #[test]
+    fn custom_layout_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("testing.toml");
+        let custom = Settings {
+            reading_bar: Some(ReadingBar {
+                left: vec!["forward".into(), "back".into()],
+                right: vec!["bookmark".into(), "fit-width".into()],
+            }),
+            ..Settings::default()
+        };
+        custom.save_to(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("[reading-bar]"));
+        assert_eq!(Settings::load_or_create(&path, None).unwrap(), custom);
+    }
+
+    #[test]
+    fn standard_layout_writes_no_key() {
+        let text = toml::to_string(&Settings::default()).unwrap();
+        assert!(!text.contains("reading-bar"));
     }
 }

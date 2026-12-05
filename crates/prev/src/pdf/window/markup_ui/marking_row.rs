@@ -17,6 +17,7 @@ pub(super) struct Menus {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Mark {
     Pen,
+    Eraser,
     Highlight,
     Text,
     Shape,
@@ -29,6 +30,7 @@ impl Mark {
     fn label(self) -> String {
         match self {
             Pen => crate::fl!("reading-pen"),
+            Eraser => crate::fl!("markup-tool-eraser"),
             Highlight => crate::fl!("markup-tool-highlight"),
             Text => crate::fl!("reading-text"),
             Shape => crate::fl!("reading-shape"),
@@ -40,6 +42,7 @@ impl Mark {
     fn glyph(self) -> bar::MarkGlyph {
         match self {
             Pen => bar::MarkGlyph::Pen,
+            Eraser => bar::MarkGlyph::Eraser,
             Highlight => bar::MarkGlyph::Highlight,
             Text => bar::MarkGlyph::Text,
             Shape => bar::MarkGlyph::Shape,
@@ -51,6 +54,7 @@ impl Mark {
     fn tool(self) -> Option<Tool> {
         match self {
             Pen => Some(Tool::Draw),
+            Eraser => Some(Tool::Eraser),
             Text => Some(Tool::TextBox),
             Note => Some(Tool::Note),
             Redact => Some(Tool::Redact),
@@ -69,6 +73,7 @@ impl PdfWindow {
         let tool = viewer.edit.tool;
         let buttons = [
             (Pen, None),
+            (Eraser, None),
             (Highlight, Some((Menu::Highlight, menus.highlight))),
             (Text, None),
             (Shape, Some((Menu::Shapes, menus.shapes))),
@@ -84,9 +89,9 @@ impl PdfWindow {
             .iter()
             .map(|(m, _)| ui::font::measure(&m.label(), Type::LabelSmall) + 38.)
             .sum();
-        let dots_width = 70.;
+        let dots_width = if tool.has_markup_colors() { 70. } else { 0. };
         let named = width >= name_width + dots_width + 64.;
-        let capacity = ((width - dots_width - 52.) / 32.).floor().clamp(0., 7.) as usize;
+        let capacity = ((width - dots_width - 52.) / 32.).floor().clamp(0., 8.) as usize;
         for (index, (mark, menu)) in buttons.into_iter().enumerate() {
             let hidden = !named && index >= capacity;
             let label = mark.label();
@@ -132,60 +137,62 @@ impl PdfWindow {
                 row = row.push(entry);
             }
         }
-        let selected = viewer.selected_annotation().map(|(_, a)| a);
-        let current = match tool {
-            Tool::Highlight(_) => Some(viewer.edit.markup_color),
-            Tool::TextBox => Some(
-                selected
-                    .filter(|a| a.kind == Kind::FreeText)
-                    .map_or(viewer.edit.text_style, |a| a.style)
-                    .text_color,
-            ),
-            _ => selected.map_or(viewer.edit.style, |a| a.style).color,
-        };
-        let mut dots = iced::widget::Row::new().align_y(Center).spacing(5);
-        let palette = if matches!(tool, Tool::Highlight(_)) {
-            [
-                HIGHLIGHT_COLORS[0],
-                HIGHLIGHT_COLORS[1],
-                HIGHLIGHT_COLORS[2],
-            ]
-        } else {
-            [SWATCHES[3], SWATCHES[7], SWATCHES[0]]
-        };
-        for (color, label) in palette {
-            let msg = match tool {
-                Tool::Highlight(_) => EditMessage::MarkupColor(color),
-                Tool::TextBox => EditMessage::Style(StyleChange::TextColor(color)),
-                _ => EditMessage::Style(StyleChange::Color(Some(color))),
+        if tool.has_markup_colors() {
+            let selected = viewer.selected_annotation().map(|(_, a)| a);
+            let current = match tool {
+                Tool::Highlight(_) => Some(viewer.edit.markup_color),
+                Tool::TextBox => Some(
+                    selected
+                        .filter(|a| a.kind == Kind::FreeText)
+                        .map_or(viewer.edit.text_style, |a| a.style)
+                        .text_color,
+                ),
+                _ => selected.map_or(viewer.edit.style, |a| a.style).color,
             };
-            let selected = current == Some(color);
-            let dot = container(iced::widget::space())
-                .width(13)
-                .height(13)
-                .style(move |_| {
-                    container::Style::default()
-                        .background(to_color(color))
-                        .border(iced::border::rounded(7))
-                });
-            dots = dots.push(bar::hover(
-                action(dot)
-                    .padding(2)
-                    .style(move |t, s| {
-                        let mut style = bar::choice_style(t, s, false);
-                        style.border = iced::border::rounded(10)
-                            .width(if selected { 1.5 } else { 0. })
-                            .color(to_color(color));
-                        style
-                    })
-                    .on_press(edit(msg)),
-                label.into(),
-            ));
-        }
-        if width > 145. {
-            row = row.push(dots);
-        } else {
-            extra = extra.push(dots);
+            let mut dots = iced::widget::Row::new().align_y(Center).spacing(5);
+            let palette = if matches!(tool, Tool::Highlight(_)) {
+                [
+                    HIGHLIGHT_COLORS[0],
+                    HIGHLIGHT_COLORS[1],
+                    HIGHLIGHT_COLORS[2],
+                ]
+            } else {
+                [SWATCHES[3], SWATCHES[7], SWATCHES[0]]
+            };
+            for (color, label) in palette {
+                let msg = match tool {
+                    Tool::Highlight(_) => EditMessage::MarkupColor(color),
+                    Tool::TextBox => EditMessage::Style(StyleChange::TextColor(color)),
+                    _ => EditMessage::Style(StyleChange::Color(Some(color))),
+                };
+                let selected = current == Some(color);
+                let dot = container(iced::widget::space())
+                    .width(13)
+                    .height(13)
+                    .style(move |_| {
+                        container::Style::default()
+                            .background(to_color(color))
+                            .border(iced::border::rounded(7))
+                    });
+                dots = dots.push(bar::hover(
+                    action(dot)
+                        .padding(2)
+                        .style(move |t, s| {
+                            let mut style = bar::choice_style(t, s, false);
+                            style.border = iced::border::rounded(10)
+                                .width(if selected { 1.5 } else { 0. })
+                                .color(to_color(color));
+                            style
+                        })
+                        .on_press(edit(msg)),
+                    label.into(),
+                ));
+            }
+            if width > 145. {
+                row = row.push(dots);
+            } else {
+                extra = extra.push(dots);
+            }
         }
         let plain = |glyph, name: String, msg: Option<Message>| {
             action(

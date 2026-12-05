@@ -2,14 +2,14 @@
 
 use mupdf::color::AnnotationColor;
 use mupdf::pdf::{
-    AnnotationBorderStyle, AnnotationTextAlign, LineEndingStyle, PdfAnnotation, PdfAnnotationType,
-    PdfDocument, PdfObject, PdfPage, WidgetType,
+    AnnotationBorderStyle, AnnotationFlags, AnnotationTextAlign, LineEndingStyle, PdfAnnotation,
+    PdfAnnotationType, PdfDocument, PdfObject, PdfPage, WidgetType,
 };
 use mupdf::{Buffer, Colorspace, Image, Pixmap};
 
 use crate::annotation::{
-    Align, Annotation, Field, FieldKind, Font, Kind, LineEnd, REDACTION_SHADE, Removed, Rgb,
-    StampContent, Style, TextMarkup,
+    Align, Annotation, Field, FieldKind, Font, Kind, LineEnd, NOTE_ICON, REDACTION_SHADE, Removed,
+    RemovedEntries, RemovedEntry, Rgb, StampContent, Style, TextMarkup,
 };
 use crate::engine::{Error, Result};
 use crate::geometry::{Point, Quad, Rect};
@@ -340,17 +340,23 @@ pub(crate) fn add_annotation(
             PdfObject::new_string(&annotation.id).map_err(engine_error)?,
         )
         .map_err(engine_error)?;
-    if let Kind::Note = annotation.kind {
-        annot.set_icon_name("Comment").map_err(engine_error)?;
-    }
     write_properties(page, &mut annot, annotation, space)?;
+    if annotation.kind == Kind::Note {
+        // The pin occupies page points and follows the page when rotated.
+        let flags = annot.flags().map_err(engine_error)?;
+        annot
+            .set_flags(flags - (AnnotationFlags::NO_ZOOM | AnnotationFlags::NO_ROTATE))
+            .map_err(engine_error)?;
+    }
     annot.update().map_err(engine_error)?;
     // Last, so MuPDF's own update does not replace it with a standard stamp.
     if let Some(content) = content {
         set_stamp_appearance(document, page, &mut annot, annotation.rect, content)?;
     }
-    if annotation.kind == Kind::Redact {
-        set_redaction_appearance(document, page, &mut annot, annotation.rect)?;
+    match annotation.kind {
+        Kind::Note => set_note_appearance(document, page, &mut annot, annotation.rect)?,
+        Kind::Redact => set_redaction_appearance(document, page, &mut annot, annotation.rect)?,
+        _ => {}
     }
     Ok(())
 }
@@ -414,12 +420,21 @@ pub(crate) fn update_annotation(
             None => object.dict_delete("Subj").map_err(engine_error)?,
         }
     }
+    if annotation.kind == Kind::Note {
+        // The pin occupies page points and follows the page when rotated.
+        let flags = annot.flags().map_err(engine_error)?;
+        annot
+            .set_flags(flags - (AnnotationFlags::NO_ZOOM | AnnotationFlags::NO_ROTATE))
+            .map_err(engine_error)?;
+    }
     annot.update().map_err(engine_error)?;
     if let Some(content) = content {
         set_stamp_appearance(document, page, &mut annot, annotation.rect, content)?;
     }
-    if annotation.kind == Kind::Redact {
-        set_redaction_appearance(document, page, &mut annot, annotation.rect)?;
+    match annotation.kind {
+        Kind::Note => set_note_appearance(document, page, &mut annot, annotation.rect)?,
+        Kind::Redact => set_redaction_appearance(document, page, &mut annot, annotation.rect)?,
+        _ => {}
     }
     Ok(())
 }
@@ -695,6 +710,34 @@ fn set_stamp_appearance(
     set_appearance(document, page, annot, rect, &stream, resources)
 }
 
+/// Writes the pin as a vector Form XObject on the standard Text annotation.
+fn set_note_appearance(
+    document: &mut PdfDocument,
+    page: &PdfPage,
+    annot: &mut PdfAnnotation,
+    rect: Rect,
+) -> Result<()> {
+    let mut opacity = document.new_dict().map_err(engine_error)?;
+    opacity
+        .dict_put("ca", document.new_real(0.92).map_err(engine_error)?)
+        .map_err(engine_error)?;
+    let mut states = document.new_dict().map_err(engine_error)?;
+    states.dict_put("Pin", opacity).map_err(engine_error)?;
+    let mut resources = document.new_dict().map_err(engine_error)?;
+    resources
+        .dict_put("ExtGState", states)
+        .map_err(engine_error)?;
+    let pin = ellipse_path(1.5, 1.5, 11.0, 11.0);
+    let halo = ellipse_path(1.0, 1.0, 12.0, 12.0);
+    let stream = format!(
+        "q /Pin gs .7215686 .3411765 .2313725 rg {pin}f Q \
+         q 1 .9921569 .9803922 RG 1 w {halo}S \
+         .9 w 4.75 7.9 m 9.25 7.9 l 5.5 6.1 m 8.5 6.1 l S Q"
+    );
+    let rect = Rect::new(rect.x0, rect.y0, rect.x0 + NOTE_ICON, rect.y0 + NOTE_ICON);
+    set_appearance(document, page, annot, rect, &stream, resources)
+}
+
 /// A redaction mark's look: a see-through dark box with no outline, which
 /// prev outlines itself as it does a selection, so the outline keeps its
 /// width at every zoom. MuPDF's own is a red line a point wide.
@@ -791,11 +834,91 @@ pub(crate) fn rgba_pixmap(bitmap: &crate::engine::Bitmap) -> Result<Pixmap> {
     Ok(pixmap)
 }
 
+fn annotation_position(page: &PdfPage, object: i32) -> Option<u32> {
+    if object <= 0 {
+        return None;
+    }
+    let annots = page.object().get_dict("Annots").ok()??;
+    let count = i32::try_from(annots.len().ok()?).ok()?;
+    (0..count)
+        .find(|&index| {
+            annots
+                .get_array(index)
+                .ok()
+                .flatten()
+                .and_then(|entry| entry.as_indirect().ok())
+                == Some(object)
+        })
+        .and_then(|index| u32::try_from(index).ok())
+}
+
 pub(crate) fn remove_annotation(page: &mut PdfPage, id: &str) -> Result<Removed> {
     let annot = find(page, id)?;
     let object = annot.xref().map_err(engine_error)?;
+    let position = annotation_position(page, object);
+    let popup = annot
+        .object()
+        .get_dict("Popup")
+        .ok()
+        .flatten()
+        .and_then(|entry| entry.as_indirect().ok())
+        .filter(|&xref| xref > 0 && xref != object)
+        .and_then(|xref| {
+            annotation_position(page, xref).map(|pos| RemovedEntry {
+                object: xref,
+                position: Some(pos),
+            })
+        });
     page.delete_annotation(annot).map_err(engine_error)?;
-    Ok(Removed { object })
+    // Keep only a popup entry that MuPDF actually removed from `/Annots`, and
+    // order the removed entries by ascending original index so restoring them
+    // in order puts every entry back in its exact slot.
+    let popup = popup.filter(|entry| annotation_position(page, entry.object).is_none());
+    let primary = RemovedEntry { object, position };
+    let popup_first = matches!(
+        (popup.and_then(|p| p.position), primary.position),
+        (Some(p), Some(m)) if p < m
+    ) || matches!(
+        (popup.and_then(|p| p.position), primary.position),
+        (Some(_), None)
+    );
+    let entries = match popup {
+        Some(popup) if popup_first => [Some(popup), Some(primary)],
+        Some(popup) => [Some(primary), Some(popup)],
+        None => [Some(primary), None],
+    };
+    Ok(Removed(Box::new(RemovedEntries { entries })))
+}
+
+fn insert_annotation_ref(
+    document: &PdfDocument,
+    annots: &mut PdfObject,
+    entry: RemovedEntry,
+) -> Result<()> {
+    let count = annots.len().map_err(engine_error)?;
+    let target = entry
+        .position
+        .map_or(count, |pos| (pos as usize).min(count));
+    let reference = document
+        .new_indirect(entry.object, 0)
+        .map_err(engine_error)?;
+    annots.array_push(reference).map_err(engine_error)?;
+    if target < count {
+        for index in (target..count).rev() {
+            if let Some(item) = annots.get_array(index as i32).map_err(engine_error)? {
+                annots
+                    .array_put((index + 1) as i32, item)
+                    .map_err(engine_error)?;
+            }
+        }
+        let reference = document
+            .new_indirect(entry.object, 0)
+            .map_err(engine_error)?;
+        annots
+            .array_put(target as i32, reference)
+            .map_err(engine_error)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn restore_annotation(
@@ -817,13 +940,10 @@ pub(crate) fn restore_annotation(
                 .ok_or_else(|| Error::Engine("could not add /Annots".into()))?
         }
     };
-    annots
-        .array_push(
-            document
-                .new_indirect(removed.object, 0)
-                .map_err(engine_error)?,
-        )
-        .map_err(engine_error)
+    for entry in removed.0.entries.into_iter().flatten() {
+        insert_annotation_ref(document, &mut annots, entry)?;
+    }
+    Ok(())
 }
 
 // Form fields.

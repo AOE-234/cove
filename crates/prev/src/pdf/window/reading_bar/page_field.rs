@@ -334,3 +334,66 @@ impl<Message> Widget<Message, Theme, Renderer> for FocusWatch<'_, Message> {
         )
     }
 }
+
+/// Keep the exact text-field drawing without registering a focus target.
+pub(super) fn display<'a, Message: 'a>(
+    field: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    Element::new(Display(field.into()))
+}
+
+struct Display<'a, Message>(Element<'a, Message>);
+
+impl<Message> Widget<Message, Theme, Renderer> for Display<'_, Message> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Display<'static, ()>>()
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.0)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_ref(&self.0));
+    }
+
+    fn size(&self) -> Size<Length> {
+        self.0.as_widget().size()
+    }
+
+    fn size_hint(&self) -> Size<Length> {
+        self.0.as_widget().size_hint()
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.0
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits)
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        _: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        self.0.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            style,
+            layout,
+            mouse::Cursor::Unavailable,
+            viewport,
+        );
+    }
+}

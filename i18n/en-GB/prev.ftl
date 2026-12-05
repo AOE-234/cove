@@ -79,3 +79,6 @@ settings-recent-previews = Show previews of recent files
 settings-recent-previews-note = A small picture of each recent PDF or image in the start window, made by a separate, locked-down helper. Off, rows show their type’s tile and no recent file is read.
 
 app-changed-while-opening = This file or its folder changed while it was opening, so it may not match the preview you clicked. Check that it is the file you meant.
+
+toolbar-customize = Customise Toolbar…
+toolbar-customize-title = Customise Toolbar

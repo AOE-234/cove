@@ -1396,8 +1396,18 @@ mod tests {
         let _ = simulator.tap_key(keyboard::key::Named::Escape);
         hover(&mut simulator);
         assert!(
+            simulator.find("Pick a shade").is_err(),
+            "suppressed until leaving"
+        );
+        let outside = simulator.find("Aside").unwrap().bounds().center();
+        simulator.point_at(outside);
+        let _ = simulator.simulate([Event::Mouse(mouse::Event::CursorMoved {
+            position: outside,
+        })]);
+        hover(&mut simulator);
+        assert!(
             simulator.find("Pick a shade").is_ok(),
-            "back once it closes"
+            "back after re-entering"
         );
     }
 

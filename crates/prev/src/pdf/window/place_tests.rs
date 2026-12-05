@@ -370,3 +370,135 @@ fn a_drag_faster_than_its_scrolling_keeps_the_place() {
     harness.drag(Size::new(1300.0, 900.0), 12, false);
     assert_kept(place, harness.place(), 1.0, "dragged larger");
 }
+
+#[test]
+fn clicking_a_partly_visible_thumbnail_does_not_reorder_pages() {
+    use iced::futures::{StreamExt, executor::block_on};
+
+    // Five pages with distinct heights so a reorder is immediately observable.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("distinct-pages.pdf");
+    let pixel = Bitmap {
+        width: 1,
+        height: 1,
+        pixels: vec![255; 4],
+    };
+    let mut document = prev_pdf::PictureDocument::new();
+    let heights = [600.0, 650.0, 700.0, 750.0, 800.0];
+    for height in heights {
+        document
+            .add(
+                &pixel,
+                PageSize::new(600.0, height),
+                Rect::new(0.0, 0.0, 1.0, 1.0),
+            )
+            .unwrap();
+    }
+    let original = document.finish().unwrap();
+    std::fs::write(&path, &original).unwrap();
+
+    let mut harness = Harness::new(Size::new(900.0, 660.0));
+    let (mut pdf, open) = PdfWindow::open(path.clone());
+    let _ = pdf.update(test_output(open));
+    harness.pdf = pdf;
+    harness.cache = None;
+    harness.deliver(vec![Message::ShowSidebar(Some(Sidebar::Thumbnails))]);
+    harness.settle(vec![]);
+
+    struct SidebarBounds(Id, Option<Rectangle>);
+    impl Operation for SidebarBounds {
+        fn traverse(&mut self, apply: &mut dyn FnMut(&mut dyn Operation)) {
+            apply(self);
+        }
+        fn scrollable(
+            &mut self,
+            id: Option<&Id>,
+            bounds: Rectangle,
+            _: Rectangle,
+            _: Vector,
+            _: &mut dyn Scrollable,
+        ) {
+            if id == Some(&self.0) {
+                self.1 = Some(bounds);
+            }
+        }
+    }
+    let mut query = SidebarBounds(harness.pdf.thumbnails_id.clone(), None);
+    let root = ui::title_strip(
+        harness.title_bar,
+        Message::DismissNotice,
+        Some(0),
+        harness.pdf.view(),
+    );
+    let mut view = UserInterface::build(
+        root,
+        harness.size,
+        harness.cache.take().unwrap(),
+        &mut harness.renderer,
+    );
+    view.operate(&harness.renderer, &mut query);
+    harness.cache = Some(view.into_cache());
+    let bounds = query.1.unwrap();
+    let cursor = iced::Point::new(
+        bounds.x + bounds.width / 2.0,
+        bounds.y + bounds.height - 7.0,
+    );
+
+    let pass = |h: &mut Harness, event: Event| {
+        let root = ui::title_strip(h.title_bar, Message::DismissNotice, Some(0), h.pdf.view());
+        let mut view = UserInterface::build(root, h.size, h.cache.take().unwrap(), &mut h.renderer);
+        for operation in h.pending.drain(..) {
+            run(&mut view, &h.renderer, operation);
+        }
+        let mut messages = Vec::new();
+        let _ = view.update(
+            &[event],
+            mouse::Cursor::Available(cursor),
+            &mut h.renderer,
+            &mut clipboard::Null,
+            &mut messages,
+        );
+        h.cache = Some(view.into_cache());
+        h.deliver(messages);
+    };
+
+    pass(
+        &mut harness,
+        Event::Mouse(mouse::Event::CursorMoved { position: cursor }),
+    );
+    pass(
+        &mut harness,
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+    );
+    assert!(harness.pdf.wants_release());
+    assert_eq!(harness.viewer().current, 2);
+    for _ in 0..2 {
+        pass(&mut harness, redraw());
+    }
+    assert!(
+        harness.pdf.dragging_gap().is_none(),
+        "sidebar auto-scroll under a stationary cursor must not arm a reorder"
+    );
+    pass(
+        &mut harness,
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+    );
+    if harness.pdf.wants_release() {
+        harness.deliver(vec![Message::ThumbnailsReleased]);
+    }
+    let save = harness.pdf.save_everything();
+    let _ = block_on(
+        iced_runtime::task::into_stream(save)
+            .unwrap()
+            .collect::<Vec<_>>(),
+    );
+    let actual_heights: Vec<f32> = harness
+        .viewer()
+        .info
+        .page_sizes
+        .iter()
+        .map(|s| s.height)
+        .collect();
+    assert_eq!(actual_heights, heights);
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+}

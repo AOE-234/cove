@@ -1087,7 +1087,7 @@ impl MarkdownWindow {
                 ui::reading::document_tool(
                     Icon::SmartToy,
                     crate::fl!("assistant-title"),
-                    !cfg!(target_os = "macos") && self.assistant_shown,
+                    self.assistant_shown,
                     Some({
                         #[cfg(target_os = "macos")]
                         {

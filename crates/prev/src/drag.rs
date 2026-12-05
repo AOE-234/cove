@@ -334,21 +334,26 @@ pub fn icon_from_handle(handle: &iced::widget::image::Handle) -> Option<Icon> {
 /// can read even when prev runs in a sandbox (a Flatpak's own temporary
 /// folder is private), else the temporary folder.
 pub fn drag_folder() -> PathBuf {
+    let process = format!("prev-drag-{}", std::process::id());
+    #[cfg(test)]
+    return std::env::temp_dir().join(process);
+    #[cfg(not(test))]
     match prev_store::paths::cache_dir() {
-        Some(cache) => cache.join("drag"),
-        None => std::env::temp_dir().join(format!("prev-drag-{}", std::process::id())),
+        Some(cache) => cache.join("drag").join(process),
+        None => std::env::temp_dir().join(process),
     }
 }
 
 /// Writes `bytes` to a file called `name` in a fresh folder, for drops
-/// that want a file. Earlier drag files are removed first.
-pub fn temp_file(name: &str, bytes: &[u8]) -> Option<PathBuf> {
+/// that want a file. Keep it while Finder may still be copying it.
+pub fn temp_file(name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
     let base = drag_folder();
-    let _ = std::fs::remove_dir_all(&base);
-    std::fs::create_dir_all(&base).ok()?;
-    let path = base.join(sanitize(name));
-    std::fs::write(&path, bytes).ok()?;
-    Some(path)
+    std::fs::create_dir_all(&base)?;
+    let folder = tempfile::tempdir_in(base)?;
+    let path = folder.path().join(sanitize(name));
+    std::fs::write(&path, bytes)?;
+    let _ = folder.keep();
+    Ok(path)
 }
 
 /// Removes the folder of drag files, for when prev quits.
@@ -357,9 +362,20 @@ pub fn clean_up() {
 }
 
 fn sanitize(name: &str) -> String {
-    name.chars()
-        .map(|character| if character == '/' { '-' } else { character })
-        .collect()
+    let name: String = name
+        .chars()
+        .map(|character| {
+            if matches!(character, '/' | '\\' | ':') || character.is_control() {
+                '-'
+            } else {
+                character
+            }
+        })
+        .collect();
+    match name.trim() {
+        "" | "." | ".." => "Untitled".to_owned(),
+        name => name.to_owned(),
+    }
 }
 
 /// A `text/uri-list` naming `path`.
@@ -384,7 +400,7 @@ fn uri_path(path: &Path) -> Vec<u8> {
     path.as_os_str().as_encoded_bytes().to_vec()
 }
 
-/// `C:\Users\me` as `/C:/Users/me`, for `file:///C:/Users/me`.
+/// `C:\Profiles\reader` as `/C:/Profiles/reader`, for `file:///C:/Profiles/reader`.
 #[cfg(not(unix))]
 fn uri_path(path: &Path) -> Vec<u8> {
     let path = path.to_string_lossy().replace('\\', "/");
@@ -406,6 +422,23 @@ pub fn file_data(path: &Path) -> Vec<(String, Vec<u8>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drag_files_keep_safe_names_and_do_not_replace_another_drag() {
+        assert_eq!(sanitize("page/one:two\0\n\t.pdf"), "page-one-two---.pdf");
+        for invalid in ["", " ", ".", ".."] {
+            assert_eq!(sanitize(invalid), "Untitled");
+        }
+        let first = temp_file("Grade.pdf", b"first drag").unwrap();
+        let second = temp_file("Grade.pdf", b"second drag").unwrap();
+        assert_ne!(first, second);
+        assert_eq!(first.file_name(), second.file_name());
+        assert_eq!(std::fs::read(&first).unwrap(), b"first drag");
+        assert_eq!(std::fs::read(&second).unwrap(), b"second drag");
+        for path in [first, second] {
+            std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        }
+    }
 
     #[test]
     fn drops_are_read_by_type() {

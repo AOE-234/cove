@@ -304,12 +304,17 @@ struct Markup {
     scale: f32,
     /// The markup's edit count when it was last exported.
     exported: u64,
+    /// Number of marked-up exports currently in flight to disk.
+    exporting: usize,
 }
 
 impl Markup {
-    /// Whether there are annotations that no export holds yet.
+    /// Whether there are annotations, live typed edits, or an in-flight
+    /// export that is not yet confirmed on disk.
     fn unexported(&self) -> bool {
-        self.window.has_annotations() && self.window.edits() != self.exported
+        self.exporting > 0
+            || (self.window.has_annotations() && self.window.edits() != self.exported)
+            || self.window.is_typing()
     }
 }
 
@@ -2386,7 +2391,7 @@ impl ImageWindow {
         let generation = shown.editor.as_ref().map(|editor| editor.generation);
         if self
             .markup()
-            .is_some_and(|markup| markup.window.has_annotations())
+            .is_some_and(|markup| markup.window.has_annotations() || markup.window.is_typing())
         {
             return self
                 .export_marked(pending, frame, generation)
@@ -3141,7 +3146,7 @@ impl ImageWindow {
                 ui::reading::document_tool(
                     Icon::SmartToy,
                     crate::fl!("assistant-title"),
-                    !cfg!(target_os = "macos") && self.assistant_shown,
+                    self.assistant_shown,
                     Some({
                         #[cfg(target_os = "macos")]
                         {

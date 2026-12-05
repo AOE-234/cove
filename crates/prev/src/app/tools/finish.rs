@@ -399,6 +399,12 @@ fn export(app: &mut Prev, input: Export, answer: &Answer) -> Task<Message> {
             };
             let handle = viewer.handle.clone();
             let answer = answer.clone();
+            if app.pdf_mut(id).is_some_and(|pdf| pdf.rename_in_progress()) {
+                return reply(
+                    &answer,
+                    Err(failed("This file is being renamed; try again in a moment.")),
+                );
+            }
             // Edits the file lacks go in first: the document thread takes
             // the save before the export, so the file and the copy both
             // hold them.
@@ -406,6 +412,7 @@ fn export(app: &mut Prev, input: Export, answer: &Answer) -> Task<Message> {
             // As the window's own Export: never over the open file, by
             // whatever name.
             let original = app.pdf_mut(id).map(|pdf| pdf.path().to_path_buf());
+            let export_guard = app.pdf_mut(id).map(|pdf| pdf.start_export());
             if format == Format::Pdf {
                 if pages.is_none()
                     && let Some(pdf) = app.pdf_mut(id)
@@ -433,7 +440,9 @@ fn export(app: &mut Prev, input: Export, answer: &Answer) -> Task<Message> {
                 );
                 let exported = answer.clone().later(Task::perform(
                     async move {
-                        flatten(receiver.await).map_err(failed)?;
+                        let result = flatten(receiver.await).map_err(failed);
+                        drop(export_guard);
+                        result?;
                         Ok(Output::Json(
                             json!({ "files": [target.display().to_string()] }),
                         ))
@@ -454,7 +463,9 @@ fn export(app: &mut Prev, input: Export, answer: &Answer) -> Task<Message> {
                         pdf_export::write_images(&target, &displays, format, dpi, quality)
                     })
                     .await?
-                    .map_err(failed)?;
+                    .map_err(failed);
+                    drop(export_guard);
+                    let written = written?;
                     let files: Vec<String> = written
                         .iter()
                         .map(|path| path.display().to_string())

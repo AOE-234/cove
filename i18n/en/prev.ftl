@@ -52,6 +52,7 @@ markup-tool-select = Select
 markup-tool-area = Rectangular selection
 markup-tool-sketch = Sketch
 markup-tool-draw = Draw
+markup-tool-eraser = Eraser
 markup-tool-shapes = Shapes
 markup-tool-text-box = Text box
 # The button that opens the menu of highlight, underline and strikethrough.
@@ -115,7 +116,8 @@ markup-kind-shape = Shape
 # Tooltips on a note being edited.
 markup-note-delete = Delete note
 markup-note-done = Done
-markup-note-placeholder = Type a note
+markup-note-placeholder = Add a note…
+markup-note-save-hint = ⌘↩ to save
 markup-notes-empty = No highlights or notes
 markup-notes-empty-hint = Highlights, notes and text boxes appear here.
 # Above each entry in the notes sidebar; $page is the page's label, such as 3 or iv.
@@ -183,8 +185,10 @@ drag-start-failed = Could not start dragging.
 # after them. $name is the document's file name without its extension;
 # $page, $first and $last are page labels, such as 3 or iv.
 drag-file-pages = Pages
-drag-file-one-page = { $name } (page { $page })
-drag-file-page-range = { $name } (pages { $first }–{ $last })
+drag-file-one-page = { $name } page { $page }
+drag-file-page-range = { $name } pages { $first }-{ $last }
+drag-file-page-list = { $name } pages { $labels }
+drag-file-page-count = { $name } ({ $count } pages)
 # File name, before ".png", for an image annotation dragged to an image
 # window's sidebar and saved in Downloads.
 drag-file-image = Image
@@ -301,6 +305,10 @@ pdf-no-bookmarks = No bookmarks
 pdf-no-bookmarks-detail = Press { $keys } to bookmark a page.
 # When no shortcut is set for bookmarking.
 pdf-no-bookmarks-detail-unbound = Bookmarked pages show here.
+pdf-bookmark-page-badge = p. { $page }
+pdf-rename-bookmark = Rename bookmark
+reading-bookmarked = Bookmarked
+reading-remove-bookmark = Remove bookmark
 pdf-remove-bookmark = Remove bookmark
 
 ## Page editing
@@ -566,7 +574,7 @@ settings-storage-note = Files already kept at an old place stay there; move them
 settings-previews-unknown = The saved preview setting could not be verified. { $error }
 settings-save-failed = Could not save settings: { $error }
 settings-no-location = No settings location: HOME is not set
-settings-full-path = Use a full path, such as ~/Documents/prev.
+settings-full-path = Use a full path, such as ~/Documents/Cove.
 settings-path-is-folder = { $path } is a folder, not a file.
 settings-folder-missing = There is no folder { $path }. Create it first, or choose one.
 settings-path-is-file = { $path } is a file, not a folder.
@@ -924,7 +932,12 @@ settings-outside-control = Outside control
 settings-tab-general = General
 settings-tab-agents = Agents
 settings-tab-assistant = Assistant
-settings-assistant-note = The models the assistant panel can talk to. Keys are kept in the system's keychain.
+settings-assistant-note = Clicking the Assistant button opens Cove’s built-in chat sidebar using your API key or a local model.
+settings-assistant-external = Open a Mac app
+settings-assistant-panel = Built-in side panel
+settings-assistant-external-note = Clicking the Assistant button opens the Mac app you pick below.
+settings-assistant-choose = Choose…
+settings-assistant-clear = Clear
 settings-assistant-none = No models yet. Add one below: a local model, such as Ollama's, stays on this computer; a cloud model needs an API key from its provider.
 settings-assistant-in-use = In use
 settings-assistant-use = Use
@@ -973,7 +986,7 @@ settings-assistant-key-needed = This model needs an API key.
 # $error is what the keychain said.
 settings-assistant-key-failed = The key could not be kept in the keychain: { $error }
 settings-allow-outside-control = Allow outside control
-settings-allow-outside-control-note = AI agents such as Claude Code can read and change your files in Cove, through prev --mcp. Cove asks before each new agent.
+settings-allow-outside-control-note = AI agents such as Claude Code can read and change your files in Cove. Cove asks before each new agent.
 # $agents is a list of agent names, such as claude-code.
 settings-allowed-agents = Allowed: { $agents }
 settings-forget-agents = Forget
@@ -1069,6 +1082,101 @@ reading-choose-app = Choose application…
 reading-invalid-app = Choose a Mac application.
 reading-launch-error = Could not open the Assistant application. { $error }
 reading-assistant-app = Reading bar Assistant
-reading-no-app = No application chosen
+reading-no-app = No app chosen
 reading-built-in-assistant = Built-in assistant panel
 reading-other-toolbars = Toggle auto-hide for other toolbars
+
+## Name popover and rename
+
+rename-saving = Saving…
+rename-renaming = Renaming…
+rename-still-saving = Still saving. Try again in a moment.
+rename-empty = Enter a file name.
+rename-bad-chars = Names can't contain “/” or “:”.
+rename-leading-dot = Names can't start with a dot “.”.
+rename-not-allowed = That name isn't allowed.
+rename-keep-pdf = Keep the “.pdf” ending.
+rename-too-long = That name is too long.
+rename-taken = That name is taken.
+rename-changed = Another app changed this file.
+rename-missing = This file was moved or deleted.
+rename-locked = File is locked. Unlock it in Finder.
+rename-folder-readonly = This folder can't be changed.
+rename-disk-readonly = This disk is read-only.
+rename-icloud-busy = iCloud is busy. Try again.
+rename-icloud-evicted = Download from iCloud to rename.
+rename-share-wait = Wait for Share to finish.
+rename-save-failed = Latest changes couldn't be saved. Export a copy before renaming.
+rename-unsafe = Couldn't rename safely. Close and reopen this file.
+rename-failed = Couldn't rename this file.
+rename-versions-failed = Renamed, but could not move version history: { $error }
+rename-version-cleanup-not-recorded = Could not record where earlier versions are stored: { $error }. Keep this window open if you plan to redact this PDF.
+rename-bookmarks-failed = Renamed, but could not update bookmarks: { $error }
+
+## Customize toolbar
+
+toolbar-customize = Customize Toolbar…
+toolbar-customize-title = Customize Toolbar
+toolbar-customize-hint = Drag tools onto the bar, or drag them off it here.
+toolbar-customize-drop-hint = Release to take it off the bar.
+toolbar-customize-overflow-hint = Tools that don't fit are in ⋯.
+toolbar-customize-empty = Every tool is on the bar. Drag one here to take it off.
+toolbar-customize-tool-tip = Drag to move it, or drag it off the bar to remove it.
+toolbar-customize-tile-tip = Drag it to the bar, or click to add it.
+toolbar-reset = Reset to Default
+toolbar-reset-tip = Put the toolbar back to its standard arrangement.
+toolbar-reset-standard-tip = The toolbar is already in its standard arrangement.
+toolbar-done = Done
+toolbar-item-sidebar = Sidebar
+toolbar-item-back = Back
+toolbar-item-forward = Forward
+toolbar-item-assistant = Assistant
+toolbar-item-fit-width = Fit width
+toolbar-item-fit-page = Fit page
+toolbar-item-rotate-right = Rotate right
+toolbar-item-mark-up = Mark up
+toolbar-item-info = Info
+toolbar-item-share = Share
+toolbar-item-bookmark = Bookmark
+toolbar-item-notes = Notes
+toolbar-item-undo = Undo
+toolbar-item-redo = Redo
+toolbar-item-rotate-left = Rotate left
+toolbar-item-zoom-out = Zoom out
+toolbar-item-zoom-in = Zoom in
+toolbar-item-one-page = One page
+toolbar-item-two-pages = Two pages
+
+reading-tools = Tools
+reading-search-clear = Clear Search
+reading-search-active = Search: “{ $query }”, { $status }
+reading-tips = Cove Tips
+tips-subtitle = Handy things Cove can do while you read.
+tips-done = Done
+tips-section-reading = Reading
+tips-section-moving = Getting around
+tips-section-pages = Pages and files
+tips-look-up = Look up any word
+tips-look-up-body = Middle-click a word with a mouse, or Force Click it on a trackpad, to see its definition right on the page. You can also select text, right-click it and choose Look Up.
+tips-peek = Peek at a link
+tips-peek-body = Force Click a link to another page of this document to preview that page without losing your place. Click the preview to go there.
+tips-back = Go back after a link
+tips-back-body = After following a link, go back to where you were, then forward again.
+tips-zoom = Zoom smoothly
+tips-zoom-body = Pinch on the trackpad, hold ⌘ and scroll with your mouse, or press ⌘+ and ⌘− to zoom. Press ⌘0 for actual size.
+tips-go-to-page = Jump to a page
+tips-go-to-page-body = Click the page number in the bar, type the page you want and press Return.
+tips-bookmark = Bookmark a page
+tips-bookmark-body = Bookmark the page you’re reading. Your bookmarks are listed in the sidebar.
+tips-sidebar = Switch the sidebar
+tips-sidebar-body = Show page thumbnails, the table of contents, your highlights and notes, or bookmarks. They’re all in the View menu with their shortcuts.
+tips-delete-pages = Delete pages safely
+tips-delete-pages-body = Select page thumbnails in the sidebar and press ⌘⌫ to delete them. The Delete key on its own only removes a selected mark, never a page.
+tips-drag-pages = Drag pages out
+tips-drag-pages-body = Select page thumbnails and drag them onto Finder or the Desktop to save those pages as a new PDF.
+tips-rename = Rename from the bar
+tips-rename-body = Click the file name in the bar to see its full name, or type a new one and press Return to rename the file.
+tips-toolbar = Make the toolbar yours
+tips-toolbar-body = Choose ⋯ → Customize Toolbar… and drag tools onto or off the bar. Reset to Default brings back the standard bar.
+tips-replaced-file = Keep both versions of a file
+tips-replaced-file-body = If Cove detects that another app has replaced the PDF, it stops saving to that file. Choose Export a Copy to keep your edits.

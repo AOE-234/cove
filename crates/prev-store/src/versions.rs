@@ -29,6 +29,12 @@ struct Index {
     versions: Vec<Version>,
 }
 
+#[derive(Deserialize, Serialize)]
+struct PendingCleanup {
+    document: PathBuf,
+    previous_paths: Vec<PathBuf>,
+}
+
 pub struct VersionStore {
     root: PathBuf,
 }
@@ -77,11 +83,14 @@ impl VersionStore {
             .join(format!("{:016x}", stable_hash(&path_bytes(document))))
     }
 
-    fn load_index(&self, document: &Path) -> Index {
-        let index = std::fs::read_to_string(self.folder(document).join(INDEX))
+    fn read_index(folder: &Path) -> Option<Index> {
+        std::fs::read_to_string(folder.join(INDEX))
             .ok()
             .and_then(|text| toml::from_str::<Index>(&text).ok())
-            .filter(|index| index.path == document);
+    }
+
+    fn load_index(&self, document: &Path) -> Index {
+        let index = Self::read_index(&self.folder(document)).filter(|index| index.path == document);
         index.unwrap_or_else(|| Index {
             path: document.to_path_buf(),
             versions: Vec::new(),
@@ -142,23 +151,124 @@ impl VersionStore {
         atomic::write(document, &contents)
     }
 
+    // State is separate from the version root, which may be read-only or on
+    // an unavailable drive while the user renames the actual document.
+    fn cleanup_ledger(&self, document: &Path) -> io::Result<PathBuf> {
+        let state = paths::state_dir()
+            .ok_or_else(|| io::Error::other("the app state folder is unavailable"))?;
+        Ok(state
+            .join("pending-version-cleanup")
+            .join(format!("{:016x}", stable_hash(&path_bytes(&self.root))))
+            .join(format!("{:016x}.toml", stable_hash(&path_bytes(document)))))
+    }
+
+    /// Earlier paths whose versions may still exist after a rename.
+    pub fn pending_cleanup(&self, document: &Path) -> io::Result<Vec<PathBuf>> {
+        let ledger = self.cleanup_ledger(document)?;
+        let entry: PendingCleanup = match std::fs::read_to_string(ledger) {
+            Ok(text) => toml::from_str(&text).map_err(io::Error::other)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        if entry.document != document {
+            return Err(io::Error::other(
+                "the cleanup record names another document",
+            ));
+        }
+        Ok(entry.previous_paths)
+    }
+
+    /// Atomically records the unresolved paths, or removes the cleared entry.
+    pub fn set_pending_cleanup(
+        &self,
+        document: &Path,
+        previous_paths: &[PathBuf],
+    ) -> io::Result<()> {
+        let ledger = self.cleanup_ledger(document)?;
+        if previous_paths.is_empty() {
+            return match std::fs::remove_file(ledger) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                result => result,
+            };
+        }
+        let entry = PendingCleanup {
+            document: document.to_path_buf(),
+            previous_paths: previous_paths.to_vec(),
+        };
+        let text = toml::to_string(&entry).map_err(io::Error::other)?;
+        std::fs::create_dir_all(ledger.parent().expect("ledger has a parent folder"))?;
+        atomic::write(&ledger, text.as_bytes())
+    }
+
+    /// Moves every version of `old_path` to `new_path` after a rename,
+    /// leaving nothing under `old_path` and clearing any stale leftover at
+    /// `new_path` so unrelated documents never merge.
+    pub fn relocate(&self, old_path: &Path, new_path: &Path) -> io::Result<()> {
+        if old_path == new_path {
+            return Ok(());
+        }
+        let old_folder = self.folder(old_path);
+        let new_folder = self.folder(new_path);
+        let Some(mut index) = Self::read_index(&old_folder) else {
+            if Self::read_index(&new_folder).is_some_and(|index| index.path == new_path) {
+                self.forget(new_path)?;
+            }
+            return Ok(());
+        };
+        if index.path != old_path {
+            return Err(io::Error::other(
+                "the version index still names an earlier document path",
+            ));
+        }
+        if index.versions.is_empty() {
+            self.forget(old_path)?;
+            if Self::read_index(&new_folder).is_some_and(|index| index.path == new_path) {
+                self.forget(new_path)?;
+            }
+            return Ok(());
+        }
+        index.path = new_path.to_path_buf();
+        if old_folder == new_folder {
+            return self.save_index(new_path, &index);
+        }
+        if new_folder.exists() {
+            std::fs::remove_dir_all(&new_folder)?;
+        }
+        std::fs::create_dir_all(&self.root)?;
+        std::fs::rename(&old_folder, &new_folder)?;
+        self.save_index(new_path, &index)
+    }
+
     /// Deletes every version of `document`, for content that must not
     /// survive anywhere, such as redacted text.
     pub fn forget(&self, document: &Path) -> io::Result<()> {
+        self.forget_after_rename(document, &[])
+    }
+
+    /// A failed relocation can move the folder before updating its index.
+    /// For cleanup, accept an index that still names a known earlier path.
+    pub fn forget_after_rename(
+        &self,
+        document: &Path,
+        previous_paths: &[PathBuf],
+    ) -> io::Result<()> {
         let folder = self.folder(document);
-        let index = self.load_index(document);
-        for version in &index.versions {
-            match std::fs::remove_file(folder.join(&version.file)) {
-                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-                _ => {}
-            }
+        let index = match std::fs::read_to_string(folder.join(INDEX)) {
+            Ok(text) => Some(toml::from_str::<Index>(&text).map_err(io::Error::other)?),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        if index
+            .as_ref()
+            .is_some_and(|index| index.path != document && !previous_paths.contains(&index.path))
+        {
+            return Err(io::Error::other("the version index names another document"));
         }
-        match std::fs::remove_file(folder.join(INDEX)) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-            _ => {}
+        // Include unindexed backups left by a failed index update as well.
+        match std::fs::remove_dir_all(folder) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result,
         }
-        let _ = std::fs::remove_dir(&folder);
-        Ok(())
     }
 
     /// Deletes versions older than `max_age`, then the oldest ones until all
@@ -326,5 +436,44 @@ mod tests {
         assert_eq!(describe_age(now() - 120), "2 minutes ago");
         assert_eq!(describe_age(now() - 3600), "1 hour ago");
         assert_eq!(describe_age(now() - 3 * 86_400), "3 days ago");
+    }
+
+    #[test]
+    fn relocate_moves_versions_clears_stale_target_and_allows_forget() {
+        let (dir, store, old) = setup();
+        let new = dir.path().join("renamed.jpg");
+        std::fs::write(&new, b"stale").unwrap();
+        store.keep(&new).unwrap();
+        std::fs::remove_file(&new).unwrap();
+
+        let kept = store.keep(&old).unwrap();
+        assert_eq!(store.list(&old).len(), 1);
+        let old_folder = store.folder(&old);
+        assert!(old_folder.exists());
+
+        store.relocate(&old, &new).unwrap();
+        assert!(!old_folder.exists(), "old version folder must be gone");
+        assert!(store.list(&old).is_empty());
+        let moved = store.list(&new);
+        assert_eq!(moved, vec![kept.clone()]);
+        assert_eq!(store.contents(&new, &kept).unwrap(), b"first");
+
+        // Forgetting after relocate removes every backup file from disk.
+        store.forget(&new).unwrap();
+        assert!(store.list(&new).is_empty());
+        assert_eq!(std::fs::read_dir(&store.root).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn relocate_without_old_versions_clears_stale_target() {
+        let (dir, store, old) = setup();
+        let new = dir.path().join("renamed.jpg");
+        std::fs::write(&new, b"stale").unwrap();
+        store.keep(&new).unwrap();
+        assert_eq!(store.list(&new).len(), 1);
+
+        store.relocate(&old, &new).unwrap();
+        assert!(store.list(&old).is_empty());
+        assert!(store.list(&new).is_empty());
     }
 }

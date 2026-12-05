@@ -112,7 +112,7 @@ impl Prev {
             }
             return Task::none();
         }
-        if choose_only {
+        if choose_only || self.settings.uses_assistant_panel() {
             Task::none()
         } else {
             launch(id, path)

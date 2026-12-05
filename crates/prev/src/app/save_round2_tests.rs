@@ -81,7 +81,7 @@ fn field_value(state: &(bool, Option<Vec<(String, String)>>), name: &str) -> Opt
 }
 
 /// Clicks the form field `name` on the first page, as the reader does.
-fn click_field(driver: &mut Driver, id: window::Id, name: &str) {
+pub(super) fn click_field(driver: &mut Driver, id: window::Id, name: &str) {
     assert!(driver.run_until(AMPLE, |driver| {
         driver
             .pdf(id)
@@ -108,7 +108,7 @@ fn click_field(driver: &mut Driver, id: window::Id, name: &str) {
     ));
 }
 
-fn type_text(driver: &mut Driver, id: window::Id, text: &str) {
+pub(super) fn type_text(driver: &mut Driver, id: window::Id, text: &str) {
     driver.send(Message::Pdf(
         id,
         pdf_window::Message::Edit(EditMessage::FieldInput(text.into())),

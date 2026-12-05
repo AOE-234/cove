@@ -118,6 +118,13 @@ pub fn align_reading_buttons(handle: WindowHandle<'_>) {
     }
 }
 
+/// Suspend native window moves while Cove is arranging toolbar items.
+pub fn set_movable(handle: WindowHandle<'_>, movable: bool) {
+    if let Some(window) = content_view(handle).and_then(NSView::window) {
+        window.setMovable(movable);
+    }
+}
+
 /// AppKit's click count lets a double-click take the user's configured
 /// title-bar action without also starting a window drag on that press.
 pub fn reading_bar_pressed(handle: WindowHandle<'_>) {

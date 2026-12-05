@@ -397,7 +397,10 @@ impl Prev {
     pub(super) fn assistant_tab_shown(&mut self) -> Task<Message> {
         let fresh =
             matches!(self.model_form.found, Found::Nothing) && self.model_form.key_kept.is_none();
-        if self.settings_tab == super::settings_view::SettingsTab::Assistant && fresh {
+        if self.settings.uses_assistant_panel()
+            && self.settings_tab == super::settings_view::SettingsTab::Assistant
+            && fresh
+        {
             self.search_models()
         } else {
             Task::none()

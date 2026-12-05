@@ -162,7 +162,7 @@ impl PdfWindow {
         let row = iced::widget::row![
             buttons(&LEFT),
             space().width(gap / 2.),
-            self.reading_heading(viewer, name, page, title_width, true),
+            self.reading_heading(viewer, name, page, title_width, true, false),
             space().width(gap),
             choices(LAYOUT),
             space().width(gap),
@@ -170,10 +170,10 @@ impl PdfWindow {
             space().width(gap / 2.),
             buttons(&middle),
             space().width(side),
-            iced::widget::opaque(self.reading_search(viewer, search_width)),
+            iced::widget::opaque(self.reading_search(viewer, search_width, false, false)),
             space().width(side),
             buttons(&RIGHT_BEFORE_MORE),
-            self.more_button(viewer, &[], gap, 0.)
+            self.more_button(viewer, Vec::new(), gap, 0., true)
         ]
         .align_y(Center);
         Some(

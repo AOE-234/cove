@@ -485,6 +485,7 @@ features = [
     "NSTextInputClient",
     "NSTextInputContext",
     "NSView",
+    "NSTrackingArea",
     "NSWindow",
     "NSWindowScripting",
     "NSWindowTabGroup",

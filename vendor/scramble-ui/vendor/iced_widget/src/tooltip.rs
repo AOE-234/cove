@@ -224,6 +224,15 @@ where
             let cursor_position = cursor.position_over(layout.bounds());
 
             match (*state, cursor_position) {
+                (_, Some(_)) if matches!(event, Event::Mouse(mouse::Event::ButtonPressed(_))) => {
+                    if matches!(state, State::Open { .. }) {
+                        shell.invalidate_layout();
+                        shell.request_redraw();
+                    }
+                    *state = State::Suppressed;
+                }
+                (State::Suppressed, Some(_)) => {}
+                (State::Suppressed, None) => *state = State::Idle,
                 (State::Idle, Some(cursor_position)) => {
                     if self.delay == Duration::ZERO {
                         *state = State::Open { cursor_position };
@@ -424,6 +433,7 @@ pub enum Position {
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 enum State {
+    Suppressed,
     #[default]
     Idle,
     Hovered {

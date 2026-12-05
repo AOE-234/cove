@@ -1,10 +1,14 @@
 //! Mac PDF reading controls. All document actions go through the window's
 //! existing messages. Only opening the existing native Share menu is new.
+mod arranging;
+pub(crate) mod customize;
 mod fullscreen;
+mod name_popover;
 mod page_field;
 
 use super::*;
 use crate::ui::reading::{self as bar, BarScale, Glyph};
+use customize::{Customize, Item, Layout, place_zones};
 use iced::widget::{button, text as label};
 
 const POPOVER_GAP: f32 = 4.; // scramble-ui's gap below its anchor
@@ -19,6 +23,13 @@ const GREEN_BUTTON_EDGE: f32 = 79.;
 const NAME_FIRST: f32 = 100.;
 const NAME_CAP: f32 = 240.;
 const WIDE_NAME_CAP: f32 = 320.;
+/// Room between the name and the Search icon ink or pill.
+const NAME_SPACE: f32 = 16.;
+/// How far the name grows past its page line before the pill returns.
+const NAME_RISE: f32 = 20.;
+/// Tools kept ahead of the Search pill.
+const KEPT: usize = 3;
+#[cfg(test)]
 const HIDE_FIRST: [Glyph; 10] = [
     Glyph::Assistant,
     Glyph::Share,
@@ -48,112 +59,175 @@ struct OrdinaryBar {
     trailing: f32,
     gap: f32,
     tail: f32,
-    hidden: &'static [Glyph],
+    hidden: Vec<Item>,
     left_to_title: f32,
     title_width: f32,
     search_width: f32,
     between: f32,
     remaining: f32,
+    compact: bool,
 }
 
 impl OrdinaryBar {
-    fn fit(width: f32, fullscreen: bool, scale: BarScale, natural: f32, title_floor: f32) -> Self {
+    fn fit(
+        width: f32,
+        fullscreen: bool,
+        scale: BarScale,
+        natural: f32,
+        title_floor: f32,
+        layout: &Layout,
+    ) -> Self {
         let wide = ((width - 900.) / 600.).clamp(0., 1.);
         let (small_gap, large_gap) = match scale {
             BarScale::Standard => (17., 32.),
             BarScale::Windowed => (23., 43.),
         };
-        let gap = ((small_gap + wide * (large_gap - small_gap)) * 2.).round() / 2.;
+        let raw_gap = small_gap + wide * (large_gap - small_gap);
+        let gap = (raw_gap * 2.).round() / 2.;
         let margin: f32 = if width < 320. { 2. } else { 8. };
-        let more_with_gap = Glyph::More.width_at(scale) + gap;
-        let more_width = more_with_gap.max(scale.points(component::TOOL_WIDTH));
-        let tail = more_width - more_with_gap;
-        let trailing = (margin - tail).max(if width < 320. { 2. } else { 5. });
-        // Sidebar's ink sits one icon gap from the green button, as in the
-        // mock: the button supplies half a gap on either side of its ink.
-        // In a bar too narrow for that, More keeps its full width instead.
-        let leading = if fullscreen {
-            margin
-        } else {
-            (GREEN_BUTTON_EDGE + gap / 2.)
-                .min(width - trailing - more_width)
-                .max(bar::NATIVE_BUTTON_ROOM)
-        };
-        let inner = width - leading - trailing - more_width;
-        let free = |hidden: &[Glyph]| {
-            inner
-                - LEFT
-                    .iter()
-                    .chain(&RIGHT[..7])
-                    .filter(|g| !hidden.contains(g))
-                    .map(|g| g.width_at(scale) + gap)
-                    .sum::<f32>()
-        };
-        // The first right button supplies half an icon gap on Search's right.
-        let room_for_text = |hidden: &[Glyph]| free(hidden) - 12. + gap / 2.;
-        let mut count = 0;
-        // Buttons leave before Search hits its narrowest or the filename loses
-        // room for a readable prefix plus extension alongside the page line.
-        let title_min = title_floor.max(76.);
-        while count < 7 && room_for_text(&HIDE_FIRST[..count]) < title_min + SEARCH_MIN + 32. {
-            count += 1;
-        }
-        let has_search = room_for_text(&HIDE_FIRST[..count]) >= title_floor + SEARCH_MIN + 32.;
-        let has_title = has_search || free(&HIDE_FIRST[..count]) >= title_floor + 12.;
-        while count < HIDE_FIRST.len() && free(&HIDE_FIRST[..count]) < 0. {
-            count += 1;
-        }
-        let hidden = &HIDE_FIRST[..count];
-        let left_to_title = if has_title { 12. } else { 0. };
-        let available = (free(hidden) - left_to_title).max(0.);
-        let optical = available + gap / 2.;
-        let min_gap = ((optical - title_floor - SEARCH_BASIS) / 2.).clamp(16., 28.);
-        let text_room = optical - 2. * min_gap;
-        let title_first = natural.min(NAME_FIRST).max(title_floor);
-        let title_cap = if gap == large_gap {
-            WIDE_NAME_CAP
-        } else {
-            NAME_CAP
-        };
-        // Width goes, in order, to: the buttons; the name's first 100
-        // points (Search may be 90 here, without ⌘F); Search to 110 with
-        // ⌘F; the name to 240; Search to 160; and, once the icon gaps are
-        // at their widest, the name to 320.
-        let (search_width, title_width) = if has_search {
-            let search = (text_room - title_first).clamp(SEARCH_MIN, SEARCH_BASIS);
-            let title = natural
-                .min(NAME_CAP.max(title_floor))
-                .min(text_room - search)
-                .max(title_floor);
-            let search = (text_room - title).clamp(search, SEARCH_CAP);
-            let title = if gap == large_gap {
-                natural
-                    .min(WIDE_NAME_CAP)
-                    .min(text_room - search)
-                    .max(title)
+        let chrome = |gap: f32| {
+            let more_with_gap = Glyph::More.width_at(scale) + gap;
+            let more_width = more_with_gap.max(scale.points(component::TOOL_WIDTH));
+            let tail = more_width - more_with_gap;
+            let trailing = (margin - tail).max(if width < 320. { 2. } else { 5. });
+            let leading = if fullscreen {
+                margin
             } else {
-                title
+                (GREEN_BUTTON_EDGE + gap / 2.)
+                    .min(width - trailing - more_width)
+                    .max(bar::NATIVE_BUTTON_ROOM)
             };
-            (search, title)
-        } else if has_title {
-            (0., natural.min(title_cap).min(available))
-        } else {
-            (0., 0.)
+            (leading, trailing, more_width, tail)
         };
+        let (leading, trailing, more_width, tail) = chrome(gap);
+
+        // Use a smooth budget so rounding the drawn gap cannot hide a tool
+        // or take space from the name as the window widens.
+        let (l, t, m, _) = chrome(raw_gap);
+        let budget = width - l - t - m - 12. + raw_gap / 2.;
+        let cost = |glyph: Glyph| glyph.width_at(scale) + raw_gap;
+        let find = cost(Glyph::SearchTool);
+        let space = NAME_SPACE.max(raw_gap / 2.);
+        let rise_limit = natural
+            .min(NAME_FIRST)
+            .max(title_floor)
+            .min(title_floor + NAME_RISE)
+            - title_floor;
+        let hide_order: Vec<_> = customize::HIDE_ORDER
+            .into_iter()
+            .filter(|&item| layout.location(item).is_some())
+            .collect();
+        let mut keep = hide_order.iter().rev().peekable();
+        let mut left = budget;
+        let mut take = |cost| {
+            if left < cost {
+                return false;
+            }
+            left -= cost;
+            true
+        };
+        let icon = take(find);
+        let name = icon && take(title_floor + space);
+        let mut taken = 0;
+        let mut rise = 0.;
+        let mut pill = false;
+        if name {
+            let kept = KEPT.min(hide_order.len());
+            while taken < kept && take(cost(keep.peek().unwrap().glyph())) {
+                keep.next();
+                taken += 1;
+            }
+            if taken == kept {
+                rise = left.min(rise_limit);
+                left -= rise;
+                let pill_cost = SEARCH_MIN + 32. - space - find;
+                pill = rise == rise_limit && left >= pill_cost;
+                if pill {
+                    left -= pill_cost;
+                    for item in keep {
+                        let price = cost(item.glyph());
+                        if left < price {
+                            break;
+                        }
+                        left -= price;
+                        taken += 1;
+                    }
+                }
+            }
+        }
+        let hidden = &hide_order[..hide_order.len() - taken];
+        let compact = icon && !pill;
+        let (title_width, search_width) = if !name {
+            (0., 0.)
+        } else if !pill {
+            (title_floor + rise, 0.)
+        } else if !hidden.is_empty() {
+            (title_floor + rise, SEARCH_MIN)
+        } else {
+            let optical = budget
+                - hide_order
+                    .iter()
+                    .map(|item| cost(item.glyph()))
+                    .sum::<f32>();
+            Self::split(optical, natural, title_floor, gap == large_gap)
+        };
+
+        let tools: f32 = layout
+            .tools()
+            .filter(|item| !hidden.contains(item))
+            .map(|item| item.glyph().width_at(scale) + gap)
+            .sum();
+        let icon_slot = if compact {
+            Glyph::SearchTool.width_at(scale) + gap
+        } else {
+            0.
+        };
+        let left_to_title = if name { 12. } else { 0. };
+        let available =
+            (width - leading - trailing - more_width - tools - icon_slot - left_to_title).max(0.);
         let remaining = (available - title_width - search_width).max(0.);
-        let between = (remaining / 2. + gap / 4.).min(remaining);
+        let between = if search_width == 0. {
+            remaining
+        } else if !hidden.is_empty() {
+            NAME_SPACE.min(remaining)
+        } else {
+            (remaining / 2. + gap / 4.).min(remaining)
+        };
         Self {
             leading,
             trailing,
             gap,
             tail,
-            hidden,
+            hidden: hidden.to_vec(),
             left_to_title,
             title_width,
             search_width,
             between,
             remaining,
+            compact,
         }
+    }
+
+    /// Once every tool is visible, keep the established name and Search split.
+    fn split(optical: f32, natural: f32, floor: f32, wide: bool) -> (f32, f32) {
+        let min_gap = ((optical - floor - SEARCH_BASIS) / 2.).clamp(16., 28.);
+        let text_room = optical - 2. * min_gap;
+        let title_first = natural.min(NAME_FIRST).max(floor);
+        let search = (text_room - title_first).clamp(SEARCH_MIN, SEARCH_BASIS);
+        let title = natural
+            .min(NAME_CAP.max(floor))
+            .min(text_room - search)
+            .max(floor);
+        let search = (text_room - title).clamp(search, SEARCH_CAP);
+        let title = if wide {
+            natural
+                .min(WIDE_NAME_CAP)
+                .min(text_room - search)
+                .max(title)
+        } else {
+            title
+        };
+        (title, search)
     }
 }
 
@@ -170,9 +244,11 @@ fn tip(glyph: Glyph) -> String {
         Glyph::Forward => (crate::fl!("menu-forward"), Some(Action::Forward)),
         Glyph::OneColumn => (crate::fl!("reading-one-page"), None),
         Glyph::TwoPages => (crate::fl!("reading-two-pages"), None),
-        Glyph::Bookmark | Glyph::Bookmarked => {
-            (crate::fl!("reading-bookmark"), Some(Action::ToggleBookmark))
-        }
+        Glyph::Bookmark => (crate::fl!("reading-bookmark"), Some(Action::ToggleBookmark)),
+        Glyph::Bookmarked => (
+            crate::fl!("reading-remove-bookmark"),
+            Some(Action::ToggleBookmark),
+        ),
         Glyph::Notes => (crate::fl!("menu-notes"), Some(Action::NotesSidebar)),
         Glyph::Undo => (crate::fl!("pdf-undo"), Some(Action::Undo)),
         Glyph::Redo => (crate::fl!("pdf-redo"), Some(Action::Redo)),
@@ -181,7 +257,8 @@ fn tip(glyph: Glyph) -> String {
         Glyph::ZoomOut => (crate::fl!("menu-zoom-out"), Some(Action::ZoomOut)),
         Glyph::ZoomIn => (crate::fl!("menu-zoom-in"), Some(Action::ZoomIn)),
         Glyph::RotateLeft => (crate::fl!("pdf-rotate-left"), Some(Action::RotateLeft)),
-        Glyph::Search => (crate::fl!("pdf-search"), Some(Action::Find)),
+        Glyph::Search | Glyph::SearchTool => (crate::fl!("pdf-search"), Some(Action::Find)),
+        Glyph::ClearSearch => (crate::fl!("reading-search-clear"), None),
         Glyph::Assistant => (crate::fl!("assistant-title"), None),
         Glyph::Width => (crate::fl!("pdf-fit-width"), None),
         Glyph::Page => (crate::fl!("pdf-fit-page"), Some(Action::ZoomToFit)),
@@ -246,7 +323,7 @@ impl PdfWindow {
             Glyph::ZoomOut => Message::ReadingShortcut(Action::ZoomOut),
             Glyph::ZoomIn => Message::ReadingShortcut(Action::ZoomIn),
             Glyph::RotateLeft => Message::PageAction(PageAction::RotateLeft),
-            Glyph::Search => return None,
+            Glyph::Search | Glyph::SearchTool | Glyph::ClearSearch => return None,
         })
     }
 
@@ -273,17 +350,29 @@ impl PdfWindow {
         glyph: Glyph,
         gap: f32,
     ) -> Element<'a, Message> {
-        let active =
-            Self::reading_active(viewer, glyph) || (glyph == Glyph::Pen && self.markup_bar);
         bar::glyph_button_with_tail(
             glyph,
             tip(glyph),
             self.bar_message(viewer, glyph),
-            active,
+            self.glyph_active(viewer, glyph),
             gap,
             0.,
             self.bar_scale(),
+            false,
         )
+    }
+
+    fn glyph_active(&self, viewer: &PdfViewer, glyph: Glyph) -> bool {
+        Self::reading_active(viewer, glyph)
+            || match glyph {
+                Glyph::Sidebar => self.sidebar.is_some(),
+                Glyph::Notes => self.sidebar == Some(Sidebar::Notes),
+                Glyph::Pen => self.markup_bar,
+                Glyph::Info => self.inspector.is_some(),
+                Glyph::Assistant => self.assistant_shown,
+                Glyph::More => self.overflow == Some(Bar::Main),
+                _ => false,
+            }
     }
 
     fn reading_active(viewer: &PdfViewer, glyph: Glyph) -> bool {
@@ -309,14 +398,8 @@ impl PdfWindow {
         .style(bar::paper)
         .into()
     }
-    pub(super) fn toolbar_at<'a>(
-        &'a self,
-        viewer: &'a PdfViewer,
-        width: f32,
-    ) -> Element<'a, Message> {
-        let name = self.path.file_name().unwrap_or_default().to_string_lossy();
-        let page = viewer.page_label(viewer.current);
-        let current = self.page_input.as_deref().unwrap_or(&page);
+    fn heading_widths(&self, viewer: &PdfViewer, name: &str, page: &str) -> (f32, f32) {
+        let current = self.page_input.as_deref().unwrap_or(page);
         let scale = self.bar_scale();
         let title_floor = PageLine::new(
             &crate::fl!("reading-page"),
@@ -326,16 +409,69 @@ impl PdfWindow {
         )
         .width
         .ceil();
-        let natural = name_width(&name, name_size(scale)).ceil().max(title_floor);
+        (
+            name_width(name, name_size(scale)).ceil().max(title_floor),
+            title_floor,
+        )
+    }
+
+    fn arrangement_fit(&self, viewer: &PdfViewer, width: f32) -> Option<OrdinaryBar> {
+        let name = self.path.file_name().unwrap_or_default().to_string_lossy();
+        let page = viewer.page_label(viewer.current);
+        let (natural, title_floor) = self.heading_widths(viewer, &name, &page);
+        if self.fullscreen
+            && !self.image_mode
+            && fullscreen::spacing(width, natural, self.bar_scale()).is_some()
+        {
+            return None;
+        }
+        Some(OrdinaryBar::fit(
+            width,
+            self.fullscreen,
+            self.bar_scale(),
+            natural,
+            title_floor,
+            &self.reading_bar,
+        ))
+    }
+
+    fn ordinary_glyph(&self, viewer: &PdfViewer, item: Item) -> Glyph {
+        if item == Item::Bookmark && self.bookmarks.iter().any(|b| b.page == viewer.current) {
+            Glyph::Bookmarked
+        } else {
+            item.glyph()
+        }
+    }
+
+    pub(super) fn toolbar_at<'a>(
+        &'a self,
+        viewer: &'a PdfViewer,
+        width: f32,
+    ) -> Element<'a, Message> {
+        let name = self.path.file_name().unwrap_or_default().to_string_lossy();
+        let page = viewer.page_label(viewer.current);
+        let scale = self.bar_scale();
+        let (natural, title_floor) = self.heading_widths(viewer, &name, &page);
         if self.fullscreen
             && !self.image_mode
             && let Some(row) = self.expanded_bar(viewer, width, &name, &page, natural)
         {
+            self.search_compact.set(false);
+            self.search_open.set(false);
             return row;
         }
         viewer
             .reading_pointer
             .set(super::super::viewer::ReadingPointer::Hidden);
+        let fit = OrdinaryBar::fit(
+            width,
+            self.fullscreen,
+            scale,
+            natural,
+            title_floor,
+            &self.reading_bar,
+        );
+        let zones = place_zones(&fit, &self.reading_bar, scale);
         let OrdinaryBar {
             leading,
             trailing,
@@ -347,34 +483,117 @@ impl PdfWindow {
             search_width,
             between,
             remaining,
-        } = OrdinaryBar::fit(width, self.fullscreen, scale, natural, title_floor);
-        let mut buttons = iced::widget::Row::new().align_y(Center);
-        for key in LEFT.into_iter().filter(|g| !hidden.contains(g)) {
-            buttons = buttons.push(self.reading_button(viewer, key, gap));
+            compact,
+        } = fit;
+        self.search_compact.set(compact);
+        if !compact {
+            self.search_open.set(false);
         }
+        let arranged = self.customizing.as_ref();
+        let button = |placement: customize::Placement| {
+            let glyph = self.ordinary_glyph(viewer, placement.item);
+            match arranged {
+                Some(state) => {
+                    let button = bar::arranged_glyph(
+                        glyph,
+                        placement.width,
+                        0.,
+                        scale,
+                        bar::Arrangement::Tool {
+                            selected: state.selected == Some(placement.item),
+                            dragging: state.active_drag().is_some(),
+                            source: state
+                                .active_drag()
+                                .is_some_and(|drag| drag.item == placement.item),
+                        },
+                    );
+                    #[cfg(test)]
+                    return container(button)
+                        .id(layout_tests::arranged_tool_id(placement.item))
+                        .into();
+                    #[cfg(not(test))]
+                    button
+                }
+                None => self.reading_button(viewer, glyph, gap),
+            }
+        };
+        let buttons =
+            iced::widget::Row::with_children(zones.left.into_iter().map(button)).align_y(Center);
         let mut row = iced::widget::Row::new()
             .align_y(Center)
             .push(iced::widget::opaque(buttons))
             .push(space().width(left_to_title))
             .push(if title_width > 0. {
-                self.reading_heading(viewer, &name, &page, title_width, false)
+                self.reading_heading(viewer, &name, &page, title_width, false, arranged.is_some())
             } else {
                 space().into()
             })
             .push(space().width(between))
             .push(if search_width > 0. {
-                iced::widget::opaque(self.reading_search(viewer, search_width))
+                iced::widget::opaque(self.reading_search(
+                    viewer,
+                    search_width,
+                    false,
+                    arranged.is_some(),
+                ))
             } else {
                 space().into()
             })
             .push(space().width(remaining - between));
-        for key in RIGHT.into_iter().filter(|g| !hidden.contains(g)) {
-            if key == Glyph::More {
-                row = row.push(self.more_button(viewer, hidden, gap, tail));
-            } else {
-                row = row.push(self.reading_button(viewer, key, gap));
-            }
+        for placement in zones.right {
+            row = row.push(button(placement));
         }
+        if compact {
+            row = row.push(if arranged.is_some() {
+                bar::arranged_glyph(
+                    Glyph::SearchTool,
+                    Glyph::SearchTool.width_at(scale) + gap,
+                    0.,
+                    scale,
+                    bar::Arrangement::Fixed,
+                )
+            } else {
+                self.compact_search(viewer, gap)
+            });
+        }
+        let more = if arranged.is_some() {
+            bar::arranged_glyph(
+                Glyph::More,
+                Glyph::More.width_at(scale) + gap + tail,
+                tail,
+                scale,
+                bar::Arrangement::Fixed,
+            )
+        } else {
+            let missing = if self.overflow == Some(Bar::Main) {
+                self.reading_bar
+                    .tools()
+                    .filter(|item| hidden.contains(item))
+                    .chain(
+                        Layout::standard()
+                            .tools()
+                            .filter(|&item| self.reading_bar.location(item).is_none()),
+                    )
+                    // The permanent rows and layout control already offer these commands.
+                    .filter(|item| {
+                        !matches!(
+                            item,
+                            Item::Undo
+                                | Item::Redo
+                                | Item::RotateLeft
+                                | Item::Bookmark
+                                | Item::OnePage
+                                | Item::TwoPages
+                        )
+                    })
+                    .map(|item| self.ordinary_glyph(viewer, item))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            self.more_button(viewer, missing, gap, tail, false)
+        };
+        row = row.push(more);
         let controls = container(row)
             .padding(iced::Padding::default().left(leading).right(trailing))
             .height(Fill)
@@ -389,9 +608,11 @@ impl PdfWindow {
         page: &str,
         title_width: f32,
         align_to_box: bool,
+        inert: bool,
     ) -> Element<'a, Message> {
         let size = name_size(self.bar_scale());
         let shown = fit_text(name, size, title_width);
+        let shortened = shown != name;
         // Right alignment uses advances. Reserve the final glyph's overhang
         // inside the same box, even when the full-screen heading is flush right.
         let trailing = if align_to_box {
@@ -407,16 +628,45 @@ impl PdfWindow {
             .style(|t| text::Style {
                 color: Some(bar::title(t)),
             });
+        let clickable: Element<'a, Message> = if self.image_mode || inert {
+            title.into()
+        } else {
+            let anchor = iced::widget::opaque(
+                button(bar::title_tile(title.into(), self.name_popover.is_some()))
+                    .padding(0)
+                    .style(|_, _| button::Style::default())
+                    .on_press(Message::ToggleNamePopover),
+            );
+            let dismissible = !self.rename_in_progress();
+            let panel = self
+                .name_popover
+                .as_ref()
+                .map(|popover| self.name_popover_panel(popover));
+            let popover = name_popover::anchored_popover(
+                anchor,
+                panel,
+                name_popover::Placement::Name {
+                    bar_bottom: self.reading_bar_height(),
+                },
+                dismissible,
+                Message::CloseNamePopover,
+            );
+            if shortened && self.name_popover.is_none() {
+                bar::hover(popover, name.to_owned())
+            } else {
+                popover
+            }
+        };
         // Short names and ellipses keep their trailing edge beside the layout box.
-        let title = if align_to_box {
-            title
+        let title: Element<'a, Message> = if align_to_box {
+            container(clickable)
                 .width((title_width - trailing).max(0.))
                 .align_x(iced::alignment::Horizontal::Right)
+                .into()
         } else {
-            title
+            clickable
         };
-        iced::widget::column![title, self.page_subtitle(viewer, page)]
-            .clip(true)
+        iced::widget::column![title, self.page_subtitle(viewer, page, inert)]
             .width(title_width)
             .into()
     }
@@ -425,7 +675,7 @@ impl PdfWindow {
         // Controls see the press first. Leave the outermost five points
         // free for AppKit’s top and corner resize hit regions.
         let background = iced::widget::mouse_area(space().width(Fill).height(Fill));
-        let background = if self.fullscreen {
+        let background = if self.fullscreen || self.customizing.is_some() {
             background
         } else {
             background.on_press(Message::ReadingBarPressed)
@@ -437,7 +687,12 @@ impl PdfWindow {
             .into()
     }
 
-    fn page_subtitle<'a>(&'a self, viewer: &PdfViewer, page: &str) -> Element<'a, Message> {
+    fn page_subtitle<'a>(
+        &'a self,
+        viewer: &PdfViewer,
+        page: &str,
+        inert: bool,
+    ) -> Element<'a, Message> {
         let current = self.page_input.as_deref().unwrap_or(page);
         let scale = self.bar_scale();
         let (before, after) = (
@@ -458,8 +713,6 @@ impl PdfWindow {
             .padding(0)
             .width(line.number_width)
             .id(self.page_input_id.clone())
-            .on_input(Message::PageInputChanged)
-            .on_submit(Message::PageInputSubmitted)
             .style(|t, s| {
                 let mut style = input_style(t, s);
                 style.value = bar::paper_hint(t);
@@ -467,18 +720,88 @@ impl PdfWindow {
             });
         // "of" is placed by its ink, so it may sit over the editable
         // number's spare cursor room; text does not take presses.
-        let number = page_field::leaving(number, Message::PageInputLeft);
-        bar::hover(
-            iced::widget::stack![
-                iced::widget::row![small(before), space().width(line.gap_before), number]
-                    .align_y(Center),
-                iced::widget::row![space().width(line.after_x), small(after)].align_y(Center),
-            ]
-            .width(line.width),
-            named(crate::fl!("menu-go-to-page"), Some(Action::GoToPage)),
-        )
+        let number = if inert {
+            page_field::display(number)
+        } else {
+            page_field::leaving(
+                number
+                    .on_input(Message::PageInputChanged)
+                    .on_submit(Message::PageInputSubmitted),
+                Message::PageInputLeft,
+            )
+        };
+        let line = iced::widget::stack![
+            iced::widget::row![small(before), space().width(line.gap_before), number]
+                .align_y(Center),
+            iced::widget::row![space().width(line.after_x), small(after)].align_y(Center),
+        ]
+        .width(line.width);
+        if inert {
+            line.into()
+        } else {
+            bar::hover(
+                line,
+                named(crate::fl!("menu-go-to-page"), Some(Action::GoToPage)),
+            )
+        }
     }
-    fn reading_search<'a>(&'a self, viewer: &'a PdfViewer, width: f32) -> Element<'a, Message> {
+    fn compact_search<'a>(&'a self, viewer: &'a PdfViewer, gap: f32) -> Element<'a, Message> {
+        use unicode_segmentation::UnicodeSegmentation;
+
+        let shown = self.search_dropdown_shown();
+        let query = viewer.search.query.trim();
+        let tip = if shown || query.is_empty() {
+            tip(Glyph::SearchTool)
+        } else {
+            let mut graphemes = query.graphemes(true);
+            let mut query: String = graphemes.by_ref().take(40).collect();
+            if graphemes.next().is_some() {
+                query.push('…');
+            }
+            crate::fl!(
+                "reading-search-active",
+                query = query,
+                status = search_status(&viewer.search)
+            )
+        };
+        let height = self.reading_bar_height();
+        let anchor = container(bar::glyph_button_with_tail(
+            Glyph::SearchTool,
+            tip,
+            Some(Message::SearchDropdown(!shown)),
+            shown || !query.is_empty(),
+            gap,
+            0.,
+            self.bar_scale(),
+            false,
+        ))
+        .center_y(height);
+        let panel = shown.then(|| {
+            iced::widget::responsive(move |viewport| {
+                let width = if viewport.width < 336. {
+                    viewport.width - 16.
+                } else {
+                    320.
+                };
+                container(self.reading_search(viewer, width - 16., true, false))
+                    .padding(8)
+                    .style(bar::menu_surface)
+                    .into()
+            })
+            .width(Length::Shrink)
+            .height(Length::Shrink)
+            .into()
+        });
+        ui::popover::popover(anchor, panel, Message::SearchDropdown(false)).into()
+    }
+
+    fn reading_search<'a>(
+        &'a self,
+        viewer: &'a PdfViewer,
+        width: f32,
+        clear: bool,
+        inert: bool,
+    ) -> Element<'a, Message> {
         let scale = self.bar_scale();
         let search = &viewer.search;
         let input = text_input(
@@ -490,10 +813,18 @@ impl PdfWindow {
         .padding(0)
         .width(Fill)
         .align_x(ui::dir::input_align(&search.query))
-        .on_input(|q| Message::Viewer(PdfMessage::SearchChanged(q)))
-        .on_submit(Message::Viewer(PdfMessage::NextMatch))
         .style(input_style);
-        let input = page_field::watching(input, self.search_focused, Message::SearchFocusChanged);
+        let input = if inert {
+            page_field::display(input)
+        } else {
+            page_field::watching(
+                input
+                    .on_input(|q| Message::Viewer(PdfMessage::SearchChanged(q)))
+                    .on_submit(Message::Viewer(PdfMessage::NextMatch)),
+                self.search_focused,
+                Message::SearchFocusChanged,
+            )
+        };
         let mut row = iced::widget::row![Glyph::Search.image_at(scale), input]
             .align_y(Center)
             .spacing(5);
@@ -505,15 +836,8 @@ impl PdfWindow {
             }
         } else {
             let total = search.matches.len();
-            let current = search.current.map_or(0, |i| i + 1);
-            let status = match (total, search.finished) {
-                (0, true) => crate::fl!("pdf-search-not-found"),
-                (0, false) => crate::fl!("pdf-searching"),
-                (_, true) => crate::fl!("pdf-search-match", current = current, total = total),
-                (_, false) => crate::fl!("pdf-search-match-more", current = current, total = total),
-            };
             if width >= 195. {
-                row = row.push(label(status).size(scale.points(10.)));
+                row = row.push(label(search_status(search)).size(scale.points(10.)));
             }
             for (icon, action, msg) in [
                 (
@@ -527,73 +851,94 @@ impl PdfWindow {
                     PdfMessage::NextMatch,
                 ),
             ] {
+                let arrow = bar::find_arrow(
+                    icon::icon(icon, scale.points(14.)).into(),
+                    (!inert && total > 0).then_some(Message::Viewer(msg)),
+                    scale,
+                );
+                row = row.push(if inert {
+                    arrow
+                } else {
+                    bar::hover(
+                        arrow,
+                        named(
+                            if action == Action::FindNext {
+                                crate::fl!("menu-find-next")
+                            } else {
+                                crate::fl!("menu-find-previous")
+                            },
+                            Some(action),
+                        ),
+                    )
+                });
+            }
+            if clear {
+                let control = bar::find_arrow(
+                    Glyph::ClearSearch.image_at(scale),
+                    Some(Message::ClearSearch),
+                    scale,
+                );
                 row = row.push(bar::hover(
-                    bar::find_arrow(
-                        icon::icon(icon, scale.points(14.)).into(),
-                        (total > 0).then_some(Message::Viewer(msg)),
-                        scale,
-                    ),
-                    named(
-                        if action == Action::FindNext {
-                            crate::fl!("menu-find-next")
-                        } else {
-                            crate::fl!("menu-find-previous")
-                        },
-                        Some(action),
-                    ),
+                    ui::bound::Bound::new(Glyph::ClearSearch, control),
+                    tip(Glyph::ClearSearch),
                 ));
             }
         }
-        let focused = self.search_focused;
-        bar::hover(
-            container(row)
-                .width(width)
-                .clip(true)
-                .height(scale.points(28.))
-                .align_y(Center)
-                .padding([0, 8])
-                .style(move |t| {
-                    let (border_width, border_color) = if focused {
-                        (1.5, bar::search_focus_ring(t))
-                    } else {
-                        (1., bar::search_outline(t))
-                    };
-                    container::Style::default()
-                        .background(bar::field(t))
-                        .color(bar::field_hint(t))
-                        .border(
-                            iced::border::rounded(scale.points(8.))
-                                .width(border_width)
-                                .color(border_color),
-                        )
-                }),
-            tip(Glyph::Search),
-        )
+        let focused = self.search_focused && !inert;
+        let search = container(row)
+            .width(width)
+            .clip(true)
+            .height(scale.points(28.))
+            .align_y(Center)
+            .padding([0, 8])
+            .style(move |t| {
+                let (border_width, border_color) = if focused {
+                    (1.5, bar::search_focus_ring(t))
+                } else {
+                    (1., bar::search_outline(t))
+                };
+                container::Style::default()
+                    .background(bar::field(t))
+                    .color(bar::field_hint(t))
+                    .border(
+                        iced::border::rounded(scale.points(8.))
+                            .width(border_width)
+                            .color(border_color),
+                    )
+            });
+        if inert || clear {
+            search.into()
+        } else {
+            bar::hover(search, tip(Glyph::Search))
+        }
     }
 
     fn more_button<'a>(
         &'a self,
         viewer: &'a PdfViewer,
-        hidden: &'a [Glyph],
+        hidden: Vec<Glyph>,
         gap: f32,
         tail: f32,
+        expanded: bool,
     ) -> Element<'a, Message> {
         let key = Glyph::More;
+        let open = self.overflow == Some(Bar::Main);
         let anchor = bar::glyph_button_with_tail(
             key,
             tip(key),
             self.bar_message(viewer, key),
-            false,
+            open,
             gap,
             tail,
             self.bar_scale(),
+            false,
         );
         let height = self.reading_bar_height();
         // Anchor the menu to the whole bar and scroll it in the remaining height.
         let anchor = container(anchor).center_y(height);
         let menu = (self.overflow == Some(Bar::Main)).then(|| {
             iced::widget::responsive(move |viewport| {
-                container(self.reading_menu(viewer, hidden))
+                container(self.reading_menu(viewer, &hidden, expanded, viewport.width >= 480.))
                     .max_height((viewport.height - height - POPOVER_GAP).max(0.))
                     .into()
             })
@@ -601,12 +946,27 @@ impl PdfWindow {
             .height(Length::Shrink)
             .into()
         });
-        ui::popover::popover(anchor, menu, Message::Overflow(None))
-            .close_on_choice()
-            .into()
+        // Keep More open after toggling page layout, undo/redo, rotate or
+        // bookmarking; sheet/dialog rows dismiss it explicitly, and clicking
+        // outside or pressing Escape still closes it.
+        name_popover::anchored_popover(
+            anchor,
+            menu,
+            name_popover::Placement::More {
+                page_tools: self.menu == Some(Menu::Pages),
+            },
+            true,
+            Message::Overflow(None),
+        )
     }
 
-    fn reading_menu<'a>(&'a self, viewer: &'a PdfViewer, hidden: &[Glyph]) -> Element<'a, Message> {
+    fn reading_menu<'a>(
+        &'a self,
+        viewer: &'a PdfViewer,
+        hidden: &[Glyph],
+        expanded: bool,
+        left: bool,
+    ) -> Element<'a, Message> {
         let mode_row = iced::widget::Row::with_children(MODES.into_iter().map(|mode| {
             let (glyph, name) = match mode.0 {
                 ViewMode::Continuous | ViewMode::SinglePage => {
@@ -626,41 +986,67 @@ impl PdfWindow {
                 button(container(face).center_x(Fill))
                     .width(Fill)
                     .padding([4, 1])
-                    .style(move |t, s| {
-                        let mut style = bar::choice_style(t, s, selected);
-                        if selected {
-                            style.background = Some(bar::tone(t, 0xfffdfa, 0x44372f).into());
-                        }
-                        style
-                    })
+                    .style(move |t, s| bar::segment_style(t, s, selected))
                     .on_press(Message::ModeSelected(mode)),
             )
         }))
         .align_y(Center);
-        let modes = container(mode_row.width(Fill)).padding(2).style(|t| {
-            container::Style::default()
-                .background(bar::field(t))
-                .border(iced::border::rounded(9))
-        });
-        let divider = || {
-            container(space())
-                .width(Fill)
-                .height(1)
-                .style(|t| container::Style::default().background(bar::tone(t, 0xefe6dc, 0x433a33)))
+        let modes = container(self.close_page_tools_on_hover(mode_row.width(Fill)))
+            .padding(2)
+            .style(|t| {
+                container::Style::default()
+                    .background(bar::field(t))
+                    .border(iced::border::rounded(9))
+            });
+        let divider = || container(super::tips::rule()).padding([3, 0]);
+        let heading = |name| {
+            label(name).size(10).style(|t| text::Style {
+                color: Some(bar::paper_hint(t)),
+            })
         };
-        let mut items = iced::widget::column![
-            label(crate::fl!("reading-pages"))
-                .size(10)
-                .style(|t| text::Style {
-                    color: Some(bar::paper_hint(t))
-                }),
-            modes,
-            divider()
-        ]
         // Wide enough that every command fits on one line.
-        .width(236)
-        .spacing(3);
+        let mut items = iced::widget::Column::new().width(236);
+        if !hidden.is_empty() {
+            let mut rows = iced::widget::Column::new().spacing(2);
+            let tile_width = (236. - 4. - 6. * 2.) / 7.;
+            for tools in hidden.chunks(7) {
+                let mut strip = iced::widget::Row::new().spacing(2);
+                for &glyph in tools {
+                    let active = self.glyph_active(viewer, glyph);
+                    strip = strip.push(bar::boxed_glyph(
+                        glyph,
+                        tip(glyph),
+                        self.bar_message(viewer, glyph),
+                        active,
+                        tile_width,
+                        BarScale::Standard,
+                    ));
+                }
+                for _ in tools.len()..7 {
+                    strip = strip.push(space().width(tile_width));
+                }
+                rows = rows.push(strip);
+            }
+            let tools = container(self.close_page_tools_on_hover(rows))
+                .padding(2)
+                .style(|t| {
+                    container::Style::default()
+                        .background(bar::field(t))
+                        .border(iced::border::rounded(9))
+                });
+            items = items
+                .push(heading(crate::fl!("reading-tools")))
+                .push(space().height(2))
+                .push(tools)
+                .push(divider());
+        }
+        items = items
+            .push(heading(crate::fl!("reading-pages")))
+            .push(space().height(2))
+            .push(modes)
+            .push(divider());
         let history = &viewer.edit.history;
+        let bookmarked = self.bookmarks.iter().any(|b| b.page == viewer.current);
         let commands = [
             (
                 Icon::Undo,
@@ -686,7 +1072,11 @@ impl PdfWindow {
             ),
             (
                 Icon::Bookmark,
-                crate::fl!("reading-bookmark"),
+                if bookmarked {
+                    crate::fl!("reading-bookmarked")
+                } else {
+                    crate::fl!("reading-bookmark")
+                },
                 Action::ToggleBookmark,
                 Some(Message::ReadingShortcut(Action::ToggleBookmark)),
             ),
@@ -708,37 +1098,77 @@ impl PdfWindow {
                 items = items.push(divider());
             }
             let key = crate::shortcuts::label(action).unwrap_or_default();
-            items = items.push(ui::bound::Bound::new(
-                action,
-                menu_row(icon::icon(glyph, 15), name, label(key).size(10.5))
+            let filled = action == Action::ToggleBookmark && bookmarked;
+            let icon = if filled {
+                super::bookmarks_ui::filled_bookmark()
+            } else {
+                icon::icon(glyph, 15)
+            };
+            items = items.push(
+                self.close_page_tools_on_hover(ui::bound::Bound::new(
+                    action,
+                    menu_row(
+                        icon,
+                        name,
+                        label(key).size(10.5).style(|t| text::Style {
+                            color: Some(bar::paper_hint(t)),
+                        }),
+                        false,
+                    )
+                    .style(move |theme, status| {
+                        let mut style = bar::menu_row_style(theme, status, false);
+                        if filled {
+                            style.text_color = bar::accent(theme);
+                        }
+                        style
+                    })
                     .on_press_maybe(message),
-            ));
+                )),
+            );
         }
         // These page-management commands have no equivalent in the Mac menu
         // bar. The original Pages submenu supplies its state and exact actions.
-        items = items.push(divider()).push(self.page_tools(viewer));
-        for &glyph in hidden {
-            items = items.push(ui::bound::Bound::new(
-                glyph,
-                menu_row(glyph.image(), tip(glyph), space())
-                    .on_press_maybe(self.bar_message(viewer, glyph)),
-            ));
+        items = items.push(divider()).push(self.page_tools(viewer, left));
+        if !expanded || !self.image_mode {
+            items = items.push(divider());
         }
-        items = items.push(
-            menu_row(
-                icon::icon(Icon::TopPanelClose, 15),
-                crate::fl!("reading-other-toolbars"),
-                space(),
-            )
-            .on_press(Message::ToggleFloatingBars),
-        );
-        // Auto-hide remains a preference for the other document views.
-        // Its toggle is still directly available under Settings > Appearance.
-        // A short window scrolls the menu; the scrollbar then takes its own
-        // room beside the rows instead of covering the shortcut hints.
-        let scroll = scrollable(items)
+        if !expanded {
+            items = items.push(
+                self.close_page_tools_on_hover(
+                    menu_row(
+                        icon::icon(Icon::Tune, 15),
+                        crate::fl!("toolbar-customize"),
+                        space(),
+                        false,
+                    )
+                    .on_press(Message::Customize(Customize::Open)),
+                ),
+            );
+        }
+        if !self.image_mode {
+            items = items.push(
+                self.close_page_tools_on_hover(
+                    menu_row(
+                        icon::icon(Icon::Lightbulb, 15),
+                        crate::fl!("reading-tips"),
+                        space(),
+                        false,
+                    )
+                    .on_press(Message::Tips(true)),
+                ),
+            );
+        }
+        // A short window scrolls the menu; horizontal padding sits inside the
+        // scroller so the 3-pt scrollbar sits in its own 9-pt lane beside the
+        // rows instead of covering the tools strip or shortcut hints.
+        let scroll = scrollable(container(items).padding([0, 9]))
+            .direction(iced::widget::scrollable::Direction::Vertical(
+                iced::widget::scrollable::Scrollbar::new()
+                    .width(3)
+                    .scroller_width(3)
+                    .margin(3),
+            ))
             .height(Length::Shrink)
-            .spacing(3)
             .style(|theme, status| {
                 let mut style = style::scrollbar(theme, status);
                 super::reading_scroll::transparent(&mut style);
@@ -746,46 +1176,84 @@ impl PdfWindow {
             });
         container(super::reading_scroll::decorate(
             scroll,
-            super::reading_scroll::Kind::Page,
+            super::reading_scroll::Kind::Menu,
         ))
-        .padding(9)
-        .style(|t| {
-            container::Style::default()
-                .background(bar::tone(t, 0xfffdfa, 0x302a26))
-                .color(bar::ink(t))
-                .border(
-                    iced::border::rounded(12)
-                        .width(1)
-                        .color(bar::tone(t, 0xe4d9ce, 0x51463e)),
-                )
-                .shadow(iced::Shadow {
-                    color: Color::from_rgba8(50, 34, 26, 0.18),
-                    offset: iced::Vector::new(0., 4.),
-                    blur_radius: 12.,
-                })
-        })
+        .padding([9, 0])
+        .style(bar::menu_surface)
         .into()
     }
 }
 impl PdfWindow {
-    /// The Pages menu as one row of the reading menu: the same icon, size
-    /// and left edge as the rows above it. It opens the original Pages
-    /// entries, which send exactly the page actions the old menu sent.
-    fn page_tools<'a>(&'a self, viewer: &'a PdfViewer) -> Element<'a, Message> {
+    fn close_page_tools_on_hover<'a>(
+        &self,
+        row: impl Into<Element<'a, Message>>,
+    ) -> Element<'a, Message> {
+        let row = row.into();
+        if self.menu == Some(Menu::Pages) {
+            iced::widget::mouse_area(row)
+                .on_enter(Message::Menu(None))
+                .into()
+        } else {
+            row
+        }
+    }
+
+    /// The arrow and the submenu use the same side.
+    fn page_tools<'a>(&'a self, viewer: &'a PdfViewer, left: bool) -> Element<'a, Message> {
         let open = self.menu == Some(Menu::Pages);
-        let anchor = menu_row(
+        let chevron = if left {
+            Icon::ChevronLeft
+        } else {
+            Icon::ChevronRight
+        };
+        let show = Message::Menu(Some(Menu::Pages));
+        let row = menu_row(
             icon::icon(Icon::Stacks, 15),
             crate::fl!("reading-page-tools"),
-            icon::icon(Icon::ChevronRight, 15),
+            icon::icon(chevron, 15).style(|theme| text::Style {
+                color: Some(bar::paper_hint(theme)),
+            }),
+            open,
         )
-        .on_press(Message::Menu((!open).then_some(Menu::Pages)));
-        ui::popover::popover(
+        .on_press(show.clone());
+        let anchor: Element<'_, Message> = if open {
+            row.into()
+        } else {
+            iced::widget::mouse_area(row).on_enter(show).into()
+        };
+        let content = open.then(|| {
+            let rows = self.page_entries(viewer).into_iter().filter_map(|entry| {
+                let ui::dropdown::Entry::Item {
+                    icon,
+                    label,
+                    message,
+                    ..
+                } = entry
+                else {
+                    return None;
+                };
+                let leading: Element<'_, Message> = icon
+                    .map(|glyph| icon::icon(glyph, 15).into())
+                    .unwrap_or_else(|| space().into());
+                Some(
+                    menu_row(leading, label, space(), false)
+                        .on_press(message)
+                        .into(),
+                )
+            });
+            container(iced::widget::Column::with_children(rows))
+                .width(Fill)
+                .padding(6)
+                .style(bar::menu_surface)
+                .into()
+        });
+        name_popover::anchored_popover(
             anchor,
-            open.then(|| ui::dropdown::surface(self.page_entries(viewer), 0.)),
+            content,
+            name_popover::Placement::PageTools { left },
+            true,
             Message::Menu(None),
         )
-        .close_on_choice()
-        .into()
     }
 }
 /// One row of the reading menu: a 15-point icon, its name in 12 points and
@@ -794,6 +1262,7 @@ fn menu_row<'a>(
     icon: impl Into<Element<'a, Message>>,
     name: String,
     trailing: impl Into<Element<'a, Message>>,
+    open: bool,
 ) -> iced::widget::Button<'a, Message> {
     let icon = container(icon.into()).width(15).center_x(15);
     button(
@@ -808,9 +1277,19 @@ fn menu_row<'a>(
         .spacing(7),
     )
     .width(Fill)
-    .height(23.5)
-    .padding([0, 5])
-    .style(|t, s| bar::choice_style(t, s, false))
+    .height(26.)
+    .padding([0, 7])
+    .style(move |t, s| bar::menu_row_style(t, s, open))
+}
+fn search_status(search: &crate::pdf::viewer::SearchState) -> String {
+    let total = search.matches.len();
+    let current = search.current.map_or(0, |i| i + 1);
+    match (total, search.finished) {
+        (0, true) => crate::fl!("pdf-search-not-found"),
+        (0, false) => crate::fl!("pdf-searching"),
+        (_, true) => crate::fl!("pdf-search-match", current = current, total = total),
+        (_, false) => crate::fl!("pdf-search-match-more", current = current, total = total),
+    }
 }
 fn input_style(theme: &iced::Theme, status: text_input::Status) -> text_input::Style {
     text_input::Style {
@@ -823,7 +1302,7 @@ fn input_style(theme: &iced::Theme, status: text_input::Status) -> text_input::S
     }
 }
 /// The file name's face: the interface family at the bundled weight 600.
-fn semibold() -> iced::Font {
+pub(super) fn semibold() -> iced::Font {
     iced::Font {
         weight: iced::font::Weight::Semibold,
         ..ui::font::TEXT
@@ -953,9 +1432,12 @@ fn name_width(name: &str, size: f32) -> f32 {
 /// Keep both ends of the filename, including its PDF extension. Break only
 /// between displayed characters, so a combining mark or emoji stays intact.
 fn fit_text(content: &str, px: f32, room: f32) -> String {
+    fit_name(content, |text| name_width(text, px) <= room)
+}
+
+fn fit_name(content: &str, mut fits: impl FnMut(&str) -> bool) -> String {
     use unicode_segmentation::UnicodeSegmentation;
 
-    let fits = |text: &str| name_width(text, px) <= room;
     if fits(content) {
         return content.to_owned();
     }
@@ -974,28 +1456,55 @@ fn fit_text(content: &str, px: f32, room: f32) -> String {
         .and_then(|dot| boundaries.binary_search(&dot).ok())
         .map_or(0, |stem| count - stem);
     let stem_end = count - extension;
-    // Keep up to three stem characters in addition to the whole extension.
-    let suffix_floor = extension + stem_end.min(3);
-    let elide = |kept: usize| {
-        let end = (kept / 2).max(suffix_floor);
-        let prefix = content[..boundaries[kept - end]].trim_end();
-        let suffix = content[boundaries[count - end]..].trim_start();
+    let last_word = (0..stem_end)
+        .rev()
+        .find(|&i| {
+            content[boundaries[i]..boundaries[i + 1]].chars().any(|c| {
+                c.is_whitespace()
+                    || matches!(c, '_' | '-' | '–' | '—' | '(' | '[' | '{' | ',' | ';')
+            })
+        })
+        .map_or(stem_end, |i| stem_end - i - 1);
+    let word = if (1..=12).contains(&last_word) {
+        last_word
+    } else {
+        6
+    };
+    let floor = (extension + stem_end.min(3)).min(count.saturating_sub(1));
+    let tail = (extension + word.max(stem_end.min(3))).min(count.saturating_sub(1));
+    let elide = |head: usize, tail: usize| {
+        let prefix = content[..boundaries[head]].trim_end();
+        let suffix = content[boundaries[count - tail]..].trim_start();
         format!("{prefix}…{suffix}")
     };
-    let mut low = suffix_floor;
-    let mut high = count.saturating_sub(1);
-    if low > high || !fits(&elide(low)) {
+    let mut shown = elide(0, floor);
+    if !fits(&shown) {
         return "…".into();
     }
+    let tail = tail.min(count.saturating_sub(2));
+    for n in floor..=tail {
+        let next = elide(1, n);
+        if !fits(&next) {
+            return shown;
+        }
+        shown = next;
+    }
+    // The tail is now fixed. Find the longest head that fits without shaping
+    // every prefix of a potentially long filename.
+    if floor > tail {
+        return shown;
+    }
+    let mut low = 1;
+    let mut high = count - tail - 1;
     while low < high {
         let middle = (low + high).div_ceil(2);
-        if fits(&elide(middle)) {
+        if fits(&elide(middle, tail)) {
             low = middle;
         } else {
             high = middle - 1;
         }
     }
-    elide(low)
+    if low == 1 { shown } else { elide(low, tail) }
 }
 fn measure(s: &str, px: f32, font: iced::Font) -> f32 {
     use iced::advanced::graphics::text::Paragraph;
@@ -1036,7 +1545,8 @@ mod layout_tests {
         }
         let name = "👩‍🏫é assignments from the spring semester.PDF";
         let shown = fit_text(name, 12.5, 100.);
-        assert!(shown.starts_with("👩‍🏫é") && shown.ends_with(".PDF"));
+        assert!(shown.starts_with("👩‍🏫") && shown.ends_with(".PDF"));
+        assert!(fit_text(name, 12.5, 112.).starts_with("👩‍🏫é"));
         assert_eq!(fit_text(name, 12.5, 950.), name);
         assert_eq!(fit_text(name, 12.5, 0.), "");
     }
@@ -1051,38 +1561,350 @@ mod layout_tests {
     }
     const SHORT: &str = "Coastal survey.pdf";
     const LONG: &str = "Dana Reed, Morgan Lane, and Avery Brooks - Illustrated Guide to Coastal Ecology, Eighth Edition.pdf";
+    pub(super) fn arranged_tool_id(item: Item) -> Id {
+        Id::from(format!("test-arranged-tool-{}", item.key()))
+    }
+
+    #[test]
+    fn rendered_buttons_match_drop_geometry() {
+        use crate::pdf::window::tests::open_test_pdf;
+        use iced::advanced::renderer::Headless;
+        use iced::advanced::widget::Operation;
+        use iced::{Rectangle, Size};
+        use iced_runtime::user_interface::UserInterface;
+
+        struct Bounds(Vec<(Id, Rectangle)>);
+        impl Operation for Bounds {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+                operate(self);
+            }
+            fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+                if let Some(id) = id {
+                    self.0.push((id.clone(), bounds));
+                }
+            }
+        }
+
+        load_fonts();
+        let (_dir, mut pdf) = open_test_pdf();
+        pdf.customizing = Some(Default::default());
+        let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
+            ui::font::TEXT,
+            iced::Pixels(16.),
+            Some("tiny-skia"),
+        ))
+        .unwrap();
+        for layout in customize::tests::custom_layouts() {
+            pdf.reading_bar = layout;
+            for width in [613., 889., 1512.] {
+                let viewer = pdf.viewer().unwrap();
+                let height = pdf.reading_bar_height();
+                let fit = pdf.arrangement_fit(viewer, width).unwrap();
+                let geometry =
+                    customize::geometry(width, &fit, &pdf.reading_bar, pdf.bar_scale(), height);
+                let mut view = UserInterface::build(
+                    pdf.toolbar(viewer),
+                    Size::new(width, height),
+                    Default::default(),
+                    &mut renderer,
+                );
+                let mut measured = Bounds(Vec::new());
+                view.operate(&renderer, &mut measured);
+                assert_eq!(measured.0.len(), geometry.tools.len());
+                for (item, expected) in geometry.tools {
+                    let id = arranged_tool_id(item);
+                    let actual = measured.0.iter().find(|(key, _)| *key == id).unwrap().1;
+                    for (actual, expected) in [
+                        (actual.x, expected.x),
+                        (actual.y, expected.y),
+                        (actual.width, expected.width),
+                        (actual.height, expected.height),
+                    ] {
+                        assert!(
+                            (actual - expected).abs() <= 0.001,
+                            "{width}, {item:?}: {actual} vs {expected}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     fn floor(scale: BarScale) -> f32 {
         PageLine::new("Page", "1", "of 12", scale).width.ceil()
     }
 
     #[test]
-    fn the_name_and_search_yield_before_each_button_and_more_always_fits() {
-        let mut last = 0;
-        for width in (114..=1728).rev() {
-            let row = OrdinaryBar::fit(width as f32, false, BarScale::Windowed, 720., 58.);
-            assert!(row.hidden.len() == last || row.hidden.len() == last + 1);
-            assert!(!row.hidden.contains(&Glyph::More));
-            assert!(
-                row.search_width == 0. || (SEARCH_MIN..=SEARCH_CAP).contains(&row.search_width)
-            );
-            if row.search_width == 0. {
-                assert!(row.hidden.len() >= 7);
+    fn narrowing_never_widens_the_name_or_brings_back_a_tool() {
+        for scale in [BarScale::Windowed, BarScale::Standard] {
+            let floors: &[f32] = if scale == BarScale::Windowed {
+                &[58., 69., 78., 99.]
+            } else {
+                &[60., 67., 85.]
+            };
+            for fullscreen in [false, true] {
+                for &floor in floors {
+                    for natural in [floor, 129., 166., 747.] {
+                        let standard = Layout::standard();
+                        let mut last =
+                            OrdinaryBar::fit(320., fullscreen, scale, natural, floor, &standard);
+                        for quarter in 1281..=8800 {
+                            let width = quarter as f32 / 4.;
+                            let row = OrdinaryBar::fit(
+                                width, fullscreen, scale, natural, floor, &standard,
+                            );
+                            assert!(
+                                row.title_width + 0.001 >= last.title_width,
+                                "{width} / {floor} / {natural}"
+                            );
+                            assert!(
+                                row.search_width + 0.001 >= last.search_width,
+                                "{width} / {floor} / {natural}"
+                            );
+                            assert!(row.hidden.len() <= last.hidden.len(), "{width}");
+                            assert!(last.search_width == 0. || !row.compact, "{width}");
+                            assert!(!row.hidden.iter().any(|item| item.glyph() == Glyph::More));
+                            assert!((0. ..=row.remaining).contains(&row.between));
+                            let gaps = place_zones(&row, &standard, scale);
+                            let right = gaps
+                                .right
+                                .last()
+                                .map_or(gaps.right_start, |p| p.start + p.width);
+                            let icon = if row.compact {
+                                Glyph::SearchTool.width_at(scale) + row.gap
+                            } else {
+                                0.
+                            };
+                            let end = right
+                                + icon
+                                + Glyph::More.width_at(scale)
+                                + row.gap
+                                + row.tail
+                                + row.trailing;
+                            assert!((end - width).abs() < 0.01, "{end} vs {width}");
+                            if width >= 420. && scale == BarScale::Windowed {
+                                assert!(
+                                    row.title_width >= floor
+                                        && (row.compact || row.search_width >= 90.)
+                                );
+                            }
+                            last = row;
+                        }
+                    }
+                }
             }
-            if row.title_width == 0. {
-                assert_eq!(row.search_width, 0.);
-            }
-            // A button leaves only after Search is at 90 and the name at its minimum width.
-            if row.hidden.len() > last && last < 7 {
-                let before =
-                    OrdinaryBar::fit(width as f32 + 1., false, BarScale::Windowed, 720., 58.);
-                assert!(
-                    before.search_width <= SEARCH_MIN + 1. && before.title_width <= 77.,
-                    "{width}"
-                );
-            }
-            last = row.hidden.len();
         }
-        assert_eq!(last, HIDE_FIRST.len());
+    }
+
+    #[test]
+    fn the_smallest_window_keeps_search_more_and_a_small_name() {
+        let scale = BarScale::Windowed;
+        let layout = Layout::standard();
+        for natural in [129., 166., 747., 69.] {
+            let row = OrdinaryBar::fit(420., false, scale, natural, 69., &layout);
+            let zones = place_zones(&row, &layout, scale);
+            assert!(row.compact);
+            assert_eq!((row.leading, row.trailing, row.gap), (90.5, 5., 23.));
+            assert_eq!(
+                row.hidden.iter().map(|i| i.glyph()).collect::<Vec<_>>(),
+                HIDE_FIRST[..7]
+            );
+            assert_eq!(row.title_width, 89_f32.min(natural));
+            assert_eq!(zones.left.last().map(|p| p.start + p.width), Some(198.));
+            assert_eq!(zones.right_start, 319.5);
+            assert_eq!(
+                zones.right_start + Glyph::SearchTool.width_at(scale) + row.gap,
+                361.
+            );
+        }
+    }
+
+    #[test]
+    fn thresholds_at_elis_widths() {
+        for (width, compact, hidden) in [
+            (420., true, 7),
+            (468., true, 7),
+            (469., false, 7),
+            (509., false, 6),
+            (549., false, 5),
+            (588., false, 4),
+            (613., false, 4),
+            (628., false, 3),
+            (670., false, 2),
+            (710., false, 1),
+            (712., false, 1),
+            (753., false, 0),
+        ] {
+            let row = OrdinaryBar::fit(
+                width,
+                false,
+                BarScale::Windowed,
+                166.,
+                69.,
+                &Layout::standard(),
+            );
+            assert_eq!(
+                (row.compact, row.hidden.len()),
+                (compact, hidden),
+                "{width}"
+            );
+            assert!(row.title_width >= 89. && row.title_width < 90., "{width}");
+            assert_eq!(row.search_width, if compact { 0. } else { 90. });
+        }
+    }
+
+    #[test]
+    fn wide_windows_are_unchanged() {
+        let layout = Layout::standard();
+        for width in (753..900)
+            .chain((900..=1500).step_by(15))
+            .chain([1512, 1728])
+        {
+            for natural in [69., 129., 166., 747.] {
+                let width = width as f32;
+                let scale = BarScale::Windowed;
+                let row = OrdinaryBar::fit(width, false, scale, natural, 69., &layout);
+                let old = previous_fit(width, false, scale, natural, 69., &layout);
+                assert_eq!(row.hidden, old.hidden, "{width}");
+                for (a, b) in [
+                    (row.title_width, old.title_width),
+                    (row.search_width, old.search_width),
+                    (row.between, old.between),
+                ] {
+                    assert!((a - b).abs() < 0.001, "{width}: {a} vs {b}");
+                }
+            }
+        }
+    }
+
+    fn previous_fit(
+        width: f32,
+        fullscreen: bool,
+        scale: BarScale,
+        natural: f32,
+        title_floor: f32,
+        layout: &Layout,
+    ) -> OrdinaryBar {
+        let wide = ((width - 900.) / 600.).clamp(0., 1.);
+        let (small_gap, large_gap) = match scale {
+            BarScale::Standard => (17., 32.),
+            BarScale::Windowed => (23., 43.),
+        };
+        let raw_gap = small_gap + wide * (large_gap - small_gap);
+        let gap = (raw_gap * 2.).round() / 2.;
+        let margin: f32 = if width < 320. { 2. } else { 8. };
+        let budget = |gap: f32, margin: f32, tiny: bool| {
+            let more_with_gap = Glyph::More.width_at(scale) + gap;
+            let more_width = more_with_gap.max(scale.points(component::TOOL_WIDTH));
+            let tail = more_width - more_with_gap;
+            let trailing = (margin - tail).max(if tiny { 2. } else { 5. });
+            // Each button supplies half a gap on either side of its ink.
+            let leading = if fullscreen {
+                margin
+            } else {
+                (GREEN_BUTTON_EDGE + gap / 2.)
+                    .min(width - trailing - more_width)
+                    .max(bar::NATIVE_BUTTON_ROOM)
+            };
+            (
+                leading,
+                trailing,
+                tail,
+                width - leading - trailing - more_width,
+            )
+        };
+        let (leading, trailing, tail, inner) = budget(gap, margin, width < 320.);
+        // A half-point spacing step across a long custom bar can briefly
+        // make a tool reappear as the window narrows. Reserve the largest
+        // rounding error continuously for fitting while keeping the painted
+        // gaps on half points. The standard bar keeps its original thresholds.
+        let (fitting_gap, fitting_inner) = if layout.is_standard() {
+            (gap, inner)
+        } else {
+            let fitting_gap = (raw_gap + 0.25).min(large_gap);
+            (fitting_gap, budget(fitting_gap, 8., false).3)
+        };
+        let hide_order: Vec<_> = customize::HIDE_ORDER
+            .into_iter()
+            .filter(|&item| layout.location(item).is_some())
+            .collect();
+        let free = |hidden: &[Item], inner, gap| {
+            inner
+                - layout
+                    .tools()
+                    .filter(|item| !hidden.contains(item))
+                    .map(|item| item.glyph().width_at(scale) + gap)
+                    .sum::<f32>()
+        };
+        // The first right button supplies half an icon gap on Search's right.
+        let fit_free = |hidden: &[Item]| free(hidden, fitting_inner, fitting_gap);
+        let room_for_text = |hidden: &[Item]| fit_free(hidden) - 12. + fitting_gap / 2.;
+        let mut count = 0;
+        // Buttons leave before Search hits its narrowest or the filename loses
+        // room for a readable prefix plus extension alongside the page line.
+        let title_min = title_floor.max(76.);
+        while count < hide_order.len().saturating_sub(3)
+            && room_for_text(&hide_order[..count]) < title_min + SEARCH_MIN + 32.
+        {
+            count += 1;
+        }
+        let has_search = room_for_text(&hide_order[..count]) >= title_floor + SEARCH_MIN + 32.;
+        let has_title = has_search || fit_free(&hide_order[..count]) >= title_floor + 12.;
+        while count < hide_order.len() && fit_free(&hide_order[..count]) < 0. {
+            count += 1;
+        }
+        let hidden = &hide_order[..count];
+        let left_to_title = if has_title { 12. } else { 0. };
+        let available = (free(hidden, inner, gap) - left_to_title).max(0.);
+        let optical = available + gap / 2.;
+        let min_gap = ((optical - title_floor - SEARCH_BASIS) / 2.).clamp(16., 28.);
+        let text_room = optical - 2. * min_gap;
+        let title_first = natural.min(NAME_FIRST).max(title_floor);
+        let title_cap = if gap == large_gap {
+            WIDE_NAME_CAP
+        } else {
+            NAME_CAP
+        };
+        // Width goes, in order, to: the buttons; the name's first 100
+        // points (Search may be 90 here, without ⌘F); Search to 110 with
+        // ⌘F; the name to 240; Search to 160; and, once the icon gaps are
+        // at their widest, the name to 320.
+        let (search_width, title_width) = if has_search {
+            let search = (text_room - title_first).clamp(SEARCH_MIN, SEARCH_BASIS);
+            let title = natural
+                .min(NAME_CAP.max(title_floor))
+                .min(text_room - search)
+                .max(title_floor);
+            let search = (text_room - title).clamp(search, SEARCH_CAP);
+            let title = if gap == large_gap {
+                natural
+                    .min(WIDE_NAME_CAP)
+                    .min(text_room - search)
+                    .max(title)
+            } else {
+                title
+            };
+            (search, title)
+        } else if has_title {
+            (0., natural.min(title_cap).min(available))
+        } else {
+            (0., 0.)
+        };
+        let remaining = (available - title_width - search_width).max(0.);
+        let between = (remaining / 2. + gap / 4.).min(remaining);
+        OrdinaryBar {
+            leading,
+            trailing,
+            gap,
+            tail,
+            hidden: hidden.to_vec(),
+            left_to_title,
+            title_width,
+            search_width,
+            between,
+            remaining,
+            compact: false,
+        }
     }
 
     #[test]
@@ -1095,7 +1917,14 @@ mod layout_tests {
                 .max(floor);
             let first = natural.min(NAME_FIRST);
             for width in 420..=1728 {
-                let row = OrdinaryBar::fit(width as f32, false, BarScale::Windowed, natural, floor);
+                let row = OrdinaryBar::fit(
+                    width as f32,
+                    false,
+                    BarScale::Windowed,
+                    natural,
+                    floor,
+                    &Layout::standard(),
+                );
                 if row.search_width == 0. {
                     continue;
                 }
@@ -1125,6 +1954,61 @@ mod layout_tests {
     }
 
     #[test]
+    fn the_name_keeps_its_last_word_and_changes_in_one_place() {
+        load_fonts();
+        for (name, tail) in [
+            ("Exam 4 Study Guide.pdf", "Guide.pdf"),
+            (SHORT, "survey.pdf"),
+            (LONG, "Edition.pdf"),
+            ("Scan_20261204_0001.pdf", "0001.pdf"),
+            (
+                "👩‍🏫é assignments from the spring semester.PDF",
+                "semester.PDF",
+            ),
+        ] {
+            for size in [12.5, 15.] {
+                let mut previous = String::new();
+                // Both the elision walk and the ink measurements are the
+                // production ones. Cache repeated measurements in this sweep.
+                let mut widths = std::collections::HashMap::new();
+                for width in 20..=340 {
+                    let shown = fit_name(name, |candidate| {
+                        *widths
+                            .entry(candidate.to_owned())
+                            .or_insert_with(|| name_width(candidate, size))
+                            <= width as f32
+                    });
+                    assert!(
+                        widths.get(&shown).is_none_or(|&ink| ink <= width as f32),
+                        "{shown}"
+                    );
+                    if let (Some((head, end)), Some((old_head, old_end))) =
+                        (shown.split_once('…'), previous.split_once('…'))
+                    {
+                        assert!(
+                            head.starts_with(old_head) && end.ends_with(old_end),
+                            "{previous} → {shown}"
+                        );
+                        if unicode_segmentation::UnicodeSegmentation::graphemes(head, true).count()
+                            >= 2
+                        {
+                            assert_eq!(end, tail);
+                        }
+                        // Before the complete tail fits, only the initial
+                        // grapheme can appear on the other side.
+                        if !old_head.is_empty() && end != old_end {
+                            assert_eq!(old_head, head);
+                        }
+                    }
+                    previous = shown;
+                }
+            }
+        }
+        assert_eq!(fit_text("Exam 4 Study Guide.pdf", 15., 89.), "E…uide.pdf");
+        assert_eq!(fit_text("Exam 4 Study Guide.pdf", 15., 98.), "E…Guide.pdf");
+    }
+
+    #[test]
     fn the_file_name_is_drawn_and_fitted_in_roboto_flex_semibold() {
         load_fonts();
         {
@@ -1146,7 +2030,14 @@ mod layout_tests {
         for name in [SHORT, LONG] {
             let natural = name_width(name, size).ceil().max(floor);
             for width in [613., 712., 900., 1512., 1728.] {
-                let row = OrdinaryBar::fit(width, false, BarScale::Windowed, natural, floor);
+                let row = OrdinaryBar::fit(
+                    width,
+                    false,
+                    BarScale::Windowed,
+                    natural,
+                    floor,
+                    &Layout::standard(),
+                );
                 let shown = fit_text(name, size, row.title_width);
                 assert!(
                     measure(&shown, size, semibold()) <= row.title_width,
@@ -1237,7 +2128,14 @@ mod layout_tests {
             (1512., 43.),
             (1728., 43.),
         ] {
-            let row = OrdinaryBar::fit(width, false, BarScale::Windowed, 144., 73.);
+            let row = OrdinaryBar::fit(
+                width,
+                false,
+                BarScale::Windowed,
+                144.,
+                73.,
+                &Layout::standard(),
+            );
             assert_eq!(row.gap, gap);
             // Each button centres its ink in its own width plus one gap.
             assert_eq!(
@@ -1248,7 +2146,15 @@ mod layout_tests {
         }
         // Full screen has no window buttons and keeps its outer margin.
         assert_eq!(
-            OrdinaryBar::fit(900., true, BarScale::Windowed, 144., 73.).leading,
+            OrdinaryBar::fit(
+                900.,
+                true,
+                BarScale::Windowed,
+                144.,
+                73.,
+                &Layout::standard()
+            )
+            .leading,
             8.
         );
     }
@@ -1332,14 +2238,19 @@ mod layout_tests {
                 (short, short_title, short_search),
                 (long, long_title, long_search),
             ] {
-                let row = OrdinaryBar::fit(width, false, scale, natural, floor);
+                let row =
+                    OrdinaryBar::fit(width, false, scale, natural, floor, &Layout::standard());
                 assert_eq!(row.gap, gap);
                 assert_eq!(
                     (row.title_width, row.search_width),
                     (title, search),
                     "width {width}"
                 );
-                assert_eq!(row.between, row.remaining - row.between + gap / 2.);
+                if row.hidden.is_empty() {
+                    assert_eq!(row.between, row.remaining - row.between + gap / 2.);
+                } else {
+                    assert_eq!(row.between, NAME_SPACE);
+                }
             }
         }
     }
@@ -1354,7 +2265,7 @@ mod layout_tests {
         // At 889 points (with AppKit unified toolbar button reserve):
         // the long name has 181 points and Search 110.
         for (width, gap, short_title, short_search, long_title, long_search, hidden) in [
-            (613., 23., 90., 90., 90., 90., 4),
+            (613., 23., 89., 90., 89., 90., 4),
             (712., 23., 89., 90., 89., 90., 1),
             (800., 23., 100., 102., 100., 102., 0),
             (889., 23., short, 160., 181., 110., 0),
@@ -1368,7 +2279,8 @@ mod layout_tests {
                 (LONG, long_title, long_search),
             ] {
                 let natural = name_width(name, name_size(scale)).ceil().max(floor);
-                let row = OrdinaryBar::fit(width, false, scale, natural, floor);
+                let row =
+                    OrdinaryBar::fit(width, false, scale, natural, floor, &Layout::standard());
                 println!(
                     "{width} {name}: title {} search {} gap {} hidden {:?}",
                     row.title_width, row.search_width, row.gap, row.hidden
@@ -1378,8 +2290,15 @@ mod layout_tests {
                     (title, search, gap),
                     "{width} {name}"
                 );
-                assert_eq!(row.hidden, &HIDE_FIRST[..hidden]);
-                assert_eq!(row.between, row.remaining - row.between + row.gap / 2.);
+                assert_eq!(
+                    row.hidden.iter().map(|i| i.glyph()).collect::<Vec<_>>(),
+                    &HIDE_FIRST[..hidden]
+                );
+                if hidden == 0 {
+                    assert_eq!(row.between, row.remaining - row.between + row.gap / 2.);
+                } else {
+                    assert_eq!(row.between, NAME_SPACE);
+                }
             }
         }
     }

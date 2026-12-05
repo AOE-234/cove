@@ -367,7 +367,8 @@ fn reading_menu_and_marking_strip_deliver_their_named_commands() {
         "redundant Scrolling label must not appear in More menu"
     );
     assert!(label_bounds(&mut app, &prev::fl!("reading-built-in-assistant")).is_none());
-    pick!(prev::fl!("reading-other-toolbars"), P::ToggleFloatingBars);
+    assert!(label_bounds(&mut app, &prev::fl!("reading-other-toolbars")).is_none());
+    pick!(prev::fl!("reading-tips"), P::Tips(true));
     pick!(prev::fl!("pdf-undo"), P::ReadingShortcut(Action::Undo));
     pick!(
         prev::fl!("pdf-rotate-left"),
@@ -1871,7 +1872,7 @@ fn capture_scrollbars(out: &Path) {
 }
 
 fn menu_scroll(app: &mut App) -> (Rectangle, Rectangle, Vector) {
-    let menu_right = app.size.width - 9.;
+    let menu_right = app.size.width;
     app.scrollers()
         .into_iter()
         .find(|(bounds, content, _)| {
@@ -1926,7 +1927,7 @@ fn the_short_more_menu_scrolls_below_the_bar_and_its_button_stays_reachable() {
     // A real bottom-row click is now reachable; leave the menu open for the anchor check.
     let commands = click_at(&mut app, bounds.center_x(), bounds.y + bounds.height - 12.);
     assert!(
-        commands.iter().any(|m| matches!(m, P::ToggleFloatingBars)),
+        commands.iter().any(|m| matches!(m, P::Tips(true))),
         "{commands:?}"
     );
     assert!(
@@ -1945,23 +1946,17 @@ fn standard_and_overflow_menu_commands_share_the_same_row_pitch() {
     app.settle(vec![]);
     let tools = prev::fl!("reading-page-tools");
     let print = prev::fl!("menu-print");
+    let customize = prev::fl!("toolbar-customize");
     let undo = label_bounds(&mut app, &prev::fl!("pdf-undo")).unwrap();
     let mut rows = laid_out_labels(&mut app);
     rows.retain(|(_, b)| (b.x - undo.x).abs() < 0.01 && b.y >= undo.y);
     rows.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
-    assert!(
-        rows.iter()
-            .any(|(name, _)| name.starts_with(&prev::fl!("assistant-title")))
-    );
-    assert!(
-        rows.iter()
-            .any(|(name, _)| name.starts_with(&prev::fl!("menu-share")))
-    );
-    assert_eq!(rows.last().unwrap().0, prev::fl!("reading-other-toolbars"));
+    assert!(label_bounds(&mut app, &prev::fl!("reading-tools")).is_some());
+    assert_eq!(rows.last().unwrap().0, prev::fl!("reading-tips"));
     for pair in rows.windows(2) {
-        let divider = pair[1].0 == tools || pair[1].0 == print;
+        let divider = pair[1].0 == tools || pair[1].0 == print || pair[1].0 == customize;
         let pitch = pair[1].1.center_y() - pair[0].1.center_y();
-        let expected = if divider { 30.5 } else { 26.5 };
+        let expected = if divider { 33. } else { 26. };
         assert!(
             (pitch - expected).abs() < 0.001,
             "{} to {} measured {pitch}",
@@ -2748,10 +2743,9 @@ fn abandoned_page_edit_cleanup_does_not_steal_search_focus_or_delete_a_page() {
     }
 }
 
-/// The strength of the line under the bar: how far the first device-pixel
-/// row below it has moved toward black (light) or white (dark), measured
-/// over the columns where plain paper lies beneath it.
-fn edge_ratio(app: &mut App, dark: bool) -> f32 {
+/// How far the first device-pixel row below the bar has moved away from
+/// plain paper over the side margins (where no page lies beneath the bar).
+fn margin_edge_ratio(app: &mut App, dark: bool) -> f32 {
     let image = reading_image(app, dark);
     // The bottom two points of the bar are uninterrupted paper across the
     // whole window, including above the page's shadow and at zero scroll.
@@ -2784,6 +2778,27 @@ fn edge_ratio(app: &mut App, dark: bool) -> f32 {
     }
 }
 
+/// The strength of the hairline over the scrolled page itself (light mode,
+/// measured across columns where white page paper sits beneath the bar).
+fn page_edge_ratio(app: &mut App) -> f32 {
+    let image = reading_image(app, false);
+    let columns: Vec<u32> = (0..image.width())
+        .filter(|&x| {
+            [110, 112]
+                .iter()
+                .all(|&y| image.get_pixel(x, y).0[..3] == [255, 255, 255])
+        })
+        .collect();
+    assert!(columns.len() >= 16, "{} white page columns", columns.len());
+    let edge: f32 = columns
+        .iter()
+        .flat_map(|&x| image.get_pixel(x, 108).0[..3].to_vec())
+        .map(|c| c as f32)
+        .sum();
+    let below = 255. * (3 * columns.len()) as f32;
+    1. - edge / below
+}
+
 #[test]
 fn a_hairline_appears_under_the_bar_once_the_page_scrolls_beneath_it() {
     for font in ui::reading::fonts() {
@@ -2798,14 +2813,27 @@ fn a_hairline_appears_under_the_bar_once_the_page_scrolls_beneath_it() {
             app.frame(0., Size::new(1512., 700.), true);
             finish(&mut app);
         }
+        // Zoom slightly out so plain side paper margins are always visible on
+        // both sides of the page at 900 pt and in full screen.
+        app.tell_pdf(PdfMessage::Zoom(prev::pdf::viewer::Zoom::To(0.8)));
+        finish(&mut app);
         app.pointer = mouse::Cursor::Unavailable;
         let canvas = app.scroller().0;
         assert_eq!(canvas.y, 54.);
-        let at_top = (edge_ratio(&mut app, false), edge_ratio(&mut app, true));
+        let at_top_margin = (
+            margin_edge_ratio(&mut app, false),
+            margin_edge_ratio(&mut app, true),
+        );
+        let at_top_page = page_edge_ratio(&mut app);
         // A document opens with its first page's top edge under the bar.
         let top = app.pdf().viewer().unwrap().view.y;
         assert_eq!(top, app.pdf().viewer().unwrap().layout.pages[0].unwrap().y);
-        assert!(at_top.0.abs() < 0.01 && at_top.1.abs() < 0.01, "{at_top:?}");
+        assert!(
+            at_top_margin.0.abs() < 0.01
+                && at_top_margin.1.abs() < 0.01
+                && at_top_page.abs() < 0.01,
+            "top margin {at_top_margin:?}, page {at_top_page}"
+        );
         let mut shown = vec![];
         for points in [4., 16., 400.] {
             app.pointer =
@@ -2821,31 +2849,33 @@ fn a_hairline_appears_under_the_bar_once_the_page_scrolls_beneath_it() {
             assert_eq!(app.pdf().viewer().unwrap().view.y, top + points);
             // No room taken: the document view is where it was, the same size.
             assert_eq!(app.scroller().0, canvas);
-            shown.push((edge_ratio(&mut app, false), edge_ratio(&mut app, true)));
+            // Side paper margins stay completely clear of the hairline.
+            let margin_light = margin_edge_ratio(&mut app, false);
+            let margin_dark = margin_edge_ratio(&mut app, true);
+            assert!(
+                margin_light.abs() < 0.01 && margin_dark.abs() < 0.01,
+                "hairline bled onto side paper margin at {points} pt (fullscreen {fullscreen}): light {margin_light}, dark {margin_dark}"
+            );
+            shown.push(page_edge_ratio(&mut app));
         }
         println!(
-            "full screen {fullscreen}: top {at_top:?}, 4 points {:?}, 16 points {:?}",
-            shown[0], shown[1]
+            "full screen {fullscreen}: top {at_top_page}, 4 points {}, 16 points {}, 400 points {}",
+            shown[0], shown[1], shown[2]
         );
-        // Black at 12% in light and white at 16% in dark: half after 4 points.
+        // Black at 12% in light over the scrolled page: half after 4 points.
         assert!(
-            (shown[0].0 - 0.06).abs() < 0.015 && (shown[1].0 - 0.12).abs() < 0.015,
+            (shown[0] - 0.06).abs() < 0.015 && (shown[1] - 0.12).abs() < 0.015,
             "{shown:?}"
         );
-        assert!(
-            (shown[0].1 - 0.08).abs() < 0.02 && (shown[1].1 - 0.16).abs() < 0.02,
-            "{shown:?}"
-        );
-        assert!(
-            (shown[2].0 - 0.12).abs() < 0.015 && (shown[2].1 - 0.16).abs() < 0.02,
-            "{shown:?}"
-        );
+        assert!((shown[2] - 0.12).abs() < 0.015, "{shown:?}");
     }
 }
 
 #[test]
 fn the_hairline_stays_hidden_in_the_margin_above_the_first_page() {
     let mut app = fixture(900.);
+    app.tell_pdf(PdfMessage::Zoom(prev::pdf::viewer::Zoom::To(0.8)));
+    finish(&mut app);
     app.pointer = mouse::Cursor::Unavailable;
     let top = app.pdf().viewer().unwrap().view.y;
     let canvas = app.scroller().0;
@@ -2855,7 +2885,8 @@ fn the_hairline_stays_hidden_in_the_margin_above_the_first_page() {
     });
     app.pointer = mouse::Cursor::Unavailable;
     assert_eq!(app.pdf().viewer().unwrap().view.y, 0.);
-    assert!(edge_ratio(&mut app, false).abs() < 0.01);
+    assert!(margin_edge_ratio(&mut app, false).abs() < 0.01);
+    assert!(page_edge_ratio(&mut app).abs() < 0.01);
 }
 
 #[test]
@@ -3140,3 +3171,1440 @@ fn ui_polish_pictures() {
         }
     }
 }
+
+#[test]
+fn name_popover_opens_on_filename_only_selects_stem_and_handles_keys() {
+    use iced::keyboard::{self, Key, Modifiers, key::Named};
+
+    let mut app = App::open_pdf("Coastal survey.pdf", five_pages);
+    for (fullscreen, width) in [(false, 900.), (true, 1512.)] {
+        app.frame(
+            if fullscreen { 0. } else { TITLE_BAR },
+            Size::new(width, 700.),
+            fullscreen,
+        );
+        // Clicking the page line must not open the name popover.
+        let page_bounds = label_bounds(&mut app, &prev::fl!("reading-page")).unwrap();
+        let got = click_at(&mut app, page_bounds.center_x(), page_bounds.center_y());
+        assert!(
+            !got.iter()
+                .any(|m| matches!(m, pdf_window::Message::ToggleNamePopover)),
+            "clicking page line opened name popover at {width} fullscreen={fullscreen}"
+        );
+
+        // Clicking the filename opens the popover with the stem selected.
+        let title_bounds = label_bounds(&mut app, "Coastal survey.pdf").unwrap();
+        let got = click_at(&mut app, title_bounds.center_x(), title_bounds.center_y());
+        assert!(
+            matches!(got.as_slice(), [pdf_window::Message::ToggleNamePopover]),
+            "expected ToggleNamePopover, got {got:?}"
+        );
+        app.deliver(got.into_iter().map(|m| Message::Pdf(app.id, m)).collect());
+        app.settle(vec![]);
+        assert!(app.pdf().name_popover_open());
+        assert_eq!(
+            app.pdf().name_popover_text().as_deref(),
+            Some("Coastal survey.pdf")
+        );
+        assert_eq!(
+            app.pdf().name_popover_selection().as_deref(),
+            Some("Coastal survey")
+        );
+
+        // Tab does nothing special: keeps popover open and does not insert a tab.
+        let tab = Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Named(Named::Tab),
+            modified_key: Key::Named(Named::Tab),
+            physical_key: keyboard::key::Physical::Code(keyboard::key::Code::Tab),
+            location: keyboard::Location::Standard,
+            modifiers: Modifiers::empty(),
+            text: None,
+            repeat: false,
+        });
+        let tab_msgs = app.pass(&[tab]);
+        app.deliver(tab_msgs);
+        assert!(app.pdf().name_popover_open());
+        assert_eq!(
+            app.pdf().name_popover_text().as_deref(),
+            Some("Coastal survey.pdf")
+        );
+
+        // Esc closes the popover.
+        let esc = Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Named(Named::Escape),
+            modified_key: Key::Named(Named::Escape),
+            physical_key: keyboard::key::Physical::Code(keyboard::key::Code::Escape),
+            location: keyboard::Location::Standard,
+            modifiers: Modifiers::empty(),
+            text: None,
+            repeat: false,
+        });
+        let esc_msgs = app.pass(&[esc]);
+        app.deliver(esc_msgs);
+        app.settle(vec![]);
+        assert!(!app.pdf().name_popover_open());
+
+        // Clicking the filename opens again; clicking outside closes it.
+        let got = click_at(&mut app, title_bounds.center_x(), title_bounds.center_y());
+        app.deliver(got.into_iter().map(|m| Message::Pdf(app.id, m)).collect());
+        app.settle(vec![]);
+        assert!(app.pdf().name_popover_open());
+
+        let outside = click_at(&mut app, width - 80., 500.);
+        app.deliver(
+            outside
+                .into_iter()
+                .map(|m| Message::Pdf(app.id, m))
+                .collect(),
+        );
+        app.settle(vec![]);
+        assert!(!app.pdf().name_popover_open());
+
+        // Clicking the filename again toggles it closed.
+        let got = click_at(&mut app, title_bounds.center_x(), title_bounds.center_y());
+        app.deliver(got.into_iter().map(|m| Message::Pdf(app.id, m)).collect());
+        app.settle(vec![]);
+        assert!(app.pdf().name_popover_open());
+        let got = click_at(&mut app, title_bounds.center_x(), title_bounds.center_y());
+        app.deliver(got.into_iter().map(|m| Message::Pdf(app.id, m)).collect());
+        app.settle(vec![]);
+        assert!(!app.pdf().name_popover_open());
+    }
+}
+
+#[test]
+fn shortened_filename_shows_hover_tooltip_only_when_truncated_and_popover_closed() {
+    check_filename_hover_tooltip(None);
+}
+
+fn check_filename_hover_tooltip(pictures: Option<&Path>) {
+    let tooltip_pill_below = |app: &mut App, title: Rectangle, label: &str| -> bool {
+        let pos = iced::Point::new(title.center_x(), title.center_y());
+        app.pointer = mouse::Cursor::Available(pos);
+        app.settle(vec![Event::Mouse(mouse::Event::CursorMoved {
+            position: pos,
+        })]);
+        std::thread::sleep(Duration::from_millis(500));
+        let image = reading_image(app, false);
+        if let Some(pictures) = pictures {
+            ::image::imageops::crop_imm(&image, 0, 0, image.width(), 400.min(image.height()))
+                .to_image()
+                .save(pictures.join(format!("tooltip-{label}.png")))
+                .unwrap();
+        }
+        // `bar::hover` renders a dark warm pill (#3d342e) below the title at 2x Retina.
+        let y0 = ((title.y + title.height) * 2.) as u32;
+        let y1 = ((title.y + title.height + 40.) * 2.).min(image.height() as f32) as u32;
+        let x0 = (title.x * 2.).max(0.) as u32;
+        let x1 = ((title.x + title.width + 120.) * 2.).min(image.width() as f32) as u32;
+        (y0..y1).any(|y| (x0..x1).any(|x| image.get_pixel(x, y).0 == [0x3d, 0x34, 0x2e, 255]))
+    };
+
+    // 1. Long filename that truncates in the reading bar: tooltip appears on hover
+    // while popover is closed, and disappears once the rename popover is open.
+    let long_name = "Dana Reed, Morgan Lane, and Avery Brooks - Illustrated Guide to Coastal Ecology, Eighth Edition.pdf";
+    let mut long = named_fixture(900., long_name);
+    let (shown, title_bounds) = laid_out_labels(&mut long)
+        .into_iter()
+        .find(|(s, b)| s.ends_with(".pdf") && s.contains('…') && b.y < 54.)
+        .expect("shortened filename in reading bar");
+    assert_ne!(shown, long_name);
+    assert!(
+        tooltip_pill_below(&mut long, title_bounds, "shortened"),
+        "expected full-filename hover tooltip below shortened title"
+    );
+
+    // Opening the rename popover must suppress the filename hover tooltip.
+    long.deliver(vec![Message::Pdf(
+        long.id,
+        pdf_window::Message::ToggleNamePopover,
+    )]);
+    long.settle(vec![]);
+    assert!(long.pdf().name_popover_open());
+    assert!(
+        !tooltip_pill_below(&mut long, title_bounds, "popover-open"),
+        "filename hover tooltip must not show while name popover is open"
+    );
+
+    // 2. Short filename that fits completely: no filename hover tooltip on hover.
+    let short_name = "Coastal survey.pdf";
+    let mut short = named_fixture(900., short_name);
+    let title_bounds = label_bounds(&mut short, short_name).expect("full short filename");
+    assert!(
+        !tooltip_pill_below(&mut short, title_bounds, "full-name-fits"),
+        "full filename that already fits must not show a hover tooltip"
+    );
+}
+
+#[test]
+#[ignore = "writes name popover Retina pictures to PREV_RENAME_PICTURES"]
+fn name_popover_pictures() {
+    let out = PathBuf::from(std::env::var_os("PREV_RENAME_PICTURES").unwrap());
+    std::fs::create_dir_all(&out).unwrap();
+    for font in ui::reading::fonts() {
+        iced::advanced::graphics::text::font_system()
+            .write()
+            .unwrap()
+            .load_font(font);
+    }
+
+    check_filename_hover_tooltip(Some(&out));
+
+    let save_crop = |app: &mut App, dark: bool, name: &str| {
+        let full = reading_image(app, dark);
+        let theme = if dark { "dark" } else { "light" };
+        // Crop top region around the reading bar and popover at 2x Retina.
+        let crop_w = full.width().min(1280);
+        let crop_h = full.height().min(520);
+        let cropped = ::image::imageops::crop_imm(&full, 0, 0, crop_w, crop_h).to_image();
+        cropped
+            .save(out.join(format!("{name}-{theme}.png")))
+            .unwrap();
+    };
+
+    let folder_fixture = |width: f32, relative: &str| {
+        let mut app = App::open_with(
+            relative,
+            |path| {
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent).unwrap();
+                }
+                numbered_packet(path, &[(612, 792); 12]);
+            },
+            |app, opening| {
+                app.held = Some(Held::new());
+                app.absorb(opening);
+            },
+        );
+        app.frame(TITLE_BAR, Size::new(width, 700.), false);
+        app.deliver(vec![Message::ScaleFactor(app.id, 2.)]);
+        finish(&mut app);
+        app
+    };
+
+    // 1. Short name (light & dark): stem selected, .pdf unselected, folder below.
+    let mut short = folder_fixture(900., "Field notes/Coastal survey.pdf");
+    let short_id = short.id;
+    let open = short
+        .prev
+        .pdf_mut(short_id)
+        .unwrap()
+        .open_name_popover_with_text("Coastal survey.pdf");
+    short.absorb(open.map(move |m| Message::Pdf(short_id, m)));
+    short.settle(vec![]);
+    short.pointer = mouse::Cursor::Unavailable;
+    for dark in [false, true] {
+        save_crop(&mut short, dark, "short-name");
+    }
+
+    // 2. Long document long name (light & dark): wraps across lines, stem selected.
+    let long_document = "Dana Reed, Morgan Lane, and Avery Brooks - Illustrated Guide to Coastal Ecology, Eighth Edition.pdf";
+    let long_document_rel = format!("Surveys/{long_document}");
+    let mut long = folder_fixture(900., &long_document_rel);
+    let long_id = long.id;
+    let open = long
+        .prev
+        .pdf_mut(long_id)
+        .unwrap()
+        .open_name_popover_with_text(long_document);
+    long.absorb(open.map(move |m| Message::Pdf(long_id, m)));
+    long.settle(vec![]);
+    long.pointer = mouse::Cursor::Unavailable;
+    for dark in [false, true] {
+        save_crop(&mut long, dark, "long_document-name");
+    }
+
+    // 3. "Saving…" state (light & dark): read-only field, "Saving…" on line 2.
+    let target = long.pdf().path().with_file_name("Long_Document_Graded.pdf");
+    let _ = long
+        .prev
+        .pdf_mut(long_id)
+        .unwrap()
+        .wait_for_rename_settle(target);
+    long.settle(vec![]);
+    for dark in [false, true] {
+        save_crop(&mut long, dark, "saving-state");
+    }
+
+    // 4. Error message state (light & dark): coral ink replaces line 2.
+    short
+        .prev
+        .pdf_mut(short_id)
+        .unwrap()
+        .set_name_popover_error(prev::fl!("rename-taken"));
+    short.settle(vec![]);
+    for dark in [false, true] {
+        save_crop(&mut short, dark, "message-taken");
+    }
+
+    // 5. Full screen Long document (light): left edge aligned with full-screen name.
+    let mut fs = folder_fixture(1512., &long_document_rel);
+    let fs_id = fs.id;
+    fs.frame(0., Size::new(1512., 700.), true);
+    finish(&mut fs);
+    let open = fs
+        .prev
+        .pdf_mut(fs_id)
+        .unwrap()
+        .open_name_popover_with_text(long_document);
+    fs.absorb(open.map(move |m| Message::Pdf(fs_id, m)));
+    fs.settle(vec![]);
+    fs.pointer = mouse::Cursor::Unavailable;
+    save_crop(&mut fs, false, "fullscreen-long_document");
+}
+
+fn load_toolbar_picture_fonts() {
+    let mut fonts = iced::advanced::graphics::text::font_system()
+        .write()
+        .unwrap();
+    for font in ui::reading::fonts() {
+        fonts.load_font(font);
+    }
+}
+
+fn toolbar_click(app: &mut App, point: iced::Point) {
+    move_pointer(app, point);
+    app.mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+    app.mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+}
+
+fn toolbar_click_label(app: &mut App, name: &str) {
+    let point = label_bounds(app, name)
+        .unwrap_or_else(|| panic!("Missing {name}"))
+        .center();
+    toolbar_click(app, point);
+}
+
+fn open_customizing(app: &mut App) {
+    toolbar_click(app, iced::Point::new(app.size.width - 21., 27.));
+    toolbar_click_label(app, "Customize Toolbar…");
+    assert!(app.pdf().is_customizing());
+    app.pointer = mouse::Cursor::Unavailable;
+    app.settle(vec![]);
+}
+
+fn begin_toolbar_drag(app: &mut App, start: iced::Point, end: iced::Point) {
+    move_pointer(app, start);
+    app.mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+    for i in 1..=3 {
+        move_pointer(app, start + (end - start) * (i as f32 / 3.));
+    }
+    assert_eq!(reading_cursor(app), mouse::Interaction::Grabbing);
+}
+
+fn set_toolbar_layout(app: &mut App, left: &[&str], right: &[&str]) {
+    let saved = prev_store::settings::ReadingBar {
+        left: left.iter().map(|name| (*name).to_owned()).collect(),
+        right: right.iter().map(|name| (*name).to_owned()).collect(),
+    };
+    let layout = pdf_window::ReadingBarLayout::from_settings(Some(&saved));
+    app.deliver(vec![Message::Pdf(
+        app.id,
+        pdf_window::Message::ReadingBarChanged(layout),
+    )]);
+    app.settle(vec![]);
+}
+
+const TOOLS_LEFT: &[&str] = &["sidebar", "back", "forward", "bookmark"];
+const TOOLS_RIGHT: &[&str] = &["fit-width", "fit-page", "mark-up", "undo", "redo", "share"];
+const BOOKMARK_DROP: iced::Point = iced::Point::new(678., 27.);
+
+#[test]
+fn drag_through_the_real_bar() {
+    let mut app = fixture(889.);
+    let path = app._dir.path().join("toolbar-settings.toml");
+    app.prev.settings_path = Some(path.clone());
+    open_customizing(&mut app);
+    let start = label_bounds(&mut app, "Bookmark").unwrap().center();
+    begin_toolbar_drag(&mut app, start, BOOKMARK_DROP);
+    app.mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+    finish(&mut app);
+    let saved = Settings::load_from(&path).unwrap().reading_bar.unwrap();
+    assert_eq!(
+        saved.right,
+        [
+            "assistant",
+            "fit-width",
+            "fit-page",
+            "bookmark",
+            "rotate-right",
+            "mark-up",
+            "info",
+            "share"
+        ]
+    );
+    toolbar_click_label(&mut app, "Done");
+    assert!(matches!(
+        click_at(&mut app, 657., 27.).as_slice(),
+        [pdf_window::Message::ReadingShortcut(Action::ToggleBookmark)]
+    ));
+}
+
+#[test]
+fn scroll_position_survives_customizing() {
+    let mut app = fixture(889.);
+    app.mode(ViewMode::Continuous);
+    app.tell_pdf(PdfMessage::GoTo {
+        page: 4,
+        point: None,
+    });
+    app.wheel(-35.);
+    assert_eq!(app.pdf().viewer().unwrap().current, 4);
+    let before = app.offset();
+    open_customizing(&mut app);
+    toolbar_click_label(&mut app, "Done");
+    assert_eq!(app.pdf().viewer().unwrap().current, 4);
+    assert_eq!(app.offset(), before);
+}
+
+#[test]
+fn other_windows_follow() {
+    let mut app = fixture(889.);
+    let other_path = app._dir.path().join("Second PDF.pdf");
+    five_pages(&other_path);
+    let task = app.prev.open_document(other_path);
+    app.absorb(task);
+    let other = *app.prev.windows.keys().find(|&&id| id != app.id).unwrap();
+    open_customizing(&mut app);
+    let tile = label_bounds(&mut app, "Bookmark").unwrap().center();
+    toolbar_click(&mut app, tile);
+    finish(&mut app);
+    let first = app.pdf().reading_bar_layout().clone();
+    assert_eq!(
+        first.to_settings().unwrap().right.last().unwrap(),
+        "bookmark"
+    );
+    assert_eq!(
+        app.prev.pdf_mut(other).unwrap().reading_bar_layout(),
+        &first
+    );
+    let open = pdf_window::Message::Customize(pdf_window::Customize::Open);
+    // Let the second PDF finish opening before switching its mode.
+    let first_id = app.id;
+    app.id = other;
+    finish(&mut app);
+    app.deliver(vec![Message::Pdf(other, open)]);
+    assert!(app.pdf().is_customizing());
+    assert!(!app.prev.pdf_mut(first_id).unwrap().is_customizing());
+}
+
+#[test]
+#[ignore = "writes Retina pictures to PREV_READING_PICTURES"]
+fn customize_toolbar_pictures() {
+    load_toolbar_picture_fonts();
+    let out = PathBuf::from(std::env::var_os("PREV_READING_PICTURES").unwrap());
+    std::fs::create_dir_all(&out).unwrap();
+
+    let mut app = fixture(889.);
+    open_customizing(&mut app);
+    for dark in [false, true] {
+        capture(&mut app, dark, &out, "customize-open");
+    }
+    let bookmark = label_bounds(&mut app, "Bookmark").unwrap();
+    // An off-center grab keeps the ghost beside the coral line.
+    let start = iced::Point::new(bookmark.center_x() - 22., 126.);
+    begin_toolbar_drag(&mut app, start, BOOKMARK_DROP);
+    for dark in [false, true] {
+        capture(&mut app, dark, &out, "customize-drag-in");
+    }
+    app.shortcut(Action::Escape);
+    begin_toolbar_drag(
+        &mut app,
+        iced::Point::new(821., 27.),
+        iced::Point::new(702., 127.),
+    );
+    capture(&mut app, false, &out, "customize-drag-out");
+    app.shortcut(Action::Escape);
+    begin_toolbar_drag(
+        &mut app,
+        iced::Point::new(142., 27.),
+        iced::Point::new(843., 27.),
+    );
+    capture(&mut app, false, &out, "customize-reorder");
+    app.shortcut(Action::Escape);
+    toolbar_click_label(&mut app, "Done");
+
+    set_toolbar_layout(&mut app, TOOLS_LEFT, TOOLS_RIGHT);
+    app.pointer = mouse::Cursor::Unavailable;
+    capture(&mut app, false, &out, "customized-bar");
+    toolbar_click(&mut app, iced::Point::new(868., 27.));
+    assert!(label_bounds(&mut app, "Customize Toolbar…").is_some());
+    app.pointer = mouse::Cursor::Unavailable;
+    capture(&mut app, false, &out, "customized-more");
+    app.shortcut(Action::Escape);
+
+    open_customizing(&mut app);
+    // Fit Page is the second of six right-hand items in this arrangement.
+    toolbar_click(&mut app, iced::Point::new(657., 27.));
+    app.pointer = mouse::Cursor::Unavailable;
+    capture(&mut app, false, &out, "customize-selected");
+    toolbar_click_label(&mut app, "Reset to Default");
+    toolbar_click_label(&mut app, "Done");
+    finish(&mut app);
+    app.pointer = mouse::Cursor::Unavailable;
+    capture(&mut app, false, &out, "after-reset");
+
+    app.frame(TITLE_BAR, Size::new(613., 700.), false);
+    set_toolbar_layout(&mut app, TOOLS_LEFT, TOOLS_RIGHT);
+    finish(&mut app);
+    capture(&mut app, false, &out, "customized-bar");
+
+    let mut wide = fixture(1512.);
+    open_customizing(&mut wide);
+    capture(&mut wide, false, &out, "customize-open");
+    set_toolbar_layout(
+        &mut wide,
+        TOOLS_LEFT,
+        &[
+            "assistant",
+            "fit-width",
+            "fit-page",
+            "rotate-right",
+            "mark-up",
+            "info",
+            "share",
+            "notes",
+            "undo",
+            "redo",
+            "rotate-left",
+            "zoom-out",
+            "zoom-in",
+            "one-page",
+            "two-pages",
+        ],
+    );
+    assert!(
+        label_bounds(
+            &mut wide,
+            "Every tool is on the bar. Drag one here to take it off."
+        )
+        .is_some()
+    );
+    capture(&mut wide, false, &out, "customize-all-placed");
+}
+
+#[test]
+#[ignore = "writes default and post-Reset Retina crops to PREV_READING_PICTURES"]
+fn standard_toolbar_pixels() {
+    let out = PathBuf::from(std::env::var_os("PREV_READING_PICTURES").unwrap());
+    load_toolbar_picture_fonts();
+    for width in [613., 712., 889., 1200., 1512., 1728.] {
+        let mut app = fixture(width);
+        for state in ["standard", "reset"] {
+            if state == "reset" {
+                set_toolbar_layout(&mut app, TOOLS_LEFT, TOOLS_RIGHT);
+                open_customizing(&mut app);
+                toolbar_click_label(&mut app, "Reset to Default");
+                toolbar_click_label(&mut app, "Done");
+                finish(&mut app);
+                assert!(app.prev.settings.reading_bar.is_none());
+                assert_eq!(
+                    app.pdf().reading_bar_layout(),
+                    &pdf_window::ReadingBarLayout::standard()
+                );
+                app.pointer = mouse::Cursor::Unavailable;
+                app.settle(vec![]);
+            }
+            for dark in [false, true] {
+                let frame = reading_image(&mut app, dark);
+                ::image::imageops::crop_imm(&frame, 0, 0, frame.width(), 108)
+                    .to_image()
+                    .save(out.join(format!(
+                        "{state}-{width}-{}.png",
+                        if dark { "dark" } else { "light" }
+                    )))
+                    .unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn expanded_fullscreen_leaves_customizing_and_the_narrow_bar_keeps_it_available() {
+    let mut app = fixture(889.);
+    open_customizing(&mut app);
+    app.frame(0., Size::new(1512., 700.), true);
+    assert!(!app.pdf().is_customizing());
+    toolbar_click(&mut app, iced::Point::new(1492., 27.));
+    assert!(label_bounds(&mut app, "Page layout").is_some());
+    assert!(label_bounds(&mut app, "Customize Toolbar…").is_none());
+    app.shortcut(Action::Escape);
+    app.frame(0., Size::new(889., 700.), true);
+    open_customizing(&mut app);
+}
+
+#[path = "tips_tests.rs"]
+mod tips_tests;
+
+fn search_fixture(width: f32, height: f32) -> App {
+    let mut app = App::open_with(
+        "Exam 4 Study Guide.pdf",
+        |path| {
+            let mut objects = vec![
+                b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+                format!("<< /Type /Pages /Count 52 /Kids [3 0 R {}] >>",
+                    (7..58).map(|id| format!("{id} 0 R")).collect::<Vec<_>>().join(" ")
+                ).into_bytes(),
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_vec(),
+            ];
+            let mut body = String::from(
+                "BT /F1 30 Tf 72 722 Td (Exam 4 Study Guide) Tj /F1 17 Tf 0 -33 Td (Coastal vegetation) Tj ET\n",
+            );
+            for (line, heading) in [
+                "What does glucose supply to a cell?",
+                "How do cells take in glucose?",
+                "Where is glucose stored after a meal?",
+                "How does exercise change glucose use?",
+                "Describe glucose transport.",
+                "Compare glucose and glycogen.",
+                "Explain how insulin affects glucose.",
+                "Sketch a glucose response curve.",
+                "Name two sources of glucose.",
+                "Trace glucose through glycolysis.",
+                "What happens when glucose is scarce?",
+                "Summarize blood glucose regulation.",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                use std::fmt::Write;
+                writeln!(
+                    body,
+                    "BT /F1 14 Tf 72 {} Td ({heading}) Tj ET",
+                    643 - 36 * line
+                )
+                .unwrap();
+            }
+            objects.push(pdf_fixtures::stream_object("", body.as_bytes()));
+            objects.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec());
+            objects.push(pdf_fixtures::stream_object("", b""));
+            objects.extend((7..58).map(|_| {
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R >>".to_vec()
+            }));
+            std::fs::write(path, pdf_fixtures::assemble_pdf(&objects)).unwrap();
+        },
+        |app, opening| {
+            app.held = Some(Held::new());
+            app.absorb(opening);
+        },
+    );
+    app.frame(TITLE_BAR, Size::new(width, height), false);
+    app.deliver(vec![Message::ScaleFactor(app.id, 2.)]);
+    finish(&mut app);
+    app
+}
+
+const COMPACT_SEARCH: iced::Point = iced::Point::new(340., 27.);
+const NARROW_MORE: iced::Point = iced::Point::new(383., 27.);
+
+fn type_text_in_app(app: &mut App, value: &str) {
+    for char in value.chars() {
+        app.settle(vec![typed(char.encode_utf8(&mut [0; 4]))]);
+    }
+}
+
+fn query(app: &App) -> &str {
+    &app.pdf().viewer().unwrap().search.query
+}
+
+#[test]
+fn compact_search_opens_on_click_and_cmd_f() {
+    let mut app = search_fixture(420., 320.);
+    toolbar_click(&mut app, COMPACT_SEARCH);
+    assert!(app.pdf().search_focused());
+    type_text_in_app(&mut app, "glucose");
+    finish(&mut app);
+    assert_eq!(query(&app), "glucose");
+    assert!(label_bounds(&mut app, "1 of 12").is_some());
+    app.settle(vec![named_key(keyboard::key::Named::Escape)]);
+    assert!(!app.pdf().search_focused());
+    assert!(label_bounds(&mut app, "1 of 12").is_none());
+    app.pointer = mouse::Cursor::Unavailable;
+    let active = reading_image(&mut app, false);
+    assert_eq!(active.get_pixel(674, 34).0, [244, 221, 211, 255]);
+    assert_eq!(query(&app), "glucose");
+    app.shortcut(Action::Find);
+    assert!(app.pdf().search_focused());
+    type_text_in_app(&mut app, "q");
+    assert_eq!(query(&app), "q");
+}
+
+#[test]
+fn escape_closes_only_the_dropdown() {
+    let mut app = search_fixture(420., 320.);
+    app.shortcut(Action::SelectAll);
+    let selection = app.pdf().viewer().unwrap().selection;
+    assert!(selection.is_some());
+    app.shortcut(Action::Find);
+    app.settle(vec![named_key(keyboard::key::Named::Escape)]);
+    assert!(!app.pdf().search_focused());
+    assert_eq!(app.pdf().viewer().unwrap().selection, selection);
+    app.shortcut(Action::Escape);
+    assert!(app.pdf().viewer().unwrap().selection.is_none());
+}
+
+#[test]
+fn cmd_g_moves_with_the_dropdown_closed() {
+    let mut app = search_fixture(420., 320.);
+    app.shortcut(Action::Find);
+    type_text_in_app(&mut app, "glucose");
+    finish(&mut app);
+    let current = |app: &App| app.pdf().viewer().unwrap().search.current;
+    assert_eq!(current(&app), Some(0));
+    app.shortcut(Action::Escape);
+    app.shortcut(Action::FindNext);
+    assert_eq!(current(&app), Some(1));
+    app.shortcut(Action::FindPrevious);
+    assert_eq!(current(&app), Some(0));
+    assert!(!app.pdf().search_focused());
+}
+
+#[test]
+fn popovers_are_exclusive() {
+    let mut app = search_fixture(420., 320.);
+    app.shortcut(Action::Find);
+    toolbar_click(&mut app, NARROW_MORE);
+    assert!(!app.pdf().search_focused());
+    assert!(label_bounds(&mut app, "Tools").is_some());
+    app.shortcut(Action::Find);
+    assert!(app.pdf().search_focused());
+    assert!(label_bounds(&mut app, "Tools").is_none());
+    toolbar_click(&mut app, iced::Point::new(233., 19.));
+    assert!(app.pdf().name_popover_phase().is_some());
+    assert!(!app.pdf().search_focused());
+    app.shortcut(Action::Find);
+    assert!(app.pdf().name_popover_phase().is_none());
+    assert!(app.pdf().search_focused());
+
+    toolbar_click(&mut app, iced::Point::new(233., 19.));
+    let target = app.pdf().path().with_file_name("Renamed fixture.pdf");
+    let _rename = app.prev.pdf_mut(app.id).unwrap().begin_rename(target);
+    assert!(app.pdf().rename_in_progress());
+    toolbar_click(&mut app, COMPACT_SEARCH);
+    app.shortcut(Action::Find);
+    assert!(!app.pdf().search_focused());
+    assert!(app.pdf().rename_in_progress());
+}
+
+#[test]
+fn clear_keeps_the_dropdown_and_focus() {
+    let mut app = search_fixture(420., 320.);
+    app.shortcut(Action::Find);
+    type_text_in_app(&mut app, "glucose");
+    finish(&mut app);
+    let status = label_bounds(&mut app, "1 of 12").unwrap();
+    let cleared = (385..405)
+        .find(|&x| {
+            click_at(&mut app, x as f32, status.center_y())
+                .iter()
+                .any(|m| matches!(m, pdf_window::Message::ClearSearch))
+        })
+        .expect("clear control at the end of the search field");
+    toolbar_click(
+        &mut app,
+        iced::Point::new(cleared as f32, status.center_y()),
+    );
+    assert_eq!(query(&app), "");
+    assert!(app.pdf().search_focused());
+    type_text_in_app(&mut app, "g");
+    assert_eq!(query(&app), "g");
+}
+
+#[test]
+fn resizing_keeps_every_typed_character() {
+    let mut app = search_fixture(420., 320.);
+    app.shortcut(Action::Find);
+    type_text_in_app(&mut app, "glu");
+    app.frame(TITLE_BAR, Size::new(600., 320.), false);
+    assert!(app.pdf().search_focused());
+    type_text_in_app(&mut app, "cose");
+    app.frame(TITLE_BAR, Size::new(420., 320.), false);
+    finish(&mut app);
+    assert_eq!(query(&app), "glucose");
+    assert!(label_bounds(&mut app, "1 of 12").is_some());
+    assert!(app.pdf().search_focused());
+    app.shortcut(Action::Escape);
+    for width in [600., 420.] {
+        app.frame(TITLE_BAR, Size::new(width, 320.), false);
+        assert_eq!(query(&app), "glucose");
+        assert!(!app.pdf().search_focused());
+    }
+}
+
+fn strip_points(app: &mut App) -> [iced::Point; 7] {
+    let label = label_bounds(app, "Tools").unwrap();
+    let width = (236. - 4. - 12.) / 7.;
+    std::array::from_fn(|i| {
+        iced::Point::new(
+            label.x + 2. + width / 2. + i as f32 * (width + 2.),
+            label.y + label.height + 2. + 2. + 13.,
+        )
+    })
+}
+
+#[test]
+fn more_at_the_smallest_window_shows_every_hidden_tool() {
+    use pdf_window::Message as P;
+    use prev::pdf::viewer::{PdfMessage, Zoom};
+    let mut app = search_fixture(420., 320.);
+    toolbar_click(&mut app, NARROW_MORE);
+    let (scroll, _, _) = menu_scroll(&mut app);
+    let picture = reading_image(&mut app, false);
+    let (x, y) = (
+        (scroll.center_x() * 2.) as u32,
+        ((scroll.y + scroll.height) * 2.) as u32,
+    );
+    assert!(
+        (x - 10..=x + 10).any(|x| (y - 23..y - 5).any(|y| {
+            let [r, g, b, _] = picture.get_pixel(x, y).0;
+            r < 180 && g < 160 && b < 145
+        })),
+        "bottom chevron visible in the center of the fade"
+    );
+    let points = strip_points(&mut app);
+    for point in points {
+        assert!(scroll.contains(point + iced::Vector::new(15., 13.)));
+        assert!(scroll.contains(point - iced::Vector::new(15., 13.)));
+    }
+    let commands = points.map(|point| click_at(&mut app, point.x, point.y));
+    assert!(
+        commands[0]
+            .iter()
+            .any(|m| matches!(m, P::OpenReadingAssistant))
+    );
+    assert!(
+        commands[1]
+            .iter()
+            .any(|m| matches!(m, P::Viewer(PdfMessage::Zoom(Zoom::FitWidth))))
+    );
+    assert!(commands[4].iter().any(|m| matches!(m, P::ToggleMarkupBar)));
+    assert!(commands[6].iter().any(|m| matches!(m, P::ShowShareMenu)));
+    toolbar_click(&mut app, points[1]);
+    assert_eq!(
+        app.pdf().viewer().unwrap().fit,
+        prev::pdf::layout::Fit::Width
+    );
+    // Toggling Fit Width inside the More strip keeps More open, so Markup can
+    // be toggled right away without reopening More.
+    assert!(label_bounds(&mut app, &prev::fl!("reading-tools")).is_some());
+    toolbar_click(&mut app, points[4]);
+    assert!(app.pdf().markup_bar_shown());
+}
+
+#[test]
+fn narrow_more_keeps_daily_commands_only_once() {
+    let mut app = fixture(889.);
+    set_toolbar_layout(&mut app, TOOLS_LEFT, TOOLS_RIGHT);
+    app.frame(TITLE_BAR, Size::new(420., 700.), false);
+    toolbar_click(&mut app, NARROW_MORE);
+    let rows = laid_out_labels(&mut app);
+    for title in [
+        "Undo",
+        "Redo",
+        "Rotate left",
+        "Bookmark this page",
+        "One page",
+        "Two pages",
+    ] {
+        assert_eq!(
+            rows.iter().filter(|(label, _)| label == title).count(),
+            1,
+            "{title}: {rows:?}"
+        );
+    }
+}
+
+fn menu_color(app: &mut App, dark: bool, at: iced::Point) -> [u8; 3] {
+    let image = reading_image(app, dark);
+    let [r, g, b, _] = image.get_pixel((at.x * 2.) as u32, (at.y * 2.) as u32).0;
+    [r, g, b]
+}
+
+#[test]
+fn more_hover_press_and_open_anchor_have_distinct_pixels() {
+    let mut app = fixture(889.);
+    let anchor = iced::Point::new(865., 27.);
+    toolbar_click(&mut app, anchor);
+    let rotate = label_bounds(&mut app, &prev::fl!("pdf-rotate-left")).unwrap();
+    let sample = iced::Point::new(rotate.x - 26., rotate.center_y());
+    for (dark, resting, hover, pressed, active_tile) in [
+        (
+            false,
+            [255, 253, 250],
+            [240, 230, 219],
+            [229, 215, 200],
+            [244, 221, 211],
+        ),
+        (true, [48, 42, 38], [63, 54, 49], [75, 64, 57], [61, 42, 34]),
+    ] {
+        move_pointer(&mut app, iced::Point::new(460., 360.));
+        assert_eq!(menu_color(&mut app, dark, sample), resting);
+        let tile_spot = iced::Point::new(851., 18.);
+        let open_anchor = menu_color(&mut app, dark, tile_spot);
+        assert_eq!(open_anchor, active_tile);
+        move_pointer(&mut app, rotate.center());
+        assert_eq!(menu_color(&mut app, dark, sample), hover);
+        app.mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        assert_eq!(menu_color(&mut app, dark, sample), pressed);
+        move_pointer(&mut app, anchor);
+        assert_ne!(menu_color(&mut app, dark, tile_spot), open_anchor);
+        move_pointer(&mut app, iced::Point::new(460., 360.));
+        // Release outside without sending Rotate left or changing the document.
+        app.mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+    }
+    let two = label_bounds(&mut app, &prev::fl!("pdf-view-two-pages")).unwrap();
+    let sample = iced::Point::new(two.x - 24., two.center_y());
+    move_pointer(&mut app, two.center());
+    assert_eq!(menu_color(&mut app, false, sample), [230, 220, 207]);
+    app.mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+    assert_eq!(menu_color(&mut app, false, sample), [221, 209, 195]);
+}
+
+#[test]
+fn more_rows_do_not_leave_a_gap_in_the_hover_highlight() {
+    let mut app = fixture(889.);
+    for _ in 0..2 {
+        app.deliver(vec![Message::Pdf(
+            app.id,
+            pdf_window::Message::PageAction(pdf_window::PageAction::RotateRight),
+        )]);
+        finish(&mut app);
+    }
+    app.shortcut(Action::Undo);
+    finish(&mut app);
+    assert_eq!(app.pdf().can_undo(), (true, true));
+    toolbar_click(&mut app, iced::Point::new(868., 27.));
+    let rows = ["Undo", "Redo", "Rotate left", "Bookmark this page"]
+        .map(|name| label_bounds(&mut app, name).unwrap());
+    let x = rows[0].x - 26.;
+    for y in rows[0].center_y() as u32..=rows[3].center_y() as u32 {
+        move_pointer(&mut app, iced::Point::new(x + 20., y as f32));
+        let frame = reading_image(&mut app, false);
+        let highlighted = rows
+            .iter()
+            .filter(|row| {
+                frame
+                    .get_pixel((x * 2.) as u32, (row.center_y() * 2.) as u32)
+                    .0[..3]
+                    == [240, 230, 219]
+            })
+            .count();
+        assert_eq!(highlighted, 1, "menu hover crossing y={y}");
+    }
+}
+
+#[test]
+fn scrolling_more_menu_keeps_right_end_of_rows_hoverable() {
+    let mut app = search_fixture(420., 320.);
+    toolbar_click(&mut app, NARROW_MORE);
+    let rotate = label_bounds(&mut app, &prev::fl!("pdf-rotate-left")).unwrap();
+    // The popover sits flush right inside the 420-pt window with an 8-pt inset
+    // and 9-pt inner horizontal padding, so the shortcut label sits near x=388.
+    let right_end = iced::Point::new(388., rotate.center_y());
+    move_pointer(&mut app, right_end);
+    let frame = reading_image(&mut app, false);
+    let probe_x = ((rotate.x - 24.) * 2.) as u32;
+    let probe_y = (rotate.center_y() * 2.) as u32;
+    assert_eq!(
+        frame.get_pixel(probe_x, probe_y).0[..3],
+        [240, 230, 219],
+        "hovering the right shortcut end of Rotate left in the scrolling 420×320 menu should show hover fill"
+    );
+}
+
+#[test]
+fn default_fit_width_scales_on_resize_and_manual_zoom_stays_intact() {
+    use prev::pdf::layout::Fit;
+    use prev::pdf::viewer::Zoom;
+    let mut app = fixture(900.);
+    // Cove opens PDFs in Fit Width (matching macOS Preview's Automatically
+    // Resize), so shrinking and widening the window scales the page to fit.
+    assert_eq!(app.pdf().viewer().unwrap().fit, Fit::Width);
+    let wide_page = app.pdf().viewer().unwrap().layout.pages[0].unwrap().width;
+    app.frame(TITLE_BAR, Size::new(500., 700.), false);
+    finish(&mut app);
+    let narrow_page = app.pdf().viewer().unwrap().layout.pages[0].unwrap().width;
+    assert_eq!(app.pdf().viewer().unwrap().fit, Fit::Width);
+    assert!(narrow_page < wide_page && narrow_page <= 500.);
+
+    // Once zoomed manually, narrowing or widening preserves the custom zoom.
+    app.frame(TITLE_BAR, Size::new(950., 700.), false);
+    finish(&mut app);
+    app.tell_pdf(PdfMessage::Zoom(Zoom::To(0.8)));
+    finish(&mut app);
+    for width in [1100., 920., 500.] {
+        app.frame(TITLE_BAR, Size::new(width, 700.), false);
+        finish(&mut app);
+        assert!(
+            matches!(app.pdf().viewer().unwrap().fit, Fit::Zoom(z) if (z - 0.8).abs() < 0.01),
+            "manual 80% zoom should stay intact at width {width}"
+        );
+    }
+}
+
+#[test]
+fn more_menu_stays_open_for_mode_rotate_and_undo_and_closes_on_outside_click() {
+    use prev::pdf::layout::ViewMode;
+    let mut app = fixture(889.);
+    toolbar_click(&mut app, iced::Point::new(868., 27.));
+    assert!(label_bounds(&mut app, &prev::fl!("pdf-view-two-pages")).is_some());
+
+    // Switching One page <-> Two pages keeps the More menu open.
+    toolbar_click_label(&mut app, &prev::fl!("pdf-view-two-pages"));
+    assert_eq!(app.pdf().viewer().unwrap().mode, ViewMode::TwoPages);
+    assert!(
+        label_bounds(&mut app, &prev::fl!("reading-one-page")).is_some(),
+        "More menu should stay open after clicking Two pages"
+    );
+
+    // Rotate left, Undo, and Redo also keep the More menu open.
+    toolbar_click_label(&mut app, &prev::fl!("pdf-rotate-left"));
+    finish(&mut app);
+    assert!(
+        label_bounds(&mut app, &prev::fl!("pdf-undo")).is_some(),
+        "More menu should stay open after clicking Rotate left"
+    );
+    toolbar_click_label(&mut app, &prev::fl!("pdf-undo"));
+    finish(&mut app);
+    assert!(
+        label_bounds(&mut app, &prev::fl!("pdf-redo")).is_some(),
+        "More menu should stay open after clicking Undo"
+    );
+    toolbar_click_label(&mut app, &prev::fl!("pdf-redo"));
+    finish(&mut app);
+    assert!(
+        label_bounds(&mut app, &prev::fl!("pdf-view-two-pages")).is_some(),
+        "More menu should stay open after clicking Redo"
+    );
+
+    // Clicking outside the menu dismisses it.
+    toolbar_click(&mut app, iced::Point::new(120., 240.));
+    assert!(
+        label_bounds(&mut app, &prev::fl!("pdf-view-two-pages")).is_none(),
+        "Clicking outside should close the More menu"
+    );
+}
+
+#[test]
+fn sidebar_inspector_and_more_show_coral_active_tile_when_open() {
+    let mut app = fixture(1200.);
+    app.pointer = mouse::Cursor::Unavailable;
+    let coral_in = |app: &mut App, (left, right): (u32, u32)| {
+        let image = reading_image(app, false);
+        (2 * left..=2 * right)
+            .any(|px| (34..58).any(|py| image.get_pixel(px, py).0 == [244, 221, 211, 255]))
+    };
+    let button_span =
+        |app: &mut App, range: std::ops::Range<u32>, check: fn(&pdf_window::Message) -> bool| {
+            let hits: Vec<u32> = range
+                .step_by(4)
+                .filter(|&x| click_at(app, x as f32, 27.).iter().any(check))
+                .collect();
+            app.pointer = mouse::Cursor::Unavailable;
+            assert!(!hits.is_empty(), "button not found in range");
+            (hits[0], *hits.last().unwrap())
+        };
+    let sidebar_span = button_span(&mut app, 70..160, |m| {
+        matches!(m, pdf_window::Message::ShowSidebar(Some(_)))
+    });
+    let initial_more_span = button_span(&mut app, 1100..1200, |m| {
+        matches!(m, pdf_window::Message::Overflow(Some(_)))
+    });
+    assert!(!coral_in(&mut app, sidebar_span));
+    assert!(!coral_in(&mut app, initial_more_span));
+
+    app.deliver(vec![Message::Pdf(
+        app.id,
+        pdf_window::Message::ShowSidebar(Some(pdf_window::Sidebar::Thumbnails)),
+    )]);
+    app.settle(vec![]);
+    assert!(
+        coral_in(&mut app, sidebar_span),
+        "Sidebar in {sidebar_span:?} should show coral tile when open"
+    );
+
+    app.deliver(vec![Message::Pdf(
+        app.id,
+        pdf_window::Message::ToggleInspector,
+    )]);
+    app.settle(vec![]);
+    let info_span = button_span(&mut app, 120..1200, |m| {
+        matches!(m, pdf_window::Message::ToggleInspector)
+    });
+    assert!(
+        coral_in(&mut app, info_span),
+        "Inspector in {info_span:?} should show coral tile when open"
+    );
+
+    let more_span = button_span(&mut app, 600..1200, |m| {
+        matches!(m, pdf_window::Message::Overflow(Some(_)))
+    });
+    app.deliver(vec![Message::Pdf(
+        app.id,
+        pdf_window::Message::Overflow(Some(pdf_window::Bar::Main)),
+    )]);
+    app.settle(vec![]);
+    assert!(
+        coral_in(&mut app, more_span),
+        "More in {more_span:?} should show coral tile when open"
+    );
+}
+
+#[test]
+#[ignore = "writes the narrow bar, Search, More and Tips Retina preview PNGs"]
+fn narrow_bar_pictures() {
+    let out = PathBuf::from(std::env::var_os("PREV_READING_PICTURES").unwrap());
+    load_toolbar_picture_fonts();
+    let save = |app: &mut App, dark: bool, name: &str| {
+        reading_image(app, dark)
+            .save(out.join(format!("{name}.png")))
+            .unwrap();
+    };
+    let mut narrow = search_fixture(420., 320.);
+    save(&mut narrow, false, "bar-420-light");
+    save(&mut narrow, true, "bar-420-dark");
+    narrow.shortcut(Action::Find);
+    save(&mut narrow, false, "search-dropdown-420-empty-light");
+    type_text_in_app(&mut narrow, "glucose");
+    finish(&mut narrow);
+    narrow.shortcut(Action::FindNext);
+    narrow.shortcut(Action::FindNext);
+    finish(&mut narrow);
+    save(&mut narrow, false, "search-dropdown-420-query-light");
+    save(&mut narrow, true, "search-dropdown-420-query-dark");
+    narrow.shortcut(Action::Escape);
+    save(&mut narrow, false, "bar-420-search-active-light");
+    let mut narrow = search_fixture(420., 320.);
+    toolbar_click(&mut narrow, NARROW_MORE);
+    move_pointer(&mut narrow, iced::Point::new(90., 85.));
+    save(&mut narrow, false, "more-420-light");
+    save(&mut narrow, true, "more-420-dark");
+    narrow.shortcut(Action::Escape);
+    narrow.deliver(vec![Message::Pdf(
+        narrow.id,
+        pdf_window::Message::Tips(true),
+    )]);
+    narrow.settle(vec![]);
+    std::thread::sleep(Duration::from_millis(300));
+    save(&mut narrow, false, "tips-420-light");
+
+    let mut wide = search_fixture(889., 700.);
+    toolbar_click(&mut wide, iced::Point::new(868., 27.));
+    let rotate = label_bounds(&mut wide, &prev::fl!("pdf-rotate-left")).unwrap();
+    move_pointer(&mut wide, rotate.center());
+    save(&mut wide, false, "more-889-hover-light");
+    save(&mut wide, true, "more-889-hover-dark");
+    wide.mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+    save(&mut wide, false, "more-889-pressed-light");
+    // Cancel the held row by moving outside the menu before releasing.
+    move_pointer(&mut wide, iced::Point::new(460., 360.));
+    wide.mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+    toolbar_click_label(&mut wide, "Cove Tips");
+    move_pointer(&mut wide, iced::Point::new(32., 80.));
+    std::thread::sleep(Duration::from_millis(300));
+    save(&mut wide, false, "tips-889-light");
+    save(&mut wide, true, "tips-889-dark");
+}
+
+#[test]
+fn package_a_customization_routes_drags_and_restores_the_title_area() {
+    use pdf_window::{Customize, Message as P};
+    let mut app = fixture(889.);
+    set_toolbar_layout(&mut app, &[], &["bookmark"]);
+    open_customizing(&mut app);
+    let task = app
+        .prev
+        .update_inner(Message::Pdf(app.id, P::ReadingBarPressed));
+    assert!(
+        iced_runtime::task::into_stream(task).is_none(),
+        "a stale title-bar press must not start a native drag"
+    );
+    let start = iced::Point::new(820., 27.);
+    let end = iced::Point::new(820., 57.);
+    begin_toolbar_drag(&mut app, start, end);
+    let released = app.mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+    assert!(
+        released
+            .iter()
+            .all(|message| !matches!(message, Message::Pdf(_, P::ReadingBarPressed)))
+    );
+    finish(&mut app);
+    assert!(
+        app.pdf()
+            .reading_bar_layout()
+            .to_settings()
+            .unwrap()
+            .right
+            .is_empty()
+    );
+    toolbar_click_label(&mut app, "Done");
+    assert!(!app.pdf().is_customizing());
+    let press = click_at(&mut app, 88., 27.);
+    assert!(
+        press
+            .iter()
+            .any(|message| matches!(message, P::ReadingBarPressed))
+    );
+
+    for ending in [
+        Message::WindowUnfocused(app.id),
+        Message::Key(
+            app.id,
+            Key::Named(keyboard::key::Named::Escape),
+            Modifiers::empty(),
+        ),
+        Message::Resized(app.id, Size::new(800., 700.)),
+        Message::ModeKnown(app.id, window::Mode::Fullscreen),
+    ] {
+        app.deliver(vec![Message::Pdf(app.id, P::Customize(Customize::Open))]);
+        assert!(app.pdf().is_customizing());
+        app.deliver(vec![ending]);
+        assert!(!app.pdf().is_customizing());
+    }
+}
+
+#[test]
+fn package_a_page_tools_opens_on_hover_and_stays_open_across_the_seam() {
+    for width in [420., 889.] {
+        let mut app = fixture(width);
+        toolbar_click(&mut app, iced::Point::new(width - 21., 27.));
+        let page_tools = label_bounds(&mut app, "Page tools").unwrap();
+        move_pointer(&mut app, page_tools.center());
+        let first = label_bounds(&mut app, &prev::fl!("pages-insert-blank")).unwrap();
+        let row = label_bounds(&mut app, "Page tools").unwrap();
+        assert_eq!(first.x < row.x, width >= 480.);
+        assert!((first.center_y() - row.center_y()).abs() < 14.);
+        toolbar_click(&mut app, row.center());
+        assert!(label_bounds(&mut app, &prev::fl!("pages-insert-blank")).is_some());
+        // Enter the child in one-point steps across the overlapping surfaces.
+        let mut x = row.center_x();
+        let step = (first.center_x() - x).signum();
+        while (first.center_x() - x).abs() > 1. {
+            x += step;
+            move_pointer(&mut app, iced::Point::new(x, row.center_y()));
+        }
+        assert!(label_bounds(&mut app, &prev::fl!("pages-insert-blank")).is_some());
+        let export = label_bounds(&mut app, &prev::fl!("menu-export")).unwrap();
+        move_pointer(&mut app, export.center());
+        assert!(label_bounds(&mut app, &prev::fl!("pages-insert-blank")).is_none());
+        assert!(label_bounds(&mut app, "Page tools").is_some());
+    }
+}
+
+fn bookmark_fixture() -> App {
+    let mut app = App::open_with(
+        "Coastal survey.pdf",
+        |path| std::fs::write(path, pdf_fixtures::navigation_fixture()).unwrap(),
+        |app, opening| {
+            app.held = Some(Held::new());
+            app.absorb(opening);
+        },
+    );
+    app.frame(TITLE_BAR, Size::new(889., 700.), false);
+    app.deliver(vec![Message::ScaleFactor(app.id, 2.)]);
+    finish(&mut app);
+    app
+}
+
+#[test]
+fn package_a_bookmark_toggle_and_inline_rename_through_the_app() {
+    use pdf_window::{Bar, Message as P, Sidebar};
+    let mut app = bookmark_fixture();
+    let path = app.pdf().path().to_path_buf();
+    let read = || {
+        prev_store::bookmarks::BookmarkStore::load_from(
+            &prev_store::bookmarks::default_path().unwrap(),
+        )
+        .get(&path)
+        .to_vec()
+    };
+    let send = |app: &mut App, event| {
+        app.deliver(vec![Message::Pdf(app.id, event)]);
+        app.settle(vec![]);
+    };
+    send(&mut app, P::Overflow(Some(Bar::Main)));
+    toolbar_click_label(&mut app, "Bookmark this page");
+    assert_eq!(read()[0].title, "Chapter One");
+    assert!(label_bounds(&mut app, "Bookmarked").is_some());
+    toolbar_click_label(&mut app, "Bookmarked");
+    assert!(read().is_empty());
+    assert!(label_bounds(&mut app, "Bookmark this page").is_some());
+    send(&mut app, P::Overflow(None));
+    send(&mut app, P::ToggleBookmark(1));
+    send(&mut app, P::ShowSidebar(Some(Sidebar::Bookmarks)));
+    assert!(label_bounds(&mut app, "Chapter Two").is_some());
+    assert!(label_bounds(&mut app, &prev::fl!("pdf-bookmark-page-badge", page = "ii")).is_some());
+    send(&mut app, P::RenameBookmark(1));
+    assert!(app.pdf().is_typing());
+    app.shortcut(Action::ToggleBookmark);
+    assert_eq!(read().len(), 1);
+    app.settle(vec![Event::Keyboard(keyboard::Event::KeyPressed {
+        key: Key::Character("A".into()),
+        modified_key: Key::Character("A".into()),
+        physical_key: keyboard::key::Physical::Code(keyboard::key::Code::KeyA),
+        modifiers: Modifiers::empty(),
+        location: keyboard::Location::Standard,
+        text: Some("A".into()),
+        repeat: false,
+    })]);
+    app.settle(vec![named_key(keyboard::key::Named::Enter)]);
+    assert!(!app.pdf().is_typing());
+    assert_eq!(
+        read()[0].title,
+        "A",
+        "opening the editor selects the old title"
+    );
+    send(&mut app, P::RenameBookmark(1));
+    send(&mut app, P::BookmarkTitleChanged("discarded".into()));
+    app.deliver(vec![Message::EscapeCaptured(app.id)]);
+    assert!(!app.pdf().is_typing());
+    assert_eq!(read()[0].title, "A");
+    send(&mut app, P::RenameBookmark(1));
+    send(&mut app, P::BookmarkTitleChanged("  ".into()));
+    send(&mut app, P::SaveBookmarkTitle);
+    assert_eq!(read()[0].title, "");
+    assert!(label_bounds(&mut app, &prev::fl!("pdf-bookmark-page", page = "ii")).is_some());
+    assert!(label_bounds(&mut app, &prev::fl!("pdf-bookmark-page-badge", page = "ii")).is_none());
+    send(&mut app, P::RenameBookmark(1));
+    send(&mut app, P::ShowSidebar(Some(Sidebar::Contents)));
+    assert!(!app.pdf().is_typing());
+}
+
+#[test]
+fn package_a_unfocused_canvas_resolves_its_pdf_link_cursor() {
+    let mut app = bookmark_fixture();
+    app.tell_pdf(PdfMessage::GoTo {
+        page: 0,
+        point: None,
+    });
+    finish(&mut app);
+    app.deliver(vec![Message::WindowUnfocused(app.id)]);
+    let canvas = app.scroller().0;
+    let (x, y) = {
+        let viewer = app.pdf().viewer().unwrap();
+        let page = viewer.layout.pages[0].unwrap();
+        let scale = page.width / viewer.info.page_sizes[0].width;
+        (
+            canvas.x + page.x + 120. * scale - viewer.view.x,
+            canvas.y + page.y + 85. * scale - viewer.view.y,
+        )
+    };
+    move_pointer(&mut app, iced::Point::new(x, y));
+    assert_eq!(reading_cursor(&mut app), mouse::Interaction::Alias);
+}
+
+#[test]
+#[ignore = "writes Retina Package A previews into COVE_PACKAGE_A_PREVIEWS"]
+fn package_a_retina_previews() {
+    use pdf_window::{Bar, Message as P, Sidebar};
+    load_toolbar_picture_fonts();
+    let out = PathBuf::from(std::env::var_os("COVE_PACKAGE_A_PREVIEWS").unwrap());
+    std::fs::create_dir_all(&out).unwrap();
+    let save = |app: &mut App, name: &str, modes: &[bool]| {
+        for &dark in modes {
+            let appearance = if dark { "dark" } else { "light" };
+            reading_image(app, dark)
+                .save(out.join(format!("{name}-{appearance}.png")))
+                .unwrap();
+        }
+    };
+    let send = |app: &mut App, event| {
+        app.deliver(vec![Message::Pdf(app.id, event)]);
+        app.settle(vec![]);
+    };
+    let settle_sidebar = |app: &mut App| {
+        let start = Instant::now();
+        for frame in 0..60 {
+            app.settle(vec![Event::Window(window::Event::RedrawRequested(
+                start + Duration::from_millis(16 * frame),
+            ))]);
+        }
+        finish(app);
+    };
+    let mut app = bookmark_fixture();
+    send(&mut app, P::ShowSidebar(None));
+    settle_sidebar(&mut app);
+    let name = label_bounds(&mut app, "Coastal survey.pdf").unwrap();
+    move_pointer(&mut app, name.center());
+    save(&mut app, "title-hover", &[false, true]);
+
+    send(&mut app, P::Overflow(Some(Bar::Main)));
+    let page_tools = label_bounds(&mut app, "Page tools").unwrap();
+    move_pointer(&mut app, page_tools.center());
+    assert!(label_bounds(&mut app, &prev::fl!("pages-insert-blank")).is_some());
+    save(&mut app, "page-tools-hover", &[false, true]);
+    move_pointer(&mut app, iced::Point::new(500., 520.));
+    send(&mut app, P::Menu(None));
+    send(&mut app, P::ToggleBookmark(0));
+    finish(&mut app);
+    assert!(label_bounds(&mut app, "Bookmarked").is_some());
+    save(&mut app, "more-bookmarked", &[false, true]);
+
+    send(&mut app, P::Overflow(None));
+    send(&mut app, P::ToggleBookmark(1));
+    send(&mut app, P::ToggleBookmark(2));
+    send(&mut app, P::ShowSidebar(Some(Sidebar::Bookmarks)));
+    settle_sidebar(&mut app);
+    send(&mut app, P::RenameBookmark(1));
+    assert!(app.pdf().is_typing());
+    save(&mut app, "bookmarks-sidebar", &[false, true]);
+
+    let mut app = bookmark_fixture();
+    app.frame(TITLE_BAR, Size::new(889., 800.), false);
+    app.prev.theme = ui::scheme::theme("Reading".into(), Color::from_rgb8(184, 87, 59), false);
+    send(&mut app, P::ShowSidebar(Some(Sidebar::Thumbnails)));
+    settle_sidebar(&mut app);
+    move_pointer(&mut app, iced::Point::new(81., 525.));
+    for event in [
+        P::ThumbnailsViewportMoved(iced::Point::new(80., 85.)),
+        P::ThumbnailsMoved(iced::Point::new(80., 85.)),
+        P::ThumbnailPressed(0),
+        P::ThumbnailsViewportMoved(iced::Point::new(81., 430.)),
+        P::ThumbnailsMoved(iced::Point::new(81., 430.)),
+    ] {
+        send(&mut app, event);
+    }
+    assert_eq!(reading_cursor(&mut app), mouse::Interaction::Grabbing);
+    save(&mut app, "reorder-dragging", &[false]);
+    app.prev
+        .pdf_mut(app.id)
+        .unwrap()
+        .thumbnail_drag_moved_in_window(889.);
+    send(&mut app, P::ThumbnailsReleased);
+
+    send(&mut app, P::ShowSidebar(None));
+    settle_sidebar(&mut app);
+    send(&mut app, P::Tips(true));
+    assert!(label_bounds(&mut app, &prev::fl!("tips-zoom")).is_some());
+    save(&mut app, "tips-zoom", &[false]);
+}
+
+#[test]
+fn package_a_filename_tile_has_hover_press_and_active_colors_without_moving_text() {
+    for (dark, hover, pressed, active) in [
+        (false, [237, 232, 226], [226, 220, 213], [244, 221, 211]),
+        (true, [52, 47, 42], [65, 58, 54], [61, 42, 34]),
+    ] {
+        let mut app = fixture(889.);
+        let label = label_bounds(&mut app, "Coastal survey.pdf").unwrap();
+        let sample = iced::Point::new(label.x + label.width + 3., label.center_y());
+        let rest = menu_color(&mut app, dark, sample);
+        move_pointer(&mut app, label.center());
+        assert_eq!(reading_cursor(&mut app), mouse::Interaction::Pointer);
+        let is_color = |pixel: [u8; 3], expected: [u8; 3]| {
+            pixel.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1)
+        };
+        let hovered = menu_color(&mut app, dark, sample);
+        assert_ne!(hovered, rest);
+        assert!(is_color(hovered, hover), "{hovered:?}");
+        app.mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        let down = menu_color(&mut app, dark, sample);
+        assert!(is_color(down, pressed), "{down:?}");
+        app.mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        assert!(app.pdf().name_popover_open());
+        assert_eq!(menu_color(&mut app, dark, sample), active);
+        assert_eq!(label_bounds(&mut app, "Coastal survey.pdf"), Some(label));
+    }
+}
+
+mod package_b;

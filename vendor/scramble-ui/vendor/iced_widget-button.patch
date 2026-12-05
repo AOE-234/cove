@@ -1,0 +1,73 @@
+diff -ruN a/src/button.rs b/src/button.rs
+--- a/src/button.rs	2026-12-05 11:13:24
++++ b/src/button.rs	2026-12-05 11:14:24
+@@ -201,8 +201,26 @@
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+ struct State {
+     is_pressed: bool,
++    /// The status as of the last redraw this button took part in.
++    drawn: Option<Status>,
+ }
+
++impl<Message, Theme: Catalog, Renderer: crate::core::Renderer> Button<'_, Message, Theme, Renderer> {
++    fn live_status(&self, state: &State, layout: Layout<'_>, cursor: mouse::Cursor) -> Status {
++        if self.on_press.is_none() {
++            Status::Disabled
++        } else if cursor.is_over(layout.bounds()) {
++            if state.is_pressed {
++                Status::Pressed
++            } else {
++                Status::Hovered
++            }
++        } else {
++            Status::Active
++        }
++    }
++}
++
+ impl<'a, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
+     for Button<'a, Message, Theme, Renderer>
+ where
+@@ -339,23 +357,12 @@
+             _ => {}
+         }
+
+-        let current_status = if self.on_press.is_none() {
+-            Status::Disabled
+-        } else if cursor.is_over(layout.bounds()) {
+-            let state = tree.state.downcast_ref::<State>();
+-
+-            if state.is_pressed {
+-                Status::Pressed
+-            } else {
+-                Status::Hovered
+-            }
+-        } else {
+-            Status::Active
+-        };
+-
+-        if let Event::Window(window::Event::RedrawRequested(_now)) = event {
+-            self.status = Some(current_status);
+-        } else if self.status.is_some_and(|status| status != current_status) {
++        let state = tree.state.downcast_mut::<State>();
++        let current = self.live_status(state, layout, cursor);
++        if let Event::Window(window::Event::RedrawRequested(_)) = event {
++            state.drawn = Some(current);
++            self.status = Some(current);
++        } else if state.drawn != Some(current) {
+             shell.request_redraw();
+         }
+     }
+@@ -372,8 +379,10 @@
+     ) {
+         let bounds = layout.bounds();
+         let content_layout = layout.children().next().unwrap();
+-        let style =
+-            theme.style(&self.class, self.status.unwrap_or(Status::Disabled));
++        let style = theme.style(
++            &self.class,
++            self.live_status(tree.state.downcast_ref::<State>(), layout, cursor),
++        );
+
+         if style.background.is_some()
+             || style.border.width > 0.0

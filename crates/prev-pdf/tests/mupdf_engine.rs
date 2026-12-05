@@ -254,3 +254,105 @@ fn fast_page_sizes_match_loaded_pages() {
         }
     }
 }
+
+fn contents_fixture(cue: bool, link_count: usize, embedded: bool) -> Vec<u8> {
+    use std::fmt::Write as _;
+    let mut catalog = String::from("<< /Type /Catalog /Pages 2 0 R");
+    if embedded {
+        catalog.push_str(" /Outlines 14 0 R /Dests << /chapter [6 0 R /FitV 70] >>");
+    }
+    catalog.push_str(" >>");
+    let annotations = (10..10 + link_count)
+        .map(|id| format!("{id} 0 R"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut contents = if cue {
+        "BT /F1 22 Tf 50 740 Td (Table of Contents) Tj ET\n".to_owned()
+    } else {
+        String::new()
+    };
+    let headings = [
+        "1. Islands",
+        "2. Estuaries",
+        "3. Tide pools",
+        "4. Open coast",
+    ];
+    let mut links = Vec::new();
+    for (row, heading) in headings.iter().enumerate() {
+        let y = 700 - row * 28;
+        writeln!(
+            contents,
+            "BT /F1 13 Tf 60 {y} Td ({heading} ........) Tj 360 0 Td ({}) Tj ET",
+            row + 2
+        )
+        .unwrap();
+        links.push(
+            format!(
+                "<< /Type /Annot /Subtype /Link /Rect [414 {} 437 {}] /Dest [{} 0 R /Fit] >>",
+                y - 3,
+                y + 13,
+                row + 4
+            )
+            .into_bytes(),
+        );
+    }
+    let mut objects = vec![
+        catalog.into_bytes(),
+        b"<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R 6 0 R 7 0 R] /Count 5 >>".to_vec(),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 8 0 R /Resources << /Font << /F1 9 0 R >> >> /Annots [{annotations}] >>").into_bytes(),
+    ];
+    objects.extend(
+        (0..4).map(|_| b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>".to_vec()),
+    );
+    objects.push(common::stream_object("", contents.as_bytes()));
+    objects.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec());
+    objects.extend(links);
+    objects.push(b"<< /Type /Outlines /First 15 0 R /Last 15 0 R /Count 1 >>".to_vec());
+    objects.push(b"<< /Title (Embedded chapter) /Parent 14 0 R /Dest /chapter >>".to_vec());
+    common::assemble_pdf(&objects)
+}
+
+#[test]
+fn linked_contents_uses_labels_beside_number_only_links() {
+    let dir = tempfile::tempdir().unwrap();
+    for (cue, links, expected) in [(true, 3, 3), (false, 3, 0), (false, 4, 4)] {
+        let path = write_fixture(&dir, "contents.pdf", &contents_fixture(cue, links, false));
+        let document = MupdfEngine.open(&path).unwrap();
+        assert_eq!(document.links(0).unwrap().len(), links);
+        let outline = document.outline().unwrap();
+        assert_eq!(outline.len(), expected);
+        let titles = [
+            "1. Islands",
+            "2. Estuaries",
+            "3. Tide pools",
+            "4. Open coast",
+        ];
+        for (row, item) in outline.iter().enumerate() {
+            assert_eq!(item.title, titles[row]);
+            assert_eq!(
+                item.target,
+                Some(LinkTarget::Page {
+                    index: row + 1,
+                    point: None
+                })
+            );
+        }
+    }
+}
+
+#[test]
+fn an_embedded_named_fit_destination_beats_linked_contents() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_fixture(&dir, "named.pdf", &contents_fixture(true, 4, true));
+    let document = MupdfEngine.open(&path).unwrap();
+    let outline = document.outline().unwrap();
+    assert_eq!(outline.len(), 1);
+    assert_eq!(outline[0].title, "Embedded chapter");
+    assert_eq!(
+        outline[0].target,
+        Some(LinkTarget::Page {
+            index: 3,
+            point: None
+        })
+    );
+}

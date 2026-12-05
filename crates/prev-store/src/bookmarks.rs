@@ -57,6 +57,25 @@ impl BookmarkStore {
             .map_or(&[], |entry| entry.bookmarks.as_slice())
     }
 
+    /// Replaces an existing bookmark's title and reports whether it exists.
+    pub fn rename(&mut self, document: &Path, page: usize, title: impl Into<String>) -> bool {
+        let Some(bookmark) = self
+            .documents
+            .iter_mut()
+            .find(|entry| entry.path == document)
+            .and_then(|entry| {
+                entry
+                    .bookmarks
+                    .iter_mut()
+                    .find(|bookmark| bookmark.page == page)
+            })
+        else {
+            return false;
+        };
+        bookmark.title = title.into();
+        true
+    }
+
     /// Adds a bookmark for `page`, or removes it if one exists. Returns
     /// whether the page is bookmarked afterwards.
     pub fn toggle(&mut self, document: &Path, page: usize, title: impl Into<String>) -> bool {
@@ -93,6 +112,27 @@ impl BookmarkStore {
             self.documents.remove(index);
         }
         added
+    }
+
+    /// Moves any bookmarks for `old_path` to `new_path`, dropping any stale
+    /// entry left behind for `new_path`. Returns whether the store changed.
+    pub fn relocate(&mut self, old_path: &Path, new_path: &Path) -> bool {
+        if old_path == new_path {
+            return false;
+        }
+        let before = self.documents.len();
+        self.documents.retain(|entry| entry.path != new_path);
+        let dropped_stale = self.documents.len() != before;
+        let mut moved = false;
+        if let Some(entry) = self
+            .documents
+            .iter_mut()
+            .find(|entry| entry.path == old_path)
+        {
+            entry.path = new_path.to_path_buf();
+            moved = true;
+        }
+        dropped_stale || moved
     }
 }
 
@@ -144,4 +184,44 @@ mod tests {
         std::fs::write(&path, "not [valid").unwrap();
         assert_eq!(BookmarkStore::load_from(&path), BookmarkStore::default());
     }
+
+    #[test]
+    fn relocate_moves_bookmarks_and_drops_stale_target() {
+        let mut store = BookmarkStore::default();
+        let old = Path::new("/docs/old.pdf");
+        let new = Path::new("/docs/new.pdf");
+        let other = Path::new("/docs/other.pdf");
+        store.toggle(old, 1, "Chapter 2");
+        store.toggle(new, 5, "Stale");
+        store.toggle(other, 0, "Other");
+
+        assert!(store.relocate(old, new));
+        assert!(store.get(old).is_empty());
+        assert_eq!(store.get(new).len(), 1);
+        assert_eq!(store.get(new)[0].page, 1);
+        assert_eq!(store.get(new)[0].title, "Chapter 2");
+        assert_eq!(store.get(other).len(), 1);
+        assert!(!store.relocate(
+            Path::new("/docs/missing.pdf"),
+            Path::new("/docs/absent.pdf")
+        ));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn rename_persists_blank_and_custom_titles_without_adding_missing_bookmarks() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bookmarks.toml");
+    let document = Path::new("/docs/book.pdf");
+    let mut store = BookmarkStore::default();
+    assert!(!store.rename(document, 4, "missing"));
+    store.toggle(document, 4, "");
+    assert!(store.rename(document, 4, "Field notes"));
+    store.save_to(&path).unwrap();
+    let mut reloaded = BookmarkStore::load_from(&path);
+    assert_eq!(reloaded.get(document)[0].title, "Field notes");
+    assert!(reloaded.rename(document, 4, ""));
+    reloaded.save_to(&path).unwrap();
+    assert_eq!(BookmarkStore::load_from(&path).get(document)[0].title, "");
 }

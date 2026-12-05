@@ -117,6 +117,13 @@ impl<Message> PageCanvas<'_, Message> {
         match viewer.edit.tool {
             Tool::Select => {}
             Tool::Highlight(_) => return Some(mouse::Interaction::Text),
+            Tool::Eraser => {
+                return Some(if viewer.eraser_at(x, y).is_some() {
+                    mouse::Interaction::Pointer
+                } else {
+                    mouse::Interaction::Crosshair
+                });
+            }
             Tool::Area => {
                 let handle = viewer
                     .dragged_handle()
@@ -465,7 +472,11 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
                 state.pressed = false;
-                let (x, y) = cursor.land().position().map_or((0.0, 0.0), to_document);
+                let position = cursor.land().position();
+                if position.is_none() && self.viewer.edit.tool == Tool::Eraser {
+                    return;
+                }
+                let (x, y) = position.map_or((0.0, 0.0), to_document);
                 shell.publish((self.on_message)(PdfMessage::Release { x, y }));
             }
             // A wheel or touchpad brushed during a pan would zoom about the
@@ -481,11 +492,36 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 if lines != 0.0 {
                     let factor = LINE_SCROLL_ZOOM.powf(lines);
                     let anchor = (position.x - viewport.x, position.y - viewport.y);
+                    self.viewer.wheel_zoom_queued.set(true);
                     shell.publish((self.on_message)(PdfMessage::Zoom(Zoom::By {
                         factor,
                         anchor,
                     })));
                 }
+                shell.capture_event();
+            }
+            Event::Mouse(mouse::Event::WheelScrolled { delta })
+                if self.scroller_reports
+                    && self.viewer.wheel_zoom_queued.get()
+                    && cursor.position_over(*viewport).is_some() =>
+            {
+                // Keep this wheel in message order with the zoom. Scrolling
+                // the widget now would move its old layout, then the pending
+                // zoom operation would overwrite that offset.
+                let (dx, dy) = match *delta {
+                    ScrollDelta::Pixels { x, y } => (-x, -y),
+                    // Match Iced's lines-to-pixels conversion and Shift
+                    // handling. macOS already adjusts the axes for Shift.
+                    ScrollDelta::Lines { x, y } => {
+                        let (x, y) = if !cfg!(target_os = "macos") && state.modifiers.shift() {
+                            (y, x)
+                        } else {
+                            (x, y)
+                        };
+                        (-60.0 * x, -60.0 * y)
+                    }
+                };
+                shell.publish((self.on_message)(PdfMessage::ScrollBy { dx, dy }));
                 shell.capture_event();
             }
             Event::Window(window::Event::RedrawRequested(_)) => {}
@@ -537,7 +573,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
         theme: &Theme,
         _style: &renderer::Style,
         layout: Layout<'_>,
-        _cursor: Cursor,
+        cursor: Cursor,
         viewport: &Rectangle,
     ) {
         use iced::advanced::Renderer as _;
@@ -834,15 +870,57 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
         {
             overlay::paint(&mut frame, annotation, &mapping, viewer.device_scale);
         }
-        if let Some((page, annotation)) = viewer.selected_annotation()
+        let coral = crate::ui::reading::accent(theme);
+        if let Some(edit) = viewer
+            .edit
+            .text
+            .as_ref()
+            .filter(|edit| edit.fresh && edit.annotation.kind == Kind::Note)
+            && let Some(mapping) = mapping_for(edit.page)
+        {
+            overlay::note_pin(&mut frame, &edit.annotation, &mapping);
+            overlay::note_focus(&mut frame, &edit.annotation, &mapping, coral);
+        }
+        if let Some((page, annotation)) = selected
             && let Some(mapping) = mapping_for(page)
         {
             let shown = match &preview {
                 Some((_, moved)) if moved.id == annotation.id => moved,
                 _ => annotation,
             };
-            if viewer.edit.text.is_none() {
+            if shown.kind == Kind::Note {
+                overlay::note_focus(&mut frame, shown, &mapping, coral);
+            } else if viewer.edit.text.is_none() {
                 overlay::selection(&mut frame, shown, &mapping, viewer.device_scale);
+            }
+        }
+        if let Some(position) = cursor.position_over(*viewport) {
+            let (x, y) = (position.x - bounds.x, position.y - bounds.y);
+            match viewer.edit.tool {
+                Tool::Eraser => {
+                    if let Some((page, annotation)) = viewer.eraser_at(x, y)
+                        && let Some(mapping) = mapping_for(page)
+                    {
+                        overlay::eraser_outline(&mut frame, annotation, &mapping);
+                    }
+                }
+                Tool::Select | Tool::Note => {
+                    if let Some((page, point)) = viewer.layout.hit(x, y)
+                        && let Some(markup) = viewer.markup.get(&page)
+                        && let Some(note) = markup::hit_annotation(
+                            &markup.annotations,
+                            point,
+                            markup::HIT_SLOP / points_to_pixels,
+                        )
+                        && note.kind == Kind::Note
+                        && !selected
+                            .is_some_and(|(at, annotation)| at == page && annotation.id == note.id)
+                        && let Some(mapping) = mapping_for(page)
+                    {
+                        overlay::note_focus(&mut frame, note, &mapping, coral);
+                    }
+                }
+                _ => {}
             }
         }
         if let Some((page, area, handles)) = viewer.shown_area()

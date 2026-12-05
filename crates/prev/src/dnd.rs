@@ -94,7 +94,8 @@ mod other {
 
     #[cfg(target_os = "macos")]
     pub use crate::dnd_macos::{
-        control_held, register, set_accepted_mimes, set_drag_handler, set_prefer_move, start_drag,
+        control_held, is_surface_blocked, register, set_accepted_mimes, set_drag_handler,
+        set_prefer_move, set_surface_blocked, start_drag,
     };
 
     /// Parses a `text/uri-list` body: one URI per line, `#` lines are

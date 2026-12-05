@@ -1,13 +1,11 @@
 use super::*;
+use crate::pdf::test_fixtures as fixture;
 use editing::{AgentEdit, EditMessage};
 use iced::futures::{StreamExt, executor::block_on};
 use prev_pdf::annotation::{Annotation, Field, Kind, StampContent};
 use prev_pdf::mupdf_engine::MupdfEngine;
 use prev_pdf::worker::{Opened, flatten};
 use tempfile::TempDir;
-
-#[path = "../../../../prev-pdf/tests/common/mod.rs"]
-mod fixture;
 
 // Collect a real worker acknowledgement without delivering it to the viewer yet.
 fn reply(task: Task<PdfMessage>) -> PdfMessage {
@@ -198,6 +196,40 @@ fn stamp_replies_in_order_preserve_the_saved_image() {
 #[test]
 fn late_removal_across_rotation_preserves_the_saved_image() {
     stamps_after_structure(Structure::Rotate, true, false);
+}
+
+#[test]
+fn undo_before_the_removal_reply_restores_the_picture_on_disk() {
+    for rotate_first in [false, true] {
+        let (dir, mut viewer) = tests::navigation_pdf();
+        let annotation = add_stamp(&mut viewer, 20, [0, 180, 0, 255]);
+        assert_eq!(colored_pixels(&viewer.handle, 20, 1), 10_000);
+        let removal = agent(
+            &mut viewer,
+            AgentEdit::Remove {
+                page: 0,
+                annotation,
+            },
+        );
+        if rotate_first {
+            let rotation = structure(&mut viewer, Structure::Rotate);
+            assert_eq!(deliver(&mut viewer, rotation), 1);
+            step(&mut viewer, EditMessage::Undo);
+        }
+        step(&mut viewer, EditMessage::Undo);
+        let reopened = saved(&viewer, &dir);
+        assert_eq!(
+            colored_pixels(&reopened, 20, 1),
+            10_000,
+            "saved picture after Undo before its removal reply, rotate_first={rotate_first}"
+        );
+        let redo = reply(viewer.update(PdfMessage::Editing(EditMessage::Redo)));
+        step(&mut viewer, EditMessage::Undo);
+        // Neither the first removal nor the redo acknowledgement has been delivered.
+        assert_eq!(colored_pixels(&saved(&viewer, &dir), 20, 1), 10_000);
+        assert_eq!(deliver(&mut viewer, redo), 1);
+        assert_eq!(deliver(&mut viewer, removal), 1);
+    }
 }
 
 #[test]

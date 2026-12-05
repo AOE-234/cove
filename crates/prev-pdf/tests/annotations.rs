@@ -191,6 +191,184 @@ fn removal_can_be_undone_exactly() {
     assert_eq!(read[0].contents, "keep me");
 }
 
+#[test]
+fn restoring_removed_annotation_preserves_drawing_order() {
+    let (_dir, mut document) = open(&common::form_fixture());
+    let mut white_box = Annotation::new(
+        "white-box",
+        Kind::Square,
+        Rect::new(100.0, 100.0, 260.0, 200.0),
+    );
+    white_box.style.color = Some(Rgb::new(0.8, 0.8, 0.8));
+    white_box.style.fill = Some(Rgb::new(1.0, 1.0, 1.0));
+    white_box.style.line_width = 1.0;
+
+    let mut red_check = Annotation::new(
+        "red-check",
+        Kind::Ink(vec![vec![
+            Point::new(140.0, 150.0),
+            Point::new(165.0, 175.0),
+            Point::new(205.0, 125.0),
+        ]]),
+        Rect::new(140.0, 125.0, 205.0, 175.0),
+    );
+    red_check.style.color = Some(RED);
+    red_check.style.line_width = 4.0;
+
+    document.add_annotation(0, &white_box, None).unwrap();
+    document.add_annotation(0, &red_check, None).unwrap();
+
+    let area = PixelRect {
+        x: 130,
+        y: 115,
+        width: 85,
+        height: 70,
+    };
+    let is_red = |px: [u8; 4]| px[0] > 180 && px[1] < 90 && px[2] < 90;
+    let before_red = count_pixels(document.as_ref(), area, is_red);
+    assert!(before_red > 100, "red check before erase: {before_red}");
+
+    let removed = document.remove_annotation(0, &white_box.id).unwrap();
+    document.restore_annotation(0, &removed).unwrap();
+
+    let (_dir, reopened, bytes) = reopen(&mut document);
+    let ids: Vec<_> = reopened
+        .annotations(0)
+        .unwrap()
+        .into_iter()
+        .map(|a| a.id)
+        .collect();
+    assert_eq!(ids, vec!["white-box", "red-check"]);
+
+    let after_red = count_pixels(reopened.as_ref(), area, is_red);
+    assert!(
+        after_red > 100,
+        "red check hidden after restore: {after_red} (was {before_red})"
+    );
+    if let Some(page) = poppler_render(&bytes) {
+        let poppler_red = (115..185)
+            .flat_map(|y| (130..215).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let [r, g, b] = page.at(x, y);
+                r > 180 && g < 90 && b < 90
+            })
+            .count();
+        assert!(
+            poppler_red > 100,
+            "red check hidden in Poppler after restore: {poppler_red}"
+        );
+    }
+
+    // Multiple removals restored in reverse order keep every position intact.
+    let c = Annotation::new("third", Kind::Circle, Rect::new(300.0, 100.0, 340.0, 140.0));
+    let d = Annotation::new(
+        "fourth",
+        Kind::Circle,
+        Rect::new(360.0, 100.0, 400.0, 140.0),
+    );
+    document.add_annotation(0, &c, None).unwrap();
+    document.add_annotation(0, &d, None).unwrap();
+    let rm_second = document.remove_annotation(0, "red-check").unwrap();
+    let rm_fourth = document.remove_annotation(0, "fourth").unwrap();
+    let rm_first = document.remove_annotation(0, "white-box").unwrap();
+    document.restore_annotation(0, &rm_first).unwrap();
+    document.restore_annotation(0, &rm_fourth).unwrap();
+    document.restore_annotation(0, &rm_second).unwrap();
+    let (_dir, reopened, _) = reopen(&mut document);
+    let ids: Vec<_> = reopened
+        .annotations(0)
+        .unwrap()
+        .into_iter()
+        .map(|a| a.id)
+        .collect();
+    assert_eq!(ids, vec!["white-box", "red-check", "third", "fourth"]);
+}
+
+#[test]
+fn restoring_removed_note_restores_its_popup_in_order() {
+    let annots_summary = |bytes: &[u8]| -> Vec<(i32, String)> {
+        let raw = mupdf::pdf::PdfDocument::from_bytes(bytes).unwrap();
+        let page = raw.load_pdf_page(0).unwrap();
+        let Some(annots) = page.object().get_dict("Annots").unwrap() else {
+            return Vec::new();
+        };
+        let count = annots.len().unwrap();
+        (0..count as i32)
+            .map(|i| {
+                let entry = annots.get_array(i).unwrap().unwrap();
+                let xref = entry.as_indirect().unwrap();
+                let subtype = String::from_utf8(
+                    entry
+                        .get_dict("Subtype")
+                        .unwrap()
+                        .unwrap()
+                        .as_name()
+                        .unwrap(),
+                )
+                .unwrap();
+                (xref, subtype)
+            })
+            .collect()
+    };
+
+    let (_dir, mut document) = open(&common::form_fixture());
+    let mut note = Annotation::new(
+        "note-with-popup",
+        Kind::Note,
+        Rect::new(100.0, 120.0, 114.0, 134.0),
+    );
+    note.contents = "Score 8/10\nShow units.".into();
+    document.add_annotation(0, &note, None).unwrap();
+
+    let before_bytes = document.save().unwrap();
+    let before = annots_summary(&before_bytes);
+    assert!(
+        before.iter().any(|(_, kind)| kind == "Text")
+            && before.iter().any(|(_, kind)| kind == "Popup"),
+        "expected Text and Popup in /Annots: {before:?}"
+    );
+
+    let removed = document.remove_annotation(0, "note-with-popup").unwrap();
+    let after_remove = annots_summary(&document.save().unwrap());
+    assert!(
+        after_remove
+            .iter()
+            .all(|(_, kind)| kind != "Text" && kind != "Popup"),
+        "expected Text and Popup removed: {after_remove:?}"
+    );
+
+    document.restore_annotation(0, &removed).unwrap();
+    let after_restore = annots_summary(&document.save().unwrap());
+    assert_eq!(after_restore, before);
+
+    // Repeat removal + restoration to confirm Redo -> Undo stays exact.
+    let removed_again = document.remove_annotation(0, "note-with-popup").unwrap();
+    assert_eq!(annots_summary(&document.save().unwrap()), after_remove);
+    document.restore_annotation(0, &removed_again).unwrap();
+    assert_eq!(annots_summary(&document.save().unwrap()), before);
+
+    // Also test a page where the Popup entry precedes its parent Text entry.
+    let raw = mupdf::pdf::PdfDocument::from_bytes(&before_bytes).unwrap();
+    {
+        let page = raw.load_pdf_page(0).unwrap();
+        let mut annots = page.object().get_dict("Annots").unwrap().unwrap();
+        let text_idx = before.iter().position(|(_, k)| k == "Text").unwrap() as i32;
+        let popup_idx = before.iter().position(|(_, k)| k == "Popup").unwrap() as i32;
+        let text_ref = annots.get_array(text_idx).unwrap().unwrap();
+        let popup_ref = annots.get_array(popup_idx).unwrap().unwrap();
+        annots.array_put(text_idx, popup_ref).unwrap();
+        annots.array_put(popup_idx, text_ref).unwrap();
+    }
+    let mut swapped_bytes = Vec::new();
+    raw.write_to(&mut swapped_bytes).unwrap();
+    let swapped_before = annots_summary(&swapped_bytes);
+    assert_ne!(swapped_before, before);
+    let (_dir, mut swapped_doc) = open(&swapped_bytes);
+    let removed_swapped = swapped_doc.remove_annotation(0, "note-with-popup").unwrap();
+    swapped_doc.restore_annotation(0, &removed_swapped).unwrap();
+    assert_eq!(annots_summary(&swapped_doc.save().unwrap()), swapped_before);
+}
+
 fn signature_bitmap() -> Arc<Bitmap> {
     // Opaque green on the left half, transparent on the right.
     let (width, height) = (40, 20);
@@ -645,4 +823,93 @@ fn plain_text_boxes_drop_old_rich_text() {
         .unwrap();
     assert_eq!(found.contents, "Plain now");
     assert!(found.runs.is_empty());
+}
+
+#[test]
+fn sticky_note_keeps_standard_fields_and_a_fourteen_point_vector_appearance() {
+    let (_dir, mut document) = open(&common::form_fixture());
+    let mut note = Annotation::new(
+        "sample-note",
+        Kind::Note,
+        Rect::new(70.0, 100.0, 90.0, 120.0),
+    );
+    note.author = Some("Reader".into());
+    note.contents = "First version".into();
+    document.add_annotation(0, &note, None).unwrap();
+    for contents in ["First version", "Second version\nwith a line break"] {
+        if contents != note.contents {
+            note.contents = contents.into();
+            document.update_annotation(0, &note, None).unwrap();
+        }
+        let (_dir, read, bytes) = reopen(&mut document);
+        let found = read
+            .annotations(0)
+            .unwrap()
+            .into_iter()
+            .find(|a| a.id == note.id)
+            .unwrap();
+        assert_eq!(found.kind, Kind::Note);
+        assert_eq!(found.rect, Rect::new(70.0, 100.0, 84.0, 114.0));
+        assert_eq!(found.contents, contents);
+        assert_eq!(found.author, note.author);
+        // Examine the actual PDF objects as well as the engine's readback.
+        let raw = mupdf::pdf::PdfDocument::from_bytes(&bytes).unwrap();
+        let page = raw.load_pdf_page(0).unwrap();
+        let field =
+            |object: &mupdf::pdf::PdfObject, key: &str| object.get_dict(key).unwrap().unwrap();
+        let annot = page
+            .annotations()
+            .find(|a| {
+                a.object()
+                    .get_dict("NM")
+                    .unwrap()
+                    .and_then(|id| id.as_string().ok())
+                    .as_deref()
+                    == Some("sample-note")
+            })
+            .unwrap();
+        let obj = annot.object();
+        assert_eq!(field(&obj, "Subtype").as_name().unwrap(), b"Text");
+        assert_eq!(field(&obj, "T").as_string().unwrap(), "Reader");
+        assert_eq!(field(&obj, "Contents").as_string().unwrap(), contents);
+        let form = field(&field(&obj, "AP"), "N");
+        assert_eq!(field(&form, "Subtype").as_name().unwrap(), b"Form");
+        let rect = |name, object: &mupdf::pdf::PdfObject| {
+            let array = field(object, name);
+            [0, 1, 2, 3].map(|i| array.get_array(i).unwrap().unwrap().as_float().unwrap())
+        };
+        let [x0, y0, x1, y1] = rect("Rect", &obj);
+        assert_eq!([x1 - x0, y1 - y0], [14., 14.]);
+        assert_eq!(rect("BBox", &form), [0., 0., 14., 14.]);
+        let stream = String::from_utf8(form.read_stream().unwrap()).unwrap();
+        assert!(stream.contains("/Pin gs") && stream.contains("4.75 7.9 m 9.25 7.9 l"));
+        let states = field(&field(&form, "Resources"), "ExtGState");
+        assert_eq!(
+            field(&field(&states, "Pin"), "ca").as_float().unwrap(),
+            0.92
+        );
+        let rendered = read
+            .display(0)
+            .unwrap()
+            .render(
+                2.,
+                PixelRect {
+                    x: 140,
+                    y: 200,
+                    width: 28,
+                    height: 28,
+                },
+            )
+            .unwrap();
+        let is_coral = |[red, green, blue]: [u8; 3]| {
+            red.saturating_sub(green) > 50 && green.saturating_sub(blue) > 10
+        };
+        // Sample left of the cream lines, which cover the center at 72 dpi.
+        let pixel = &rendered.pixels[(14 * 28 + 7) * 4..][..3];
+        assert!(is_coral(pixel.try_into().unwrap()), "MuPDF: {pixel:?}");
+        if let Some(page) = poppler_render(&bytes) {
+            let pixel = page.at(73, 107);
+            assert!(is_coral(pixel), "Poppler: {pixel:?}");
+        }
+    }
 }
