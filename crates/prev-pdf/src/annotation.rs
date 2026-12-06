@@ -176,6 +176,8 @@ pub struct TextRun {
 pub struct Annotation {
     /// Unique within the document; stored as the PDF `/NM` entry.
     pub id: String,
+    /// Whether the PDF has a durable /NM rather than an object-number identity.
+    pub named: bool,
     pub kind: Kind,
     pub rect: Rect,
     pub style: Style,
@@ -194,6 +196,7 @@ impl Annotation {
     pub fn new(id: impl Into<String>, kind: Kind, rect: Rect) -> Self {
         Self {
             id: id.into(),
+            named: true,
             kind,
             rect,
             style: Style::default(),

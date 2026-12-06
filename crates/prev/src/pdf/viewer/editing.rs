@@ -48,6 +48,33 @@ pub struct TextEdit {
     pub runs: Vec<prev_pdf::annotation::TextRun>,
     /// Created just now, so an empty result removes it.
     pub fresh: bool,
+    pub title: String,
+    /// The editor owns a new text box until it is committed.
+    pub unwritten_box: bool,
+}
+
+/// PDF readers often use a generic subject for an untitled sticky note.
+pub(in crate::pdf) fn note_title(annotation: &Annotation) -> &str {
+    if annotation.kind != Kind::Note {
+        return "";
+    }
+    let subject = annotation.subject.as_deref().unwrap_or_default().trim();
+    if ["Note", "Sticky Note", "Comment", "Text", "Text Note"]
+        .iter()
+        .any(|label| subject.eq_ignore_ascii_case(label))
+        || subject.to_lowercase() == crate::fl!("markup-kind-note").to_lowercase()
+    {
+        ""
+    } else {
+        subject
+    }
+}
+
+fn clean_note_title(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !matches!(c, '\r' | '\n'))
+        .take(120)
+        .collect()
 }
 
 /// A text form field being filled in.
@@ -127,6 +154,11 @@ pub struct Editing {
     erasing: HashMap<u64, (usize, String)>,
     pub history: History,
     pub text: Option<TextEdit>,
+    /// Wrapping editor buffer for the open sticky note's optional title.
+    pub(in crate::pdf) note_title_content: text_editor::Content,
+    /// Unedited editor text as opened by `open_text`, cleared on any text or
+    /// style change so opening and leaving an existing note never rewrites it.
+    text_clean_snapshot: Option<String>,
     pub field: Option<FieldEdit>,
     /// A drop-down field whose choices are showing.
     pub choice: Option<(usize, Field)>,
@@ -306,6 +338,8 @@ impl Default for Editing {
             erasing: HashMap::new(),
             history: History::default(),
             text: None,
+            note_title_content: text_editor::Content::new(),
+            text_clean_snapshot: None,
             field: None,
             choice: None,
             area: None,
@@ -367,6 +401,20 @@ pub enum EditMessage {
     /// typed in.
     TextRun(prev_pdf::rich::RunChange),
     CommitText,
+    NoteTitle(String),
+    NoteTitleAction(text_editor::Action),
+    #[cfg(target_os = "macos")]
+    CreateContextText {
+        page: usize,
+        point: Point,
+        note: bool,
+    },
+    #[cfg(target_os = "macos")]
+    PasteOnPage {
+        page: usize,
+        point: Point,
+        clip: Box<crate::paste::Clip>,
+    },
     FieldInput(String),
     CommitField,
     Choose(String),
@@ -1561,14 +1609,44 @@ impl PdfViewer {
             Creation::Note => {
                 let size = markup::NOTE_SIZE;
                 let rect = self.placed(page, size, size, self.layout.to_document(page, start));
-                let mut annotation = Annotation::new(new_id(), Kind::Note, rect);
-                annotation.style.color = Some(Rgb::from_rgb8(184, 87, 59));
-                annotation.subject = Some("Note".into());
-                self.open_text(page, &annotation);
-                if let Some(edit) = &mut self.edit.text {
-                    edit.fresh = true;
-                }
+                self.open_new_note(page, rect);
                 Task::none()
+            }
+        }
+    }
+
+    fn open_new_note(&mut self, page: usize, rect: Rect) {
+        let mut annotation = Annotation::new(new_id(), Kind::Note, rect);
+        annotation.style.color = Some(Rgb::from_rgb8(184, 87, 59));
+        annotation.subject = Some("Note".into());
+        self.open_text(page, &annotation);
+        if let Some(edit) = &mut self.edit.text {
+            edit.fresh = true;
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn open_context_text(&mut self, page: usize, point: Point, note: bool) {
+        if page >= self.page_count() || self.page_change_pending() {
+            return;
+        }
+        if note {
+            self.open_new_note(page, centered(point, markup::NOTE_SIZE, markup::NOTE_SIZE));
+        } else {
+            let style = self.edit.text_style;
+            let rect = Rect::new(
+                point.x,
+                point.y,
+                point.x + 200.,
+                point.y + style.font_size * 1.4 + 8.,
+            );
+            let mut annotation = Annotation::new(new_id(), Kind::FreeText, rect);
+            annotation.style = style;
+            annotation.subject = Some("Text Box".into());
+            self.open_text(page, &annotation);
+            if let Some(edit) = &mut self.edit.text {
+                edit.fresh = true;
+                edit.unwritten_box = true;
             }
         }
     }
@@ -1668,7 +1746,12 @@ impl PdfViewer {
         }
     }
 
-    fn set_field(&mut self, page: usize, field: &Field, value: String) -> Task<PdfMessage> {
+    pub(super) fn set_field(
+        &mut self,
+        page: usize,
+        field: &Field,
+        value: String,
+    ) -> Task<PdfMessage> {
         if value == field.value {
             return Task::none();
         }
@@ -1700,35 +1783,73 @@ impl PdfViewer {
 
     /// Opens the text of a note or text box for typing. Returns whether
     /// the annotation has text to edit.
-    fn open_text(&mut self, page: usize, annotation: &Annotation) -> bool {
+    pub(in crate::pdf) fn open_text(&mut self, page: usize, annotation: &Annotation) -> bool {
         if !matches!(annotation.kind, Kind::FreeText | Kind::Note) {
             return false;
         }
+        let content = text_editor::Content::with_text(&annotation.contents);
+        let title = note_title(annotation).to_owned();
+        self.edit.note_title_content = text_editor::Content::with_text(&title);
+        self.edit
+            .note_title_content
+            .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
+        self.edit.text_clean_snapshot = Some(content.text());
         self.edit.selected = Some((page, annotation.id.clone()));
         self.edit.text = Some(TextEdit {
             page,
             annotation: annotation.clone(),
-            content: text_editor::Content::with_text(&annotation.contents),
+            content,
             runs: annotation.runs.clone(),
             fresh: false,
+            title,
+            unwritten_box: false,
         });
         true
     }
 
     fn commit_text(&mut self) -> Task<PdfMessage> {
+        let clean_snapshot = self.edit.text_clean_snapshot.take();
         let Some(edit) = self.edit.text.take() else {
             return Task::none();
         };
-        let text = edit.content.text().trim_end_matches('\n').to_owned();
+        let title = edit.title.trim();
+        let body = edit.content.text();
+        let title_changed =
+            edit.annotation.kind == Kind::Note && title != note_title(&edit.annotation);
+        if !edit.fresh
+            && !title_changed
+            && clean_snapshot.as_deref() == Some(body.as_str())
+            && edit.runs == edit.annotation.runs
+        {
+            return Task::none();
+        }
+        let text = body.trim_end_matches('\n').to_owned();
+        let content_changed = clean_snapshot.as_deref() != Some(body.as_str());
         let before = edit.annotation;
-        if edit.fresh && before.kind == Kind::Note {
+        let subject = || {
+            if before.kind == Kind::Note && (title_changed || content_changed) {
+                Some(if title.is_empty() { "Note" } else { title }.to_owned())
+            } else {
+                before.subject.clone()
+            }
+        };
+        if (edit.fresh && before.kind == Kind::Note) || edit.unwritten_box {
             // Only a finished note reaches the document and its undo history.
             self.edit.selected = None;
-            if text.trim().is_empty() {
+            if text.trim().is_empty() && title.is_empty() {
                 return Task::none();
             }
+            let subject = subject();
             let mut note = before;
+            note.subject = subject;
             note.contents = text;
+            note.runs = prev_pdf::rich::retext(&edit.runs, &note.contents);
+            if !prev_pdf::rich::is_styled(&note.runs) {
+                note.runs.clear();
+            }
+            if edit.unwritten_box {
+                note.rect = fit_text(&note);
+            }
             return self.add(edit.page, note, None, false);
         }
         if text.trim().is_empty() && before.kind == Kind::FreeText {
@@ -1738,18 +1859,26 @@ impl PdfViewer {
         }
         // The editor kept the runs in step; the trimmed end goes from
         // them as from the text.
-        let runs = prev_pdf::rich::retext(&edit.runs, &text);
-        let runs = if prev_pdf::rich::is_styled(&runs) {
-            runs
+        let runs = if content_changed {
+            let runs = prev_pdf::rich::retext(&edit.runs, &text);
+            if prev_pdf::rich::is_styled(&runs) {
+                runs
+            } else {
+                Vec::new()
+            }
         } else {
-            Vec::new()
+            before.runs.clone()
         };
-        if text == before.contents && runs == before.runs {
+        if !title_changed && text == before.contents && runs == before.runs {
             return Task::none();
         }
         let mut after = before.clone();
         after.runs = runs;
-        after.contents = text;
+        after.subject = subject();
+        // A title-only edit must leave legacy PDF contents byte-for-byte as read.
+        if content_changed {
+            after.contents = text;
+        }
         if after.kind == Kind::FreeText {
             after.rect = fit_text(&after);
         }
@@ -1788,6 +1917,59 @@ impl PdfViewer {
             x + width / 2.0,
             y + height / 2.0,
         )
+    }
+
+    /// Pasted annotations from the context menu have an explicit page and
+    /// page-space anchor. Ordinary keyboard Paste keeps its existing layout.
+    fn paste_image(
+        &mut self,
+        image: Arc<Bitmap>,
+        at: Option<(f32, f32)>,
+        exact: Option<(usize, Point)>,
+    ) -> Task<PdfMessage> {
+        let page = exact.map_or_else(|| self.paste_page(at), |(page, _)| page);
+        let size = self.info.page_sizes[page];
+        let (width, height) = (image.width as f32 * 0.75, image.height as f32 * 0.75);
+        let fit = (size.width * 0.8 / width.max(1.0))
+            .min(size.height * 0.8 / height.max(1.0))
+            .min(1.0);
+        let (width, height) = (width * fit, height * fit);
+        let rect = exact.map_or_else(
+            || self.placed(page, width, height, at),
+            |(_, point)| centered(point, width, height),
+        );
+        let mut annotation = Annotation::new(new_id(), Kind::Stamp, rect);
+        annotation.subject = Some("Image".into());
+        self.edit.tool = Tool::Select;
+        let content = StampContent::Image {
+            image,
+            round: false,
+            border: None,
+        };
+        self.add(page, annotation, Some(content), false)
+    }
+
+    fn paste_text(
+        &mut self,
+        text: String,
+        at: Option<(f32, f32)>,
+        exact: Option<(usize, Point)>,
+    ) -> Task<PdfMessage> {
+        let page = exact.map_or_else(|| self.paste_page(at), |(page, _)| page);
+        let mut annotation = Annotation::new(new_id(), Kind::FreeText, Rect::default());
+        annotation.style = self.edit.text_style;
+        annotation.subject = Some("Text Box".into());
+        annotation.contents = text.replace("\r\n", "\n").trim_end().to_owned();
+        let fitted = fit_text(&annotation);
+        let size = self.info.page_sizes[page];
+        let width = fitted.width().min(size.width * 0.9);
+        let height = fitted.height().min(size.height * 0.9);
+        annotation.rect = exact.map_or_else(
+            || self.placed(page, width, height, at),
+            |(_, point)| centered(point, width, height),
+        );
+        self.edit.tool = Tool::Select;
+        self.add(page, annotation, None, false)
     }
 
     fn add(
@@ -2053,18 +2235,27 @@ impl PdfViewer {
         }
     }
 
-    /// Removes the annotation `id` from `page`, as Delete would.
+    /// Removes a known annotation, including ones from the document-wide
+    /// sidebar snapshot whose page is not loaded in the viewer.
     pub fn remove_annotation(&mut self, page: usize, id: &str) -> Task<PdfMessage> {
-        let Some(annotation) = self.markup.get(&page).and_then(|markup| {
-            markup
-                .annotations
-                .iter()
-                .find(|annotation| annotation.id == id)
-                .cloned()
-        }) else {
+        if page >= self.page_count() || self.page_change_pending() {
             return Task::none();
-        };
-        self.remove(page, annotation)
+        }
+        self.remove_id(page, id.to_owned())
+    }
+
+    pub fn remove_annotations(&mut self, targets: Vec<(usize, String)>) -> Task<PdfMessage> {
+        self.edit.history.begin_group();
+        // The worker receives edits in this order; Undo reverses it so
+        // retained annotation and popup positions can be restored.
+        let task = Task::batch(
+            targets
+                .into_iter()
+                .map(|(page, id)| self.remove_annotation(page, &id))
+                .collect::<Vec<_>>(),
+        );
+        self.edit.history.end_group();
+        task
     }
 
     /// Renders `annotation` on `page` alone, on transparency, at about
@@ -2233,13 +2424,11 @@ impl PdfViewer {
                 self.change(page, before, after, None, None)
             }
             EditMessage::Delete => {
-                if self
-                    .edit
-                    .text
-                    .as_ref()
-                    .is_some_and(|edit| edit.fresh && edit.annotation.kind == Kind::Note)
-                {
+                if self.edit.text.as_ref().is_some_and(|edit| {
+                    (edit.fresh && edit.annotation.kind == Kind::Note) || edit.unwritten_box
+                }) {
                     self.edit.text = None;
+                    self.edit.text_clean_snapshot = None;
                     self.edit.selected = None;
                     return Task::none();
                 }
@@ -2251,6 +2440,7 @@ impl PdfViewer {
                 };
                 self.edit.selected = None;
                 self.edit.text = None;
+                self.edit.text_clean_snapshot = None;
                 self.remove(page, annotation)
             }
             EditMessage::Deselect => {
@@ -2268,25 +2458,26 @@ impl PdfViewer {
             {
                 Task::none()
             }
-            EditMessage::Undo => {
+            EditMessage::Undo | EditMessage::Redo => {
                 self.edit.selected = None;
-                match self.edit.history.undo() {
-                    Some((step, entry)) => self.send_step(step, entry),
-                    None => Task::none(),
-                }
-            }
-            EditMessage::Redo => {
-                self.edit.selected = None;
-                match self.edit.history.redo() {
-                    Some((step, entry)) => self.send_step(step, entry),
-                    None => Task::none(),
-                }
+                let steps = if matches!(message, EditMessage::Undo) {
+                    self.edit.history.undo_action()
+                } else {
+                    self.edit.history.redo_action()
+                };
+                Task::batch(
+                    steps
+                        .into_iter()
+                        .map(|(step, entry)| self.send_step(step, entry))
+                        .collect::<Vec<_>>(),
+                )
             }
             EditMessage::TextAction(action) => {
                 if let Some(edit) = self.edit.text.as_mut() {
                     let edits = action.is_edit();
                     edit.content.perform(action);
                     if edits {
+                        self.edit.text_clean_snapshot = None;
                         edit.runs = prev_pdf::rich::retext(&edit.runs, &edit.content.text());
                     }
                 }
@@ -2296,12 +2487,81 @@ impl PdfViewer {
                 if let Some(edit) = self.edit.text.as_mut()
                     && let Some(range) = crate::pdf::rich_editor::selection(&edit.content)
                 {
+                    self.edit.text_clean_snapshot = None;
                     edit.runs =
                         prev_pdf::rich::restyle(&edit.runs, &edit.content.text(), range, change);
                 }
                 Task::none()
             }
             EditMessage::CommitText => self.commit_text(),
+            EditMessage::NoteTitle(title) => {
+                if let Some(edit) = self
+                    .edit
+                    .text
+                    .as_mut()
+                    .filter(|edit| edit.annotation.kind == Kind::Note)
+                {
+                    let cleaned = clean_note_title(&title);
+                    edit.title = cleaned.clone();
+                    self.edit.note_title_content = text_editor::Content::with_text(&cleaned);
+                    self.edit
+                        .note_title_content
+                        .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
+                }
+                Task::none()
+            }
+            EditMessage::NoteTitleAction(action) => {
+                if let Some(edit) = self
+                    .edit
+                    .text
+                    .as_mut()
+                    .filter(|edit| edit.annotation.kind == Kind::Note)
+                {
+                    use iced::widget::text_editor::{Action, Edit, Motion};
+                    match action {
+                        Action::Edit(Edit::Enter)
+                        | Action::Edit(Edit::Insert('\r' | '\n' | '\t')) => {}
+                        Action::Edit(Edit::Paste(text)) => {
+                            let cleaned: String =
+                                text.chars().filter(|c| !matches!(c, '\r' | '\n')).collect();
+                            self.edit
+                                .note_title_content
+                                .perform(Action::Edit(Edit::Paste(Arc::new(cleaned))));
+                            let raw = self.edit.note_title_content.text();
+                            let body = raw.trim_end_matches('\n');
+                            let clamped = clean_note_title(body);
+                            if clamped != body {
+                                self.edit.note_title_content =
+                                    text_editor::Content::with_text(&clamped);
+                                self.edit
+                                    .note_title_content
+                                    .perform(Action::Move(Motion::DocumentEnd));
+                            }
+                            edit.title = clamped;
+                        }
+                        Action::Edit(edit_action) => {
+                            self.edit
+                                .note_title_content
+                                .perform(Action::Edit(edit_action));
+                            let raw = self.edit.note_title_content.text();
+                            let body = raw.trim_end_matches('\n');
+                            let clamped = clean_note_title(body);
+                            if clamped != body {
+                                self.edit.note_title_content =
+                                    text_editor::Content::with_text(&clamped);
+                                self.edit
+                                    .note_title_content
+                                    .perform(Action::Move(Motion::DocumentEnd));
+                            }
+                            edit.title = clamped;
+                        }
+                        other => {
+                            self.edit.note_title_content.perform(other);
+                        }
+                    }
+                }
+                Task::none()
+            }
             EditMessage::FieldInput(value) => {
                 if let Some(edit) = self.edit.field.as_mut() {
                     edit.value = value;
@@ -2335,42 +2595,27 @@ impl PdfViewer {
                 };
                 self.add(page, annotation, Some(content), false)
             }
-            EditMessage::PasteImage(image, at) => {
-                let page = self.paste_page(at);
-                let size = self.info.page_sizes[page];
-                // Pixels at 96 dpi, made smaller to fit the page.
-                let (width, height) = (image.width as f32 * 0.75, image.height as f32 * 0.75);
-                let fit = (size.width * 0.8 / width.max(1.0))
-                    .min(size.height * 0.8 / height.max(1.0))
-                    .min(1.0);
-                let rect = self.placed(page, width * fit, height * fit, at);
-                let mut annotation = Annotation::new(new_id(), Kind::Stamp, rect);
-                annotation.subject = Some("Image".into());
-                self.edit.tool = Tool::Select;
-                let content = StampContent::Image {
-                    image,
-                    round: false,
-                    border: None,
-                };
-                self.add(page, annotation, Some(content), false)
+            EditMessage::PasteImage(image, at) => self.paste_image(image, at, None),
+            EditMessage::PasteText(text, at) => self.paste_text(text, at, None),
+            #[cfg(target_os = "macos")]
+            EditMessage::CreateContextText { page, point, note } => {
+                self.open_context_text(page, point, note);
+                Task::none()
             }
-            EditMessage::PasteText(text, at) => {
-                let page = self.paste_page(at);
-                let text = text.replace("\r\n", "\n");
-                let mut annotation = Annotation::new(new_id(), Kind::FreeText, Rect::default());
-                annotation.style = self.edit.text_style;
-                annotation.subject = Some("Text Box".into());
-                annotation.contents = text.trim_end().to_owned();
-                let fitted = fit_text(&annotation);
-                let size = self.info.page_sizes[page];
-                annotation.rect = self.placed(
-                    page,
-                    fitted.width().min(size.width * 0.9),
-                    fitted.height().min(size.height * 0.9),
-                    at,
-                );
-                self.edit.tool = Tool::Select;
-                self.add(page, annotation, None, false)
+            #[cfg(target_os = "macos")]
+            EditMessage::PasteOnPage { page, point, clip } => {
+                if page >= self.page_count() || self.page_change_pending() {
+                    return Task::none();
+                }
+                match *clip {
+                    crate::paste::Clip::Image(image) => {
+                        self.paste_image(Arc::new(image), None, Some((page, point)))
+                    }
+                    crate::paste::Clip::Text(text) => {
+                        self.paste_text(text, None, Some((page, point)))
+                    }
+                    _ => Task::none(),
+                }
             }
             EditMessage::LoupeRendered(render) => {
                 let LoupeRender {
@@ -2494,6 +2739,15 @@ impl Editing {
 
 /// A redaction mark over `rect`, in the colors other viewers use for
 /// marks not yet applied.
+fn centered(point: Point, width: f32, height: f32) -> Rect {
+    Rect::new(
+        point.x - width / 2.,
+        point.y - height / 2.,
+        point.x + width / 2.,
+        point.y + height / 2.,
+    )
+}
+
 pub fn redaction(rect: Rect) -> Annotation {
     let mut annotation = Annotation::new(new_id(), Kind::Redact, rect);
     annotation.style.color = Some(Rgb::new(0.85, 0.1, 0.1));

@@ -11,7 +11,7 @@
 
 pub(crate) mod native;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::Mutex;
 
 use iced::keyboard::key::Named;
@@ -22,6 +22,8 @@ use crate::shortcuts::{self, Action};
 
 thread_local! {
     /// The menu bar in use; AppKit only borrows it.
+    static CLOSE_ITEM: RefCell<Option<MenuItem>> = const { RefCell::new(None) };
+    static TAB_CONTEXT: Cell<Option<bool>> = const { Cell::new(None) };
     static MENU: RefCell<Option<Menu>> = const { RefCell::new(None) };
 }
 
@@ -33,12 +35,20 @@ pub fn set_handler(handler: impl Fn(Action) + Send + 'static) {
     *HANDLER.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(handler));
     MenuEvent::set_event_handler(Some(|event: MenuEvent| {
         winit::platform::macos::flush_document_scroll();
-        if crate::pdf::context_macos::handle_event(event.id.as_ref()) {
+        if crate::pdf::context_macos::handle_event(event.id.as_ref())
+            || crate::recents_macos::handle_context_event(event.id.as_ref())
+        {
             return;
         }
+        let id = event.id.as_ref();
+        if id == "tab-context-close" || id == "tab-context-others" {
+            TAB_CONTEXT.set(Some(id == "tab-context-others"));
+            return;
+        }
+        let name = id.split_once(':').map_or(id, |(name, _)| name);
         let Some(action) = ACTIONS
             .iter()
-            .find(|(id, _)| *id == event.id.as_ref())
+            .find(|(id, _)| *id == name)
             .map(|(_, action)| *action)
         else {
             return;
@@ -55,6 +65,19 @@ const ACTIONS: &[(&str, Action)] = &[
     ("settings", Action::Settings),
     ("quit", Action::Quit),
     ("open", Action::Open),
+    ("new-window", Action::NewWindow),
+    ("new-tab", Action::NewTab),
+    ("close-whole-window", Action::CloseWholeWindow),
+    ("previous-tab", Action::PreviousTab),
+    ("next-tab", Action::NextTab),
+    ("select-tab-1", Action::SelectTab(1)),
+    ("select-tab-2", Action::SelectTab(2)),
+    ("select-tab-3", Action::SelectTab(3)),
+    ("select-tab-4", Action::SelectTab(4)),
+    ("select-tab-5", Action::SelectTab(5)),
+    ("select-tab-6", Action::SelectTab(6)),
+    ("select-tab-7", Action::SelectTab(7)),
+    ("select-tab-8", Action::SelectTab(8)),
     ("close", Action::CloseWindow),
     ("export", Action::Export),
     ("print", Action::Print),
@@ -93,10 +116,16 @@ const ACTIONS: &[(&str, Action)] = &[
 /// The key equivalent for `action`'s shortcut, when it has one a menu can
 /// show.
 fn accelerator(action: Action) -> Option<Accelerator> {
-    let binding = shortcuts::binding(action)?;
+    native_accelerator(&shortcuts::binding(action)?)
+}
+
+fn native_accelerator(binding: &shortcuts::Binding) -> Option<Accelerator> {
     let mut modifiers = Modifiers::empty();
     if binding.command() {
         modifiers |= Modifiers::META;
+    }
+    if binding.control() {
+        modifiers |= Modifiers::CONTROL;
     }
     if binding.shift() {
         modifiers |= Modifiers::SHIFT;
@@ -245,14 +274,16 @@ fn standard(
 /// Called at start and when the language changes; on the main thread.
 pub fn install() {
     match build() {
-        Ok(menu) => {
+        Ok((menu, window)) => {
             menu.init_for_nsapp();
+            configure_native_tab_items();
+            window.set_as_windows_menu_for_nsapp();
             MENU.with(|slot| *slot.borrow_mut() = Some(menu));
             // AppKit's own submenu, after Open…; made anew with the bar.
             crate::recents_macos::install_menu(
                 &crate::fl!("menu-open-recent"),
                 &crate::fl!("menu-clear-recent"),
-                0,
+                2,
             );
             crate::share_macos::install_menu(&crate::fl!("menu-share"), &crate::fl!("menu-export"));
         }
@@ -260,13 +291,13 @@ pub fn install() {
     }
 }
 
-fn build() -> muda::Result<Menu> {
+fn build() -> muda::Result<(Menu, Submenu)> {
     use crate::fl;
     let separator = PredefinedMenuItem::separator;
     let about = AboutMetadata {
         name: Some("Cove".into()),
-        version: Some("0.3".into()),
-        short_version: Some("Build 3".into()),
+        version: Some("0.6".into()),
+        short_version: Some("Build 6".into()),
         credits: Some(
             "Built on prev by Scramble Tools (AGPL-3.0-or-later)\nhttps://github.com/AOE-234/cove"
                 .into(),
@@ -292,12 +323,16 @@ fn build() -> muda::Result<Menu> {
             &item("quit", fl!("menu-quit")),
         ],
     )?;
+    let close = item("close", fl!("menu-close"));
     let file = Submenu::with_items(
         fl!("menu-file"),
         true,
         &[
+            &item("new-window", fl!("menu-new-window")),
+            &item("new-tab", fl!("menu-new-tab")),
             &item("open", fl!("menu-open")),
-            &item("close", fl!("menu-close")),
+            &close,
+            &item("close-whole-window", fl!("menu-close-whole-window")),
             &separator(),
             &item("export", fl!("menu-export")),
             &separator(),
@@ -392,6 +427,9 @@ fn build() -> muda::Result<Menu> {
             &PredefinedMenuItem::minimize(Some(&fl!("menu-minimize"))),
             &PredefinedMenuItem::maximize(Some(&fl!("menu-zoom"))),
             &separator(),
+            &item("previous-tab", fl!("menu-previous-tab")),
+            &item("next-tab", fl!("menu-next-tab")),
+            &separator(),
             &PredefinedMenuItem::bring_all_to_front(Some(&fl!("menu-bring-all-to-front"))),
         ],
     )?;
@@ -399,8 +437,121 @@ fn build() -> muda::Result<Menu> {
     for submenu in [&app, &file, &edit, &view, &go, &tools, &window] {
         menu.append(submenu)?;
     }
-    window.set_as_windows_menu_for_nsapp();
-    Ok(menu)
+    add_key_only_tab_items(&window)?;
+    CLOSE_ITEM.with_borrow_mut(|item| *item = Some(close));
+    Ok((menu, window))
+}
+
+const KEY_ONLY_PREFIX: &str = "Cove tab key ";
+
+// Extra equivalents also run before a focused editor sees the keys.
+fn add_key_only_tab_items(window: &Submenu) -> muda::Result<()> {
+    for &(id, action) in ACTIONS.iter().filter(|(_, action)| action.switches_tabs()) {
+        let skip = usize::from(!matches!(action, Action::SelectTab(_)));
+        for (index, key) in shortcuts::bindings(action)
+            .iter()
+            .skip(skip)
+            .filter_map(native_accelerator)
+            .enumerate()
+        {
+            let item = MenuItem::with_id(
+                format!("{id}:{index}"),
+                format!("{KEY_ONLY_PREFIX}{id}:{index}"),
+                true,
+                Some(key),
+            );
+            window.append(&item)?;
+        }
+    }
+    Ok(())
+}
+
+// muda gives the installed bar its own copy of each submenu. Hide the
+// key-only entries on that copy while retaining their native equivalents.
+fn configure_native_tab_items() {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSEventModifierFlags};
+    use objc2_foundation::NSString;
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let Some(window) = NSApplication::sharedApplication(mtm)
+        .mainMenu()
+        .and_then(|menu| menu.itemWithTitle(&NSString::from_str(&crate::fl!("menu-window"))))
+        .and_then(|item| item.submenu())
+    else {
+        return;
+    };
+    for item in window.itemArray().iter() {
+        // AppKit compares these keys against their shifted characters,
+        // including the backtab character used for Shift-Tab.
+        let modifiers = item.keyEquivalentModifierMask();
+        if modifiers.contains(NSEventModifierFlags::Shift) {
+            let shifted = match item.keyEquivalent().to_string().as_str() {
+                "\t" => Some("\u{19}"),
+                "[" => Some("{"),
+                "]" => Some("}"),
+                _ => None,
+            };
+            if let Some(key) = shifted {
+                item.setKeyEquivalent(&NSString::from_str(key));
+                item.setKeyEquivalentModifierMask(modifiers);
+            }
+        }
+        if item.title().to_string().starts_with(KEY_ONLY_PREFIX) {
+            item.setAllowsKeyEquivalentWhenHidden(true);
+            item.setHidden(true);
+        }
+    }
+}
+
+pub fn set_close_tab_label(multiple: bool) {
+    CLOSE_ITEM.with_borrow(|slot| {
+        if let Some(item) = slot {
+            let label = if multiple {
+                crate::fl!("menu-close-tab")
+            } else {
+                crate::fl!("menu-close")
+            };
+            if item.text() != label {
+                item.set_text(label);
+            }
+        }
+    });
+}
+
+/// Shows the tab's context menu. `true` means closing the other tabs.
+#[allow(unsafe_code)]
+pub fn choose_tab_context(surface: usize, closing: bool) -> Option<bool> {
+    use muda::ContextMenu;
+    use objc2::{MainThreadMarker, rc::Retained};
+    use objc2_app_kit::NSApplication;
+
+    let app = NSApplication::sharedApplication(MainThreadMarker::new()?);
+    let view = app.keyWindow()?.contentView()?;
+    if Retained::as_ptr(&view) as usize != surface {
+        return None;
+    }
+    let menu = Menu::new();
+    menu.append(&MenuItem::with_id(
+        "tab-context-close",
+        crate::fl!("menu-close-tab"),
+        !closing,
+        None,
+    ))
+    .ok()?;
+    menu.append(&MenuItem::with_id(
+        "tab-context-others",
+        crate::fl!("menu-close-other-tabs"),
+        true,
+        None,
+    ))
+    .ok()?;
+    TAB_CONTEXT.set(None);
+    // SAFETY: the retained view belongs to this menu's window.
+    unsafe { menu.show_context_menu_for_nsview(Retained::as_ptr(&view).cast(), None) };
+    TAB_CONTEXT.take()
 }
 
 /// Open the existing File > Share submenu in the window whose button was

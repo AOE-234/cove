@@ -58,7 +58,7 @@ impl PdfWindow {
     /// (`None`): over the thumbnails, a line shows where it would go.
     pub fn drag_over(&mut self, at: Option<(f32, f32)>) {
         self.drop_hover = at
-            .filter(|(x, _)| self.drops_on_pages(*x) && !self.image_mode)
+            .filter(|(x, y)| self.drops_on_pages(*x, *y) && !self.image_mode)
             .and_then(|(_, y)| self.thumbnail_gap(y));
     }
 
@@ -96,7 +96,7 @@ impl PdfWindow {
         if !matches!(self.state, State::Ready(_)) {
             return (Task::none(), dropped_files(dropped), false);
         }
-        let on_pages = self.drops_on_pages(x) && !self.image_mode;
+        let on_pages = self.drops_on_pages(x, y) && !self.image_mode;
         let to_pages = on_pages || (to_panel && !self.image_mode);
         // Where among the pages it goes: the line on the thumbnails, else
         // the end.
@@ -108,8 +108,9 @@ impl PdfWindow {
         let at = self.document_point(x, y);
         match dropped {
             Dropped::Pages(bytes) if !self.image_mode => {
+                let commit = self.commit_typing();
                 let State::Ready(viewer) = &mut self.state else {
-                    return (Task::none(), Vec::new(), false);
+                    return (commit, Vec::new(), false);
                 };
                 let gap =
                     if to_pages { gap } else { None }.unwrap_or_else(|| viewer.insertion_point());
@@ -120,11 +121,19 @@ impl PdfWindow {
                     if action == Action::Move {
                         let pages = outgoing.pages.clone();
                         let task = viewer.move_pages(&pages, gap);
-                        return (self.viewer_task(task), Vec::new(), true);
+                        return (
+                            Task::batch([commit, self.viewer_task(task)]),
+                            Vec::new(),
+                            true,
+                        );
                     }
                 }
                 let task = viewer.insert_document(gap, bytes);
-                (self.viewer_task(task), Vec::new(), true)
+                (
+                    Task::batch([commit, self.viewer_task(task)]),
+                    Vec::new(),
+                    true,
+                )
             }
             Dropped::Pages(_) => {
                 self.notice = Some(crate::fl!("drag-pages-need-document"));
@@ -134,7 +143,7 @@ impl PdfWindow {
                 self.insert_at = gap;
                 (self.insert_images(vec![image]), Vec::new(), true)
             }
-            Dropped::Image(image) => (
+            Dropped::Image(image) if self.markup_bar => (
                 self.viewer_update(PdfMessage::Editing(EditMessage::PasteImage(
                     Arc::new(image),
                     at,
@@ -142,6 +151,7 @@ impl PdfWindow {
                 Vec::new(),
                 true,
             ),
+            Dropped::Image(_) => (Task::none(), Vec::new(), false),
             Dropped::Text(text) => (
                 self.viewer_update(PdfMessage::Editing(EditMessage::PasteText(text, at))),
                 Vec::new(),
@@ -158,14 +168,20 @@ impl PdfWindow {
                 self.insert_at = gap;
                 (self.insert_files(pages), others, true)
             }
-            // One image file dropped on a page goes on it.
-            Dropped::Files(paths) if at.is_some() && paths.len() == 1 => {
+            // A photo dropped on the canvas is an edit only during markup.
+            Dropped::Files(paths)
+                if self.markup_bar
+                    && paths.len() == 1
+                    && at.is_some_and(|(x, y)| {
+                        self.viewer()
+                            .is_some_and(|viewer| viewer.layout.hit(x, y).is_some())
+                    }) =>
+            {
                 let path = paths[0].clone();
                 let Ok(Some(crate::filetype::FileKind::Image(format))) =
                     crate::filetype::detect_path(&path)
                 else {
-                    let (task, others) = self.ask_about_pdfs(paths);
-                    return (task, others, true);
+                    return (Task::none(), paths, true);
                 };
                 (
                     Task::perform(
@@ -180,10 +196,7 @@ impl PdfWindow {
                     true,
                 )
             }
-            Dropped::Files(paths) => {
-                let (task, others) = self.ask_about_pdfs(paths);
-                (task, others, true)
-            }
+            Dropped::Files(paths) => (Task::none(), paths, true),
             Dropped::Nothing => (Task::none(), Vec::new(), false),
         }
     }
@@ -255,83 +268,11 @@ impl PdfWindow {
         let Some(viewer) = self.viewer_mut() else {
             return added;
         };
+        if viewer.annotation(page, &id).is_none() {
+            return added;
+        }
         let removed = viewer.remove_annotation(page, &id);
         Task::batch([added, self.viewer_task(removed)])
-    }
-
-    /// PDFs dropped on the page: the window asks whether they join this
-    /// document or open in their own windows. Other files open.
-    fn ask_about_pdfs(&mut self, paths: Vec<PathBuf>) -> (Task<Message>, Vec<PathBuf>) {
-        if self.image_mode {
-            return (Task::none(), paths);
-        }
-        let (pdfs, others): (Vec<_>, Vec<_>) = paths.into_iter().partition(|path| {
-            matches!(
-                crate::filetype::detect_path(path),
-                Ok(Some(crate::filetype::FileKind::Pdf))
-            )
-        });
-        if !pdfs.is_empty() {
-            self.dropped_pdfs = Some(pdfs);
-        }
-        (Task::none(), others)
-    }
-
-    /// The answer about dropped PDFs: added at the end, opened in their
-    /// own windows, or neither.
-    pub(super) fn dropped_pdfs_choice(&mut self, choice: PdfDropChoice) -> Task<Message> {
-        let Some(paths) = self.dropped_pdfs.take() else {
-            return Task::none();
-        };
-        match choice {
-            PdfDropChoice::Add => {
-                self.insert_at = self.viewer().map(|viewer| viewer.page_count());
-                self.insert_files(paths)
-            }
-            PdfDropChoice::Open => {
-                self.effects.push(super::Effect::Open(paths));
-                Task::none()
-            }
-            PdfDropChoice::Cancel => Task::none(),
-        }
-    }
-
-    pub(super) fn dropped_pdfs_dialog<'a>(
-        &'a self,
-        base: iced::Element<'a, Message>,
-    ) -> iced::Element<'a, Message> {
-        use crate::ui::button::Kind as ButtonKind;
-        use crate::ui::{self, Icon, component};
-        let Some(paths) = &self.dropped_pdfs else {
-            return base;
-        };
-        let body = match paths.as_slice() {
-            [path] => crate::fl!(
-                "drop-pdf-body",
-                name = path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            ),
-            _ => crate::fl!("drop-pdfs-body", count = paths.len()),
-        };
-        component::dialog(
-            base,
-            Some(Icon::NoteAdd),
-            crate::fl!("drop-pdf-title"),
-            body,
-            vec![
-                ui::button(ButtonKind::Text, crate::fl!("common-cancel"))
-                    .on_press(Message::DroppedPdfs(PdfDropChoice::Cancel))
-                    .into(),
-                ui::button(ButtonKind::Text, crate::fl!("drop-pdf-open"))
-                    .on_press(Message::DroppedPdfs(PdfDropChoice::Open))
-                    .into(),
-                ui::button(ButtonKind::Filled, crate::fl!("drop-pdf-add"))
-                    .on_press(Message::DroppedPdfs(PdfDropChoice::Add))
-                    .into(),
-            ],
-        )
     }
 
     pub(super) fn dropped_image(
@@ -416,10 +357,11 @@ impl PdfWindow {
     }
 
     /// The pages dragged out of the window are ready to go, as a PDF.
-    pub(super) fn pages_drag_ready(
+    pub fn pages_drag_ready(
         &mut self,
         pages: Vec<usize>,
         result: Result<PagesDragFile, String>,
+        _theme: &iced::Theme,
     ) -> Task<Message> {
         let PagesDragFile { path, bytes } = match result {
             Ok(file) => file,
@@ -436,6 +378,23 @@ impl PdfWindow {
             (crate::dnd::URI_LIST_MIME.to_owned(), drag::uri_list(&path)),
             ("application/pdf".to_owned(), bytes),
         ];
+        #[cfg(target_os = "macos")]
+        let icon = pages.first().and_then(|&page| {
+            let size = viewer.info.page_sizes.get(page)?;
+            let previews: Vec<_> = pages
+                .iter()
+                .take(3)
+                .map(|page| viewer.previews.get(page))
+                .collect();
+            Some(drag::page_icon(
+                &previews,
+                pages.len(),
+                viewer.page_label(page),
+                size.width / size.height.max(1.),
+                _theme,
+            ))
+        });
+        #[cfg(not(target_os = "macos"))]
         let icon = pages
             .first()
             .and_then(|page| viewer.previews.get(page))
@@ -496,26 +455,19 @@ impl PdfWindow {
         if action != Some(Action::Move) || outgoing.handled {
             return Task::none();
         }
+        let commit = self.commit_typing();
         let State::Ready(viewer) = &mut self.state else {
-            return Task::none();
+            return commit;
         };
         viewer.selected_pages = outgoing.pages.into_iter().collect();
         let task = viewer.remove_pages();
-        self.viewer_task(task)
+        Task::batch([commit, self.viewer_task(task)])
     }
 }
 
 #[cfg(all(test, target_os = "macos"))]
 #[path = "drag_tests.rs"]
 mod tests;
-
-/// What dropped PDFs become: added to the document or opened.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PdfDropChoice {
-    Add,
-    Open,
-    Cancel,
-}
 
 /// Whether a file dropped among the pages goes in as pages: a PDF, or an
 /// image as a page of its own.

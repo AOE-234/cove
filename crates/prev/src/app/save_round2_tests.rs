@@ -99,18 +99,18 @@ pub(super) fn click_field(driver: &mut Driver, id: window::Id, name: &str) {
         .center();
     let (x, y) = viewer.layout.to_document(0, center).unwrap();
     driver.send(Message::Pdf(
-        id,
+        driver.prev.doc(id),
         pdf_window::Message::Viewer(PdfMessage::Press { x, y, clicks: 1 }),
     ));
     driver.send(Message::Pdf(
-        id,
+        driver.prev.doc(id),
         pdf_window::Message::Viewer(PdfMessage::Release { x, y }),
     ));
 }
 
 pub(super) fn type_text(driver: &mut Driver, id: window::Id, text: &str) {
     driver.send(Message::Pdf(
-        id,
+        driver.prev.doc(id),
         pdf_window::Message::Edit(EditMessage::FieldInput(text.into())),
     ));
 }
@@ -224,7 +224,7 @@ fn a_failed_autosave_is_not_tried_again() {
     set_folder_writable(&path, false);
     let generation = driver.pdf(id).unwrap().edits();
     driver.send(Message::Pdf(
-        id,
+        driver.prev.doc(id),
         pdf_window::Message::AutosaveDue(generation),
     ));
     let said = driver.run_until(AMPLE, |driver| {
@@ -284,7 +284,7 @@ fn edits_after_a_failed_write_stay_in_the_window_and_export_whole() {
     }));
     set_folder_writable(&path, true);
     driver.send(Message::Pdf(
-        id,
+        driver.prev.doc(id),
         pdf_window::Message::Unsaved(pdf_window::UnsavedChoice::Cancel),
     ));
     driver.edit(id, note("Later grade"));
@@ -498,7 +498,7 @@ fn a_slow_write_never_holds_up_the_window() {
     });
     driver.edit(id, note("Slow grade"));
     driver.run_for(Duration::from_millis(100));
-    let task = driver.prev.begin_close(id);
+    let task = driver.prev.begin_close(id, None);
     driver.add(task);
     ready.recv_timeout(AMPLE).unwrap();
     // The write is now held inside its version-history step.
@@ -529,11 +529,11 @@ fn a_keyboard_colour_change_does_not_hold_up_quit() {
         let id = driver.open(&path);
         driver.send(Message::WindowFocused(id));
         driver.send(Message::Image(
-            id,
+            driver.prev.doc(id),
             image_window::Message::TogglePanel(image_window::Panel::AdjustColor),
         ));
         driver.send(Message::Image(
-            id,
+            driver.prev.doc(id),
             image_window::Message::Edit(image_window::Edit::Color(prev_image::edit::ColorAdjust {
                 exposure: 0.5,
                 ..Default::default()
@@ -554,13 +554,16 @@ fn a_keyboard_colour_change_does_not_hold_up_quit() {
 }
 
 fn image_export(driver: &mut Driver, id: window::Id, target: &Path) {
-    driver.send(Message::Image(id, image_window::Message::Export));
     driver.send(Message::Image(
-        id,
+        driver.prev.doc(id),
+        image_window::Message::Export,
+    ));
+    driver.send(Message::Image(
+        driver.prev.doc(id),
         image_window::Message::ExportFormat("png"),
     ));
     driver.send(Message::Image(
-        id,
+        driver.prev.doc(id),
         image_window::Message::ExportTarget(Ok(Some((target.to_path_buf(), Vec::new())))),
     ));
 }
@@ -585,7 +588,7 @@ fn export_a_copy_holds_the_text_being_typed() {
     set_folder_writable(&path, true);
     assert!(said);
     driver.send(Message::Pdf(
-        id,
+        driver.prev.doc(id),
         pdf_window::Message::Unsaved(pdf_window::UnsavedChoice::Cancel),
     ));
     click_field(&mut driver, id, "name");
@@ -593,11 +596,11 @@ fn export_a_copy_holds_the_text_being_typed() {
     driver.send(Message::CloseRequested(id));
     driver.run_for(Duration::from_millis(150));
     driver.send(Message::Pdf(
-        id,
+        driver.prev.doc(id),
         pdf_window::Message::Unsaved(pdf_window::UnsavedChoice::Export),
     ));
     driver.send(Message::Pdf(
-        id,
+        driver.prev.doc(id),
         pdf_window::Message::Export(pdf_window::ExportMessage::Target(Ok(Some(copy.clone())))),
     ));
     assert!(driver.run_until(AMPLE, |_| copy.is_file()));
@@ -629,11 +632,23 @@ fn export_a_copy_holds_every_page_whatever_is_selected() {
         },
     );
     driver.run_for(Duration::from_millis(200));
-    driver.send(Message::Pdf(id, pdf_window::Message::ThumbnailPressed(0)));
-    driver.send(Message::Pdf(id, pdf_window::Message::ThumbnailsReleased));
+    driver.send(Message::Pdf(
+        driver.prev.doc(id),
+        pdf_window::Message::ThumbnailPressed(0),
+    ));
+    driver.send(Message::Pdf(
+        driver.prev.doc(id),
+        pdf_window::Message::ThumbnailsReleased,
+    ));
     driver.send(Message::Modifiers(id, Modifiers::SHIFT));
-    driver.send(Message::Pdf(id, pdf_window::Message::ThumbnailPressed(1)));
-    driver.send(Message::Pdf(id, pdf_window::Message::ThumbnailsReleased));
+    driver.send(Message::Pdf(
+        driver.prev.doc(id),
+        pdf_window::Message::ThumbnailPressed(1),
+    ));
+    driver.send(Message::Pdf(
+        driver.prev.doc(id),
+        pdf_window::Message::ThumbnailsReleased,
+    ));
     driver.send(Message::Modifiers(id, Modifiers::default()));
     assert_eq!(
         driver
@@ -648,11 +663,11 @@ fn export_a_copy_holds_every_page_whatever_is_selected() {
     driver.send(Message::CloseRequested(id));
     driver.run_for(Duration::from_millis(300));
     driver.send(Message::Pdf(
-        id,
+        driver.prev.doc(id),
         pdf_window::Message::Unsaved(pdf_window::UnsavedChoice::Export),
     ));
     driver.send(Message::Pdf(
-        id,
+        driver.prev.doc(id),
         pdf_window::Message::Export(pdf_window::ExportMessage::Target(Ok(Some(copy.clone())))),
     ));
     let exported = driver.run_until(AMPLE, |_| copy.is_file());
@@ -670,7 +685,10 @@ fn export_a_copy_holds_every_page_whatever_is_selected() {
 
 fn printed_copy(driver: &mut Driver, id: window::Id) -> (tempfile::TempDir, PathBuf) {
     let before = driver.printed.len();
-    driver.send(Message::Pdf(id, pdf_window::Message::Print));
+    driver.send(Message::Pdf(
+        driver.prev.doc(id),
+        pdf_window::Message::Print,
+    ));
     assert!(
         driver.run_until(AMPLE, |driver| driver.printed.len() > before),
         "nothing was printed"
@@ -714,7 +732,7 @@ fn print_holds_every_edit_and_the_text_being_typed() {
     type_text(&mut driver, id, "Typed name");
     driver.edit(id, note("Grade A"));
     driver.send(Message::Pdf(
-        id,
+        driver.prev.doc(id),
         pdf_window::Message::PageAction(pdf_window::PageAction::RotateRight),
     ));
     let (_printed_dir, printed) = printed_copy(&mut driver, id);
@@ -815,7 +833,7 @@ fn every_kind_of_edit_is_written_by_close_quit_share_and_export() {
                 },
             );
             driver.send(Message::Pdf(
-                id,
+                driver.prev.doc(id),
                 pdf_window::Message::PageAction(pdf_window::PageAction::RotateRight),
             ));
             click_field(&mut driver, id, "name");
@@ -988,7 +1006,7 @@ fn closing_three_windows_at_once_with_one_file_locked() {
     type_text(&mut driver, a, "First");
     driver.edit(b, note("Second"));
     driver.send(Message::Image(
-        c,
+        driver.prev.doc(c),
         image_window::Message::Edit(image_window::Edit::RotateRight),
     ));
     for id in [a, b, c] {
@@ -1047,7 +1065,7 @@ fn quitting_with_one_locked_file_keeps_prev_open_until_discarded() {
     assert_eq!(notes_on_disk(&windows[2].1), ["Grade 2"]);
     assert!(notes_on_disk(&locked).is_empty());
     driver.send(Message::Pdf(
-        windows[1].0,
+        driver.prev.doc(windows[1].0),
         pdf_window::Message::Unsaved(pdf_window::UnsavedChoice::Discard),
     ));
     assert!(driver.run_until(AMPLE, |driver| driver.closed.contains(&windows[1].0)));
@@ -1109,7 +1127,7 @@ fn sharing_a_clean_image_leaves_the_autosave_alone() {
     driver.send(Message::External(External::SaveForShare));
     assert!(driver.run_until(AMPLE, |driver| driver.prev.share_wait.is_none()));
     driver.send(Message::Image(
-        id,
+        driver.prev.doc(id),
         image_window::Message::Edit(image_window::Edit::RotateRight),
     ));
     driver.run_for(Duration::from_millis(600));
@@ -1142,7 +1160,7 @@ fn photo_in_folder(
 
 fn rotate(driver: &mut Driver, id: window::Id) {
     driver.send(Message::Image(
-        id,
+        driver.prev.doc(id),
         image_window::Message::Edit(image_window::Edit::RotateRight),
     ));
 }

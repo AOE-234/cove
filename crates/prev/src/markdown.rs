@@ -589,8 +589,16 @@ impl MarkdownWindow {
         })
     }
 
+    pub fn tab_strip_visible(&self) -> bool {
+        !component::floating_bars_enabled() || self.bars_shown()
+    }
+
+    fn bars_shown(&self) -> bool {
+        self.pointer_inside || self.export_open() || self.export_menu
+    }
+
     pub fn view(&self, theme: &Theme) -> Element<'_, Message> {
-        self.view_with(theme, None)
+        self.view_with(theme, None, None)
     }
 
     /// The window, with `side` in the place of a panel on the right: the
@@ -599,6 +607,7 @@ impl MarkdownWindow {
         &'a self,
         theme: &Theme,
         side: Option<Element<'a, Message>>,
+        strip: Option<Element<'a, Message>>,
     ) -> Element<'a, Message> {
         let body: Element<'_, Message> = match &self.error {
             Some(error) => container(component::empty_state(
@@ -614,10 +623,14 @@ impl MarkdownWindow {
         };
         // The toolbar is made after the document, which counts the matches.
         let bars = component::window_bars(
-            self.toolbar(),
+            iced::widget::column![
+                self.toolbar(),
+                strip.unwrap_or_else(|| iced::widget::space().into())
+            ]
+            .into(),
             None,
             body,
-            self.pointer_inside || self.export_open() || self.export_menu,
+            self.bars_shown(),
         );
         // The panels on the right run the window's whole height, and the
         // bars end where they begin. They keep their side in every language.
@@ -756,7 +769,7 @@ impl MarkdownWindow {
         let theme = self.theme.borrow().clone().ok_or_else(failed)?;
         let scheme = ui::Scheme::of(&theme);
         let theme = if scheme.dark {
-            ui::scheme::theme("prev".to_owned(), scheme.primary, false)
+            ui::scheme::theme("prev".to_owned(), scheme.primary, false, true)
         } else {
             theme
         };

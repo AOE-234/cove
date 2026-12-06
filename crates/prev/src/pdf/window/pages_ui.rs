@@ -70,7 +70,7 @@ pub struct ThumbnailDrag {
     /// Latest pointer position inside the scrolling thumbnail list, used to
     /// locate the drop gap during a deliberate vertical reorder.
     current: Point,
-    dragging: bool,
+    started: Option<std::time::Instant>,
     reordering: bool,
     within_sidebar: bool,
     /// A press that would remove pages from the selection waits for a
@@ -153,16 +153,56 @@ impl PdfWindow {
     }
 
     pub(super) fn page_action(&mut self, action: PageAction) -> Task<Message> {
-        self.menu = None;
-        if !matches!(action, PageAction::RotateLeft | PageAction::RotateRight) {
-            self.overflow = None;
+        self.page_action_at(action, None)
+    }
+
+    pub(super) fn page_action_at(
+        &mut self,
+        action: PageAction,
+        page: Option<usize>,
+    ) -> Task<Message> {
+        let changes_pages = matches!(
+            action,
+            PageAction::Delete
+                | PageAction::InsertBlank
+                | PageAction::Paste
+                | PageAction::Crop
+                | PageAction::RotateLeft
+                | PageAction::RotateRight
+        );
+        // Wait for the new page map before reusing the live pinned targets.
+        if changes_pages
+            && self.page_tools_pinned
+            && self.viewer().is_some_and(PdfViewer::page_change_pending)
+        {
+            return Task::none();
+        }
+        // The page worker will rebuild annotation positions. Settle the
+        // draft before sending an action that can replace that page map.
+        let commit =
+            if changes_pages || matches!(action, PageAction::InsertFile | PageAction::Redact) {
+                self.commit_typing()
+            } else {
+                Task::none()
+            };
+        if matches!(
+            action,
+            PageAction::InsertFile | PageAction::Export | PageAction::Redact
+        ) {
+            self.close_overflow();
+        } else if !self.page_tools_pinned {
+            self.close_page_tools();
+            self.menu = None;
+            if !matches!(action, PageAction::RotateLeft | PageAction::RotateRight) {
+                self.close_overflow();
+            }
         }
         let Some(viewer) = self.viewer_mut() else {
-            return Task::none();
+            return commit;
         };
         let task = match action {
-            PageAction::RotateLeft => viewer.rotate_pages(-1),
-            PageAction::RotateRight => viewer.rotate_pages(1),
+            PageAction::RotateLeft => viewer.rotate_pages_at(-1, page),
+            PageAction::RotateRight => viewer.rotate_pages_at(1, page),
             PageAction::Delete => viewer.remove_pages(),
             PageAction::InsertBlank => viewer.insert_blank_page(),
             PageAction::Crop => viewer.crop_to_area(),
@@ -170,12 +210,12 @@ impl PdfWindow {
                 viewer.select_all_pages();
                 self.pages_focus = true;
                 self.search_focused = false;
-                return Task::none();
+                return commit;
             }
             PageAction::Paste => {
                 let Some((bytes, _)) = clipboard() else {
                     self.notice = Some(crate::fl!("pages-no-copied"));
-                    return Task::none();
+                    return commit;
                 };
                 let at = viewer.insertion_point();
                 viewer.insert_document(at, bytes)
@@ -189,7 +229,10 @@ impl PdfWindow {
                 });
             }
             PageAction::InsertFile => {
-                return Task::perform(dialog::open_files(), Message::InsertChosen);
+                return Task::batch([
+                    commit,
+                    Task::perform(dialog::open_files(), Message::InsertChosen),
+                ]);
             }
             PageAction::Export => {
                 self.export_dialog = Some(ExportDialog {
@@ -204,14 +247,14 @@ impl PdfWindow {
                     confirm: String::new(),
                     error: None,
                 });
-                return Task::none();
+                return commit;
             }
             PageAction::Redact => {
                 self.redact_confirm = true;
-                return Task::none();
+                return commit;
             }
         };
-        self.viewer_task(task)
+        Task::batch([commit, self.viewer_task(task)])
     }
 
     /// Runs a viewer task and handles the requests it left.
@@ -305,8 +348,9 @@ impl PdfWindow {
             }
         };
         let insert_at = self.insert_at.take();
+        let commit = self.commit_typing();
         let Some(viewer) = self.viewer_mut() else {
-            return Task::none();
+            return commit;
         };
         // Each goes in front of the next, so insert the last first.
         let at = insert_at.unwrap_or_else(|| viewer.insertion_point());
@@ -315,14 +359,18 @@ impl PdfWindow {
             .rev()
             .map(|bytes| viewer.insert_document(at, Arc::new(bytes)))
             .collect();
-        self.viewer_task(Task::batch(tasks))
+        Task::batch([commit, self.viewer_task(Task::batch(tasks))])
     }
 
-    /// Whether a drop at `x` lands on the page thumbnails.
-    pub fn drops_on_pages(&self, x: f32) -> bool {
+    /// Whether a drop lands inside the thumbnails viewport. The toolbar
+    /// above it remains a document-opening target.
+    pub fn drops_on_pages(&self, x: f32, y: f32) -> bool {
         self.sidebar == Some(super::Sidebar::Thumbnails)
             && matches!(self.state, State::Ready(_))
-            && x <= self.sidebar_width.value
+            && self
+                .thumbnails_bounds
+                .get()
+                .contains(iced::Point::new(x, y))
     }
 
     // Thumbnails.
@@ -358,7 +406,7 @@ impl PdfWindow {
             },
             start: self.thumbnail_viewport_pointer,
             current: self.thumbnail_pointer.unwrap_or_default(),
-            dragging: false,
+            started: None,
             reordering: false,
             within_sidebar: true,
             select_on_release,
@@ -387,8 +435,8 @@ impl PdfWindow {
         let dx = (point.x - start.x).abs();
         let dy = (point.y - start.y).abs();
         drag.reordering |= dy >= REORDER_THRESHOLD && dy > dx * 1.25;
-        if !drag.dragging && point.distance(start) > DRAG_THRESHOLD {
-            drag.dragging = true;
+        if drag.started.is_none() && point.distance(start) > DRAG_THRESHOLD {
+            drag.started = Some(std::time::Instant::now());
             // Leaving the window takes the pages to other windows and apps.
             crate::drag::watch_pointer(true);
         }
@@ -405,7 +453,11 @@ impl PdfWindow {
     /// as a PDF.
     pub fn drag_pages_out(&mut self) -> Task<Message> {
         crate::drag::watch_pointer(false);
-        let Some(drag) = self.thumbnail_drag.take().filter(|drag| drag.dragging) else {
+        let Some(drag) = self
+            .thumbnail_drag
+            .take()
+            .filter(|drag| drag.started.is_some())
+        else {
             return Task::none();
         };
         let commit = self.commit_typing();
@@ -448,16 +500,20 @@ impl PdfWindow {
             return Task::none();
         };
         let gap = self.reorder_gap(&drag);
-        let Some(viewer) = self.viewer_mut() else {
-            return Task::none();
-        };
         match gap {
             Some(gap) => {
+                let commit = self.commit_typing();
+                let Some(viewer) = self.viewer_mut() else {
+                    return commit;
+                };
                 let task = viewer.move_pages(&drag.pages, gap);
-                self.viewer_task(task)
+                Task::batch([commit, self.viewer_task(task)])
             }
             None => {
-                if !drag.dragging
+                let Some(viewer) = self.viewer_mut() else {
+                    return Task::none();
+                };
+                if drag.started.is_none()
                     && let Some((page, pick)) = drag.select_on_release
                 {
                     viewer.pick_page(page, pick);
@@ -487,7 +543,11 @@ impl PdfWindow {
 
     /// The gap a drag would drop into now, for drawing the marker.
     pub(super) fn dragging_gap(&self) -> Option<usize> {
-        match self.thumbnail_drag.as_ref().filter(|drag| drag.dragging) {
+        match self
+            .thumbnail_drag
+            .as_ref()
+            .filter(|drag| drag.started.is_some())
+        {
             Some(drag) => self.reorder_gap(drag),
             // Something dragged in from another window or app.
             None => self.drop_hover,
@@ -508,10 +568,37 @@ impl PdfWindow {
             .is_some_and(|drag| drag.reordering)
     }
 
+    pub fn cancel_thumbnail_drag(&mut self) -> bool {
+        if self.thumbnail_drag.take().is_none() {
+            return false;
+        }
+        crate::drag::watch_pointer(false);
+        true
+    }
+
+    pub(super) fn thumbnail_ghost<'a>(&self) -> Option<Element<'a, Message>> {
+        self.thumbnail_drag.as_ref().and_then(|drag| {
+            let started = drag.started?;
+            let page = *drag.pages.first()?;
+            let viewer = self.viewer()?;
+            let size = viewer.info.page_sizes.get(page)?;
+            Some(
+                super::thumbnail_ghost::ThumbnailGhost {
+                    started,
+                    count: drag.pages.len(),
+                    ratio: size.width / size.height.max(1.),
+                    preview: viewer.previews.get(&page).cloned(),
+                    label: viewer.page_label(page),
+                }
+                .layer(),
+            )
+        })
+    }
+
     pub(super) fn is_dragged(&self, page: usize) -> bool {
         self.thumbnail_drag
             .as_ref()
-            .is_some_and(|drag| drag.dragging && drag.pages.contains(&page))
+            .is_some_and(|drag| drag.started.is_some() && drag.pages.contains(&page))
     }
 
     // The Pages menu.
@@ -570,7 +657,7 @@ impl PdfWindow {
         ));
         items.push(item(
             Icon::Delete,
-            crate::fl!("pages-delete", count = count),
+            crate::fl!("pdf-context-delete-pages", count = count),
             PageAction::Delete,
         ));
         if self.redaction_count() > 0 {
@@ -632,11 +719,12 @@ impl PdfWindow {
         if let Some(warning) = &self.redaction_version_warning {
             self.notice = Some(warning.clone());
         }
+        let commit = self.commit_typing();
         let Some(viewer) = self.viewer_mut() else {
-            return Task::none();
+            return commit;
         };
         let task = viewer.apply_redactions();
-        self.viewer_task(task)
+        Task::batch([commit, self.viewer_task(task)])
     }
 
     pub(super) fn redact_dialog<'a>(&'a self, base: Element<'a, Message>) -> Element<'a, Message> {

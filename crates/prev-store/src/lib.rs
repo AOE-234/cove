@@ -2,6 +2,7 @@
 
 pub mod atomic;
 pub mod bookmarks;
+pub mod note_folders;
 pub mod paths;
 pub mod settings;
 pub mod signatures;

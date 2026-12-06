@@ -15,7 +15,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::read::Shown;
-use super::{Answer, Kind, On, Output, Tool, number, reply, tool};
+use super::{Answer, DocId, Kind, On, Output, Tool, number, reply, tool};
 use crate::app::{Message, Prev};
 
 /// How many outlines `point_at` has drawn, which tells each from the next.
@@ -106,7 +106,8 @@ pub(super) fn tools() -> Vec<Tool> {
 #[serde(deny_unknown_fields)]
 struct GoToPage {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// The page, or the image in an image window, from 1.
     page: usize,
 }
@@ -115,7 +116,8 @@ struct GoToPage {
 #[serde(deny_unknown_fields)]
 struct ScrollTo {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// The page, from 1.
     page: usize,
     /// Points from the page's left edge.
@@ -138,7 +140,8 @@ enum FitChoice {
 #[serde(deny_unknown_fields)]
 struct SetZoom {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// A zoom in percent, from 10 to 6400, where 100 is actual size.
     percent: Option<f32>,
     /// Fit the page or its width in the window, or show actual size.
@@ -157,7 +160,8 @@ enum Mode {
 #[serde(deny_unknown_fields)]
 struct SetViewMode {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     mode: Mode,
 }
 
@@ -165,7 +169,8 @@ struct SetViewMode {
 #[serde(deny_unknown_fields)]
 struct PointAt {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// The PDF page, from 1.
     page: Option<usize>,
     /// The area [x0, y0, x1, y1] in points from the page's top-left corner,
@@ -200,7 +205,8 @@ enum PanelName {
 #[serde(deny_unknown_fields)]
 struct ShowPanel {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     panel: PanelName,
     /// For search: the text to find and mark in the window.
     query: Option<String>,
@@ -210,7 +216,8 @@ struct ShowPanel {
 #[serde(deny_unknown_fields)]
 struct HidePanel {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     panel: PanelName,
 }
 
@@ -218,7 +225,8 @@ struct HidePanel {
 #[serde(deny_unknown_fields)]
 struct SetWindow {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// The width in logical pixels.
     width: Option<f32>,
     /// The height in logical pixels.
@@ -260,25 +268,25 @@ fn on_wayland() -> bool {
 }
 
 impl Prev {
-    fn send_pdf(&mut self, id: window::Id, message: PdfMessage) -> Task<Message> {
+    fn send_pdf(&mut self, id: DocId, message: PdfMessage) -> Task<Message> {
         self.update(Message::Pdf(id, pdf_window::Message::Viewer(message)))
     }
 
-    fn send_pdf_window(&mut self, id: window::Id, message: pdf_window::Message) -> Task<Message> {
+    fn send_pdf_window(&mut self, id: DocId, message: pdf_window::Message) -> Task<Message> {
         self.update(Message::Pdf(id, message))
     }
 
-    fn send_images(&mut self, id: window::Id, message: image_window::Message) -> Task<Message> {
+    fn send_images(&mut self, id: DocId, message: image_window::Message) -> Task<Message> {
         self.update(Message::Image(id, message))
     }
 
-    fn send_markdown(&mut self, id: window::Id, message: markdown::Message) -> Task<Message> {
+    fn send_markdown(&mut self, id: DocId, message: markdown::Message) -> Task<Message> {
         self.update(Message::Markdown(id, message))
     }
 
     /// Window `window`'s number and what it shows, as a PDF's page count,
     /// whether it shows images, or Markdown.
-    fn view_target(&self, window: Option<u64>) -> Result<(window::Id, Target), Error> {
+    fn view_target(&self, window: Option<DocId>) -> Result<(DocId, Target), Error> {
         let (id, shown) = self.shown(window)?;
         let target = match shown {
             Shown::Pdf(viewer) => Target::Pdf {
@@ -298,8 +306,8 @@ impl Prev {
         Ok((id, target))
     }
 
-    fn pdf_window(&self, id: window::Id) -> Option<&pdf_window::PdfWindow> {
-        match &self.windows.get(&id)?.content {
+    fn pdf_window(&self, id: DocId) -> Option<&pdf_window::PdfWindow> {
+        match &self.tab(id)?.content {
             crate::app::Content::Document(document) => document.pdf.as_deref(),
             crate::app::Content::Start(_) => None,
         }
@@ -333,10 +341,10 @@ impl Target {
     }
 }
 
-fn not_for(id: window::Id, target: &Target, tool: &str) -> Error {
+fn not_for(app: &Prev, id: DocId, target: &Target, tool: &str) -> Error {
     invalid(format!(
         "Window {} shows {}; {tool} does not apply to it.",
-        number(id),
+        app.doc_window_number(id),
         target.what()
     ))
 }
@@ -355,9 +363,9 @@ fn page(page: usize, pages: usize) -> Result<usize, Error> {
 /// Runs `act` on the window a view tool names, answering with its text.
 fn act(
     app: &mut Prev,
-    window: Option<u64>,
+    window: Option<DocId>,
     answer: &Answer,
-    act: impl FnOnce(&mut Prev, window::Id, Target) -> Result<(Task<Message>, String), Error>,
+    act: impl FnOnce(&mut Prev, DocId, Target) -> Result<(Task<Message>, String), Error>,
 ) -> Task<Message> {
     match app
         .view_target(window)
@@ -372,7 +380,7 @@ fn act(
 }
 
 fn go_to_page(app: &mut Prev, input: GoToPage, answer: &Answer) -> Task<Message> {
-    act(app, input.window, answer, |app, id, target| match target {
+    act(app, input.doc, answer, |app, id, target| match target {
         Target::Pdf { pages } => {
             let index = page(input.page, pages)?;
             let task = app.send_pdf(
@@ -384,7 +392,11 @@ fn go_to_page(app: &mut Prev, input: GoToPage, answer: &Answer) -> Task<Message>
             );
             Ok((
                 task,
-                format!("Window {} shows page {}.", number(id), input.page),
+                format!(
+                    "Window {} shows page {}.",
+                    app.doc_window_number(id),
+                    input.page
+                ),
             ))
         }
         Target::Image { count, .. } => {
@@ -397,17 +409,21 @@ fn go_to_page(app: &mut Prev, input: GoToPage, answer: &Answer) -> Task<Message>
             let task = app.send_images(id, image_window::Message::Select(input.page - 1));
             Ok((
                 task,
-                format!("Window {} shows image {}.", number(id), input.page),
+                format!(
+                    "Window {} shows image {}.",
+                    app.doc_window_number(id),
+                    input.page
+                ),
             ))
         }
-        target => Err(not_for(id, &target, "go_to_page")),
+        target => Err(not_for(app, id, &target, "go_to_page")),
     })
 }
 
 fn scroll_to(app: &mut Prev, input: ScrollTo, answer: &Answer) -> Task<Message> {
-    act(app, input.window, answer, |app, id, target| {
+    act(app, input.doc, answer, |app, id, target| {
         let Target::Pdf { pages } = target else {
-            return Err(not_for(id, &target, "scroll_to"));
+            return Err(not_for(app, id, &target, "scroll_to"));
         };
         let index = page(input.page, pages)?;
         let fit = input
@@ -425,7 +441,7 @@ fn scroll_to(app: &mut Prev, input: ScrollTo, answer: &Answer) -> Task<Message> 
             task,
             format!(
                 "Window {} shows page {} around ({}, {}).",
-                number(id),
+                app.doc_window_number(id),
                 input.page,
                 input.x,
                 input.y
@@ -435,7 +451,7 @@ fn scroll_to(app: &mut Prev, input: ScrollTo, answer: &Answer) -> Task<Message> 
 }
 
 fn set_zoom(app: &mut Prev, input: SetZoom, answer: &Answer) -> Task<Message> {
-    act(app, input.window, answer, |app, id, target| {
+    act(app, input.doc, answer, |app, id, target| {
         let percent = input.percent.map(|percent| percent.clamp(10.0, 6400.0));
         let (task, done) = match (percent, input.fit, &target) {
             (Some(_), Some(_), _) | (None, None, _) => {
@@ -480,9 +496,12 @@ fn set_zoom(app: &mut Prev, input: SetZoom, answer: &Answer) -> Task<Message> {
                     "A Markdown window zooms only to actual size here; its text reflows to fit.",
                 ));
             }
-            (_, _, target) => return Err(not_for(id, target, "set_zoom")),
+            (_, _, target) => return Err(not_for(app, id, target, "set_zoom")),
         };
-        Ok((task, format!("Window {} is zoomed to {done}.", number(id))))
+        Ok((
+            task,
+            format!("Window {} is zoomed to {done}.", app.doc_window_number(id)),
+        ))
     })
 }
 
@@ -495,9 +514,9 @@ fn fit_name(fit: FitChoice) -> &'static str {
 }
 
 fn set_view_mode(app: &mut Prev, input: SetViewMode, answer: &Answer) -> Task<Message> {
-    act(app, input.window, answer, |app, id, target| {
+    act(app, input.doc, answer, |app, id, target| {
         if !matches!(target, Target::Pdf { .. }) {
-            return Err(not_for(id, &target, "set_view_mode"));
+            return Err(not_for(app, id, &target, "set_view_mode"));
         }
         let mode = match input.mode {
             Mode::Continuous => ViewMode::Continuous,
@@ -510,12 +529,15 @@ fn set_view_mode(app: &mut Prev, input: SetViewMode, answer: &Answer) -> Task<Me
             Mode::SinglePage => "one page at a time",
             Mode::TwoPages => "two pages side by side",
         };
-        Ok((task, format!("Window {} shows {shown}.", number(id))))
+        Ok((
+            task,
+            format!("Window {} shows {shown}.", app.doc_window_number(id)),
+        ))
     })
 }
 
 fn point_at(app: &mut Prev, input: PointAt, answer: &Answer) -> Task<Message> {
-    let (id, target) = match app.view_target(input.window) {
+    let (id, target) = match app.view_target(input.doc) {
         Ok(found) => found,
         Err(error) => return reply(answer, Err(error)),
     };
@@ -525,7 +547,7 @@ fn point_at(app: &mut Prev, input: PointAt, answer: &Answer) -> Task<Message> {
             let text = shown_markdown(&text);
             answer.send(Ok(Output::Text(format!(
                 "Window {} shows and marks \"{text}\".",
-                number(id)
+                app.doc_window_number(id)
             ))));
             app.send_markdown(id, markdown::Message::SearchChanged(text))
         }
@@ -548,7 +570,7 @@ fn point_at(app: &mut Prev, input: PointAt, answer: &Answer) -> Task<Message> {
                     app.point(id, answer, index, seconds, Ok(rect))
                 }
                 (None, Some(text)) => {
-                    let handle = match app.shown_pdf(input.window, "point_at") {
+                    let handle = match app.shown_pdf(input.doc, "point_at") {
                         Ok(viewer) => viewer.handle.clone(),
                         Err(error) => return reply(answer, Err(error)),
                     };
@@ -570,7 +592,7 @@ fn point_at(app: &mut Prev, input: PointAt, answer: &Answer) -> Task<Message> {
                 _ => reply(answer, Err(invalid("Give either box or text."))),
             }
         }
-        (target, ..) => reply(answer, Err(not_for(id, target, "point_at"))),
+        (target, ..) => reply(answer, Err(not_for(app, id, target, "point_at"))),
     }
 }
 
@@ -593,7 +615,7 @@ impl Prev {
     /// Outlines `rect` of page `index` in window `id` for a moment.
     pub(in crate::app) fn point(
         &mut self,
-        id: window::Id,
+        id: DocId,
         answer: &Answer,
         index: usize,
         seconds: f32,
@@ -603,17 +625,14 @@ impl Prev {
             Ok(rect) => rect,
             Err(error) => return reply(answer, Err(error)),
         };
-        if !self.windows.contains_key(&id) {
-            return reply(
-                answer,
-                Err(invalid(format!("Window {} closed.", number(id)))),
-            );
+        if let Err(error) = self.require_active_doc(id) {
+            return reply(answer, Err(error));
         }
         let pointed = POINTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         answer.send(Ok(Output::Text(format!(
             "The area is outlined on page {} of window {} for {seconds} seconds.",
             index + 1,
-            number(id)
+            self.doc_window_number(id)
         ))));
         self.send_pdf(
             id,
@@ -628,17 +647,17 @@ impl Prev {
 }
 
 fn show_panel(app: &mut Prev, input: ShowPanel, answer: &Answer) -> Task<Message> {
-    set_panel(app, input.window, input.panel, true, input.query, answer)
+    set_panel(app, input.doc, input.panel, true, input.query, answer)
 }
 
 fn hide_panel(app: &mut Prev, input: HidePanel, answer: &Answer) -> Task<Message> {
-    set_panel(app, input.window, input.panel, false, None, answer)
+    set_panel(app, input.doc, input.panel, false, None, answer)
 }
 
 /// Shows or hides `panel`, toggling it only when that changes it.
 fn set_panel(
     app: &mut Prev,
-    window: Option<u64>,
+    window: Option<DocId>,
     panel: PanelName,
     show: bool,
     query: Option<String>,
@@ -648,7 +667,7 @@ fn set_panel(
         let unknown = || {
             invalid(format!(
                 "Window {} shows {}, which has no {} panel.",
-                number(id),
+                app.doc_window_number(id),
                 target.what(),
                 panel.name()
             ))
@@ -733,18 +752,22 @@ fn set_panel(
                 ),
                 _ => return Err(unknown()),
             },
-            Target::Start => return Err(not_for(id, &target, "show_panel")),
+            Target::Start => return Err(not_for(app, id, &target, "show_panel")),
         };
         let done = if show { "shows" } else { "hides" };
         Ok((
             task,
-            format!("Window {} {done} {}.", number(id), panel.name()),
+            format!(
+                "Window {} {done} {}.",
+                app.doc_window_number(id),
+                panel.name()
+            ),
         ))
     })
 }
 
 fn set_window(app: &mut Prev, input: SetWindow, answer: &Answer) -> Task<Message> {
-    let id = match app.tool_window(input.window) {
+    let id = match app.tool_native_window(input.doc) {
         Ok(id) => id,
         Err(error) => return reply(answer, Err(error)),
     };
@@ -790,7 +813,7 @@ fn set_window(app: &mut Prev, input: SetWindow, answer: &Answer) -> Task<Message
 }
 
 fn close_window(app: &mut Prev, input: On, answer: &Answer) -> Task<Message> {
-    let id = match app.tool_window(input.window) {
+    let id = match app.tool_native_window(input.doc) {
         Ok(id) => id,
         Err(error) => return reply(answer, Err(error)),
     };

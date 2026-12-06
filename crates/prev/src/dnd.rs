@@ -77,6 +77,18 @@ mod other {
         pub rgba: Vec<u8>,
         /// Where the pointer sits in the image.
         pub hotspot: (i32, i32),
+        #[cfg(target_os = "macos")]
+        pub count: Option<usize>,
+        #[cfg(target_os = "macos")]
+        pub(crate) page: Option<PageDragAppearance>,
+    }
+
+    #[cfg(target_os = "macos")]
+    #[derive(Debug, Clone)]
+    pub(crate) struct PageDragAppearance {
+        pub colors: crate::ui::reading::GhostColors,
+        pub label: Option<String>,
+        pub hint: iced::Color,
     }
 
     /// A drag to start from the window the pointer button is held on.

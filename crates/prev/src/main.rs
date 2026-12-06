@@ -26,13 +26,15 @@ pub(crate) enum External {
     /// edits are to be written first.
     #[cfg(target_os = "macos")]
     SaveForShare,
+    #[cfg(target_os = "macos")]
+    Share(prev::share_macos::Event),
     OmarchyThemeChanged,
     Drag(prev::dnd::DragEvent),
     /// A request on the control channel, for `prev --mcp` and other
     /// clients.
     Control(prev::control::Call),
     /// What a window's assistant chat or one of its tool calls said.
-    Assistant(iced::window::Id, app::assistant::Heard),
+    Assistant(app::DocId, app::assistant::Heard),
 }
 
 static EXTERNAL_EVENTS: Mutex<Option<UnboundedReceiver<External>>> = Mutex::new(None);
@@ -156,6 +158,7 @@ fn main() -> iced::Result {
     // running prev instead of starting another.
     #[cfg(target_os = "macos")]
     {
+        prev::title_bar_macos::disable_automatic_window_tabbing();
         prev_frame_timing::set_render_result_filter(|message| {
             use prev::pdf::{viewer::PdfMessage, window::Message::Viewer};
             let app::Message::Pdf(id, Viewer(mut_ref)) = message.downcast_ref::<app::Message>()?
@@ -174,7 +177,8 @@ fn main() -> iced::Result {
                     | PdfMessage::TextReady(..)
                     | PdfMessage::LinksReady(..)
             )
-            .then_some(*id)
+            .then(|| app::paced_window(*id))
+            .flatten()
         });
         prev_frame_timing::set_external_command_filter(|message| {
             matches!(
@@ -199,6 +203,7 @@ fn main() -> iced::Result {
         let menu = sender.clone();
         prev::menu_macos::set_handler(move |action| send(&menu, External::Menu(action)));
         prev::share_macos::set_save_handler(|| post(External::SaveForShare));
+        prev::share_macos::set_event_handler(|event| post(External::Share(event)));
         prev::recents_macos::set_handler(|event| match event {
             prev::recents_macos::Event::Open(path) => post(External::OpenPaths(vec![path])),
             prev::recents_macos::Event::Cleared => post(External::RecentsCleared),

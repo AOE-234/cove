@@ -184,11 +184,6 @@ drag-file-page-range = { $name }（ページ { $first }–{ $last }）
 drag-file-image = 画像
 # Asked when PDF files are dropped on a document's page. $name is a
 # file name; $count is 2 or more.
-drop-pdf-title = この書類に追加しますか？
-drop-pdf-body = 「{ $name }」をこの書類の末尾に追加しますか？それとも別のウインドウで開きますか？
-drop-pdfs-body = これら{ $count }個のPDFをこの書類の末尾に追加しますか？それともそれぞれ別のウインドウで開きますか？
-drop-pdf-add = 末尾に追加
-drop-pdf-open = 別ウインドウで開く
 
 ## PDF window
 
@@ -361,13 +356,7 @@ pages-export-stopped = 書き出しが中断されました
 ## Start window
 
 # Under the app name in a window with no file open.
-app-start-hint = PDF、画像、SVG、Markdownファイルを開くか、ドロップしてください。
 app-start-open = 開く…
-app-start-recent = 最近使った項目
-app-start-show-all = すべて表示
-app-start-recent-files = 最近使ったファイル
-app-start-search = 最近使ったファイルを検索
-app-start-no-matches = 一致する項目はありません
 app-changed-while-opening = このファイルは開いている間に変更されたため、プレビューに表示されていたファイルではない可能性があります。
 # A window title in a development build; $title is the usual title.
 app-title-dev = { $title }（開発版）
@@ -984,3 +973,36 @@ assistant-problem-other = { $model }から応答がありませんでした：{ 
 
 pdf-look-up = 「{ $text }」を調べる
 pdf-open-link = リンクを開く
+
+app-start-filter = Search recents…
+app-start-heading = Recents
+app-start-view-grid = Grid
+app-start-view-list = List
+app-start-kind-all = All
+app-start-kind-pdfs = PDFs
+app-start-kind-photos = Photos
+app-start-kind-markdown = Markdown
+app-start-type-pdf = PDF
+app-start-type-photo = Photo
+app-start-type-markdown = Markdown
+app-start-type-other = File
+app-start-drop-cue = Drop files anywhere to open
+app-start-clear = Clear Recents
+app-start-clear-title = Clear recent files?
+app-start-clear-body = This empties Cove’s recent files and File › Open Recent. Your files aren’t touched.
+app-start-clear-confirm = Clear
+app-start-menu-open = Open
+app-start-menu-reveal = Show in Finder
+app-start-menu-remove = Remove from Recents
+app-start-no-match = No recent files match “{ $query }”
+app-start-clear-filter = Clear Search
+app-start-modified = Modified { $date }
+app-start-welcome = Welcome to Cove
+app-start-subtitle = Read and mark up PDFs, photos and Markdown.
+app-start-open-file = Open File…
+app-start-drop-here = Drop to open
+app-start-drop-kinds = PDFs, photos and Markdown
+app-start-key-open = Open
+app-start-key-settings = Settings
+app-start-cleared = No recent files
+app-start-yesterday = Yesterday

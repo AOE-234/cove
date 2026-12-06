@@ -1,5 +1,6 @@
 //! Bookmark titles and the inline editor in the Bookmarks sidebar.
 use super::*;
+use crate::column;
 use prev_pdf::text::TextLayout;
 
 impl PdfWindow {
@@ -118,7 +119,7 @@ impl PdfWindow {
         }
     }
 
-    fn save_bookmarks(&mut self, path: &Path, store: &BookmarkStore) -> bool {
+    pub(super) fn save_bookmarks(&mut self, path: &Path, store: &BookmarkStore) -> bool {
         match store.save_to(path) {
             Ok(()) => {
                 self.bookmarks = store.get(&self.path).to_vec();
@@ -141,77 +142,93 @@ impl PdfWindow {
             let label = viewer.page_label(page);
             let default = page_title(&label);
             let distinct = distinct_title(&bookmark.title, &default, page);
-            let title: Element<'_, Message> = if let Some((_, draft)) = self
+            let editing = self
                 .editing_bookmark
                 .as_ref()
-                .filter(|(editing, _)| *editing == page)
-            {
+                .filter(|(editing, _)| *editing == page);
+            let title: Element<'_, Message> = if let Some((_, draft)) = editing {
                 text_input(&default, draft)
                     .id(self.bookmark_input_id.clone())
                     .size(13)
-                    .padding([4, 5])
+                    .width(Fill)
+                    .padding([4, 6])
                     .on_input(Message::BookmarkTitleChanged)
                     .on_submit(Message::SaveBookmarkTitle)
                     .into()
             } else {
-                let display = distinct.unwrap_or(&default).to_owned();
-                let title = iced::widget::responsive(move |size| {
-                    container(
-                        iced::widget::text(fit_title(&display, size.width))
-                            .font(ui::font::TEXT)
-                            .size(13)
-                            .shaping(text::Shaping::Advanced)
-                            .wrapping(text::Wrapping::None)
-                            .style(|theme| text::Style {
-                                color: Some(ui::reading::title(theme)),
-                            }),
-                    )
-                    .center_y(Fill)
-                    .into()
-                })
-                .width(Fill)
-                .height(32);
-                let mut face = row![title].align_y(Center).spacing(6);
-                if distinct.is_some() {
-                    face = face.push(
-                        iced::widget::text(crate::fl!("pdf-bookmark-page-badge", page = label))
-                            .size(11)
-                            .wrapping(text::Wrapping::None)
-                            .style(|theme| text::Style {
-                                color: Some(ui::reading::paper_hint(theme)),
-                            }),
-                    );
-                }
-                ui::button::custom(Kind::Row, face)
-                    .selected(page == viewer.current)
+                iced::widget::text(distinct.unwrap_or(&default).to_owned())
+                    .font(ui::font::TEXT)
+                    .size(13)
+                    .line_height(text::LineHeight::Absolute(iced::Pixels(18.)))
+                    .shaping(text::Shaping::Advanced)
+                    .wrapping(text::Wrapping::Word)
                     .width(Fill)
-                    .height(32.)
-                    .on_press(Message::Viewer(PdfMessage::GoTo { page, point: None }))
                     .into()
             };
-            row![
-                filled_bookmark(),
-                title,
-                component::tip(
-                    ui::icon_button(Icon::Edit)
-                        .size(button::Size::ExtraSmall)
-                        .on_press(Message::RenameBookmark(page)),
-                    crate::fl!("pdf-rename-bookmark")
+            let badge = if distinct.is_some() {
+                iced::widget::text(crate::fl!("pdf-bookmark-page-badge", page = label))
+                    .size(11)
+                    .wrapping(text::Wrapping::None)
+                    .style(|theme| text::Style {
+                        color: Some(ui::reading::paper_hint(theme)),
+                    })
+                    .into()
+            } else {
+                space().into()
+            };
+            let actions = sidebar_cards::Actions::default();
+            let meta = sidebar_cards::meta(
+                badge,
+                actions.icon(
+                    Icon::Edit,
+                    crate::fl!("pdf-rename-bookmark"),
+                    Message::RenameBookmark(page),
+                    22.,
                 ),
-                component::tip(
-                    ui::icon_button(Icon::Close)
-                        .size(button::Size::ExtraSmall)
-                        .on_press(Message::ToggleBookmark(page)),
-                    crate::fl!("pdf-remove-bookmark")
+                actions.icon(
+                    Icon::Close,
+                    crate::fl!("pdf-remove-bookmark"),
+                    Message::ToggleBookmark(page),
+                    22.,
                 ),
-            ]
-            .spacing(4)
-            .align_y(Center)
-            .into()
+            );
+            let current = page == viewer.current;
+            let card = actions.card(
+                row![
+                    container(filled_bookmark()).padding(iced::Padding::default().top(1.)),
+                    column![title, meta].width(Fill).spacing(2),
+                ]
+                .spacing(10),
+                current,
+                current || editing.is_some(),
+                editing
+                    .is_none()
+                    .then_some(Message::Viewer(PdfMessage::GoTo { page, point: None })),
+            );
+            #[cfg(target_os = "macos")]
+            let card = crate::pdf::context_macos::area(
+                card,
+                self.modifiers,
+                Message::SidebarContext(ContextTarget::Bookmark(page)),
+            );
+            card
         });
-        self.sidebar_scroll(
-            component::scroll(column(rows).spacing(2).padding(12).width(Fill)).height(Fill),
-        )
+        let scroll = self.sidebar_scroll(
+            component::scroll(column(rows).spacing(4).padding(12).width(Fill)).height(Fill),
+        );
+        if self.bookmarks.is_empty() {
+            scroll
+        } else {
+            column![
+                sidebar_clear::header(
+                    crate::fl!("bookmarks-count", count = self.bookmarks.len()),
+                    None,
+                    Some(Message::ClearBookmarks),
+                ),
+                scroll
+            ]
+            .into()
+        }
     }
 }
 
@@ -219,22 +236,6 @@ pub(super) fn filled_bookmark<'a>() -> iced::widget::Text<'a> {
     ui::icon::filled(Icon::Bookmark, 15).style(|theme| text::Style {
         color: Some(ui::reading::accent(theme)),
     })
-}
-
-fn fit_title(title: &str, width: f32) -> String {
-    use unicode_segmentation::UnicodeSegmentation;
-    let measure = |text: &str| ui::font::measure(text, Type::BodySmall) * (13. / 12.);
-    if measure(title) <= width {
-        return title.to_owned();
-    }
-    let ends: Vec<_> = title.grapheme_indices(true).map(|(at, _)| at).collect();
-    let count =
-        ends.partition_point(|&at| measure(&format!("{}…", title[..at].trim_end())) <= width);
-    if count == 0 {
-        String::new()
-    } else {
-        format!("{}…", title[..ends[count - 1]].trim_end())
-    }
 }
 
 fn page_title(label: &str) -> String {

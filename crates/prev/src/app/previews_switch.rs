@@ -2,27 +2,29 @@
 //! its own beside the settings file, so the settings file never has to
 //! know about it.
 //!
-//! On is a regular file named `recent-previews` whose content, trimmed, is
-//! exactly `on`. Anything else is off, without a word: no file, a folder,
-//! a link, a pipe, a file too long or saying something else, or any error
-//! reading it. Reading never opens anything that is not a regular file,
-//! opens nonblocking, and reads a few bytes at most.
+//! A missing `recent-previews` file in an existing settings folder defaults
+//! to on. A short regular file saying `on` explicitly enables previews.
+//! Explicit `off`, an invalid entry and a read error all disable previews.
+//! The reader opens regular files without following links or waiting, and
+//! reads only a few bytes.
 //!
-//! The file is written only when the reader flips the switch: on writes it
-//! the crash-safe way, off removes it.
+//! Flipping the switch atomically writes `on\n` or `off\n`.
 
 use std::fs;
-use std::io::{self, Read, Write};
+#[cfg(target_os = "macos")]
+use std::io::Read;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 /// The file's name, in the folder that holds the settings file.
 const FILE_NAME: &str = "recent-previews";
 
 /// The longest file read; `on` with a line ending or spaces fits easily.
+#[cfg(target_os = "macos")]
 const MOST_BYTES: u64 = 16;
 
 /// Where the switch is kept: beside the settings file, in prev's own
-/// folder (`~/Library/Application Support/prev` on macOS).
+/// folder (`~/Library/Application Support/prev-dev` on macOS).
 pub fn default_path() -> Option<PathBuf> {
     prev_store::paths::config_dir().map(|dir| dir.join(FILE_NAME))
 }
@@ -30,32 +32,45 @@ pub fn default_path() -> Option<PathBuf> {
 /// Whether the switch at `path` is on. Only macOS has previews of recent
 /// files, so elsewhere it is always off and nothing is read.
 pub fn is_on(path: &Path) -> bool {
-    cfg!(target_os = "macos") && read(path).unwrap_or(false)
+    read(path).is_ok_and(|choice| choice.enabled)
 }
 
-/// The switch as the file says it, when that can be known: `Ok(false)`
-/// for no file or anything that is not a short regular file saying `on`,
-/// an error when the file or its folder cannot be looked at or read.
+#[derive(Default)]
+struct Choice {
+    enabled: bool,
+    explicit: bool,
+}
+
+/// A missing choice in a known folder defaults to on. If the entry
+/// changes between inspection and open, the read fails closed.
 #[cfg(target_os = "macos")]
-fn read(path: &Path) -> io::Result<bool> {
-    match look(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        other => other,
+fn read(path: &Path) -> io::Result<Choice> {
+    match fs::symlink_metadata(path) {
+        Ok(seen) => look(path, seen),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let enabled = match fs::metadata(parent(path)) {
+                Ok(folder) => folder.is_dir(),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+                Err(error) => return Err(error),
+            };
+            Ok(Choice {
+                enabled,
+                explicit: false,
+            })
+        }
+        Err(error) => Err(error),
     }
 }
 
 #[cfg(target_os = "macos")]
-fn look(path: &Path) -> io::Result<bool> {
+fn look(path: &Path, seen: fs::Metadata) -> io::Result<Choice> {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-    // Darwin's O_NONBLOCK and O_NOFOLLOW, which never change: a pipe put
-    // there after the look below opens without waiting for a writer, and a
-    // link put there does not open at all.
+    // A replaced entry must neither block on a pipe nor follow a link.
     const O_NONBLOCK: i32 = 0x0004;
     const O_NOFOLLOW: i32 = 0x0100;
 
-    let seen = fs::symlink_metadata(path)?;
     if !seen.file_type().is_file() || seen.len() > MOST_BYTES {
-        return Ok(false);
+        return Ok(Choice::default());
     }
     let file = fs::OpenOptions::new()
         .read(true)
@@ -64,16 +79,32 @@ fn look(path: &Path) -> io::Result<bool> {
     // Still the regular file looked at, not something swapped in since.
     let opened = file.metadata()?;
     if !opened.file_type().is_file() || opened.dev() != seen.dev() || opened.ino() != seen.ino() {
-        return Ok(false);
+        return Ok(Choice::default());
     }
     let mut bytes = Vec::new();
     file.take(MOST_BYTES + 1).read_to_end(&mut bytes)?;
-    Ok(bytes.len() as u64 <= MOST_BYTES && std::str::from_utf8(&bytes).map(str::trim) == Ok("on"))
+    if bytes.len() as u64 > MOST_BYTES {
+        return Ok(Choice::default());
+    }
+    Ok(match std::str::from_utf8(&bytes).map(str::trim) {
+        Ok("on") => Choice {
+            enabled: true,
+            explicit: true,
+        },
+        Ok("off") => Choice {
+            enabled: false,
+            explicit: true,
+        },
+        _ => Choice::default(),
+    })
 }
 
 #[cfg(not(target_os = "macos"))]
-fn read(_path: &Path) -> io::Result<bool> {
-    Ok(false)
+fn read(_path: &Path) -> io::Result<Choice> {
+    Ok(Choice {
+        enabled: false,
+        explicit: true,
+    })
 }
 
 /// Why a flip of the switch did not take.
@@ -85,55 +116,49 @@ pub struct Failed {
     pub now: Option<bool>,
 }
 
-/// Turns the switch at `path` on or off. `Ok` only when the write or the
-/// removal went through, every step of it, and the file was then read
-/// back as `on` asks (for off, a missing file).
+/// Turns the switch at `path` on or off. Reports success after writing,
+/// syncing and reading back the choice.
 pub fn set(path: &Path, on: bool) -> Result<(), Failed> {
     let done = write_choice(path, on);
     let now = read(path);
     match (done, now) {
-        (Ok(()), Ok(now)) if now == on => Ok(()),
+        (Ok(()), Ok(now)) if now.explicit && now.enabled == on => Ok(()),
         (Ok(()), Ok(now)) => Err(Failed {
-            error: io::Error::other(format!("{} still reads {now}", path.display())),
-            now: Some(now),
+            error: io::Error::other(format!(
+                "{} did not keep the requested choice",
+                path.display()
+            )),
+            now: Some(now.enabled),
         }),
         // Done, but it cannot be read back: what it says is not known.
         (Ok(()), Err(error)) => Err(Failed { error, now: None }),
         (Err(error), now) => Err(Failed {
             error,
-            now: now.ok(),
+            now: now.ok().map(|choice| choice.enabled),
         }),
     }
 }
 
-fn write_choice(path: &Path, on: bool) -> io::Result<()> {
-    if !on && matches!(fs::symlink_metadata(path), Err(e) if e.kind() == io::ErrorKind::NotFound) {
-        return Ok(());
-    }
-    let parent = path
-        .parent()
+fn parent(path: &Path) -> &Path {
+    path.parent()
         .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+        .unwrap_or(Path::new("."))
+}
+
+fn write_choice(path: &Path, on: bool) -> io::Result<()> {
+    let parent = parent(path);
     // Acquire the directory before the change, so an inaccessible directory
     // cannot produce a successful but unconfirmed durable choice.
     let directory = fs::File::open(parent)?;
-    if on {
-        // Cleanup belongs only to the file we successfully created.
-        let mut temp = tempfile::NamedTempFile::new_in(parent)?;
-        temp.write_all(b"on\n")?;
-        if let Ok(metadata) = fs::symlink_metadata(path)
-            && metadata.is_file()
-        {
-            temp.as_file().set_permissions(metadata.permissions())?;
-        }
-        temp.as_file().sync_all()?;
-        temp.persist(path)?;
-    } else {
-        match fs::remove_file(path) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            result => result?,
-        }
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    temp.write_all(if on { b"on\n" } else { b"off\n" })?;
+    if let Ok(metadata) = fs::symlink_metadata(path)
+        && metadata.is_file()
+    {
+        temp.as_file().set_permissions(metadata.permissions())?;
     }
+    temp.as_file().sync_all()?;
+    temp.persist(path)?;
     directory.sync_all()
 }
 
@@ -148,9 +173,9 @@ mod tests {
     }
 
     #[test]
-    fn only_a_short_regular_file_saying_on_is_on() {
+    fn missing_or_a_short_regular_file_saying_on_is_on() {
         let (dir, path) = switch();
-        assert!(!is_on(&path), "no file");
+        assert!(is_on(&path), "no file");
         for (content, on) in [
             (&b"on"[..], true),
             (b"on\n", true),
@@ -163,6 +188,10 @@ mod tests {
             (b"1", false),
             (b"on on", false),
             (b"off", false),
+            (b"off\n", false),
+            (b"  off ", false),
+            (b"Off", false),
+            (b"OFF", false),
             (b"o\0n", false),
             (b"\xff\xfeon", false),
             (b"on              \n", false),
@@ -230,7 +259,7 @@ mod tests {
     }
 
     #[test]
-    fn flipping_writes_and_removes_only_the_switch() {
+    fn flipping_writes_only_the_switch() {
         let (dir, path) = switch();
         let settings = dir.path().join("prev.toml");
         let text = b"# kept as it is\nrecent-previews = true\ntheme = 'dark'\n";
@@ -243,7 +272,7 @@ mod tests {
         assert!(is_on(&path));
         set(&path, false).unwrap();
         assert!(!is_on(&path));
-        assert!(fs::symlink_metadata(&path).is_err(), "removed");
+        assert_eq!(fs::read(&path).unwrap(), b"off\n");
         set(&path, false).unwrap();
 
         assert_eq!(fs::read(&settings).unwrap(), text);
@@ -252,7 +281,7 @@ mod tests {
             .map(|entry| entry.unwrap().file_name())
             .collect();
         names.sort();
-        assert_eq!(names, ["prev.toml"]);
+        assert_eq!(names, ["prev.toml", "recent-previews"]);
     }
 
     /// Turning it on over a link replaces the link with the switch itself,
@@ -277,20 +306,20 @@ mod tests {
         let failed = set(&path, true).unwrap_err();
         assert_eq!(failed.now, Some(false));
         assert!(!is_on(&path));
-        // Nor can it be removed: that is said, though it reads as off.
+        // An explicit off choice cannot replace the folder either.
         let failed = set(&path, false).unwrap_err();
         assert_eq!(failed.now, Some(false));
 
-        // A folder that cannot be written to.
+        // An off choice in a folder that cannot be written to.
         let (dir, path) = switch();
         let mut permissions = fs::metadata(dir.path()).unwrap().permissions();
         std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o555);
         fs::set_permissions(dir.path(), permissions.clone()).unwrap();
-        let failed = set(&path, true).unwrap_err();
+        let failed = set(&path, false).unwrap_err();
         std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
         fs::set_permissions(dir.path(), permissions).unwrap();
-        assert_eq!(failed.now, Some(false));
-        assert!(!is_on(&path));
+        assert_eq!(failed.now, Some(true));
+        assert!(is_on(&path));
 
         // A missing folder.
         let (dir, _) = switch();
@@ -311,10 +340,10 @@ mod tests {
         assert!(is_on(&path));
     }
 
-    /// Turning it off when it cannot be removed says so, and the switch
+    /// Turning it off when it cannot be written says so, and the switch
     /// stays on, as the file still says.
     #[test]
-    fn a_failed_removal_leaves_the_switch_on() {
+    fn a_failed_off_write_leaves_the_switch_on() {
         let (dir, path) = switch();
         set(&path, true).unwrap();
         let mut permissions = fs::metadata(dir.path()).unwrap().permissions();
@@ -328,7 +357,7 @@ mod tests {
     }
 
     /// The reviewer's case (f579b0a, finding 5): on, then the folder made
-    /// unreadable, then off. The removal fails and the file cannot be
+    /// unreadable, then off. The write fails and the file cannot be
     /// looked at, so it is not known what the next launch will read: the
     /// failure is said, and nothing claims the switch is off. Once the
     /// folder can be read again, the file still says on.
@@ -349,6 +378,6 @@ mod tests {
         // With the folder readable again, turning off works.
         set(&path, false).unwrap();
         assert!(!is_on(&path));
-        assert!(fs::symlink_metadata(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"off\n");
     }
 }

@@ -93,12 +93,12 @@ fn external_change_and_recovery(name: &str, save_first: bool, overwrite: bool) {
     assert_eq!(driver.pdf(id).unwrap().save_state(), SaveState::Failed);
     assert!(!driver.closed.contains(&id));
     driver.send(Message::Pdf(
-        id,
+        driver.prev.doc(id),
         pdf_window::Message::Unsaved(pdf_window::UnsavedChoice::Export),
     ));
     let recovered = dir.path().join("recovered.pdf");
     driver.send(Message::Pdf(
-        id,
+        driver.prev.doc(id),
         pdf_window::Message::Export(pdf_window::ExportMessage::Target(Ok(Some(
             recovered.clone(),
         )))),
@@ -240,7 +240,8 @@ fn step5_quit_keeps_an_edit_in_an_already_settled_window() {
     busy.recv_timeout(AMPLE).unwrap();
     d.quit(wb);
     wait(&mut d, "A settled while B was saving", |d| {
-        !d.prev.closing.contains_key(&wa) && d.pdf(wb).unwrap().save_state() == SaveState::Saving
+        !d.prev.closing.contains_key(&d.prev.doc(wa))
+            && d.pdf(wb).unwrap().save_state() == SaveState::Saving
     });
     d.edit(wa, note("A after Quit began"));
     wait(&mut d, "A's new edit accepted", |d| {
@@ -268,10 +269,16 @@ fn step5_quit_keeps_an_edit_in_an_already_settled_window() {
 }
 
 fn select_second_thumbnail(d: &mut Driver, id: window::Id) {
-    let open = d.prev.shortcut(id, Action::Thumbnails);
+    let open = d.prev.shortcut(d.prev.doc(id), Action::Thumbnails);
     d.add(open);
-    d.send(Message::Pdf(id, pdf_window::Message::ThumbnailPressed(1)));
-    d.send(Message::Pdf(id, pdf_window::Message::ThumbnailsReleased));
+    d.send(Message::Pdf(
+        d.prev.doc(id),
+        pdf_window::Message::ThumbnailPressed(1),
+    ));
+    d.send(Message::Pdf(
+        d.prev.doc(id),
+        pdf_window::Message::ThumbnailsReleased,
+    ));
     assert_eq!(d.pdf(id).unwrap().viewer().unwrap().target_pages(), vec![1]);
 }
 
@@ -297,7 +304,7 @@ fn step5_find_handoff_keeps_the_selected_sheet() {
     let mut d = Driver::new();
     let id = d.open(&path);
     select_second_thumbnail(&mut d, id);
-    let find = d.prev.shortcut(id, Action::Find);
+    let find = d.prev.shortcut(d.prev.doc(id), Action::Find);
     // This key arrives before iced applies Find's widget operations.
     backspace(&mut d, id, Modifiers::default());
     assert!(
@@ -323,7 +330,7 @@ fn search_focus_clears_thumbnail_selection() {
     let id = d.open(&path);
     select_second_thumbnail(&mut d, id);
     d.send(Message::Pdf(
-        id,
+        d.prev.doc(id),
         pdf_window::Message::SearchFocusChanged(true),
     ));
     assert!(
@@ -469,7 +476,10 @@ fn step5_photo_mark_export_and_close() {
         let id = d.open(&path);
         if rotate {
             std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
-            d.send(Message::Image(id, I::Edit(image_window::Edit::RotateRight)));
+            d.send(Message::Image(
+                d.prev.doc(id),
+                I::Edit(image_window::Edit::RotateRight),
+            ));
             let failed = d.run_until(AMPLE, |d| {
                 d.images(id).unwrap().save_state() == SaveState::Failed
             });
@@ -477,7 +487,7 @@ fn step5_photo_mark_export_and_close() {
             assert!(failed, "rotation did not report a genuine failed write");
             assert_eq!(std::fs::read(&path).unwrap(), old);
         }
-        d.send(Message::Image(id, I::ToggleMarkup));
+        d.send(Message::Image(d.prev.doc(id), I::ToggleMarkup));
         wait(&mut d, "markup viewer", |d| {
             d.images(id)
                 .unwrap()
@@ -485,7 +495,7 @@ fn step5_photo_mark_export_and_close() {
                 .is_some_and(|(_, viewer, _)| viewer.is_some())
         });
         d.send(Message::Image(
-            id,
+            d.prev.doc(id),
             I::Markup(
                 0,
                 pdf_window::Message::Edit(EditMessage::Agent(Box::new(note("Grade A")))),
@@ -499,10 +509,10 @@ fn step5_photo_mark_export_and_close() {
                     viewer.is_some_and(|viewer| viewer.edit.selected.is_some())
                 })
         });
-        d.send(Message::Image(id, I::Export));
-        d.send(Message::Image(id, I::ExportFormat("png")));
+        d.send(Message::Image(d.prev.doc(id), I::Export));
+        d.send(Message::Image(d.prev.doc(id), I::ExportFormat("png")));
         d.send(Message::Image(
-            id,
+            d.prev.doc(id),
             I::ExportTarget(Ok(Some((path.clone(), Vec::new())))),
         ));
         let done = prev::fl!("export-done", path = path.display().to_string());

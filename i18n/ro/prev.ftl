@@ -150,15 +150,7 @@ drag-file-pages = Pagini
 drag-file-one-page = { $name } (pagina { $page })
 drag-file-page-range = { $name } (paginile { $first }–{ $last })
 drag-file-image = Imagine
-drop-pdf-title = Adaugi în acest document?
-drop-pdf-body = Adaugi „{ $name }” la sfârșitul acestui document sau îl deschizi într-o fereastră separată?
-drop-pdfs-body = { $count ->
-    [one] Adaugi acest fișier PDF la sfârșitul acestui document sau îl deschizi într-o fereastră separată?
-    [few] Adaugi aceste { $count } fișiere PDF la sfârșitul acestui document sau le deschizi în ferestre separate?
-   *[other] Adaugi aceste { $count } de fișiere PDF la sfârșitul acestui document sau le deschizi în ferestre separate?
 }
-drop-pdf-add = Adaugă la sfârșit
-drop-pdf-open = Deschide separat
 
 ## PDF window
 
@@ -332,13 +324,7 @@ pages-export-stopped = exportul s-a oprit
 
 ## Start window
 
-app-start-hint = Deschide sau trage aici un fișier PDF, o imagine, un desen SVG sau un fișier Markdown.
 app-start-open = Deschide…
-app-start-recent = Recente
-app-start-show-all = Afișează tot
-app-start-recent-files = Fișiere recente
-app-start-search = Caută în fișierele recente
-app-start-no-matches = Nicio potrivire
 app-changed-while-opening = Acest fișier s-a schimbat în timp ce se deschidea, deci s-ar putea să nu fie fișierul arătat de previzualizare.
 app-title-dev = { $title } (dezvoltare)
 app-viewer-missing = { $kind }: acest vizualizator nu este încă gata.
@@ -888,3 +874,36 @@ assistant-problem-other = { $model } nu a răspuns: { $message }
 
 pdf-look-up = Caută „{ $text }” în dicționar
 pdf-open-link = Deschide linkul
+
+app-start-filter = Search recents…
+app-start-heading = Recents
+app-start-view-grid = Grid
+app-start-view-list = List
+app-start-kind-all = All
+app-start-kind-pdfs = PDFs
+app-start-kind-photos = Photos
+app-start-kind-markdown = Markdown
+app-start-type-pdf = PDF
+app-start-type-photo = Photo
+app-start-type-markdown = Markdown
+app-start-type-other = File
+app-start-drop-cue = Drop files anywhere to open
+app-start-clear = Clear Recents
+app-start-clear-title = Clear recent files?
+app-start-clear-body = This empties Cove’s recent files and File › Open Recent. Your files aren’t touched.
+app-start-clear-confirm = Clear
+app-start-menu-open = Open
+app-start-menu-reveal = Show in Finder
+app-start-menu-remove = Remove from Recents
+app-start-no-match = No recent files match “{ $query }”
+app-start-clear-filter = Clear Search
+app-start-modified = Modified { $date }
+app-start-welcome = Welcome to Cove
+app-start-subtitle = Read and mark up PDFs, photos and Markdown.
+app-start-open-file = Open File…
+app-start-drop-here = Drop to open
+app-start-drop-kinds = PDFs, photos and Markdown
+app-start-key-open = Open
+app-start-key-settings = Settings
+app-start-cleared = No recent files
+app-start-yesterday = Yesterday

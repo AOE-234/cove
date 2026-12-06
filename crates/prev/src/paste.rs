@@ -170,7 +170,7 @@ pub fn copy_image(bitmap: &Bitmap) -> Result<(), String> {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{copy_image, mark_pages, read};
+pub use mac::{can_paste_markup, copy_image, mark_pages, read};
 
 /// The macOS general pasteboard, its types named for `choose`: prev's
 /// page marker, images, a copied file's URL and UTF-8 text.
@@ -207,6 +207,17 @@ mod mac {
             .iter()
             .find(|(_, known)| *known == name)
             .map(|(kind, _)| *kind)
+    }
+
+    pub fn can_paste_markup() -> bool {
+        board().types().is_some_and(|types| {
+            types.iter().any(|kind| {
+                pasteboard_type(&kind.to_string()).is_some_and(|name| {
+                    super::TEXT_TYPES.contains(&name)
+                        || super::IMAGE_TYPES.iter().any(|(image, _)| *image == name)
+                })
+            })
+        })
     }
 
     /// Reads the pasteboard. The general pasteboard may be read from any

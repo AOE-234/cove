@@ -57,6 +57,11 @@ impl BookmarkStore {
             .map_or(&[], |entry| entry.bookmarks.as_slice())
     }
 
+    /// Drops only this document's bookmarks.
+    pub fn clear(&mut self, document: &Path) {
+        self.documents.retain(|entry| entry.path != document);
+    }
+
     /// Replaces an existing bookmark's title and reports whether it exists.
     pub fn rename(&mut self, document: &Path, page: usize, title: impl Into<String>) -> bool {
         let Some(bookmark) = self
@@ -160,6 +165,19 @@ mod tests {
             BookmarkStore::default(),
             "empty documents are dropped"
         );
+    }
+
+    #[test]
+    fn clear_removes_only_the_requested_document() {
+        let mut store = BookmarkStore::default();
+        let a = Path::new("/docs/a.pdf");
+        let b = Path::new("/docs/b.pdf");
+        store.toggle(a, 1, "A");
+        store.toggle(a, 2, "A second");
+        store.toggle(b, 0, "B");
+        store.clear(a);
+        assert!(store.get(a).is_empty());
+        assert_eq!(store.get(b)[0].title, "B");
     }
 
     #[test]

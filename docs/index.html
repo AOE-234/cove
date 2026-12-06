@@ -151,7 +151,15 @@
       height: 64px;
       display: block;
       flex-shrink: 0;
+      border-radius: 14px;
     }
+    .app-icon-dark { display: none; }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) .app-icon-light { display: none; }
+      :root:not([data-theme="light"]) .app-icon-dark { display: block; }
+    }
+    :root[data-theme="dark"] .app-icon-light { display: none; }
+    :root[data-theme="dark"] .app-icon-dark { display: block; }
 
     .app-id h1 {
       margin: 0 0 2px;
@@ -599,15 +607,16 @@
       <div class="intro">
         <div class="app-row">
           <div class="app-id">
-            <img class="app-icon" src="screenshots/cove-icon.png" alt="Cove app icon" width="64" height="64" />
+            <img class="app-icon app-icon-light" src="screenshots/cove-icon.png" alt="Cove app icon" width="64" height="64" />
+            <img class="app-icon app-icon-dark" src="screenshots/cove-icon-dark.png" alt="Cove dark mode app icon" width="64" height="64" />
             <div>
               <h1>Cove</h1>
               <p>A warm, fast PDF, photo, and note reader for Mac.</p>
             </div>
           </div>
           <div class="download-block">
-            <a class="dl-btn" href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.3.0-arm64.dmg">Download for Mac</a>
-            <span class="dl-meta">Free · Apple Silicon (M1–M5) · v0.3</span>
+            <a class="dl-btn" href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.6.0-arm64.dmg">Download for Mac</a>
+            <span class="dl-meta">Free · Apple Silicon (M1–M5) · v0.6</span>
           </div>
         </div>
 
@@ -634,37 +643,51 @@
         <h2>Little touches that make everyday reading nicer</h2>
         <div class="things-list">
           <div class="thing">
-            <h3>A real Eraser &amp; quiet notes</h3>
-            <p>Click or swipe with the Eraser beside the Pen to lift markup right off the page — with full Undo. Sticky notes use small coral pins and a warm paper card (<kbd>⌘↩</kbd> saves and closes) instead of giant yellow boxes.</p>
+            <h3>A real Eraser, wrapped notes &amp; mini folders</h3>
+            <p>Click or swipe with the Eraser beside the Pen to lift markup right off the page — with full Undo. Sticky notes use small coral pins, optional wrapped titles, quick edit/delete buttons, one-step Clear All Undo, and optional mini folders stored safely outside your PDFs.</p>
+          </div>
+
+          <div class="thing">
+            <h3>Document tabs, Start page &amp; drop-anywhere</h3>
+            <p>Keep multiple PDFs open in clean tabs, drop a PDF anywhere onto an open window to open a new tab (or onto thumbnails to insert pages), and jump back into work from Cove’s redesigned Start page with real page and photo previews.</p>
           </div>
 
           <div class="thing">
             <h3>Built for mouse &amp; trackpad users alike</h3>
-            <p>Hold <kbd>⌘</kbd> and scroll with a regular mouse to zoom smoothly right at your pointer, or middle-click any word to pop open Apple’s built-in Dictionary without needing a trackpad.</p>
+            <p>Hold <kbd>⌘</kbd> and scroll with a regular mouse to zoom smoothly right at your pointer, middle-click any word to pop open Apple’s built-in Dictionary, or right-click anywhere across pages, notes, bookmarks, and thumbnails.</p>
           </div>
 
           <div class="thing">
-            <h3>Smarter bookmarks &amp; auto Contents</h3>
-            <p>Bookmarks automatically name themselves from the page heading or first line instead of “Page 25,” and rename inline. Even PDFs missing a formal outline can build clickable Contents from a hyperlinked contents page.</p>
+            <h3>Smarter bookmarks, Custom Share &amp; direct drag</h3>
+            <p>Bookmarks wrap in full, auto-name from headings, and rename inline. Drag buttons right on the reading bar, drag thumbnail stacks sideways to Finder, and add favorite Mac or web apps right into Cove’s Share menu.</p>
           </div>
 
           <div class="thing">
-            <h3>Direct toolbar editing &amp; page drag-out</h3>
-            <p>Drag buttons right on the reading bar to arrange your tools, and drag selected page thumbnails sideways onto your Desktop or Finder to spin off a new PDF with your live edits inside.</p>
-          </div>
-
-          <div class="thing">
-            <h3>PDFs, photos &amp; Markdown in one calm app</h3>
-            <p>Open PDFs, iPhone HEIC photos, and Markdown files in Cove’s warm Paper light mode or Espresso dark mode, with your favorite Mac AI app (or a built-in side panel) one click away.</p>
+            <h3>PDFs, photos &amp; Markdown in matching Light &amp; Dark</h3>
+            <p>Open PDFs, iPhone HEIC photos, and Markdown files in Cove’s warm Paper light mode or Espresso dark mode — complete with a native Light/Dark Mac icon and your favorite AI app one click away.</p>
           </div>
 
           <div class="thing">
             <h3>Safe saving built in</h3>
-            <p>Cove finishes saving before closing or sharing, checks every PDF before replacing the original, keeps your Mac tags and creation dates, and refuses to overwrite a file another app replaced behind the scenes.</p>
+            <p>Cove finishes saving before closing, quitting, or sharing, checks every PDF before replacing the original, keeps your Mac tags and creation dates, and refuses to overwrite a file another app replaced behind the scenes.</p>
           </div>
         </div>
 
         <div class="gallery">
+          <figure class="shot">
+            <div class="shot-frame">
+              <img src="screenshots/start-recents-light.png" alt="Cove Start page recent files grid with live page and photo previews in light mode" />
+            </div>
+            <figcaption><strong>Start page in light mode</strong> — live page and photo previews, Grid/List views, and instant search</figcaption>
+          </figure>
+
+          <figure class="shot">
+            <div class="shot-frame">
+              <img src="screenshots/start-recents-dark.png" alt="Cove Start page recent files grid in dark espresso mode" />
+            </div>
+            <figcaption><strong>Espresso dark mode</strong> — matching warm surfaces and native Espresso Glass dark icon</figcaption>
+          </figure>
+
           <figure class="shot">
             <div class="shot-frame">
               <img src="screenshots/bar-windowed-900-light.png" alt="Cove in warm paper light mode with Table of Contents" />
@@ -676,7 +699,7 @@
             <div class="shot-frame">
               <img src="screenshots/bar-fullscreen-1512-dark.png" alt="Cove full-screen reading bar in dark espresso mode" />
             </div>
-            <figcaption><strong>Espresso dark mode</strong> — warm full-screen reading for late nights</figcaption>
+            <figcaption><strong>Full-screen reading</strong> — distraction-free bar for late nights</figcaption>
           </figure>
 
           <figure class="shot">
@@ -690,7 +713,7 @@
             <div class="shot-frame">
               <img src="screenshots/more-menu-light.png" alt="Cove More menu showing Page layout, Bookmarks, Page tools, Customize Toolbar, and Share" />
             </div>
-            <figcaption><strong>Everything tidy under ⋯</strong> — One or Two pages, smart Bookmarks, Page tools, and Customize Toolbar</figcaption>
+            <figcaption><strong>Everything tidy under ⋯</strong> — One or Two pages, smart Bookmarks, pinned Page tools, and Customize Toolbar</figcaption>
           </figure>
         </div>
       </section>

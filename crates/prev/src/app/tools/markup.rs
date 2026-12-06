@@ -4,7 +4,7 @@
 //! as any edit does. Positions are in page points, from the page's top-left
 //! corner.
 
-use iced::{Task, window};
+use iced::Task;
 use prev::control::Error;
 use prev::pdf::markup::{self, Shape};
 use prev::pdf::viewer::PdfViewer;
@@ -19,7 +19,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::read::{answered, display, failed, invalid, off_thread};
-use super::{Answer, Kind, Output, Tool, number, reply, tool};
+use super::{Answer, DocId, Kind, Output, Tool, reply, tool};
 use crate::app::{Message, Prev};
 
 pub(super) fn tools() -> Vec<Tool> {
@@ -102,7 +102,8 @@ enum Style {
 #[serde(deny_unknown_fields)]
 struct Highlight {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// The page, from 1.
     page: usize,
     /// Text to mark wherever it appears on the page, ignoring case.
@@ -126,7 +127,8 @@ struct Highlight {
 #[serde(deny_unknown_fields)]
 struct AddNote {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// The page, from 1.
     page: usize,
     /// Points from the page's left edge to the note's left edge.
@@ -143,7 +145,8 @@ struct AddNote {
 #[serde(deny_unknown_fields)]
 struct AddTextBox {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// The page, from 1.
     page: usize,
     /// Points from the page's left edge to the box's left edge.
@@ -181,7 +184,8 @@ enum ShapeName {
 #[serde(deny_unknown_fields)]
 struct AddShape {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// The page, from 1.
     page: usize,
     shape: ShapeName,
@@ -202,7 +206,8 @@ struct AddShape {
 #[serde(deny_unknown_fields)]
 struct EditAnnotation {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// The annotation's page, from 1.
     page: usize,
     /// The annotation's id.
@@ -222,7 +227,8 @@ struct EditAnnotation {
 #[serde(deny_unknown_fields)]
 struct DeleteAnnotation {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// The annotation's page, from 1.
     page: usize,
     /// The annotation's id.
@@ -233,7 +239,8 @@ struct DeleteAnnotation {
 #[serde(deny_unknown_fields)]
 struct AddRedaction {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// The page, from 1.
     page: usize,
     /// The box [x0, y0, x1, y1] to mark.
@@ -285,7 +292,7 @@ pub(super) fn area([x0, y0, x1, y1]: [f32; 4]) -> Rect {
 
 /// The window a markup tool acts on, with its viewer and page index.
 pub(super) struct Target<'a> {
-    pub(super) id: window::Id,
+    pub(super) id: DocId,
     pub(super) viewer: &'a PdfViewer,
     pub(super) page: usize,
     pub(super) route: Route,
@@ -305,13 +312,13 @@ pub(crate) enum Route {
 /// Where a markup tool's edit goes, kept once the window is let go.
 #[derive(Clone, Copy)]
 pub(super) struct Place {
-    id: window::Id,
+    id: DocId,
     page: usize,
     route: Route,
 }
 
 impl Place {
-    pub(super) fn id(self) -> window::Id {
+    pub(super) fn id(self) -> DocId {
         self.id
     }
 
@@ -351,11 +358,11 @@ impl Target<'_> {
 impl Prev {
     pub(super) fn markup_target(
         &self,
-        window: Option<u64>,
+        window: Option<DocId>,
         page: usize,
         tool: &str,
     ) -> Result<Target<'_>, Error> {
-        let id = self.tool_window(window)?;
+        let id = self.tool_doc(window)?;
         if let (_, super::read::Shown::Image(images)) = self.shown(window)? {
             let (index, viewer, scale) = images.agent_markup().ok_or_else(|| {
                 invalid(
@@ -391,17 +398,14 @@ impl Prev {
     /// Makes `edits` in window `id`'s PDF, then answers with `output`.
     pub(in crate::app) fn agent_markup(
         &mut self,
-        id: window::Id,
+        id: DocId,
         route: Route,
         answer: &Answer,
         edits: Vec<AgentEdit>,
         output: Output,
     ) -> Task<Message> {
-        if !self.windows.contains_key(&id) {
-            return reply(
-                answer,
-                Err(invalid(format!("Window {} closed.", number(id)))),
-            );
+        if let Err(error) = self.require_active_doc(id) {
+            return reply(answer, Err(error));
         }
         let tasks: Vec<_> = edits
             .into_iter()
@@ -422,7 +426,7 @@ impl Prev {
 
 /// Answers once `work` finds the edits to make in window `id`.
 pub(super) fn later_edits(
-    id: window::Id,
+    id: DocId,
     route: Route,
     answer: &Answer,
     work: impl Future<Output = Result<(Vec<AgentEdit>, Output), Error>> + Send + 'static,
@@ -544,7 +548,7 @@ fn ids(edits: &[AgentEdit]) -> Vec<String> {
 }
 
 fn highlight(app: &mut Prev, input: Highlight, answer: &Answer) -> Task<Message> {
-    let target = match app.markup_target(input.window, input.page, "highlight") {
+    let target = match app.markup_target(input.doc, input.page, "highlight") {
         Ok(target) => target,
         Err(error) => return reply(answer, Err(error)),
     };
@@ -627,7 +631,7 @@ fn highlight(app: &mut Prev, input: Highlight, answer: &Answer) -> Task<Message>
 }
 
 fn add_note(app: &mut Prev, input: AddNote, answer: &Answer) -> Task<Message> {
-    let target = match app.markup_target(input.window, input.page, "add_note") {
+    let target = match app.markup_target(input.doc, input.page, "add_note") {
         Ok(target) => target,
         Err(error) => return reply(answer, Err(error)),
     };
@@ -660,7 +664,7 @@ fn added(app: &mut Prev, place: Place, annotation: Annotation, answer: &Answer) 
 }
 
 fn add_text_box(app: &mut Prev, input: AddTextBox, answer: &Answer) -> Task<Message> {
-    let target = match app.markup_target(input.window, input.page, "add_text_box") {
+    let target = match app.markup_target(input.doc, input.page, "add_text_box") {
         Ok(target) => target,
         Err(error) => return reply(answer, Err(error)),
     };
@@ -696,7 +700,7 @@ fn add_text_box(app: &mut Prev, input: AddTextBox, answer: &Answer) -> Task<Mess
 }
 
 fn add_shape(app: &mut Prev, input: AddShape, answer: &Answer) -> Task<Message> {
-    let target = match app.markup_target(input.window, input.page, "add_shape") {
+    let target = match app.markup_target(input.doc, input.page, "add_shape") {
         Ok(target) => target,
         Err(error) => return reply(answer, Err(error)),
     };
@@ -745,7 +749,7 @@ fn add_shape(app: &mut Prev, input: AddShape, answer: &Answer) -> Task<Message> 
 /// gives for it.
 fn with_annotation(
     app: &mut Prev,
-    window: Option<u64>,
+    window: Option<DocId>,
     page: usize,
     id: String,
     tool: &str,
@@ -778,7 +782,7 @@ fn with_annotation(
 
 fn edit_annotation(app: &mut Prev, input: EditAnnotation, answer: &Answer) -> Task<Message> {
     let EditAnnotation {
-        window,
+        doc: window,
         page,
         id,
         text,
@@ -850,7 +854,7 @@ fn edit_annotation(app: &mut Prev, input: EditAnnotation, answer: &Answer) -> Ta
 fn delete_annotation(app: &mut Prev, input: DeleteAnnotation, answer: &Answer) -> Task<Message> {
     with_annotation(
         app,
-        input.window,
+        input.doc,
         input.page,
         input.id,
         "delete_annotation",
@@ -863,7 +867,7 @@ fn delete_annotation(app: &mut Prev, input: DeleteAnnotation, answer: &Answer) -
 }
 
 fn add_redaction(app: &mut Prev, input: AddRedaction, answer: &Answer) -> Task<Message> {
-    let target = match app.markup_target(input.window, input.page, "add_redaction") {
+    let target = match app.markup_target(input.doc, input.page, "add_redaction") {
         Ok(target) => target,
         Err(error) => return reply(answer, Err(error)),
     };

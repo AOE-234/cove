@@ -37,6 +37,7 @@ fn fixture(name: &str) -> (tempfile::TempDir, Prev, start::preview::Key, Snapsho
         start::preview::Made::Picture(
             iced::widget::image::Handle::from_rgba(1, 1, vec![10, 20, 30, 255]),
             snap.hash,
+            0,
         ),
         true,
     );
@@ -103,11 +104,13 @@ fn one_click_uses_the_tile_loader_and_a_duplicate_does_not_open_another_window()
     assert_eq!(CHECKS.with_borrow(Vec::len), 1);
     let opening = after_click(&mut p, &k, &s, first);
     let msg = image_loaded(opening);
-    let id = p.window_showing(&k.path).unwrap();
+    let id = p.tab_showing(&k.path).unwrap();
     assert!(matches!(&msg,Message::Image(w,image_window::Message::Loaded(0,_,Ok(_))) if *w==id));
     let loaded = p.update(msg);
     finish(&mut p, &k, Some(s), loaded);
-    assert!(p.windows[&id].preview_open.is_none() && p.windows[&id].preview_notice.is_none());
+    assert!(
+        p.tab(id).unwrap().preview_open.is_none() && p.tab(id).unwrap().preview_notice.is_none()
+    );
     let _ = p.update(Message::External(External::OpenPaths(vec![k.path.clone()])));
     assert_eq!(p.windows.len(), 2);
     assert!(CHECKS.with_borrow(Vec::is_empty));
@@ -128,11 +131,11 @@ fn a_stale_picture_opens_nothing_and_the_tile_opens_the_replacement() {
         let keys = next(recheck, |m| matches!(m, Message::StartRechecked(..)));
         let _ = p.update(keys);
         assert_eq!(p.previews.running(), [(k.clone(), false)]);
-        assert!(p.window_showing(&k.path).is_none());
+        assert!(p.tab_showing(&k.path).is_none());
         assert!(p.previews.tile_revealed(&k.path));
         let opening = p.update(Message::External(External::OpenPaths(vec![k.path.clone()])));
         let _ = image_loaded(opening);
-        let w = &p.windows[&p.window_showing(&k.path).unwrap()];
+        let w = p.tab(p.tab_showing(&k.path).unwrap()).unwrap();
         assert!(w.preview_open.is_none() && w.preview_notice.is_none());
         assert!(CHECKS.with_borrow(Vec::is_empty));
     }
@@ -143,6 +146,7 @@ fn two_open_windows_keep_their_checks_after_the_switch_turns_off() {
     let (_dir, mut p, k, a) = fixture("first.png");
     let (_other, _, j, b) = fixture("second.png");
     p.recent_files.push(start::RecentFile {
+        modified: None,
         path: j.path.clone(),
         preview: Some(j.clone()),
     });
@@ -151,8 +155,8 @@ fn two_open_windows_keep_their_checks_after_the_switch_turns_off() {
     let first = after_click(&mut p, &k, &a, first);
     let second = after_click(&mut p, &j, &b, second);
     let (wa, wb) = (
-        p.window_showing(&k.path).unwrap(),
-        p.window_showing(&j.path).unwrap(),
+        p.tab_showing(&k.path).unwrap(),
+        p.tab_showing(&j.path).unwrap(),
     );
     p.recent_previews = false;
     let _ = p.previews_switched();
@@ -163,17 +167,17 @@ fn two_open_windows_keep_their_checks_after_the_switch_turns_off() {
     finish(&mut p, &j, Some(changed), second);
     finish(&mut p, &k, Some(a), first);
     assert_eq!(
-        p.windows[&wb].preview_notice,
+        p.tab(wb).unwrap().preview_notice,
         Some(prev::fl!("app-changed-while-opening"))
     );
-    assert!(p.windows[&wa].preview_notice.is_none());
+    assert!(p.tab(wa).unwrap().preview_notice.is_none());
     let _ = p.update(Message::NoticeExpired(
         wb,
         prev::fl!("app-changed-while-opening"),
     ));
-    assert!(p.windows[&wb].preview_notice.is_some());
+    assert!(p.tab(wb).unwrap().preview_notice.is_some());
     let _ = p.update(Message::DismissPreviewNotice(wb));
-    assert!(p.windows[&wb].preview_notice.is_none());
+    assert!(p.tab(wb).unwrap().preview_notice.is_none());
 }
 
 #[test]
@@ -182,7 +186,7 @@ fn open_failure_timeout_and_check_read_failure_report_in_the_bound_window() {
         let (_dir, mut p, k, s) = fixture("student.png");
         let task = click(&mut p, &k, &s);
         let opening = after_click(&mut p, &k, &s, task);
-        let id = p.window_showing(&k.path).unwrap();
+        let id = p.tab_showing(&k.path).unwrap();
         match how {
             "failure" => {
                 // The image's own load, failing.
@@ -204,7 +208,7 @@ fn open_failure_timeout_and_check_read_failure_report_in_the_bound_window() {
                 finish(&mut p, &k, None, task);
             }
         }
-        assert!(p.windows[&id].preview_notice.is_some(), "{how}");
+        assert!(p.tab(id).unwrap().preview_notice.is_some(), "{how}");
     }
 }
 
@@ -225,7 +229,7 @@ fn password_prompt_checks_now_and_waits_for_unlock_before_watching_the_page() {
     drop(doc);
     std::fs::write(&k.path, encrypted).unwrap();
     let opening = after_click(&mut p, &k, &s, click);
-    let id = p.window_showing(&k.path).unwrap();
+    let id = p.tab_showing(&k.path).unwrap();
     let message = next(opening, |m| {
         matches!(
             m,
@@ -240,7 +244,9 @@ fn password_prompt_checks_now_and_waits_for_unlock_before_watching_the_page() {
     // production sees the actual changed bytes in the separate helper test.
     finish(&mut p, &k, Some(s), task);
     let _ = p.update(Message::OpenTimedOut(id));
-    assert!(p.windows[&id].preview_open.is_some() && p.windows[&id].preview_notice.is_none());
+    assert!(
+        p.tab(id).unwrap().preview_open.is_some() && p.tab(id).unwrap().preview_notice.is_none()
+    );
     for (password, ok) in [("wrong", false), ("fixture", true)] {
         let _ = p.update(Message::Pdf(
             id,
@@ -270,8 +276,8 @@ fn switch_off_or_plain_tile_click_never_schedules_a_check() {
         let opening = p.update(Message::External(External::OpenPaths(vec![k.path.clone()])));
         let msg = image_loaded(opening);
         let _ = p.update(msg);
-        let id = p.window_showing(&k.path).unwrap();
-        assert!(p.windows[&id].preview_open.is_none());
+        let id = p.tab_showing(&k.path).unwrap();
+        assert!(p.tab(id).unwrap().preview_open.is_none());
         assert!(CHECKS.with_borrow(Vec::is_empty));
     }
 }
@@ -291,7 +297,7 @@ fn check_first_draw(old_zoom: bool, change: &str) {
     let (_dir, mut p, k, s) = fixture("student.pdf");
     let click = click(&mut p, &k, &s);
     let opening = after_click(&mut p, &k, &s, click);
-    let id = p.window_showing(&k.path).unwrap();
+    let id = p.tab_showing(&k.path).unwrap();
     let ready = next(opening, |m| {
         matches!(m, Message::Pdf(_, pdf_window::Message::Opened(Ok(_))))
     });
@@ -319,7 +325,7 @@ fn check_first_draw(old_zoom: bool, change: &str) {
     .unwrap();
     let mut draw = |app: &Prev| {
         let mut ui = UserInterface::build(
-            app.view(id),
+            app.view(app.locate(id).unwrap().0),
             Size::new(800., 700.),
             Default::default(),
             &mut renderer,
@@ -391,8 +397,11 @@ fn check_first_draw(old_zoom: bool, change: &str) {
     });
     assert!(matches!(&answer,Message::OpenChecked(_,Stage::Drawn,ok) if *ok==(change=="none")));
     let _ = p.update(answer);
-    assert!(p.windows[&id].preview_open.is_none());
-    assert_eq!(p.windows[&id].preview_notice.is_some(), change != "none");
+    assert!(p.tab(id).unwrap().preview_open.is_none());
+    assert_eq!(
+        p.tab(id).unwrap().preview_notice.is_some(),
+        change != "none"
+    );
 }
 
 #[test]
@@ -412,7 +421,8 @@ fn pictured_and_tile_activations_send_the_same_open_and_load_messages() {
                 key.path.clone(),
             ])))
         };
-        let doc = app.window_showing(&key.path).unwrap();
+        let tab = app.tab_showing(&key.path).unwrap();
+        let (doc, _) = app.locate(tab).unwrap();
         let mut stream = iced_runtime::task::into_stream(task).unwrap();
         // Acknowledge the ordinary window action without creating a native window.
         let mut trace = block_on(async {
@@ -436,7 +446,7 @@ fn pictured_and_tile_activations_send_the_same_open_and_load_messages() {
                         id,
                         image_window::Message::Loaded(index, _, Ok(img)),
                     )) => {
-                        assert_eq!(id, doc);
+                        assert_eq!(id, tab);
                         events.push(format!("loaded {index} {}x{}", img.width, img.height));
                     }
                     _ => {}
@@ -469,7 +479,8 @@ fn s2_requires_the_pictured_identity_and_digest_independently() {
         }
         finish(&mut app, &key, Some(after), loaded);
         assert!(
-            app.windows[&app.window_showing(&key.path).unwrap()]
+            app.tab(app.tab_showing(&key.path).unwrap())
+                .unwrap()
                 .preview_notice
                 .is_some()
         );
@@ -494,7 +505,7 @@ fn the_stale_message_leaves_every_row_where_it_was() {
     let (width, height) = (640., 440.);
     let mut p = bare(true);
     let id = start_window(&mut p);
-    p.start_mut(id).unwrap().all = true;
+    p.settings.start_view = prev_store::settings::StartView::List;
     for i in 0..5 {
         let path = root.join(format!("class-{i}.png"));
         std::fs::write(&path, PIXEL).unwrap();
@@ -505,10 +516,12 @@ fn the_stale_message_leaves_every_row_where_it_was() {
             start::preview::Made::Picture(
                 iced::widget::image::Handle::from_rgba(1, 1, vec![211, 31, 53, 255]),
                 None,
+                0,
             ),
             true,
         );
         p.recent_files.push(start::RecentFile {
+            modified: None,
             path,
             preview: Some(k),
         });
@@ -517,7 +530,7 @@ fn the_stale_message_leaves_every_row_where_it_was() {
     let mut cache = Cache::default();
     // Which file a click at the middle of each line of the window opens.
     let mut hits = |p: &Prev| -> Vec<Option<PathBuf>> {
-        let s = match &p.windows[&id].content {
+        let s = match &p.windows[&id].active_tab().content {
             Content::Start(s) => s,
             _ => unreachable!(),
         };
@@ -548,8 +561,8 @@ fn the_stale_message_leaves_every_row_where_it_was() {
                     &mut msgs,
                 );
                 msgs.into_iter().find_map(|m| match m {
-                    Message::StartOpenShown(k, _) => Some(k.path),
-                    Message::External(External::OpenPaths(ps)) => ps.first().cloned(),
+                    Message::StartOpenPicture(origin, k, _) if origin == id => Some(k.path),
+                    Message::StartOpen(origin, path) if origin == id => Some(path),
                     _ => None,
                 })
             })
@@ -603,9 +616,13 @@ fn a_press_never_opens_the_file_that_moved_under_the_pointer() {
         let case = format!("all={all}, pictured={pictured}");
         let mut app = bare(pictured);
         let id = start_window(&mut app);
-        app.start_mut(id).unwrap().all = all;
+        app.settings.start_view = if all {
+            prev_store::settings::StartView::List
+        } else {
+            prev_store::settings::StartView::Grid
+        };
         app.recent_reads = 2;
-        let _ = app.set_recent_files(files.clone(), false);
+        let _ = app.set_recent_files(files.clone());
         let picture = |app: &mut Prev, shade: u8| {
             let keys: Vec<_> = app
                 .recent_files
@@ -619,6 +636,7 @@ fn a_press_never_opens_the_file_that_moved_under_the_pointer() {
                     start::preview::Made::Picture(
                         iced::widget::image::Handle::from_rgba(1, 1, vec![shade, 11, 19, 255]),
                         Some([shade; 32]),
+                        0,
                     ),
                     true,
                 );
@@ -634,7 +652,7 @@ fn a_press_never_opens_the_file_that_moved_under_the_pointer() {
         }
         // The files the window asks to open after `events` at height `y`.
         let mut frame = |app: &Prev, cache: &mut Cache, events: &[iced::mouse::Event], y| {
-            let Content::Start(start) = &app.windows[&id].content else {
+            let Content::Start(start) = &app.windows[&id].active_tab().content else {
                 panic!("no start window")
             };
             let mut frame = UserInterface::build(
@@ -643,7 +661,8 @@ fn a_press_never_opens_the_file_that_moved_under_the_pointer() {
                 std::mem::take(cache),
                 &mut renderer,
             );
-            let cursor = iced::mouse::Cursor::Available(iced::Point::new(320., y));
+            let cursor =
+                iced::mouse::Cursor::Available(iced::Point::new(if all { 320. } else { 450. }, y));
             frame.draw(&mut renderer, &Theme::Light, &Default::default(), cursor);
             let mut out = Vec::new();
             let events: Vec<_> = events.iter().cloned().map(iced::Event::Mouse).collect();
@@ -657,8 +676,8 @@ fn a_press_never_opens_the_file_that_moved_under_the_pointer() {
             *cache = frame.into_cache();
             out.into_iter()
                 .filter_map(|m| match m {
-                    Message::External(External::OpenPaths(paths)) => paths.into_iter().next(),
-                    Message::StartOpenShown(k, _) => Some(k.path),
+                    Message::StartOpen(origin, path) if origin == id => Some(path),
+                    Message::StartOpenPicture(origin, k, _) if origin == id => Some(k.path),
                     _ => None,
                 })
                 .collect::<Vec<_>>()
@@ -694,7 +713,7 @@ fn a_press_never_opens_the_file_that_moved_under_the_pointer() {
                 files[3].clone(),
             ]
         };
-        let _ = app.update(Message::RecentFilesRead(2, Some((changed, false))));
+        let _ = app.update(Message::RecentFilesRead(2, Some(changed)));
         assert_eq!(
             frame(&app, &mut cache, &[release], y),
             Vec::<PathBuf>::new(),

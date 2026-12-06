@@ -10,9 +10,9 @@ use prev::ui::component::Backdrop;
 use prev::ui::dir::row;
 use prev::ui::{self, Icon, Type, component, style};
 use prev::{column, row};
-use prev_store::settings::Appearance;
 #[cfg(target_os = "macos")]
 use prev_store::settings::AssistantMode;
+use prev_store::settings::{Appearance, ColorChoice};
 
 use iced::window;
 
@@ -116,7 +116,7 @@ impl Prev {
         ]
         .spacing(12);
         let mut content = match self.settings_tab {
-            SettingsTab::General => self.general_settings(),
+            SettingsTab::General => self.general_settings(id),
             SettingsTab::Appearance => self.appearance_settings(),
             SettingsTab::Assistant => self.assistant_settings(id),
             SettingsTab::Agents => self.agent_settings(),
@@ -130,11 +130,11 @@ impl Prev {
                 ui::styled(error, Type::BodyMedium).style(style::error_text),
             ));
         }
-        let version = "0.3";
+        let version = "0.6";
         let build = prev::fl!(
             "settings-version",
             version = version,
-            build = concat!("Build 3 · ", env!("COVE_BUILT_DATE"))
+            build = concat!("Build 6 · ", env!("COVE_BUILT_DATE"))
         );
         let footer = container(ui::styled(build, Type::BodySmall).style(style::on_surface_variant))
             .padding(iced::Padding {
@@ -151,6 +151,15 @@ impl Prev {
             .get(&id)
             .map_or(DIALOG_HEIGHT, |window| window.size.height);
         let height = (window_height - 48.0).clamp(240.0, DIALOG_HEIGHT);
+        let settings_scroll = component::scroll(container(content).padding(iced::Padding {
+            top: 16.,
+            right: 24.,
+            bottom: 8.,
+            left: 24.,
+        }))
+        .height(Fill);
+        #[cfg(target_os = "macos")]
+        let settings_scroll = settings_scroll.id(settings_scroll_id(id));
         let card = container(column![
             container(header).padding(iced::Padding {
                 top: 24.0,
@@ -158,15 +167,7 @@ impl Prev {
                 bottom: 0.0,
                 left: 24.0,
             }),
-            container(component::scroll(container(content).padding(
-                iced::Padding {
-                    top: 16.0,
-                    right: 24.0,
-                    bottom: 8.0,
-                    left: 24.0,
-                }
-            )))
-            .height(Fill),
+            settings_scroll,
             footer,
         ])
         .width(Length::Fixed(520.0))
@@ -186,8 +187,19 @@ impl Prev {
     }
 
     /// Languages and the default app.
-    fn general_settings(&self) -> iced::widget::Column<'_, Message> {
-        column![
+    fn general_settings(&self, _id: window::Id) -> iced::widget::Column<'_, Message> {
+        let choice = |label, tabs| {
+            ui::button(Kind::Tonal, label)
+                .selected(self.settings.open_in_tabs == tabs)
+                .on_press(Message::OpenInTabs(tabs))
+        };
+        let content = column![
+            component::section(prev::fl!("settings-open-files-in")),
+            row![
+                choice(prev::fl!("settings-open-files-tabs"), true),
+                choice(prev::fl!("settings-open-files-windows"), false),
+            ]
+            .spacing(8),
             component::section(prev::fl!("settings-language")),
             self.language_field(),
             component::section(prev::fl!("settings-input-language")),
@@ -199,7 +211,84 @@ impl Prev {
             component::section(prev::fl!("settings-default-app")),
             self.default_app_view(),
         ]
-        .spacing(12)
+        .spacing(12);
+        #[cfg(target_os = "macos")]
+        let content = content.push(self.share_settings(_id));
+        content
+    }
+
+    #[cfg(target_os = "macos")]
+    fn share_settings(&self, id: window::Id) -> Element<'_, Message> {
+        use prev::share_macos::{AppKind, app_kind, app_name};
+        let mut items = column![
+            component::section(prev::fl!("settings-share-menu")),
+            ui::aligned(
+                ui::styled(prev::fl!("settings-share-note"), Type::BodyMedium)
+                    .style(style::on_surface_variant)
+            ),
+        ]
+        .spacing(8);
+        for path in &self.settings.share_apps {
+            let kind = app_kind(path);
+            let present = kind != AppKind::Missing;
+            let icon = iced::widget::lazy((path.clone(), present), |(path, present)| {
+                if *present && let Some(png) = prev::share_macos::app_icon_png(path) {
+                    return Element::from(
+                        iced::widget::image(iced::widget::image::Handle::from_bytes(png))
+                            .width(24)
+                            .height(24),
+                    );
+                }
+                Element::from(
+                    ui::icon::icon(Icon::BrokenImage, 24).style(style::on_surface_variant),
+                )
+            });
+            let name = app_name(path);
+            use iced::widget::text;
+            let detail = match kind {
+                AppKind::Web => Some(prev::fl!("settings-share-web", app = name.as_str())),
+                AppKind::Browser => Some(prev::fl!("settings-share-browser")),
+                AppKind::Missing => Some(prev::fl!("settings-share-missing")),
+                AppKind::Ordinary => None,
+            };
+            let mut labels = column![text(name).size(13).style(|theme| text::Style {
+                color: Some(ui::Scheme::of(theme).on_surface)
+            })]
+            .width(Fill);
+            if let Some(detail) = detail {
+                labels = labels.push(text(detail).size(11.5).style(if present {
+                    style::on_surface_variant
+                } else {
+                    style::error_text
+                }));
+            }
+            items = items.push(
+                row![
+                    icon,
+                    labels,
+                    ui::button(Kind::Text, prev::fl!("settings-share-remove"))
+                        .on_press(Message::RemoveShareApp(path.clone())),
+                ]
+                .spacing(10)
+                .align_y(Center)
+                .height(40),
+            );
+        }
+        container(
+            items
+                .push(
+                    ui::with_icon(Kind::Tonal, Icon::Add, prev::fl!("settings-share-add"))
+                        .on_press(Message::PickShareApps),
+                )
+                .push(ui::aligned(
+                    iced::widget::text(prev::fl!("settings-share-picker-hint"))
+                        .size(11.5)
+                        .style(style::on_surface_variant),
+                )),
+        )
+        .id(share_section_id(id))
+        .width(Fill)
+        .into()
     }
 
     /// Light or dark, colors, and how windows look and move.
@@ -210,24 +299,23 @@ impl Prev {
                 .selected(appearance == value)
                 .on_press(Message::AppearanceSelected(value))
         };
-        let accent_note = match (
-            self.settings.system_accent,
-            &self.omarchy,
-            self.system_accent,
-        ) {
-            (false, _, _) => prev::fl!("settings-accent-chosen-note"),
-            (true, Some(palette), _) => {
+        let colors = self.settings.color_choice();
+        let color_choice = |label, choice| {
+            ui::button(Kind::Tonal, label)
+                .selected(colors == choice)
+                .on_press(Message::ColorChoiceSelected(choice))
+        };
+        let accent_note = match (colors, &self.omarchy, self.system_accent) {
+            (ColorChoice::Cove, _, _) => prev::fl!("settings-colors-cove-note"),
+            (ColorChoice::Custom, _, _) => prev::fl!("settings-accent-chosen-note"),
+            (ColorChoice::System, Some(palette), _) => {
                 prev::fl!("settings-omarchy-note", theme = palette.name.as_str())
             }
-            (true, None, Some(_)) => prev::fl!("settings-system-accent-note"),
-            (true, None, None) => prev::fl!("settings-system-accent-none"),
+            (ColorChoice::System, None, Some(_)) => prev::fl!("settings-system-accent-note"),
+            (ColorChoice::System, None, None) => prev::fl!("settings-system-accent-none"),
         };
-        // The picked color is in use when the system accent is off or the
-        // system has none.
-        let picking = !self.settings.system_accent
-            || (self.omarchy.is_none() && self.system_accent.is_none());
         let chosen = chosen_accent(&self.settings);
-        let swatches = picking.then(|| {
+        let swatches = (colors == ColorChoice::Custom).then(|| {
             row(ACCENT_SWATCHES
                 .iter()
                 .map(|&swatch| accent_swatch(swatch, color_to_hex(swatch) == color_to_hex(chosen))))
@@ -258,13 +346,16 @@ impl Prev {
                 ),
             ]),
             component::section(prev::fl!("settings-colors")),
-            switch_row(
-                prev::fl!("settings-system-accent"),
-                accent_note,
-                self.settings.system_accent,
-                Message::SystemAccentToggled,
-            ),
-            swatches.map_or_else(|| Element::from(space()), Element::from),
+            component::connected(vec![
+                color_choice(prev::fl!("settings-colors-cove"), ColorChoice::Cove),
+                color_choice(prev::fl!("settings-colors-system"), ColorChoice::System),
+                color_choice(prev::fl!("settings-colors-custom"), ColorChoice::Custom),
+            ]),
+            column![ui::aligned(
+                ui::styled(accent_note, Type::BodyMedium).style(style::on_surface_variant)
+            ),]
+            .extend(swatches.map(Element::from))
+            .spacing(8),
             component::section(prev::fl!("settings-windows")),
         ]
         .spacing(12);
@@ -340,23 +431,26 @@ impl Prev {
     fn assistant_settings(&self, _id: window::Id) -> iced::widget::Column<'_, Message> {
         #[cfg(target_os = "macos")]
         {
-            let choice = |icon, label, mode| {
-                ui::with_icon(Kind::Tonal, icon, label)
-                    .selected(self.settings.assistant_mode == mode)
-                    .on_press(Message::AssistantModeSelected(mode))
+            let choice = |label, detail, mode| {
+                assistant_choice(label, detail, self.settings.assistant_mode == mode, mode)
             };
-            let modes = component::connected(vec![
-                choice(
-                    Icon::OpenInNew,
-                    prev::fl!("settings-assistant-external"),
-                    AssistantMode::ExternalApp,
+            let modes = column![
+                ui::aligned(
+                    ui::styled(prev::fl!("settings-assistant-lead"), Type::BodyMedium)
+                        .style(style::on_surface_variant)
                 ),
                 choice(
-                    Icon::SmartToy,
                     prev::fl!("settings-assistant-panel"),
+                    prev::fl!("settings-assistant-panel-detail"),
                     AssistantMode::SidePanel,
                 ),
-            ]);
+                choice(
+                    prev::fl!("settings-assistant-external"),
+                    prev::fl!("settings-assistant-external-detail"),
+                    AssistantMode::ExternalApp,
+                ),
+            ]
+            .spacing(8);
             let section = if self.settings.uses_assistant_panel() {
                 self.assistant_models_settings()
             } else {
@@ -370,7 +464,7 @@ impl Prev {
                     ui::styled(chosen, Type::BodyMedium),
                     space::horizontal(),
                     ui::button(Kind::Text, prev::fl!("settings-assistant-choose"))
-                        .on_press(Message::ChooseReadingApp(_id)),
+                        .on_press_maybe(self.active(_id).map(Message::ChooseReadingApp)),
                 ]
                 .align_y(Center);
                 let picker = if app.is_some() {
@@ -381,17 +475,7 @@ impl Prev {
                 } else {
                     picker
                 };
-                column![
-                    ui::aligned(
-                        ui::styled(
-                            prev::fl!("settings-assistant-external-note"),
-                            Type::BodyMedium
-                        )
-                        .style(style::on_surface_variant)
-                    ),
-                    picker,
-                ]
-                .spacing(8)
+                column![picker]
             };
             column![modes, section].spacing(12)
         }
@@ -812,4 +896,138 @@ impl Prev {
     fn storage_settings(&self) -> iced::widget::Column<'_, Message> {
         column![self.storage_view()].spacing(12)
     }
+}
+
+#[cfg(target_os = "macos")]
+fn assistant_choice<'a>(
+    label: String,
+    detail: String,
+    selected: bool,
+    mode: AssistantMode,
+) -> Element<'a, Message> {
+    use iced::widget::button::{self, Status};
+    use iced::{Color, border};
+    use prev::ui::Scheme;
+
+    let radio = container(container(space().width(6).height(6)).style(move |theme| {
+        container::Style::default()
+            .background(if selected {
+                Scheme::of(theme).on_primary
+            } else {
+                Color::TRANSPARENT
+            })
+            .border(border::rounded(3))
+    }))
+    .center(18)
+    .style(move |theme| {
+        let scheme = Scheme::of(theme);
+        container::Style::default()
+            .background(if selected {
+                scheme.primary
+            } else {
+                Color::TRANSPARENT
+            })
+            .border(border::rounded(9).width(1.5).color(if selected {
+                scheme.primary
+            } else {
+                scheme.outline
+            }))
+    });
+    let description = column![
+        ui::styled(label, Type::TitleSmall).size(13.5),
+        ui::styled(detail, Type::BodySmall).style(style::on_surface_variant),
+    ]
+    .width(Fill);
+    iced::widget::button(row![radio, description].spacing(10).align_y(Center))
+        .width(Fill)
+        .padding([10, 14])
+        .on_press(Message::AssistantModeSelected(mode))
+        .style(move |theme, status| {
+            let scheme = Scheme::of(theme);
+            button::Style {
+                text_color: scheme.on_surface,
+                background: if selected {
+                    Some(scheme.primary_container.into())
+                } else if matches!(status, Status::Hovered | Status::Pressed) {
+                    Some(scheme.surface_container_high.into())
+                } else {
+                    None
+                },
+                border: border::rounded(12)
+                    .width(if selected { 1.5 } else { 1. })
+                    .color(if selected {
+                        scheme.primary
+                    } else {
+                        scheme.outline_variant
+                    }),
+                ..Default::default()
+            }
+        })
+        .into()
+}
+
+#[cfg(target_os = "macos")]
+fn settings_scroll_id(id: window::Id) -> iced::widget::Id {
+    iced::widget::Id::from(format!("settings-scroll-{id:?}"))
+}
+
+#[cfg(target_os = "macos")]
+fn share_section_id(id: window::Id) -> iced::widget::Id {
+    iced::widget::Id::from(format!("settings-share-{id:?}"))
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn scroll_to_share_section(id: window::Id) -> iced::Task<Message> {
+    use iced::Rectangle;
+    use iced::advanced::widget::operation::{Operation, Outcome, Scrollable};
+    use iced::widget::{Id, operation};
+    struct SectionOffset {
+        scroll: Id,
+        section: Id,
+        top: Option<f32>,
+        y: Option<f32>,
+    }
+    impl Operation<f32> for SectionOffset {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<f32>)) {
+            operate(self);
+        }
+        fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+            if id == Some(&self.section) {
+                self.y = Some(bounds.y);
+            }
+        }
+        fn scrollable(
+            &mut self,
+            id: Option<&Id>,
+            bounds: Rectangle,
+            _: Rectangle,
+            _: iced::Vector,
+            _: &mut dyn Scrollable,
+        ) {
+            if id == Some(&self.scroll) {
+                self.top = Some(bounds.y);
+            }
+        }
+        fn finish(&self) -> Outcome<f32> {
+            match (self.top, self.y) {
+                (Some(top), Some(y)) => Outcome::Some((y - top - 10.).max(0.)),
+                _ => Outcome::None,
+            }
+        }
+    }
+    iced_runtime::task::widget(SectionOffset {
+        scroll: settings_scroll_id(id),
+        section: share_section_id(id),
+        top: None,
+        y: None,
+    })
+    .then(move |y| {
+        operation::scroll_to(
+            settings_scroll_id(id),
+            operation::AbsoluteOffset {
+                x: None,
+                y: Some(y),
+            },
+        )
+    })
 }

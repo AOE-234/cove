@@ -126,17 +126,43 @@ impl PdfViewer {
             }
             _ => None,
         };
+        self.record_page_change(change, select)
+    }
+
+    fn record_page_change(
+        &mut self,
+        change: PageChange,
+        select: Option<Vec<usize>>,
+    ) -> Task<PdfMessage> {
         let edit = change.forward();
         let entry = self.edit.history.record(Change::Pages(change));
         self.send_pages(edit, Some(entry), select)
     }
 
+    pub fn page_change_pending(&self) -> bool {
+        self.page_changes_in_flight > 0
+    }
+
     pub fn rotate_pages(&mut self, quarter_turns: i32) -> Task<PdfMessage> {
-        let pages = self.target_pages();
-        self.change_pages(PageChange::Rotated {
+        self.rotate_pages_at(quarter_turns, None)
+    }
+
+    pub(in crate::pdf) fn rotate_pages_at(
+        &mut self,
+        quarter_turns: i32,
+        page: Option<usize>,
+    ) -> Task<PdfMessage> {
+        let pages = page.map_or_else(|| self.target_pages(), |page| vec![page]);
+        let change = PageChange::Rotated {
             pages,
             quarter_turns,
-        })
+        };
+        if page.is_some() {
+            // A click on a PDF page does not move the thumbnail selection.
+            self.record_page_change(change, None)
+        } else {
+            self.change_pages(change)
+        }
     }
 
     pub fn remove_pages(&mut self) -> Task<PdfMessage> {
@@ -245,6 +271,7 @@ impl PdfViewer {
     ) -> Task<PdfMessage> {
         self.edits_sent += 1;
         self.edits_in_flight += 1;
+        self.page_changes_in_flight += 1;
         let receiver = self.handle.pages(edit.clone());
         let sent = PagesSent {
             edit,
@@ -266,6 +293,7 @@ impl PdfViewer {
         sent: PagesSent,
         result: Result<Restructured, String>,
     ) -> Task<PdfMessage> {
+        self.page_changes_in_flight = self.page_changes_in_flight.saturating_sub(1);
         self.edits_in_flight = self.edits_in_flight.saturating_sub(1);
         let restructured = match result {
             Ok(restructured) => restructured,
@@ -293,7 +321,13 @@ impl PdfViewer {
         let anchor = self.layout.hit_nearest(self.view.x, self.view.y);
         let slots = slots(&sent.edit, &restructured.outcome, count);
         let changed: HashSet<usize> = changed(&sent.edit, count).into_iter().collect();
+        let pending_field = self.edit.field.take();
         let new_of = self.remap(&slots, &changed);
+        let field_commit = pending_field
+            .and_then(|edit| new_of.get(&edit.page).map(|&page| (page, edit)))
+            .map_or_else(Task::none, |(page, edit)| {
+                self.set_field(page, &edit.field, edit.value)
+            });
         self.info = restructured.info;
         let mut follow = sent
             .select
@@ -370,7 +404,7 @@ impl PdfViewer {
         } else {
             self.start_search(self.search.query.clone(), false)
         };
-        Task::batch([follow, search, self.schedule()])
+        Task::batch([field_commit, follow, search, self.schedule()])
     }
 
     /// Compare history stops with the final counter in the new numbering.

@@ -66,6 +66,7 @@ pub struct Locations {
     pub signatures: PathBuf,
     pub versions: PathBuf,
     pub bookmarks: PathBuf,
+    pub note_folders: PathBuf,
 }
 
 impl Locations {
@@ -77,6 +78,7 @@ impl Locations {
             signatures: data.join("signatures"),
             versions: data.join("versions"),
             bookmarks: data.join("bookmarks.toml"),
+            note_folders: data.join("note-folders.toml"),
         })
     }
 }

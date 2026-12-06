@@ -18,7 +18,9 @@ use prev_pdf::engine::Bitmap;
 use prev_pdf::rich::RunChange;
 use prev_store::signatures::{Signature, SignatureStore};
 
-use super::{Bar, Message, PdfWindow, Sidebar, State};
+use super::{
+    Bar, Message, PdfWindow, Sidebar, State, note_folders_ui, sidebar_cards, sidebar_clear,
+};
 use crate::dialog;
 use crate::i18n::Describe;
 use crate::image::editor::spawn;
@@ -33,7 +35,9 @@ use crate::shortcuts::Action;
 use crate::ui::button::{self, Kind as ButtonKind};
 use crate::ui::component::{self, Backdrop};
 use crate::ui::dropdown::{self, Entry, Segment, Swatch};
+use crate::ui::reading as bar;
 use crate::ui::{self, Icon, Scheme, Type, icon, shape, style};
+use iced::widget::{Id, operation};
 
 /// Where the redaction tools are among the markup bar's slots.
 const REDACT_SLOT: usize = 3;
@@ -296,7 +300,9 @@ impl PdfWindow {
         match message {
             Message::ToggleMarkupBar => {
                 self.markup_bar = !self.markup_bar;
-                self.menu = None;
+                if !self.page_tools_pinned {
+                    self.menu = None;
+                }
                 if self.markup_bar {
                     let signatures = if self.signatures.is_empty() {
                         load_signatures()
@@ -313,6 +319,7 @@ impl PdfWindow {
                 Task::none()
             }
             Message::Menu(menu) => {
+                self.page_tools_pinned = false;
                 self.menu = if self.menu == menu { None } else { menu };
                 if self.menu == Some(Menu::Signatures) {
                     return load_signatures();
@@ -325,25 +332,67 @@ impl PdfWindow {
                 if matches!(
                     message,
                     EditMessage::SetTool(_) | EditMessage::Delete | EditMessage::PlaceStamp { .. }
-                ) {
+                ) && (!self.page_tools_pinned || !matches!(message, EditMessage::SetTool(_)))
+                {
+                    self.close_overflow();
                     self.menu = None;
-                    self.overflow = None;
                 }
                 self.viewer_update(PdfMessage::Editing(message))
             }
-            Message::NotesLoaded(notes) => {
+            Message::NotesLoaded(edits, notes) => {
+                if !self
+                    .viewer()
+                    .is_some_and(|viewer| viewer.edits_sent() == edits)
+                {
+                    return Task::none();
+                }
+                self.notes_current_at = Some(edits);
+                self.expanded_notes.retain(|(page, id)| {
+                    notes.iter().any(|(index, annotations)| {
+                        index == page && annotations.iter().any(|note| &note.id == id)
+                    })
+                });
                 self.notes = notes;
                 Task::none()
             }
-            Message::ShowAnnotation(page, id) => {
-                let State::Ready(viewer) = &mut self.state else {
-                    return Task::none();
-                };
-                let point = viewer.annotation(page, &id).map(|annotation| {
-                    prev_pdf::geometry::Point::new(0.0, (annotation.rect.y0 - 72.0).max(0.0))
-                });
-                viewer.edit.selected = Some((page, id));
-                self.viewer_update(PdfMessage::GoTo { page, point })
+            Message::ShowAnnotation(page, id) => self.show_annotation(page, &id),
+            Message::DeleteNote(page, id) => self.delete_note(page, id),
+            Message::FocusNoteTitle => operation::focus(self.note_title_id.clone()),
+            Message::FocusNoteBody => operation::focus(self.text_editor_id.clone()),
+            Message::SubmitNoteTitle if self.modifiers.logo() => {
+                self.viewer_update(PdfMessage::Editing(EditMessage::CommitText))
+            }
+            Message::SubmitNoteTitle => operation::focus(self.text_editor_id.clone()),
+            Message::ToggleNoteExpanded(page, id) => {
+                let key = (page, id);
+                if !self.expanded_notes.remove(&key) {
+                    self.expanded_notes.insert(key);
+                }
+                Task::none()
+            }
+            Message::EditSidebarNote(page, id) => self.edit_sidebar_note(page, id),
+            Message::SidebarNoteReady {
+                page,
+                id,
+                edit_count,
+                annotation,
+            } => {
+                if self.tab_active
+                    && let Some(viewer) = self.viewer_mut()
+                    && viewer.current == page
+                    && viewer.edits_sent() == edit_count
+                    && viewer
+                        .edit
+                        .selected
+                        .as_ref()
+                        .is_some_and(|(selected, key)| *selected == page && key == &id)
+                    && viewer.edit.text.is_none()
+                    && viewer.edit.field.is_none()
+                    && let Some(annotation) = annotation
+                {
+                    viewer.open_text(page, &annotation);
+                }
+                Task::none()
             }
             Message::SignaturesLoaded(signatures) => {
                 self.signatures = signatures;
@@ -585,9 +634,13 @@ impl PdfWindow {
         if self.sidebar != Some(Sidebar::Notes) && !self.markup_bar {
             return Task::none();
         }
+        let edits = viewer.edits_sent();
         let receiver = viewer.handle.all_annotations();
-        Task::perform(receiver, |result| {
-            Message::NotesLoaded(result.ok().and_then(Result::ok).unwrap_or_default())
+        Task::perform(receiver, move |result| {
+            match prev_pdf::worker::flatten(result) {
+                Ok(notes) => Message::NotesLoaded(edits, notes),
+                Err(error) => Message::NotesLoadFailed(error.describe()),
+            }
         })
     }
 
@@ -1106,6 +1159,7 @@ impl PdfWindow {
             )?;
             if annotation.kind == Kind::Note {
                 let editor_id = self.text_editor_id.clone();
+                let title_id = self.note_title_id.clone();
                 return Some(
                     responsive(move |size| {
                         let editor = text_editor(&edit.content)
@@ -1123,9 +1177,16 @@ impl PdfWindow {
                         let y = origin
                             .1
                             .clamp(0.0, (size.height - NOTE_CARD_HEIGHT).max(0.0));
-                        mouse_area(placed(opaque(note_card(editor)), (x, y)))
-                            .on_press(Message::Edit(EditMessage::CommitText))
-                            .into()
+                        mouse_area(placed(
+                            opaque(note_card(
+                                editor,
+                                &viewer.edit.note_title_content,
+                                title_id.clone(),
+                            )),
+                            (x, y),
+                        ))
+                        .on_press(Message::Edit(EditMessage::CommitText))
+                        .into()
                     })
                     .into(),
                 );
@@ -1280,31 +1341,208 @@ impl PdfWindow {
         None
     }
 
-    pub(super) fn notes_view<'a>(&'a self, viewer: &'a PdfViewer) -> Element<'a, Message> {
-        let entries: Vec<Element<'a, Message>> = self
+    pub(super) fn delete_note(&mut self, page: usize, id: String) -> Task<Message> {
+        if self.rename_in_progress() {
+            return Task::none();
+        }
+        let known = self
             .notes
             .iter()
-            .flat_map(|(page, annotations)| {
-                annotations
+            .any(|(p, notes)| *p == page && notes.iter().any(|note| note.id == id));
+        let Some(viewer) = self.viewer_mut() else {
+            return Task::none();
+        };
+        if viewer.page_change_pending() {
+            return Task::none();
+        }
+        if viewer
+            .edit
+            .text
+            .as_ref()
+            .is_some_and(|edit| edit.page == page && edit.annotation.id == id)
+        {
+            viewer.edit.selected = Some((page, id));
+            return self.update(Message::Edit(EditMessage::Delete));
+        }
+        if known
+            || viewer
+                .annotation(page, &id)
+                .is_some_and(|a| a.kind.is_editable())
+        {
+            let task = viewer.remove_annotation(page, &id);
+            return self.viewer_task(task);
+        }
+        Task::none()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn edit_page_note(&mut self, page: usize, id: &str) -> Task<Message> {
+        if self
+            .viewer()
+            .and_then(|v| v.edit.text.as_ref())
+            .is_some_and(|edit| edit.page == page && edit.annotation.id == id)
+        {
+            return operation::focus(self.text_editor_id.clone());
+        }
+        let commit = self.commit_typing();
+        let Some(viewer) = self.viewer_mut() else {
+            return commit;
+        };
+        if let Some(annotation) = viewer.annotation(page, id).cloned()
+            && viewer.open_text(page, &annotation)
+        {
+            self.search_focused = false;
+            return Task::batch([commit, operation::focus(self.text_editor_id.clone())]);
+        }
+        commit
+    }
+
+    pub(super) fn note_in_sidebar(annotation: &Annotation) -> bool {
+        annotation.kind.is_editable()
+    }
+
+    fn show_annotation(&mut self, page: usize, id: &str) -> Task<Message> {
+        let Some(viewer) = self.viewer() else {
+            return Task::none();
+        };
+        let point = viewer
+            .annotation(page, id)
+            .or_else(|| {
+                self.notes
                     .iter()
-                    .filter(|annotation| {
-                        annotation.kind.is_editable()
-                            && (!annotation.contents.trim().is_empty()
-                                || matches!(annotation.kind, Kind::Markup { .. } | Kind::Note))
-                    })
-                    .map(move |annotation| note_entry(viewer, *page, annotation))
+                    .find(|(index, _)| *index == page)
+                    .and_then(|(_, notes)| notes.iter().find(|note| note.id == id))
+            })
+            .map(|note| prev_pdf::geometry::Point::new(0., (note.rect.y0 - 72.).max(0.)));
+        if let Some(viewer) = self.viewer_mut() {
+            viewer.edit.selected = Some((page, id.to_owned()));
+        }
+        self.viewer_update(PdfMessage::GoTo { page, point })
+    }
+
+    fn edit_sidebar_note(&mut self, page: usize, id: String) -> Task<Message> {
+        if self.rename_in_progress()
+            || !self
+                .viewer()
+                .is_some_and(|viewer| !viewer.page_change_pending() && page < viewer.page_count())
+        {
+            return Task::none();
+        }
+        if self
+            .viewer()
+            .and_then(|viewer| viewer.edit.text.as_ref())
+            .is_some_and(|edit| edit.page == page && edit.annotation.id == id)
+        {
+            return self.show_annotation(page, &id);
+        }
+        let commit = self.commit_typing();
+        let jump = self.show_annotation(page, &id);
+        let Some(viewer) = self.viewer_mut() else {
+            return Task::batch([commit, jump]);
+        };
+        if !viewer.has_edits_in_flight()
+            && let Some(annotation) = viewer.annotation(page, &id).cloned()
+        {
+            viewer.open_text(page, &annotation);
+            return Task::batch([commit, jump]);
+        }
+        // The sidebar's document-wide snapshot is for display. Ask the
+        // worker for the current annotation before opening an unloaded page.
+        let edit_count = viewer.edits_sent();
+        let markup = viewer.handle.markup(page);
+        let open = Task::perform(
+            async move {
+                let annotation = prev_pdf::worker::flatten(markup.await)
+                    .ok()
+                    .and_then(|markup| markup.annotations.into_iter().find(|note| note.id == id));
+                Message::SidebarNoteReady {
+                    page,
+                    id,
+                    edit_count,
+                    annotation: annotation.map(Box::new),
+                }
+            },
+            |message| message,
+        );
+        Task::batch([commit, jump, open])
+    }
+
+    pub(super) fn notes_view<'a>(&'a self, viewer: &'a PdfViewer) -> Element<'a, Message> {
+        let notes: Vec<_> = self
+            .notes
+            .iter()
+            .flat_map(|(page, notes)| {
+                notes
+                    .iter()
+                    .filter(|annotation| Self::note_in_sidebar(annotation))
+                    .map(move |note| (*page, note))
             })
             .collect();
-        if entries.is_empty() {
+        let count = notes.len();
+        if count == 0 && self.note_folders.is_empty() {
             return component::empty_state(
                 Icon::StickyNote,
                 crate::fl!("markup-notes-empty"),
                 crate::fl!("markup-notes-empty-hint"),
             );
         }
-        self.sidebar_scroll(
-            component::scroll(column(entries).spacing(4).padding(12).width(Fill)).height(Fill),
-        )
+        let card = |page, annotation: &'a Annotation| {
+            let id = annotation.id.clone();
+            let expanded = self.expanded_notes.contains(&(page, id.clone()));
+            let mode = if self.is_note_dragged(page, &id) {
+                NoteCardMode::Dimmed
+            } else {
+                NoteCardMode::Normal
+            };
+            let card = note_entry(viewer, (page, id.clone()), annotation, expanded, mode);
+            #[cfg(target_os = "macos")]
+            let card = crate::pdf::context_macos::area(
+                card,
+                self.modifiers,
+                Message::SidebarContext(super::ContextTarget::Note(page, id)),
+            );
+            card
+        };
+        let mut rows = column![].spacing(4);
+        let mut filed = std::collections::HashSet::new();
+        for folder in &self.note_folders {
+            let entries: Vec<_> = notes
+                .iter()
+                .copied()
+                .filter(|(_, note)| {
+                    note.named && folder.notes.contains(&note.id) && filed.insert(note.id.as_str())
+                })
+                .collect();
+            rows = rows.push(self.note_folder_header(folder, entries.len()));
+            if !folder.collapsed {
+                rows = rows.extend(entries.into_iter().map(|(page, note)| {
+                    container(card(page, note))
+                        .padding(iced::Padding::ZERO.left(14))
+                        .width(Fill)
+                        .into()
+                }));
+            }
+        }
+        rows = rows.extend(
+            notes
+                .into_iter()
+                .filter(|(_, note)| !note.named || !filed.contains(note.id.as_str()))
+                .map(|(page, note)| card(page, note)),
+        );
+        if let Some(target) = self.note_drop_outside_folder() {
+            rows = rows.push(target);
+        }
+        let list =
+            self.sidebar_scroll(component::scroll(rows.padding(12).width(Fill)).height(Fill));
+        column![
+            sidebar_clear::header(
+                crate::fl!("markup-notes-count", count = count),
+                (!self.image_mode).then(|| self.note_folder_button()),
+                (!self.image_mode && count > 0).then_some(Message::ClearNotes)
+            ),
+            list,
+        ]
+        .into()
     }
 
     pub(super) fn signature_dialog_view<'a>(
@@ -1503,11 +1741,40 @@ fn note_key(press: text_editor::KeyPress) -> Option<text_editor::Binding<Message
     {
         return Some(Binding::Custom(edit(EditMessage::CommitText)));
     }
+    if matches!(press.status, Status::Focused { .. })
+        && press.modifiers == Modifiers::SHIFT
+        && press.key == Key::Named(Named::Tab)
+    {
+        return Some(Binding::Custom(Message::FocusNoteTitle));
+    }
+    Binding::from_key_press(press)
+}
+
+fn note_title_key(press: text_editor::KeyPress) -> Option<text_editor::Binding<Message>> {
+    use iced::keyboard::{Key, Modifiers, key::Named};
+    use text_editor::{Binding, Status};
+    if matches!(press.status, Status::Focused { .. }) {
+        if (press.modifiers == Modifiers::LOGO && press.key == Key::Named(Named::Enter))
+            || (press.modifiers.is_empty() && press.key == Key::Named(Named::Escape))
+        {
+            return Some(Binding::Custom(edit(EditMessage::CommitText)));
+        }
+        if (press.modifiers.is_empty() && press.key == Key::Named(Named::Enter))
+            || (press.modifiers.is_empty() && press.key == Key::Named(Named::Tab))
+        {
+            return Some(Binding::Custom(Message::SubmitNoteTitle));
+        }
+        if press.modifiers == Modifiers::SHIFT && press.key == Key::Named(Named::Tab) {
+            return Some(Binding::Sequence(Vec::new()));
+        }
+    }
     Binding::from_key_press(press)
 }
 
 fn note_card<'a>(
     editor: iced::widget::TextEditor<'a, iced::advanced::text::highlighter::PlainText, Message>,
+    title_content: &'a text_editor::Content,
+    title_id: Id,
 ) -> Element<'a, Message> {
     use crate::ui::reading as bar;
     use iced::widget::button as action;
@@ -1547,21 +1814,38 @@ fn note_card<'a>(
             border: iced::border::rounded(7),
             ..Default::default()
         });
-    let header = row![
-        dot,
-        text(crate::fl!("markup-kind-note"))
-            .size(11)
-            .font(iced::Font {
-                weight: iced::font::Weight::Semibold,
-                ..iced::Font::DEFAULT
-            })
-            .style(hint),
-        space::horizontal(),
-        component::tip(delete, crate::fl!("markup-note-delete")),
-    ]
-    .spacing(6)
-    .align_y(Center)
-    .height(22);
+    let title_editor = text_editor(title_content)
+        .id(title_id)
+        .size(13)
+        .line_height(text::LineHeight::Absolute(iced::Pixels(18.0)))
+        .font(bar::name_font())
+        .padding(0)
+        .height(Length::Shrink)
+        .max_height(54.0)
+        .wrapping(text::Wrapping::WordOrGlyph)
+        .placeholder(crate::fl!("markup-note-title-placeholder"))
+        .on_action(|action| edit(EditMessage::NoteTitleAction(action)))
+        .key_binding(note_title_key)
+        .style(|theme, _| text_editor::Style {
+            background: Color::TRANSPARENT.into(),
+            border: iced::Border::default(),
+            placeholder: bar::field_hint(theme),
+            value: bar::title(theme),
+            selection: bar::accent(theme).scale_alpha(0.22),
+        });
+    let header = container(
+        row![
+            container(dot).padding(iced::Padding::default().top(7)),
+            space().width(6),
+            container(title_editor)
+                .width(Fill)
+                .padding(iced::Padding::default().top(2)),
+            space().width(4),
+            component::tip(delete, note_delete_label(&Kind::Note)),
+        ]
+        .align_y(iced::Top),
+    )
+    .style(|_| container::Style::default());
     let divider = container(space())
         .width(Fill)
         .height(1)
@@ -1611,12 +1895,183 @@ fn note_card<'a>(
     .into()
 }
 
-fn note_entry<'a>(
+fn note_row_tint(annotation: &Annotation, theme: &Theme) -> Color {
+    if annotation.kind == Kind::Note {
+        bar::accent(theme)
+    } else {
+        annotation
+            .style
+            .color
+            .map(to_color)
+            .unwrap_or_else(|| Scheme::of(theme).on_surface_variant)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum NoteCardMode {
+    Normal,
+    Dimmed,
+    Ghost,
+}
+
+pub(super) fn note_entry<'a>(
     viewer: &'a PdfViewer,
-    page: usize,
+    key: (usize, String),
     annotation: &'a Annotation,
+    expanded: bool,
+    mode: NoteCardMode,
 ) -> Element<'a, Message> {
-    let (glyph, fallback) = match &annotation.kind {
+    let (page, id) = key;
+    let (glyph, fallback) = note_kind(&annotation.kind);
+    let title = crate::pdf::viewer::editing::note_title(annotation);
+    let titled = !title.is_empty();
+    let marker = icon::icon(glyph, 16).style(move |theme| text::Style {
+        color: Some(note_row_tint(annotation, theme)),
+    });
+    let body: Element<'_, Message> = if annotation.contents.trim().is_empty() {
+        snippet_line(fallback, titled)
+            .style(|theme| text::Style {
+                color: Some(bar::paper_hint(theme)),
+            })
+            .into()
+    } else if expanded {
+        snippet_line(annotation.contents.as_str(), titled)
+            .wrapping(text::Wrapping::WordOrGlyph)
+            .into()
+    } else {
+        responsive(move |size| note_snippet(&annotation.contents, size.width, titled))
+            .width(Fill)
+            .height(Length::Shrink)
+            .into()
+    };
+    let body: Element<'_, Message> = if titled {
+        column![
+            note_line(title)
+                .font(iced::Font {
+                    weight: iced::font::Weight::Semibold,
+                    ..ui::font::TEXT
+                })
+                .wrapping(text::Wrapping::Word),
+            body
+        ]
+        .into()
+    } else {
+        body
+    };
+    let selected = viewer
+        .edit
+        .selected
+        .as_ref()
+        .is_some_and(|(index, selected)| *index == page && selected == &id);
+    if mode == NoteCardMode::Ghost {
+        let page = text(crate::fl!(
+            "markup-notes-page",
+            page = viewer.page_label(page)
+        ))
+        .size(11)
+        .style(|theme| text::Style {
+            color: Some(bar::paper_hint(theme)),
+        });
+        return container(
+            row![
+                marker,
+                column![body, container(page).center_y(22).padding([0, 6])]
+                    .width(Fill)
+                    .spacing(2)
+            ]
+            .spacing(10),
+        )
+        .padding(iced::Padding {
+            top: 8.,
+            right: 6.,
+            bottom: 8.,
+            left: 10.,
+        })
+        .width(Fill)
+        .into();
+    }
+    let actions = sidebar_cards::Actions::default();
+    let edit = match annotation.kind {
+        Kind::Note => Some(crate::fl!("reading-edit-note")),
+        Kind::FreeText => Some(crate::fl!("reading-edit-text")),
+        _ => None,
+    }
+    .map_or_else(
+        || space().width(22).into(),
+        |tip| {
+            actions.icon(
+                Icon::Edit,
+                tip,
+                Message::EditSidebarNote(page, id.clone()),
+                22.,
+            )
+        },
+    );
+    let page_label = viewer.page_label(page);
+    let chevron = std::rc::Rc::new(std::cell::Cell::new(false));
+    let show_chevron = chevron.clone();
+    let link = component::tip(
+        iced::widget::button(
+            row![
+                text(crate::fl!("markup-notes-page", page = page_label.as_str())).size(11),
+                icon::icon(Icon::ChevronRight, 10).style(move |theme| text::Style {
+                    color: Some(bar::accent(theme).scale_alpha(if chevron.get() {
+                        1.
+                    } else {
+                        0.
+                    })),
+                }),
+            ]
+            .spacing(2)
+            .align_y(Center),
+        )
+        .on_press(Message::ShowAnnotation(page, id.clone()))
+        .padding([2, 6])
+        .style(move |theme, status| {
+            show_chevron.set(status != iced::widget::button::Status::Active);
+            let mut style = sidebar_cards::control_style(theme, status, true);
+            style.text_color = if status == iced::widget::button::Status::Active {
+                bar::paper_hint(theme)
+            } else {
+                bar::accent(theme)
+            };
+            style
+        }),
+        crate::fl!("reading-go-to-note-page", page = page_label),
+    );
+    let delete = actions.icon(
+        Icon::Close,
+        note_delete_label(&annotation.kind),
+        Message::DeleteNote(page, id.clone()),
+        22.,
+    );
+    let meta = sidebar_cards::meta(link, edit, delete);
+    let content = row![marker, column![body, meta].width(Fill).spacing(2)].spacing(10);
+    let content: Element<'_, Message> = if annotation.named {
+        note_folders_ui::note_gesture(content.into(), page, id.clone())
+    } else {
+        content.into()
+    };
+    let content = actions.card(
+        content,
+        expanded || selected,
+        expanded || selected,
+        Some(Message::ToggleNoteExpanded(page, id)),
+    );
+    if mode == NoteCardMode::Dimmed {
+        let veil = container(space()).width(Fill).height(Fill).style(|theme| {
+            container::Style::default()
+                .background(Scheme::of(theme).chrome.scale_alpha(0.55))
+                .border(iced::border::rounded(8))
+        });
+        stack![content, veil].into()
+    } else {
+        content
+    }
+}
+
+pub(super) fn note_kind(kind: &Kind) -> (Icon, String) {
+    match kind {
         Kind::Markup { style, .. } => {
             let (label, glyph) = markup_label(*style);
             (glyph, label)
@@ -1626,61 +2081,191 @@ fn note_entry<'a>(
         Kind::Stamp => (Icon::Signature, crate::fl!("markup-kind-stamp")),
         Kind::Redact => (Icon::RemoveSelection, crate::fl!("markup-kind-redaction")),
         _ => (Icon::Shapes, crate::fl!("markup-kind-shape")),
-    };
-    let swatch_color = annotation.style.color.map(to_color);
-    let marker = container(icon::icon(glyph, 18)).style(move |theme: &Theme| {
-        iced::widget::container::Style {
-            text_color: Some(swatch_color.unwrap_or(Scheme::of(theme).on_surface_variant)),
-            ..Default::default()
+    }
+}
+
+pub(in crate::pdf) fn note_delete_label(kind: &Kind) -> String {
+    crate::fl!("notes-delete", kind = note_kind(kind).1)
+}
+
+fn snippet_line<'a>(content: impl text::IntoFragment<'a>, titled: bool) -> text::Text<'a> {
+    let line = note_line(content);
+    if titled {
+        line.size(12)
+            .line_height(text::LineHeight::Absolute(iced::Pixels(17.)))
+            .style(|theme| text::Style {
+                color: Some(bar::ink(theme)),
+            })
+    } else {
+        line
+    }
+}
+
+fn note_line<'a>(content: impl text::IntoFragment<'a>) -> text::Text<'a> {
+    text(content)
+        .font(ui::font::TEXT)
+        .size(13)
+        .line_height(text::LineHeight::Absolute(iced::Pixels(18.)))
+        .shaping(text::Shaping::Advanced)
+}
+
+const NOTE_LINES: usize = 4;
+const MORE_GAP: f32 = 6.;
+const FADE: [f32; 3] = [0.72, 0.48, 0.28];
+
+fn note_width(s: &str) -> f32 {
+    ui::font::measure(s, Type::BodySmall) * (13. / 12.)
+}
+
+fn cut_to_width(s: &str, width: f32, measure: impl Fn(&str) -> f32) -> &str {
+    use unicode_segmentation::UnicodeSegmentation;
+    let mut end = 0;
+    for (offset, cluster) in s.grapheme_indices(true) {
+        let next = offset + cluster.len();
+        if measure(&s[..next]) > width {
+            break;
         }
-    });
-    // Rows have a fixed height, so long text is cut to about two lines.
-    const LONGEST: usize = 64;
-    let body = match annotation
-        .contents
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-    {
-        text if text.is_empty() => fallback,
-        text if text.chars().count() > LONGEST => {
-            format!(
-                "{}…",
-                text.chars().take(LONGEST).collect::<String>().trim_end()
-            )
+        end = next;
+    }
+    &s[..end]
+}
+
+fn collapsed_note(
+    contents: &str,
+    width: f32,
+    chip_width: f32,
+    titled: bool,
+) -> (Vec<String>, bool) {
+    let limit = if titled { 2 } else { NOTE_LINES };
+    let measure = |s: &str| note_width(s) * if titled { 12. / 13. } else { 1. };
+    let mut lines = Vec::with_capacity(limit);
+    let mut line = String::new();
+    let mut overflow = false;
+    for word in contents.split_whitespace() {
+        if !line.is_empty() {
+            let candidate = format!("{line} {word}");
+            if measure(&candidate) <= width {
+                line = candidate;
+                continue;
+            }
+            lines.push(std::mem::take(&mut line));
+            if lines.len() == limit {
+                overflow = true;
+                break;
+            }
         }
-        text => text,
+        let visible = if measure(word) <= width {
+            word
+        } else {
+            cut_to_width(word, width, measure)
+        };
+        line.push_str(visible);
+        overflow |= visible.len() != word.len();
+    }
+    if lines.len() < limit && (!line.is_empty() || overflow) {
+        lines.push(line);
+    }
+    if overflow && let Some(last) = lines.last_mut() {
+        let available = (width - MORE_GAP - chip_width).max(0.);
+        while measure(last) > available {
+            if let Some((prefix, _)) = last.rsplit_once(' ') {
+                last.truncate(prefix.len());
+            } else {
+                last.truncate(cut_to_width(last, available, measure).len());
+                break;
+            }
+        }
+    }
+    (lines, overflow)
+}
+
+fn fade_words(line: &str) -> impl Iterator<Item = (&str, f32)> {
+    let words = line.split_whitespace();
+    let count = words.clone().count();
+    words.enumerate().map(move |(index, word)| {
+        let from_end = count - index;
+        (
+            word,
+            if from_end <= FADE.len() {
+                FADE[FADE.len() - from_end]
+            } else {
+                1.
+            },
+        )
+    })
+}
+
+fn note_snippet(contents: &str, width: f32, titled: bool) -> Element<'static, Message> {
+    let more = crate::fl!("reading-note-more");
+    let chip_width = ui::font::measure(&more, Type::LabelSmall) * (10.5 / 11.) + 24.;
+    let (mut lines, overflow) = collapsed_note(contents, width, chip_width, titled);
+    let last = overflow.then(|| lines.pop()).flatten();
+    let result = column(lines.into_iter().map(|line| {
+        snippet_line(line, titled)
+            .wrapping(text::Wrapping::None)
+            .into()
+    }));
+    let Some(last) = last else {
+        return result.into();
     };
-    let selected = viewer
-        .edit
-        .selected
-        .as_ref()
-        .is_some_and(|(selected_page, id)| *selected_page == page && *id == annotation.id);
-    button::custom(
-        ButtonKind::Row,
+    let chip = container(
         row![
-            marker,
-            column![
-                ui::styled(
-                    crate::fl!("markup-notes-page", page = viewer.page_label(page)),
-                    Type::LabelSmall
-                )
-                .style(style::on_surface_variant),
-                ui::aligned(ui::styled(body, Type::BodyMedium)),
-            ]
-            .spacing(2)
-            .width(Fill),
+            text(more)
+                .font(iced::Font {
+                    weight: iced::font::Weight::Semibold,
+                    ..ui::font::TEXT
+                })
+                .size(10.5),
+            icon::icon(Icon::ChevronRight, 10),
         ]
-        .spacing(12)
-        .align_y(Center)
-        .padding([8, 0]),
+        .spacing(2)
+        .align_y(Center),
     )
-    .selected(selected)
-    .shape(button::Shape::Square)
-    .height(64.0)
-    .width(Fill)
-    .on_press(Message::ShowAnnotation(page, annotation.id.clone()))
-    .into()
+    .padding([0, 6])
+    .height(16)
+    .align_y(Center)
+    .style(|theme| {
+        let accent = bar::accent(theme);
+        container::Style::default()
+            .color(accent)
+            .background(accent.scale_alpha(if theme.extended_palette().is_dark {
+                0.18
+            } else {
+                0.12
+            }))
+            .border(iced::border::rounded(8))
+    });
+    let mut words = row![];
+    let plain = last.split_whitespace().count().saturating_sub(FADE.len());
+    if plain > 0 {
+        let start = last.split_whitespace().nth(plain).unwrap();
+        let offset = start.as_ptr() as usize - last.as_ptr() as usize;
+        words = words.push(
+            snippet_line(last[..offset].trim_end().to_owned(), titled)
+                .wrapping(text::Wrapping::None),
+        );
+    }
+    for (index, (word, alpha)) in fade_words(&last).enumerate().skip(plain) {
+        let word = snippet_line(word.to_owned(), titled)
+            .wrapping(text::Wrapping::None)
+            .style(move |theme| text::Style {
+                color: Some(
+                    (if titled {
+                        bar::ink(theme)
+                    } else {
+                        bar::title(theme)
+                    })
+                    .scale_alpha(alpha),
+                ),
+            });
+        if index > 0 {
+            words = words.push(space().width(note_width("a a") - note_width("aa")));
+        }
+        words = words.push(word);
+    }
+    result
+        .push(row![words, chip].spacing(MORE_GAP).align_y(Center))
+        .into()
 }
 
 fn load_signatures() -> Task<Message> {
@@ -1705,4 +2290,65 @@ fn load_signatures() -> Task<Message> {
         }),
         |result| Message::SignaturesLoaded(result.unwrap_or_default()),
     )
+}
+
+#[cfg(test)]
+mod note_card_tests {
+    use super::*;
+    use prev_pdf::geometry::Rect;
+
+    #[test]
+    fn sticky_note_row_uses_coral_and_other_annotations_keep_their_color() {
+        let mut note = Annotation::new("test", Kind::Note, Rect::new(0., 0., 10., 10.));
+        note.style.color = Some(SWATCHES[3].0);
+        let mut highlight = Annotation::new(
+            "highlight",
+            Kind::Markup {
+                style: TextMarkup::Highlight,
+                quads: vec![],
+            },
+            note.rect,
+        );
+        highlight.style.color = Some(HIGHLIGHT_COLORS[0].0);
+        for theme in [Theme::Light, Theme::Dark] {
+            assert_eq!(note_row_tint(&note, &theme), bar::accent(&theme));
+            assert_eq!(
+                note_row_tint(&highlight, &theme),
+                to_color(HIGHLIGHT_COLORS[0].0)
+            );
+        }
+    }
+
+    #[test]
+    fn collapsed_notes_fit_four_lines_and_taper_the_last_three_words() {
+        let width = 192.;
+        let chip = 44.;
+        let contents = "A complete explanation connects the original observation to the expected result.             The next step is to review the calculations, confirm the units and label the horizontal axis.             Compare each of the values again with the original reading before drawing a conclusion.";
+        let (lines, more) = collapsed_note(contents, width, chip, false);
+        assert_eq!(lines.len(), 4);
+        assert!(more);
+        assert!(lines[..3].iter().all(|line| note_width(line) <= width));
+        let last = &lines[3];
+        assert!(note_width(last) + MORE_GAP + chip <= width);
+        let words: Vec<_> = fade_words(last).collect();
+        assert!(words.len() >= 3);
+        assert_eq!(
+            words[words.len() - 3..]
+                .iter()
+                .map(|(_, alpha)| *alpha)
+                .collect::<Vec<_>>(),
+            FADE
+        );
+        assert_eq!(
+            fade_words("two words").collect::<Vec<_>>(),
+            [("two", 0.48), ("words", 0.28)]
+        );
+        assert_eq!(
+            collapsed_note("One\n  short note", width, chip, false),
+            (vec!["One short note".into()], false)
+        );
+        let (long, overflow) = collapsed_note(&"ñ".repeat(100), width, chip, false);
+        assert!(overflow);
+        assert_eq!(long[0].chars().count() % 2, 0);
+    }
 }

@@ -139,6 +139,27 @@ pub(super) fn mark_mask(mark: MarkGlyph) -> Option<&'static [u8]> {
         .as_deref()
 }
 
+pub(super) fn tab_mask(failed: bool) -> Option<&'static [u8]> {
+    static CACHE: [OnceLock<Option<Vec<u8>>>; 2] = [const { OnceLock::new() }; 2];
+    CACHE[usize::from(failed)]
+        .get_or_init(|| {
+            let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let (name, size) = if failed {
+                ("exclamationmark.circle.fill", 12)
+            } else {
+                ("plus", 11)
+            };
+            render_centered_square_mask(
+                name,
+                size as f64,
+                SymbolWeight::Regular,
+                size * 2,
+                size as f64,
+            )
+        })
+        .as_deref()
+}
+
 fn load_symbol(
     name: &str,
     point: f64,

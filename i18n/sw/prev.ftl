@@ -152,14 +152,7 @@ drag-file-pages = Kurasa
 drag-file-one-page = { $name } (ukurasa { $page })
 drag-file-page-range = { $name } (kurasa { $first }–{ $last })
 drag-file-image = Picha
-drop-pdf-title = Ongeza kwenye hati hii?
-drop-pdf-body = Ongeza “{ $name }” mwishoni mwa hati hii, au uifungue katika dirisha lake?
-drop-pdfs-body = { $count ->
-    [one] Ongeza PDF hii mwishoni mwa hati hii, au uifungue katika dirisha lake?
-   *[other] Ongeza PDF hizi { $count } mwishoni mwa hati hii, au ufungue kila moja katika dirisha lake?
 }
-drop-pdf-add = Ongeza Mwishoni
-drop-pdf-open = Fungua Kando
 
 ## PDF window
 
@@ -326,13 +319,7 @@ pages-export-stopped = kuhamisha kumesimama
 
 ## Start window
 
-app-start-hint = Fungua au dondosha faili ya PDF, picha, SVG au Markdown.
 app-start-open = Fungua…
-app-start-recent = Za hivi karibuni
-app-start-show-all = Onyesha Zote
-app-start-recent-files = Faili za Hivi Karibuni
-app-start-search = Tafuta faili za hivi karibuni
-app-start-no-matches = Hakuna zinazolingana
 app-changed-while-opening = Faili hii ilibadilika ilipokuwa ikifunguliwa, kwa hiyo huenda isiwe faili iliyoonyeshwa na onyesho lake la awali.
 app-title-dev = { $title } (usanidi)
 app-viewer-missing = { $kind }: kitazamaji hiki bado hakijatengenezwa.
@@ -876,3 +863,36 @@ assistant-problem-other = { $model } haikujibu: { $message }
 
 pdf-look-up = Tafuta maana ya “{ $text }”
 pdf-open-link = Fungua kiungo
+
+app-start-filter = Search recents…
+app-start-heading = Recents
+app-start-view-grid = Grid
+app-start-view-list = List
+app-start-kind-all = All
+app-start-kind-pdfs = PDFs
+app-start-kind-photos = Photos
+app-start-kind-markdown = Markdown
+app-start-type-pdf = PDF
+app-start-type-photo = Photo
+app-start-type-markdown = Markdown
+app-start-type-other = File
+app-start-drop-cue = Drop files anywhere to open
+app-start-clear = Clear Recents
+app-start-clear-title = Clear recent files?
+app-start-clear-body = This empties Cove’s recent files and File › Open Recent. Your files aren’t touched.
+app-start-clear-confirm = Clear
+app-start-menu-open = Open
+app-start-menu-reveal = Show in Finder
+app-start-menu-remove = Remove from Recents
+app-start-no-match = No recent files match “{ $query }”
+app-start-clear-filter = Clear Search
+app-start-modified = Modified { $date }
+app-start-welcome = Welcome to Cove
+app-start-subtitle = Read and mark up PDFs, photos and Markdown.
+app-start-open-file = Open File…
+app-start-drop-here = Drop to open
+app-start-drop-kinds = PDFs, photos and Markdown
+app-start-key-open = Open
+app-start-key-settings = Settings
+app-start-cleared = No recent files
+app-start-yesterday = Yesterday

@@ -248,21 +248,83 @@ pub struct History {
     done: Vec<(Entry, Change)>,
     undone: Vec<(Entry, Change)>,
     next: u64,
+    group: Option<u64>,
 }
 
 /// A change in the history, by number: what its edit answers goes to it,
 /// wherever it is by then, as later changes may be made before the answer
 /// comes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Entry(u64);
+pub struct Entry {
+    number: u64,
+    group: Option<u64>,
+}
 
 impl History {
     pub fn record(&mut self, change: Change) -> Entry {
-        let entry = Entry(self.next);
+        let entry = Entry {
+            number: self.next,
+            group: self.group,
+        };
         self.next += 1;
         self.done.push((entry, change));
         self.undone.clear();
         entry
+    }
+
+    pub fn begin_group(&mut self) {
+        self.group = Some(self.next);
+    }
+
+    pub fn end_group(&mut self) {
+        self.group = None;
+    }
+
+    pub fn undo_action(&mut self) -> Vec<(Step, Entry)> {
+        let Some(first) = self.undo() else {
+            return Vec::new();
+        };
+        let mut steps = vec![first];
+        if let Some(group) = steps[0].1.group {
+            while self
+                .done
+                .last()
+                .is_some_and(|(entry, _)| entry.group == Some(group))
+            {
+                let Some(step) = self.undo() else { break };
+                steps.push(step);
+            }
+        }
+        steps
+    }
+
+    pub fn redo_action(&mut self) -> Vec<(Step, Entry)> {
+        let Some(first) = self.redo() else {
+            return Vec::new();
+        };
+        let mut steps = vec![first];
+        if let Some(group) = steps[0].1.group {
+            while self
+                .undone
+                .last()
+                .is_some_and(|(entry, _)| entry.group == Some(group))
+            {
+                let Some(step) = self.redo() else { break };
+                steps.push(step);
+            }
+        }
+        steps
+    }
+
+    pub fn retains_note(&self, id: &str) -> bool {
+        self.done
+            .iter()
+            .chain(&self.undone)
+            .any(|(_, change)| match change {
+                Change::Removed { id: removed, .. } => removed == id,
+                Change::Added { annotation, .. } => annotation.id == id,
+                _ => false,
+            })
     }
 
     pub fn can_undo(&self) -> bool {

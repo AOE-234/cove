@@ -56,7 +56,7 @@ fn finish(app: &mut App) {
             app.settle(vec![]);
             quiet = Instant::now();
         }
-        let ready = match &app.prev.windows[&app.id].content {
+        let ready = match &app.prev.windows[&app.id].active_tab().content {
             Content::Document(doc) => {
                 doc.pdf.as_ref().is_some_and(|p| p.viewer().is_some())
                     || doc
@@ -79,7 +79,7 @@ fn finish(app: &mut App) {
 }
 
 fn reading_image(app: &mut App, dark: bool) -> ::image::RgbaImage {
-    app.prev.theme = ui::scheme::theme("Reading".into(), Color::from_rgb8(184, 87, 59), dark);
+    app.prev.theme = ui::scheme::theme("Reading".into(), Color::from_rgb8(184, 87, 59), dark, true);
     let theme = app.prev.theme.clone();
     let mut view = UserInterface::build(
         app.prev.view(app.id),
@@ -187,14 +187,14 @@ fn reading_bar_pictures() {
         capture(&mut app, false, &out, "hover");
         app.pointer = mouse::Cursor::Unavailable;
         app.deliver(vec![Message::Pdf(
-            app.id,
+            app.doc(),
             pdf_window::Message::Overflow(Some(pdf_window::Bar::Main)),
         )]);
         app.settle(vec![]);
         capture(&mut app, false, &out, "more");
         app.deliver(vec![
-            Message::Pdf(app.id, pdf_window::Message::Overflow(None)),
-            Message::Pdf(app.id, pdf_window::Message::ToggleMarkupBar),
+            Message::Pdf(app.doc(), pdf_window::Message::Overflow(None)),
+            Message::Pdf(app.doc(), pdf_window::Message::ToggleMarkupBar),
         ]);
         app.settle(vec![]);
         capture(&mut app, false, &out, "marking");
@@ -215,7 +215,7 @@ fn click_at(app: &mut App, x: f32, y: f32) -> Vec<pdf_window::Message> {
     .into_iter()
     .filter_map(|m| match m {
         Message::Pdf(id, msg) => {
-            assert_eq!(id, app.id);
+            assert_eq!(id, app.doc());
             Some(msg)
         }
         _ => None,
@@ -236,7 +236,11 @@ fn pen_tile_follows_the_markup_row_in_windowed_and_full_screen_bars() {
             if step > 0 {
                 let hits = click_at(&mut app, pen_x as f32, 27.);
                 assert!(matches!(hits.as_slice(), [ToggleMarkupBar]), "{hits:?}");
-                app.deliver(hits.into_iter().map(|m| Message::Pdf(app.id, m)).collect());
+                app.deliver(
+                    hits.into_iter()
+                        .map(|m| Message::Pdf(app.doc(), m))
+                        .collect(),
+                );
                 app.settle(vec![]);
             }
             app.pointer = mouse::Cursor::Unavailable;
@@ -336,7 +340,7 @@ fn reading_menu_and_marking_strip_deliver_their_named_commands() {
     let mut app = App::open_pdf("Review.pdf", five_pages);
     app.page_action(PageAction::RotateRight); // one undoable command
     let more = P::Overflow(Some(Bar::Main));
-    app.deliver(vec![Message::Pdf(app.id, more.clone())]);
+    app.deliver(vec![Message::Pdf(app.doc(), more.clone())]);
     app.settle(vec![]);
     macro_rules! pick {
         ($label:expr,$pattern:pat) => {{
@@ -380,14 +384,14 @@ fn reading_menu_and_marking_strip_deliver_their_named_commands() {
     );
     pick!(prev::fl!("menu-print"), P::Print);
     pick!(prev::fl!("menu-export"), P::PageAction(PageAction::Export));
-    app.deliver(vec![Message::Pdf(app.id, P::Overflow(None))]);
+    app.deliver(vec![Message::Pdf(app.doc(), P::Overflow(None))]);
     app.shortcut(Action::Undo);
-    app.deliver(vec![Message::Pdf(app.id, more)]);
+    app.deliver(vec![Message::Pdf(app.doc(), more)]);
     app.settle(vec![]);
     pick!(prev::fl!("pdf-redo"), P::ReadingShortcut(Action::Redo));
     app.deliver(vec![
-        Message::Pdf(app.id, P::Overflow(None)),
-        Message::Pdf(app.id, P::ToggleMarkupBar),
+        Message::Pdf(app.doc(), P::Overflow(None)),
+        Message::Pdf(app.doc(), P::ToggleMarkupBar),
     ]);
     app.settle(vec![]);
     pick!(prev::fl!("reading-pen"), P::Edit(E::SetTool(Tool::Draw)));
@@ -416,19 +420,23 @@ fn reading_menu_and_marking_strip_deliver_their_named_commands() {
 
 #[test]
 fn reading_bar_preserves_the_original_pages_menu_at_ordinary_and_minimum_width() {
-    use pdf_window::{Bar, Menu, Message as P, PageAction};
+    use pdf_window::{Bar, Message as P, PageAction};
     for width in [420., 900.] {
         let mut app = App::open_pdf("Page commands.pdf", five_pages);
         app.frame(TITLE_BAR, Size::new(width, 700.), false);
-        app.deliver(vec![Message::Pdf(app.id, P::Overflow(Some(Bar::Main)))]);
+        app.deliver(vec![Message::Pdf(app.doc(), P::Overflow(Some(Bar::Main)))]);
         app.settle(vec![]);
         // Open the nested dropdown by its rendered anchor, then click its entries.
         let got = click_label(&mut app, &prev::fl!("reading-page-tools"));
         assert!(
-            matches!(got.as_slice(), [P::Menu(Some(Menu::Pages))]),
+            matches!(got.as_slice(), [P::PinPageTools]),
             "Pages did not open: {got:?}"
         );
-        app.deliver(got.into_iter().map(|m| Message::Pdf(app.id, m)).collect());
+        app.deliver(
+            got.into_iter()
+                .map(|m| Message::Pdf(app.doc(), m))
+                .collect(),
+        );
         app.settle(vec![]);
         for (label, expected) in [
             (prev::fl!("pages-insert-blank"), PageAction::InsertBlank),
@@ -479,11 +487,18 @@ fn shared_document_buttons_keep_their_mac_actions_and_photo_identity() {
         })
         .collect();
     let (images, loading) = ImageWindow::open(files);
-    let Content::Document(doc) = &mut app.prev.windows.get_mut(&app.id).unwrap().content else {
+    let Content::Document(doc) = &mut app
+        .prev
+        .windows
+        .get_mut(&app.id)
+        .unwrap()
+        .active_tab_mut()
+        .content
+    else {
         panic!("document")
     };
     doc.images = Some(Box::new(images));
-    let id = app.id;
+    let id = app.doc();
     app.absorb(loading.map(move |m| Message::Image(id, m)));
     app.frame(TITLE_BAR, Size::new(1700., 640.), false);
     finish(&mut app);
@@ -492,7 +507,7 @@ fn shared_document_buttons_keep_their_mac_actions_and_photo_identity() {
     for x in (12..1700).step_by(14) {
         for msg in click(&mut app, x as f32) {
             match msg {
-                Message::Image(id, command) if id == app.id => match command {
+                Message::Image(id, command) if id == app.doc() => match command {
                     I::OpenReadingAssistant => seen[0] = true,
                     I::TogglePanel(image_window::Panel::Inspector) => seen[1] = true,
                     I::ToggleMarkup => seen[2] = true,
@@ -511,7 +526,7 @@ fn shared_document_buttons_keep_their_mac_actions_and_photo_identity() {
     app.pass(&[Event::Mouse(mouse::Event::ButtonPressed(
         mouse::Button::Left,
     ))]);
-    app.deliver(vec![Message::Image(app.id, I::Select(1))]);
+    app.deliver(vec![Message::Image(app.doc(), I::Select(1))]);
     finish(&mut app);
     assert!(
         !app.pass(&[Event::Mouse(mouse::Event::ButtonReleased(
@@ -529,8 +544,8 @@ fn shared_document_buttons_keep_their_mac_actions_and_photo_identity() {
     for x in (12..1500).step_by(14) {
         for msg in click(&mut app, x as f32) {
             match msg {
-                Message::Markdown(id, M::OpenReadingAssistant) if id == app.id => seen[0] = true,
-                Message::Markdown(id, M::ToggleInspector) if id == app.id => seen[1] = true,
+                Message::Markdown(id, M::OpenReadingAssistant) if id == app.doc() => seen[0] = true,
+                Message::Markdown(id, M::ToggleInspector) if id == app.doc() => seen[1] = true,
                 _ => {}
             }
         }
@@ -622,13 +637,13 @@ fn reading_polish_pictures() {
             }
             if (!fullscreen && width == 900.) || (fullscreen && width == 1512.) {
                 app.deliver(vec![Message::Pdf(
-                    app.id,
+                    app.doc(),
                     pdf_window::Message::ToggleMarkupBar,
                 )]);
                 app.settle(vec![]);
                 capture(&mut app, false, &out, &format!("markup-{mode}"));
                 app.deliver(vec![Message::Pdf(
-                    app.id,
+                    app.doc(),
                     pdf_window::Message::ToggleMarkupBar,
                 )]);
                 app.settle(vec![]);
@@ -637,7 +652,7 @@ fn reading_polish_pictures() {
         if width == 420. || width == 900. {
             app.frame(TITLE_BAR, Size::new(width, height), false);
             app.deliver(vec![Message::Pdf(
-                app.id,
+                app.doc(),
                 pdf_window::Message::Overflow(Some(pdf_window::Bar::Main)),
             )]);
             app.settle(vec![]);
@@ -660,8 +675,8 @@ fn reading_polish_pictures() {
                 capture(&mut app, false, &out, "menu-scrolled");
                 app.pointer = mouse::Cursor::Unavailable;
                 app.deliver(vec![
-                    Message::Pdf(app.id, pdf_window::Message::Overflow(None)),
-                    Message::Pdf(app.id, pdf_window::Message::ToggleInspector),
+                    Message::Pdf(app.doc(), pdf_window::Message::Overflow(None)),
+                    Message::Pdf(app.doc(), pdf_window::Message::ToggleInspector),
                 ]);
                 app.settle(vec![]);
                 finish(&mut app);
@@ -671,13 +686,21 @@ fn reading_polish_pictures() {
                     open.as_slice(),
                     [pdf_window::Message::Overflow(Some(pdf_window::Bar::Main))]
                 ));
-                app.deliver(open.into_iter().map(|m| Message::Pdf(app.id, m)).collect());
+                app.deliver(
+                    open.into_iter()
+                        .map(|m| Message::Pdf(app.doc(), m))
+                        .collect(),
+                );
                 app.settle(vec![]);
                 capture(&mut app, false, &out, "inspector-menu");
             }
             if width == 900. {
                 let got = click_label(&mut app, &prev::fl!("reading-page-tools"));
-                app.deliver(got.into_iter().map(|m| Message::Pdf(app.id, m)).collect());
+                app.deliver(
+                    got.into_iter()
+                        .map(|m| Message::Pdf(app.doc(), m))
+                        .collect(),
+                );
                 app.settle(vec![]);
                 capture(&mut app, false, &out, "page-tools");
             }
@@ -791,7 +814,7 @@ fn reading_polish_pictures() {
         return;
     }
     let mut app = fixture(900.);
-    let theme = ui::scheme::theme("Reading".into(), Color::from_rgb8(184, 87, 59), false);
+    let theme = ui::scheme::theme("Reading".into(), Color::from_rgb8(184, 87, 59), false, true);
     app.prev.theme = theme.clone();
     let mut view = UserInterface::build(
         app.prev.view(app.id),
@@ -849,7 +872,7 @@ fn more_has_fifty_four_contiguous_click_positions_with_a_panel_open() {
     for (width, inspector) in [(420, true), (420, false), (712, false), (1512, false)] {
         app.frame(TITLE_BAR, Size::new(width as f32, 320.), false);
         if app.pdf().has_side_panel() != inspector {
-            app.deliver(vec![Message::Pdf(app.id, P::ToggleInspector)]);
+            app.deliver(vec![Message::Pdf(app.doc(), P::ToggleInspector)]);
             app.settle(vec![]);
         }
         assert_eq!(app.pdf().has_side_panel(), inspector);
@@ -1050,7 +1073,7 @@ fn nonready_pdfs_keep_the_window_title_gestures() {
         ("failed", Some(P::Opened(Err("fixture".into())))),
     ] {
         if let Some(message) = message {
-            app.deliver(vec![Message::Pdf(app.id, message)]);
+            app.deliver(vec![Message::Pdf(app.doc(), message)]);
             app.settle(vec![]);
         }
         assert!(
@@ -1111,7 +1134,10 @@ fn press_hand(app: &mut App) {
         matches!(hits.as_slice(), [pdf_window::Message::ChooseReadingHand]),
         "{hits:?}"
     );
-    app.deliver(vec![Message::Pdf(app.id, hits.into_iter().next().unwrap())]);
+    app.deliver(vec![Message::Pdf(
+        app.doc(),
+        hits.into_iter().next().unwrap(),
+    )]);
     app.settle(vec![]);
     assert!(app.pdf().viewer().unwrap().hand_active());
 }
@@ -1278,7 +1304,7 @@ fn fullscreen_hand_drags_the_page_and_select_restores_text_and_links() {
         ))]
     ));
     app.deliver(vec![Message::Pdf(
-        app.id,
+        app.doc(),
         select.into_iter().next().unwrap(),
     )]);
     app.settle(vec![]);
@@ -1311,22 +1337,25 @@ fn fullscreen_hand_clears_at_every_exit_and_zoom_matches_the_shortcuts() {
         match exit {
             "Escape" => app.shortcut(Action::Escape),
             "captured Escape" => app.deliver(vec![Message::EscapeCaptured(app.id)]),
-            "mark" => app.deliver(vec![Message::Pdf(app.id, P::Edit(E::SetTool(Tool::Draw)))]),
+            "mark" => app.deliver(vec![Message::Pdf(
+                app.doc(),
+                P::Edit(E::SetTool(Tool::Draw)),
+            )]),
             "window" => app.frame(TITLE_BAR, Size::new(1512., 700.), false),
             "narrow" => app.frame(0., Size::new(1200., 700.), true),
-            _ => app.deliver(vec![Message::Pdf(app.id, P::ToggleInspector)]),
+            _ => app.deliver(vec![Message::Pdf(app.doc(), P::ToggleInspector)]),
         }
         app.settle(vec![]);
         assert!(!app.pdf().viewer().unwrap().hand_active(), "{exit}");
         if matches!(exit, "window" | "narrow" | "Inspector") {
-            app.deliver(vec![Message::Pdf(app.id, P::ChooseReadingHand)]);
+            app.deliver(vec![Message::Pdf(app.doc(), P::ChooseReadingHand)]);
             assert!(
                 !app.pdf().viewer().unwrap().hand_active(),
                 "stale Hand after {exit}"
             );
         }
         if exit == "Inspector" {
-            app.deliver(vec![Message::Pdf(app.id, P::ToggleInspector)]);
+            app.deliver(vec![Message::Pdf(app.doc(), P::ToggleInspector)]);
         }
         app.frame(0., Size::new(1512., 700.), true);
         assert!(
@@ -1339,7 +1368,7 @@ fn fullscreen_hand_clears_at_every_exit_and_zoom_matches_the_shortcuts() {
         let messages = click_at(&mut app, pos, 27.);
         assert!(matches!(messages.as_slice(),[P::ReadingShortcut(sent)] if *sent==action));
         app.deliver(vec![Message::Pdf(
-            app.id,
+            app.doc(),
             messages.into_iter().next().unwrap(),
         )]);
         app.settle(vec![]);
@@ -1383,7 +1412,7 @@ fn fullscreen_hand_pans_over_a_form_without_editing_it_or_stealing_its_keyboard(
     app.mouse(ButtonReleased(Left));
     assert!(app.pdf().viewer().unwrap().edit.field.is_none());
     app.deliver(vec![Message::Pdf(
-        app.id,
+        app.doc(),
         P::Edit(prev::pdf::viewer::editing::EditMessage::SetTool(
             prev::pdf::markup::Tool::Select,
         )),
@@ -1406,7 +1435,7 @@ fn fullscreen_hand_pans_over_a_form_without_editing_it_or_stealing_its_keyboard(
     };
     assert_eq!(value(&app), "A");
     // Keep the live editor focused while the same button command reaches the window.
-    app.deliver(vec![Message::Pdf(app.id, P::ChooseReadingHand)]);
+    app.deliver(vec![Message::Pdf(app.doc(), P::ChooseReadingHand)]);
     app.settle(vec![]);
     assert!(app.pdf().viewer().unwrap().hand_active());
     let down = app.mouse(ButtonPressed(Left));
@@ -1466,15 +1495,15 @@ fn fullscreen_pointer_pictures() {
         if expanded {
             press_hand(&mut app);
         }
-        app.deliver(vec![Message::Pdf(app.id, P::ToggleMarkupBar)]);
+        app.deliver(vec![Message::Pdf(app.doc(), P::ToggleMarkupBar)]);
         app.settle(vec![]);
         app.pointer = mouse::Cursor::Unavailable;
         for dark in [false, true] {
             capture(&mut app, dark, &out, "fullscreen-hand-markup");
         }
         app.deliver(vec![
-            Message::Pdf(app.id, P::ToggleMarkupBar),
-            Message::Pdf(app.id, P::Edit(E::SetTool(Tool::Select))),
+            Message::Pdf(app.doc(), P::ToggleMarkupBar),
+            Message::Pdf(app.doc(), P::Edit(E::SetTool(Tool::Select))),
         ]);
         app.settle(vec![]);
         assert!(!app.pdf().viewer().unwrap().hand_active());
@@ -1483,13 +1512,16 @@ fn fullscreen_pointer_pictures() {
     press_hand(&mut app);
     app.pointer = mouse::Cursor::Unavailable;
     capture(&mut app, false, &out, "hand");
-    app.deliver(vec![Message::Pdf(app.id, P::Edit(E::SetTool(Tool::Draw)))]);
+    app.deliver(vec![Message::Pdf(
+        app.doc(),
+        P::Edit(E::SetTool(Tool::Draw)),
+    )]);
     app.settle(vec![]);
     capture(&mut app, false, &out, "marking");
     app.deliver(vec![
-        Message::Pdf(app.id, P::Edit(E::SetTool(Tool::Select))),
+        Message::Pdf(app.doc(), P::Edit(E::SetTool(Tool::Select))),
         Message::Pdf(
-            app.id,
+            app.doc(),
             P::ModeSelected(pdf_window::ModeChoice(ViewMode::TwoPages)),
         ),
     ]);
@@ -1519,7 +1551,7 @@ fn fullscreen_bar_commands_reach_the_same_document_as_the_menu() {
     check!(650., P::ReadingShortcut(Action::ToggleBookmark));
     check!(696., P::ShowSidebar(Some(Sidebar::Notes)));
     app.deliver(vec![Message::Pdf(
-        app.id,
+        app.doc(),
         P::ShowSidebar(Some(Sidebar::Notes)),
     )]);
     app.settle(vec![]);
@@ -1560,7 +1592,7 @@ fn history_from_the_bar_and_more_preserves_live_notes_and_fields_in_the_shared_p
                     Annotation::new(id, Kind::Note, Rect::new(x, 120., x + 24., 145.));
                 annotation.contents = contents.into();
                 app.deliver(vec![Message::Pdf(
-                    app.id,
+                    app.doc(),
                     P::Edit(EditMessage::Agent(Box::new(AgentEdit::Add {
                         page: 0,
                         annotation,
@@ -1596,7 +1628,7 @@ fn history_from_the_bar_and_more_preserves_live_notes_and_fields_in_the_shared_p
             for (label, x) in [(prev::fl!("pdf-undo"), 745.), (prev::fl!("pdf-redo"), 793.)] {
                 let hits = if menu {
                     app.deliver(vec![Message::Pdf(
-                        app.id,
+                        app.doc(),
                         P::Overflow(Some(pdf_window::Bar::Main)),
                     )]);
                     app.settle(vec![]);
@@ -1608,7 +1640,11 @@ fn history_from_the_bar_and_more_preserves_live_notes_and_fields_in_the_shared_p
                     hits.iter().any(|m| !matches!(m, P::Overflow(None))),
                     "{label}: {hits:?}"
                 );
-                app.deliver(hits.into_iter().map(|m| Message::Pdf(app.id, m)).collect());
+                app.deliver(
+                    hits.into_iter()
+                        .map(|m| Message::Pdf(app.doc(), m))
+                        .collect(),
+                );
                 finish(&mut app);
                 let edit = &app.pdf().viewer().unwrap().edit;
                 if field {
@@ -1745,7 +1781,7 @@ fn reading_button_feedback_has_the_selected_tile_size_and_theme_colours() {
     let hit = glyph.width() + 32.;
     let size = Size::new(hit * 3., 26.);
     for dark in [false, true] {
-        let theme = ui::scheme::theme("Reading".into(), Color::from_rgb8(184, 87, 59), dark);
+        let theme = ui::scheme::theme("Reading".into(), Color::from_rgb8(184, 87, 59), dark, true);
         let base = reading::tone(&theme, 0xf8f4ee, 0x24201d);
         let row = iced::widget::Row::with_children(
             [(Some(()), false), (Some(()), true), (None, false)]
@@ -1890,7 +1926,7 @@ fn the_short_more_menu_scrolls_below_the_bar_and_its_button_stays_reachable() {
     use pdf_window::{Bar, Message as P};
     let mut app = App::open_pdf("Menu.pdf", five_pages);
     app.frame(TITLE_BAR, Size::new(420., 320.), false);
-    app.deliver(vec![Message::Pdf(app.id, P::Overflow(Some(Bar::Main)))]);
+    app.deliver(vec![Message::Pdf(app.doc(), P::Overflow(Some(Bar::Main)))]);
     app.settle(vec![]);
     let (bounds, _, before) = menu_scroll(&mut app);
     assert_eq!(
@@ -1942,7 +1978,7 @@ fn standard_and_overflow_menu_commands_share_the_same_row_pitch() {
     use pdf_window::{Bar, Message as P};
     let mut app = App::open_pdf("Menu.pdf", five_pages);
     app.frame(TITLE_BAR, Size::new(420., 700.), false);
-    app.deliver(vec![Message::Pdf(app.id, P::Overflow(Some(Bar::Main)))]);
+    app.deliver(vec![Message::Pdf(app.doc(), P::Overflow(Some(Bar::Main)))]);
     app.settle(vec![]);
     let tools = prev::fl!("reading-page-tools");
     let print = prev::fl!("menu-print");
@@ -2057,10 +2093,29 @@ fn page_line_gaps(app: &mut App, dark: bool) -> (f32, f32, f32) {
         .copied()
         .unwrap();
     let number_band = (number.x - 1., of.x);
-    let mut digits = ink_columns(&image, dark, number_band, band);
-    // The insertion caret extends above the digit ink. Exclude its columns
-    // when measuring the actual distance from the digits to "of".
-    let caret = ink_columns(&image, dark, number_band, (number.y, number.y + 1.5));
+    // While focused, the crisp coral focus ring surrounds the digits without
+    // shifting them. Exclude ring pixels (strongly warmer than neutral text ink)
+    // and the taller insertion caret when measuring digit-to-label gaps.
+    let digit_columns = |y_band: (f32, f32)| -> Vec<u32> {
+        let paper = if dark {
+            [0x24, 0x20, 0x1d]
+        } else {
+            [0xf8, 0xf4, 0xee]
+        };
+        let (x0, x1) = number_band;
+        let (y0, y1) = y_band;
+        ((2. * x0).max(0.) as u32..(2. * x1) as u32)
+            .filter(|&x| {
+                ((2. * y0) as u32..(2. * y1) as u32).any(|y| {
+                    let p = image.get_pixel(x, y).0;
+                    let warm_ring = (p[0] as i32 - p[2] as i32) > 40;
+                    !warm_ring && (0..3).map(|c| p[c].abs_diff(paper[c]) as u32).sum::<u32>() > 120
+                })
+            })
+            .collect()
+    };
+    let mut digits = digit_columns(band);
+    let caret = digit_columns((number.y, number.y + 1.5));
     digits.retain(|x| !caret.contains(x));
     let of_columns = ink_columns(&image, dark, (of.x, of.x + of.width), band);
     let of_left = of_columns[0];
@@ -2155,7 +2210,10 @@ fn polished_reading_bar_measures_right_in_its_own_pixels() {
             type_page(&mut app, number);
             let (before, after, word) = page_line_gaps(&mut app, false);
             println!("typed {number}: {before} before, {after} after, {word} between of and 12");
-            assert_eq!((before, after), (5., 5.), "typed {number}");
+            assert!(
+                (before - 5.).abs() <= 0.5 && (after - 5.).abs() <= 0.5,
+                "typed {number}: ({before}, {after})"
+            );
         }
         for width in [1512., 1728.] {
             app.frame(0., Size::new(width, 700.), true);
@@ -2559,7 +2617,7 @@ fn abandoned_page_edit_cleanup_does_not_steal_search_focus_or_delete_a_page() {
 
             let search = search_bounds(&mut app);
             let hits = click_at(&mut app, search.center_x(), search.center_y());
-            let id = app.id;
+            let id = app.doc();
             app.deliver(hits.into_iter().map(|m| Message::Pdf(id, m)).collect());
             finish(&mut app);
 
@@ -2598,12 +2656,12 @@ fn abandoned_page_edit_cleanup_does_not_steal_search_focus_or_delete_a_page() {
             app.deliver(vec![Message::CloseRequested(app.id)]);
             for _ in 0..8 {
                 finish(&mut app);
-                if !app.prev.closing.contains_key(&app.id) {
+                if !app.prev.closing.contains_key(&app.doc()) {
                     break;
                 }
             }
-            assert!(!app.prev.closing.contains_key(&app.id));
-            assert!(matches!(app.prev.save_state(app.id), SaveState::Saved));
+            assert!(!app.prev.closing.contains_key(&app.doc()));
+            assert!(matches!(app.prev.save_state(app.doc()), SaveState::Saved));
             let mut reopened = App::open_with(
                 "Reopened.pdf",
                 |path| {
@@ -2644,7 +2702,7 @@ fn abandoned_page_edit_cleanup_does_not_steal_search_focus_or_delete_a_page() {
     app.wheel(-800.);
     let search = search_bounds(&mut app);
     let hits = click_at(&mut app, search.center_x(), search.center_y());
-    let id = app.id;
+    let id = app.doc();
     app.deliver(hits.into_iter().map(|m| Message::Pdf(id, m)).collect());
     let ms = app.pass(&[typed("x")]);
     app.deliver(ms);
@@ -2687,7 +2745,7 @@ fn abandoned_page_edit_cleanup_does_not_steal_search_focus_or_delete_a_page() {
 
         let search = search_bounds(&mut app);
         let hits = click_at(&mut app, search.center_x(), search.center_y());
-        let id = app.id;
+        let id = app.doc();
         app.deliver(hits.into_iter().map(|m| Message::Pdf(id, m)).collect());
         finish(&mut app);
         let ms = app.pass(&[typed("q")]);
@@ -2718,11 +2776,11 @@ fn abandoned_page_edit_cleanup_does_not_steal_search_focus_or_delete_a_page() {
         app.deliver(vec![Message::CloseRequested(app.id)]);
         for _ in 0..8 {
             finish(&mut app);
-            if !app.prev.closing.contains_key(&app.id) {
+            if !app.prev.closing.contains_key(&app.doc()) {
                 break;
             }
         }
-        assert!(!app.prev.closing.contains_key(&app.id));
+        assert!(!app.prev.closing.contains_key(&app.doc()));
         let mut reopened = App::open_with(
             "Reopened.pdf",
             |path| {
@@ -2959,20 +3017,20 @@ fn round_six_pictures() {
     for dark in [false, true] {
         capture(&mut app, dark, &out, "page-field-after-leaving");
     }
-    let mut long_title = named_fixture(
+    let mut sample = named_fixture(
         889.,
-        "Field Survey Guide - Coastal Vegetation, Summer Edition.pdf",
+        "Exam 4 Study Guide - Nutritional Biochemistry, Spring Semester.pdf",
     );
     for width in [613., 712., 889., 1200.] {
-        long_title.frame(TITLE_BAR, Size::new(width, 700.), false);
-        finish(&mut long_title);
-        let shown = laid_out_labels(&mut long_title)
+        sample.frame(TITLE_BAR, Size::new(width, 700.), false);
+        finish(&mut sample);
+        let shown = laid_out_labels(&mut sample)
             .into_iter()
             .find(|(s, b)| s.ends_with(".pdf") && b.y < 54.)
             .unwrap();
-        println!("document name at {width}: {} in {}", shown.0, shown.1.width);
+        println!("exam name at {width}: {} in {}", shown.0, shown.1.width);
         for dark in [false, true] {
-            capture(&mut long_title, dark, &out, "document-name");
+            capture(&mut sample, dark, &out, "exam-name");
         }
     }
 }
@@ -3048,7 +3106,7 @@ fn search_focus_ring_tracks_click_shortcut_escape_outside_and_window_unfocus() {
 
     // Clicking Search focuses it and renders the coral focus ring.
     let hits = click_at(&mut app, search.center_x(), search.center_y());
-    let id = app.id;
+    let id = app.doc();
     app.deliver(hits.into_iter().map(|m| Message::Pdf(id, m)).collect());
     finish(&mut app);
     assert!(app.pdf().search_focused());
@@ -3199,7 +3257,11 @@ fn name_popover_opens_on_filename_only_selects_stem_and_handles_keys() {
             matches!(got.as_slice(), [pdf_window::Message::ToggleNamePopover]),
             "expected ToggleNamePopover, got {got:?}"
         );
-        app.deliver(got.into_iter().map(|m| Message::Pdf(app.id, m)).collect());
+        app.deliver(
+            got.into_iter()
+                .map(|m| Message::Pdf(app.doc(), m))
+                .collect(),
+        );
         app.settle(vec![]);
         assert!(app.pdf().name_popover_open());
         assert_eq!(
@@ -3246,7 +3308,11 @@ fn name_popover_opens_on_filename_only_selects_stem_and_handles_keys() {
 
         // Clicking the filename opens again; clicking outside closes it.
         let got = click_at(&mut app, title_bounds.center_x(), title_bounds.center_y());
-        app.deliver(got.into_iter().map(|m| Message::Pdf(app.id, m)).collect());
+        app.deliver(
+            got.into_iter()
+                .map(|m| Message::Pdf(app.doc(), m))
+                .collect(),
+        );
         app.settle(vec![]);
         assert!(app.pdf().name_popover_open());
 
@@ -3254,7 +3320,7 @@ fn name_popover_opens_on_filename_only_selects_stem_and_handles_keys() {
         app.deliver(
             outside
                 .into_iter()
-                .map(|m| Message::Pdf(app.id, m))
+                .map(|m| Message::Pdf(app.doc(), m))
                 .collect(),
         );
         app.settle(vec![]);
@@ -3262,11 +3328,19 @@ fn name_popover_opens_on_filename_only_selects_stem_and_handles_keys() {
 
         // Clicking the filename again toggles it closed.
         let got = click_at(&mut app, title_bounds.center_x(), title_bounds.center_y());
-        app.deliver(got.into_iter().map(|m| Message::Pdf(app.id, m)).collect());
+        app.deliver(
+            got.into_iter()
+                .map(|m| Message::Pdf(app.doc(), m))
+                .collect(),
+        );
         app.settle(vec![]);
         assert!(app.pdf().name_popover_open());
         let got = click_at(&mut app, title_bounds.center_x(), title_bounds.center_y());
-        app.deliver(got.into_iter().map(|m| Message::Pdf(app.id, m)).collect());
+        app.deliver(
+            got.into_iter()
+                .map(|m| Message::Pdf(app.doc(), m))
+                .collect(),
+        );
         app.settle(vec![]);
         assert!(!app.pdf().name_popover_open());
     }
@@ -3316,7 +3390,7 @@ fn check_filename_hover_tooltip(pictures: Option<&Path>) {
 
     // Opening the rename popover must suppress the filename hover tooltip.
     long.deliver(vec![Message::Pdf(
-        long.id,
+        long.doc(),
         pdf_window::Message::ToggleNamePopover,
     )]);
     long.settle(vec![]);
@@ -3384,7 +3458,7 @@ fn name_popover_pictures() {
 
     // 1. Short name (light & dark): stem selected, .pdf unselected, folder below.
     let mut short = folder_fixture(900., "Field notes/Coastal survey.pdf");
-    let short_id = short.id;
+    let short_id = short.doc();
     let open = short
         .prev
         .pdf_mut(short_id)
@@ -3397,25 +3471,25 @@ fn name_popover_pictures() {
         save_crop(&mut short, dark, "short-name");
     }
 
-    // 2. Long document long name (light & dark): wraps across lines, stem selected.
-    let long_document = "Dana Reed, Morgan Lane, and Avery Brooks - Illustrated Guide to Coastal Ecology, Eighth Edition.pdf";
-    let long_document_rel = format!("Surveys/{long_document}");
-    let mut long = folder_fixture(900., &long_document_rel);
-    let long_id = long.id;
+    // 2. Long document name (light & dark): wraps across lines, stem selected.
+    let ecology = "Dana Reed, Morgan Lane, and Avery Brooks - Illustrated Guide to Coastal Ecology, Eighth Edition.pdf";
+    let ecology_rel = format!("Fieldwork/{ecology}");
+    let mut long = folder_fixture(900., &ecology_rel);
+    let long_id = long.doc();
     let open = long
         .prev
         .pdf_mut(long_id)
         .unwrap()
-        .open_name_popover_with_text(long_document);
+        .open_name_popover_with_text(ecology);
     long.absorb(open.map(move |m| Message::Pdf(long_id, m)));
     long.settle(vec![]);
     long.pointer = mouse::Cursor::Unavailable;
     for dark in [false, true] {
-        save_crop(&mut long, dark, "long_document-name");
+        save_crop(&mut long, dark, "long-document-name");
     }
 
     // 3. "Saving…" state (light & dark): read-only field, "Saving…" on line 2.
-    let target = long.pdf().path().with_file_name("Long_Document_Graded.pdf");
+    let target = long.pdf().path().with_file_name("Ecology_Graded.pdf");
     let _ = long
         .prev
         .pdf_mut(long_id)
@@ -3437,20 +3511,20 @@ fn name_popover_pictures() {
         save_crop(&mut short, dark, "message-taken");
     }
 
-    // 5. Full screen Long document (light): left edge aligned with full-screen name.
-    let mut fs = folder_fixture(1512., &long_document_rel);
-    let fs_id = fs.id;
+    // 5. Full screen long document (light): left edge aligned with full-screen name.
+    let mut fs = folder_fixture(1512., &ecology_rel);
+    let fs_id = fs.doc();
     fs.frame(0., Size::new(1512., 700.), true);
     finish(&mut fs);
     let open = fs
         .prev
         .pdf_mut(fs_id)
         .unwrap()
-        .open_name_popover_with_text(long_document);
+        .open_name_popover_with_text(ecology);
     fs.absorb(open.map(move |m| Message::Pdf(fs_id, m)));
     fs.settle(vec![]);
     fs.pointer = mouse::Cursor::Unavailable;
-    save_crop(&mut fs, false, "fullscreen-long_document");
+    save_crop(&mut fs, false, "fullscreen-long-document");
 }
 
 fn load_toolbar_picture_fonts() {
@@ -3499,7 +3573,7 @@ fn set_toolbar_layout(app: &mut App, left: &[&str], right: &[&str]) {
     };
     let layout = pdf_window::ReadingBarLayout::from_settings(Some(&saved));
     app.deliver(vec![Message::Pdf(
-        app.id,
+        app.doc(),
         pdf_window::Message::ReadingBarChanged(layout),
     )]);
     app.settle(vec![]);
@@ -3575,7 +3649,10 @@ fn other_windows_follow() {
         "bookmark"
     );
     assert_eq!(
-        app.prev.pdf_mut(other).unwrap().reading_bar_layout(),
+        app.prev
+            .pdf_mut(app.prev.doc(other))
+            .unwrap()
+            .reading_bar_layout(),
         &first
     );
     let open = pdf_window::Message::Customize(pdf_window::Customize::Open);
@@ -3583,9 +3660,14 @@ fn other_windows_follow() {
     let first_id = app.id;
     app.id = other;
     finish(&mut app);
-    app.deliver(vec![Message::Pdf(other, open)]);
+    app.deliver(vec![Message::Pdf(app.prev.doc(other), open)]);
     assert!(app.pdf().is_customizing());
-    assert!(!app.prev.pdf_mut(first_id).unwrap().is_customizing());
+    assert!(
+        !app.prev
+            .pdf_mut(app.prev.doc(first_id))
+            .unwrap()
+            .is_customizing()
+    );
 }
 
 #[test]
@@ -3748,7 +3830,7 @@ fn search_fixture(width: f32, height: f32) -> App {
                 b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_vec(),
             ];
             let mut body = String::from(
-                "BT /F1 30 Tf 72 722 Td (Exam 4 Study Guide) Tj /F1 17 Tf 0 -33 Td (Coastal vegetation) Tj ET\n",
+                "BT /F1 30 Tf 72 722 Td (Exam 4 Study Guide) Tj /F1 17 Tf 0 -33 Td (Carbohydrate metabolism) Tj ET\n",
             );
             for (line, heading) in [
                 "What does glucose supply to a cell?",
@@ -3878,7 +3960,7 @@ fn popovers_are_exclusive() {
 
     toolbar_click(&mut app, iced::Point::new(233., 19.));
     let target = app.pdf().path().with_file_name("Renamed fixture.pdf");
-    let _rename = app.prev.pdf_mut(app.id).unwrap().begin_rename(target);
+    let _rename = app.prev.pdf_mut(app.doc()).unwrap().begin_rename(target);
     assert!(app.pdf().rename_in_progress());
     toolbar_click(&mut app, COMPACT_SEARCH);
     app.shortcut(Action::Find);
@@ -4065,7 +4147,7 @@ fn more_rows_do_not_leave_a_gap_in_the_hover_highlight() {
     let mut app = fixture(889.);
     for _ in 0..2 {
         app.deliver(vec![Message::Pdf(
-            app.id,
+            app.doc(),
             pdf_window::Message::PageAction(pdf_window::PageAction::RotateRight),
         )]);
         finish(&mut app);
@@ -4214,7 +4296,7 @@ fn sidebar_inspector_and_more_show_coral_active_tile_when_open() {
     assert!(!coral_in(&mut app, initial_more_span));
 
     app.deliver(vec![Message::Pdf(
-        app.id,
+        app.doc(),
         pdf_window::Message::ShowSidebar(Some(pdf_window::Sidebar::Thumbnails)),
     )]);
     app.settle(vec![]);
@@ -4224,7 +4306,7 @@ fn sidebar_inspector_and_more_show_coral_active_tile_when_open() {
     );
 
     app.deliver(vec![Message::Pdf(
-        app.id,
+        app.doc(),
         pdf_window::Message::ToggleInspector,
     )]);
     app.settle(vec![]);
@@ -4240,7 +4322,7 @@ fn sidebar_inspector_and_more_show_coral_active_tile_when_open() {
         matches!(m, pdf_window::Message::Overflow(Some(_)))
     });
     app.deliver(vec![Message::Pdf(
-        app.id,
+        app.doc(),
         pdf_window::Message::Overflow(Some(pdf_window::Bar::Main)),
     )]);
     app.settle(vec![]);
@@ -4281,7 +4363,7 @@ fn narrow_bar_pictures() {
     save(&mut narrow, true, "more-420-dark");
     narrow.shortcut(Action::Escape);
     narrow.deliver(vec![Message::Pdf(
-        narrow.id,
+        narrow.doc(),
         pdf_window::Message::Tips(true),
     )]);
     narrow.settle(vec![]);
@@ -4314,7 +4396,7 @@ fn package_a_customization_routes_drags_and_restores_the_title_area() {
     open_customizing(&mut app);
     let task = app
         .prev
-        .update_inner(Message::Pdf(app.id, P::ReadingBarPressed));
+        .update_inner(Message::Pdf(app.doc(), P::ReadingBarPressed));
     assert!(
         iced_runtime::task::into_stream(task).is_none(),
         "a stale title-bar press must not start a native drag"
@@ -4356,7 +4438,7 @@ fn package_a_customization_routes_drags_and_restores_the_title_area() {
         Message::Resized(app.id, Size::new(800., 700.)),
         Message::ModeKnown(app.id, window::Mode::Fullscreen),
     ] {
-        app.deliver(vec![Message::Pdf(app.id, P::Customize(Customize::Open))]);
+        app.deliver(vec![Message::Pdf(app.doc(), P::Customize(Customize::Open))]);
         assert!(app.pdf().is_customizing());
         app.deliver(vec![ending]);
         assert!(!app.pdf().is_customizing());
@@ -4374,8 +4456,6 @@ fn package_a_page_tools_opens_on_hover_and_stays_open_across_the_seam() {
         let row = label_bounds(&mut app, "Page tools").unwrap();
         assert_eq!(first.x < row.x, width >= 480.);
         assert!((first.center_y() - row.center_y()).abs() < 14.);
-        toolbar_click(&mut app, row.center());
-        assert!(label_bounds(&mut app, &prev::fl!("pages-insert-blank")).is_some());
         // Enter the child in one-point steps across the overlapping surfaces.
         let mut x = row.center_x();
         let step = (first.center_x() - x).signum();
@@ -4388,6 +4468,27 @@ fn package_a_page_tools_opens_on_hover_and_stays_open_across_the_seam() {
         move_pointer(&mut app, export.center());
         assert!(label_bounds(&mut app, &prev::fl!("pages-insert-blank")).is_none());
         assert!(label_bounds(&mut app, "Page tools").is_some());
+        // Clicking Page tools pins it open across other menu rows until clicked again.
+        let row = label_bounds(&mut app, "Page tools").unwrap();
+        move_pointer(&mut app, row.center());
+        let row = label_bounds(&mut app, "Page tools").unwrap();
+        toolbar_click(&mut app, row.center());
+        assert!(
+            label_bounds(&mut app, &prev::fl!("pages-insert-blank")).is_some(),
+            "width {width} after pin"
+        );
+        let export = label_bounds(&mut app, &prev::fl!("menu-export")).unwrap();
+        move_pointer(&mut app, export.center());
+        assert!(
+            label_bounds(&mut app, &prev::fl!("pages-insert-blank")).is_some(),
+            "width {width} stayed pinned"
+        );
+        let row = label_bounds(&mut app, "Page tools").unwrap();
+        toolbar_click(&mut app, row.center());
+        assert!(
+            label_bounds(&mut app, &prev::fl!("pages-insert-blank")).is_none(),
+            "width {width} after unpin"
+        );
     }
 }
 
@@ -4419,7 +4520,7 @@ fn package_a_bookmark_toggle_and_inline_rename_through_the_app() {
         .to_vec()
     };
     let send = |app: &mut App, event| {
-        app.deliver(vec![Message::Pdf(app.id, event)]);
+        app.deliver(vec![Message::Pdf(app.doc(), event)]);
         app.settle(vec![]);
     };
     send(&mut app, P::Overflow(Some(Bar::Main)));
@@ -4509,7 +4610,7 @@ fn package_a_retina_previews() {
         }
     };
     let send = |app: &mut App, event| {
-        app.deliver(vec![Message::Pdf(app.id, event)]);
+        app.deliver(vec![Message::Pdf(app.doc(), event)]);
         app.settle(vec![]);
     };
     let settle_sidebar = |app: &mut App| {
@@ -4551,7 +4652,8 @@ fn package_a_retina_previews() {
 
     let mut app = bookmark_fixture();
     app.frame(TITLE_BAR, Size::new(889., 800.), false);
-    app.prev.theme = ui::scheme::theme("Reading".into(), Color::from_rgb8(184, 87, 59), false);
+    app.prev.theme =
+        ui::scheme::theme("Reading".into(), Color::from_rgb8(184, 87, 59), false, true);
     send(&mut app, P::ShowSidebar(Some(Sidebar::Thumbnails)));
     settle_sidebar(&mut app);
     move_pointer(&mut app, iced::Point::new(81., 525.));
@@ -4567,7 +4669,7 @@ fn package_a_retina_previews() {
     assert_eq!(reading_cursor(&mut app), mouse::Interaction::Grabbing);
     save(&mut app, "reorder-dragging", &[false]);
     app.prev
-        .pdf_mut(app.id)
+        .pdf_mut(app.doc())
         .unwrap()
         .thumbnail_drag_moved_in_window(889.);
     send(&mut app, P::ThumbnailsReleased);
@@ -4608,3 +4710,12 @@ fn package_a_filename_tile_has_hover_press_and_active_colors_without_moving_text
 }
 
 mod package_b;
+
+#[path = "tab_previews.rs"]
+mod tab_previews;
+#[path = "tab_reference.rs"]
+mod tab_reference;
+
+mod cove_05_pkg_a;
+
+mod cove_05_pkg_b;

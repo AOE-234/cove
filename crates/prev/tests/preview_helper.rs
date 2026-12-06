@@ -83,6 +83,7 @@ fn red(outcome: &Outcome) -> u8 {
             width,
             height,
             pixels,
+            ..
         } => pixels[((height / 2 * width + width / 2) * 4) as usize],
         other => panic!("not a picture: {}", kind(other)),
     }
@@ -106,20 +107,32 @@ fn pdfs_and_images_get_their_previews() {
     pdf(&page, 200);
     let made = preview(&page);
     assert_eq!(made.identity, Identity::at(&page));
-    let Outcome::Picture { width, height, .. } = made.outcome else {
+    let Outcome::Picture {
+        width,
+        height,
+        pages,
+        ..
+    } = made.outcome
+    else {
         panic!("{}", kind(&made.outcome))
     };
-    assert_eq!((width, height), (56, 84));
+    assert_eq!((width, height, pages), (163, 244, 1));
     assert!(red(&made.outcome) > 190);
     let photo = dir.path().join("photo.jpg");
     ::image::RgbImage::from_pixel(400, 300, ::image::Rgb([20, 120, 220]))
         .save(&photo)
         .unwrap();
     let made = preview(&photo);
-    let Outcome::Picture { width, height, .. } = made.outcome else {
+    let Outcome::Picture {
+        width,
+        height,
+        pages,
+        ..
+    } = made.outcome
+    else {
         panic!("{}", kind(&made.outcome))
     };
-    assert_eq!((width, height), (68, 51));
+    assert_eq!((width, height, pages), (325, 244, 0));
     // An image named as a PDF is still shown as the image it is.
     let named = dir.path().join("scan.pdf");
     std::fs::copy(&photo, &named).unwrap();
@@ -151,7 +164,7 @@ fn heic_photos_get_their_previews() {
     let Outcome::Picture { width, height, .. } = &made.outcome else {
         panic!("{}", kind(&made.outcome))
     };
-    assert_eq!((*width, *height), (68, 51));
+    assert_eq!((*width, *height), (325, 244));
     assert!(red(&made.outcome) > 150);
 }
 
@@ -354,9 +367,9 @@ fn helpers_that_hang_crash_or_babble_fail_and_are_gone() {
         Outcome::Failed
     );
     // Says something that is no result, or too much.
-    assert_eq!(run(&stand_in("/bin/echo", &["PRV1"])), Outcome::Failed);
-    assert_eq!(run(&stand_in("/usr/bin/yes", &["PRV1"])), Outcome::Failed);
-    assert_eq!(running("/usr/bin/yes PRV1"), "");
+    assert_eq!(run(&stand_in("/bin/echo", &["PRV2"])), Outcome::Failed);
+    assert_eq!(run(&stand_in("/usr/bin/yes", &["PRV2"])), Outcome::Failed);
+    assert_eq!(running("/usr/bin/yes PRV2"), "");
     // Holds too much memory: killed, and the file keeps its tile.
     let start = Instant::now();
     assert_eq!(
@@ -746,7 +759,7 @@ fn a_helper_that_cannot_set_its_limits_decodes_nothing() {
     // Twenty seconds allows the helper's ten; five does not.
     assert_eq!(
         kind(&helped(r#"ulimit -t 20 && exec "$0" --preview-helper jpg"#)),
-        "Picture 68x51"
+        "Picture 325x244"
     );
     assert_eq!(
         helped(r#"ulimit -t 5 && exec "$0" --preview-helper jpg"#),

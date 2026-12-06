@@ -29,6 +29,7 @@ pub(super) fn isolate_stores() {
         signatures: root.join("signatures"),
         versions: root.join("versions"),
         bookmarks: root.join("bookmarks.toml"),
+        note_folders: root.join("note-folders.toml"),
     });
 }
 
@@ -138,14 +139,14 @@ impl Driver {
     }
 
     pub fn pdf(&self, id: window::Id) -> Option<&PdfWindow> {
-        match &self.prev.windows.get(&id)?.content {
+        match &self.prev.windows.get(&id)?.active_tab().content {
             Content::Document(document) => document.pdf.as_deref(),
             _ => None,
         }
     }
 
     pub fn images(&self, id: window::Id) -> Option<&ImageWindow> {
-        match &self.prev.windows.get(&id)?.content {
+        match &self.prev.windows.get(&id)?.active_tab().content {
             Content::Document(document) => document.images.as_deref(),
             _ => None,
         }
@@ -181,14 +182,14 @@ impl Driver {
     /// An edit an agent or the markup tools make, sent to window `id`.
     pub fn edit(&mut self, id: window::Id, edit: AgentEdit) {
         self.send(Message::Pdf(
-            id,
+            self.prev.doc(id),
             pdf_window::Message::Edit(EditMessage::Agent(Box::new(edit))),
         ));
     }
 
     /// Command-Q, as the menu bar or its shortcut sends it.
     pub fn quit(&mut self, id: window::Id) {
-        let task = self.prev.shortcut(id, Action::Quit);
+        let task = self.prev.shortcut(self.prev.doc(id), Action::Quit);
         self.add(task);
     }
 }
@@ -321,7 +322,7 @@ fn closing_right_after_a_page_turn_writes_it_first() {
     let mut driver = Driver::new();
     let id = driver.open(&path);
     driver.send(Message::Pdf(
-        id,
+        driver.prev.doc(id),
         pdf_window::Message::PageAction(pdf_window::PageAction::RotateRight),
     ));
     driver.send(Message::CloseRequested(id));
@@ -371,14 +372,14 @@ fn a_failed_final_save_keeps_the_window_open_and_shows_why() {
     assert!(!driver.closed.contains(&id));
     assert_eq!(std::fs::read(&path).unwrap(), before);
     driver.send(Message::Pdf(
-        id,
+        driver.prev.doc(id),
         pdf_window::Message::Unsaved(pdf_window::UnsavedChoice::Cancel),
     ));
     driver.run_for(Duration::from_millis(100));
     assert!(!driver.closed.contains(&id));
     // Close Without Saving closes it, the file as it was and readable.
     driver.send(Message::Pdf(
-        id,
+        driver.prev.doc(id),
         pdf_window::Message::Unsaved(pdf_window::UnsavedChoice::Discard),
     ));
     let closed = driver.run_until(Duration::from_secs(10), |driver| {
@@ -436,7 +437,7 @@ fn closing_an_image_right_after_an_edit_writes_it_first() {
     let mut driver = Driver::new();
     let id = driver.open(&path);
     driver.send(Message::Image(
-        id,
+        driver.prev.doc(id),
         image_window::Message::Edit(image_window::Edit::RotateRight),
     ));
     driver.send(Message::CloseRequested(id));
@@ -454,7 +455,7 @@ fn quitting_right_after_an_image_edit_writes_it_first() {
     let mut driver = Driver::new();
     let id = driver.open(&path);
     driver.send(Message::Image(
-        id,
+        driver.prev.doc(id),
         image_window::Message::Edit(image_window::Edit::RotateLeft),
     ));
     driver.quit(id);
@@ -485,9 +486,10 @@ fn nothing_to_write_closes_and_quits_at_once() {
 fn grade_not_yet_heard(driver: &mut Driver, id: window::Id) -> Message {
     use prev::pdf::viewer::PdfMessage;
     let grade = PdfMessage::Editing(EditMessage::PasteText("Excellent reasoning".into(), None));
-    let task = driver
-        .prev
-        .update(Message::Pdf(id, pdf_window::Message::Viewer(grade)));
+    let task = driver.prev.update(Message::Pdf(
+        driver.prev.doc(id),
+        pdf_window::Message::Viewer(grade),
+    ));
     let mut stream = iced_runtime::task::into_stream(task).expect("the grade went nowhere");
     iced::futures::executor::block_on(async {
         while let Some(action) = stream.next().await {
@@ -530,7 +532,10 @@ fn a_grade_the_window_has_not_heard_about_yet_is_kept() {
             "close" | "close, never heard" => driver.send(Message::CloseRequested(id)),
             "quit" => driver.quit(id),
             "export" => driver.export(id, &[], &copy),
-            "print" => driver.send(Message::Pdf(id, pdf_window::Message::Print)),
+            "print" => driver.send(Message::Pdf(
+                driver.prev.doc(id),
+                pdf_window::Message::Print,
+            )),
             #[cfg(target_os = "macos")]
             "share" => driver.send(Message::External(External::SaveForShare)),
             _ => unreachable!(),
@@ -572,11 +577,11 @@ fn a_save_that_takes_too_long_leaves_the_window_open_and_says_so() {
     driver.edit(id, fill(&path, "Katherine Johnson"));
     driver.send(Message::CloseRequested(id));
     // The time limit, at once, before the write has answered.
-    let wait = driver.prev.closing[&id];
-    driver.send(Message::CloseWaitOver(id, wait));
+    let wait = driver.prev.closing[&driver.prev.doc(id)].ticket;
+    driver.send(Message::CloseWaitOver(driver.prev.doc(id), wait));
     assert!(driver.prev.closing.is_empty());
     assert_eq!(
-        driver.prev.windows[&id].notice.as_deref(),
+        driver.prev.windows[&id].active_tab().notice.as_deref(),
         Some(prev::fl!("app-still-saving").as_str())
     );
     driver.run_for(Duration::from_millis(500));
@@ -585,8 +590,8 @@ fn a_save_that_takes_too_long_leaves_the_window_open_and_says_so() {
     // The same for quitting: prev stays.
     driver.edit(id, note("Grade A"));
     driver.quit(id);
-    let wait = driver.prev.closing[&id];
-    driver.send(Message::CloseWaitOver(id, wait));
+    let wait = driver.prev.closing[&driver.prev.doc(id)].ticket;
+    driver.send(Message::CloseWaitOver(driver.prev.doc(id), wait));
     driver.run_for(Duration::from_millis(500));
     assert!(!driver.exited);
     assert_eq!(notes_on_disk(&path), ["Grade A"]);
@@ -599,17 +604,17 @@ impl Driver {
     /// export dialog, with `choices`, as the reader does.
     pub fn export(&mut self, id: window::Id, choices: &[pdf_window::ExportMessage], target: &Path) {
         self.send(Message::Pdf(
-            id,
+            self.prev.doc(id),
             pdf_window::Message::PageAction(pdf_window::PageAction::Export),
         ));
         for choice in choices {
             self.send(Message::Pdf(
-                id,
+                self.prev.doc(id),
                 pdf_window::Message::Export(choice.clone()),
             ));
         }
         self.send(Message::Pdf(
-            id,
+            self.prev.doc(id),
             pdf_window::Message::Export(pdf_window::ExportMessage::Target(Ok(Some(
                 target.to_path_buf(),
             )))),
@@ -623,10 +628,13 @@ impl Driver {
         let id = *self.prev.windows.keys().last().unwrap();
         self.run_for(Duration::from_millis(300));
         self.send(Message::Pdf(
-            id,
+            self.prev.doc(id),
             pdf_window::Message::PasswordChanged(password.into()),
         ));
-        self.send(Message::Pdf(id, pdf_window::Message::SubmitPassword));
+        self.send(Message::Pdf(
+            self.prev.doc(id),
+            pdf_window::Message::SubmitPassword,
+        ));
         assert!(self.run_until(Duration::from_secs(30), |driver| {
             driver.pdf(id).is_some_and(|pdf| pdf.viewer().is_some())
         }));
@@ -815,7 +823,7 @@ fn share_right_after_edits_writes_them_first() {
     driver.edit(id, fill(&path, "Ada Lovelace"));
     driver.edit(id, note("Grade B"));
     driver.send(Message::Pdf(
-        id,
+        driver.prev.doc(id),
         pdf_window::Message::PageAction(pdf_window::PageAction::RotateRight),
     ));
     // The document thread has not answered for these yet, so the window
@@ -840,6 +848,27 @@ fn share_right_after_edits_writes_them_first() {
     assert_eq!((size.width, size.height), (792.0, 612.0));
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn cove_05_pkg_b_share_stops_on_a_replacement_during_the_save_gate() {
+    let (_dir, path) = form_in_folder();
+    let mut driver = Driver::new();
+    let id = driver.open(&path);
+    driver.send(Message::WindowFocused(id));
+    let _ = prev::share_macos::take_settled();
+    driver.edit(id, note("Unsaved grade"));
+    let replacement = path.with_extension("replacement");
+    std::fs::copy(&path, &replacement).unwrap();
+    let bytes = std::fs::read(&replacement).unwrap();
+    std::fs::rename(&replacement, &path).unwrap();
+    driver.send(Message::External(External::SaveForShare));
+    assert!(driver.run_until(Duration::from_secs(30), |driver| {
+        driver.prev.share_wait.is_none()
+    }));
+    assert_eq!(prev::share_macos::take_settled(), Some(false));
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+}
+
 /// The same for an image: Share writes the turned picture first.
 #[cfg(target_os = "macos")]
 #[test]
@@ -849,7 +878,7 @@ fn share_right_after_an_image_edit_writes_it_first() {
     let id = driver.open(&path);
     driver.send(Message::WindowFocused(id));
     driver.send(Message::Image(
-        id,
+        driver.prev.doc(id),
         image_window::Message::Edit(image_window::Edit::RotateRight),
     ));
     assert!(!driver.images(id).unwrap().share_status().permits(true));
@@ -907,7 +936,7 @@ fn after_share_image_edits_wait_for_the_autosave_again() {
     let id = driver.open(&path);
     driver.send(Message::WindowFocused(id));
     driver.send(Message::Image(
-        id,
+        driver.prev.doc(id),
         image_window::Message::Edit(image_window::Edit::RotateRight),
     ));
     driver.send(Message::External(External::SaveForShare));
@@ -916,7 +945,7 @@ fn after_share_image_edits_wait_for_the_autosave_again() {
     }));
     assert_eq!(image_size(&path), (20, 40));
     driver.send(Message::Image(
-        id,
+        driver.prev.doc(id),
         image_window::Message::Edit(image_window::Edit::RotateRight),
     ));
     driver.run_for(Duration::from_millis(700));
@@ -944,22 +973,23 @@ fn moving_past_the_window_edge_prepares_the_thumbnail_drag() {
         .prev
         .update(Message::Resized(id, Size::new(800., 600.)));
     let _ = driver.prev.update(Message::Pdf(
-        id,
+        driver.prev.doc(id),
         pdf_window::Message::ThumbnailsViewportMoved(Point::new(50., 80.)),
     ));
     let _ = driver.prev.update(Message::Pdf(
-        id,
+        driver.prev.doc(id),
         pdf_window::Message::ThumbnailsMoved(Point::new(50., 80.)),
     ));
-    let _ = driver
-        .prev
-        .update(Message::Pdf(id, pdf_window::Message::ThumbnailPressed(0)));
     let _ = driver.prev.update(Message::Pdf(
-        id,
+        driver.prev.doc(id),
+        pdf_window::Message::ThumbnailPressed(0),
+    ));
+    let _ = driver.prev.update(Message::Pdf(
+        driver.prev.doc(id),
         pdf_window::Message::ThumbnailsViewportMoved(Point::new(30., 80.)),
     ));
     let _ = driver.prev.update(Message::Pdf(
-        id,
+        driver.prev.doc(id),
         pdf_window::Message::ThumbnailsMoved(Point::new(30., 80.)),
     ));
     let _ = driver
@@ -977,7 +1007,7 @@ fn moving_past_the_window_edge_prepares_the_thumbnail_drag() {
     );
     let result = actions.into_iter().find_map(|action| match action {
         Run::Output(Message::Pdf(window, pdf_window::Message::PagesDragReady(pages, result))) => {
-            assert_eq!(window, id);
+            assert_eq!(window, driver.prev.doc(id));
             assert_eq!(pages, [0]);
             Some(result)
         }
@@ -999,3 +1029,123 @@ mod round3;
 #[cfg(unix)]
 #[path = "save_step6_tests.rs"]
 mod step6;
+
+/// Two live PDFs in one native window, constructed headlessly for Step 1.
+fn pdfs_in_one_window(driver: &mut Driver, first: &Path, second: &Path) -> window::Id {
+    let window = driver.open(first);
+    let other = driver.open(second);
+    let mut other = driver.prev.windows.remove(&other).unwrap();
+    driver
+        .prev
+        .windows
+        .get_mut(&window)
+        .unwrap()
+        .tabs
+        .append(&mut other.tabs);
+    window
+}
+
+#[test]
+fn window_closed_flushes_each_pdf_tab() {
+    let (_first, a) = form_in_folder();
+    let (_second, b) = form_in_folder();
+    let mut driver = Driver::new();
+    let window = pdfs_in_one_window(&mut driver, &a, &b);
+    for (doc, grade) in driver
+        .prev
+        .all_docs()
+        .into_iter()
+        .zip(["Grade A", "Grade B"])
+    {
+        driver.send(Message::Pdf(
+            doc,
+            pdf_window::Message::Edit(EditMessage::Agent(Box::new(note(grade)))),
+        ));
+    }
+
+    driver.send(Message::WindowClosed(window));
+    assert!(driver.prev.windows.is_empty());
+    assert_eq!(driver.prev.pending_saves, 2);
+    assert!(driver.run_until(Duration::from_secs(5), |driver| driver.exited));
+    assert_eq!(driver.prev.pending_saves, 0);
+    assert_eq!(notes_on_disk(&a), ["Grade A"]);
+    assert_eq!(notes_on_disk(&b), ["Grade B"]);
+}
+
+#[test]
+fn begin_quit_waits_for_each_pdf_tab() {
+    let (_first, a) = form_in_folder();
+    let (_second, b) = form_in_folder();
+    let mut driver = Driver::new();
+    let window = pdfs_in_one_window(&mut driver, &a, &b);
+    let docs = driver.prev.all_docs();
+    for (doc, grade) in docs.iter().copied().zip(["Grade A", "Grade B"]) {
+        driver.send(Message::Pdf(
+            doc,
+            pdf_window::Message::Edit(EditMessage::Agent(Box::new(note(grade)))),
+        ));
+    }
+
+    let task = driver.prev.begin_quit();
+    assert_eq!(
+        driver.prev.closing.keys().copied().collect::<Vec<_>>(),
+        docs
+    );
+    assert!(!driver.exited);
+    driver.add(task);
+    assert!(driver.run_until(Duration::from_secs(5), |driver| driver.exited));
+    assert!(driver.closed.is_empty());
+    assert_eq!(driver.prev.windows[&window].tabs.len(), 2);
+    assert_eq!(notes_on_disk(&a), ["Grade A"]);
+    assert_eq!(notes_on_disk(&b), ["Grade B"]);
+}
+
+#[test]
+fn closing_a_photo_honors_the_confirmed_markup_discard() {
+    use image_window::Message as Image;
+
+    let (_dir, path) = png_in_folder(100, 100);
+    let original = std::fs::read(&path).unwrap();
+    let mut driver = Driver::new();
+    let window = driver.open(&path);
+    let doc = driver.prev.doc(window);
+    driver.send(Message::Image(doc, Image::ToggleMarkup));
+    assert!(driver.run_until(Duration::from_secs(5), |driver| {
+        driver
+            .images(window)
+            .unwrap()
+            .agent_markup()
+            .is_some_and(|(_, viewer, _)| viewer.is_some())
+    }));
+    driver.send(Message::Image(
+        doc,
+        Image::Markup(
+            0,
+            pdf_window::Message::Edit(EditMessage::Agent(Box::new(note("Unsaved photo markup")))),
+        ),
+    ));
+    assert!(driver.run_until(Duration::from_secs(5), |driver| {
+        driver
+            .images(window)
+            .unwrap()
+            .agent_markup()
+            .is_some_and(|(_, viewer, _)| {
+                viewer.is_some_and(|viewer| viewer.selected_annotation().is_some())
+            })
+    }));
+
+    driver.send(Message::CloseRequested(window));
+    assert!(driver.prev.closing.is_empty());
+    driver.send(Message::Image(
+        doc,
+        Image::Close(image_window::CloseChoice::Discard),
+    ));
+    assert!(driver.run_until(Duration::from_secs(5), |driver| {
+        driver.closed.contains(&window)
+    }));
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+}
+
+#[cfg(target_os = "macos")]
+#[path = "tab_save_tests.rs"]
+mod tab_save_tests;

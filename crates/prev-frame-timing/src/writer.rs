@@ -634,4 +634,38 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn ruby_reader_ignores_an_unterminated_final_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        let complete = header("abc1234") + &data("abc1234", 1);
+        let read = || {
+            let output = std::process::Command::new("ruby")
+                .arg(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../tools/scroll-frames.rb"
+                ))
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "expected reader success, found {output:?}"
+            );
+            String::from_utf8(output.stdout).unwrap()
+        };
+        fs::write(&path, &complete).unwrap();
+        let baseline = read();
+        assert!(
+            baseline.contains("1 recorded frames"),
+            "expected one frame, found {baseline}"
+        );
+        fs::write(&path, complete + "\"torn").unwrap();
+        assert_eq!(
+            read(),
+            baseline,
+            "expected identical output after a malformed final fragment"
+        );
+    }
 }

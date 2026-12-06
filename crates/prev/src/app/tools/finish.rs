@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use iced::{Task, window};
+use iced::Task;
 use prev::control::Error;
 use prev::image::editor;
 use prev::pdf::export::{self as pdf_export, Format};
@@ -24,7 +24,7 @@ use serde_json::json;
 
 use super::markup::later_edits;
 use super::read::{Shown, answered, display, failed, invalid, off_thread};
-use super::{Answer, Kind, Nothing, On, Output, Tool, number, reply, tool};
+use super::{Answer, DocId, Kind, Nothing, On, Output, Tool, reply, tool};
 use crate::app::{Message, Prev};
 
 /// How wide a signature goes on a page when no width is given, in points.
@@ -89,7 +89,8 @@ pub(super) fn tools() -> Vec<Tool> {
 #[serde(deny_unknown_fields)]
 struct Print {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// The printer's name from list_printers; the default one if left out.
     printer: Option<String>,
     /// How many copies, 1 to 99, collated; 1 if left out.
@@ -103,7 +104,8 @@ struct Print {
 #[serde(deny_unknown_fields)]
 struct PlaceSignature {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// The page, from 1.
     page: usize,
     /// The signature's name from list_signatures.
@@ -123,7 +125,8 @@ struct PlaceSignature {
 #[serde(deny_unknown_fields)]
 struct Export {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// The file to write, absolute or with ~ for the home folder. Its
     /// extension picks the format.
     path: String,
@@ -168,7 +171,7 @@ fn fitted(area: Option<Rect>, at: Option<(f32, f32, f32)>, width: u32, height: u
 }
 
 fn place_signature(app: &mut Prev, input: PlaceSignature, answer: &Answer) -> Task<Message> {
-    let target = match app.markup_target(input.window, input.page, "place_signature") {
+    let target = match app.markup_target(input.doc, input.page, "place_signature") {
         Ok(target) => target,
         Err(error) => return reply(answer, Err(error)),
     };
@@ -243,11 +246,11 @@ fn place_signature(app: &mut Prev, input: PlaceSignature, answer: &Answer) -> Ta
 }
 
 fn apply_redactions(app: &mut Prev, input: On, answer: &Answer) -> Task<Message> {
-    let id = match app.tool_window(input.window) {
+    let id = match app.tool_doc(input.doc) {
         Ok(id) => id,
         Err(error) => return reply(answer, Err(error)),
     };
-    let handle = match app.shown_pdf(input.window, "apply_redactions") {
+    let handle = match app.shown_pdf(input.doc, "apply_redactions") {
         Ok(viewer) => viewer.handle.clone(),
         Err(error) => return reply(answer, Err(error)),
     };
@@ -275,7 +278,7 @@ impl Prev {
     /// apply_redactions counted the marks: they are applied now.
     pub(in crate::app) fn redact(
         &mut self,
-        id: window::Id,
+        id: DocId,
         answer: &Answer,
         marks: Result<usize, Error>,
     ) -> Task<Message> {
@@ -283,25 +286,18 @@ impl Prev {
             Ok(marks) => marks,
             Err(error) => return reply(answer, Err(error)),
         };
-        if !self.windows.contains_key(&id) {
-            return reply(
-                answer,
-                Err(invalid(format!("Window {} closed.", number(id)))),
-            );
+        if let Err(error) = self.require_active_doc(id) {
+            return reply(answer, Err(error));
         }
         answer.send(Ok(Output::Json(json!({
-            "window": number(id),
+            "window": self.doc_window_number(id),
             "applied": marks,
         }))));
         self.update(Message::Pdf(id, pdf_window::Message::ApplyRedactions))
     }
 
     /// An image window finished an export that an agent asked for.
-    pub(in crate::app) fn image_exported(
-        &mut self,
-        id: window::Id,
-        result: &Result<PathBuf, String>,
-    ) {
+    pub(in crate::app) fn image_exported(&mut self, id: DocId, result: &Result<PathBuf, String>) {
         let (answers, kept) = std::mem::take(&mut self.agents.exports)
             .into_iter()
             .partition(|(window, _)| *window == id);
@@ -348,7 +344,7 @@ fn export(app: &mut Prev, input: Export, answer: &Answer) -> Task<Message> {
             ))),
         );
     }
-    let (id, shown) = match app.shown(input.window) {
+    let (id, shown) = match app.shown(input.doc) {
         Ok(shown) => shown,
         Err(error) => return reply(answer, Err(error)),
     };
@@ -580,7 +576,7 @@ fn export(app: &mut Prev, input: Export, answer: &Answer) -> Task<Message> {
             answer,
             Err(invalid(format!(
                 "Window {} shows {}; export is for PDFs and images here.",
-                number(id),
+                app.doc_window_number(id),
                 shown.what()
             ))),
         ),
@@ -592,7 +588,7 @@ fn print(app: &mut Prev, input: Print, answer: &Answer) -> Task<Message> {
     if !(1..=99).contains(&copies) {
         return reply(answer, Err(invalid("Give 1 to 99 copies.")));
     }
-    let (id, shown) = match app.shown(input.window) {
+    let (id, shown) = match app.shown(input.doc) {
         Ok(shown) => shown,
         Err(error) => return reply(answer, Err(error)),
     };
@@ -657,7 +653,7 @@ fn print(app: &mut Prev, input: Print, answer: &Answer) -> Task<Message> {
                     answer,
                     Err(invalid(format!(
                         "Window {} has no file to print.",
-                        number(id)
+                        app.doc_window_number(id)
                     ))),
                 );
             }

@@ -374,8 +374,12 @@ impl App {
         self.scroller().2
     }
 
+    fn doc(&self) -> DocId {
+        self.prev.doc(self.id)
+    }
+
     fn pdf(&self) -> &PdfWindow {
-        match &self.prev.windows[&self.id].content {
+        match &self.prev.windows[&self.id].active_tab().content {
             Content::Document(Document { pdf: Some(pdf), .. }) => pdf,
             _ => panic!("a PDF window"),
         }
@@ -394,7 +398,7 @@ impl App {
     }
 
     fn tell_pdf(&mut self, message: PdfMessage) {
-        let message = Message::Pdf(self.id, pdf_window::Message::Viewer(message));
+        let message = Message::Pdf(self.doc(), pdf_window::Message::Viewer(message));
         self.deliver(vec![message]);
         self.settle(vec![]);
     }
@@ -438,7 +442,7 @@ mod frames;
 
 impl App {
     fn shortcut(&mut self, action: Action) {
-        let task = self.prev.shortcut(self.id, action);
+        let task = self.prev.shortcut(self.doc(), action);
         self.absorb(task);
         self.settle(vec![]);
     }
@@ -464,7 +468,7 @@ impl App {
             .iter()
             .map(|path| (path.clone(), std::fs::metadata(path).unwrap()))
             .collect();
-        let task = self.prev.set_recent_files(files, false);
+        let task = self.prev.set_recent_files(files);
         self.absorb(task);
         self.settle(vec![]);
     }
@@ -514,10 +518,13 @@ fn a_recent_file_pressed_before_full_screen_opens_nothing_after() {
             let files = ["student A.md", "student B.md"].map(|name| app._dir.path().join(name));
             std::fs::write(&files[0], "Alpha").unwrap();
             std::fs::write(&files[1], "Bravo wrote this one").unwrap();
-            app.prev.windows.get_mut(&app.id).unwrap().content = Content::Start(start::Start {
-                all: true,
-                ..Default::default()
-            });
+            app.prev
+                .windows
+                .get_mut(&app.id)
+                .unwrap()
+                .active_tab_mut()
+                .content = Content::Start(start::Start::default());
+            app.prev.settings.start_view = prev_store::settings::StartView::List;
             app.recent(&files);
             let list = app.scroller().0;
             let at = iced::Point::new(list.x + list.width - 50.0, list.y + 12.0);
@@ -536,14 +543,17 @@ fn a_recent_file_pressed_before_full_screen_opens_nothing_after() {
             let released = app.pass(&[Event::Mouse(mouse::Event::ButtonReleased(
                 mouse::Button::Left,
             ))]);
-            let what = format!("installed {installed}, full screen {change}: {released:?}");
+            let opened = released
+                .iter()
+                .filter_map(|message| match message {
+                    Message::StartOpen(origin, path) => Some((*origin, path)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
             if change {
-                assert!(!what.contains("OpenPaths"), "{what}");
+                assert!(opened.is_empty(), "installed {installed}: {released:?}");
             } else {
-                assert!(
-                    what.contains("OpenPaths") && what.contains("student A.md"),
-                    "{what}"
-                );
+                assert_eq!(opened, [(app.id, &files[0])], "installed {installed}");
             }
             seen.push((kinds(&pressed), kinds(&released)));
         }
@@ -738,10 +748,13 @@ fn start_with_forty(app: &mut App) {
             path
         })
         .collect();
-    app.prev.windows.get_mut(&app.id).unwrap().content = Content::Start(start::Start {
-        all: true,
-        ..Default::default()
-    });
+    app.prev
+        .windows
+        .get_mut(&app.id)
+        .unwrap()
+        .active_tab_mut()
+        .content = Content::Start(start::Start::default());
+    app.prev.settings.start_view = prev_store::settings::StartView::List;
     app.recent(&files);
 }
 
@@ -801,7 +814,7 @@ impl App {
 
     fn mode(&mut self, mode: ViewMode) {
         let message = Message::Pdf(
-            self.id,
+            self.doc(),
             pdf_window::Message::ModeSelected(pdf_window::ModeChoice(mode)),
         );
         self.deliver(vec![message]);
@@ -815,7 +828,7 @@ impl App {
     }
 
     fn page_action(&mut self, action: pdf_window::PageAction) {
-        let message = Message::Pdf(self.id, pdf_window::Message::PageAction(action));
+        let message = Message::Pdf(self.doc(), pdf_window::Message::PageAction(action));
         let task = self.prev.update(message);
         self.load(task);
         self.settle(vec![]);
@@ -952,7 +965,7 @@ fn code_blocks_swapped_on_disk_start_at_their_edge_after_full_screen() {
             std::fs::write(app._dir.path().join("student.md"), format!("{b}{a}")).unwrap();
             let read = app
                 .prev
-                .update(Message::Markdown(app.id, markdown::Message::FileChanged));
+                .update(Message::Markdown(app.doc(), markdown::Message::FileChanged));
             app.load(read);
             if order == "read again first" {
                 app.settle(vec![]);
@@ -1066,7 +1079,7 @@ fn into_full_screen_and_back(app: &mut App) -> Vec<(Vec<Vector>, usize)> {
     let mut seen = Vec::new();
     for on in [true, false] {
         app.full_screen(on);
-        let counter = match &app.prev.windows[&app.id].content {
+        let counter = match &app.prev.windows[&app.id].active_tab().content {
             Content::Document(Document { pdf: Some(pdf), .. }) => pdf.viewer().unwrap().current,
             _ => 0,
         };
@@ -1113,8 +1126,8 @@ fn afresh(case: &str, installed: bool) -> Vec<(Vec<Vector>, usize)> {
         "a page picked in the sidebar" => {
             app.shortcut(Action::Thumbnails);
             app.deliver(vec![
-                Message::Pdf(app.id, pdf_window::Message::ThumbnailPressed(4)),
-                Message::Pdf(app.id, pdf_window::Message::ThumbnailsReleased),
+                Message::Pdf(app.doc(), pdf_window::Message::ThumbnailPressed(4)),
+                Message::Pdf(app.doc(), pdf_window::Message::ThumbnailsReleased),
             ]);
             app.settle(vec![]);
             assert_eq!(app.pdf().viewer().unwrap().target_pages(), [4]);
@@ -1129,7 +1142,7 @@ fn afresh(case: &str, installed: bool) -> Vec<(Vec<Vector>, usize)> {
         "markdown" | "image" => {
             if case == "image" {
                 app.deliver(vec![Message::Image(
-                    app.id,
+                    app.doc(),
                     image_window::Message::ZoomTo(1.0),
                 )]);
                 app.settle(vec![]);
@@ -1137,14 +1150,15 @@ fn afresh(case: &str, installed: bool) -> Vec<(Vec<Vector>, usize)> {
             app.wheel(-900.0);
         }
         "image being marked up" => {
-            let task = app
-                .prev
-                .update(Message::Image(app.id, image_window::Message::ToggleMarkup));
+            let task = app.prev.update(Message::Image(
+                app.doc(),
+                image_window::Message::ToggleMarkup,
+            ));
             app.load(task);
             app.settle(vec![]);
             let zoom = pdf_window::Message::Viewer(PdfMessage::Zoom(Zoom::To(2.0)));
             app.deliver(vec![Message::Image(
-                app.id,
+                app.doc(),
                 image_window::Message::Markup(0, zoom),
             )]);
             app.settle(vec![]);
@@ -1281,7 +1295,7 @@ impl App {
     fn copied(&mut self) -> Self {
         use iced::futures::StreamExt;
         let copy = Message::Pdf(
-            self.id,
+            self.doc(),
             pdf_window::Message::PageAction(pdf_window::PageAction::Copy),
         );
         let task = self.prev.update(copy);
@@ -1305,12 +1319,12 @@ impl App {
     fn exported(&mut self) -> Self {
         use pdf_window::{ExportMessage, Message as Pdf};
         self.deliver(vec![
-            Message::Pdf(self.id, Pdf::PageAction(pdf_window::PageAction::Export)),
-            Message::Pdf(self.id, Pdf::Export(ExportMessage::SelectedOnly(true))),
+            Message::Pdf(self.doc(), Pdf::PageAction(pdf_window::PageAction::Export)),
+            Message::Pdf(self.doc(), Pdf::Export(ExportMessage::SelectedOnly(true))),
         ]);
         let to = self._dir.path().join("exported.pdf");
         let target = Pdf::Export(ExportMessage::Target(Ok(Some(to.clone()))));
-        let task = self.prev.update(Message::Pdf(self.id, target));
+        let task = self.prev.update(Message::Pdf(self.doc(), target));
         self.load(task);
         App::open_pdf("exported again.pdf", |path| {
             std::fs::copy(&to, path).unwrap();
@@ -1421,10 +1435,13 @@ fn the_start_window_after_full_screen_opens_what_the_installed_build_opens() {
         for installed in [true, false] {
             INSTALLED.set(installed);
             let mut app = App::open("seed.md", |path| std::fs::write(path, "seed").unwrap());
-            app.prev.windows.get_mut(&app.id).unwrap().content = Content::Start(start::Start {
-                all: true,
-                ..Default::default()
-            });
+            app.prev
+                .windows
+                .get_mut(&app.id)
+                .unwrap()
+                .active_tab_mut()
+                .content = Content::Start(start::Start::default());
+            app.prev.settings.start_view = prev_store::settings::StartView::List;
             app.full_screen(true);
             let mut paths: Vec<_> = (0..44)
                 .map(|i| app._dir.path().join(format!("student-{i:02}.md")))
@@ -1465,13 +1482,9 @@ fn the_start_window_after_full_screen_opens_what_the_installed_build_opens() {
             }
             app.full_screen(false);
             let after = offsets(&app.scrollers());
-            let list = app.scroller().0;
-            app.pointer = mouse::Cursor::Available(iced::Point::new(
-                list.x + list.width / 2.0,
-                list.y - 35.0,
-            ));
-            app.mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
-            app.mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+            let focus = app.prev.focus_start(app.id, true);
+            app.absorb(focus);
+            app.settle(vec![]);
             let key = Key::Named(keyboard::key::Named::Enter);
             let messages = app.pass(&[Event::Keyboard(keyboard::Event::KeyPressed {
                 key: key.clone(),
@@ -1485,7 +1498,7 @@ fn the_start_window_after_full_screen_opens_what_the_installed_build_opens() {
             let opened = messages
                 .iter()
                 .find_map(|message| match message {
-                    Message::StartOpenFirst(_, _, path, _) => {
+                    Message::StartOpenSelected(_, _, _, start::Target { path, .. }) => {
                         Some(path.file_name().unwrap().to_owned())
                     }
                     _ => None,
@@ -1545,7 +1558,7 @@ fn an_image_read_again_shows_what_the_installed_build_shows_after_full_screen() 
             let mut app = App::open("scan.png", |path| write(path, 1510));
             let path = app._dir.path().join("scan.png");
             let actual = image_window::Message::ZoomTo(1.0);
-            app.deliver(vec![Message::Image(app.id, actual)]);
+            app.deliver(vec![Message::Image(app.doc(), actual)]);
             app.settle(vec![]);
             app.wheel(-350.0);
             assert!(green(&mut app) > 1000, "{order}: the band not in view");
@@ -1554,7 +1567,7 @@ fn an_image_read_again_shows_what_the_installed_build_shows_after_full_screen() 
             }
             write(&path, 130);
             let reverted = image_window::Message::Reverted(Ok(()));
-            let task = app.prev.update(Message::Image(app.id, reverted));
+            let task = app.prev.update(Message::Image(app.doc(), reverted));
             app.load(task);
             if order == "read again first" {
                 app.settle(vec![]);
@@ -1808,7 +1821,7 @@ fn only_the_reading_pdf_may_keep_its_place() {
     assert_eq!(may_keep(window), keep_scrolling(window));
     let mut marked = App::open("scan.png", picture);
     let task = marked.prev.update(Message::Image(
-        marked.id,
+        marked.doc(),
         image_window::Message::ToggleMarkup,
     ));
     marked.load(task);
@@ -2054,8 +2067,8 @@ impl App {
         use pdf_window::Message as Pdf;
         self.shortcut(Action::GoToPage);
         self.deliver(vec![
-            Message::Pdf(self.id, Pdf::PageInputChanged(number.to_string())),
-            Message::Pdf(self.id, Pdf::PageInputSubmitted),
+            Message::Pdf(self.doc(), Pdf::PageInputChanged(number.to_string())),
+            Message::Pdf(self.doc(), Pdf::PageInputSubmitted),
         ]);
         self.settle(vec![]);
     }
@@ -2258,14 +2271,15 @@ fn reading_place_chosen_among_five_visible_pages() {
                 app.mode(ViewMode::Continuous);
             }
             "apply redactions" => {
-                let task = app
-                    .prev
-                    .update(Message::Pdf(app.id, pdf_window::Message::ApplyRedactions));
+                let task = app.prev.update(Message::Pdf(
+                    app.doc(),
+                    pdf_window::Message::ApplyRedactions,
+                ));
                 app.load(task);
                 app.settle(vec![]);
             }
             _ => {
-                let task = app.prev.shortcut(app.id, Action::Undo);
+                let task = app.prev.shortcut(app.doc(), Action::Undo);
                 app.load(task);
                 app.settle(vec![]);
                 assert_eq!(app.page_sizes()[0], (600, 800));
@@ -2325,7 +2339,7 @@ fn reading_place_short_page_before_a_tall_one() {
             _ => {
                 app.enter_page_number(4);
                 let task = app.prev.update(Message::Pdf(
-                    app.id,
+                    app.doc(),
                     pdf_window::Message::Viewer(PdfMessage::SearchChanged("2".into())),
                 ));
                 app.load(task);
@@ -2364,7 +2378,7 @@ fn reading_place_clamps_after_deleting_the_last_anchor() {
     assert_eq!(app.place().0, 2);
     let before = app.offset().y;
     let task = app.prev.update(Message::Pdf(
-        app.id,
+        app.doc(),
         pdf_window::Message::PageAction(pdf_window::PageAction::Delete),
     ));
     app.load(task);
@@ -2411,7 +2425,7 @@ fn reading_place_undo_renumbers_the_chosen_page() {
     app.page_action(pdf_window::PageAction::InsertBlank);
     app.enter_page_number(4);
     assert_eq!(printed_numbers(&app.copied()), [3]);
-    let task = app.prev.shortcut(app.id, Action::Undo);
+    let task = app.prev.shortcut(app.doc(), Action::Undo);
     app.load(task);
     app.settle(vec![]);
     assert_eq!(printed_numbers(&app), [1, 2, 3, 4, 5]);
@@ -2477,8 +2491,8 @@ fn choose_second_thumbnail(app: &mut App) {
     use pdf_window::Message as Pdf;
     app.shortcut(Action::Thumbnails);
     app.deliver(vec![
-        Message::Pdf(app.id, Pdf::ThumbnailPressed(1)),
-        Message::Pdf(app.id, Pdf::ThumbnailsReleased),
+        Message::Pdf(app.doc(), Pdf::ThumbnailPressed(1)),
+        Message::Pdf(app.doc(), Pdf::ThumbnailsReleased),
     ]);
     app.settle(vec![]);
 }
@@ -2574,7 +2588,7 @@ fn round_three_edge_scroll() {
     use prev::pdf::{markup::Tool, viewer::editing::EditMessage};
     let mut app = actual_size_at_two(&[(800, 601), (800, 85), (800, 420), (800, 800), (800, 650)]);
     app.deliver(vec![Message::Pdf(
-        app.id,
+        app.doc(),
         pdf_window::Message::Edit(EditMessage::SetTool(Tool::Area)),
     )]);
     app.settle(vec![]);
@@ -2639,7 +2653,7 @@ fn find_text(app: &mut App, query: &str) {
     let msg = PdfMessage::SearchChanged(query.into());
     let task = app
         .prev
-        .update(Message::Pdf(app.id, pdf_window::Message::Viewer(msg)));
+        .update(Message::Pdf(app.doc(), pdf_window::Message::Viewer(msg)));
     app.load(task);
     app.settle(vec![]);
 }
@@ -2672,7 +2686,7 @@ fn inserted_pages_highlight_the_result_and_target_only_the_landing_sheet() {
     let path = app._dir.path().join("insert.pdf");
     numbered_packet(&path, &[(600, 900); 3]);
     let task = app.prev.update(Message::Pdf(
-        app.id,
+        app.doc(),
         pdf_window::Message::InsertRead(Ok(vec![std::fs::read(path).unwrap()])),
     ));
     app.load(task);
@@ -2733,7 +2747,7 @@ fn round_three_assistant_reads_counter() {
             choose_second_thumbnail(&mut app);
         }
         assert_eq!(
-            tools::view_note(&app.prev, app.id).as_deref(),
+            tools::view_note(&app.prev, app.doc()).as_deref(),
             Some("Page 2 of 4 is in view.")
         );
         assert_eq!(read_tool(&mut app, "current_view")["page"], 2);
@@ -2788,8 +2802,8 @@ fn round_three_deselection_settles_immediately() {
     app.shortcut(Action::ActualSize);
     app.shortcut(Action::Thumbnails);
     app.deliver(vec![
-        Message::Pdf(app.id, Pdf::ThumbnailPressed(2)),
-        Message::Pdf(app.id, Pdf::ThumbnailsReleased),
+        Message::Pdf(app.doc(), Pdf::ThumbnailPressed(2)),
+        Message::Pdf(app.doc(), Pdf::ThumbnailsReleased),
     ]);
     app.settle(vec![]);
     assert_eq!(printed_numbers(&app.copied()), [3]);

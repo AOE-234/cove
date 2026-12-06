@@ -14,6 +14,12 @@ pub(crate) enum Stage {
     Drawn,
 }
 
+pub(super) struct Click {
+    key: Key,
+    hash: Fingerprint,
+    from: OpenFrom,
+}
+
 pub(super) struct Opening {
     path: PathBuf,
     before: Snapshot,
@@ -65,7 +71,12 @@ async fn bounded_reply(
 }
 
 impl Prev {
-    pub(super) fn check_click(&mut self, key: Key, hash: Fingerprint) -> Task<Message> {
+    pub(super) fn check_click(
+        &mut self,
+        key: Key,
+        hash: Fingerprint,
+        window: Option<window::Id>,
+    ) -> Task<Message> {
         if !self.previews_on()
             || self.previews.tile_revealed(&key.path)
             || !self.recent_files.iter().any(|file| file.path == key.path)
@@ -73,11 +84,18 @@ impl Prev {
         {
             return Task::none();
         }
-        if self.window_showing(&key.path).is_some() {
-            return self.open_paths(vec![key.path]);
+        let from = window.map_or(OpenFrom::External, OpenFrom::Start);
+        if self.tab_showing(&key.path).is_some() {
+            return self.open_from(vec![key.path], from);
         }
-        self.checking_clicks
-            .insert(key.path.clone(), (key.clone(), hash));
+        self.checking_clicks.insert(
+            key.path.clone(),
+            Click {
+                key: key.clone(),
+                hash,
+                from,
+            },
+        );
         Task::perform(snapshot(key.path.clone(), true), move |s| {
             Message::ClickChecked(key.clone(), hash, s)
         })
@@ -89,18 +107,23 @@ impl Prev {
         hash: Fingerprint,
         found: Option<Snapshot>,
     ) -> Task<Message> {
-        if self.checking_clicks.get(&key.path) != Some(&(key.clone(), hash)) {
+        let Some(click) = self
+            .checking_clicks
+            .get(&key.path)
+            .filter(|click| click.key == key && click.hash == hash)
+        else {
             return Task::none();
-        }
+        };
+        let from = click.from;
         self.checking_clicks.remove(&key.path);
         let Some(before) = found.filter(|s| s.file == key.identity && s.hash == hash) else {
             if !self.previews_on() {
                 for w in self
                     .windows
                     .values_mut()
-                    .filter(|w| matches!(w.content, Content::Start(_)))
+                    .filter(|w| matches!(w.active_tab().content, Content::Start(_)))
                 {
-                    w.notice = Some(prev::fl!("app-preview-stale"));
+                    w.active_tab_mut().notice = Some(prev::fl!("app-preview-stale"));
                 }
                 return Task::none();
             }
@@ -118,17 +141,13 @@ impl Prev {
             drawn_ok: false,
             waiting_password: false,
         });
-        let task = self.update_inner(Message::External(External::OpenPaths(vec![key.path])));
+        let task = self.open_from(vec![key.path], from);
         debug_assert!(self.checked_open.is_none());
         task
     }
 
-    pub(super) fn bind_preview_open(
-        &mut self,
-        id: window::Id,
-        mut opening: Opening,
-    ) -> Task<Message> {
-        let w = self.windows.get_mut(&id).expect("window just created");
+    pub(super) fn bind_preview_open(&mut self, id: DocId, mut opening: Opening) -> Task<Message> {
+        let w = self.tab_mut(id).expect("window just created");
         if let Content::Document(d) = &w.content
             && (d.images.is_some() || d.pdf.is_some())
             && d.path == opening.path
@@ -144,15 +163,15 @@ impl Prev {
         }
     }
 
-    pub(super) fn warn_preview(&mut self, id: window::Id) {
-        if let Some(w) = self.windows.get_mut(&id) {
+    pub(super) fn warn_preview(&mut self, id: DocId) {
+        if let Some(w) = self.tab_mut(id) {
             w.preview_open = None;
             w.preview_notice = Some(prev::fl!("app-changed-while-opening"));
         }
     }
 
-    pub(super) fn checked(&mut self, id: window::Id, stage: Stage, ok: bool) {
-        let Some(w) = self.windows.get_mut(&id) else {
+    pub(super) fn checked(&mut self, id: DocId, stage: Stage, ok: bool) {
+        let Some(w) = self.tab_mut(id) else {
             return;
         };
         let Some(o) = w.preview_open.as_mut() else {
@@ -189,7 +208,7 @@ impl Prev {
             }
             _ => return None,
         };
-        let w = self.windows.get_mut(&id)?;
+        let w = self.tab_mut(id)?;
         let opening = w.preview_open.as_mut()?;
         if unlock {
             if !opening.waiting_password {

@@ -50,6 +50,7 @@ pub(in crate::pdf) fn isolate_stores() {
         signatures: root.join("signatures"),
         versions: root.join("versions"),
         bookmarks: root.join("bookmarks.toml"),
+        note_folders: root.join("note-folders.toml"),
     });
 }
 

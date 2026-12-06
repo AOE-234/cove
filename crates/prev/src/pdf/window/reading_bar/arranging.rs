@@ -12,7 +12,7 @@ impl PdfWindow {
             if self.viewer().is_none() {
                 return Task::none();
             }
-            self.overflow = None;
+            self.close_overflow();
             self.name_popover = None;
             let search = self.search_dropdown(false);
             self.page_input = None;

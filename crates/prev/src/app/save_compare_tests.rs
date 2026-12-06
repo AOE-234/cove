@@ -92,7 +92,10 @@ fn pdf_export(
 }
 
 fn image_edit(driver: &mut Driver, id: window::Id, edit: image_window::Edit) {
-    driver.send(Message::Image(id, image_window::Message::Edit(edit)));
+    driver.send(Message::Image(
+        driver.prev.doc(id),
+        image_window::Message::Edit(edit),
+    ));
 }
 
 #[test]
@@ -134,7 +137,7 @@ fn write_ordinary_outputs() {
         driver.edit(id, fixed_note("compare-1", 0, "Grade B"));
         driver.edit(id, fill(&path, "Ada Lovelace"));
         driver.send(Message::Pdf(
-            id,
+            driver.prev.doc(id),
             pdf_window::Message::PageAction(pdf_window::PageAction::RotateRight),
         ));
         driver.run_for(Duration::from_millis(2500));
@@ -171,7 +174,7 @@ fn write_ordinary_outputs() {
         let id = driver.open(&path);
         driver.edit(id, fixed_note("compare-1", 2, "Page three grade"));
         driver.send(Message::Pdf(
-            id,
+            driver.prev.doc(id),
             pdf_window::Message::PageAction(pdf_window::PageAction::RotateLeft),
         ));
         close(&mut driver, id);
@@ -193,7 +196,10 @@ fn write_ordinary_outputs() {
             },
         );
         driver.run_for(Duration::from_millis(300));
-        driver.send(Message::Pdf(id, pdf_window::Message::ApplyRedactions));
+        driver.send(Message::Pdf(
+            driver.prev.doc(id),
+            pdf_window::Message::ApplyRedactions,
+        ));
         driver.run_for(Duration::from_millis(500));
         close(&mut driver, id);
     }
@@ -286,15 +292,18 @@ fn write_ordinary_outputs() {
             let mut driver = Driver::new();
             let id = driver.open(&path);
             driver.send(Message::Image(
-                id,
+                driver.prev.doc(id),
                 image_window::Message::TogglePanel(image_window::Panel::Inspector),
             ));
             driver.run_for(Duration::from_millis(300));
             driver.send(Message::Image(
-                id,
+                driver.prev.doc(id),
                 image_window::Message::DescriptionChanged("Compare caption".into()),
             ));
-            driver.send(Message::Image(id, image_window::Message::SaveMetadata));
+            driver.send(Message::Image(
+                driver.prev.doc(id),
+                image_window::Message::SaveMetadata,
+            ));
             driver.run_for(Duration::from_millis(800));
             close(&mut driver, id);
         }
@@ -305,13 +314,16 @@ fn write_ordinary_outputs() {
             let id = driver.open(&path);
             image_edit(&mut driver, id, image_window::Edit::RotateLeft);
             driver.run_for(Duration::from_millis(300));
-            driver.send(Message::Image(id, image_window::Message::Export));
             driver.send(Message::Image(
-                id,
+                driver.prev.doc(id),
+                image_window::Message::Export,
+            ));
+            driver.send(Message::Image(
+                driver.prev.doc(id),
                 image_window::Message::ExportFormat(format),
             ));
             driver.send(Message::Image(
-                id,
+                driver.prev.doc(id),
                 image_window::Message::ExportTarget(Ok(Some((copy.clone(), Vec::new())))),
             ));
             assert!(driver.run_until(AMPLE, |_| copy.is_file()));

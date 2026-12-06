@@ -34,7 +34,7 @@ const SUBTITLE_SIZE: f32 = 11.0;
 pub(super) enum Placement {
     Name { bar_bottom: f32 },
     More { page_tools: bool },
-    PageTools { left: bool },
+    PageTools { left: bool, pinned: bool },
 }
 
 pub(super) const MORE_WIDTH: f32 = 254.;
@@ -270,7 +270,7 @@ impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay
                 };
                 Point::new(x, y)
             }
-            Placement::PageTools { left } => {
+            Placement::PageTools { left, .. } => {
                 // More insets each row by nine points. Leave a four-point
                 // bridge under that outer margin between the two surfaces.
                 let x = if left {
@@ -319,6 +319,37 @@ impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay
         shell: &mut Shell<'_, M>,
     ) {
         let bounds = layout.bounds();
+        if let Placement::PageTools { left, pinned } = self.placement {
+            // Cover the gap only at row height so moving to an adjacent
+            // More row still dismisses a hover-open panel.
+            let bridge_x = if left {
+                bounds.x + bounds.width
+            } else {
+                self.anchor.x + self.anchor.width
+            };
+            let other_x = if left { self.anchor.x } else { bounds.x };
+            let bridge = Rectangle {
+                x: bridge_x.min(other_x),
+                y: self.anchor.y,
+                width: (other_x - bridge_x).abs(),
+                height: self.anchor.height,
+            };
+            if !pinned
+                && matches!(
+                    event,
+                    Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft)
+                )
+                && !cursor.is_over(bounds)
+                && !cursor.is_over(self.anchor)
+                && !cursor.is_over(bridge)
+            {
+                shell.publish(self.on_dismiss.clone());
+            }
+            // The parent More overlay owns outside presses and Escape.
+            if !cursor.is_over(bounds) || matches!(event, Event::Keyboard(_)) {
+                return;
+            }
+        }
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(_)) if !cursor.is_over(bounds) => {
                 if !self.dismissible {

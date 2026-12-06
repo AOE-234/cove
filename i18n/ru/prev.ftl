@@ -184,16 +184,7 @@ drag-file-page-range = { $name } (стр. { $first }–{ $last })
 drag-file-image = Изображение
 # Asked when PDF files are dropped on a document's page. $name is a
 # file name; $count is 2 or more.
-drop-pdf-title = Добавить в этот документ?
-drop-pdf-body = Добавить «{ $name }» в конец этого документа или открыть в отдельном окне?
-drop-pdfs-body = { $count ->
-    [one] Добавить эти { $count } PDF-файл в конец этого документа или открыть их в отдельных окнах?
-    [few] Добавить эти { $count } PDF-файла в конец этого документа или открыть их в отдельных окнах?
-    [many] Добавить эти { $count } PDF-файлов в конец этого документа или открыть их в отдельных окнах?
-   *[other] Добавить эти { $count } PDF-файла в конец этого документа или открыть их в отдельных окнах?
 }
-drop-pdf-add = Добавить в конец
-drop-pdf-open = Открыть отдельно
 
 ## PDF window
 
@@ -411,13 +402,7 @@ pages-export-stopped = экспорт прерван
 ## Start window
 
 # Under the app name in a window with no file open.
-app-start-hint = Откройте или перетащите сюда документ PDF, изображение, рисунок SVG или файл Markdown.
 app-start-open = Открыть…
-app-start-recent = Недавние
-app-start-show-all = Показать все
-app-start-recent-files = Недавние файлы
-app-start-search = Поиск по недавним файлам
-app-start-no-matches = Ничего не найдено
 app-changed-while-opening = Этот файл изменился во время открытия, поэтому это может быть не тот файл, который показывала миниатюра.
 # A window title in a development build; $title is the usual title.
 app-title-dev = { $title } (разработка)
@@ -1045,3 +1030,36 @@ assistant-problem-other = Модель { $model } не ответила: { $mess
 
 pdf-look-up = Найти «{ $text }» в словаре
 pdf-open-link = Открыть ссылку
+
+app-start-filter = Search recents…
+app-start-heading = Recents
+app-start-view-grid = Grid
+app-start-view-list = List
+app-start-kind-all = All
+app-start-kind-pdfs = PDFs
+app-start-kind-photos = Photos
+app-start-kind-markdown = Markdown
+app-start-type-pdf = PDF
+app-start-type-photo = Photo
+app-start-type-markdown = Markdown
+app-start-type-other = File
+app-start-drop-cue = Drop files anywhere to open
+app-start-clear = Clear Recents
+app-start-clear-title = Clear recent files?
+app-start-clear-body = This empties Cove’s recent files and File › Open Recent. Your files aren’t touched.
+app-start-clear-confirm = Clear
+app-start-menu-open = Open
+app-start-menu-reveal = Show in Finder
+app-start-menu-remove = Remove from Recents
+app-start-no-match = No recent files match “{ $query }”
+app-start-clear-filter = Clear Search
+app-start-modified = Modified { $date }
+app-start-welcome = Welcome to Cove
+app-start-subtitle = Read and mark up PDFs, photos and Markdown.
+app-start-open-file = Open File…
+app-start-drop-here = Drop to open
+app-start-drop-kinds = PDFs, photos and Markdown
+app-start-key-open = Open
+app-start-key-settings = Settings
+app-start-cleared = No recent files
+app-start-yesterday = Yesterday

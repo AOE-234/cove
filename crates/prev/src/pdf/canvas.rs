@@ -1069,6 +1069,7 @@ mod lookup_tests {
     use prev_pdf::text::{TextChar, TextLayout, TextLine};
 
     #[derive(Debug, Clone)]
+    #[allow(clippy::large_enum_variant)] // Test messages mirror production canvas events.
     enum TestMsg {
         Pdf(PdfMessage),
         Context(f32, f32),

@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 use prev::image::window as image_window;
 
-use super::{Content, Message, Prev};
+use super::{Content, DocId, Message, Prev};
 
 /// What a tool does, which decides whether prev asks first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,8 +179,14 @@ impl Tool {
         answer: Answer,
         tries: u32,
     ) -> Task<Message> {
+        let doc = arguments["window"].as_u64().map(DocId);
+        if let Some(doc) = doc
+            && let Err(error) = app.check_tool_target(doc, self.kind)
+        {
+            return reply(&answer, Err(error));
+        }
         if ON_IMAGE_MARKUP.contains(&self.name)
-            && let Ok(id) = app.tool_window(arguments["window"].as_u64())
+            && let Some(id) = doc
             && let Some(images) = app.images_mut(id)
             && images
                 .agent_markup()
@@ -235,6 +241,14 @@ fn tool<I: DeserializeOwned + JsonSchema + 'static>(
                 schema.entry("properties").or_insert_with(|| json!({}));
             }
             compact(&mut schema);
+            if let Some(properties) = schema["properties"].as_object_mut()
+                && properties.contains_key("window")
+            {
+                properties.insert("doc".into(), json!({
+                    "type": "integer",
+                    "description": "The document ID from list_windows, as an alternative to window."
+                }));
+            }
             schema
         },
         run: Box::new(
@@ -343,9 +357,9 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             "list_windows",
             "List windows",
             Kind::Read,
-            "Lists prev's open windows: each one's number, title, kind (pdf, image, svg, \
-             markdown, or start for a window with no file), file path, size in logical pixels, \
-             and whether it is the one in front. Other tools take the number as `window`.",
+            "Lists each open document with its window number, document ID, tab index, active \
+             status, title, kind, file path, size in logical pixels, and window focus. Other \
+             tools take the window number as `window` or the document ID as `doc`.",
             |app, _: Nothing, answer| {
                 answer.send(Ok(Output::Json(json!({ "windows": app.window_list() }))));
                 Task::none()
@@ -357,7 +371,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             Kind::View,
             "Brings a prev window to the front and gives it the keyboard focus. Some \
              desktops, such as Wayland ones, only flag the window for the user instead.",
-            |app, on: On, answer| match app.tool_window(on.window) {
+            |app, on: On, answer| match app.tool_native_window(on.doc) {
                 Ok(id) => {
                     answer.send(Ok(Output::Text(format!(
                         "Asked to bring window {} to the front. Some desktops flag the \
@@ -391,7 +405,8 @@ struct Nothing {}
 #[serde(deny_unknown_fields)]
 struct On {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
 }
 
 /// Answers `answer` with `result` at once.
@@ -443,7 +458,7 @@ pub(super) fn specs(ask: &settings::AskBefore) -> Vec<prev_assist::ToolSpec> {
 /// The tools the assistant gets in window `id`: those that work on what
 /// it shows, so a model reads fewer tool definitions on every turn, and
 /// the window tools only when there are windows to choose between.
-pub(super) fn assistant_specs(app: &Prev, id: window::Id) -> Vec<prev_assist::ToolSpec> {
+pub(super) fn assistant_specs(app: &Prev, id: DocId) -> Vec<prev_assist::ToolSpec> {
     let shows = read::shows(app, id);
     let several = app.windows.len() > 1;
     // Only printing asks the assistant first, so only its tool says so.
@@ -458,6 +473,7 @@ pub(super) fn assistant_specs(app: &Prev, id: window::Id) -> Vec<prev_assist::To
             // With one window, the chat fills in its number itself.
             if !several && let Some(properties) = tool.schema["properties"].as_object_mut() {
                 properties.remove("window");
+                properties.remove("doc");
             }
             tool
         })
@@ -524,13 +540,13 @@ fn fits(name: &str, shows: read::Shows, several: bool) -> bool {
 
 /// What window `id` is, for the assistant's instructions: facts that stay
 /// put while a chat goes on, so it need not ask for them first.
-pub(super) fn summary(app: &Prev, id: window::Id) -> Option<String> {
+pub(super) fn summary(app: &Prev, id: DocId) -> Option<String> {
     read::summary(app, id)
 }
 
 /// What the user sees in window `id` as they write, sent with each of
 /// their messages, as it changes while they read.
-pub(super) fn view_note(app: &Prev, id: window::Id) -> Option<String> {
+pub(super) fn view_note(app: &Prev, id: DocId) -> Option<String> {
     read::view_note(app, id)
 }
 
@@ -604,26 +620,94 @@ impl Prev {
             Value::Null => json!({}),
             arguments => arguments.clone(),
         };
-        match find(&name) {
-            Some(tool)
-                if (outside || tool.kind == Kind::Print)
-                    && tool.kind.asks(&self.settings.ask_before) =>
-            {
-                // A window that cannot be found is the tool's to report.
-                match self.tool_window(arguments["window"].as_u64()) {
-                    Ok(id) => self.ask_to_run(id, agent, tool, arguments, Answer(call)),
-                    Err(_) => tool.start(self, arguments, Answer(call)),
+        let Some(tool) = find(&name) else {
+            call.reply(Err(Error::new(
+                code::INVALID_PARAMS,
+                format!("prev has no tool {name}"),
+            )));
+            return Task::none();
+        };
+        let mut arguments = arguments;
+        let doc = if takes_window(&name)
+            && let Some(fields) = arguments.as_object_mut()
+        {
+            let selected = fields.remove("doc");
+            let window = fields.get("window").filter(|value| !value.is_null());
+            let target = match selected.as_ref().filter(|value| !value.is_null()) {
+                Some(value) if window.is_none() => value
+                    .as_u64()
+                    .map(DocId)
+                    .ok_or_else(|| read::invalid("Give a document ID from list_windows.")),
+                Some(_) => Err(read::invalid("Give either doc or window.")),
+                None => match window {
+                    Some(value) if !value.is_u64() => {
+                        Err(read::invalid("Give a window number from list_windows."))
+                    }
+                    _ => self
+                        .tool_window(window.and_then(Value::as_u64))
+                        .and_then(|id| {
+                            self.active(id)
+                                .ok_or_else(|| read::invalid("The window closed."))
+                        }),
+                },
+            };
+            match target.and_then(|doc| {
+                self.check_tool_target(doc, tool.kind)?;
+                Ok(doc)
+            }) {
+                Ok(doc) => {
+                    // Typed handlers receive the resolved DocId in the window field.
+                    fields.insert("window".into(), json!(doc.0));
+                    Some(doc)
+                }
+                Err(error) => {
+                    call.reply(Err(error));
+                    return Task::none();
                 }
             }
-            Some(tool) => tool.start(self, arguments, Answer(call)),
-            None => {
-                call.reply(Err(Error::new(
-                    code::INVALID_PARAMS,
-                    format!("prev has no tool {name}"),
-                )));
-                Task::none()
-            }
+        } else {
+            None
+        };
+        let answer = Answer(call);
+        if let Some(doc) = doc
+            && (outside || tool.kind == Kind::Print)
+            && tool.kind.asks(&self.settings.ask_before)
+        {
+            self.ask_to_run(doc, agent, tool, arguments, answer)
+        } else {
+            tool.start(self, arguments, answer)
         }
+    }
+
+    fn check_tool_target(&self, doc: DocId, kind: Kind) -> Result<(), Error> {
+        self.tool_native_window(Some(doc))?;
+        if kind != Kind::Read {
+            self.require_active_doc(doc)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn require_active_doc(&self, doc: DocId) -> Result<(), Error> {
+        let id = self.tool_native_window(Some(doc))?;
+        if self.active(id) != Some(doc) {
+            return Err(read::invalid("Select this document first."));
+        }
+        Ok(())
+    }
+
+    fn tool_native_window(&self, doc: Option<DocId>) -> Result<window::Id, Error> {
+        doc.and_then(|doc| self.locate(doc))
+            .map(|(id, _)| id)
+            .ok_or_else(|| read::invalid("The document closed."))
+    }
+
+    fn doc_window_number(&self, doc: DocId) -> u64 {
+        number(self.locate(doc).expect("live tool target").0)
+    }
+
+    fn tool_doc(&self, doc: Option<DocId>) -> Result<DocId, Error> {
+        doc.filter(|doc| self.tab(*doc).is_some())
+            .ok_or_else(|| read::invalid("The document closed."))
     }
 
     /// The window a tool acts on: the one numbered `window`, else the one
@@ -654,8 +738,15 @@ impl Prev {
     fn window_list(&self) -> Vec<Value> {
         self.windows
             .iter()
-            .map(|(id, window)| {
-                let (kind, file) = match &window.content {
+            .flat_map(|(id, window)| {
+                window
+                    .tabs
+                    .iter()
+                    .enumerate()
+                    .map(move |(index, tab)| (id, window, index, tab))
+            })
+            .map(|(id, window, index, tab)| {
+                let (kind, file) = match &tab.content {
                     Content::Start(_) => ("start", None),
                     Content::Document(super::Document {
                         images: Some(images),
@@ -685,7 +776,10 @@ impl Prev {
                 };
                 json!({
                     "window": number(*id),
-                    "title": self.base_title(*id),
+                    "title": tab.content.title(),
+                    "doc": tab.id.0,
+                    "index": index,
+                    "active": index == window.active,
                     "kind": kind,
                     "file": file,
                     "focused": self.focused == Some(*id),
@@ -752,6 +846,58 @@ mod tests {
         assert!(kept(Shows::Pdf, true).contains(&"list_windows"));
         // A window without a file yet keeps all but the window tools.
         assert_eq!(kept(Shows::Start, false).len(), names.len() - 2);
+    }
+
+    #[test]
+    fn window_and_document_inputs_keep_their_targets() {
+        use super::super::{Document, MarkdownWindow, Size, Window};
+        use std::path::PathBuf;
+
+        let mut app = Prev::with_settings(settings::Settings::default(), None, None, None);
+        let tab = |app: &mut Prev, name: &str| {
+            let path = PathBuf::from(name);
+            let (markdown, _) = MarkdownWindow::open(path.clone());
+            app.new_tab(Content::Document(Document {
+                path,
+                kind: Ok(Some(FileKind::Markdown)),
+                pdf: None,
+                images: None,
+                markdown: Some(Box::new(markdown)),
+            }))
+        };
+        let first = tab(&mut app, "active.md");
+        let second = tab(&mut app, "background.md");
+        let background = second.id;
+        let id = window::Id::unique();
+        let mut window = Window::new(first, Size::new(600.0, 600.0));
+        window.tabs.push(second);
+        app.windows.insert(id, window);
+
+        let ask = |app: &mut Prev, name: &str, arguments: Value| {
+            let (send, receive) = std::sync::mpsc::channel();
+            let call = Call::local(
+                "tools/call",
+                json!({"name": name, "arguments": arguments}),
+                move |result| {
+                    send.send(result).unwrap();
+                },
+            );
+            let _ = app.run_tool_for_user(call, "test".into());
+            receive
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .expect("tool answered")
+        };
+        let active = ask(&mut app, "document_info", json!({"window": number(id)})).unwrap();
+        assert_eq!(active["structuredContent"]["file"], "active.md");
+        let read = ask(&mut app, "document_info", json!({"doc": background.0})).unwrap();
+        assert_eq!(read["structuredContent"]["file"], "background.md");
+        let refused = ask(
+            &mut app,
+            "set_zoom",
+            json!({"doc": background.0, "percent": 150}),
+        )
+        .unwrap_err();
+        assert_eq!(refused.message, "Select this document first.");
     }
 
     #[test]
