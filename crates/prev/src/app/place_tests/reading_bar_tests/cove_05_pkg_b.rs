@@ -137,7 +137,7 @@ fn title_note(app: &mut App) {
     send(
         app,
         Pdf::Edit(EditMessage::NoteTitle(
-            "Tidal chart note: check part (b)".into(),
+            "Tidal chart question: check part (b)".into(),
         )),
     );
     send(app, Pdf::Edit(EditMessage::CommitText));
@@ -148,16 +148,16 @@ fn title_note(app: &mut App) {
 fn cove_05_pkg_b_titled_note_can_be_deleted_in_place_and_undone() {
     let mut app = cove_05_pkg_a::notes();
     title_note(&mut app);
-    assert!(label_bounds(&mut app, "Tidal chart note: check part (b)").is_some());
+    assert!(label_bounds(&mut app, "Tidal chart question: check part (b)").is_some());
     assert!(label_bounds(&mut app, "Clear All…").is_some());
     let view = app.pdf().viewer().unwrap().view;
     send(&mut app, Pdf::DeleteNote(0, "note-a".into()));
     finish(&mut app);
     assert_eq!(app.pdf().viewer().unwrap().view, view);
-    assert!(label_bounds(&mut app, "Tidal chart note: check part (b)").is_none());
+    assert!(label_bounds(&mut app, "Tidal chart question: check part (b)").is_none());
     app.shortcut(Action::Undo);
     finish(&mut app);
-    assert!(label_bounds(&mut app, "Tidal chart note: check part (b)").is_some());
+    assert!(label_bounds(&mut app, "Tidal chart question: check part (b)").is_some());
     assert_eq!(app.pdf().viewer().unwrap().view, view);
 }
 
@@ -359,7 +359,7 @@ fn cove_05_pkg_b_retina_previews() {
             .as_ref()
             .unwrap()
             .title,
-        "Tidal chart note: check part (b)"
+        "Tidal chart question: check part (b)"
     );
     notes.pointer = mouse::Cursor::Unavailable;
     notes.mouse(mouse::Event::CursorLeft);

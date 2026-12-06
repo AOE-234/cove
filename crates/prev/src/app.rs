@@ -1564,13 +1564,15 @@ impl Prev {
         target: Option<window::Id>,
     ) -> (DocId, Task<Message>) {
         if matches!(kind, Ok(Some(FileKind::Pdf))) {
-            let (pdf, opening) = PdfWindow::open(path.clone());
+            let (mut pdf, opening) = PdfWindow::open(path.clone());
+            pdf.set_markup_tools(self.settings.markup_tools.unwrap_or_default());
             #[cfg(target_os = "macos")]
             let pdf = {
                 let mut pdf = pdf;
                 pdf.set_reading_bar_layout(pdf_window::ReadingBarLayout::from_settings(
                     self.settings.reading_bar.as_ref(),
                 ));
+                pdf.set_markup_layout(self.settings.markup_bar.clone().unwrap_or_default());
                 pdf
             };
             let (id, opened) = self.insert_document(
@@ -1788,15 +1790,9 @@ impl Prev {
                 viewer.interrupt_hand_drag();
             }
             pdf.drag_over(None);
-            Task::batch([
-                pdf.commit_typing(),
-                #[cfg(target_os = "macos")]
-                if pdf.is_customizing() {
-                    pdf.update(pdf_window::Message::Customize(pdf_window::Customize::Done))
-                } else {
-                    Task::none()
-                },
-            ])
+            #[cfg(target_os = "macos")]
+            pdf.cancel_customizing();
+            pdf.commit_typing()
         });
         let photo = self.with_images(old, ImageWindow::settle_tab);
         let window = self.windows.get_mut(&id).unwrap();
@@ -3186,6 +3182,44 @@ impl Prev {
             Message::Pdf(id, pdf_window::Message::PagesDragReady(pages, result)) => {
                 let theme = self.theme.clone();
                 self.with_pdf(id, |pdf| pdf.pages_drag_ready(pages, result, &theme))
+            }
+            #[cfg(target_os = "macos")]
+            Message::Pdf(_, pdf_window::Message::MarkupBarChanged(layout)) => {
+                self.settings.markup_bar = (layout != Default::default()).then(|| layout.clone());
+                self.save_settings();
+                for tab in self
+                    .windows
+                    .values_mut()
+                    .flat_map(|window| &mut window.tabs)
+                {
+                    if let Content::Document(document) = &mut tab.content
+                        && let Some(pdf) = &mut document.pdf
+                    {
+                        pdf.set_markup_layout(layout.clone());
+                    }
+                }
+                Task::none()
+            }
+            Message::Pdf(_, pdf_window::Message::MarkupSettingChanged(setting)) => {
+                let tools = self
+                    .settings
+                    .markup_tools
+                    .get_or_insert_with(Default::default);
+                setting.apply(tools);
+                let tools = *tools;
+                self.save_settings();
+                for tab in self
+                    .windows
+                    .values_mut()
+                    .flat_map(|window| &mut window.tabs)
+                {
+                    if let Content::Document(document) = &mut tab.content
+                        && let Some(pdf) = &mut document.pdf
+                    {
+                        pdf.set_markup_tools(tools);
+                    }
+                }
+                Task::none()
             }
             Message::Pdf(id, message) => {
                 if self.system_terminating

@@ -8,7 +8,7 @@ use iced::Task;
 use prev::control::Error;
 use prev::pdf::markup::{self, Shape};
 use prev::pdf::viewer::PdfViewer;
-use prev::pdf::viewer::editing::{self, AgentEdit, EditMessage, HIGHLIGHT_YELLOW};
+use prev::pdf::viewer::editing::{self, AgentEdit, EditMessage};
 use prev::pdf::window as pdf_window;
 use prev_pdf::annotation::{Annotation, Kind as AnnotationKind, Rgb, TextMarkup, new_id};
 use prev_pdf::geometry::{Point, Quad, Rect};
@@ -562,10 +562,7 @@ fn highlight(app: &mut Prev, input: Highlight, answer: &Answer) -> Task<Message>
         Ok(chosen) => chosen.flatten(),
         Err(error) => return reply(answer, Err(error)),
     };
-    let color = chosen.unwrap_or(match style {
-        TextMarkup::Highlight => target.viewer.edit.markup_color,
-        _ => target.viewer.edit.markup_color_for_lines(),
-    });
+    let color = chosen.unwrap_or_else(|| target.viewer.edit.highlight_color(style));
     if matches!(target.route, Route::Image(_)) {
         return reply(
             answer,
@@ -643,7 +640,7 @@ fn add_note(app: &mut Prev, input: AddNote, answer: &Answer) -> Task<Message> {
     let at = target.point(input.x, input.y);
     let rect = Rect::new(at.x, at.y - size, at.x + size, at.y);
     let mut annotation = Annotation::new(new_id(), AnnotationKind::Note, rect);
-    annotation.style.color = Some(chosen.unwrap_or(HIGHLIGHT_YELLOW));
+    annotation.style.color = Some(chosen.unwrap_or_else(|| target.viewer.edit.note_color()));
     annotation.subject = Some("Note".into());
     annotation.contents = input.text;
     let place = target.place();
@@ -883,6 +880,7 @@ fn add_redaction(app: &mut Prev, input: AddRedaction, answer: &Answer) -> Task<M
         return reply(answer, Err(invalid("Give either text or box.")));
     }
     let (id, page, handle) = (target.id, target.page, target.viewer.handle.clone());
+    let fill = target.viewer.edit.tools.redact_fill;
     let (text, given) = (input.text, input.area);
     let whole_words = input.whole_words == Some(true);
     later_edits(id, Route::Pdf, answer, async move {
@@ -905,7 +903,7 @@ fn add_redaction(app: &mut Prev, input: AddRedaction, answer: &Answer) -> Task<M
             .into_iter()
             .map(|rect| AgentEdit::Add {
                 page,
-                annotation: editing::redaction(rect),
+                annotation: editing::redaction(rect, fill),
             })
             .collect();
         let output = Output::Json(json!({ "ids": ids(&edits), "page": page + 1 }));

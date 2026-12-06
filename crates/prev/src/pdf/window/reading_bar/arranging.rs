@@ -14,6 +14,7 @@ impl PdfWindow {
             }
             self.close_overflow();
             self.name_popover = None;
+            self.markup_customizing = None;
             let search = self.search_dropdown(false);
             self.page_input = None;
             self.page_input_from = None;
@@ -173,17 +174,7 @@ impl PdfWindow {
                         .width(TILE_WIDTH)
                         .height(TILE_HEIGHT)
                         .style(|theme| container::Style::default().color(bar::ink(theme)));
-                    let tile = if drag.is_some() {
-                        face.into()
-                    } else {
-                        bar::hover(
-                            iced::widget::mouse_area(
-                                iced::widget::stack![face].push_under(Element::new(TrayHover)),
-                            )
-                            .interaction(mouse::Interaction::Grab),
-                            crate::fl!("toolbar-customize-tile-tip"),
-                        )
-                    };
+                    let tile = tray_tile(face.into(), drag.is_some());
                     row = row.push(tile);
                 }
                 tiles = tiles.push(row);
@@ -364,6 +355,23 @@ fn ghost_opacity(drag: customize::Drag) -> f32 {
         0.60
     } else {
         0.95
+    }
+}
+
+pub(in crate::pdf::window) fn tray_tile(
+    face: Element<'_, Message>,
+    dragging: bool,
+) -> Element<'_, Message> {
+    if dragging {
+        face
+    } else {
+        bar::hover(
+            iced::widget::mouse_area(
+                iced::widget::stack![face].push_under(Element::new(TrayHover)),
+            )
+            .interaction(mouse::Interaction::Grab),
+            crate::fl!("toolbar-customize-tile-tip"),
+        )
     }
 }
 

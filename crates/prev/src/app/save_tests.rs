@@ -1149,3 +1149,8 @@ fn closing_a_photo_honors_the_confirmed_markup_discard() {
 #[cfg(target_os = "macos")]
 #[path = "tab_save_tests.rs"]
 mod tab_save_tests;
+
+#[cfg(target_os = "macos")]
+mod cove_07_markup;
+
+mod cove_markup_defaults;

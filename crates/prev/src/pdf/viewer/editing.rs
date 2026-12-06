@@ -16,15 +16,22 @@ use prev_pdf::engine::{Bitmap, PageDisplay};
 use prev_pdf::geometry::{PixelRect, Point, Quad, Rect};
 use prev_pdf::worker::{Edit, Edited, Ticket};
 
+use prev_store::settings::{MarkupTools, RedactFill};
+
 use super::{PdfMessage, PdfViewer, Request};
 use crate::i18n::Describe;
 use crate::pdf::history::{Change, Entry, History, Step};
 use crate::pdf::layout;
 use crate::pdf::markup::{self, Handle, Shape, Tool};
 
-/// Preview's default markup colors.
+mod circle;
+mod tool_settings;
+use circle::{CirclePaint, CircleSwipe};
+use tool_settings::redact_color;
+pub use tool_settings::{ToolSetting, markup_style};
+
+/// The original shape border, independent of the pen.
 pub const RED: Rgb = Rgb::new(0.93, 0.16, 0.14);
-pub const HIGHLIGHT_YELLOW: Rgb = Rgb::new(1.0, 0.86, 0.2);
 /// A loupe magnifies its area this many times.
 const LOUPE_ZOOM: f32 = 2.0;
 /// Device pixels per point in a loupe's image.
@@ -142,20 +149,24 @@ pub(super) enum Creation {
 
 pub struct Editing {
     pub tool: Tool,
-    /// Style for new shapes, lines and drawings.
+    /// Style for new shapes and lines.
     pub style: Style,
     /// Style for new text boxes.
     pub text_style: Style,
-    pub markup_color: Rgb,
+    pub tools: MarkupTools,
+    pub(crate) image_mode: bool,
     pub selected: Option<(usize, String)>,
     pub(super) drag: Option<Drag>,
-    /// An erased annotation can still be in the last page snapshot until
-    /// its edit reply arrives. Do not queue its removal twice.
-    erasing: HashMap<u64, (usize, String)>,
+    circle: Option<CircleSwipe>,
+    /// An annotation may still have its previous geometry in the page
+    /// snapshot while an edit is waiting for acknowledgement.
+    pending_annotations: HashMap<u64, (usize, String)>,
     pub history: History,
     pub text: Option<TextEdit>,
     /// Wrapping editor buffer for the open sticky note's optional title.
     pub(in crate::pdf) note_title_content: text_editor::Content,
+    pub(in crate::pdf) note_colors_open: bool,
+    note_color_before: Option<Option<Rgb>>,
     /// Unedited editor text as opened by `open_text`, cleared on any text or
     /// style change so opening and leaving an existing note never rewrites it.
     text_clean_snapshot: Option<String>,
@@ -206,6 +217,7 @@ pub struct Lift {
     /// The annotation as it was let go after a reshape, drawn until the
     /// page shows it.
     reshaped: Option<Annotation>,
+    circle: Option<CirclePaint>,
     /// The page without the annotation, which a loupe magnifies.
     source: Option<Source>,
 }
@@ -332,13 +344,17 @@ impl Default for Editing {
                 line_width: 1.0,
                 ..Style::default()
             },
-            markup_color: HIGHLIGHT_YELLOW,
+            tools: MarkupTools::default(),
+            image_mode: false,
             selected: None,
             drag: None,
-            erasing: HashMap::new(),
+            circle: None,
+            pending_annotations: HashMap::new(),
             history: History::default(),
             text: None,
             note_title_content: text_editor::Content::new(),
+            note_colors_open: false,
+            note_color_before: None,
             text_clean_snapshot: None,
             field: None,
             choice: None,
@@ -391,7 +407,7 @@ impl StyleChange {
 pub enum EditMessage {
     SetTool(Tool),
     Style(StyleChange),
-    MarkupColor(Rgb),
+    ToolSetting(ToolSetting, bool),
     Delete,
     Deselect,
     Undo,
@@ -401,6 +417,9 @@ pub enum EditMessage {
     /// typed in.
     TextRun(prev_pdf::rich::RunChange),
     CommitText,
+    FinishCircleErase,
+    ToggleNoteColors,
+    NoteColor(Rgb),
     NoteTitle(String),
     NoteTitleAction(text_editor::Action),
     #[cfg(target_os = "macos")]
@@ -583,7 +602,8 @@ impl PdfViewer {
                 points,
                 sketch,
             } => {
-                let mut annotation = markup::stroke_annotation(points, false, self.edit.style)?;
+                let mut annotation =
+                    markup::stroke_annotation(points, false, self.edit.pen_style())?;
                 if *sketch {
                     annotation.style.dashed = false;
                 }
@@ -622,7 +642,13 @@ impl PdfViewer {
                 creation: Creation::Redact,
                 start,
                 current,
-            } => Some((*page, redaction(markup::normalized(*start, *current)))),
+            } => Some((
+                *page,
+                redaction(
+                    markup::normalized(*start, *current),
+                    self.edit.tools.redact_fill,
+                ),
+            )),
             Drag::Create { .. } | Drag::Out { .. } | Drag::Area { .. } | Drag::Erase { .. } => None,
             Drag::Move {
                 page,
@@ -725,7 +751,7 @@ impl PdfViewer {
 
     fn pending_erase(&self, page: usize, id: &str) -> bool {
         self.edit
-            .erasing
+            .pending_annotations
             .values()
             .any(|(p, pending)| *p == page && pending == id)
     }
@@ -750,9 +776,7 @@ impl PdfViewer {
     }
 
     fn erase(&mut self, page: usize, id: String) -> Task<PdfMessage> {
-        let task = self.remove_id(page, id.clone());
-        self.edit.erasing.insert(self.edits_sent, (page, id));
-        task
+        self.remove_id(page, id)
     }
 
     fn erase_segment(&mut self, a: Point, b: Point) -> Task<PdfMessage> {
@@ -795,6 +819,9 @@ impl PdfViewer {
     }
 
     pub(super) fn erase_drag(&mut self, x: f32, y: f32) -> Option<Task<PdfMessage>> {
+        if self.edit.circle.is_some() {
+            return Some(self.circle_segment(Point::new(x, y)));
+        }
         let Some(Drag::Erase { last }) = self.edit.drag.as_mut() else {
             return None;
         };
@@ -826,6 +853,14 @@ impl PdfViewer {
         match self.edit.tool {
             Tool::Eraser => {
                 self.edit.selected = None;
+                let point = Point::new(x, y);
+                if let Some(radius) = self.circle_eraser_radius() {
+                    tasks.push(self.finish_circle_erase());
+                    self.edit.circle =
+                        Some(CircleSwipe::new(point, radius * self.points_per_pixel()));
+                    tasks.push(self.circle_segment(point));
+                    return Some(Task::batch(tasks));
+                }
                 self.edit.drag = Some(Drag::Erase {
                     last: Point::new(x, y),
                 });
@@ -992,6 +1027,7 @@ impl PdfViewer {
         // The same annotation, unchanged, at the same zoom: its images are
         // still good.
         if let Some(kept) = self.edit.lift_kept.take()
+            && kept.circle.is_none()
             && kept.page == page
             && kept.id == annotation.id
             && kept.original == annotation.rect
@@ -1023,6 +1059,7 @@ impl PdfViewer {
             drafting: false,
             drafted: false,
             reshaped: None,
+            circle: None,
             source: None,
         });
         let scale = self.render_scale();
@@ -1066,7 +1103,11 @@ impl PdfViewer {
     /// the annotation over its old place, and the annotation where the
     /// pointer has it.
     pub fn lift_images(&self, page: usize) -> Option<(&ImageHandle, Rect, &ImageHandle, Rect)> {
-        let lift = self.edit.lift.as_ref().filter(|lift| lift.page == page)?;
+        let lift = self
+            .edit
+            .lift
+            .as_ref()
+            .filter(|lift| lift.page == page && lift.circle.is_none())?;
         // A press is not a move until the pointer goes somewhere.
         if lift.placed.is_none() && !self.moving() {
             return None;
@@ -1392,7 +1433,15 @@ impl PdfViewer {
             return;
         }
         let page = lift.page;
-        if self.generation(page) > lift.generation && self.page_tiles_ready(page) {
+        let circle_acknowledged = lift.circle.as_ref().is_none_or(|paint| {
+            paint
+                .order
+                .is_some_and(|order| self.edits_shown.get(&page).copied().unwrap_or(0) >= order)
+        });
+        if circle_acknowledged
+            && self.generation(page) > lift.generation
+            && self.page_tiles_ready(page)
+        {
             self.edit.lift = None;
         }
     }
@@ -1438,6 +1487,10 @@ impl PdfViewer {
     }
 
     pub(super) fn editing_release(&mut self, x: f32, y: f32) -> Option<Task<PdfMessage>> {
+        if self.edit.circle.is_some() {
+            let sweep = self.circle_segment(Point::new(x, y));
+            return Some(Task::batch([sweep, self.finish_circle_erase()]));
+        }
         let Some(drag) = self.edit.drag.take() else {
             if self.edit.tool == Tool::Eraser {
                 return Some(Task::none());
@@ -1464,7 +1517,7 @@ impl PdfViewer {
                 page,
                 points,
                 sketch,
-            } => match markup::stroke_annotation(&points, sketch, self.edit.style) {
+            } => match markup::stroke_annotation(&points, sketch, self.edit.pen_style()) {
                 Some(annotation) => self.add(page, annotation, None, false),
                 None => Task::none(),
             },
@@ -1603,7 +1656,10 @@ impl PdfViewer {
                 if !dragged {
                     return Task::none();
                 }
-                let annotation = redaction(markup::normalized(start, current));
+                let annotation = redaction(
+                    markup::normalized(start, current),
+                    self.edit.tools.redact_fill,
+                );
                 self.add(page, annotation, None, false)
             }
             Creation::Note => {
@@ -1617,7 +1673,7 @@ impl PdfViewer {
 
     fn open_new_note(&mut self, page: usize, rect: Rect) {
         let mut annotation = Annotation::new(new_id(), Kind::Note, rect);
-        annotation.style.color = Some(Rgb::from_rgb8(184, 87, 59));
+        annotation.style.color = Some(self.edit.note_color());
         annotation.subject = Some("Note".into());
         self.open_text(page, &annotation);
         if let Some(edit) = &mut self.edit.text {
@@ -1665,7 +1721,12 @@ impl PdfViewer {
                 continue;
             };
             for rect in text.highlight(range) {
-                tasks.push(self.add(page, redaction(rect), None, false));
+                tasks.push(self.add(
+                    page,
+                    redaction(rect, self.edit.tools.redact_fill),
+                    None,
+                    false,
+                ));
             }
         }
         self.selection = None;
@@ -1696,10 +1757,7 @@ impl PdfViewer {
                 .reduce(|a, b| a.union(&b))
                 .unwrap_or_default();
             let mut annotation = Annotation::new(new_id(), Kind::Markup { style, quads }, rect);
-            annotation.style.color = Some(match style {
-                TextMarkup::Highlight => self.edit.markup_color,
-                _ => self.edit.markup_color_for_lines(),
-            });
+            annotation.style.color = Some(self.edit.highlight_color(style));
             annotation.contents = text.text(range);
             annotation.subject = Some(
                 match style {
@@ -1790,6 +1848,8 @@ impl PdfViewer {
         let content = text_editor::Content::with_text(&annotation.contents);
         let title = note_title(annotation).to_owned();
         self.edit.note_title_content = text_editor::Content::with_text(&title);
+        self.edit.note_colors_open = false;
+        self.edit.note_color_before = None;
         self.edit
             .note_title_content
             .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
@@ -1809,14 +1869,19 @@ impl PdfViewer {
 
     fn commit_text(&mut self) -> Task<PdfMessage> {
         let clean_snapshot = self.edit.text_clean_snapshot.take();
+        self.edit.note_colors_open = false;
+        let original_color = self.edit.note_color_before.take();
         let Some(edit) = self.edit.text.take() else {
             return Task::none();
         };
+        let chosen_color = edit.annotation.style.color;
+        let color_changed = original_color.is_some_and(|before| before != chosen_color);
         let title = edit.title.trim();
         let body = edit.content.text();
         let title_changed =
             edit.annotation.kind == Kind::Note && title != note_title(&edit.annotation);
         if !edit.fresh
+            && !color_changed
             && !title_changed
             && clean_snapshot.as_deref() == Some(body.as_str())
             && edit.runs == edit.annotation.runs
@@ -1825,7 +1890,10 @@ impl PdfViewer {
         }
         let text = body.trim_end_matches('\n').to_owned();
         let content_changed = clean_snapshot.as_deref() != Some(body.as_str());
-        let before = edit.annotation;
+        let mut before = edit.annotation;
+        if let Some(color) = original_color {
+            before.style.color = color;
+        }
         let subject = || {
             if before.kind == Kind::Note && (title_changed || content_changed) {
                 Some(if title.is_empty() { "Note" } else { title }.to_owned())
@@ -1843,6 +1911,7 @@ impl PdfViewer {
             let mut note = before;
             note.subject = subject;
             note.contents = text;
+            note.style.color = chosen_color;
             note.runs = prev_pdf::rich::retext(&edit.runs, &note.contents);
             if !prev_pdf::rich::is_styled(&note.runs) {
                 note.runs.clear();
@@ -1869,12 +1938,13 @@ impl PdfViewer {
         } else {
             before.runs.clone()
         };
-        if !title_changed && text == before.contents && runs == before.runs {
+        if !color_changed && !title_changed && text == before.contents && runs == before.runs {
             return Task::none();
         }
         let mut after = before.clone();
         after.runs = runs;
         after.subject = subject();
+        after.style.color = chosen_color;
         // A title-only edit must leave legacy PDF contents byte-for-byte as read.
         if content_changed {
             after.contents = text;
@@ -2020,6 +2090,29 @@ impl PdfViewer {
         self.send(page, Edit::Update(after, content_after), sent)
     }
 
+    fn change_ink(
+        &mut self,
+        page: usize,
+        before: Annotation,
+        after: Annotation,
+    ) -> Task<PdfMessage> {
+        let entry = self.edit.history.record(Change::Updated {
+            page,
+            before: Box::new(before),
+            after: Box::new(after.clone()),
+            content_before: None,
+            content_after: None,
+        });
+        self.send(
+            page,
+            Edit::Update(after, None),
+            Sent {
+                entry: Some(entry),
+                ..Sent::plain(self)
+            },
+        )
+    }
+
     fn remove(&mut self, page: usize, annotation: Annotation) -> Task<PdfMessage> {
         self.remove_id(page, annotation.id)
     }
@@ -2057,6 +2150,16 @@ impl PdfViewer {
         self.edits_sent += 1;
         self.edits_in_flight += 1;
         sent.order = self.edits_sent;
+        let id = match &edit {
+            Edit::Add(annotation, _) | Edit::Update(annotation, _) => Some(&annotation.id),
+            Edit::Remove(id) | Edit::RemoveForUndo(id, _) => Some(id),
+            _ => None,
+        };
+        if let Some(id) = id {
+            self.edit
+                .pending_annotations
+                .insert(sent.order, (page, id.clone()));
+        }
         let receiver = self.handle.edit(page, edit);
         Task::perform(receiver, move |result| {
             let result = match result {
@@ -2077,10 +2180,20 @@ impl PdfViewer {
             return Task::none();
         }
         self.edits_in_flight = self.edits_in_flight.saturating_sub(1);
-        self.edit.erasing.remove(&sent.order);
+        self.edit.pending_annotations.remove(&sent.order);
         let edited = match result {
             Ok(edited) => edited,
             Err(error) => {
+                if self
+                    .edit
+                    .lift
+                    .as_ref()
+                    .and_then(|lift| lift.circle.as_ref())
+                    .and_then(|paint| paint.order)
+                    == Some(sent.order)
+                {
+                    self.edit.lift = None;
+                }
                 if !sent.replay
                     && let Some(entry) = sent.entry
                 {
@@ -2367,8 +2480,18 @@ impl PdfViewer {
                 #[cfg(target_os = "macos")]
                 self.release_hand();
                 self.edit.drag = None;
-                let commit = self.commit_text();
+                let circle = self.finish_circle_erase();
+                let commit = Task::batch([circle, self.commit_text()]);
                 self.edit.tool = tool;
+                if let Tool::Highlight(style) = tool {
+                    let setting = ToolSetting::HighlightStyle(style);
+                    let mut tools = self.edit.tools;
+                    setting.apply(&mut tools);
+                    if tools != self.edit.tools {
+                        self.edit.set_tools(tools);
+                        self.requests.push(Request::MarkupSettingChanged(setting));
+                    }
+                }
                 if let Tool::Highlight(style) = tool
                     && self.selection.is_some()
                 {
@@ -2389,6 +2512,16 @@ impl PdfViewer {
                 commit
             }
             EditMessage::Style(change) => {
+                if !self.edit.image_mode {
+                    let setting = match change {
+                        StyleChange::TextColor(color) => Some(ToolSetting::TextColor(color)),
+                        StyleChange::FontSize(size) => Some(ToolSetting::TextSize(size)),
+                        _ => None,
+                    };
+                    if let Some(setting) = setting {
+                        return self.set_tool_setting(setting, false);
+                    }
+                }
                 if change.is_text() {
                     change.apply(&mut self.edit.text_style);
                 } else {
@@ -2410,19 +2543,7 @@ impl PdfViewer {
                 }
                 self.change(page, before, after, None, None)
             }
-            EditMessage::MarkupColor(color) => {
-                self.edit.markup_color = color;
-                let Some((page, before)) = self
-                    .selected_annotation()
-                    .filter(|(_, annotation)| matches!(annotation.kind, Kind::Markup { .. }))
-                    .map(|(page, annotation)| (page, annotation.clone()))
-                else {
-                    return Task::none();
-                };
-                let mut after = before.clone();
-                after.style.color = Some(color);
-                self.change(page, before, after, None, None)
-            }
+            EditMessage::ToolSetting(setting, activate) => self.set_tool_setting(setting, activate),
             EditMessage::Delete => {
                 if self.edit.text.as_ref().is_some_and(|edit| {
                     (edit.fresh && edit.annotation.kind == Kind::Note) || edit.unwritten_box
@@ -2444,6 +2565,7 @@ impl PdfViewer {
                 self.remove(page, annotation)
             }
             EditMessage::Deselect => {
+                let circle = self.finish_circle_erase();
                 let commit = self.commit_text();
                 let field = self.commit_field();
                 self.edit.selected = None;
@@ -2451,10 +2573,12 @@ impl PdfViewer {
                 self.edit.choice = None;
                 self.edit.drag = None;
                 self.edit.tool = Tool::Select;
-                Task::batch([commit, field])
+                Task::batch([commit, field, circle])
             }
             EditMessage::Undo | EditMessage::Redo
-                if self.edit.text.is_some() || self.edit.field.is_some() =>
+                if self.edit.text.is_some()
+                    || self.edit.field.is_some()
+                    || self.edit.circle.is_some() =>
             {
                 Task::none()
             }
@@ -2494,6 +2618,39 @@ impl PdfViewer {
                 Task::none()
             }
             EditMessage::CommitText => self.commit_text(),
+            EditMessage::FinishCircleErase => self.finish_circle_erase(),
+            EditMessage::ToggleNoteColors => {
+                if self
+                    .edit
+                    .text
+                    .as_ref()
+                    .is_some_and(|edit| edit.annotation.kind == Kind::Note)
+                {
+                    self.edit.note_colors_open = !self.edit.note_colors_open;
+                }
+                Task::none()
+            }
+            EditMessage::NoteColor(color) => {
+                if let Some(edit) = self
+                    .edit
+                    .text
+                    .as_mut()
+                    .filter(|edit| edit.annotation.kind == Kind::Note)
+                {
+                    self.edit.note_colors_open = false;
+                    let current = edit.annotation.style.color;
+                    if current.unwrap_or(Rgb::CREAM_CORAL) != color {
+                        let original = *self.edit.note_color_before.get_or_insert(current);
+                        edit.annotation.style.color =
+                            if original.unwrap_or(Rgb::CREAM_CORAL) == color {
+                                original
+                            } else {
+                                Some(color)
+                            };
+                    }
+                }
+                Task::none()
+            }
             EditMessage::NoteTitle(title) => {
                 if let Some(edit) = self
                     .edit
@@ -2726,19 +2883,6 @@ impl PdfViewer {
     }
 }
 
-impl Editing {
-    /// Underlines and strikethroughs read better in a darker color.
-    pub fn markup_color_for_lines(&self) -> Rgb {
-        if self.markup_color == HIGHLIGHT_YELLOW {
-            RED
-        } else {
-            self.markup_color
-        }
-    }
-}
-
-/// A redaction mark over `rect`, in the colors other viewers use for
-/// marks not yet applied.
 fn centered(point: Point, width: f32, height: f32) -> Rect {
     Rect::new(
         point.x - width / 2.,
@@ -2748,11 +2892,13 @@ fn centered(point: Point, width: f32, height: f32) -> Rect {
     )
 }
 
-pub fn redaction(rect: Rect) -> Annotation {
+/// A mark retains its fill choice until it is applied.
+pub fn redaction(rect: Rect, fill: RedactFill) -> Annotation {
     let mut annotation = Annotation::new(new_id(), Kind::Redact, rect);
     annotation.style.color = Some(Rgb::new(0.85, 0.1, 0.1));
     annotation.style.line_width = 1.0;
     annotation.subject = Some("Redact".into());
+    annotation.style.fill = redact_color(fill);
     annotation
 }
 

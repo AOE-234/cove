@@ -134,9 +134,10 @@ impl PdfViewer {
         change: PageChange,
         select: Option<Vec<usize>>,
     ) -> Task<PdfMessage> {
+        let erase = self.finish_circle_erase();
         let edit = change.forward();
         let entry = self.edit.history.record(Change::Pages(change));
-        self.send_pages(edit, Some(entry), select)
+        Task::batch([erase, self.send_pages(edit, Some(entry), select)])
     }
 
     pub fn page_change_pending(&self) -> bool {
@@ -185,6 +186,7 @@ impl PdfViewer {
         if pages::is_identity(&order) {
             return Task::none();
         }
+        let erase = self.finish_circle_erase();
         let went = pages::inverse(&order);
         let mut select: Vec<usize> = moving
             .iter()
@@ -196,7 +198,10 @@ impl PdfViewer {
             .edit
             .history
             .record(Change::Pages(PageChange::Reordered(order.clone())));
-        self.send_pages(PageEdit::Reorder(order), Some(entry), Some(select))
+        Task::batch([
+            erase,
+            self.send_pages(PageEdit::Reorder(order), Some(entry), Some(select)),
+        ])
     }
 
     /// Where new pages go: after the selected or current page.
@@ -256,7 +261,11 @@ impl PdfViewer {
     /// was removed cannot come back.
     pub fn apply_redactions(&mut self) -> Task<PdfMessage> {
         self.edit.history.clear();
-        self.send_pages(PageEdit::ApplyRedactions, None, None)
+        let erase = self.finish_circle_erase();
+        Task::batch([
+            erase,
+            self.send_pages(PageEdit::ApplyRedactions, None, None),
+        ])
     }
 
     pub(super) fn undo_pages(&mut self, edit: PageEdit, entry: Entry) -> Task<PdfMessage> {

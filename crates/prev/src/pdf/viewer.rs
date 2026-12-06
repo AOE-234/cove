@@ -76,7 +76,7 @@ const STAND_IN_ZOOMS: usize = 3;
 const ZOOM_STILL: Duration = Duration::from_millis(60);
 /// A tile of a page slower than this to draw, after the page's first, marks
 /// the page as one whose tiles are worth drawing side by side, as a
-/// scanned page's are (some 20 ms each in benchmark measurements, against half a
+/// scanned page's are (some 20 ms each on an benchmark measurements, against half a
 /// millisecond for a typed page's).
 const SLOW_TILE: Duration = Duration::from_millis(4);
 /// The same for the page's first tile, which may also load its fonts: a
@@ -323,6 +323,7 @@ pub enum Request {
         y: f32,
     },
     OpenUri(String),
+    MarkupSettingChanged(editing::ToolSetting),
     /// The document changed; autosave it.
     Changed,
     /// Pages were added, removed, moved or changed: thumbnails, outline

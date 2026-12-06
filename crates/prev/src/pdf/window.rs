@@ -173,7 +173,7 @@ fn render_threads() -> usize {
 /// Cores left for the interface, the document threads and the system.
 #[cfg(target_os = "macos")]
 const RENDER_CORES_LEFT: usize = 4;
-/// Chosen from benchmark measurements; see `crates/prev-speed`.
+/// Chosen by measuring on an 18-core benchmark measurements; see `crates/prev-speed`.
 #[cfg(target_os = "macos")]
 const RENDER_THREADS_MAX: usize = 14;
 
@@ -261,6 +261,13 @@ pub enum Message {
     Customize(Customize),
     #[cfg(target_os = "macos")]
     ReadingBarChanged(ReadingBarLayout),
+    MarkupSettingChanged(super::viewer::editing::ToolSetting),
+    #[cfg(target_os = "macos")]
+    MarkupBarChanged(prev_store::settings::MarkupBar),
+    #[cfg(target_os = "macos")]
+    ArrangeMarkup(markup_ui::arranging::Change),
+    #[cfg(target_os = "macos")]
+    MarkupOption(prev_store::settings::MarkupItem, Menu, bool),
     #[cfg(target_os = "macos")]
     ReadingShortcut(Action),
     #[cfg(target_os = "macos")]
@@ -505,6 +512,14 @@ pub struct PdfWindow {
     reading_bar: ReadingBarLayout,
     #[cfg(target_os = "macos")]
     customizing: Option<Customizing>,
+    #[cfg(target_os = "macos")]
+    markup_layout: prev_store::settings::MarkupBar,
+    #[cfg(target_os = "macos")]
+    markup_customizing: Option<markup_ui::arranging::Arranging>,
+    #[cfg(target_os = "macos")]
+    markup_option_anchor: Option<prev_store::settings::MarkupItem>,
+    #[cfg(target_os = "macos")]
+    markup_option_in_more: bool,
     thumbnails_id: Id,
     /// Scroll offset and height of the thumbnail list.
     thumbnails_view: (f32, f32),
@@ -611,6 +626,7 @@ pub struct PdfWindow {
     /// Marking up an image: the document is a page made from the image,
     /// never saved, shown inside the image window with the markup bar.
     image_mode: bool,
+    markup_tools: prev_store::settings::MarkupTools,
     /// For image markup: the zoom and point to show first, handed to the
     /// viewer once the document is open.
     start_view: Option<(f32, (f32, f32))>,
@@ -733,6 +749,14 @@ impl PdfWindow {
             reading_bar: ReadingBarLayout::standard(),
             #[cfg(target_os = "macos")]
             customizing: None,
+            #[cfg(target_os = "macos")]
+            markup_layout: Default::default(),
+            #[cfg(target_os = "macos")]
+            markup_customizing: None,
+            #[cfg(target_os = "macos")]
+            markup_option_anchor: None,
+            #[cfg(target_os = "macos")]
+            markup_option_in_more: false,
             thumbnails_id: Id::unique(),
             thumbnails_view: (0.0, 600.0),
             page_input_id: Id::unique(),
@@ -799,6 +823,7 @@ impl PdfWindow {
             assistant_shown: false,
             fullscreen: false,
             image_mode: false,
+            markup_tools: prev_store::settings::MarkupTools::default(),
             start_view: None,
             canvas_bounds: std::cell::Cell::default(),
             thumbnails_bounds: std::cell::Cell::default(),
@@ -882,6 +907,12 @@ impl PdfWindow {
     #[cfg(target_os = "macos")]
     pub fn cancel_customizing(&mut self) {
         self.customizing = None;
+        self.markup_customizing = None;
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn set_markup_layout(&mut self, layout: prev_store::settings::MarkupBar) {
+        self.markup_layout = layout;
     }
 
     pub fn tab_strip_visible(&self) -> bool {
@@ -948,7 +979,8 @@ impl PdfWindow {
     pub fn share_status(&self) -> crate::share_macos::ShareStatus {
         // Text being typed and unacknowledged edits queued on the document
         // thread both wait for a write before Share hands the file over.
-        let typing = self.is_typing_pdf_edit();
+        let typing =
+            self.is_typing_pdf_edit() || self.viewer().is_some_and(PdfViewer::circle_edit_owed);
         let in_flight = self.has_unsaved_in_flight_edits();
         crate::share_macos::ShareStatus {
             edited: self.save_generation + u64::from(typing) + u64::from(in_flight),
@@ -1854,6 +1886,9 @@ impl PdfWindow {
                     y: Some(y),
                 },
             ),
+            Request::MarkupSettingChanged(setting) => {
+                Task::done(Message::MarkupSettingChanged(setting))
+            }
             Request::OpenUri(uri) => Task::perform(portal::open_uri(uri), Message::OpenUriFinished),
             Request::Changed if self.image_mode => {
                 self.save_generation += 1;
@@ -1894,6 +1929,13 @@ impl PdfWindow {
                     },
                 ])
             }
+        }
+    }
+
+    pub fn set_markup_tools(&mut self, tools: prev_store::settings::MarkupTools) {
+        self.markup_tools = tools;
+        if let State::Ready(viewer) = &mut self.state {
+            viewer.edit.set_tools(tools);
         }
     }
 
@@ -1964,6 +2006,7 @@ impl PdfWindow {
             return Task::none();
         }
         Task::batch([
+            self.viewer_update(PdfMessage::Editing(EditMessage::FinishCircleErase)),
             self.viewer_update(PdfMessage::Editing(EditMessage::CommitText)),
             self.viewer_update(PdfMessage::Editing(EditMessage::CommitField)),
         ])
@@ -1986,7 +2029,8 @@ impl PdfWindow {
         if self.save_failed {
             return SaveState::Failed;
         }
-        let typing = viewer.edit.text.is_some() || viewer.edit.field.is_some();
+        let typing =
+            viewer.edit.text.is_some() || viewer.edit.field.is_some() || viewer.circle_edit_owed();
         if self.save_generation > self.saved_generation
             || typing
             || self.has_unsaved_in_flight_edits()
@@ -2153,6 +2197,7 @@ impl PdfWindow {
 
     fn handle(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::MarkupSettingChanged(_) => Task::none(),
             #[cfg(target_os = "macos")]
             Message::ContextMenu { .. }
             | Message::SidebarContext(_)
@@ -2164,6 +2209,12 @@ impl PdfWindow {
             | Message::Renamed(_) => Task::none(), // The app handles native views, toolbar persistence, and rename orchestration.
             #[cfg(target_os = "macos")]
             Message::Customize(event) => self.customize(event),
+            #[cfg(target_os = "macos")]
+            Message::ArrangeMarkup(event) => self.arrange_markup(event),
+            #[cfg(target_os = "macos")]
+            Message::MarkupBarChanged(_) => Task::none(),
+            #[cfg(target_os = "macos")]
+            Message::MarkupOption(..) => self.markup_update(message),
             #[cfg(target_os = "macos")]
             Message::ToggleNamePopover => {
                 if self.image_mode
@@ -2743,6 +2794,8 @@ impl PdfWindow {
         }
         let outline = handle.outline();
         let mut viewer = PdfViewer::new(handle, info, render_pool());
+        viewer.edit.image_mode = self.image_mode;
+        viewer.edit.set_tools(self.markup_tools);
         viewer.set_tab_active(self.tab_active);
         self.state = State::Ready(Box::new(viewer));
         let outline = Task::perform(outline, |result| {
@@ -2842,6 +2895,28 @@ impl PdfWindow {
                     | Action::Escape => {}
                     _ => return Some(Task::none()),
                 }
+            }
+            if self.markup_customizing.is_some() {
+                if action == Action::Escape {
+                    return Some(self.arrange_markup(markup_ui::arranging::Change::Cancel));
+                }
+                if let Some(binding) = crate::shortcuts::binding(action)
+                    && !binding.command()
+                    && !binding.shift()
+                    && !binding.alt()
+                    && let Some(named) = binding.named()
+                    && let Some(task) = self.arrange_markup_key(&Key::Named(named))
+                {
+                    return Some(task);
+                }
+                return match action {
+                    Action::Open
+                    | Action::CloseWindow
+                    | Action::Quit
+                    | Action::Settings
+                    | Action::ToggleFullscreen => None,
+                    _ => Some(Task::none()),
+                };
             }
             if self.customizing.is_some() {
                 if action == Action::Escape {
@@ -2992,6 +3067,9 @@ impl PdfWindow {
                 self.update(Message::CancelSignature)
             }
             Action::Escape if self.overflow.is_some() => self.update(Message::Overflow(None)),
+            Action::Escape if viewer.edit.note_colors_open => {
+                self.update(Message::Edit(EditMessage::ToggleNoteColors))
+            }
             Action::Escape if self.menu.is_some() => self.update(Message::Menu(None)),
             #[cfg(target_os = "macos")]
             Action::Escape if self.tips => self.show_tips(false),
@@ -3135,10 +3213,13 @@ impl PdfWindow {
     /// Navigation and deletion keys.
     #[cfg(target_os = "macos")]
     pub fn customize_key(&mut self, key: &Key, modifiers: Modifiers) -> Option<Task<Message>> {
-        let state = self.customizing.as_ref()?;
         if modifiers.control() || modifiers.alt() || modifiers.logo() {
             return None;
         }
+        if self.markup_customizing.is_some() {
+            return self.arrange_markup_key(key);
+        }
+        let state = self.customizing.as_ref()?;
         if matches!(key.as_ref(), Key::Named(Named::Enter)) && !self.is_typing() {
             return Some(self.customize(Customize::Done));
         }

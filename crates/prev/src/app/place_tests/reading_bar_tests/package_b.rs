@@ -712,7 +712,7 @@ fn assistant_tile_in_more_tracks_the_panel() {
 }
 
 #[test]
-fn marking_strip_exposes_eight_tools_and_removes_color_choices_for_note_and_eraser() {
+fn marking_strip_exposes_eight_tools_and_the_active_tools_colors() {
     let mut app = fixture(1200.);
     load_toolbar_picture_fonts();
     pdf_message(&mut app, pdf_window::Message::ToggleMarkupBar);
@@ -743,7 +743,7 @@ fn marking_strip_exposes_eight_tools_and_removes_color_choices_for_note_and_eras
         iced::Point::new(0., bounds[0].y - 12.),
         Size::new(1200., 40.),
     );
-    let red_dots = |app: &mut App| {
+    let dots_of = |app: &mut App, rgb: [u8; 3]| {
         let image = reading_image(app, false);
         let pixels = ::image::imageops::crop_imm(
             &image,
@@ -757,17 +757,19 @@ fn marking_strip_exposes_eight_tools_and_removes_color_choices_for_note_and_eras
             .pixels()
             .filter(|pixel| {
                 let [r, g, b, _] = pixel.0;
-                r > 220 && g < 65 && b < 65
+                [r, g, b] == rgb
             })
             .count()
     };
-    assert_eq!(red_dots(&mut app), 0);
+    assert_eq!(dots_of(&mut app, [47, 95, 191]), 0);
+    assert_eq!(dots_of(&mut app, [217, 45, 32]), 0);
     tool(&mut app, Tool::Note);
-    assert_eq!(red_dots(&mut app), 0);
+    assert!(dots_of(&mut app, [47, 95, 191]) > 50);
+    assert_eq!(dots_of(&mut app, [217, 45, 32]), 0);
     tool(&mut app, Tool::Draw);
-    assert!(red_dots(&mut app) > 50);
+    assert!(dots_of(&mut app, [217, 45, 32]) > 50);
 
-    app.frame(TITLE_BAR, Size::new(350., 700.), false);
+    app.frame(TITLE_BAR, Size::new(270., 700.), false);
     // Extra tools remain reachable at narrow width, with their labels.
     app.deliver(vec![Message::Pdf(
         app.doc(),

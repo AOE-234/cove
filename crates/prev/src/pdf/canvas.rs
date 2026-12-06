@@ -118,6 +118,9 @@ impl<Message> PageCanvas<'_, Message> {
             Tool::Select => {}
             Tool::Highlight(_) => return Some(mouse::Interaction::Text),
             Tool::Eraser => {
+                if viewer.circle_eraser_radius().is_some() && viewer.layout.hit(x, y).is_some() {
+                    return Some(mouse::Interaction::Hidden);
+                }
                 return Some(if viewer.eraser_at(x, y).is_some() {
                     mouse::Interaction::Pointer
                 } else {
@@ -699,26 +702,31 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             }
             // An annotation being moved: the page without it where it was,
             // then the annotation where it is going.
+            let on_page = |rect: prev_pdf::geometry::Rect| {
+                Rectangle::new(
+                    iced::Point::new(
+                        page_rect.x + rect.x0 * points_to_pixels,
+                        page_rect.y + rect.y0 * points_to_pixels,
+                    ),
+                    Size::new(
+                        rect.width() * points_to_pixels,
+                        rect.height() * points_to_pixels,
+                    ),
+                )
+            };
+            let mut draw_lift = |handle: &_, rect| {
+                renderer.draw_image(
+                    Image::new(iced::widget::image::Handle::clone(handle))
+                        .filter_method(FilterMethod::Linear),
+                    on_page(rect),
+                    page_rect,
+                );
+            };
             if let Some((without, from, alone, to)) = viewer.lift_images(page) {
-                let on_page = |rect: prev_pdf::geometry::Rect| {
-                    Rectangle::new(
-                        iced::Point::new(
-                            page_rect.x + rect.x0 * points_to_pixels,
-                            page_rect.y + rect.y0 * points_to_pixels,
-                        ),
-                        Size::new(
-                            rect.width() * points_to_pixels,
-                            rect.height() * points_to_pixels,
-                        ),
-                    )
-                };
-                for (handle, rect) in [(without, from), (alone, to)] {
-                    renderer.draw_image(
-                        Image::new(handle.clone()).filter_method(FilterMethod::Linear),
-                        on_page(rect),
-                        page_rect,
-                    );
-                }
+                draw_lift(without, from);
+                draw_lift(alone, to);
+            } else if let Some((background, area, _)) = viewer.circle_lift(page) {
+                draw_lift(background, area);
             }
         }
 
@@ -837,6 +845,13 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 scale: points_to_pixels,
             })
         };
+        for &(page, _) in &pages {
+            if let Some((_, _, Some(ink))) = viewer.circle_lift(page)
+                && let Some(mapping) = mapping_for(page)
+            {
+                overlay::circle_ink(&mut frame, ink, &mapping);
+            }
+        }
         let preview = viewer.preview();
         // A moved annotation shows as its own image. Until that is ready it
         // stays as the page shows it, rather than as an outline, which is
@@ -870,16 +885,36 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
         {
             overlay::paint(&mut frame, annotation, &mapping, viewer.device_scale);
         }
-        let coral = crate::ui::reading::accent(theme);
-        if let Some(edit) = viewer
+        let pin_color = |annotation: &prev_pdf::annotation::Annotation| {
+            super::window::markup_ui::palette::note_dot(
+                annotation
+                    .style
+                    .color
+                    .unwrap_or(prev_pdf::annotation::Rgb::CREAM_CORAL),
+                theme,
+            )
+        };
+        let open_note = viewer
             .edit
             .text
             .as_ref()
-            .filter(|edit| edit.fresh && edit.annotation.kind == Kind::Note)
+            .filter(|edit| edit.annotation.kind == Kind::Note);
+        if let Some(edit) = open_note
             && let Some(mapping) = mapping_for(edit.page)
         {
-            overlay::note_pin(&mut frame, &edit.annotation, &mapping);
-            overlay::note_focus(&mut frame, &edit.annotation, &mapping, coral);
+            if edit.fresh
+                || selected.is_some_and(|(_, original)| {
+                    original.style.color != edit.annotation.style.color
+                })
+            {
+                overlay::note_pin(&mut frame, &edit.annotation, &mapping);
+            }
+            overlay::note_focus(
+                &mut frame,
+                &edit.annotation,
+                &mapping,
+                pin_color(&edit.annotation),
+            );
         }
         if let Some((page, annotation)) = selected
             && let Some(mapping) = mapping_for(page)
@@ -889,7 +924,9 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 _ => annotation,
             };
             if shown.kind == Kind::Note {
-                overlay::note_focus(&mut frame, shown, &mapping, coral);
+                if open_note.is_none() {
+                    overlay::note_focus(&mut frame, shown, &mapping, pin_color(shown));
+                }
             } else if viewer.edit.text.is_none() {
                 overlay::selection(&mut frame, shown, &mapping, viewer.device_scale);
             }
@@ -898,7 +935,16 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             let (x, y) = (position.x - bounds.x, position.y - bounds.y);
             match viewer.edit.tool {
                 Tool::Eraser => {
-                    if let Some((page, annotation)) = viewer.eraser_at(x, y)
+                    if let Some(radius) = viewer.circle_eraser_radius() {
+                        if viewer.layout.hit(x, y).is_some() {
+                            overlay::eraser_circle(
+                                &mut frame,
+                                iced::Point::new(position.x - viewport.x, position.y - viewport.y),
+                                radius,
+                                viewer.circle_erasing(),
+                            );
+                        }
+                    } else if let Some((page, annotation)) = viewer.eraser_at(x, y)
                         && let Some(mapping) = mapping_for(page)
                     {
                         overlay::eraser_outline(&mut frame, annotation, &mapping);
@@ -917,7 +963,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                             .is_some_and(|(at, annotation)| at == page && annotation.id == note.id)
                         && let Some(mapping) = mapping_for(page)
                     {
-                        overlay::note_focus(&mut frame, note, &mapping, coral);
+                        overlay::note_focus(&mut frame, note, &mapping, pin_color(note));
                     }
                 }
                 _ => {}

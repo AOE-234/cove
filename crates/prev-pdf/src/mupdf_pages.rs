@@ -435,7 +435,7 @@ pub(crate) fn copy_whole(document: &PdfDocument) -> Result<Vec<u8>> {
 
 /// Whether the document has optional content, layers a viewer can show
 /// or hide, with settings for which show.
-fn has_layers(document: &PdfDocument) -> Result<bool> {
+pub(crate) fn has_layers(document: &PdfDocument) -> Result<bool> {
     Ok(document
         .catalog()
         .map_err(engine_error)?
@@ -546,7 +546,7 @@ fn annotation_id(annot: &PdfObject) -> Option<String> {
 
 /// A one-page copy of `page` with the annotations `keep` accepts, and
 /// with the page's own contents or without them.
-fn page_copy(
+pub(crate) fn page_copy(
     document: &PdfDocument,
     page: usize,
     keep: &dyn Fn(&PdfObject) -> bool,

@@ -473,7 +473,7 @@ fn uri_path(path: &Path) -> Vec<u8> {
     path.as_os_str().as_encoded_bytes().to_vec()
 }
 
-/// `C:\Profiles\reader` as `/C:/Profiles/reader`, for `file:///C:/Profiles/reader`.
+/// `C:\Profiles\reader` as `/C:/Users/me`, for `file:///C:/Users/me`.
 #[cfg(not(unix))]
 fn uri_path(path: &Path) -> Vec<u8> {
     let path = path.to_string_lossy().replace('\\', "/");

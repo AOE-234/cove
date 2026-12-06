@@ -247,8 +247,8 @@ mod tests {
             PathBuf::from(r"\\server\share\a.pdf")
         );
         assert_eq!(
-            simplify(PathBuf::from(r"\\?\C:\Users\me\a.pdf")),
-            PathBuf::from(r"C:\Users\me\a.pdf")
+            simplify(PathBuf::from(r"\\?\C:\Profiles\reader\a.pdf")),
+            PathBuf::from(r"C:\Profiles\reader\a.pdf")
         );
         assert_eq!(
             simplify(PathBuf::from(r"C:\a.pdf")),

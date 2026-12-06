@@ -221,25 +221,58 @@ pub fn paint(frame: &mut Frame, annotation: &Annotation, mapping: &Mapping, devi
 /// A draft note uses the same pin geometry as the saved PDF appearance.
 pub fn note_pin(frame: &mut Frame, annotation: &Annotation, mapping: &Mapping) {
     let center = mapping.point(markup::frame(annotation).center());
-    let paper = Color::from_rgb8(255, 253, 250);
-    frame.fill(
-        &Path::circle(center, 5.5 * mapping.scale),
-        Color::from_rgba8(184, 87, 59, 0.92),
+    paint_pin(
+        frame,
+        center,
+        mapping.scale,
+        annotation.style.color.unwrap_or(Rgb::CREAM_CORAL),
     );
+}
+
+fn paint_pin(frame: &mut Frame, center: iced::Point, scale: f32, rgb: Rgb) {
+    let paper = Color::from_rgb8(255, 253, 250);
+    let lines = if rgb.luminance() > 0.45 {
+        Color::from_rgb8(61, 52, 46)
+    } else {
+        paper
+    };
+    frame.fill(&Path::circle(center, 5.5 * scale), color(rgb, 0.92));
     frame.stroke(
-        &Path::circle(center, 6.0 * mapping.scale),
-        Stroke::default()
-            .with_color(paper)
-            .with_width(mapping.scale),
+        &Path::circle(center, 6.0 * scale),
+        Stroke::default().with_color(paper).with_width(scale),
     );
     for (half, y) in [(2.25, -0.9), (1.5, 0.9)] {
-        let at = |x| iced::Point::new(center.x + x * mapping.scale, center.y + y * mapping.scale);
+        let at = |x| iced::Point::new(center.x + x * scale, center.y + y * scale);
         frame.stroke(
             &Path::line(at(-half), at(half)),
-            Stroke::default()
-                .with_color(paper)
-                .with_width(0.9 * mapping.scale),
+            Stroke::default().with_color(lines).with_width(0.9 * scale),
         );
+    }
+}
+
+pub fn note_glyph<'a, M: 'a>(rgb: Rgb) -> iced::Element<'a, M> {
+    iced::widget::canvas(NoteGlyph(rgb))
+        .width(18.0)
+        .height(18.0)
+        .into()
+}
+
+struct NoteGlyph(Rgb);
+
+impl<M> iced::widget::canvas::Program<M> for NoteGlyph {
+    type State = ();
+
+    fn draw(
+        &self,
+        _: &(),
+        renderer: &iced::Renderer,
+        _: &iced::Theme,
+        bounds: iced::Rectangle,
+        _: iced::mouse::Cursor,
+    ) -> Vec<iced::widget::canvas::Geometry> {
+        let mut frame = Frame::new(renderer, bounds.size());
+        paint_pin(&mut frame, iced::Point::new(9.0, 9.0), 16.0 / 14.0, self.0);
+        vec![frame.into_geometry()]
     }
 }
 
@@ -250,6 +283,60 @@ pub fn note_focus(frame: &mut Frame, annotation: &Annotation, mapping: &Mapping,
         &Path::circle(mapping.point(rect.center()), radius),
         Stroke::default().with_color(color).with_width(1.5),
     );
+}
+
+pub fn eraser_circle(frame: &mut Frame, center: iced::Point, radius: f32, pressed: bool) {
+    if pressed {
+        frame.fill(
+            &Path::circle(center, radius),
+            Color::from_rgba8(184, 87, 59, 0.10),
+        );
+    }
+    frame.stroke(
+        &Path::circle(center, radius + 0.75),
+        Stroke::default()
+            .with_width(1.0)
+            .with_color(Color::WHITE.scale_alpha(0.90)),
+    );
+    frame.stroke(
+        &Path::circle(center, radius - 0.5),
+        Stroke::default()
+            .with_width(1.5)
+            .with_color(Color::from_rgba8(61, 52, 46, 0.70)),
+    );
+}
+
+pub fn circle_ink(frame: &mut Frame, annotation: &Annotation, mapping: &Mapping) {
+    let Kind::Ink(strokes) = &annotation.kind else {
+        return;
+    };
+    let style = annotation.style;
+    let ink = color(style.color.unwrap_or(Rgb::BLACK), style.opacity);
+    let width = style.line_width * mapping.scale;
+    let dash = (style.line_width * 3.0).max(3.0) * mapping.scale;
+    let segments = [dash, dash];
+    let stroke = Stroke {
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        line_dash: if style.dashed {
+            LineDash {
+                segments: &segments,
+                offset: 0,
+            }
+        } else {
+            LineDash::default()
+        },
+        ..Stroke::default().with_width(width).with_color(ink)
+    };
+    for points in strokes {
+        if let Some(first) = points.first()
+            && points.iter().all(|point| point == first)
+        {
+            frame.fill(&Path::circle(mapping.point(*first), width / 2.0), ink);
+        } else {
+            frame.stroke(&polyline(points, mapping, false), stroke);
+        }
+    }
 }
 
 pub fn eraser_outline(frame: &mut Frame, annotation: &Annotation, mapping: &Mapping) {
