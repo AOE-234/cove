@@ -2,9 +2,11 @@
 //! with a toolbar for the text size, search and the inspector like the
 //! other windows have.
 
+mod chrome;
 mod code;
 mod find;
 mod links;
+mod position;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -16,24 +18,33 @@ use std::time::Duration;
 use iced::futures::channel::{mpsc, oneshot};
 use iced::widget::image::Handle;
 use iced::widget::{
-    Id, column, container, image, markdown, operation, rich_text, scrollable, text, text_input,
+    Id, column, container, image, markdown, operation, rich_text, scrollable, text,
 };
-use iced::{Center, Element, Fill, Padding, Task, Theme, padding};
+use iced::{Element, Fill, Padding, Task, Theme, padding};
 
 use crate::filetype::{self, FileKind};
 use crate::info;
 use crate::shortcuts::Action;
+use crate::ui::reading::{self as bar, document as chrome_style};
 use crate::ui::resize::{Drag, Width};
-use crate::ui::{self, Icon, Type, button, component, style};
+use crate::ui::{self, Icon, component, style};
 use crate::{dialog, portal, print};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(700);
 /// Widest the text runs at the normal size; it grows with the text.
-const MAX_WIDTH: f32 = 860.0;
-/// Text sizes to step through; `NORMAL_SIZE` is 100%.
-const SIZES: &[f32] = &[10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 32.0, 40.0];
-const NORMAL_SIZE: usize = 3;
-const SEARCH_WIDTH: f32 = 240.0;
+const MAX_WIDTH: f32 = 680.0;
+const SIZES: &[u8] = &[10, 12, 13, 14, 15, 16, 18, 20, 24, 28, 32, 40];
+const NORMAL_SIZE: u8 = 16;
+
+fn step_size(size: u8, larger: bool) -> u8 {
+    if larger {
+        SIZES.iter().copied().find(|&step| step > size)
+    } else {
+        SIZES.iter().rev().copied().find(|&step| step < size)
+    }
+    .unwrap_or(size)
+}
+
 /// Sizes a document exports at, as (choice id, pixels per point).
 const PICTURE_SIZES: &[(&str, f32)] = &[("1", 1.0), ("2", 2.0)];
 /// The longest side a picture may have; WebP allows no more.
@@ -53,6 +64,46 @@ pub enum Message {
     ZoomIn,
     ZoomOut,
     ActualSize,
+    TextSizeBegin,
+    TextSizeInput(String),
+    TextSizeCommit,
+    TextSizeCancel,
+    More(bool),
+    Outline,
+    JumpTo(usize),
+    Scrolled(scrollable::Viewport),
+    Measured(position::Geometry),
+    Restore(position::Geometry, position::Anchor),
+    FocusSearch,
+    DismissSearch,
+    Name(bool),
+    #[cfg(target_os = "macos")]
+    RenameInput(String),
+    #[cfg(target_os = "macos")]
+    Rename,
+    #[cfg(target_os = "macos")]
+    Renamed(prev_pdf::worker::RenameMove),
+    #[cfg(target_os = "macos")]
+    RevealFile,
+    #[cfg(target_os = "macos")]
+    Share,
+    #[cfg(target_os = "macos")]
+    BarPressed,
+    CopySource,
+    CopyBlock(String),
+    HoverCode(Option<usize>),
+    Copied(u64),
+    Context(Option<iced::Point>),
+    LinkContext(String),
+    LinkHovered(usize, Option<String>),
+    CopyLink(String),
+    TextSelected(Option<chrome::Selection>),
+    CopySelected,
+    #[cfg(target_os = "macos")]
+    LookUpSelected,
+    #[cfg(target_os = "macos")]
+    LookUpWord(String),
+    Tips(bool),
     /// Lets the text fill the window instead of keeping to its reading
     /// width, or back.
     ToggleFullWidth,
@@ -122,7 +173,11 @@ pub struct MarkdownWindow {
     notice: Option<String>,
     effects: Vec<Effect>,
     watching: Arc<AtomicBool>,
-    size: usize,
+    font_size: u8,
+    source: String,
+    chrome: chrome::State,
+    blocks: Vec<Id>,
+    geometry: position::Geometry,
     query: String,
     current: Option<usize>,
     /// Matches found when the document was last drawn.
@@ -136,7 +191,6 @@ pub struct MarkdownWindow {
     assistant_shown: bool,
     /// Whether the window is full screen, for the toolbar's button.
     fullscreen: bool,
-    pointer_inside: bool,
     scroll_id: Id,
     search_id: Id,
     export: Option<ExportChoice>,
@@ -164,9 +218,8 @@ fn read(path: PathBuf) -> oneshot::Receiver<Result<String, String>> {
     receiver
 }
 
-fn file_signature(path: &Path) -> Option<(std::time::SystemTime, u64)> {
-    let metadata = std::fs::metadata(path).ok()?;
-    Some((metadata.modified().ok()?, metadata.len()))
+fn file_signature(path: &Path) -> Option<prev_store::atomic::FileIdentity> {
+    prev_store::atomic::FileIdentity::of_path(path).ok()
 }
 
 /// Polls the file on a thread and yields when it changes, until `watching`
@@ -313,7 +366,11 @@ impl MarkdownWindow {
             notice: None,
             effects: Vec::new(),
             watching: Arc::clone(&watching),
-            size: NORMAL_SIZE,
+            font_size: NORMAL_SIZE,
+            source: String::new(),
+            chrome: chrome::State::default(),
+            blocks: Vec::new(),
+            geometry: position::Geometry::default(),
             query: String::new(),
             current: None,
             found: Cell::new(0),
@@ -323,7 +380,6 @@ impl MarkdownWindow {
             full_width: false,
             assistant_shown: false,
             fullscreen: false,
-            pointer_inside: true,
             scroll_id: Id::unique(),
             search_id: Id::unique(),
             export: None,
@@ -343,12 +399,41 @@ impl MarkdownWindow {
         std::mem::take(&mut self.effects)
     }
 
-    pub fn set_pointer_inside(&mut self, inside: bool) {
-        self.pointer_inside = inside;
+    pub fn set_pointer_inside(&mut self, _inside: bool) {}
+
+    pub fn set_reading_preferences(&mut self, size: u8, full: bool) {
+        self.font_size = size.clamp(10, 40);
+        self.full_width = full;
+    }
+
+    pub fn reading_preferences(&self) -> (u8, bool) {
+        (self.font_size, self.full_width)
+    }
+
+    pub fn leave_tab(&mut self) -> Task<Message> {
+        self.chrome.more = false;
+        self.chrome.name = None;
+        self.chrome.search = false;
+        self.chrome.outline_overlay = false;
+        self.set_font(self.chrome.valid_size(self.font_size))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 
     fn zoom(&self) -> f32 {
-        SIZES[self.size] / SIZES[NORMAL_SIZE]
+        f32::from(self.font_size) / f32::from(NORMAL_SIZE)
+    }
+
+    fn set_font(&mut self, size: u8) -> Task<Message> {
+        self.chrome.font_draft = None;
+        if self.font_size == size {
+            return Task::none();
+        }
+        let anchor = self.geometry.anchor();
+        self.font_size = size;
+        self.restore(anchor)
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -356,15 +441,30 @@ impl MarkdownWindow {
             #[cfg(target_os = "macos")]
             Message::OpenReadingAssistant => Task::none(),
             Message::Loaded(Ok(source)) => {
+                let anchor = self.geometry.anchor();
+                let old = anchor.block.and_then(|(index, _)| self.item_key(index));
                 self.items = markdown::parse(&source).collect();
-                self.counts = (source.split_whitespace().count(), source.lines().count());
+                self.blocks.resize_with(self.items.len(), Id::unique);
+                self.source = source;
+                self.chrome.selection = None;
+                self.chrome.hovered_link = None;
+                let anchor = anchor.after_reload(old.as_deref(), |i| self.item_key(i));
+                self.counts = (
+                    self.source.split_whitespace().count(),
+                    self.source.lines().count(),
+                );
                 self.error = None;
                 self.highlights.clear();
                 let mut urls = Vec::new();
                 image_urls(&self.items, &mut urls);
                 // A reload may change images, so load them all again.
                 self.images_requested.clear();
-                Task::batch(urls.into_iter().map(|url| self.request_image(url)))
+                let restore = self.restore(anchor);
+                Task::batch(
+                    urls.into_iter()
+                        .map(|url| self.request_image(url))
+                        .chain([restore]),
+                )
             }
             Message::Loaded(Err(error)) => {
                 self.error = Some(error);
@@ -386,14 +486,17 @@ impl MarkdownWindow {
                 }
                 Task::none()
             }
-            Message::LinkClicked(url) => match local_target(&self.path, &url) {
-                Some(path) => {
-                    self.effects.push(Effect::OpenPath(path));
-                    Task::none()
+            Message::LinkClicked(url) => {
+                self.chrome.context = None;
+                match local_target(&self.path, &url) {
+                    Some(path) => {
+                        self.effects.push(Effect::OpenPath(path));
+                        Task::none()
+                    }
+                    None if url.starts_with('#') => Task::none(),
+                    None => Task::perform(portal::open_uri(url), Message::UriOpened),
                 }
-                None if url.starts_with('#') => Task::none(),
-                None => Task::perform(portal::open_uri(url), Message::UriOpened),
-            },
+            }
             Message::DismissNotice => {
                 self.notice = None;
                 Task::none()
@@ -402,22 +505,49 @@ impl MarkdownWindow {
                 self.notice = result.err();
                 Task::none()
             }
-            Message::ZoomIn => {
-                self.size = (self.size + 1).min(SIZES.len() - 1);
-                self.reveal()
-            }
-            Message::ZoomOut => {
-                self.size = self.size.saturating_sub(1);
-                self.reveal()
-            }
+            Message::ZoomIn => self.set_font(step_size(self.font_size, true)),
+            Message::ZoomOut => self.set_font(step_size(self.font_size, false)),
             Message::ToggleFullWidth => {
+                let anchor = self.geometry.anchor();
                 self.full_width = !self.full_width;
-                Task::none()
+                self.restore(anchor)
             }
-            Message::ActualSize => {
-                self.size = NORMAL_SIZE;
-                self.reveal()
-            }
+            Message::ActualSize => self.set_font(NORMAL_SIZE),
+            Message::TextSizeBegin
+            | Message::TextSizeInput(_)
+            | Message::TextSizeCommit
+            | Message::TextSizeCancel
+            | Message::More(_)
+            | Message::Outline
+            | Message::JumpTo(_)
+            | Message::Scrolled(_)
+            | Message::Measured(_)
+            | Message::Restore(_, _)
+            | Message::FocusSearch
+            | Message::DismissSearch
+            | Message::Name(_)
+            | Message::CopySource
+            | Message::CopyBlock(_)
+            | Message::HoverCode(_)
+            | Message::Copied(_)
+            | Message::Context(_)
+            | Message::LinkContext(_)
+            | Message::LinkHovered(_, _)
+            | Message::CopyLink(_)
+            | Message::TextSelected(_)
+            | Message::CopySelected
+            | Message::Tips(_) => self.update_chrome(message),
+            #[cfg(target_os = "macos")]
+            Message::LookUpSelected => self.look_up_selected(),
+            #[cfg(target_os = "macos")]
+            Message::LookUpWord(word) => self.look_up_word(&word),
+            #[cfg(target_os = "macos")]
+            Message::RenameInput(_)
+            | Message::Rename
+            | Message::Renamed(_)
+            | Message::RevealFile => self.update_name(message),
+            #[cfg(target_os = "macos")]
+            Message::Share | Message::BarPressed => Task::none(),
             Message::SearchChanged(query) => {
                 self.current = (!query.trim().is_empty()).then_some(0);
                 self.query = query;
@@ -431,6 +561,7 @@ impl MarkdownWindow {
             ),
             Message::Reveal(None) => Task::none(),
             Message::ToggleInspector => {
+                self.chrome.more = false;
                 self.inspector = !self.inspector;
                 Task::none()
             }
@@ -446,6 +577,7 @@ impl MarkdownWindow {
             | Message::ToggleAssistant
             | Message::Side(_) => Task::none(),
             Message::Export => {
+                self.chrome.more = false;
                 if self.items.is_empty() {
                     return Task::none();
                 }
@@ -514,7 +646,10 @@ impl MarkdownWindow {
                 self.export_menu = open;
                 Task::none()
             }
-            Message::Print => self.print(),
+            Message::Print => {
+                self.chrome.more = false;
+                self.print()
+            }
             Message::PrintFinished(result) => {
                 if let Err(error) = result {
                     self.notice = Some(error);
@@ -551,10 +686,8 @@ impl MarkdownWindow {
             Action::ZoomOut => self.update(Message::ZoomOut),
             Action::ActualSize | Action::ZoomToFit => self.update(Message::ActualSize),
             // The search so far chosen, so typing replaces it.
-            Action::Find => Task::batch([
-                operation::focus(self.search_id.clone()),
-                operation::select_all(self.search_id.clone()),
-            ]),
+            Action::Find => self.update(Message::FocusSearch),
+            Action::Copy if self.chrome.selection.is_some() => self.update(Message::CopySelected),
             Action::FindNext => self.update(Message::NextMatch),
             Action::FindPrevious => self.update(Message::PreviousMatch),
             Action::Inspector => self.update(Message::ToggleInspector),
@@ -565,8 +698,12 @@ impl MarkdownWindow {
                 self.inspector = false;
                 Task::none()
             }
-            Action::Escape if !self.query.is_empty() => {
-                self.update(Message::SearchChanged(String::new()))
+            Action::Escape if self.chrome.font_draft.is_some() => {
+                self.update(Message::TextSizeCancel)
+            }
+            Action::Escape if self.chrome.outline_overlay => self.update(Message::Outline),
+            Action::Escape if self.chrome.search || !self.query.is_empty() => {
+                self.update(Message::DismissSearch)
             }
             _ => return None,
         };
@@ -590,25 +727,26 @@ impl MarkdownWindow {
     }
 
     pub fn tab_strip_visible(&self) -> bool {
-        !component::floating_bars_enabled() || self.bars_shown()
-    }
-
-    fn bars_shown(&self) -> bool {
-        self.pointer_inside || self.export_open() || self.export_menu
+        true
     }
 
     pub fn view(&self, theme: &Theme) -> Element<'_, Message> {
-        self.view_with(theme, None, None)
+        self.view_with(theme, None, None, 1040.)
     }
 
-    /// The window, with `side` in the place of a panel on the right: the
-    /// window's whole height, beside the bars, as the inspector is.
     pub fn view_with<'a>(
         &'a self,
         theme: &Theme,
         side: Option<Element<'a, Message>>,
         strip: Option<Element<'a, Message>>,
+        width: f32,
     ) -> Element<'a, Message> {
+        let inspector_width = self.inspector_width.value.min(width * 0.55);
+        let body_width = if self.inspector {
+            width - inspector_width
+        } else {
+            width
+        };
         let body: Element<'_, Message> = match &self.error {
             Some(error) => container(component::empty_state(
                 Icon::Error,
@@ -617,44 +755,38 @@ impl MarkdownWindow {
             ))
             .width(Fill)
             .height(Fill)
-            .style(style::surface)
+            .style(bar::paper)
             .into(),
-            None => self.document(theme),
+            None => self.document(theme, body_width),
         };
-        // The toolbar is made after the document, which counts the matches.
-        let bars = component::window_bars(
-            iced::widget::column![
-                self.toolbar(),
-                strip.unwrap_or_else(|| iced::widget::space().into())
-            ]
-            .into(),
-            None,
-            body,
-            self.bars_shown(),
-        );
-        // The panels on the right run the window's whole height, and the
-        // bars end where they begin. They keep their side in every language.
-        let mut window = iced::widget::row![bars].height(Fill);
+        let body = self.with_outline(body, body_width);
+        let mut contents = iced::widget::row![body].height(Fill);
         if self.inspector {
-            window = window.push(component::side_sheet_resizable(
+            contents = contents.push(chrome_style::sheet(
                 crate::fl!("markdown-inspector"),
-                Message::ToggleInspector,
                 self.inspector_view(),
-                self.inspector_width.value,
+                inspector_width,
+                Message::ToggleInspector,
                 Message::InspectorResized,
             ));
         }
         if let Some(side) = side {
-            window = window.push(side);
+            contents = contents.push(side);
         }
-        let page = container(window)
+        let bar = self.toolbar(width, strip.is_some());
+        let mut window = iced::widget::column![bar];
+        if let Some(strip) = strip {
+            window = window.push(strip);
+        }
+        let page = container(window.push(contents))
             .width(Fill)
             .height(Fill)
-            .style(style::surface);
+            .style(bar::paper);
         let page: Element<'_, Message> = match &self.notice {
             Some(notice) => component::snackbar(page, notice, Message::DismissNotice),
             None => page.into(),
         };
+        let page = self.with_tips(page);
         match self.export.as_ref().filter(|choice| choice.open) {
             Some(choice) => self.export_dialog(page, choice),
             None => page,
@@ -707,11 +839,16 @@ impl MarkdownWindow {
     /// The document as the picture draws it: the page at its full width
     /// on the page color, without matches marked.
     fn picture_page(&self, theme: &Theme) -> Element<'_, Message> {
-        container(self.rendered(theme, "", &self.picture_found))
-            .width(MAX_WIDTH * self.zoom())
-            .padding([32, 40])
-            .style(style::surface)
-            .into()
+        container(self.rendered(
+            theme,
+            "",
+            &self.picture_found,
+            MAX_WIDTH * self.zoom() - 80.,
+        ))
+        .width(MAX_WIDTH * self.zoom())
+        .padding([32, 40])
+        .style(style::surface)
+        .into()
     }
 
     /// How tall the picture is, in points.
@@ -754,7 +891,7 @@ impl MarkdownWindow {
     /// The document as printed: `width` pixels wide on the paper's white,
     /// without matches marked.
     fn print_page(&self, theme: &Theme, width: f32) -> Element<'_, Message> {
-        container(self.rendered(theme, "", &self.picture_found))
+        container(self.rendered(theme, "", &self.picture_found, width))
             .width(width)
             .into()
     }
@@ -951,192 +1088,87 @@ impl MarkdownWindow {
         theme: &Theme,
         query: &'a str,
         found: &'a Cell<usize>,
+        width: f32,
     ) -> Element<'a, Message> {
         let scheme = ui::Scheme::of(theme);
+        let interactive = std::ptr::eq(found, &self.found);
         let viewer = Viewer {
             images: &self.images,
             finder: find::Finder::new(
                 query,
                 self.current,
                 found,
-                ui::faded(scheme.tertiary, 0.35),
-                ui::faded(scheme.primary, 0.6),
+                chrome_style::selected(theme),
+                bar::accent(theme),
             ),
             highlights: &self.highlights,
             dark: scheme.dark,
             zoom: self.zoom(),
+            foreground: reading_text(theme),
+            title: bar::title(theme),
+            table_width: width,
+            table_header: false,
+            match_ink: chrome_style::on_accent(theme),
+            code_hover: interactive.then_some(self.chrome.hover_code).flatten(),
+            copied: interactive && self.chrome.copied_code,
+            code_index: std::rc::Rc::new(Cell::new(0)),
+            text_index: std::rc::Rc::new(Cell::new(0)),
+            selected: interactive
+                .then_some(self.chrome.selection.as_ref())
+                .flatten(),
+            hovered_link: interactive
+                .then_some(self.chrome.hovered_link.as_ref())
+                .flatten(),
+            selection_fill: bar::tone(theme, 0xedc3b3, 0x6a3b2b),
+            interactive,
         };
-        markdown::view_with(&self.items, settings(theme, SIZES[self.size]), &viewer)
+        let preferences = settings(theme, f32::from(self.font_size));
+        if std::ptr::eq(found, &self.found) {
+            column(
+                self.items
+                    .iter()
+                    .zip(&self.blocks)
+                    .enumerate()
+                    .map(|(i, (item, id))| {
+                        container(markdown::item(&viewer, preferences, item, i))
+                            .id(id.clone())
+                            .width(Fill)
+                            .into()
+                    }),
+            )
+            .spacing(preferences.spacing.0)
+            .into()
+        } else {
+            markdown::view_with(&self.items, preferences, &viewer)
+        }
     }
 
-    fn document(&self, theme: &Theme) -> Element<'_, Message> {
+    fn document(&self, theme: &Theme, viewport_width: f32) -> Element<'_, Message> {
         *self.theme.borrow_mut() = Some(theme.clone());
         let zoom = self.zoom();
-        let document = links::pointing(self.rendered(theme, &self.query, &self.found));
-        let top = 32.0 + component::floating_room(true);
+        let side = if viewport_width < 600. { 24. } else { 40. };
+        let available = (self.reading_page_width(viewport_width) - 2. * side).max(160.);
         let width = if self.full_width {
-            f32::INFINITY
+            available
         } else {
-            MAX_WIDTH * zoom
+            available.min(MAX_WIDTH * zoom)
         };
-        let page = container(document).max_width(width).padding(Padding {
-            top,
-            right: 40.0,
-            bottom: 32.0,
-            left: 40.0,
+        let document = self.rendered(theme, &self.query, &self.found, width);
+        let page = container(container(document).max_width(width).width(Fill)).padding(Padding {
+            top: 28.,
+            right: side,
+            bottom: 32.,
+            left: side,
         });
-        container(
+        let article = container(
             component::scroll(container(page).center_x(Fill))
                 .id(self.scroll_id.clone())
+                .on_scroll(Message::Scrolled)
                 .width(Fill)
                 .height(Fill),
         )
-        .style(style::surface)
-        .into()
-    }
-
-    fn toolbar(&self) -> Element<'_, Message> {
-        let _fixed = crate::ui::dir::fixed();
-        let found = self.found.get();
-        let matches = if self.query.trim().is_empty() {
-            String::new()
-        } else if found == 0 {
-            crate::fl!("markdown-not-found")
-        } else {
-            crate::fl!(
-                "markdown-match",
-                current = (self.current.map_or(0, |current| current.min(found - 1) + 1)),
-                total = found
-            )
-        };
-        let has_matches = found > 0;
-        let search = ui::reading::document_search(
-            text_input(&crate::fl!("markdown-search"), &self.query)
-                .align_x(crate::ui::dir::input_align(&self.query))
-                .id(self.search_id.clone())
-                .on_input(Message::SearchChanged)
-                .on_submit(Message::NextMatch),
-            vec![
-                ui::styled(matches, Type::LabelMedium)
-                    .style(|theme| {
-                        #[cfg(target_os = "macos")]
-                        {
-                            text::Style {
-                                color: Some(ui::reading::field_hint(theme)),
-                            }
-                        }
-                        #[cfg(not(target_os = "macos"))]
-                        {
-                            style::on_surface_variant(theme)
-                        }
-                    })
-                    .wrapping(text::Wrapping::None)
-                    .into(),
-                ui::icon_button(Icon::KeyboardArrowUp)
-                    .size(button::Size::ExtraSmall)
-                    .on_press_maybe(has_matches.then_some(Message::PreviousMatch))
-                    .into(),
-                ui::icon_button(Icon::KeyboardArrowDown)
-                    .size(button::Size::ExtraSmall)
-                    .on_press_maybe(has_matches.then_some(Message::NextMatch))
-                    .into(),
-            ],
-            SEARCH_WIDTH,
-            self.query.trim().is_empty(),
-        );
-        let zoom = self.zoom();
-        let bar = crate::row![
-            ui::open_file(Message::Open),
-            component::toolbar_divider(),
-            component::group([
-                component::tool(
-                    Icon::ZoomOut,
-                    crate::fl!("markdown-smaller-text"),
-                    (self.size > 0).then_some(Message::ZoomOut),
-                ),
-                ui::styled(
-                    crate::fl!("markdown-zoom", percent = ((zoom * 100.0).round() as i64)),
-                    Type::LabelLarge
-                )
-                .width(48)
-                .align_x(Center)
-                .into(),
-                component::tool(
-                    Icon::ZoomIn,
-                    crate::fl!("markdown-larger-text"),
-                    (self.size + 1 < SIZES.len()).then_some(Message::ZoomIn),
-                ),
-            ]),
-            component::group([
-                // Lit while the text keeps to its reading width, as it
-                // does at first. The icon stays filled, a column with
-                // margins; its outline reads as three columns.
-                component::tip(
-                    ui::icon_button(Icon::WidthNormal)
-                        .always_filled()
-                        .selected(!self.full_width)
-                        .on_press(Message::ToggleFullWidth),
-                    crate::fl!("markdown-limit-width"),
-                ),
-                component::toggle_tool(
-                    Icon::OneToOne,
-                    crate::fl!("markdown-actual-size"),
-                    self.size == NORMAL_SIZE,
-                    Message::ActualSize,
-                ),
-            ]),
-            iced::widget::space::horizontal(),
-            search,
-            component::toolbar_divider(),
-            // The assistant sits beside the inspector, as in PDF and image
-            // windows, where it comes before the markup button.
-            component::group([
-                ui::reading::document_tool(
-                    Icon::Info,
-                    crate::fl!("markdown-inspector"),
-                    self.inspector,
-                    Some(Message::ToggleInspector),
-                ),
-                ui::reading::document_tool(
-                    Icon::SmartToy,
-                    crate::fl!("assistant-title"),
-                    self.assistant_shown,
-                    Some({
-                        #[cfg(target_os = "macos")]
-                        {
-                            Message::OpenReadingAssistant
-                        }
-                        #[cfg(not(target_os = "macos"))]
-                        {
-                            Message::ToggleAssistant
-                        }
-                    }),
-                ),
-            ]),
-            ui::export::menu(
-                crate::fl!("markdown-export"),
-                (!self.items.is_empty()).then_some(Message::Export),
-                (!self.items.is_empty()).then_some(Message::Print),
-                self.export_menu,
-                Message::ExportMenu,
-            ),
-            component::group([
-                component::floating_bars_toggle(Message::ToggleFloatingBars),
-                component::tool(
-                    Icon::Settings,
-                    crate::fl!("markdown-settings"),
-                    Some(Message::OpenSettings)
-                ),
-            ]),
-        ]
-        .push(ui::window_buttons(
-            self.fullscreen,
-            Message::ToggleFullscreen,
-            Message::CloseWindow,
-        ))
-        .spacing(8)
-        .align_y(Center);
-        ui::reading::document_toolbar(bar)
+        .style(|t| bar::paper(t).color(reading_text(t)));
+        self.with_context(article.into())
     }
 
     fn inspector_view(&self) -> Element<'_, Message> {
@@ -1149,6 +1181,18 @@ impl MarkdownWindow {
                     (crate::fl!("markdown-words"), words.to_string()),
                     (crate::fl!("markdown-lines"), lines.to_string()),
                     (
+                        crate::fl!("reading-characters"),
+                        self.source.chars().count().to_string(),
+                    ),
+                    (
+                        crate::fl!("reading-headings"),
+                        self.items
+                            .iter()
+                            .filter(|item| matches!(item, markdown::Item::Heading(..)))
+                            .count()
+                            .to_string(),
+                    ),
+                    (
                         crate::fl!("markdown-pictures"),
                         self.images_requested.len().to_string(),
                     ),
@@ -1158,20 +1202,46 @@ impl MarkdownWindow {
     }
 }
 
-/// Markdown in the M3 type and color roles, at `size`.
+/// Warm reading text, a little softer than the title in Espresso.
+fn reading_text(theme: &Theme) -> iced::Color {
+    bar::tone(theme, 0x3d342e, 0xe3d7ca)
+}
+
+/// Reading background for code examples, inline and fenced.
+fn code_fill(theme: &Theme) -> iced::Color {
+    bar::tone(theme, 0xefe7dd, 0x2d2824)
+}
+
+/// Text in code without a language-specific highlight.
+fn code_text(theme: &Theme) -> iced::Color {
+    bar::tone(theme, 0x3d342e, 0xe9ddd1)
+}
+
 fn settings(theme: &Theme, size: f32) -> markdown::Settings {
-    let scheme = ui::Scheme::of(theme);
     let style = markdown::Style {
         font: ui::font::TEXT,
         inline_code_highlight: iced::advanced::text::Highlight {
-            background: scheme.surface_container_highest.into(),
-            border: iced::border::rounded(ui::shape::EXTRA_SMALL),
+            background: code_fill(theme).into(),
+            border: iced::border::rounded(4),
         },
-        inline_code_color: scheme.on_surface,
-        link_color: scheme.primary,
+        inline_code_color: code_text(theme),
+        link_color: chrome_style::link(theme),
         ..markdown::Style::from(theme)
     };
-    markdown::Settings::with_text_size(size, style)
+    let zoom = size / 16.;
+    let base = iced::Pixels(size);
+    markdown::Settings {
+        text_size: base,
+        h1_size: iced::Pixels(30. * zoom),
+        h2_size: iced::Pixels(22. * zoom),
+        h3_size: iced::Pixels(17. * zoom),
+        h4_size: base,
+        h5_size: base,
+        h6_size: base,
+        code_size: iced::Pixels(13.5 * zoom),
+        spacing: iced::Pixels(12. * zoom),
+        style,
+    }
 }
 
 fn picture_scale(choice: &str) -> f32 {
@@ -1236,25 +1306,121 @@ struct Viewer<'a> {
     highlights: &'a code::Highlights,
     dark: bool,
     zoom: f32,
+    foreground: iced::Color,
+    title: iced::Color,
+    table_width: f32,
+    table_header: bool,
+    match_ink: iced::Color,
+    code_index: std::rc::Rc<Cell<usize>>,
+    text_index: std::rc::Rc<Cell<usize>>,
+    selected: Option<&'a chrome::Selection>,
+    hovered_link: Option<&'a (usize, String)>,
+    selection_fill: iced::Color,
+    code_hover: Option<usize>,
+    copied: bool,
+    interactive: bool,
 }
 
-impl Viewer<'_> {
+impl<'a> Viewer<'a> {
+    fn nested(&self) -> Viewer<'a> {
+        Viewer {
+            images: self.images,
+            finder: self.finder.clone(),
+            highlights: self.highlights,
+            dark: self.dark,
+            zoom: self.zoom,
+            foreground: self.foreground,
+            title: self.title,
+            table_width: self.table_width,
+            table_header: self.table_header,
+            match_ink: self.match_ink,
+            code_index: self.code_index.clone(),
+            text_index: self.text_index.clone(),
+            selected: self.selected,
+            hovered_link: self.hovered_link,
+            selection_fill: self.selection_fill,
+            code_hover: self.code_hover,
+            copied: self.copied,
+            interactive: self.interactive,
+        }
+    }
+
     /// Text with its matches marked, wrapped so the current match can be
     /// scrolled to.
     fn text<'b>(
         &self,
         spans: &[text::Span<'static, markdown::Uri>],
         size: iced::Pixels,
+        weight: Option<iced::font::Weight>,
     ) -> Element<'b, Message> {
-        let (spans, current) = self.finder.mark(spans);
+        let (mut spans, current) = self.finder.mark(spans);
+        let block = self.text_index.get();
+        self.text_index.set(block + 1);
+        for span in &mut spans {
+            if self.finder.current_highlight(span) {
+                span.color = Some(self.match_ink);
+            } else if span.color.is_none() {
+                span.color = Some(self.foreground);
+            }
+            if let Some(weight) = weight {
+                let font = span.font.unwrap_or(ui::font::TEXT);
+                span.font = Some(iced::Font { weight, ..font });
+            }
+        }
+        let plain: String = if self.interactive {
+            spans.iter().map(|span| span.text.as_ref()).collect()
+        } else {
+            String::new()
+        };
+        if let Some(selected) = self.selected.filter(|selected| selected.block == block) {
+            spans = chrome::highlight_selection(spans, &selected.range, self.selection_fill);
+        }
         let text = rich_text(spans)
             .size(size)
+            .line_height(text::LineHeight::Relative(1.6))
             .on_link_click(Message::LinkClicked);
-        if current {
-            find::current(text)
+        let hovered = self.hovered_link.filter(|(i, _)| *i == block);
+        let text = if self.interactive {
+            let text = text
+                .on_link_context(Message::LinkContext)
+                .on_link_hover(hovered.is_some(), move |link| {
+                    Message::LinkHovered(block, link)
+                });
+            #[cfg(target_os = "macos")]
+            let text = if self.selected.is_none() && !plain.contains(char::from(10)) {
+                let word_at = plain.clone();
+                text.on_text_hit(chrome::lookup_event, move |offset| {
+                    Message::LookUpWord(chrome::word_at(&word_at, offset).to_owned())
+                })
+            } else {
+                text
+            };
+            if plain.contains(char::from(10)) {
+                text
+            } else {
+                text.on_selection(move |range| {
+                    Message::TextSelected(
+                        plain
+                            .get(range.clone())
+                            .filter(|text| !text.is_empty())
+                            .map(|text| chrome::Selection {
+                                block,
+                                range,
+                                text: text.to_owned(),
+                            }),
+                    )
+                })
+            }
         } else {
-            text.into()
-        }
+            text
+        };
+        let text = links::pointing(text);
+        let text = if let Some((_, url)) = hovered {
+            bar::hover(text, url.clone())
+        } else {
+            text
+        };
+        if current { find::current(text) } else { text }
     }
 }
 
@@ -1279,13 +1445,26 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer<'a> {
             H5 => settings.h5_size,
             H6 => settings.h6_size,
         };
-        let top = if index > 0 {
-            settings.text_size.0 / 2.0
-        } else {
-            0.0
+        let (top, bottom, weight) = match level {
+            H1 => (0., 12., iced::font::Weight::Bold),
+            H2 => (22., 8., iced::font::Weight::Semibold),
+            _ => (18., 6., iced::font::Weight::Semibold),
         };
-        container(self.text(&text.spans(settings.style), size))
-            .padding(padding::top(top))
+        let top = if index == 0 {
+            0.
+        } else {
+            (top * self.zoom - settings.spacing.0).max(0.)
+        };
+        let heading = Self {
+            foreground: self.title,
+            ..self.nested()
+        };
+        container(heading.text(&text.spans(settings.style), size, Some(weight)))
+            .padding(
+                iced::Padding::default()
+                    .top(top)
+                    .bottom((bottom * self.zoom - settings.spacing.0).max(0.)),
+            )
             .into()
     }
 
@@ -1294,7 +1473,11 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer<'a> {
         settings: markdown::Settings,
         text: &markdown::Text,
     ) -> Element<'a, Message> {
-        self.text(&text.spans(settings.style), settings.text_size)
+        self.text(
+            &text.spans(settings.style),
+            settings.text_size,
+            self.table_header.then_some(iced::font::Weight::Semibold),
+        )
     }
 
     fn code_block(
@@ -1304,14 +1487,25 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer<'a> {
         code: &'a str,
         _lines: &'a [markdown::Text],
     ) -> Element<'a, Message> {
+        use iced::widget::{button, mouse_area, row, space, stack};
         let font = settings.style.code_block_font;
+        let index = self.code_index.get();
+        self.code_index.set(index + 1);
         let lines = self.highlights.lines(language, code, self.dark);
-        // The document's own lines, never mirrored.
         let lines = column(lines.iter().map(|line| {
-            let (spans, current) = self.finder.mark(line);
+            let (mut spans, current) = self.finder.mark(line);
+            for span in &mut spans {
+                if self.finder.current_highlight(span) {
+                    span.color = Some(self.match_ink);
+                }
+            }
             let text = rich_text(spans)
                 .font(font)
                 .size(settings.code_size)
+                .line_height(text::LineHeight::Relative(1.6))
+                .style(|theme| iced::widget::text::Style {
+                    color: Some(code_text(theme)),
+                })
                 .on_link_click(Message::LinkClicked);
             if current {
                 find::current(text)
@@ -1319,19 +1513,187 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer<'a> {
                 text.into()
             }
         }));
-        container(
-            scrollable(container(lines).padding(settings.code_size)).direction(
-                scrollable::Direction::Horizontal(
-                    scrollable::Scrollbar::default()
-                        .width(settings.code_size / 2)
-                        .scroller_width(settings.code_size / 2),
-                ),
+        let content = container(scrollable(container(lines).padding([13, 16])).direction(
+            scrollable::Direction::Horizontal(
+                scrollable::Scrollbar::default().width(6).scroller_width(6),
             ),
+        ))
+        .width(Fill)
+        .style(|theme| {
+            container::Style::default()
+                .background(code_fill(theme))
+                .border(
+                    iced::border::rounded(10)
+                        .width(1)
+                        .color(chrome_style::content_rule(theme)),
+                )
+        });
+        if !self.interactive {
+            return content.into();
+        }
+        let copy: Element<'a, Message> = if self.code_hover == Some(index) {
+            let label = if self.copied {
+                crate::fl!("reading-copied")
+            } else {
+                crate::fl!("reading-copy")
+            };
+            let copy = button(
+                row![ui::icon(Icon::ContentCopy, 13), text(label).size(11.5)]
+                    .align_y(iced::Center)
+                    .spacing(4),
+            )
+            .height(24)
+            .padding([0, 9])
+            .on_press(Message::CopyBlock(code.to_owned()))
+            .style(|theme, status| {
+                let menu = bar::menu_surface(theme);
+                button::Style {
+                    background: menu.background,
+                    border: iced::border::rounded(7).width(1).color(menu.border.color),
+                    text_color: bar::ink(theme),
+                    ..bar::menu_row_style(theme, status, false)
+                }
+            });
+            row![space().width(Fill), copy, space().width(8)]
+                .padding(padding::top(8))
+                .into()
+        } else {
+            space().into()
+        };
+        mouse_area(stack![content, copy])
+            .on_enter(Message::HoverCode(Some(index)))
+            .on_exit(Message::HoverCode(None))
+            .into()
+    }
+
+    fn quote(
+        &self,
+        settings: markdown::Settings,
+        contents: &'a [markdown::Item],
+    ) -> Element<'a, Message> {
+        let quote = Self {
+            foreground: bar::ink(if self.dark {
+                &Theme::Dark
+            } else {
+                &Theme::Light
+            }),
+            ..self.nested()
+        };
+        iced::widget::stack![
+            container(markdown::items(&quote, settings, contents)).padding(padding::left(19)),
+            container(iced::widget::space().height(Fill))
+                .width(3)
+                .style(|theme| container::Style::default()
+                    .background(bar::accent(theme))
+                    .border(iced::border::rounded(1.5))),
+        ]
+        .into()
+    }
+
+    fn unordered_list(
+        &self,
+        settings: markdown::Settings,
+        bullets: &'a [markdown::Bullet],
+    ) -> Element<'a, Message> {
+        column(bullets.iter().map(|bullet| {
+            let marker: Element<'a, Message> = match bullet {
+                markdown::Bullet::Point { .. } => text("•").size(settings.text_size).into(),
+                markdown::Bullet::Task { done, .. } => {
+                    let done = *done;
+                    let mark: Element<'a, Message> = if done {
+                        ui::icon(Icon::Check, 12).into()
+                    } else {
+                        iced::widget::space().into()
+                    };
+                    container(container(mark).center(16).style(move |theme| {
+                        let style = container::Style::default().border(iced::border::rounded(4.5));
+                        if done {
+                            style
+                                .background(bar::accent(theme))
+                                .color(chrome_style::on_accent(theme))
+                        } else {
+                            style.border(
+                                style
+                                    .border
+                                    .width(1.5)
+                                    .color(bar::ink(theme).scale_alpha(0.6)),
+                            )
+                        }
+                    }))
+                    .padding(padding::top(5. * self.zoom))
+                    .into()
+                }
+            };
+            let (markdown::Bullet::Point { items } | markdown::Bullet::Task { items, .. }) = bullet;
+            iced::widget::row![marker, markdown::items(self, settings, items)]
+                .spacing(10)
+                .into()
+        }))
+        .spacing(5. * self.zoom)
+        .into()
+    }
+
+    fn rule(&self, _: markdown::Settings) -> Element<'a, Message> {
+        container(chrome_style::divider()).padding([12, 0]).into()
+    }
+
+    fn table(
+        &self,
+        settings: markdown::Settings,
+        columns: &'a [markdown::Column],
+        rows: &'a [markdown::Row],
+    ) -> Element<'a, Message> {
+        use iced::widget::table;
+        let settings = markdown::Settings {
+            text_size: iced::Pixels(15. * self.zoom),
+            ..settings
+        };
+        let table = table(
+            columns.iter().enumerate().map(|(i, column)| {
+                let headings = Self {
+                    foreground: self.title,
+                    table_header: true,
+                    ..self.nested()
+                };
+                let header = markdown::items(&headings, settings, &column.header);
+                let viewer = self.nested();
+                table::column(header, move |row: &'a markdown::Row| {
+                    row.cells().get(i).map_or_else(
+                        || text("").into(),
+                        |cells| markdown::items(&viewer, settings, cells),
+                    )
+                })
+                .width(if column.alignment == markdown::Alignment::Right {
+                    iced::Length::Shrink
+                } else if i == 0 {
+                    iced::Length::FillPortion(3)
+                } else {
+                    iced::Length::FillPortion(4)
+                })
+                .align_x(match column.alignment {
+                    markdown::Alignment::Center => iced::alignment::Horizontal::Center,
+                    markdown::Alignment::Right => iced::alignment::Horizontal::Right,
+                    _ => iced::alignment::Horizontal::Left,
+                })
+            }),
+            rows,
         )
         .width(Fill)
-        .padding(settings.code_size / 4)
-        .style(style::code_block)
-        .into()
+        .padding_x(12)
+        .padding_y(7)
+        .separator_x(0)
+        .separator_y(1)
+        .style(|theme| table::Style {
+            header: Some(bar::field(theme).into()),
+            separator_x: iced::Color::TRANSPARENT.into(),
+            separator_y: chrome_style::content_rule(theme).into(),
+        });
+        let width = self.table_width.max(columns.len() as f32 * 86.);
+        scrollable(container(table).width(width))
+            .direction(scrollable::Direction::Horizontal(
+                scrollable::Scrollbar::default(),
+            ))
+            .into()
     }
 
     fn image(
@@ -1418,13 +1780,14 @@ mod tests {
         let theme = Theme::Light;
         let size = Size::new(800.0, 400.0);
         let mut ui = UserInterface::build(
-            window.document(&theme),
+            window.document(&theme, 800.),
             size,
             user_interface::Cache::default(),
             &mut renderer,
         );
         // The pointer sweeps over the top of the page, where the text is.
         let mut seen = Vec::new();
+        let mut messages = Vec::new();
         for y in (0..240).step_by(3) {
             for x in (0..800).step_by(10) {
                 let position = Point::new(x as f32, y as f32);
@@ -1433,7 +1796,7 @@ mod tests {
                     mouse::Cursor::Available(position),
                     &mut renderer,
                     &mut clipboard::Null,
-                    &mut Vec::new(),
+                    &mut messages,
                 );
                 if let user_interface::State::Updated {
                     mouse_interaction, ..
@@ -1444,6 +1807,14 @@ mod tests {
             }
         }
         assert!(seen.contains(&mouse::Interaction::Alias), "{seen:?}");
+        assert!(messages.iter().any(|message| {
+            matches!(message, Message::LinkHovered(_, Some(url)) if url == "https://example.org")
+        }));
+        assert!(
+            messages
+                .iter()
+                .any(|message| matches!(message, Message::LinkHovered(_, None)))
+        );
         assert!(
             seen.contains(&mouse::Interaction::Text) || seen.contains(&mouse::Interaction::None)
         );

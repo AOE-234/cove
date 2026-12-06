@@ -1,4 +1,6 @@
 //! The paper colours and Retina artwork from the locked Mac reading bar.
+pub(crate) mod document;
+pub(crate) mod popover;
 #[cfg(target_os = "macos")]
 mod symbols_macos;
 mod tile;
@@ -816,7 +818,6 @@ pub(crate) fn sidebar_row_style(t: &Theme, status: button::Status, current: bool
     }
 }
 
-#[cfg(target_os = "macos")]
 pub(crate) fn search_drop_surface(t: &Theme, scale: BarScale) -> container::Style {
     let dark = t.extended_palette().is_dark;
     paper(t)
@@ -860,7 +861,6 @@ pub fn choice_style(t: &Theme, s: button::Status, selected: bool) -> button::Sty
     }
 }
 
-#[cfg(target_os = "macos")]
 pub(crate) fn menu_row_style(t: &Theme, status: button::Status, open: bool) -> button::Style {
     use button::Status::*;
     let fill = match status {
@@ -884,7 +884,6 @@ pub(crate) fn menu_row_style(t: &Theme, status: button::Status, open: bool) -> b
     }
 }
 
-#[cfg(target_os = "macos")]
 pub(crate) fn segment_style(t: &Theme, status: button::Status, chosen: bool) -> button::Style {
     use button::Status::*;
     let fill = match (chosen, status) {
@@ -917,12 +916,10 @@ pub(crate) fn segment_style(t: &Theme, status: button::Status, chosen: bool) -> 
     }
 }
 
-#[cfg(target_os = "macos")]
 pub(crate) fn menu_fill(t: &Theme) -> Color {
     tone(t, 0xfffdfa, 0x302a26)
 }
 
-#[cfg(target_os = "macos")]
 pub(crate) fn menu_surface(t: &Theme) -> container::Style {
     container::Style::default()
         .background(menu_fill(t))
@@ -1282,6 +1279,50 @@ mod light_icon_tests {
         let lb = relative_luminance(b);
         let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
         (hi + 0.05) / (lo + 0.05)
+    }
+
+    #[test]
+    fn document_reading_text_and_controls_meet_the_design_contrast() {
+        for dark in [false, true] {
+            let theme = crate::ui::scheme::theme(
+                "Reading".into(),
+                Color::from_rgb8(184, 87, 59),
+                dark,
+                true,
+            );
+            let paper = tone(&theme, 0xf8f4ee, 0x24201d);
+            let body = tone(&theme, 0x3d342e, 0xe3d7ca);
+            let code = tone(&theme, 0xefe7dd, 0x2d2824);
+            let well = field(&theme);
+            let menu = menu_fill(&theme);
+            let selected = document::selected(&theme);
+            let selection = tone(&theme, 0xedc3b3, 0x6a3b2b);
+            for (label, foreground, background) in [
+                ("body", body, paper),
+                ("heading", title(&theme), paper),
+                ("subtitle", paper_hint(&theme), paper),
+                ("outline", ink(&theme), paper),
+                ("selected outline", document::link(&theme), selected),
+                ("link", document::link(&theme), paper),
+                ("search", field_hint(&theme), well),
+                ("code", tone(&theme, 0x3d342e, 0xe9ddd1), code),
+                ("code comments", field_hint(&theme), code),
+                (
+                    "current match and apply crop",
+                    document::on_accent(&theme),
+                    accent(&theme),
+                ),
+                ("other matches", body, selected),
+                ("table header", title(&theme), well),
+                ("menu item", ink(&theme), menu),
+                ("menu labels", document::menu_hint(&theme), menu),
+                ("stepper", title(&theme), well),
+                ("selected number", title(&theme), selection),
+            ] {
+                let ratio = contrast_ratio(foreground, background);
+                assert!(ratio >= 4.5, "{label}, dark={dark}: {ratio:.3}");
+            }
+        }
     }
 
     #[test]

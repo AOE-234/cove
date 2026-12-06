@@ -122,6 +122,12 @@ pub struct Settings {
         deserialize_with = "lenient_markup_bar"
     )]
     pub markup_bar: Option<MarkupBar>,
+    /// Markdown body size in whole points. Invalid values use the default.
+    #[serde(deserialize_with = "lenient_markdown_size")]
+    pub markdown_text_size: u8,
+    /// Read Markdown across the full page width.
+    #[serde(deserialize_with = "lenient_markdown_width")]
+    pub markdown_full_width: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,6 +143,17 @@ fn lenient_start_view<'de, D: serde::Deserializer<'de>>(d: D) -> Result<StartVie
         Some("list") => StartView::List,
         _ => StartView::Grid,
     })
+}
+
+fn lenient_markdown_size<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    Ok(toml::Value::deserialize(d)?
+        .as_integer()
+        .filter(|n| (10..=40).contains(n))
+        .map_or(16, |n| n as u8))
+}
+
+fn lenient_markdown_width<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    Ok(toml::Value::deserialize(d)?.as_bool().unwrap_or(false))
 }
 
 fn default_true() -> bool {
@@ -179,6 +196,8 @@ impl Default for Settings {
             reading_bar: None,
             markup_tools: None,
             markup_bar: None,
+            markdown_text_size: 16,
+            markdown_full_width: false,
         }
     }
 }
@@ -832,6 +851,32 @@ open-in-tabs = false
             assert_eq!(reopened.language, "fr");
             assert!(!reopened.open_in_tabs);
             assert_eq!(reopened.color_choice(), ColorChoice::Cove);
+        }
+    }
+}
+
+#[cfg(test)]
+mod markdown_preferences {
+    use super::*;
+
+    #[test]
+    fn accepts_whole_points_and_ignores_unknown_values() {
+        let valid: Settings = toml::from_str(
+            "appearance = \"dark\"\nmarkdown-text-size = 17\nmarkdown-full-width = true",
+        )
+        .unwrap();
+        assert_eq!(valid.appearance, Appearance::Dark);
+        assert_eq!(valid.markdown_text_size, 17);
+        assert!(valid.markdown_full_width);
+        let encoded = toml::to_string(&valid).unwrap();
+        assert_eq!(toml::from_str::<Settings>(&encoded).unwrap(), valid);
+        for supplied in ["false", "\"large\"", "3", "100", "12.5", "[16]"] {
+            let invalid: Settings = toml::from_str(&format!(
+                "appearance = \"dark\"\nmarkdown-text-size = {supplied}\nmarkdown-full-width = \"unknown\"",
+            )).unwrap();
+            assert_eq!(invalid.appearance, Appearance::Dark);
+            assert_eq!(invalid.markdown_text_size, 16);
+            assert!(!invalid.markdown_full_width);
         }
     }
 }

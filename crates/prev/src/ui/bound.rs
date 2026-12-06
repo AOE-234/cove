@@ -15,9 +15,12 @@ use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Shell, Widget, overlay, renderer};
 use iced::{Element, Event, Length, Rectangle, Size, Vector, mouse};
 
+type Observe<'a, M> = Box<dyn Fn(&Event, mouse::Cursor, Rectangle) -> Option<(M, bool)> + 'a>;
+
 /// `content`, whose state lasts only while it stands for `target`.
 pub struct Bound<'a, T, Message, Theme, Renderer> {
     target: T,
+    observe: Option<Observe<'a, Message>>,
     content: Element<'a, Message, Theme, Renderer>,
 }
 
@@ -25,8 +28,17 @@ impl<'a, T, Message, Theme, Renderer> Bound<'a, T, Message, Theme, Renderer> {
     pub fn new(target: T, content: impl Into<Element<'a, Message, Theme, Renderer>>) -> Self {
         Self {
             target,
+            observe: None,
             content: content.into(),
         }
+    }
+
+    pub(crate) fn observe(
+        mut self,
+        observe: impl Fn(&Event, mouse::Cursor, Rectangle) -> Option<(Message, bool)> + 'a,
+    ) -> Self {
+        self.observe = Some(Box::new(observe));
+        self
     }
 }
 
@@ -124,6 +136,17 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        if let Some((message, capture)) = self
+            .observe
+            .as_ref()
+            .and_then(|observe| observe(event, cursor, layout.bounds()))
+        {
+            shell.publish(message);
+            if capture {
+                shell.capture_event();
+                return;
+            }
+        }
         self.content.as_widget_mut().update(
             &mut tree.children[0],
             event,

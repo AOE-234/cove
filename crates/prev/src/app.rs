@@ -95,23 +95,24 @@ fn showing(windows: &BTreeMap<window::Id, Window>, path: &Path) -> Option<DocId>
         .values()
         .flat_map(|window| &window.tabs)
         .find_map(|tab| match &tab.content {
-            Content::Document(document)
-                if document.path == path
-                    || document
-                        .pdf
-                        .as_deref()
-                        .and_then(PdfWindow::pending_rename_target)
-                        .is_some_and(|target| {
-                            target == path
-                                || prev_store::paths::canonical(target)
-                                    == prev_store::paths::canonical(path)
-                        })
-                    || document
-                        .images
-                        .as_ref()
-                        .is_some_and(|images| images.paths().any(|shown| shown == path)) =>
-            {
-                Some(tab.id)
+            Content::Document(document) => {
+                let matches = if let Some(images) = &document.images {
+                    images.paths().any(|shown| shown == path)
+                } else if let Some(markdown) = &document.markdown {
+                    markdown.path() == path
+                } else {
+                    document.path == path
+                        || document
+                            .pdf
+                            .as_deref()
+                            .and_then(PdfWindow::pending_rename_target)
+                            .is_some_and(|target| {
+                                target == path
+                                    || prev_store::paths::canonical(target)
+                                        == prev_store::paths::canonical(path)
+                            })
+                };
+                matches.then_some(tab.id)
             }
             _ => None,
         })
@@ -125,14 +126,22 @@ fn shown_documents(windows: &BTreeMap<window::Id, Window>) -> impl Iterator<Item
         .flat_map(|window| &window.tabs)
         .flat_map(|tab| {
             let (path, pending, images) = match &tab.content {
-                Content::Document(document) => (
-                    Some(document.path.as_path()),
-                    document
-                        .pdf
-                        .as_deref()
-                        .and_then(PdfWindow::pending_rename_target),
-                    document.images.as_deref(),
-                ),
+                Content::Document(document) => {
+                    if let Some(images) = document.images.as_deref() {
+                        (None, None, Some(images))
+                    } else if let Some(markdown) = document.markdown.as_deref() {
+                        (Some(markdown.path()), None, None)
+                    } else {
+                        (
+                            Some(document.path.as_path()),
+                            document
+                                .pdf
+                                .as_deref()
+                                .and_then(PdfWindow::pending_rename_target),
+                            None,
+                        )
+                    }
+                }
                 Content::Start(_) => (None, None, None),
             };
             path.into_iter()
@@ -204,6 +213,9 @@ pub struct Prev {
     settings: Settings,
     settings_path: Option<PathBuf>,
     settings_error: Option<String>,
+    /// True when the settings file on disk failed to parse on startup and
+    /// must not be overwritten by background reading-preference saves.
+    settings_unreadable: bool,
     /// The Settings switch for previews of recent files, kept in a file of
     /// its own (see `previews_switch`) and never in the settings file.
     recent_previews: bool,
@@ -499,8 +511,10 @@ impl Window {
         &mut self.tabs[self.active]
     }
 
-    fn pdf_chrome(&self) -> bool {
+    fn integrated_reading_bar(&self) -> bool {
         self.kind == Kind::Reading
+            || (self.kind == Kind::Viewer
+                && matches!(self.active_tab().content, Content::Document(_)))
     }
 
     fn show_fullscreen(&mut self, fullscreen: bool) {
@@ -591,9 +605,13 @@ struct Document {
 
 impl Document {
     fn shown_path(&self) -> &Path {
-        self.images
-            .as_ref()
-            .map_or(&self.path, |images| images.current_path())
+        if let Some(images) = &self.images {
+            images.current_path()
+        } else if let Some(markdown) = &self.markdown {
+            markdown.path()
+        } else {
+            &self.path
+        }
     }
 }
 
@@ -854,6 +872,7 @@ impl Prev {
         let loaded = settings_path
             .as_deref()
             .map(|path| Settings::load_or_create(path, legacy.as_deref()));
+        let loaded_failed = matches!(loaded, Some(Err(_)));
         let (settings, settings_error) = match loaded {
             Some(Ok(settings)) => (settings, None),
             Some(Err(error)) => (
@@ -873,6 +892,7 @@ impl Prev {
         prev_store::paths::set_locations(settings.locations());
         prev::i18n::set_language(settings.chosen_language());
         let mut prev = Self::with_settings(settings, settings_path, settings_error, omarchy_dir);
+        prev.settings_unreadable = loaded_failed;
         prev.load_previews_switch(previews_switch::default_path());
         let models = prev.load_models();
         ui::component::set_floating_bars(prev.settings.auto_hide_toolbar);
@@ -944,6 +964,7 @@ impl Prev {
             rows_seen: Vec::new(),
             #[cfg(target_os = "macos")]
             recheck_running: None,
+            settings_unreadable: settings_error.is_some(),
             settings,
             settings_path,
             settings_error,
@@ -1052,9 +1073,15 @@ impl Prev {
         id: DocId,
         run: impl FnOnce(&mut ImageWindow) -> Task<image_window::Message>,
     ) -> Task<Message> {
-        match self.images_mut(id) {
+        let Some(Content::Document(document)) = self.tab_mut(id).map(|tab| &mut tab.content) else {
+            return Task::none();
+        };
+        match document.images.as_deref_mut() {
             Some(images) => {
                 let task = run(images).map(move |message| Message::Image(id, message));
+                if !images.paths().any(|path| path == document.path.as_path()) {
+                    document.path = images.current_path().to_path_buf();
+                }
                 let started = images.take_drag_started();
                 let closing = images.take_closing();
                 if started {
@@ -1594,7 +1621,11 @@ impl Prev {
             );
         }
         if matches!(kind, Ok(Some(FileKind::Markdown))) {
-            let (document, loading) = MarkdownWindow::open(path.clone());
+            let (mut document, loading) = MarkdownWindow::open(path.clone());
+            document.set_reading_preferences(
+                self.settings.markdown_text_size,
+                self.settings.markdown_full_width,
+            );
             let (id, opened) = self.insert_document(
                 Content::Document(Document {
                     path,
@@ -1795,6 +1826,7 @@ impl Prev {
             pdf.commit_typing()
         });
         let photo = self.with_images(old, ImageWindow::settle_tab);
+        let markdown = self.update_markdown(old, MarkdownWindow::leave_tab);
         let window = self.windows.get_mut(&id).unwrap();
         window.active_tab_mut().set_pdf_active(false);
         window.active = index;
@@ -1814,7 +1846,7 @@ impl Prev {
         let chrome = self.sync_title_bar(id, false);
         #[cfg(not(target_os = "macos"))]
         let chrome = Task::none();
-        Task::batch([pdf, photo, chrome])
+        Task::batch([pdf, photo, markdown, chrome])
     }
 
     fn focus_doc(&mut self, doc: DocId) -> Task<Message> {
@@ -2146,7 +2178,7 @@ impl Prev {
         let platform = platform_settings();
         #[cfg(target_os = "macos")]
         let platform = PlatformSpecific {
-            title_hidden: window.pdf_chrome(),
+            title_hidden: window.integrated_reading_bar(),
             ..platform
         };
         let (id, opened) = window::open(window::Settings {
@@ -2174,7 +2206,7 @@ impl Prev {
         let Some(window) = self.windows.get(&id) else {
             return Task::none();
         };
-        let align = window.pdf_chrome() && !window.fullscreen;
+        let align = window.integrated_reading_bar() && !window.fullscreen;
         if !measure && !align {
             return Task::none();
         }
@@ -2487,7 +2519,9 @@ impl Prev {
                     return Task::none();
                 }
                 self.settings.start_view = view;
-                self.save_settings();
+                if !self.settings_unreadable && self.settings_error.is_none() {
+                    self.save_settings();
+                }
                 let width = self.windows[&id].size.width;
                 let Content::Start(start) = &self.windows[&id].active_tab().content else {
                     return Task::none();
@@ -2716,6 +2750,12 @@ impl Prev {
                 #[cfg(target_os = "macos")]
                 if let Some(viewer) = self.pdf_mut(doc).and_then(|pdf| pdf.viewer()) {
                     viewer.release_hand();
+                }
+                if !self.windows[&id].settings_open
+                    && let Some(document) = self.markdown_mut(doc)
+                    && let Some(task) = document.shortcut(Action::Escape)
+                {
+                    return task.map(move |message| Message::Markdown(doc, message));
                 }
                 self.start_escape(id)
             }
@@ -3007,6 +3047,9 @@ impl Prev {
                 }
             }
             #[cfg(target_os = "macos")]
+            Message::Markdown(id, markdown::Message::BarPressed)
+            | Message::Image(id, image_window::Message::BarPressed) => self.non_pdf_bar_pressed(id),
+            #[cfg(target_os = "macos")]
             Message::Pdf(id, pdf_window::Message::ReadingBarPressed) => {
                 let Some((window, _)) = self.locate(id) else {
                     return Task::none();
@@ -3014,7 +3057,7 @@ impl Prev {
                 if self
                     .windows
                     .get(&window)
-                    .is_some_and(|w| w.pdf_chrome() && !w.fullscreen)
+                    .is_some_and(|w| w.integrated_reading_bar() && !w.fullscreen)
                     && self.pdf_mut(id).is_some_and(|pdf| !pdf.is_customizing())
                 {
                     with_live_title_bar(window, |handle| {
@@ -3047,7 +3090,9 @@ impl Prev {
             #[cfg(target_os = "macos")]
             Message::Pdf(_, pdf_window::Message::ReadingBarChanged(layout)) => {
                 self.settings.reading_bar = layout.to_settings();
-                self.save_settings();
+                if !self.settings_unreadable && self.settings_error.is_none() {
+                    self.save_settings();
+                }
                 for tab in self
                     .windows
                     .values_mut()
@@ -3125,6 +3170,47 @@ impl Prev {
                 Task::none()
             }
             #[cfg(target_os = "macos")]
+            Message::Markdown(id, markdown::Message::Share) => self.non_pdf_share_menu(id),
+            #[cfg(target_os = "macos")]
+            Message::Image(id, image_window::Message::Share) => {
+                match self.images_mut(id).and_then(ImageWindow::prepare_share) {
+                    Some(task) => task.map(move |message| Message::Image(id, message)),
+                    None => self.non_pdf_share_menu(id),
+                }
+            }
+            #[cfg(target_os = "macos")]
+            Message::Image(id, image_window::Message::SharePrepared(origin, result)) => {
+                let Some((window, _)) = self.locate(id) else {
+                    return Task::none();
+                };
+                let window = &self.windows[&window];
+                let Some(surface) = window
+                    .surface
+                    .filter(|_| !window.settings_open && window.active_tab().id == id)
+                else {
+                    return Task::none();
+                };
+                if let Some(images) = self.images_mut(id) {
+                    if images.still_showing_share(origin) {
+                        match result {
+                            Ok(copy) => prev::share_macos::present_photo_copy(
+                                surface,
+                                &copy.path,
+                                copy.directory,
+                            ),
+                            Err(error) => {
+                                if let Some(tab) = self.tab_mut(id) {
+                                    tab.notice = Some(error);
+                                }
+                            }
+                        }
+                    } else if images.has_unsaved_metadata() {
+                        images.show_unsaved_metadata_notice();
+                    }
+                }
+                Task::none()
+            }
+            #[cfg(target_os = "macos")]
             Message::Pdf(id, pdf_window::Message::ShowShareMenu) => {
                 let surface = self.locate(id).and_then(|(window, _)| {
                     let window = &self.windows[&window];
@@ -3186,7 +3272,9 @@ impl Prev {
             #[cfg(target_os = "macos")]
             Message::Pdf(_, pdf_window::Message::MarkupBarChanged(layout)) => {
                 self.settings.markup_bar = (layout != Default::default()).then(|| layout.clone());
-                self.save_settings();
+                if !self.settings_unreadable && self.settings_error.is_none() {
+                    self.save_settings();
+                }
                 for tab in self
                     .windows
                     .values_mut()
@@ -3207,7 +3295,9 @@ impl Prev {
                     .get_or_insert_with(Default::default);
                 setting.apply(tools);
                 let tools = *tools;
-                self.save_settings();
+                if !self.settings_unreadable && self.settings_error.is_none() {
+                    self.save_settings();
+                }
                 for tab in self
                     .windows
                     .values_mut()
@@ -3261,17 +3351,22 @@ impl Prev {
                 self.with_images(id, |images| images.update(message))
             }
             Message::Markdown(id, message) => {
+                let task = self.update_markdown(id, |document| document.update(message));
                 let Some(document) = self.markdown_mut(id) else {
-                    return Task::none();
+                    return task;
                 };
-                let task = document
-                    .update(message)
-                    .map(move |message| Message::Markdown(id, message));
+                let path = document.path().to_path_buf();
                 let paths: Vec<PathBuf> = document
                     .take_effects()
                     .into_iter()
                     .map(|markdown::Effect::OpenPath(path)| path)
                     .collect();
+                if let Some(tab) = self.tab_mut(id)
+                    && let Content::Document(document) = &mut tab.content
+                    && document.path != path
+                {
+                    document.path = path;
+                }
                 let opened = self.locate(id).map_or_else(Task::none, |(window, _)| {
                     self.open_from(paths, OpenFrom::Window(window))
                 });
@@ -4400,6 +4495,15 @@ impl Prev {
         {
             return task.map(move |message| Message::Pdf(id, message));
         }
+        if self
+            .locate(id)
+            .is_some_and(|(window, _)| !self.windows[&window].settings_open)
+            && let Some(task) = self
+                .markdown_mut(id)
+                .and_then(|m| m.scroll_key(&key, modifiers))
+        {
+            return task.map(move |message| Message::Markdown(id, message));
+        }
         match action {
             Some(action) => self.shortcut(id, action),
             None => {
@@ -4475,11 +4579,12 @@ impl Prev {
             let task = task.map(move |message| Message::Pdf(id, message));
             return Task::batch([task, self.with_pdf(id, |_| Task::none())]);
         }
-        if let Some(task) = self
-            .markdown_mut(id)
-            .and_then(|document| document.shortcut(action))
-        {
-            return task.map(move |message| Message::Markdown(id, message));
+        if let Some(document) = self.markdown_mut(id) {
+            let before = document.reading_preferences();
+            if let Some(task) = document.shortcut(action) {
+                self.save_markdown_preferences(id, before);
+                return task.map(move |message| Message::Markdown(id, message));
+            }
         }
         match self
             .images_mut(id)
@@ -4578,6 +4683,77 @@ impl Prev {
         }
     }
 
+    fn update_markdown(
+        &mut self,
+        id: DocId,
+        update: impl FnOnce(&mut MarkdownWindow) -> Task<markdown::Message>,
+    ) -> Task<Message> {
+        let Some(Content::Document(document)) = self.tab_mut(id).map(|tab| &mut tab.content) else {
+            return Task::none();
+        };
+        let Some(markdown) = document.markdown.as_deref_mut() else {
+            return Task::none();
+        };
+        let before = markdown.reading_preferences();
+        let task = update(markdown);
+        if document.path != markdown.path() {
+            document.path = markdown.path().to_path_buf();
+        }
+        self.save_markdown_preferences(id, before);
+        task.map(move |message| Message::Markdown(id, message))
+    }
+
+    fn save_markdown_preferences(&mut self, id: DocId, before: (u8, bool)) {
+        let Some((size, full)) = self
+            .markdown_mut(id)
+            .map(|window| window.reading_preferences())
+        else {
+            return;
+        };
+        if (size, full) == before {
+            return;
+        }
+        if size != before.0 {
+            self.settings.markdown_text_size = size;
+        }
+        if full != before.1 {
+            self.settings.markdown_full_width = full;
+        }
+        if !self.settings_unreadable && self.settings_error.is_none() {
+            self.save_settings();
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn non_pdf_bar_pressed(&self, doc: DocId) -> Task<Message> {
+        let Some((id, _)) = self.locate(doc) else {
+            return Task::none();
+        };
+        let window = &self.windows[&id];
+        if window.active_tab().id != doc || window.fullscreen || window.settings_open {
+            return Task::none();
+        }
+        with_live_title_bar(id, |handle| {
+            prev::title_bar_macos::reading_bar_pressed(handle);
+            Message::Nothing
+        })
+    }
+
+    #[cfg(target_os = "macos")]
+    fn non_pdf_share_menu(&self, doc: DocId) -> Task<Message> {
+        if let Some((id, _)) = self.locate(doc) {
+            let window = &self.windows[&id];
+            if !window.settings_open
+                && window.active_tab().id == doc
+                && let Some(surface) = window.surface
+                && window.active_tab().content.share_path(false).is_some()
+            {
+                prev::menu_macos::present_share_menu(surface);
+            }
+        }
+        Task::none()
+    }
+
     fn save_settings(&mut self) {
         self.settings_error = match &self.settings_path {
             Some(path) => self
@@ -4587,6 +4763,9 @@ impl Prev {
                 .map(|error| prev::fl!("settings-save-failed", error = error.to_string())),
             None => Some(prev::fl!("settings-no-location")),
         };
+        if self.settings_error.is_none() {
+            self.settings_unreadable = false;
+        }
     }
 
     pub fn title(&self, id: window::Id) -> String {
@@ -4802,6 +4981,7 @@ impl Prev {
                 .view_with(
                     side().map(|panel| panel.map(image_window::Message::Side)),
                     strip.map(|strip| strip.map(image_window::Message::Side)),
+                    window.size.width,
                 )
                 .map(move |message| Message::Image(doc, message)),
             Content::Document(Document {
@@ -4812,6 +4992,7 @@ impl Prev {
                     &self.theme,
                     side().map(|panel| panel.map(markdown::Message::Side)),
                     strip.map(|strip| strip.map(markdown::Message::Side)),
+                    window.size.width,
                 )
                 .map(move |message| Message::Markdown(doc, message)),
             Content::Document(document) => with_close(id, document_view(document)),
@@ -4857,7 +5038,7 @@ impl Prev {
             content: body,
         });
         let keep = may_keep(window);
-        let integrated = cfg!(target_os = "macos") && window.pdf_chrome();
+        let integrated = cfg!(target_os = "macos") && window.integrated_reading_bar();
         #[cfg(not(all(test, target_os = "macos")))]
         let body = ui::window_title_strip(
             window.title_bar,

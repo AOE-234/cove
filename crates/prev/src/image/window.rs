@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::ui::dir::column;
 use crate::{column, row};
 use bytes::Bytes;
 use iced::advanced::image::Allocation;
@@ -14,9 +13,9 @@ use iced::keyboard::{Key, Modifiers, key::Named};
 use iced::widget::image::Handle;
 use iced::widget::scrollable::{self, Direction};
 use iced::widget::{
-    Id, container, image, mouse_area, operation, scrollable as scroll, slider, space, text, toggler,
+    Id, container, mouse_area, operation, scrollable as scroll, slider, space, toggler,
 };
-use iced::{Center, Element, Fill, Length, Padding, Task};
+use iced::{Center, Element, Fill, Padding, Task};
 use prev_image::ImageFormat;
 use prev_image::decode::{Frame, decode_file};
 use prev_image::edit::{ColorAdjust, Operation};
@@ -36,19 +35,18 @@ use crate::pdf::window::{self as pdf_window, PdfWindow};
 use crate::shortcuts::Action;
 use crate::ui::button::Kind;
 use crate::ui::component::{self, Backdrop};
-use crate::ui::resize::{self, Drag, Width};
+use crate::ui::reading::{self as reading, document as reader};
+use crate::ui::resize::{Drag, Width};
 use crate::ui::{self, Icon, Type, icon, style};
 
+mod chrome;
 mod dnd;
 mod early;
 mod markup;
 
 const THUMBNAIL_SIZE: u32 = 480;
-const SIDEBAR_WIDTH: Width = Width::new(184.0, 140.0, 400.0);
+const SIDEBAR_WIDTH: Width = Width::new(132., 132., 132.);
 /// Space around a sidebar thumbnail: list padding and the frame.
-const SIDEBAR_THUMBNAIL_MARGIN: f32 =
-    2.0 * 12.0 + 2.0 * style::THUMBNAIL_RING + resize::HANDLE_WIDTH;
-/// Full images kept in memory around the current one, in each direction.
 const KEEP_AROUND: usize = 1;
 /// Animation frames kept on the GPU ahead of the one showing. iced draws
 /// nothing the first time it meets an image, so a frame shows only once it
@@ -153,6 +151,8 @@ pub struct LoadedImage {
     thumbnail: Handle,
     /// A downscaled copy made from `full` with the decode, and its level.
     reduced: Option<(u32, Handle)>,
+    transparent: bool,
+    revision: Option<editor::Revision>,
 }
 
 enum ItemState {
@@ -186,6 +186,8 @@ struct Shown {
     edited: Option<Arc<Frame>>,
     /// Generation of the edits in `edited`.
     kept_generation: u64,
+    /// A validated copy for formats the app cannot save in place.
+    exported_generation: u64,
     /// A downscaled copy made from the decode's own pixels with it, and
     /// its level, shown until that level is on the GPU.
     reduced: Option<(u32, Handle)>,
@@ -210,6 +212,7 @@ impl Shown {
             shown_generation: 0,
             edited: None,
             kept_generation: 0,
+            exported_generation: 0,
             full_rendering: None,
             frame_allocations: HashMap::new(),
             frames_pending: HashSet::new(),
@@ -285,6 +288,8 @@ struct Item {
     thumbnail_early: bool,
     /// The latest load of this image; results of older ones are dropped.
     load: u64,
+    /// Counts saved metadata edits and version restores for Share validation.
+    metadata_revision: u64,
 }
 
 /// A number for a new load of an image, never used before.
@@ -415,6 +420,34 @@ pub enum Message {
     Saved(usize, u64, Result<(), String>),
     TogglePanel(Panel),
     ToggleSelecting,
+    StartCrop,
+    TogglePlayback,
+    ApplyCrop,
+    CancelCrop,
+    Backdrop(chrome::Backdrop),
+    Named(bool),
+    #[cfg(target_os = "macos")]
+    ImageNamed(String),
+    #[cfg(target_os = "macos")]
+    ImageRename,
+    #[cfg(target_os = "macos")]
+    ImageRenamed(usize, u64, prev_pdf::worker::RenameMove),
+    #[cfg(target_os = "macos")]
+    RevealFile,
+    #[cfg(target_os = "macos")]
+    Share,
+    #[cfg(target_os = "macos")]
+    SharePrepared(chrome::ShareOrigin, Result<chrome::ShareCopy, String>),
+    #[cfg(target_os = "macos")]
+    BarPressed,
+    Tips(bool),
+    CopyImage,
+    Copied(Result<Frame, String>),
+    CopySvg,
+    Save,
+    Context(Option<iced::Point>),
+    AskRevert(Version),
+    CancelRevert,
     SizeWidth(String),
     SizeHeight(String),
     KeepProportions(bool),
@@ -423,9 +456,10 @@ pub enum Message {
     DescriptionChanged(String),
     SaveMetadata,
     RemoveLocation,
-    MetadataSaved(Result<(), String>),
+    MetadataSaved(u64, Result<(), String>),
     Revert(Version),
     Reverted(Result<(), String>),
+    VersionRestored(usize, u64, Result<(), String>),
     Export,
     /// Choices in prev's export dialog, before the save dialog.
     ExportFormat(&'static str),
@@ -436,6 +470,7 @@ pub enum Message {
     ExportAsIs,
     ExportChooseAgain,
     ExportTarget(Result<Option<dialog::SavedWithMenus>, String>),
+    ExportTargetFor(usize, u64, Result<Option<dialog::SavedWithMenus>, String>),
     Exported(usize, Option<u64>, Result<PathBuf, String>),
     /// Opens or closes the export button's menu.
     ExportMenu(bool),
@@ -514,6 +549,8 @@ pub struct ImageWindow {
     panel: Option<Panel>,
     panel_width: Width,
     selecting: bool,
+    cropping: bool,
+    chrome: chrome::State,
     selection: Option<Selection>,
     color: ColorAdjust,
     size_input: (String, String),
@@ -536,6 +573,7 @@ pub struct ImageWindow {
     saves_running: Vec<(usize, u64)>,
     /// Metadata writes under way.
     metadata_running: usize,
+    restoring: Option<(usize, u64)>,
     /// The last pixel save failed, and none has succeeded since.
     save_failed: bool,
     /// The window is closing or prev quitting: edits are written as soon
@@ -574,7 +612,12 @@ fn frame_handle(frame: &Frame) -> Handle {
 fn load(path: &Path, source: Source) -> Result<LoadedImage, String> {
     match source {
         Source::Svg => {
+            let identity = prev_store::atomic::FileIdentity::of_path(path)
+                .map_err(|error| error.to_string())?;
             let svg = Svg::parse_file(path).map_err(|error| error.describe())?;
+            identity
+                .require_at(path)
+                .map_err(|error| error.to_string())?;
             let (width, height) = svg.size();
             let scale = THUMBNAIL_SIZE as f32 / width.max(height).max(1.0);
             let thumbnail = svg.render(scale).map_err(|error| error.describe())?;
@@ -586,11 +629,20 @@ fn load(path: &Path, source: Source) -> Result<LoadedImage, String> {
                 thumbnail: rgba_handle(thumbnail.width, thumbnail.height, thumbnail.pixels.into()),
                 svg: Some(svg),
                 reduced: None,
+                transparent: true,
+                revision: Some(editor::Revision::new(identity)),
             })
         }
         Source::Raster(format) => {
+            let identity = prev_store::atomic::FileIdentity::of_path(path)
+                .map_err(|error| error.to_string())?;
             let decoded = decode_file(path, format).map_err(|error| error.describe())?;
-            Ok(loaded_raster(decoded))
+            identity
+                .require_at(path)
+                .map_err(|error| error.to_string())?;
+            let mut loaded = loaded_raster(decoded);
+            loaded.revision = Some(editor::Revision::new(identity));
+            Ok(loaded)
         }
     }
 }
@@ -598,6 +650,12 @@ fn load(path: &Path, source: Source) -> Result<LoadedImage, String> {
 /// A decoded raster image, ready to show.
 fn loaded_raster(decoded: prev_image::decode::Decoded) -> LoadedImage {
     let (width, height) = (decoded.width(), decoded.height());
+    let transparent = decoded.frames[0]
+        .pixels
+        .iter()
+        .skip(3)
+        .step_by(4)
+        .any(|alpha| *alpha < 255);
     let thumbnail = thumbnail_of(&decoded.frames[0]);
     let mut full = None;
     let frames = decoded
@@ -617,6 +675,8 @@ fn loaded_raster(decoded: prev_image::decode::Decoded) -> LoadedImage {
         svg: None,
         thumbnail,
         reduced: None,
+        transparent,
+        revision: None,
     }
 }
 
@@ -661,8 +721,6 @@ fn downscale(pixels: &Bytes, width: u32, height: u32, divisor: u32) -> Option<Ha
 }
 
 /// Between the details in the toolbar.
-const DETAILS_SEPARATOR: &str = "  ·  ";
-
 fn format_bytes(bytes: u64) -> String {
     match bytes {
         0..1_000_000 => crate::fl!(
@@ -721,6 +779,8 @@ impl ImageWindow {
             panel: None,
             panel_width: component::SIDE_SHEET_RESIZE,
             selecting: false,
+            cropping: false,
+            chrome: chrome::State::default(),
             selection: None,
             color: ColorAdjust::default(),
             size_input: (String::new(), String::new()),
@@ -735,6 +795,7 @@ impl ImageWindow {
             closing: false,
             saves_running: Vec::new(),
             metadata_running: 0,
+            restoring: None,
             save_failed: false,
             flushing: false,
             unsaved_prompt: false,
@@ -854,22 +915,35 @@ impl ImageWindow {
         }
     }
 
+    pub fn has_unsaved_metadata(&self) -> bool {
+        self.inspector.as_ref().is_some_and(|i| {
+            i.index == self.current
+                && (i.description != i.details.description.as_deref().unwrap_or_default()
+                    || i.keywords != i.details.keywords.join(", "))
+        })
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn show_unsaved_metadata_notice(&mut self) {
+        self.notice = Some(crate::fl!("reading-save-metadata-first"));
+    }
+
     #[cfg(target_os = "macos")]
     pub fn share_status(&self) -> crate::share_macos::ShareStatus {
         let editor = self.shown().and_then(|s| s.editor.as_ref());
         crate::share_macos::ShareStatus {
             edited: editor.map_or(0, |e| e.generation),
             saved: editor.map_or(0, |e| e.saved_generation),
-            draft: self.inspector.as_ref().is_some_and(|i| {
-                i.index == self.current
-                    && (i.description != i.details.description.as_deref().unwrap_or_default()
-                        || i.keywords != i.details.keywords.join(", "))
-            }) || self.markup().is_some_and(|markup| {
-                // Markup counts as missing from the file even once
-                // exported, as the export may have gone to another file.
-                markup.window.has_annotations() || markup.window.is_typing()
-            }),
-            stale: false,
+            draft: self.has_unsaved_metadata()
+                || self.markup().is_some_and(|markup| {
+                    // Markup counts as missing from the file even once
+                    // exported, as the export may have gone to another file.
+                    markup.window.has_annotations() || markup.window.is_typing()
+                }),
+            stale: self
+                .shown()
+                .and_then(|shown| shown.image.revision.as_ref())
+                .is_some_and(|revision| !revision.matches(self.current_path())),
         }
     }
 
@@ -913,6 +987,9 @@ impl ImageWindow {
         if self.discarded {
             return SaveState::Saved;
         }
+        if self.unwritable_edits().is_some() {
+            return SaveState::Failed;
+        }
         let mut state = SaveState::Saved;
         for (_, _, drawn, rendering) in self.unsaved_rendering() {
             if self.save_failed {
@@ -927,6 +1004,19 @@ impl ImageWindow {
             };
         }
         state
+    }
+
+    fn unwritable_edits(&self) -> Option<usize> {
+        self.items.iter().position(|item| {
+            let (Source::Raster(format), ItemState::Loaded(shown)) = (item.source, &item.state)
+            else {
+                return false;
+            };
+            SaveFormat::for_saving(format, false).is_none()
+                && shown.editor.as_ref().is_some_and(|editor| {
+                    !editor.is_saved() && shown.exported_generation < editor.generation
+                })
+        })
     }
 
     /// For a window about to close, or prev about to quit: writes every
@@ -955,6 +1045,11 @@ impl ImageWindow {
     /// Asks whether to close without the edits prev could not write,
     /// offering to export a copy that holds them.
     pub fn settle_tab(&mut self) -> Task<Message> {
+        self.cancel_crop();
+        self.overflow_open = false;
+        self.chrome.name = None;
+        self.chrome.context = None;
+        self.chrome.filmstrip_overlay = false;
         self.with_markup(|pdf, _| {
             if let Some(viewer) = pdf.viewer() {
                 viewer.interrupt_hand_drag();
@@ -1015,7 +1110,12 @@ impl ImageWindow {
         let (width, height) = self.items.get(self.current)?.size?;
         let image = (width as f32, height as f32);
         let viewport = (self.view.2, self.view.3);
-        let zoom = view::resolve_zoom(self.fit, image, viewport);
+        let zoom_view = if self.fit == Fit::Fit {
+            ((viewport.0 - 48.).max(1.), (viewport.1 - 48.).max(1.))
+        } else {
+            viewport
+        };
+        let zoom = view::resolve_zoom(self.fit, image, zoom_view);
         Some(view::place(image, zoom, viewport))
     }
 
@@ -1220,7 +1320,11 @@ impl ImageWindow {
             Message::Canvas(event) => self.canvas_event(event),
             Message::Select(index) => self.select(index),
             Message::ToggleSidebar => {
-                self.sidebar = !self.sidebar;
+                if self.chrome.narrow.get() {
+                    self.chrome.filmstrip_overlay = !self.chrome.filmstrip_overlay;
+                } else {
+                    self.sidebar = !self.sidebar;
+                }
                 Task::none()
             }
             Message::ZoomIn | Message::ZoomOut | Message::FitToWindow | Message::FitWidth
@@ -1255,7 +1359,10 @@ impl ImageWindow {
                 self.fit = Fit::Fit;
                 self.schedule()
             }
-            Message::ToggleMarkup => self.toggle_markup(),
+            Message::ToggleMarkup => {
+                self.cancel_crop();
+                self.toggle_markup()
+            }
             Message::Undo | Message::Redo => {
                 let redo = matches!(message, Message::Redo);
                 match self.with_markup(|window, _| {
@@ -1285,7 +1392,11 @@ impl ImageWindow {
                         Task::none()
                     }
                     pdf_window::UnsavedChoice::Export => {
-                        let first = self.unsaved().next().map(|(index, _, _)| index);
+                        let first = self
+                            .unsaved()
+                            .next()
+                            .map(|(index, _, _)| index)
+                            .or_else(|| self.unwritable_edits());
                         match first {
                             Some(index) => Task::batch([self.select(index), self.export()]),
                             None => Task::none(),
@@ -1385,7 +1496,19 @@ impl ImageWindow {
                         if self.unsaved().next().is_none() {
                             self.flushing = false;
                         }
-                        return self.refresh_inspector();
+                        let refresh = self.refresh_inspector();
+                        let later = self.shown_mut(index).and_then(|shown| {
+                            let editor = shown.editor.as_ref()?;
+                            (!editor.is_saved()
+                                && shown
+                                    .edited
+                                    .as_ref()
+                                    .is_some_and(|_| shown.kept_generation == editor.generation))
+                            .then_some(editor.generation)
+                        });
+                        let save = later
+                            .map_or_else(Task::none, |generation| self.autosave(index, generation));
+                        return Task::batch([refresh, save]);
                     }
                     Err(error) => self.notice = Some(error),
                 }
@@ -1396,6 +1519,7 @@ impl ImageWindow {
                 if edits && self.panel != Some(panel) && !self.editable() {
                     return Task::none();
                 }
+                self.overflow_open = false;
                 self.panel = if self.panel == Some(panel) {
                     None
                 } else {
@@ -1420,6 +1544,27 @@ impl ImageWindow {
                     None => Task::none(),
                 }
             }
+            Message::StartCrop
+            | Message::TogglePlayback
+            | Message::ApplyCrop
+            | Message::CancelCrop
+            | Message::Backdrop(_)
+            | Message::Named(_)
+            | Message::Tips(_)
+            | Message::CopyImage
+            | Message::Copied(_)
+            | Message::CopySvg
+            | Message::Save
+            | Message::Context(_)
+            | Message::AskRevert(_)
+            | Message::CancelRevert => self.update_chrome(message),
+            #[cfg(target_os = "macos")]
+            Message::ImageNamed(_)
+            | Message::ImageRename
+            | Message::ImageRenamed(_, _, _)
+            | Message::RevealFile => self.update_name(message),
+            #[cfg(target_os = "macos")]
+            Message::Share | Message::SharePrepared(..) | Message::BarPressed => Task::none(),
             Message::ToggleSelecting => {
                 if !self.selecting && !self.editable() {
                     return Task::none();
@@ -1481,7 +1626,11 @@ impl ImageWindow {
                 Task::none()
             }
             Message::SaveMetadata => {
-                let Some(inspector) = &self.inspector else {
+                let Some(inspector) = self
+                    .inspector
+                    .as_ref()
+                    .filter(|inspector| inspector.index == self.current && inspector.writable_xmp)
+                else {
                     return Task::none();
                 };
                 let keywords: Vec<String> = inspector
@@ -1500,29 +1649,43 @@ impl ImageWindow {
             Message::RemoveLocation => self.metadata_edit(|bytes| {
                 metadata::remove_location(bytes).map_err(|error| error.describe())
             }),
-            Message::MetadataSaved(result) => {
+            Message::MetadataSaved(load, result) => {
                 self.metadata_running = self.metadata_running.saturating_sub(1);
-                if let Err(error) = result {
-                    self.notice = Some(error);
+                match result {
+                    Ok(()) => {
+                        if let Some(item) = self.items.iter_mut().find(|item| item.load == load) {
+                            item.metadata_revision += 1;
+                        }
+                    }
+                    Err(error) => {
+                        self.notice = Some(error);
+                    }
                 }
                 self.refresh_inspector()
             }
             Message::Revert(version) => {
-                let path = self.items[self.current].path.clone();
-                Task::perform(
-                    spawn(move || {
-                        let store = VersionStore::default_location()
-                            .ok_or_else(|| crate::fl!("image-no-version-store"))?;
-                        store.restore(&path, &version).map_err(|error| {
-                            crate::fl!("image-revert-failed", error = error.to_string())
-                        })
-                    }),
-                    |result| {
-                        Message::Reverted(
-                            result.unwrap_or_else(|_| Err(crate::fl!("image-reverting-stopped"))),
-                        )
-                    },
-                )
+                self.chrome.revert = None;
+                self.revert_version(version)
+            }
+            Message::VersionRestored(index, load, result) => {
+                if self.restoring != Some((index, load)) {
+                    return Task::none();
+                }
+                self.restoring = None;
+                self.metadata_running = self.metadata_running.saturating_sub(1);
+                if let Err(error) = result {
+                    self.notice = Some(error);
+                    return Task::none();
+                }
+                if let Some(item) = self.items.get_mut(index).filter(|item| item.load == load) {
+                    item.metadata_revision += 1;
+                    item.state = ItemState::Waiting;
+                    item.early = None;
+                    if index == self.current {
+                        self.cancel_crop();
+                    }
+                }
+                Task::batch([self.load_next(), self.refresh_inspector()])
             }
             Message::Reverted(result) => {
                 if let Err(error) = result {
@@ -1536,6 +1699,8 @@ impl ImageWindow {
                 Task::batch([self.load_next(), self.refresh_inspector()])
             }
             Message::ToggleOverflow => {
+                self.chrome.name = None;
+                self.chrome.context = None;
                 self.overflow_open = !self.overflow_open;
                 Task::none()
             }
@@ -1543,7 +1708,11 @@ impl ImageWindow {
                 self.export_menu = open;
                 Task::none()
             }
-            Message::Print => self.print(),
+            Message::Print => {
+                self.overflow_open = false;
+                self.chrome.context = None;
+                self.print()
+            }
             Message::PrintFinished(result) => {
                 if let Err(error) = result {
                     self.notice = Some(error);
@@ -1566,7 +1735,16 @@ impl ImageWindow {
                 self.notice = None;
                 Task::none()
             }
-            Message::Export => self.export(),
+            Message::Export => {
+                self.overflow_open = false;
+                self.export()
+            }
+            Message::ExportTargetFor(index, load, result) => {
+                if index != self.current || self.items[index].load != load {
+                    return Task::none();
+                }
+                self.update(Message::ExportTarget(result))
+            }
             Message::ExportTarget(Ok(Some((chosen, _)))) => {
                 let Some(choice) = self.export_choice.clone() else {
                     return Task::none();
@@ -1656,12 +1834,25 @@ impl ImageWindow {
     }
 
     fn select(&mut self, index: usize) -> Task<Message> {
+        #[cfg(target_os = "macos")]
+        if self.chrome.rename_target.is_some() {
+            return Task::none();
+        }
         if index >= self.items.len() || index == self.current {
             return Task::none();
         }
+        let commit = self.settle_tab();
+        self.chrome.revert = None;
+        self.pending_export = None;
+        if let Some(choice) = &mut self.export_choice {
+            choice.open = false;
+        }
+        self.inspector = None;
+        if self.panel != Some(Panel::Inspector) {
+            self.panel = None;
+        }
         self.current = index;
         self.fit = Fit::Fit;
-        self.selection = None;
         let frames = self.restart_animation();
         // Sidebar entries share one height, so scrolling proportionally keeps
         // the current one fully in view.
@@ -1674,6 +1865,7 @@ impl ImageWindow {
             },
         );
         Task::batch([
+            commit,
             self.load_next(),
             self.schedule(),
             follow,
@@ -1684,6 +1876,7 @@ impl ImageWindow {
 
     fn restart_animation(&mut self) -> Task<Message> {
         self.frame = 0;
+        self.chrome.playing = None;
         self.next_frame = self
             .shown()
             .filter(|shown| shown.image.frames.len() > 1)
@@ -1979,6 +2172,10 @@ impl ImageWindow {
             self.notice = Some(crate::fl!("image-marked-no-edit"));
             return Task::none();
         }
+        if !self.editable() {
+            self.cancel_crop();
+            return Task::none();
+        }
         let index = self.current;
         let selection = self.selection;
         let size_input = self.size_input.clone();
@@ -2242,7 +2439,13 @@ impl ImageWindow {
         let (Some(editor), Some(frame)) = (&shown.editor, &shown.edited) else {
             return Task::none();
         };
-        if editor.generation != generation || editor.is_saved() {
+        if editor.generation != generation
+            || editor.is_saved()
+            || self
+                .saves_running
+                .iter()
+                .any(|(running, _)| *running == index)
+        {
             return Task::none();
         }
         let Some(save_format) = SaveFormat::for_saving(format, false) else {
@@ -2256,11 +2459,16 @@ impl ImageWindow {
             });
             return Task::none();
         };
+        let Some(revision) = shown.image.revision.clone() else {
+            return Task::none();
+        };
         let keep_original = !editor.original_kept;
         let frame = Arc::clone(frame);
         self.saves_running.push((index, generation));
         Task::perform(
-            spawn(move || editor::save_in_place(&path, &frame, save_format, keep_original)),
+            spawn(move || {
+                editor::save_revision(&revision, &path, &frame, save_format, keep_original)
+            }),
             move |result| {
                 Message::Saved(
                     index,
@@ -2275,25 +2483,66 @@ impl ImageWindow {
         &mut self,
         edit: impl FnOnce(Vec<u8>) -> Result<Vec<u8>, String> + Send + 'static,
     ) -> Task<Message> {
+        if self
+            .restoring
+            .is_some_and(|(index, _)| index == self.current)
+        {
+            return Task::none();
+        }
+        #[cfg(target_os = "macos")]
+        if self.chrome.rename_target.is_some() {
+            return Task::none();
+        }
         let index = self.current;
+        let load = self.items[index].load;
         let path = self.items[index].path.clone();
+        let Some(revision) = self.shown().and_then(|shown| shown.image.revision.clone()) else {
+            return Task::none();
+        };
         let keep_original = self
             .shown()
             .and_then(|shown| shown.editor.as_ref())
             .is_none_or(|editor| !editor.original_kept);
-        if let Some(editor) = self
-            .shown_mut(index)
-            .and_then(|shown| shown.editor.as_mut())
-        {
-            editor.original_kept = true;
-        }
         // Closing and quitting wait for it.
         self.metadata_running += 1;
         Task::perform(
-            spawn(move || editor::edit_metadata(&path, keep_original, edit)),
-            |result| {
+            spawn(move || revision.write(&path, keep_original, edit)),
+            move |result| {
                 Message::MetadataSaved(
+                    load,
                     result.unwrap_or_else(|_| Err(crate::fl!("image-saving-stopped"))),
+                )
+            },
+        )
+    }
+
+    fn revert_version(&mut self, version: Version) -> Task<Message> {
+        if !self.can_revert() {
+            return Task::none();
+        }
+        let index = self.current;
+        let item = &self.items[index];
+        let load = item.load;
+        let path = item.path.clone();
+        let Some(revision) = self.shown().and_then(|shown| shown.image.revision.clone()) else {
+            return Task::none();
+        };
+        self.restoring = Some((index, load));
+        self.metadata_running += 1;
+        Task::perform(
+            spawn(move || {
+                let store = VersionStore::default_location()
+                    .ok_or_else(|| crate::fl!("image-no-version-store"))?;
+                let bytes = store.contents(&path, &version).map_err(|error| {
+                    crate::fl!("image-revert-failed", error = error.to_string())
+                })?;
+                revision.write(&path, true, |_| Ok(bytes))
+            }),
+            move |result| {
+                Message::VersionRestored(
+                    index,
+                    load,
+                    result.unwrap_or_else(|_| Err(crate::fl!("image-reverting-stopped"))),
                 )
             },
         )
@@ -2359,9 +2608,11 @@ impl ImageWindow {
             .map_or("png", |choice| choice.format.as_str());
         let name =
             name.unwrap_or_else(|| editor::export_name(&self.items[self.current].path, format));
+        let index = self.current;
+        let load = self.items[index].load;
         Task::perform(
             dialog::save_file_with_menus(crate::fl!("export-title"), name, folder, Vec::new()),
-            Message::ExportTarget,
+            move |result| Message::ExportTargetFor(index, load, result),
         )
     }
 
@@ -2399,6 +2650,7 @@ impl ImageWindow {
             return Task::none();
         };
         let generation = shown.editor.as_ref().map(|editor| editor.generation);
+        let revision = shown.image.revision.clone();
         if self
             .markup()
             .is_some_and(|markup| markup.window.has_annotations() || markup.window.is_typing())
@@ -2412,7 +2664,8 @@ impl ImageWindow {
         Task::perform(
             spawn(move || {
                 let frame = frame.draw();
-                editor::export(&original, &frame, &path, format).map(|()| path)
+                editor::export_revision(&original, &frame, &path, format, revision.as_ref())
+                    .map(|()| path)
             }),
             move |result| {
                 Message::Exported(
@@ -2428,15 +2681,17 @@ impl ImageWindow {
         if let Ok(path) = &result
             && let Some(generation) = generation
             && let Some(item) = self.items.get_mut(index)
-            && crate::saving::same_file(path, &item.path)
             && let ItemState::Loaded(shown) = &mut item.state
             && let Some(editor) = &mut shown.editor
         {
-            editor.saved_generation = editor.saved_generation.max(generation);
-            editor.original_kept = true;
-            if self.unsaved().next().is_none() {
-                self.save_failed = false;
-                self.flushing = false;
+            shown.exported_generation = shown.exported_generation.max(generation);
+            if crate::saving::same_file(path, &item.path) {
+                editor.saved_generation = editor.saved_generation.max(generation);
+                editor.original_kept = true;
+                if self.unsaved().next().is_none() {
+                    self.save_failed = false;
+                    self.flushing = false;
+                }
             }
         }
         self.notice = Some(match result {
@@ -2543,7 +2798,12 @@ impl ImageWindow {
     /// Whether the image shown can be edited: not an SVG drawing or an
     /// animation.
     fn editable(&self) -> bool {
-        self.shown().is_some_and(Shown::is_editable)
+        #[cfg(target_os = "macos")]
+        if self.chrome.rename_target.is_some() {
+            return false;
+        }
+        self.restoring.is_none_or(|(i, _)| i != self.current)
+            && self.shown().is_some_and(Shown::is_editable)
     }
 
     /// Whether the current photo can be edited right now (full decode loaded,
@@ -2557,7 +2817,7 @@ impl ImageWindow {
             return Some(self.close_choice(CloseChoice::Cancel));
         }
         if action == Action::ShowMarkup {
-            return Some(self.toggle_markup());
+            return Some(self.update(Message::ToggleMarkup));
         }
         // The image prints with its markup, not the markup's page.
         if action == Action::Print {
@@ -2601,7 +2861,7 @@ impl ImageWindow {
             Action::LastPage => self.select(self.items.len() - 1),
             Action::RotateLeft => self.edit(Edit::RotateLeft),
             Action::RotateRight => self.edit(Edit::RotateRight),
-            Action::Crop => self.edit(Edit::Crop),
+            Action::Crop => self.update(Message::StartCrop),
             Action::Undo => self.edit(Edit::Undo),
             Action::Redo => self.edit(Edit::Redo),
             Action::AdjustColor => self.update(Message::TogglePanel(Panel::AdjustColor)),
@@ -2612,6 +2872,9 @@ impl ImageWindow {
                 self.overflow_open = false;
                 Task::none()
             }
+            Action::Escape if self.chrome.revert.is_some() => self.update(Message::CancelRevert),
+            Action::Escape if self.chrome.tips => self.update(Message::Tips(false)),
+            Action::Escape if self.cropping => self.update(Message::CancelCrop),
             Action::Escape if self.selection.is_some() || self.selecting => {
                 self.selection = None;
                 self.selecting = false;
@@ -2634,10 +2897,18 @@ impl ImageWindow {
         {
             return Some(task.map(markup::wrap(index)));
         }
+        if modifiers.command()
+            && !modifiers.shift()
+            && !modifiers.alt()
+            && matches!(key.as_ref(), Key::Character("s" | "S"))
+        {
+            return Some(self.update(Message::Save));
+        }
         if modifiers.control() || modifiers.alt() || modifiers.logo() {
             return None;
         }
         match key.as_ref() {
+            Key::Named(Named::Enter) if self.cropping => Some(self.update(Message::ApplyCrop)),
             Key::Named(Named::ArrowRight | Named::ArrowDown | Named::PageDown) => {
                 Some(self.select(self.current + 1))
             }
@@ -2656,7 +2927,7 @@ impl ImageWindow {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        self.view_with(None, None)
+        self.view_with(None, None, 1040.)
     }
 
     /// The window, with `side` in the place of a panel on the right: the
@@ -2665,7 +2936,9 @@ impl ImageWindow {
         &'a self,
         side: Option<Element<'a, Message>>,
         strip: Option<Element<'a, Message>>,
+        width: f32,
     ) -> Element<'a, Message> {
+        self.chrome.narrow.set(width < 640.);
         let index = self.current;
         if let Some(parts) = self.markup_parts() {
             let wrap = markup::wrap(index);
@@ -2696,6 +2969,8 @@ impl ImageWindow {
                         self.selecting && self.editable(),
                         self.selection.filter(|_| self.editable()),
                     )
+                    .shadow(!self.transparent() && self.backdrop() != chrome::Backdrop::Check)
+                    .cropping(self.cropping)
                     .device_scale(self.device_scale),
                 )
                 .id(self.canvas_id.clone())
@@ -2714,18 +2989,7 @@ impl ImageWindow {
     }
 
     pub fn tab_strip_visible(&self) -> bool {
-        !component::floating_bars_enabled() || self.bars_shown()
-    }
-
-    fn bars_shown(&self) -> bool {
-        self.pointer_inside
-            || self.overflow_open
-            || self.export_menu
-            || self.pending_export.is_some()
-            || self.export_dialog_open()
-            || self.close_prompt
-            || self.unsaved_prompt
-            || self.markup_holds_bars()
+        true
     }
 
     /// The window around `canvas`: bars, sidebar, panel, notices and
@@ -2739,42 +3003,51 @@ impl ImageWindow {
         strip: Option<Element<'a, Message>>,
     ) -> Element<'a, Message> {
         let bottom = markup_bar.is_some();
-        // The panels keep their sides in every language.
+        let canvas = self.with_canvas_chrome(canvas);
         let mut content = iced::widget::Row::new().height(Fill);
-        if self.sidebar && self.items.len() > 1 {
-            content = content
-                .push(below_bars(
-                    ui::enter::from_left(
-                        container(self.sidebar_view())
-                            .clip(true)
-                            .width(self.sidebar_width.value)
-                            .height(Fill)
-                            .style(style::chrome),
-                    ),
-                    bottom,
-                ))
-                .push(below_bars(
-                    resize::handle(Message::SidebarResized).into(),
-                    bottom,
-                ));
+        if self.sidebar && self.items.len() > 1 && !self.chrome.narrow.get() {
+            content = content.push(
+                container(self.sidebar_view())
+                    .clip(true)
+                    .width(self.sidebar_width.value)
+                    .height(Fill)
+                    .style(ui::reading::paper),
+            );
         }
+        let canvas =
+            if self.chrome.narrow.get() && self.chrome.filmstrip_overlay && self.items.len() > 1 {
+                iced::widget::stack![
+                    mouse_area(canvas).on_press(Message::ToggleSidebar),
+                    container(self.sidebar_view())
+                        .width(132)
+                        .height(Fill)
+                        .style(ui::reading::menu_surface),
+                ]
+                .into()
+            } else {
+                canvas
+            };
         content = content.push(canvas);
-        let shown = self.bars_shown();
-        let top = iced::widget::column![self.toolbar(), strip.unwrap_or_else(|| space().into())];
-        let bars = component::window_bars(top.into(), markup_bar, content.into(), shown);
-        // The panels on the right run the window's whole height, and the
-        // bars end where they begin.
-        let mut window = iced::widget::Row::new().push(bars).height(Fill);
+        let mut window = iced::widget::column![self.toolbar()];
+        if let Some(strip) = strip {
+            window = window.push(strip);
+        }
+        if let Some(markup_bar) = markup_bar {
+            window = window.push(markup_bar);
+        }
         if let Some(panel) = self.panel {
-            window = window.push(self.panel_view(panel));
+            content = content.push(Element::new(ui::bound::Bound::new(
+                (self.current, self.items[self.current].load),
+                self.panel_view(panel),
+            )));
         }
         if let Some(side) = side {
-            window = window.push(side);
+            content = content.push(side);
         }
-        let page = container(window)
+        let page = container(window.push(content))
             .width(Fill)
             .height(Fill)
-            .style(style::surface);
+            .style(ui::reading::paper);
         let page: Element<'_, Message> = match self.notice.as_ref() {
             Some(notice) => {
                 component::snackbar_above_bar(page, notice, Message::DismissNotice, bottom)
@@ -2796,6 +3069,7 @@ impl ImageWindow {
         } else {
             page
         };
+        let page = self.with_reading_dialog(page);
         iced::widget::stack![page, overlay].into()
     }
 
@@ -2885,407 +3159,17 @@ impl ImageWindow {
 
     /// The toolbar, with groups that do not fit the window's width in a
     /// "More" menu at its end.
-    fn toolbar(&self) -> Element<'_, Message> {
-        let bar = ui::reading::document_toolbar(iced::widget::responsive(move |size| {
-            self.toolbar_at(size.width)
-        }));
-        // A press belongs to the photo that supplied the controls, including after a reload.
-        ui::bound::Bound::new((self.current, self.items[self.current].load), bar).into()
-    }
-
-    fn toolbar_at<'a>(&'a self, width: f32) -> Element<'a, Message> {
-        let _fixed = crate::ui::dir::fixed();
-        let item = &self.items[self.current];
-        let mut details = item
-            .size
-            .map(|(width, height)| crate::fl!("image-dimensions", width = width, height = height))
-            .unwrap_or_default();
-        let shown = self.shown();
-        if let Some(shown) = shown
-            && shown.image.frames.len() > 1
-        {
-            details.push_str(DETAILS_SEPARATOR);
-            details.push_str(&crate::fl!(
-                "image-frame-position",
-                current = (self.frame + 1),
-                total = shown.image.frames.len()
-            ));
-        }
-        if self.items.len() > 1 {
-            details.push_str(DETAILS_SEPARATOR);
-            details.push_str(&crate::fl!(
-                "image-position",
-                current = (self.current + 1),
-                total = self.items.len()
-            ));
-        }
-        if let Some(editor) = shown.and_then(|shown| shown.editor.as_ref())
-            && !editor.is_saved()
-        {
-            details.push_str(DETAILS_SEPARATOR);
-            details.push_str(&crate::fl!("image-edited"));
-        }
-        let preparing = self.is_early_preview();
-        let markable = self.can_edit_current();
-        let marked = self.marked();
-        let editable = markable && !marked;
-        let editor = shown
-            .and_then(|shown| shown.editor.as_ref())
-            .filter(|_| !marked);
-        let when = |glyph: Icon, label: String, enabled: bool, message: Message| {
-            ui::reading::document_tool(glyph, label, false, enabled.then_some(message))
-        };
-        let panel = |glyph: Icon, label: String, which: Panel| {
-            ui::reading::document_tool(
-                glyph,
-                label,
-                self.panel == Some(which),
-                Some(Message::TogglePanel(which)),
-            )
-        };
-        // Tools that change pixels, for images that can be edited.
-        let edit_panel = |glyph: Icon, label: String, which: Panel| {
-            if markable {
-                panel(glyph, label, which)
-            } else {
-                component::tool(glyph, label, None)
-            }
-        };
-        let is_svg = matches!(self.items[self.current].source, Source::Svg);
-        use component::{DIVIDER_WIDTH, TOOL_WIDTH};
-        let tools = |count: f32| count * TOOL_WIDTH + (count - 1.0) * 4.0;
-        // Each slot: its content, its width, when it moves into "More", and
-        // whether a divider goes before it in the bar.
-        let mut slots: Vec<(Element<'_, Message>, f32, Option<u8>, bool)> = Vec::new();
-        // Open, and the sidebar's button when there are images to list.
-        let mut start = vec![ui::open_file(Message::Open)];
-        if self.items.len() > 1 {
-            start.push(ui::reading::document_tool(
-                if self.sidebar {
-                    Icon::LeftPanelClose
-                } else {
-                    Icon::LeftPanelOpen
-                },
-                crate::fl!("image-sidebar"),
-                self.sidebar,
-                Some(Message::ToggleSidebar),
-            ));
-        }
-        let start_width = tools(start.len() as f32);
-        slots.push((
-            row![component::group(start), component::toolbar_divider()]
-                .spacing(8)
-                .align_y(Center)
-                .into(),
-            start_width + DIVIDER_WIDTH + 8.0,
-            None,
-            false,
-        ));
-        // As in the PDF toolbar: what is shown and the view on the left,
-        // editing, panels and export on the right.
-        let details_width = ui::font::measure(&details, Type::BodyMedium).ceil() + 8.0;
-        slots.push((
-            row![
-                ui::styled(details, Type::BodyMedium)
-                    .style(style::on_surface_variant)
-                    .wrapping(text::Wrapping::None),
-                component::toolbar_divider(),
-            ]
-            .spacing(8)
-            .align_y(Center)
-            .into(),
-            details_width + DIVIDER_WIDTH + 8.0,
-            Some(0),
-            false,
-        ));
-        if preparing {
-            let label = crate::fl!("image-preparing");
-            let label_width = ui::font::measure(&label, Type::LabelMedium).ceil() + 16.0;
-            slots.push((
-                container(
-                    ui::styled(label, Type::LabelMedium)
-                        .style(style::on_surface_variant)
-                        .wrapping(text::Wrapping::None),
-                )
-                .padding([3, 8])
-                .style(|theme| {
-                    container::Style::default()
-                        .background(ui::reading::field(theme))
-                        .border(iced::border::rounded(6))
-                })
-                .into(),
-                label_width,
-                None,
-                false,
-            ));
-        }
-        let zoom = self.markup_zoom().unwrap_or(self.zoom());
-        slots.push((
-            component::group([
-                component::tool(
-                    Icon::ZoomOut,
-                    crate::fl!("image-zoom-out"),
-                    Some(Message::ZoomOut),
-                ),
-                ui::styled(
-                    crate::fl!("image-zoom", percent = ((zoom * 100.0).round() as i64)),
-                    Type::LabelLarge,
-                )
-                .width(48)
-                .align_x(Center)
-                .into(),
-                component::tool(
-                    Icon::ZoomIn,
-                    crate::fl!("image-zoom-in"),
-                    Some(Message::ZoomIn),
-                ),
-            ]),
-            TOOL_WIDTH * 2.0 + 48.0 + 8.0,
-            Some(4),
-            false,
-        ));
-        let fitted = match self.markup() {
-            Some(markup) => markup.window.fits_page(),
-            None => self.fit == Fit::Fit,
-        };
-        slots.push((
-            component::group([
-                ui::reading::document_tool(
-                    Icon::FitPage,
-                    crate::fl!("image-fit"),
-                    fitted,
-                    Some(Message::FitToWindow),
-                ),
-                component::toggle_tool(
-                    Icon::OneToOne,
-                    crate::fl!("image-actual-size"),
-                    !fitted && (zoom - 1.0).abs() < 0.005,
-                    Message::ActualSize,
-                ),
-            ]),
-            tools(2.0),
-            Some(1),
-            false,
-        ));
-        let right = slots.len();
-        // Undo and redo act on the markup while there is some, and give
-        // way to the markup bar's own.
-        let markup_bar = self
-            .markup()
-            .is_some_and(|markup| markup.window.markup_bar_shown());
-        // Their room stays, so the bar does not shift as the markup bar
-        // comes and goes; they sit between Export and the bar's own
-        // buttons, as in a PDF window.
-        let undo: Element<'a, Message> = if markup_bar {
-            space().width(tools(2.0)).into()
-        } else {
-            let (can_undo, can_redo) = match self.markup() {
-                Some(markup) => markup.window.can_undo(),
-                None => (
-                    editor.is_some_and(|editor| editor.stack.can_undo()),
-                    editor.is_some_and(|editor| editor.stack.can_redo()),
-                ),
-            };
-            component::group([
-                when(
-                    Icon::Undo,
-                    crate::fl!("image-undo"),
-                    can_undo,
-                    Message::Undo,
-                ),
-                when(
-                    Icon::Redo,
-                    crate::fl!("image-redo"),
-                    can_redo,
-                    Message::Redo,
-                ),
-            ])
-        };
-        slots.push((
-            component::group([
-                when(
-                    Icon::RotateLeft,
-                    crate::fl!("image-rotate-left"),
-                    editable,
-                    Message::Edit(Edit::RotateLeft),
-                ),
-                when(
-                    Icon::RotateRight,
-                    crate::fl!("image-rotate-right"),
-                    editable,
-                    Message::Edit(Edit::RotateRight),
-                ),
-                when(
-                    Icon::Flip,
-                    crate::fl!("image-flip-horizontal"),
-                    editable,
-                    Message::Edit(Edit::FlipHorizontal),
-                ),
-                when(
-                    Icon::FlipVertical,
-                    crate::fl!("image-flip-vertical"),
-                    editable,
-                    Message::Edit(Edit::FlipVertical),
-                ),
-            ]),
-            tools(4.0),
-            Some(2),
-            false,
-        ));
-        slots.push((
-            component::group([
-                if markable {
-                    component::toggle_tool(
-                        Icon::HighlightAlt,
-                        crate::fl!("image-select"),
-                        self.selecting,
-                        Message::ToggleSelecting,
-                    )
-                } else {
-                    component::tool(Icon::HighlightAlt, crate::fl!("image-select"), None)
-                },
-                when(
-                    Icon::Crop,
-                    crate::fl!("image-crop"),
-                    editable && self.selection.is_some(),
-                    Message::Edit(Edit::Crop),
-                ),
-            ]),
-            tools(2.0),
-            Some(3),
-            false,
-        ));
-        slots.push((
-            component::group([
-                edit_panel(
-                    Icon::Resize,
-                    crate::fl!("image-adjust-size-tool"),
-                    Panel::AdjustSize,
-                ),
-                edit_panel(
-                    Icon::Tune,
-                    crate::fl!("image-adjust-color-tool"),
-                    Panel::AdjustColor,
-                ),
-                panel(Icon::Info, crate::fl!("image-inspector"), Panel::Inspector),
-                ui::reading::document_tool(
-                    Icon::SmartToy,
-                    crate::fl!("assistant-title"),
-                    self.assistant_shown,
-                    Some({
-                        #[cfg(target_os = "macos")]
-                        {
-                            Message::OpenReadingAssistant
-                        }
-                        #[cfg(not(target_os = "macos"))]
-                        {
-                            Message::ToggleAssistant
-                        }
-                    }),
-                ),
-                if markable {
-                    ui::reading::document_tool(
-                        Icon::EditDocument,
-                        crate::fl!("image-markup"),
-                        self.markup()
-                            .is_some_and(|markup| markup.window.markup_bar_shown()),
-                        Some(Message::ToggleMarkup),
-                    )
-                } else {
-                    ui::reading::document_tool(
-                        Icon::EditDocument,
-                        crate::fl!("image-markup"),
-                        false,
-                        None,
-                    )
-                },
-            ]),
-            DIVIDER_WIDTH + tools(5.0) + 8.0,
-            Some(5),
-            true,
-        ));
-        slots.push((
-            ui::export::menu(
-                crate::fl!("image-export"),
-                (markable || is_svg).then_some(Message::Export),
-                shown.is_some().then_some(Message::Print),
-                self.export_menu,
-                Message::ExportMenu,
-            ),
-            component::TOOL_WIDTH,
-            Some(6),
-            false,
-        ));
-        slots.push((undo, tools(2.0), None, false));
-        slots.push((
-            component::group([
-                component::floating_bars_toggle(Message::ToggleFloatingBars),
-                component::tool(
-                    Icon::Settings,
-                    crate::fl!("image-settings"),
-                    Some(Message::OpenSettings),
-                ),
-            ]),
-            TOOL_WIDTH * 2.0 + 4.0,
-            None,
-            false,
-        ));
-        // The window's own buttons end the bar, after More.
-        let window_buttons = ui::window_buttons(
-            self.fullscreen,
-            Message::ToggleFullscreen,
-            Message::CloseWindow,
-        );
-        let width = width
-            - window_buttons
-                .as_ref()
-                .map_or(0.0, |_| ui::WINDOW_BUTTONS_WIDTH + component::TOOLBAR_GAP);
-        let widths: Vec<(f32, Option<u8>)> = slots
-            .iter()
-            .map(|(_, width, order, _)| (*width, *order))
-            .collect();
-        let shown = component::fitting_slots(width, &widths);
-        let mut bar = crate::line![].spacing(8).align_y(Center);
-        let mut hidden = Vec::new();
-        for (index, ((element, _, _, divider), shown)) in slots.into_iter().zip(shown).enumerate() {
-            if index == right {
-                bar = bar.push(space::horizontal());
-            }
-            if shown {
-                if divider {
-                    bar = bar.push(component::toolbar_divider());
-                }
-                bar = bar.push(element);
-            } else {
-                hidden.push(element);
-            }
-        }
-        if !hidden.is_empty() {
-            bar = bar.push(component::overflow(
-                hidden,
-                self.overflow_open,
-                Message::ToggleOverflow,
-                Message::CloseOverflow,
-            ));
-        }
-        if let Some(buttons) = window_buttons {
-            bar = bar.push(buttons);
-        }
-        // The bar fills the toolbar's height; keep the buttons in its middle.
-        container(bar).height(Fill).align_y(Center).into()
-    }
-
     fn panel_view(&self, panel: Panel) -> Element<'_, Message> {
         let (title, content) = match panel {
             Panel::AdjustColor => (crate::fl!("image-adjust-color"), self.color_panel()),
             Panel::AdjustSize => (crate::fl!("image-adjust-size"), self.size_panel()),
             Panel::Inspector => (crate::fl!("image-inspector"), self.inspector_panel()),
         };
-        component::side_sheet_resizable(
+        reader::sheet(
             title,
-            Message::TogglePanel(panel),
             content,
             self.panel_width.value,
+            Message::TogglePanel(panel),
             Message::PanelResized,
         )
     }
@@ -3297,8 +3181,11 @@ impl ImageWindow {
                        value: f32,
                        set: fn(ColorAdjust, f32) -> ColorAdjust| {
             let backdrop = move |theme: &iced::Theme, status| {
-                let scheme = ui::Scheme::of(theme);
-                style::slider(Backdrop::ContainerLow.color(&scheme))(theme, status)
+                let mut appearance = style::slider(reading::field(theme))(theme, status);
+                appearance.rail.backgrounds =
+                    (reading::accent(theme).into(), reading::field(theme).into());
+                appearance.handle.border_color = reading::accent(theme);
+                appearance
             };
             column![
                 row![
@@ -3471,28 +3358,23 @@ impl ImageWindow {
                 crate::fl!("image-pixels", width = width, height = height),
             ));
         }
-        let mut content = column![crate::info::sections_view(vec![(
-            crate::fl!("image-file"),
-            file
-        )])]
-        .spacing(6);
+        let mut content = column![reader::menu_label(crate::fl!("image-file"))].spacing(6);
+        for (label, value) in file
+            .into_iter()
+            .filter(|(_, value)| !value.trim().is_empty())
+        {
+            content = content.push(reader::fact(label, value));
+        }
         let mut section = None;
         for field in &inspector.details.fields {
             if section != Some(field.section) {
                 section = Some(field.section);
-                content = content.push(component::section(meta_section(field.section)));
+                content = content.push(reader::menu_label(meta_section(field.section)));
             }
-            content = content.push(
-                row![
-                    ui::aligned_to(
-                        ui::styled(meta_label(field.label), Type::BodySmall)
-                            .style(style::on_surface_variant),
-                        104,
-                    ),
-                    ui::aligned(ui::styled(meta_value(&field.value), Type::BodyMedium)),
-                ]
-                .spacing(8),
-            );
+            content = content.push(reader::fact(
+                meta_label(field.label),
+                meta_value(&field.value),
+            ));
         }
         if inspector.details.fields.is_empty() {
             content = content.push(
@@ -3500,7 +3382,7 @@ impl ImageWindow {
                     .style(style::on_surface_variant),
             );
         }
-        content = content.push(component::section(crate::fl!("image-location")));
+        content = content.push(reader::menu_label(crate::fl!("image-location")));
         content = match inspector.details.location {
             Some((latitude, longitude)) => content
                 .push(
@@ -3525,7 +3407,7 @@ impl ImageWindow {
             ),
         };
         content = content
-            .push(component::section(crate::fl!("image-keywords-description")))
+            .push(reader::menu_label(crate::fl!("image-keywords-description")))
             .push(component::text_field(
                 crate::fl!("image-keywords-hint"),
                 &inspector.keywords,
@@ -3554,7 +3436,7 @@ impl ImageWindow {
                     .style(style::on_surface_variant),
             ));
         }
-        content = content.push(component::section(crate::fl!("image-revert-to")));
+        content = content.push(reader::menu_label(crate::fl!("image-revert-to")));
         if inspector.versions.is_empty() {
             content = content.push(
                 ui::styled(crate::fl!("image-no-versions"), Type::BodyMedium)
@@ -3572,7 +3454,7 @@ impl ImageWindow {
                     ]
                     .width(Fill),
                     ui::button(Kind::Text, crate::fl!("image-revert"))
-                        .on_press(Message::Revert(version.clone())),
+                        .on_press(Message::AskRevert(version.clone())),
                 ]
                 .spacing(12)
                 .align_y(Center),
@@ -3580,76 +3462,6 @@ impl ImageWindow {
         }
         content.into()
     }
-
-    fn sidebar_view(&self) -> Element<'_, Message> {
-        let side = self.sidebar_width.value - SIDEBAR_THUMBNAIL_MARGIN;
-        let entries = self.items.iter().enumerate().map(|(index, item)| {
-            // Fit the thumbnail in a square, so the ring hugs the image.
-            let (width, height) = match item.size {
-                Some((width, height)) if width > 0 && height > 0 => {
-                    let scale = side / width.max(height) as f32;
-                    (width as f32 * scale, height as f32 * scale)
-                }
-                _ => (side, side),
-            };
-            let picture: Element<'_, Message> = match &item.thumbnail {
-                Some(handle) => image(handle.clone())
-                    .width(width)
-                    .height(height)
-                    .border_radius(style::THUMBNAIL_RADIUS)
-                    .into(),
-                None => container(space::horizontal())
-                    .width(width)
-                    .height(height)
-                    .into(),
-            };
-            let selected = index == self.current;
-            let framed = container(picture)
-                .padding(style::THUMBNAIL_RING)
-                .style(move |theme: &iced::Theme| style::thumbnail(theme, selected));
-            let name = item
-                .path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let label = ui::styled(name, Type::LabelMedium).wrapping(text::Wrapping::None);
-            let label = if selected {
-                label.style(style::primary_text)
-            } else {
-                label.style(style::on_surface_variant)
-            };
-            // Every entry takes the same square, which scrolling relies on;
-            // the image sits at its bottom, just above the name.
-            let framed = container(framed)
-                .center_x(side + 2.0 * style::THUMBNAIL_RING)
-                .align_bottom(side + 2.0 * style::THUMBNAIL_RING);
-            mouse_area(
-                column![framed, label]
-                    .spacing(4)
-                    .align_x(Center)
-                    .width(Length::Fill),
-            )
-            .on_press(Message::SidebarPressed(index))
-            .interaction(iced::mouse::Interaction::Idle)
-            .into()
-        });
-        let list = mouse_area(column(entries).spacing(12).padding(12).width(Fill))
-            .on_move(Message::SidebarMoved)
-            .on_release(Message::SidebarReleased);
-        component::scroll(list)
-            .id(self.sidebar_id.clone())
-            .height(Fill)
-            .into()
-    }
-}
-
-/// Room above sidebars and panels for the toolbar when it floats.
-fn below_bars(element: Element<'_, Message>, bottom_bar: bool) -> Element<'_, Message> {
-    component::between_bars(
-        element,
-        component::floating_room(true),
-        component::floating_room(bottom_bar),
-    )
 }
 
 /// The inspector's heading for a group of the camera's fields.

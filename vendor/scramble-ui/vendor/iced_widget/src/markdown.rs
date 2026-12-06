@@ -64,7 +64,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 pub use core::text::Highlight;
-pub use pulldown_cmark::HeadingLevel;
+pub use pulldown_cmark::{Alignment, HeadingLevel};
 
 /// A [`String`] representing a [URI] in a Markdown document
 ///
@@ -248,6 +248,13 @@ pub struct Column {
 pub struct Row {
     /// The cells of the row.
     cells: Vec<Vec<Item>>,
+}
+
+impl Row {
+    /// Parsed content of each cell, in column order.
+    pub fn cells(&self) -> &[Vec<Item>] {
+        &self.cells
+    }
 }
 
 /// A bunch of parsed Markdown text.

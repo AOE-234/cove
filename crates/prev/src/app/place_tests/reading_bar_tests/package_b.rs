@@ -655,10 +655,14 @@ fn assistant_routes_each_document_type_and_paints_coral_only_for_open_panel() {
             app.settle(vec![]);
             assert!(assistant_open(&app), "{name}");
             let active = reading_image(&mut app, dark);
-            assert!(
-                coral_count(&active, region, dark) > coral_count(&inactive, region, dark),
-                "{name}, dark={dark}"
-            );
+            let active_tiles = coral_count(&active, region, dark);
+            let inactive_tiles = coral_count(&inactive, region, dark);
+            if name == "Image.png" {
+                // Photo Assistant lives in More, leaving the reading bar's tools unchanged.
+                assert_eq!(active_tiles, inactive_tiles, "{name}, dark={dark}");
+            } else {
+                assert!(active_tiles > inactive_tiles, "{name}, dark={dark}");
+            }
             app.deliver(vec![assistant(id)]);
             assert!(!assistant_open(&app), "{name}");
             app.deliver(vec![

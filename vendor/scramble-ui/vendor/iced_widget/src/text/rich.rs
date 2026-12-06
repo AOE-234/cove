@@ -12,6 +12,13 @@ use crate::core::{
     Rectangle, Shell, Size, Vector, Widget,
 };
 
+type OnSelection<'a, Message> =
+    Box<dyn Fn(std::ops::Range<usize>) -> Message + 'a>;
+
+type OnLinkHover<'a, Link, Message> = Box<dyn Fn(Option<Link>) -> Message + 'a>;
+type OnTextHit<'a, Message> =
+    (Box<dyn Fn(&Event) -> bool + 'a>, Box<dyn Fn(usize) -> Message + 'a>);
+
 /// A bunch of [`Rich`] text.
 pub struct Rich<
     'a,
@@ -36,6 +43,11 @@ pub struct Rich<
     class: Theme::Class<'a>,
     hovered_link: Option<usize>,
     on_link_click: Option<Box<dyn Fn(Link) -> Message + 'a>>,
+    on_link_context: Option<Box<dyn Fn(Link) -> Message + 'a>>,
+    on_selection: Option<OnSelection<'a, Message>>,
+    on_link_hover: Option<OnLinkHover<'a, Link, Message>>,
+    reported_hover: bool,
+    on_text_hit: Option<OnTextHit<'a, Message>>,
 }
 
 impl<'a, Link, Message, Theme, Renderer>
@@ -61,6 +73,11 @@ where
             class: Theme::default(),
             hovered_link: None,
             on_link_click: None,
+            on_link_context: None,
+            on_selection: None,
+            on_link_hover: None,
+            reported_hover: false,
+            on_text_hit: None,
         }
     }
 
@@ -145,6 +162,46 @@ where
         self
     }
 
+    /// Sets the message produced by a secondary click on a link.
+    pub fn on_link_context(
+        mut self,
+        on_link_context: impl Fn(Link) -> Message + 'a,
+    ) -> Self {
+        self.on_link_context = Some(Box::new(on_link_context));
+        self
+    }
+
+    /// Reports pointer selections as byte ranges in a single logical line.
+    /// Wrapping that line does not change the byte range.
+    pub fn on_selection(
+        mut self,
+        on_selection: impl Fn(std::ops::Range<usize>) -> Message + 'a,
+    ) -> Self {
+        self.on_selection = Some(Box::new(on_selection));
+        self
+    }
+
+    /// Reports the link under the pointer whenever the hovered link changes.
+    pub fn on_link_hover(
+        mut self,
+        reported_hover: bool,
+        on_link_hover: impl Fn(Option<Link>) -> Message + 'a,
+    ) -> Self {
+        self.reported_hover = reported_hover;
+        self.on_link_hover = Some(Box::new(on_link_hover));
+        self
+    }
+
+    /// Reports the text offset at the pointer for a caller-selected event.
+    pub fn on_text_hit(
+        mut self,
+        event: impl Fn(&Event) -> bool + 'a,
+        on_text_hit: impl Fn(usize) -> Message + 'a,
+    ) -> Self {
+        self.on_text_hit = Some((Box::new(event), Box::new(on_text_hit)));
+        self
+    }
+
     /// Sets the default style of the [`Rich`] text.
     #[must_use]
     pub fn style(mut self, style: impl Fn(&Theme) -> Style + 'a) -> Self
@@ -198,6 +255,8 @@ where
 struct State<Link, P: Paragraph> {
     spans: Vec<Span<'static, Link, P::Font>>,
     span_pressed: Option<usize>,
+    select_from: Option<usize>,
+    last_hovered: Option<usize>,
     paragraph: P,
 }
 
@@ -216,6 +275,8 @@ where
         tree::State::new(State::<Link, _> {
             spans: Vec::new(),
             span_pressed: None,
+            select_from: None,
+            last_hovered: None,
             paragraph: Renderer::Paragraph::default(),
         })
     }
@@ -410,7 +471,43 @@ where
             shell.request_redraw();
         }
 
+        if let Some(on_hover) = &self.on_link_hover
+            && matches!(event, Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft))
+        {
+            let state = tree.state.downcast_mut::<State<Link, Renderer::Paragraph>>();
+            if state.last_hovered != self.hovered_link
+                || (self.reported_hover && self.hovered_link.is_none())
+            {
+                state.last_hovered = self.hovered_link;
+                let link = self.hovered_link.and_then(|span| {
+                    self.spans.as_ref().as_ref().get(span)?.link.clone()
+                });
+                shell.publish(on_hover(link));
+            }
+        }
+
+        if let Some((event_matches, on_hit)) = &self.on_text_hit
+            && let Some(at) = cursor.position_in(layout.bounds())
+            && event_matches(event)
+        {
+            let state = tree.state.downcast_ref::<State<Link, Renderer::Paragraph>>();
+            if let Some(core::text::Hit::CharOffset(offset)) = state.paragraph.hit_test(at) {
+                shell.publish(on_hit(offset));
+                shell.capture_event();
+                return;
+            }
+        }
+
         match event {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
+                if let Some(handler) = &self.on_link_context
+                    && let Some(span) = self.hovered_link
+                    && let Some(link) = &self.spans.as_ref().as_ref()[span].link
+                {
+                    shell.publish(handler(link.clone()));
+                    shell.capture_event();
+                }
+            }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let state = tree
                     .state
@@ -418,6 +515,25 @@ where
 
                 if self.hovered_link.is_some() {
                     state.span_pressed = self.hovered_link;
+                    shell.capture_event();
+                } else if self.on_selection.is_some() {
+                    state.select_from = cursor.position_in(layout.bounds())
+                        .and_then(|at| state.paragraph.hit_test(at))
+                        .map(|core::text::Hit::CharOffset(offset)| offset);
+                    if state.select_from.is_some() {
+                        shell.capture_event();
+                    }
+                }
+            }
+            Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+                let state = tree.state.downcast_ref::<State<Link, Renderer::Paragraph>>();
+                if let (Some(from), Some(at), Some(on_selection)) = (
+                    state.select_from,
+                    cursor.position_in(layout.bounds()),
+                    &self.on_selection,
+                ) && let Some(core::text::Hit::CharOffset(to)) = state.paragraph.hit_test(at)
+                {
+                    shell.publish(on_selection(from.min(to)..from.max(to)));
                     shell.capture_event();
                 }
             }
@@ -442,6 +558,9 @@ where
                 }
 
                 state.span_pressed = None;
+                if state.select_from.take().is_some() {
+                    shell.capture_event();
+                }
             }
             _ => {}
         }
@@ -450,13 +569,15 @@ where
     fn mouse_interaction(
         &self,
         _tree: &Tree,
-        _layout: Layout<'_>,
-        _cursor: mouse::Cursor,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
         _viewport: &Rectangle,
         _renderer: &Renderer,
     ) -> mouse::Interaction {
         if self.hovered_link.is_some() {
             mouse::Interaction::Pointer
+        } else if self.on_selection.is_some() && cursor.is_over(layout.bounds()) {
+            mouse::Interaction::Text
         } else {
             mouse::Interaction::None
         }

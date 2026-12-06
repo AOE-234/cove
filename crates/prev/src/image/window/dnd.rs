@@ -202,6 +202,7 @@ impl Item {
             early_tried: false,
             thumbnail_early: false,
             load: 0,
+            metadata_revision: 0,
         }
     }
 }

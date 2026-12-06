@@ -56,6 +56,8 @@ pub struct ImageCanvas<'a, Message> {
     next_frame: Option<Instant>,
     /// Dragging draws a selection instead of panning.
     selecting: bool,
+    shadow: bool,
+    cropping: bool,
     selection: Option<Selection>,
     /// Screen pixels per logical pixel.
     device_scale: f32,
@@ -74,6 +76,8 @@ impl<'a, Message> ImageCanvas<'a, Message> {
             placement,
             next_frame,
             selecting: false,
+            shadow: false,
+            cropping: false,
             selection: None,
             device_scale: 1.0,
             on_event: Box::new(on_event),
@@ -83,6 +87,16 @@ impl<'a, Message> ImageCanvas<'a, Message> {
     pub fn selection(mut self, selecting: bool, selection: Option<Selection>) -> Self {
         self.selecting = selecting;
         self.selection = selection;
+        self
+    }
+
+    pub fn cropping(mut self, cropping: bool) -> Self {
+        self.cropping = cropping;
+        self
+    }
+
+    pub fn shadow(mut self, shadow: bool) -> Self {
+        self.shadow = shadow;
         self
     }
 
@@ -119,7 +133,9 @@ impl<'a, Message> ImageCanvas<'a, Message> {
         let rect = self.selection_rect()?;
         let (x, y) = self.to_image(bounds, position);
         let reach = markup::HANDLE_PIXELS / self.placement.zoom.max(f32::EPSILON);
-        markup::hit_edge(rect, Point::new(x, y), reach)
+        markup::hit_edge(rect, Point::new(x, y), reach).filter(|handle| {
+            !self.cropping || matches!(handle, markup::Handle::Edge { x, y } if *x != 0 && *y != 0)
+        })
     }
 
     /// A position in the window to image pixels.
@@ -356,7 +372,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
         &self,
         tree: &Tree,
         renderer: &mut iced::Renderer,
-        _theme: &Theme,
+        theme: &Theme,
         _style: &renderer::Style,
         layout: Layout<'_>,
         _cursor: Cursor,
@@ -376,6 +392,25 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
         } else {
             FilterMethod::Linear
         };
+        if self.shadow {
+            let dark = theme.extended_palette().is_dark;
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds: rect,
+                    shadow: iced::Shadow {
+                        color: if dark {
+                            Color::BLACK.scale_alpha(0.5)
+                        } else {
+                            Color::from_rgba8(50, 34, 26, 0.18)
+                        },
+                        blur_radius: if dark { 12. } else { 10. },
+                        offset: Vector::new(0., 2.),
+                    },
+                    ..Default::default()
+                },
+                Color::WHITE,
+            );
+        }
         renderer.draw_image(
             Image::new(handle.clone()).filter_method(filter),
             rect,
@@ -397,7 +432,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
         };
         // Quads draw before images within a layer, so the overlay gets its own.
         renderer.with_layer(*viewport, |renderer| {
-            let shade = Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5));
+            let shade = Background::Color(Color::from_rgba8(20, 14, 10, 0.45));
             renderer.fill_quad(area(rect.x, rect.y, rect.width, top - rect.y), shade);
             renderer.fill_quad(
                 area(rect.x, bottom, rect.width, rect.y + rect.height - bottom),
@@ -409,9 +444,45 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
                 shade,
             );
         });
+        let drawing = tree.state.downcast_ref::<State>().select_from.is_some();
+        if self.cropping {
+            renderer.with_layer(*viewport, |renderer| {
+                let width = right - left;
+                let height = bottom - top;
+                for (x, y, w, h) in [
+                    (left, top, width, 1.5),
+                    (left, bottom, width, 1.5),
+                    (left, top, 1.5, height),
+                    (right, top, 1.5, height),
+                ] {
+                    let horizontal = w > h;
+                    let len = if horizontal { w } else { h };
+                    let mut offset = 0.;
+                    while offset < len {
+                        let dash = (len - offset).min(3.);
+                        let quad = if horizontal {
+                            area(x + offset, y, dash, h)
+                        } else {
+                            area(x, y + offset, w, dash)
+                        };
+                        renderer.fill_quad(quad, Color::WHITE);
+                        offset += 5.;
+                    }
+                }
+                if !drawing {
+                    for (x, y) in [(left, top), (right, top), (left, bottom), (right, bottom)] {
+                        let mut quad = area(x - 4.5, y - 4.5, 9., 9.);
+                        quad.border = iced::border::rounded(2)
+                            .width(1.)
+                            .color(Color::BLACK.scale_alpha(0.25));
+                        renderer.fill_quad(quad, Color::WHITE);
+                    }
+                }
+            });
+            return;
+        }
         // The box on top of the shade, with its handles once drawn.
         use iced::advanced::graphics::geometry::Renderer as _;
-        let drawing = tree.state.downcast_ref::<State>().select_from.is_some();
         let mut frame = iced::widget::canvas::Frame::new(renderer, viewport.size());
         overlay::selection_rect(
             &mut frame,
