@@ -33,7 +33,7 @@ pub struct MupdfEngine;
 pub enum PreviewPage {
     Password,
     Empty,
-    Page(Arc<dyn PageDisplay>),
+    Page(Arc<dyn PageDisplay>, usize),
 }
 
 impl MupdfEngine {
@@ -46,11 +46,13 @@ impl MupdfEngine {
             PdfDocument::open(path.as_os_str()).map_err(|error| Error::Open(error.to_string()))?;
         let document = MupdfDocument::new(document);
         if document.needs_password() {
-            Ok(PreviewPage::Password)
-        } else if document.page_count()? == 0 {
+            return Ok(PreviewPage::Password);
+        }
+        let pages = document.page_count()?;
+        if pages == 0 {
             Ok(PreviewPage::Empty)
         } else {
-            document.display(0).map(PreviewPage::Page)
+            Ok(PreviewPage::Page(document.display(0)?, pages))
         }
     }
 }

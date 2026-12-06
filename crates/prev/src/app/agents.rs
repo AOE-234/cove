@@ -14,7 +14,7 @@ use prev::ui::{self, Icon, component};
 use serde_json::{Value, json};
 
 use super::tools::{self, Answer, Tool};
-use super::{Message, Prev};
+use super::{DocId, Message, Prev};
 
 /// The notification a call sends while it waits for the user.
 pub(super) const WAITING: &str = "prev/waiting";
@@ -39,12 +39,12 @@ pub(super) struct Agents {
     /// window shown over it first.
     approvals: Vec<Approval>,
     /// Image exports agents asked for, by window, answered once done.
-    pub(super) exports: Vec<(window::Id, Answer)>,
+    pub(super) exports: Vec<(DocId, Answer)>,
 }
 
 /// A tool call waiting for the user to allow it to run.
 struct Approval {
-    window: window::Id,
+    doc: DocId,
     /// The agent, by the name the user knows it by.
     agent: String,
     tool: &'static Tool,
@@ -174,22 +174,25 @@ impl Prev {
     /// Holds a call of `tool` on window `id` until the user allows it.
     pub(super) fn ask_to_run(
         &mut self,
-        id: window::Id,
+        id: DocId,
         agent: String,
         tool: &'static Tool,
         arguments: Value,
         answer: Answer,
     ) -> Task<Message> {
-        let first = !self.agents.approvals.iter().any(|asked| asked.window == id);
+        let Some((window, _)) = self.locate(id) else {
+            return Task::none();
+        };
+        let first = !self.agents.approvals.iter().any(|asked| asked.doc == id);
         answer.note(&format!(
             "Waiting for the user to allow {} in prev's window {}, \"{}\". Tell them prev \
              is asking.",
             tool.name,
-            tools::number(id),
-            self.base_title(id),
+            tools::number(window),
+            self.tab(id).unwrap().content.title(),
         ));
         self.agents.approvals.push(Approval {
-            window: id,
+            doc: id,
             agent,
             tool,
             arguments,
@@ -197,19 +200,22 @@ impl Prev {
             shown_at: first.then(Instant::now),
         });
         if first {
-            notice_prompt(id)
+            notice_prompt(window)
         } else {
             Task::none()
         }
     }
 
     /// The user answered the tool call shown over window `id`.
-    pub(super) fn run_answered(&mut self, id: window::Id, allow: bool) -> Task<Message> {
+    pub(super) fn run_answered(&mut self, id: DocId, allow: bool) -> Task<Message> {
+        let Some((window, _)) = self.locate(id) else {
+            return Task::none();
+        };
         let Some(index) = self
             .agents
             .approvals
             .iter()
-            .position(|asked| asked.window == id)
+            .position(|asked| asked.doc == id)
         else {
             return Task::none();
         };
@@ -230,16 +236,16 @@ impl Prev {
             .agents
             .approvals
             .iter_mut()
-            .find(|asked| asked.window == id)
+            .find(|asked| asked.doc == id)
         {
             next.shown_at = Some(Instant::now());
-            tasks.push(notice_prompt(id));
+            tasks.push(notice_prompt(window));
         }
         Task::batch(tasks)
     }
 
     /// Window `id` closed: the calls waiting on it hear so.
-    pub(super) fn window_gone(&mut self, id: window::Id) {
+    pub(super) fn doc_gone(&mut self, id: DocId) {
         self.agents.exports.retain(|(window, answer)| {
             if *window == id {
                 answer.send(Err(Error::new(code::INVALID_PARAMS, "The window closed.")));
@@ -247,7 +253,7 @@ impl Prev {
             *window != id
         });
         self.agents.approvals.retain(|asked| {
-            if asked.window == id {
+            if asked.doc == id {
                 asked.answer.send(Err(Error::new(
                     code::DECLINED,
                     format!(
@@ -256,7 +262,7 @@ impl Prev {
                     ),
                 )));
             }
-            asked.window != id
+            asked.doc != id
         });
     }
 
@@ -318,8 +324,10 @@ impl Prev {
     pub(super) fn answer_prompt(&mut self, id: window::Id, allow: bool) -> Option<Task<Message>> {
         if self.shows_connect_prompt(id) {
             Some(self.agent_answered(allow))
-        } else if self.agents.approvals.iter().any(|asked| asked.window == id) {
-            Some(self.run_answered(id, allow))
+        } else if let Some(doc) = self.active(id)
+            && self.agents.approvals.iter().any(|asked| asked.doc == doc)
+        {
+            Some(self.run_answered(doc, allow))
         } else {
             None
         }
@@ -329,7 +337,7 @@ impl Prev {
     /// connect, else the first tool call waiting on the window.
     pub(super) fn agent_prompt(&self, id: window::Id) -> Option<Element<'_, Message>> {
         if !self.shows_connect_prompt(id) {
-            return self.run_prompt(id);
+            return self.run_prompt(self.active(id)?);
         }
         let agent = self.agents.prompts[0].shown.as_str();
         let ready = self.prompt_ready();
@@ -351,12 +359,8 @@ impl Prev {
 }
 
 impl Prev {
-    fn run_prompt(&self, id: window::Id) -> Option<Element<'_, Message>> {
-        let asked = self
-            .agents
-            .approvals
-            .iter()
-            .find(|asked| asked.window == id)?;
+    fn run_prompt(&self, id: DocId) -> Option<Element<'_, Message>> {
+        let asked = self.agents.approvals.iter().find(|asked| asked.doc == id)?;
         let agent = asked.agent.as_str();
         let title = match asked.tool.kind {
             tools::Kind::Read => prev::fl!("agent-ask-read", agent = agent),

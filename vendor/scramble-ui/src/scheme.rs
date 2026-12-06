@@ -81,6 +81,8 @@ const fn rgb(red: u8, green: u8, blue: u8) -> Color {
     Color::from_rgb8(red, green, blue)
 }
 
+pub const COVE_SEED: Color = rgb(0xB8, 0x57, 0x3B);
+
 const APRICOT: Warm = Warm {
     page: rgb(0xFF, 0xFA, 0xF4),
     bars: rgb(0xFC, 0xEF, 0xE2),
@@ -90,7 +92,8 @@ const APRICOT: Warm = Warm {
     field: rgb(0xFF, 0xE3, 0xCC),
 };
 
-/// Near-white pages, barely-there bars and fills, terracotta kept for small accents.
+/// Calm, like Claude's own app with a little more warmth: near-white
+/// pages, barely-there bars and fills, terracotta kept for small accents.
 const SAND: Warm = Warm {
     page: rgb(0xFA, 0xF7, 0xF3),
     bars: rgb(0xF4, 0xED, 0xE6),
@@ -98,6 +101,15 @@ const SAND: Warm = Warm {
     accent: rgb(0xB0, 0x65, 0x4A),
     on_fill: rgb(0x8A, 0x4E, 0x3A),
     field: rgb(0xFC, 0xFA, 0xF7),
+};
+
+const DUSK: Warm = Warm {
+    page: rgb(0x24, 0x20, 0x1D),
+    bars: rgb(0x2A, 0x25, 0x21),
+    fill: rgb(0x3D, 0x2A, 0x22),
+    accent: rgb(0xE8, 0x80, 0x5F),
+    on_fill: rgb(0xF0, 0x94, 0x7A),
+    field: rgb(0x33, 0x2F, 0x2D),
 };
 
 /// The warm theme for light mode: sand and terracotta, or apricot cream
@@ -159,7 +171,8 @@ fn argb(color: Color) -> Argb {
 }
 
 impl Scheme {
-    pub fn new(seed: Color, dark: bool) -> Self {
+    pub fn new(seed: Color, dark: bool, cove: bool) -> Self {
+        let seed = if cove { COVE_SEED } else { seed };
         // A grey seed has no hue to build a tonal scheme from; it gets a
         // monochrome one rather than an arbitrary tint.
         let [red, green, blue, _] = seed.into_rgba8();
@@ -236,10 +249,14 @@ impl Scheme {
             filled: color(scheme.primary()),
             on_filled: color(scheme.on_primary()),
         };
-        if !grey && !dark {
-            let warm = warm();
+        if cove {
+            let warm = if dark { &DUSK } else { warm() };
             this.primary = warm.accent;
-            this.on_primary = Color::WHITE;
+            this.on_primary = if dark {
+                rgb(0x2A, 0x13, 0x08)
+            } else {
+                Color::WHITE
+            };
             this.filled = warm.fill;
             this.on_filled = warm.on_fill;
             this.primary_container = warm.fill;
@@ -252,6 +269,17 @@ impl Scheme {
             this.surface_container_lowest = warm.page;
             this.chrome = warm.bars;
             this.surface_container = warm.bars;
+            if dark {
+                this.surface_container_low = rgb(0x27, 0x23, 0x1F);
+                this.surface_container_high = rgb(0x30, 0x2A, 0x26);
+                this.on_surface = rgb(0xF1, 0xE7, 0xDD);
+                this.on_surface_variant = rgb(0xA9, 0x9A, 0x8D);
+                this.outline = rgb(0x8D, 0x7F, 0x73);
+                this.outline_variant = rgb(0x51, 0x46, 0x3E);
+            } else {
+                this.outline = rgb(0x9A, 0x8B, 0x7E);
+                this.outline_variant = rgb(0xE4, 0xD9, 0xCE);
+            }
         }
         this
     }
@@ -265,7 +293,7 @@ impl Scheme {
             if let Some((_, scheme)) = schemes.iter().find(|(known, _)| *known == key) {
                 return *scheme;
             }
-            let scheme = Self::new(palette.primary, theme.extended_palette().is_dark);
+            let scheme = Self::new(palette.primary, theme.extended_palette().is_dark, false);
             remember(schemes, key, scheme);
             scheme
         })
@@ -356,8 +384,8 @@ fn remember(schemes: &mut Vec<(Key, Scheme)>, key: Key, scheme: Scheme) {
 }
 
 /// An iced theme whose colors come from the M3 scheme for `seed`.
-pub fn theme(name: String, seed: Color, dark: bool) -> Theme {
-    let scheme = Scheme::new(seed, dark);
+pub fn theme(name: String, seed: Color, dark: bool, cove: bool) -> Theme {
+    let scheme = Scheme::new(seed, dark, cove);
     let palette = scheme.palette();
     SCHEMES.with_borrow_mut(|schemes| {
         let key = key(&palette);
@@ -378,8 +406,8 @@ mod tests {
 
     #[test]
     fn light_and_dark_surfaces() {
-        let light = Scheme::new(DEFAULT_SEED, false);
-        let dark = Scheme::new(DEFAULT_SEED, true);
+        let light = Scheme::new(DEFAULT_SEED, false, false);
+        let dark = Scheme::new(DEFAULT_SEED, true, false);
         assert!(luminance(light.surface) > 0.8);
         assert!(luminance(dark.surface) < 0.1);
         assert!(luminance(light.on_surface) < 0.2);
@@ -400,12 +428,34 @@ mod tests {
     }
 
     #[test]
+    fn cove_palette_is_warm_in_both_modes_and_ignores_the_seed() {
+        let dark = Scheme::new(DEFAULT_SEED, true, true);
+        assert_eq!(dark, Scheme::new(Color::BLACK, true, true));
+        assert_eq!(dark.surface_container, rgb(0x2A, 0x25, 0x21));
+        assert_eq!(dark.primary, rgb(0xE8, 0x80, 0x5F));
+        assert_eq!(dark.outline_variant, rgb(0x51, 0x46, 0x3E));
+        assert_ne!(Scheme::new(DEFAULT_SEED, true, false).primary, dark.primary);
+
+        let light = Scheme::new(DEFAULT_SEED, false, true);
+        assert_eq!(light.outline_variant, rgb(0xE4, 0xD9, 0xCE));
+        assert_ne!(
+            Scheme::new(DEFAULT_SEED, false, false).primary,
+            light.primary
+        );
+    }
+
+    #[test]
     fn themes_find_their_scheme() {
-        let theme = theme("test".into(), Color::from_rgb8(0xd0, 0x40, 0x40), true);
+        let theme = theme(
+            "test".into(),
+            Color::from_rgb8(0xd0, 0x40, 0x40),
+            true,
+            false,
+        );
         let scheme = Scheme::of(&theme);
         assert_eq!(
             scheme,
-            Scheme::new(Color::from_rgb8(0xd0, 0x40, 0x40), true)
+            Scheme::new(Color::from_rgb8(0xd0, 0x40, 0x40), true, false)
         );
         assert_eq!(theme.palette().background, scheme.surface);
         assert!(theme.extended_palette().is_dark);

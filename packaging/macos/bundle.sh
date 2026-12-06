@@ -44,7 +44,7 @@ case $arch in
     *) echo "unknown architecture: $arch" >&2; exit 2 ;;
 esac
 
-version="0.3.0"
+version="0.6.0"
 if [ -n "${PREV_PRODUCTION:-}" ]; then
     name=Cove; id=io.github.aoe234.cove
 else
@@ -62,6 +62,9 @@ if [ -z "${LIBCLANG_PATH:-}" ]; then
         fi
     done
 fi
+# Strip build-host paths from binaries so public release artifacts stay reproducible and private.
+export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=$root=/cove --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=${RUSTUP_HOME:-$HOME/.rustup}=/rustup --remap-path-prefix=$HOME=/home"
+export CFLAGS="${CFLAGS:+$CFLAGS }-ffile-prefix-map=$root=/cove -ffile-prefix-map=${CARGO_HOME:-$HOME/.cargo}=/cargo -ffile-prefix-map=$HOME=/home"
 if [ "$arch" = "$(uname -m)" ]; then
     cargo build --release --locked -p prev --manifest-path "$root/Cargo.toml"
     binary="$target/release/prev"
@@ -91,8 +94,8 @@ cat > "$app/Contents/Info.plist" <<EOF
     <key>CFBundleIconFile</key><string>Cove</string>
     <key>CFBundleIconName</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.3</string>
-    <key>CFBundleVersion</key><string>3</string>
+    <key>CFBundleShortVersionString</key><string>0.6</string>
+    <key>CFBundleVersion</key><string>6</string>
     <key>LSMinimumSystemVersion</key><string>11.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
     <key>NSHighResolutionCapable</key><true/>

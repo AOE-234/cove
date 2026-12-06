@@ -61,6 +61,21 @@ pub fn double_clicked(handle: WindowHandle<'_>) {
     }
 }
 
+/// Keep native window grouping out of Cove's document lifecycle.
+pub fn disable_automatic_window_tabbing() {
+    let main = objc2::MainThreadMarker::new().expect("AppKit startup runs on the main thread");
+    objc2_app_kit::NSWindow::setAllowsAutomaticWindowTabbing(false, main);
+}
+
+/// Also opt each window out of AppKit tabbing explicitly.
+pub fn disallow_window_tabbing(handle: WindowHandle<'_>) {
+    if let Some(window) = content_view(handle).and_then(NSView::window)
+        && window.tabbingMode() != objc2_app_kit::NSWindowTabbingMode::Disallowed
+    {
+        window.setTabbingMode(objc2_app_kit::NSWindowTabbingMode::Disallowed);
+    }
+}
+
 /// Give a windowed PDF reading window AppKit's native unified toolbar
 /// styling so macOS itself centers the three window buttons in the reading
 /// bar and tracks them steadily during live resize.

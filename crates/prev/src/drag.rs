@@ -314,6 +314,10 @@ pub fn icon(width: u32, height: u32, rgba: &[u8]) -> Option<Icon> {
         height,
         rgba,
         hotspot: (width as i32 / 2, height as i32 / 2),
+        #[cfg(target_os = "macos")]
+        count: None,
+        #[cfg(target_os = "macos")]
+        page: None,
     })
 }
 
@@ -327,6 +331,75 @@ pub fn icon_from_handle(handle: &iced::widget::image::Handle) -> Option<Icon> {
             ..
         } => icon(*width, *height, pixels),
         _ => None,
+    }
+}
+
+/// The native page drag uses the same paper stack as the in-window ghost.
+#[cfg(target_os = "macos")]
+pub(crate) fn page_icon(
+    previews: &[Option<&iced::widget::image::Handle>],
+    count: usize,
+    label: String,
+    ratio: f32,
+    theme: &iced::Theme,
+) -> Icon {
+    let (width, height) = if ratio >= 1. {
+        (
+            ICON_SIDE,
+            ((ICON_SIDE as f32 / ratio).round() as u32).max(1),
+        )
+    } else {
+        (
+            ((ICON_SIDE as f32 * ratio).round() as u32).max(1),
+            ICON_SIDE,
+        )
+    };
+    page_card_icon(
+        previews.first().copied().flatten(),
+        count,
+        label,
+        width,
+        height,
+        theme,
+    )
+}
+
+/// Rasterize the front at the requested dimensions. The back cards use
+/// plain paper, so only the first preview contributes pixels.
+#[cfg(target_os = "macos")]
+pub(crate) fn page_card_icon(
+    preview: Option<&iced::widget::image::Handle>,
+    count: usize,
+    label: String,
+    width: u32,
+    height: u32,
+    theme: &iced::Theme,
+) -> Icon {
+    use iced::widget::image::Handle;
+
+    let rgba = preview
+        .and_then(|handle| match handle {
+            Handle::Rgba {
+                width,
+                height,
+                pixels,
+                ..
+            } => image::RgbaImage::from_raw(*width, *height, pixels.to_vec()),
+            _ => None,
+        })
+        .map(|image| image::imageops::thumbnail(&image, width, height).into_raw());
+    let label = rgba.is_none().then_some(label);
+    Icon {
+        width,
+        height,
+        rgba: rgba.unwrap_or_default(),
+        hotspot: (width as i32 / 2, (height as f32 * 0.4).round() as i32),
+        count: (count > 1).then_some(count),
+        page: Some(crate::dnd::PageDragAppearance {
+            colors: crate::ui::reading::drag_ghost_colors(theme),
+            hint: crate::ui::reading::paper_hint(theme),
+            label,
+        }),
     }
 }
 

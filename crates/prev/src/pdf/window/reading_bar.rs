@@ -293,7 +293,7 @@ impl PdfWindow {
             Glyph::Rotate => Message::PageAction(PageAction::RotateRight),
             Glyph::Pen => Message::ToggleMarkupBar,
             Glyph::Info => Message::ToggleInspector,
-            Glyph::Share => Message::ShowShareMenu,
+            Glyph::Share => return self.share_available().then_some(Message::ShowShareMenu),
             Glyph::Assistant => Message::OpenReadingAssistant,
             Glyph::More => {
                 Message::Overflow((self.overflow != Some(Bar::Main)).then_some(Bar::Main))
@@ -632,7 +632,7 @@ impl PdfWindow {
             title.into()
         } else {
             let anchor = iced::widget::opaque(
-                button(bar::title_tile(title.into(), self.name_popover.is_some()))
+                button(title)
                     .padding(0)
                     .style(|_, _| button::Style::default())
                     .on_press(Message::ToggleNamePopover),
@@ -657,18 +657,27 @@ impl PdfWindow {
                 popover
             }
         };
-        // Short names and ellipses keep their trailing edge beside the layout box.
-        let title: Element<'a, Message> = if align_to_box {
-            container(clickable)
-                .width((title_width - trailing).max(0.))
-                .align_x(iced::alignment::Horizontal::Right)
-                .into()
+        let heading = iced::widget::column![clickable, self.page_subtitle(viewer, page, inert)]
+            .align_x(if align_to_box {
+                iced::Right
+            } else {
+                iced::Left
+            });
+        let heading: Element<'_, Message> = if self.image_mode || inert {
+            heading.into()
         } else {
-            clickable
+            bar::title_tile(
+                heading.into(),
+                self.name_popover.is_some(),
+                self.bar_scale(),
+            )
         };
-        iced::widget::column![title, self.page_subtitle(viewer, page, inert)]
-            .width(title_width)
-            .into()
+        let heading = container(heading).width((title_width - trailing).max(0.));
+        if align_to_box {
+            heading.align_x(iced::Right).into()
+        } else {
+            heading.into()
+        }
     }
 
     pub(super) fn reading_title_surface(&self) -> Element<'_, Message> {
@@ -708,14 +717,21 @@ impl PdfWindow {
                     color: Some(bar::paper_hint(t)),
                 })
         };
+        let focused = self.page_input.is_some();
         let number = text_input("", current)
             .size(page_size(scale))
             .padding(0)
             .width(line.number_width)
             .id(self.page_input_id.clone())
-            .style(|t, s| {
-                let mut style = input_style(t, s);
-                style.value = bar::paper_hint(t);
+            .style(move |t, s| {
+                let mut style = bar::search_input_style(t, s);
+                let active = focused || matches!(s, text_input::Status::Focused { .. });
+                style.value = if active {
+                    bar::title(t)
+                } else {
+                    bar::paper_hint(t)
+                };
+                style.selection = bar::tone(t, 0xedc3b3, 0x6a3b2b);
                 style
             });
         // "of" is placed by its ink, so it may sit over the editable
@@ -728,19 +744,37 @@ impl PdfWindow {
                     .on_input(Message::PageInputChanged)
                     .on_submit(Message::PageInputSubmitted),
                 Message::PageInputLeft,
+                Some(Message::PageInputFocused),
             )
         };
+        let number = if inert {
+            number
+        } else {
+            bar::page_input_pill(number, focused, line.pill_left, line.pill_right)
+        };
+        let focus = |label| -> Element<'_, Message> {
+            if inert {
+                small(label).into()
+            } else {
+                iced::widget::mouse_area(small(label))
+                    .on_press(Message::PageInputFocused)
+                    .interaction(iced::mouse::Interaction::Text)
+                    .into()
+            }
+        };
         let line = iced::widget::stack![
-            iced::widget::row![small(before), space().width(line.gap_before), number]
+            iced::widget::row![focus(before), space().width(line.gap_before), number]
                 .align_y(Center),
-            iced::widget::row![space().width(line.after_x), small(after)].align_y(Center),
+            iced::widget::row![space().width(line.after_x), focus(after)].align_y(Center),
         ]
         .width(line.width);
         if inert {
             line.into()
         } else {
             bar::hover(
-                line,
+                iced::widget::mouse_area(line)
+                    .on_press(Message::PageInputFocused)
+                    .interaction(iced::mouse::Interaction::Text),
                 named(crate::fl!("menu-go-to-page"), Some(Action::GoToPage)),
             )
         }
@@ -776,16 +810,13 @@ impl PdfWindow {
             false,
         ))
         .center_y(height);
+        let scale = self.bar_scale();
         let panel = shown.then(|| {
             iced::widget::responsive(move |viewport| {
-                let width = if viewport.width < 336. {
-                    viewport.width - 16.
-                } else {
-                    320.
-                };
-                container(self.reading_search(viewer, width - 16., true, false))
-                    .padding(8)
-                    .style(bar::menu_surface)
+                let width = (viewport.width - 16.).clamp(12., 320.);
+                container(self.reading_search(viewer, width - 12., true, false))
+                    .padding(6)
+                    .style(move |t| bar::search_drop_surface(t, scale))
                     .into()
             })
             .width(Length::Shrink)
@@ -813,7 +844,7 @@ impl PdfWindow {
         .padding(0)
         .width(Fill)
         .align_x(ui::dir::input_align(&search.query))
-        .style(input_style);
+        .style(bar::search_input_style);
         let input = if inert {
             page_field::display(input)
         } else {
@@ -991,13 +1022,11 @@ impl PdfWindow {
             )
         }))
         .align_y(Center);
-        let modes = container(self.close_page_tools_on_hover(mode_row.width(Fill)))
-            .padding(2)
-            .style(|t| {
-                container::Style::default()
-                    .background(bar::field(t))
-                    .border(iced::border::rounded(9))
-            });
+        let modes = container(mode_row.width(Fill)).padding(2).style(|t| {
+            container::Style::default()
+                .background(bar::field(t))
+                .border(iced::border::rounded(9))
+        });
         let divider = || container(super::tips::rule()).padding([3, 0]);
         let heading = |name| {
             label(name).size(10).style(|t| text::Style {
@@ -1027,13 +1056,11 @@ impl PdfWindow {
                 }
                 rows = rows.push(strip);
             }
-            let tools = container(self.close_page_tools_on_hover(rows))
-                .padding(2)
-                .style(|t| {
-                    container::Style::default()
-                        .background(bar::field(t))
-                        .border(iced::border::rounded(9))
-                });
+            let tools = container(rows).padding(2).style(|t| {
+                container::Style::default()
+                    .background(bar::field(t))
+                    .border(iced::border::rounded(9))
+            });
             items = items
                 .push(heading(crate::fl!("reading-tools")))
                 .push(space().height(2))
@@ -1084,7 +1111,7 @@ impl PdfWindow {
                 Icon::Print,
                 crate::fl!("menu-print"),
                 Action::Print,
-                Some(Message::Print),
+                self.print_available().then_some(Message::Print),
             ),
             (
                 Icon::FileExport,
@@ -1104,27 +1131,25 @@ impl PdfWindow {
             } else {
                 icon::icon(glyph, 15)
             };
-            items = items.push(
-                self.close_page_tools_on_hover(ui::bound::Bound::new(
-                    action,
-                    menu_row(
-                        icon,
-                        name,
-                        label(key).size(10.5).style(|t| text::Style {
-                            color: Some(bar::paper_hint(t)),
-                        }),
-                        false,
-                    )
-                    .style(move |theme, status| {
-                        let mut style = bar::menu_row_style(theme, status, false);
-                        if filled {
-                            style.text_color = bar::accent(theme);
-                        }
-                        style
-                    })
-                    .on_press_maybe(message),
-                )),
-            );
+            items = items.push(ui::bound::Bound::new(
+                action,
+                menu_row(
+                    icon,
+                    name,
+                    label(key).size(10.5).style(|t| text::Style {
+                        color: Some(bar::paper_hint(t)),
+                    }),
+                    false,
+                )
+                .style(move |theme, status| {
+                    let mut style = bar::menu_row_style(theme, status, false);
+                    if filled {
+                        style.text_color = bar::accent(theme);
+                    }
+                    style
+                })
+                .on_press_maybe(message),
+            ));
         }
         // These page-management commands have no equivalent in the Mac menu
         // bar. The original Pages submenu supplies its state and exact actions.
@@ -1134,28 +1159,24 @@ impl PdfWindow {
         }
         if !expanded {
             items = items.push(
-                self.close_page_tools_on_hover(
-                    menu_row(
-                        icon::icon(Icon::Tune, 15),
-                        crate::fl!("toolbar-customize"),
-                        space(),
-                        false,
-                    )
-                    .on_press(Message::Customize(Customize::Open)),
-                ),
+                menu_row(
+                    icon::icon(Icon::Tune, 15),
+                    crate::fl!("toolbar-customize"),
+                    space(),
+                    false,
+                )
+                .on_press(Message::Customize(Customize::Open)),
             );
         }
         if !self.image_mode {
             items = items.push(
-                self.close_page_tools_on_hover(
-                    menu_row(
-                        icon::icon(Icon::Lightbulb, 15),
-                        crate::fl!("reading-tips"),
-                        space(),
-                        false,
-                    )
-                    .on_press(Message::Tips(true)),
-                ),
+                menu_row(
+                    icon::icon(Icon::Lightbulb, 15),
+                    crate::fl!("reading-tips"),
+                    space(),
+                    false,
+                )
+                .on_press(Message::Tips(true)),
             );
         }
         // A short window scrolls the menu; horizontal padding sits inside the
@@ -1184,20 +1205,6 @@ impl PdfWindow {
     }
 }
 impl PdfWindow {
-    fn close_page_tools_on_hover<'a>(
-        &self,
-        row: impl Into<Element<'a, Message>>,
-    ) -> Element<'a, Message> {
-        let row = row.into();
-        if self.menu == Some(Menu::Pages) {
-            iced::widget::mouse_area(row)
-                .on_enter(Message::Menu(None))
-                .into()
-        } else {
-            row
-        }
-    }
-
     /// The arrow and the submenu use the same side.
     fn page_tools<'a>(&'a self, viewer: &'a PdfViewer, left: bool) -> Element<'a, Message> {
         let open = self.menu == Some(Menu::Pages);
@@ -1206,20 +1213,28 @@ impl PdfWindow {
         } else {
             Icon::ChevronRight
         };
-        let show = Message::Menu(Some(Menu::Pages));
+        let pinned = self.page_tools_pinned;
         let row = menu_row(
             icon::icon(Icon::Stacks, 15),
             crate::fl!("reading-page-tools"),
-            icon::icon(chevron, 15).style(|theme| text::Style {
-                color: Some(bar::paper_hint(theme)),
+            icon::icon(chevron, 15).style(move |theme| text::Style {
+                color: Some(if pinned {
+                    bar::accent(theme)
+                } else {
+                    bar::paper_hint(theme)
+                }),
             }),
             open,
         )
-        .on_press(show.clone());
+        .on_press(Message::PinPageTools);
+        // Keep the same mouse_area node across open/closed states so clicking
+        // Page tools to unpin does not reset hover state and reopen on MouseUp.
         let anchor: Element<'_, Message> = if open {
-            row.into()
+            iced::widget::mouse_area(row).into()
         } else {
-            iced::widget::mouse_area(row).on_enter(show).into()
+            iced::widget::mouse_area(row)
+                .on_enter(Message::Menu(Some(Menu::Pages)))
+                .into()
         };
         let content = open.then(|| {
             let rows = self.page_entries(viewer).into_iter().filter_map(|entry| {
@@ -1250,9 +1265,9 @@ impl PdfWindow {
         name_popover::anchored_popover(
             anchor,
             content,
-            name_popover::Placement::PageTools { left },
+            name_popover::Placement::PageTools { left, pinned },
             true,
-            Message::Menu(None),
+            Message::LeavePageTools,
         )
     }
 }
@@ -1291,22 +1306,9 @@ fn search_status(search: &crate::pdf::viewer::SearchState) -> String {
         (_, false) => crate::fl!("pdf-search-match-more", current = current, total = total),
     }
 }
-fn input_style(theme: &iced::Theme, status: text_input::Status) -> text_input::Style {
-    text_input::Style {
-        background: Color::TRANSPARENT.into(),
-        border: Default::default(),
-        icon: bar::field_hint(theme),
-        placeholder: bar::field_hint(theme),
-        value: bar::title(theme),
-        ..text_input::default(theme, status)
-    }
-}
 /// The file name's face: the interface family at the bundled weight 600.
 pub(super) fn semibold() -> iced::Font {
-    iced::Font {
-        weight: iced::font::Weight::Semibold,
-        ..ui::font::TEXT
-    }
+    bar::name_font()
 }
 /// Five points of visible paper on each side of the editable page number.
 struct PageLine {
@@ -1314,6 +1316,8 @@ struct PageLine {
     number_width: f32,
     after_x: f32,
     width: f32,
+    pill_left: f32,
+    pill_right: f32,
 }
 
 impl PageLine {
@@ -1323,7 +1327,15 @@ impl PageLine {
         let space = 5.;
         let before_advance = measure(before, size, font);
         let before_ink = ink(before, size, font).map_or(before_advance, |(_, right)| right);
-        let (number_left, number_right) = ink(number, size, font).unwrap_or((0., 0.));
+        let advance = measure(number, size, font);
+        let (number_left, number_right, pill_left, pill_right) = if number.is_empty() {
+            (0., 0., -3.5, 3.5)
+        } else {
+            let (left, right) = ink(number, size, font).unwrap_or((0., advance));
+            let p_left = (left - 2.5).min(-2.0);
+            let p_right = (advance + 2.0).max(right + 2.5).min(right + 3.5);
+            (left, right, p_left, p_right)
+        };
         let after_left = ink(after, size, font).map_or(0., |(left, _)| left);
         let gap_before = (space - (before_advance - before_ink) - number_left).max(0.);
         let number_x = before_advance + gap_before;
@@ -1334,6 +1346,8 @@ impl PageLine {
             number_width,
             after_x,
             width: (after_x + measure(after, size, font)).max(number_x + number_width),
+            pill_left,
+            pill_right,
         }
     }
 }
@@ -1432,80 +1446,9 @@ fn name_width(name: &str, size: f32) -> f32 {
 /// Keep both ends of the filename, including its PDF extension. Break only
 /// between displayed characters, so a combining mark or emoji stays intact.
 fn fit_text(content: &str, px: f32, room: f32) -> String {
-    fit_name(content, |text| name_width(text, px) <= room)
+    bar::fit_name(content, |text| name_width(text, px) <= room)
 }
 
-fn fit_name(content: &str, mut fits: impl FnMut(&str) -> bool) -> String {
-    use unicode_segmentation::UnicodeSegmentation;
-
-    if fits(content) {
-        return content.to_owned();
-    }
-    if !fits("…") {
-        return String::new();
-    }
-    let boundaries: Vec<_> = content
-        .grapheme_indices(true)
-        .map(|(start, _)| start)
-        .chain(std::iter::once(content.len()))
-        .collect();
-    let count = boundaries.len() - 1;
-    let extension = content
-        .rfind('.')
-        .filter(|&dot| dot > 0 && dot + 1 < content.len())
-        .and_then(|dot| boundaries.binary_search(&dot).ok())
-        .map_or(0, |stem| count - stem);
-    let stem_end = count - extension;
-    let last_word = (0..stem_end)
-        .rev()
-        .find(|&i| {
-            content[boundaries[i]..boundaries[i + 1]].chars().any(|c| {
-                c.is_whitespace()
-                    || matches!(c, '_' | '-' | '–' | '—' | '(' | '[' | '{' | ',' | ';')
-            })
-        })
-        .map_or(stem_end, |i| stem_end - i - 1);
-    let word = if (1..=12).contains(&last_word) {
-        last_word
-    } else {
-        6
-    };
-    let floor = (extension + stem_end.min(3)).min(count.saturating_sub(1));
-    let tail = (extension + word.max(stem_end.min(3))).min(count.saturating_sub(1));
-    let elide = |head: usize, tail: usize| {
-        let prefix = content[..boundaries[head]].trim_end();
-        let suffix = content[boundaries[count - tail]..].trim_start();
-        format!("{prefix}…{suffix}")
-    };
-    let mut shown = elide(0, floor);
-    if !fits(&shown) {
-        return "…".into();
-    }
-    let tail = tail.min(count.saturating_sub(2));
-    for n in floor..=tail {
-        let next = elide(1, n);
-        if !fits(&next) {
-            return shown;
-        }
-        shown = next;
-    }
-    // The tail is now fixed. Find the longest head that fits without shaping
-    // every prefix of a potentially long filename.
-    if floor > tail {
-        return shown;
-    }
-    let mut low = 1;
-    let mut high = count - tail - 1;
-    while low < high {
-        let middle = (low + high).div_ceil(2);
-        if fits(&elide(middle, tail)) {
-            low = middle;
-        } else {
-            high = middle - 1;
-        }
-    }
-    if low == 1 { shown } else { elide(low, tail) }
-}
 fn measure(s: &str, px: f32, font: iced::Font) -> f32 {
     use iced::advanced::graphics::text::Paragraph;
     use iced::advanced::text::{self, Paragraph as _};
@@ -1972,7 +1915,7 @@ mod layout_tests {
                 // production ones. Cache repeated measurements in this sweep.
                 let mut widths = std::collections::HashMap::new();
                 for width in 20..=340 {
-                    let shown = fit_name(name, |candidate| {
+                    let shown = bar::fit_name(name, |candidate| {
                         *widths
                             .entry(candidate.to_owned())
                             .or_insert_with(|| name_width(candidate, size))

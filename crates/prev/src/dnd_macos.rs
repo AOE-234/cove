@@ -14,14 +14,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{
-    AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+    AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, class, define_class, msg_send,
 };
 use objc2_app_kit::{
-    NSApplication, NSBitmapImageRep, NSDeviceRGBColorSpace, NSDragOperation, NSDraggingContext,
-    NSDraggingInfo, NSDraggingItem, NSDraggingSession, NSDraggingSource, NSEvent,
-    NSEventModifierFlags, NSEventType, NSImage, NSPasteboard, NSPasteboardItem, NSView, NSWindow,
+    NSApplication, NSAttributedStringNSStringDrawing, NSBitmapImageRep, NSColor,
+    NSDeviceRGBColorSpace, NSDragOperation, NSDraggingContext, NSDraggingInfo, NSDraggingItem,
+    NSDraggingSession, NSDraggingSource, NSEvent, NSEventModifierFlags, NSEventType, NSFont,
+    NSFontAttributeName, NSFontWeight, NSFontWeightSemibold, NSForegroundColorAttributeName,
+    NSGraphicsContext, NSImage, NSPasteboard, NSPasteboardItem, NSView, NSWindow,
 };
-use objc2_foundation::{NSArray, NSData, NSInteger, NSPoint, NSRect, NSSize, NSString, NSURL};
+use objc2_foundation::{
+    NSArray, NSAttributedString, NSData, NSDictionary, NSInteger, NSPoint, NSRect, NSSize,
+    NSString, NSURL,
+};
 use winit::platform::drag_drop::{self, Phase};
 
 use crate::dnd::{Action, Drag, DragEvent, URI_LIST_MIME};
@@ -157,6 +162,33 @@ fn choose_mime(offered: &[String]) -> Option<String> {
                 .cloned(),
             None => offered.contains(wanted).then(|| wanted.clone()),
         })
+}
+
+/// Whether `pasteboard` carries a local file URL.
+fn has_file_url(pasteboard: &NSPasteboard) -> bool {
+    pasteboard
+        .types()
+        .is_some_and(|types| types.iter().any(|name| name.to_string() == FILE_URL))
+}
+
+/// The accepted type to take from `pasteboard`. Cove's own page payloads stay
+/// first; otherwise a real local file URL takes priority over raw image bytes
+/// so a dropped photo keeps its file path and respects reading-mode drop rules.
+fn choose_pasteboard_mime(pasteboard: &NSPasteboard) -> Option<String> {
+    let mimes = offered(pasteboard);
+    let chosen = choose_mime(&mimes)?;
+    if chosen != PAGES_MIME
+        && has_file_url(pasteboard)
+        && mimes.iter().any(|mime| mime == URI_LIST_MIME)
+        && ACCEPTED
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .iter()
+            .any(|wanted| wanted == URI_LIST_MIME)
+    {
+        return Some(URI_LIST_MIME.to_owned());
+    }
+    Some(chosen)
 }
 
 /// The drag's data as `mime`.
@@ -299,7 +331,7 @@ fn over_window(
                 return 0;
             }
             let pasteboard = info.draggingPasteboard();
-            let chosen = choose_mime(&offered(&pasteboard));
+            let chosen = choose_pasteboard_mime(&pasteboard);
             let accepted = chosen.is_some();
             CHOSEN.with(|slot| *slot.borrow_mut() = chosen);
             emit(DragEvent::Entered {
@@ -480,26 +512,23 @@ fn items(data: &[(String, Vec<u8>)]) -> Vec<Retained<NSPasteboardItem>> {
     items
 }
 
+fn rgba_rep(width: u32, height: u32) -> Option<Retained<NSBitmapImageRep>> {
+    // SAFETY: a null plane pointer asks AppKit to allocate the packed pixels.
+    unsafe {
+        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+            NSBitmapImageRep::alloc(),
+            std::ptr::null_mut(),
+            width as NSInteger,
+            height as NSInteger,
+            8, 4, true, false, NSDeviceRGBColorSpace,
+            (width * 4) as NSInteger, 32,
+        )
+    }
+}
+
 /// `icon` as an image `scale` screen pixels to the point.
 fn image(icon: &crate::dnd::Icon, scale: f64) -> Option<Retained<NSImage>> {
-    let rep = NSBitmapImageRep::alloc();
-    // SAFETY: a null plane pointer asks AppKit to allocate the pixels,
-    // which are filled row by row within their size below.
-    let rep = unsafe {
-        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
-            rep,
-            std::ptr::null_mut(),
-            icon.width as NSInteger,
-            icon.height as NSInteger,
-            8,
-            4,
-            true,
-            false,
-            NSDeviceRGBColorSpace,
-            (icon.width * 4) as NSInteger,
-            32,
-        )
-    }?;
+    let rep = rgba_rep(icon.width, icon.height)?;
     let pixels = rep.bitmapData();
     if pixels.is_null() {
         return None;
@@ -527,6 +556,226 @@ fn image(icon: &crate::dnd::Icon, scale: f64) -> Option<Retained<NSImage>> {
     let image = NSImage::initWithSize(NSImage::alloc(), size);
     image.addRepresentation(&rep);
     Some(image)
+}
+
+fn color(value: iced::Color) -> Retained<NSColor> {
+    NSColor::colorWithSRGBRed_green_blue_alpha(
+        value.r.into(),
+        value.g.into(),
+        value.b.into(),
+        value.a.into(),
+    )
+}
+
+fn rounded(rect: NSRect, radius: f64) -> Retained<AnyObject> {
+    // SAFETY: NSBezierPath is an AppKit class and the constructor returns
+    // a path retained by objc2 for use on this thread.
+    unsafe {
+        msg_send![class!(NSBezierPath), bezierPathWithRoundedRect: rect, xRadius: radius, yRadius: radius]
+    }
+}
+
+fn drag_text(
+    value: &str,
+    size: f64,
+    weight: NSFontWeight,
+    ink: iced::Color,
+) -> Retained<NSAttributedString> {
+    let font = NSFont::systemFontOfSize_weight(size, weight);
+    let ink = color(ink);
+    // SAFETY: these names are AppKit's font and foreground attributes;
+    // their values are an NSFont and an NSColor respectively.
+    unsafe {
+        let attrs = NSDictionary::from_slices(
+            &[NSFontAttributeName, NSForegroundColorAttributeName],
+            &[&*font as &AnyObject, &*ink as &AnyObject],
+        );
+        NSAttributedString::initWithString_attributes(
+            NSAttributedString::alloc(),
+            &NSString::from_str(value),
+            Some(&attrs),
+        )
+    }
+}
+
+fn draw_centered(text: &NSAttributedString, rect: NSRect) {
+    let size = text.size();
+    text.drawAtPoint(NSPoint::new(
+        rect.origin.x + (rect.size.width - size.width) / 2.,
+        rect.origin.y + (rect.size.height - size.height) / 2.,
+    ));
+}
+
+struct DragPicture {
+    image: Retained<NSImage>,
+    hotspot: (f64, f64),
+    front_origin: NSPoint,
+}
+
+/// Compose in AppKit into a bitmap with two samples per logical point,
+/// including on a non-Retina display. The coordinates below are pixels.
+fn page_picture(icon: &crate::dnd::Icon, opacity: u8) -> Option<DragPicture> {
+    let page = icon.page.as_ref()?;
+    let palette = page.colors;
+    let preview = (!icon.rgba.is_empty()).then(|| image(icon, 1.)).flatten();
+    let count = icon.count.map(|count| {
+        // SAFETY: this is AppKit's constant for the system font weight.
+        drag_text(
+            &count.to_string(),
+            23.,
+            unsafe { NSFontWeightSemibold },
+            palette.count,
+        )
+    });
+    let pill_width = count
+        .as_ref()
+        .map_or(0., |text| (text.size().width + 24.).max(40.));
+    let backs = icon.count.unwrap_or(1).saturating_sub(1).min(2);
+    let width = f64::from(icon.width);
+    let height = f64::from(icon.height);
+    let x = 40.;
+    let y = 52. + 8. * backs as f64;
+    let total_width = (x + width + 40. + (10. * backs as f64).max(4. + pill_width / 2.)).ceil();
+    let total_height = (y + height + if count.is_some() { 25. } else { 2. }).ceil();
+    let front = NSRect::new(NSPoint::new(x, y), NSSize::new(width, height));
+    let rep = rgba_rep(total_width as u32, total_height as u32)?;
+    let context = NSGraphicsContext::graphicsContextWithBitmapImageRep(&rep)?;
+    let pixels = rep.bitmapData();
+    if pixels.is_null() {
+        return None;
+    }
+    let length = total_width as usize * total_height as usize * 4;
+    // SAFETY: this is the packed bitmap plane allocated above, with four
+    // bytes per pixel. Clear it before drawing translucent shapes.
+    unsafe { std::ptr::write_bytes(pixels, 0, length) };
+    NSGraphicsContext::saveGraphicsState_class();
+    NSGraphicsContext::setCurrentContext(Some(&context));
+    for card in (0..=backs).rev() {
+        let rect = NSRect::new(
+            NSPoint::new(x + 10. * card as f64, y - 8. * card as f64),
+            front.size,
+        );
+        let path = rounded(rect, 12.);
+        let fill = if card == 0 && preview.is_some() {
+            iced::Color::WHITE
+        } else {
+            palette.back
+        };
+        context.saveGraphicsState();
+        // SAFETY: these are the drawing selectors on NSShadow and
+        // NSBezierPath. The current context is the private bitmap above.
+        unsafe {
+            if card == backs {
+                let shadow: Retained<AnyObject> = msg_send![class!(NSShadow), new];
+                let shadow_color = color(palette.shadow);
+                let _: () = msg_send![&shadow, setShadowColor: &*shadow_color];
+                let _: () = msg_send![&shadow, setShadowOffset: NSSize::new(0., -12.)];
+                let _: () = msg_send![&shadow, setShadowBlurRadius: f64::from(palette.blur) * 2.];
+                let _: () = msg_send![&shadow, set];
+            }
+            color(fill).setFill();
+            let _: () = msg_send![&path, fill];
+        }
+        context.restoreGraphicsState();
+        if card == 0 {
+            if let Some(preview) = &preview {
+                context.saveGraphicsState();
+                // SAFETY: NSBezierPath clips the bitmap's current context.
+                unsafe {
+                    let _: () = msg_send![&path, addClip];
+                }
+                preview.drawInRect(rect);
+                context.restoreGraphicsState();
+            } else if let Some(label) = &page.label {
+                draw_centered(&drag_text(label, 22., 0., page.hint), rect);
+            }
+        }
+        color(palette.border).setStroke();
+        // SAFETY: NSBezierPath's line width is a CGFloat on this platform.
+        unsafe {
+            let _: () = msg_send![&path, setLineWidth: 2_f64];
+            let _: () = msg_send![&path, stroke];
+        }
+    }
+    if let Some(count) = count {
+        let rect = NSRect::new(
+            NSPoint::new(x + width + 4. - pill_width / 2., y + height + 4. - 20.),
+            NSSize::new(pill_width, 40.),
+        );
+        let path = rounded(rect, 20.);
+        color(palette.accent).setFill();
+        color(palette.ring).setStroke();
+        // SAFETY: path is the rounded NSBezierPath made above.
+        unsafe {
+            let _: () = msg_send![&path, fill];
+            let _: () = msg_send![&path, setLineWidth: 3_f64];
+            let _: () = msg_send![&path, stroke];
+        }
+        draw_centered(&count, rect);
+    }
+    context.flushGraphics();
+    NSGraphicsContext::restoreGraphicsState_class();
+    if opacity < 255 {
+        // SAFETY: AppKit no longer draws to the private bitmap plane.
+        // Premultiplied RGB and alpha must be scaled together.
+        for channel in unsafe { std::slice::from_raw_parts_mut(pixels, length) } {
+            *channel = (u16::from(*channel) * u16::from(opacity) / 255) as u8;
+        }
+    }
+    let size = NSSize::new(total_width / 2., total_height / 2.);
+    rep.setSize(size);
+    let image = NSImage::initWithSize(NSImage::alloc(), size);
+    image.addRepresentation(&rep);
+    Some(DragPicture {
+        image,
+        front_origin: NSPoint::new(x / 2., (total_height - y - height) / 2.),
+        hotspot: (
+            (x + width / 2.) / 2.,
+            (total_height - y - height * 0.6) / 2.,
+        ),
+    })
+}
+
+/// The in-window stack is made once per preview and theme, then drawn
+/// as one translucent image so overlapping cards keep the same opacity.
+pub(crate) struct GhostBitmap {
+    pub handle: iced::widget::image::Handle,
+    pub size: iced::Size,
+    pub front_origin: iced::Vector,
+}
+
+pub(crate) fn ghost_bitmap(icon: &crate::dnd::Icon) -> Option<GhostBitmap> {
+    let picture = page_picture(icon, 255)?;
+    let rep = picture
+        .image
+        .representations()
+        .firstObject()?
+        .downcast::<NSBitmapImageRep>()
+        .ok()?;
+    let width = rep.pixelsWide() as u32;
+    let height = rep.pixelsHigh() as u32;
+    let data = rep.bitmapData();
+    if data.is_null() {
+        return None;
+    }
+    // SAFETY: page_picture allocated this packed, RGBA AppKit bitmap.
+    let bytes = unsafe { std::slice::from_raw_parts(data, (width * height * 4) as usize) };
+    let mut rgba = bytes.to_vec();
+    for [r, g, b, a] in rgba.as_chunks_mut::<4>().0 {
+        if *a != 0 && *a != 255 {
+            for channel in [r, g, b] {
+                *channel = ((u16::from(*channel) * 255) / u16::from(*a)).min(255) as u8;
+            }
+        }
+    }
+    Some(GhostBitmap {
+        handle: iced::widget::image::Handle::from_rgba(width, height, rgba),
+        size: iced::Size::new(width as f32 / 2., height as f32 / 2.),
+        front_origin: iced::Vector::new(
+            picture.front_origin.x as f32,
+            picture.front_origin.y as f32,
+        ),
+    })
 }
 
 /// The mouse event the drag starts from: the one AppKit is handling, when
@@ -572,7 +821,20 @@ pub fn start_drag(drag: Drag) -> bool {
     let items = items(&drag.data);
     let scale = window.backingScaleFactor().max(1.0);
     let point = view.convertPoint_fromView(event.locationInWindow(), None);
-    let picture = drag.icon.as_ref().and_then(|icon| image(icon, scale));
+    let picture = drag.icon.as_ref().and_then(|icon| {
+        if icon.page.is_some() {
+            page_picture(icon, 220)
+        } else {
+            image(icon, scale).map(|image| DragPicture {
+                image,
+                front_origin: NSPoint::ZERO,
+                hotspot: (
+                    f64::from(icon.hotspot.0) / scale,
+                    f64::from(icon.hotspot.1) / scale,
+                ),
+            })
+        }
+    });
     let dragging: Vec<Retained<NSDraggingItem>> = items
         .iter()
         .enumerate()
@@ -581,13 +843,10 @@ pub fn start_drag(drag: Drag) -> bool {
                 NSDraggingItem::alloc(),
                 ProtocolObject::from_ref(&**item),
             );
-            let (frame, contents) = match (&drag.icon, &picture) {
-                (Some(icon), Some(picture)) if index == 0 => {
-                    let size = picture.size();
-                    let (hot_x, hot_y) = (
-                        f64::from(icon.hotspot.0) / scale,
-                        f64::from(icon.hotspot.1) / scale,
-                    );
+            let (frame, contents) = match &picture {
+                Some(picture) if index == 0 => {
+                    let size = picture.image.size();
+                    let (hot_x, hot_y) = picture.hotspot;
                     let y = if view.isFlipped() {
                         point.y - hot_y
                     } else {
@@ -595,7 +854,7 @@ pub fn start_drag(drag: Drag) -> bool {
                     };
                     (
                         NSRect::new(NSPoint::new(point.x - hot_x, y), size),
-                        Some(&**picture as &AnyObject),
+                        Some(&*picture.image as &AnyObject),
                     )
                 }
                 _ => (NSRect::new(point, NSSize::new(1.0, 1.0)), None),
@@ -622,6 +881,71 @@ mod tests {
     use prev_pdf::engine::{Bitmap, Engine};
     use prev_pdf::geometry::Size;
     use prev_pdf::mupdf_engine::MupdfEngine;
+
+    #[test]
+    fn native_page_drag_has_a_retina_stack_and_the_front_card_hotspot() {
+        let front = iced::widget::image::Handle::from_rgba(20, 30, vec![255; 20 * 30 * 4]);
+        let single =
+            crate::drag::page_icon(&[Some(&front)], 1, "1".into(), 2. / 3., &iced::Theme::Dark);
+        let stack = crate::drag::page_icon(
+            &[Some(&front), None, None],
+            3,
+            "1".into(),
+            2. / 3.,
+            &iced::Theme::Dark,
+        );
+        assert_eq!((single.count, stack.count), (None, Some(3)));
+        assert_eq!(stack.height, 128);
+        let single = page_picture(&single, 220).unwrap();
+        let ghost = ghost_bitmap(&stack).unwrap();
+        let iced::widget::image::Handle::Rgba {
+            width,
+            height,
+            pixels,
+            ..
+        } = ghost.handle
+        else {
+            panic!("the in-window ghost needs packed pixels");
+        };
+        assert_eq!(
+            (width as f32, height as f32),
+            (2. * ghost.size.width, 2. * ghost.size.height)
+        );
+        assert!(
+            pixels.as_chunks::<4>().0.contains(&[255; 4]),
+            "the in-window renderer applies the opacity once"
+        );
+        let stack = page_picture(&stack, 220).unwrap();
+        assert!(stack.image.size().width > single.image.size().width);
+        assert!(stack.image.size().height > single.image.size().height);
+        assert_eq!(stack.hotspot.0, single.hotspot.0);
+        assert!(stack.hotspot.1 > single.hotspot.1);
+        let rep = stack
+            .image
+            .representations()
+            .firstObject()
+            .unwrap()
+            .downcast::<NSBitmapImageRep>()
+            .unwrap();
+        let width = rep.pixelsWide() as usize;
+        let height = rep.pixelsHigh() as usize;
+        assert_eq!(width as f64, stack.image.size().width * 2.);
+        assert_eq!(height as f64, stack.image.size().height * 2.);
+        // SAFETY: this private image has a packed, four-channel bitmap.
+        let pixels = unsafe { std::slice::from_raw_parts(rep.bitmapData(), width * height * 4) };
+        assert!(
+            pixels.as_chunks::<4>().0.contains(&[220; 4]),
+            "a white page at 220/255 alpha"
+        );
+        assert!(
+            pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p[0] >= 180 && p[1] > 80 && p[1] < 130 && p[2] < 90),
+            "a coral count pill"
+        );
+    }
 
     #[test]
     fn drag_mask_only_offers_move_inside_cove() {
@@ -704,6 +1028,74 @@ mod tests {
                 bytes
             );
         }
+        pasteboard.clearContents();
+    }
+
+    #[test]
+    fn pasteboard_prefers_file_url_over_png_while_keeping_pages_first() {
+        crate::dnd::set_accepted_mimes(crate::drag::accepted_types());
+        let dir = tempfile::tempdir().unwrap();
+        let photo = dir.path().join("lab.png");
+        let mut png = Vec::new();
+        ::image::RgbaImage::from_pixel(4, 4, ::image::Rgba([20, 40, 80, 255]))
+            .write_to(
+                &mut std::io::Cursor::new(&mut png),
+                ::image::ImageFormat::Png,
+            )
+            .unwrap();
+        std::fs::write(&photo, &png).unwrap();
+
+        // A photo offering both a local file URL and PNG bytes chooses the file URL.
+        let pasteboard = NSPasteboard::pasteboardWithUniqueName();
+        let item = NSPasteboardItem::new();
+        let uri = String::from_utf8(crate::drag::uri_list(&photo)).unwrap();
+        let uri = uri.trim_end();
+        assert!(item.setString_forType(&NSString::from_str(uri), &NSString::from_str(FILE_URL)));
+        assert!(item.setData_forType(
+            &objc2_foundation::NSData::with_bytes(&png),
+            &NSString::from_str("public.png"),
+        ));
+        let writers = NSArray::from_slice(&[ProtocolObject::from_ref(&*item)]);
+        assert!(pasteboard.writeObjects(&writers));
+        assert_eq!(
+            choose_pasteboard_mime(&pasteboard).as_deref(),
+            Some(URI_LIST_MIME)
+        );
+        pasteboard.clearContents();
+
+        // A browser image offering PNG + web URL (no local file URL) still chooses PNG.
+        let web_item = NSPasteboardItem::new();
+        assert!(web_item.setString_forType(
+            &NSString::from_str("https://example.com/lab.png"),
+            &NSString::from_str(WEB_URL),
+        ));
+        assert!(web_item.setData_forType(
+            &objc2_foundation::NSData::with_bytes(&png),
+            &NSString::from_str("public.png"),
+        ));
+        let writers = NSArray::from_slice(&[ProtocolObject::from_ref(&*web_item)]);
+        assert!(pasteboard.writeObjects(&writers));
+        assert_eq!(
+            choose_pasteboard_mime(&pasteboard).as_deref(),
+            Some("image/png")
+        );
+        pasteboard.clearContents();
+
+        // Cove's own dragged pages stay first even alongside a file URL.
+        let pages_item = NSPasteboardItem::new();
+        assert!(
+            pages_item.setString_forType(&NSString::from_str(uri), &NSString::from_str(FILE_URL))
+        );
+        assert!(pages_item.setData_forType(
+            &objc2_foundation::NSData::with_bytes(b"%PDF-1.7\n"),
+            &NSString::from_str("run.prev.pages"),
+        ));
+        let writers = NSArray::from_slice(&[ProtocolObject::from_ref(&*pages_item)]);
+        assert!(pasteboard.writeObjects(&writers));
+        assert_eq!(
+            choose_pasteboard_mime(&pasteboard).as_deref(),
+            Some(PAGES_MIME)
+        );
         pasteboard.clearContents();
     }
 }

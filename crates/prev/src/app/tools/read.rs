@@ -8,7 +8,6 @@ use std::sync::Arc;
 
 use iced::Task;
 use iced::futures::channel::oneshot;
-use iced::window;
 use prev::control::{Error, code};
 use prev::image::editor::spawn;
 use prev::image::window::{ImageWindow, Pixels};
@@ -23,7 +22,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Answer, Kind, Nothing, On, Output, Tool, number, reply, tool};
+use super::{Answer, DocId, Kind, Nothing, On, Output, Tool, reply, tool};
 use crate::app::{Content, Message, Prev};
 
 /// The widest picture of a page or an image a tool makes.
@@ -139,7 +138,8 @@ struct OpenFile {
 #[serde(deny_unknown_fields)]
 struct OnPage {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// The page, from 1; the page in view if left out.
     page: Option<usize>,
 }
@@ -148,7 +148,8 @@ struct OnPage {
 #[serde(deny_unknown_fields)]
 struct Search {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// The text to find.
     query: String,
     /// How many matches to give at most; 50 if left out.
@@ -159,7 +160,8 @@ struct Search {
 #[serde(deny_unknown_fields)]
 struct Annotations {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// Only this page's, from 1; every page's if left out.
     page: Option<usize>,
 }
@@ -168,7 +170,8 @@ struct Annotations {
 #[serde(deny_unknown_fields)]
 struct RenderPage {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// The page, from 1; the page in view if left out.
     page: Option<usize>,
     /// The picture's width in pixels, up to 4096; 1024 if left out.
@@ -179,7 +182,8 @@ struct RenderPage {
 #[serde(deny_unknown_fields)]
 struct RenderImage {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// The picture's longer side in pixels, up to 4096; 1024 if left out.
     max_side: Option<u32>,
 }
@@ -201,8 +205,8 @@ pub(super) enum Shows {
     Markdown,
 }
 
-pub(super) fn shows(app: &Prev, id: window::Id) -> Shows {
-    match app.shown(Some(number(id))) {
+pub(super) fn shows(app: &Prev, id: DocId) -> Shows {
+    match app.shown(Some(id)) {
         Ok((_, Shown::Pdf(_))) => Shows::Pdf,
         Ok((_, Shown::Image(_))) => Shows::Image,
         Ok((_, Shown::Markdown(_))) => Shows::Markdown,
@@ -217,8 +221,8 @@ const SUMMARY_TEXT: usize = 500;
 /// Facts about window `id` that stay put while a chat goes on: a PDF's
 /// pages and the top of its outline, an image's size, a Markdown file's
 /// length.
-pub(super) fn summary(app: &Prev, id: window::Id) -> Option<String> {
-    let (_, shown) = app.shown(Some(number(id))).ok()?;
+pub(super) fn summary(app: &Prev, id: DocId) -> Option<String> {
+    let (_, shown) = app.shown(Some(id)).ok()?;
     match shown {
         Shown::Start => None,
         Shown::Pdf(viewer) => {
@@ -271,8 +275,8 @@ pub(super) fn summary(app: &Prev, id: window::Id) -> Option<String> {
 
 /// What the user sees in window `id` now: a PDF's page in view and any
 /// text they selected, an image's place among the window's images.
-pub(super) fn view_note(app: &Prev, id: window::Id) -> Option<String> {
-    let (_, shown) = app.shown(Some(number(id))).ok()?;
+pub(super) fn view_note(app: &Prev, id: DocId) -> Option<String> {
+    let (_, shown) = app.shown(Some(id)).ok()?;
     match shown {
         Shown::Pdf(viewer) => {
             let page = viewer.assistant_page();
@@ -315,25 +319,25 @@ pub(super) fn failed(message: impl std::fmt::Display) -> Error {
 }
 
 /// The error for a tool that does not apply to what window `window` shows.
-fn not_for(window: window::Id, shows: &str, tool: &str) -> Error {
+fn not_for(app: &Prev, window: DocId, shows: &str, tool: &str) -> Error {
     invalid(format!(
         "Window {} shows {shows}; {tool} does not apply to it.",
-        number(window)
+        app.doc_window_number(window)
     ))
 }
 
 impl Prev {
     /// What window `window` shows, or the window in front.
-    pub(super) fn shown(&self, window: Option<u64>) -> Result<(window::Id, Shown<'_>), Error> {
-        let id = self.tool_window(window)?;
-        let shown = match &self.windows[&id].content {
+    pub(super) fn shown(&self, window: Option<DocId>) -> Result<(DocId, Shown<'_>), Error> {
+        let id = self.tool_doc(window)?;
+        let shown = match &self.tab(id).unwrap().content {
             Content::Start(_) => Shown::Start,
             Content::Document(document) => {
                 if let Some(pdf) = &document.pdf {
                     Shown::Pdf(pdf.viewer().ok_or_else(|| {
                         invalid(format!(
                             "Window {}'s PDF is not open yet, or waits for its password.",
-                            number(id)
+                            self.doc_window_number(id)
                         ))
                     })?)
                 } else if let Some(images) = &document.images {
@@ -343,7 +347,7 @@ impl Prev {
                 } else {
                     return Err(invalid(format!(
                         "Window {} could not open {}.",
-                        number(id),
+                        self.doc_window_number(id),
                         document.path.display()
                     )));
                 }
@@ -353,16 +357,16 @@ impl Prev {
     }
 
     /// The PDF window `window` shows, for a tool that reads PDFs only.
-    pub(super) fn shown_pdf(&self, window: Option<u64>, tool: &str) -> Result<&PdfViewer, Error> {
+    pub(super) fn shown_pdf(&self, window: Option<DocId>, tool: &str) -> Result<&PdfViewer, Error> {
         match self.shown(window)? {
             (_, Shown::Pdf(viewer)) => Ok(viewer),
-            (id, shown) => Err(not_for(id, shown.what(), tool)),
+            (id, shown) => Err(not_for(self, id, shown.what(), tool)),
         }
     }
 
     /// The path of the file window `id` shows.
-    pub(super) fn shown_path(&self, id: window::Id) -> Option<PathBuf> {
-        match &self.windows.get(&id)?.content {
+    pub(super) fn shown_path(&self, id: DocId) -> Option<PathBuf> {
+        match &self.tab(id)?.content {
             Content::Document(document) => Some(document.shown_path().to_owned()),
             Content::Start(_) => None,
         }
@@ -451,9 +455,9 @@ fn open_file(app: &mut Prev, input: OpenFile, answer: &Answer) -> Task<Message> 
     }
     let path = prev_store::paths::canonical(&path);
     let task = app.open_paths(vec![path.clone()]);
-    let result = match app.window_showing(&path) {
+    let result = match app.tab_showing(&path) {
         Some(id) => Ok(Output::Json(json!({
-            "window": number(id),
+            "window": app.doc_window_number(id),
             "file": path.display().to_string(),
         }))),
         None => Err(failed(format!("prev could not open {}.", path.display()))),
@@ -463,7 +467,7 @@ fn open_file(app: &mut Prev, input: OpenFile, answer: &Answer) -> Task<Message> 
 }
 
 fn document_info(app: &mut Prev, input: On, answer: &Answer) -> Task<Message> {
-    let (id, shown) = match app.shown(input.window) {
+    let (id, shown) = match app.shown(input.doc) {
         Ok(shown) => shown,
         Err(error) => return reply(answer, Err(error)),
     };
@@ -472,7 +476,7 @@ fn document_info(app: &mut Prev, input: On, answer: &Answer) -> Task<Message> {
         Shown::Start => reply(
             answer,
             Ok(Output::Json(
-                json!({ "window": number(id), "kind": "start" }),
+                json!({ "window": app.doc_window_number(id), "kind": "start" }),
             )),
         ),
         Shown::Markdown(markdown) => {
@@ -480,7 +484,7 @@ fn document_info(app: &mut Prev, input: On, answer: &Answer) -> Task<Message> {
             reply(
                 answer,
                 Ok(Output::Json(json!({
-                    "window": number(id),
+                    "window": app.doc_window_number(id),
                     "kind": "markdown",
                     "file": file,
                     "words": words,
@@ -499,7 +503,7 @@ fn document_info(app: &mut Prev, input: On, answer: &Answer) -> Task<Message> {
             reply(
                 answer,
                 Ok(Output::Json(json!({
-                    "window": number(id),
+                    "window": app.doc_window_number(id),
                     "kind": if matches!(image.pixels, Pixels::Svg(_)) { "svg" } else { "image" },
                     "file": file,
                     "width": image.width,
@@ -514,7 +518,7 @@ fn document_info(app: &mut Prev, input: On, answer: &Answer) -> Task<Message> {
         Shown::Pdf(viewer) => {
             let info = viewer.info.clone();
             let handle = viewer.handle.clone();
-            let window = number(id);
+            let window = app.doc_window_number(id);
             answer.clone().later(Task::perform(
                 async move {
                     let metadata = handle
@@ -588,7 +592,7 @@ fn outline_json(items: &[OutlineItem]) -> Value {
 }
 
 fn page_text(app: &mut Prev, input: OnPage, answer: &Answer) -> Task<Message> {
-    let (id, shown) = match app.shown(input.window) {
+    let (id, shown) = match app.shown(input.doc) {
         Ok(shown) => shown,
         Err(error) => return reply(answer, Err(error)),
     };
@@ -637,7 +641,7 @@ fn page_text(app: &mut Prev, input: OnPage, answer: &Answer) -> Task<Message> {
                 |result| result,
             ))
         }
-        shown => reply(answer, Err(not_for(id, shown.what(), "page_text"))),
+        shown => reply(answer, Err(not_for(app, id, shown.what(), "page_text"))),
     }
 }
 
@@ -656,7 +660,7 @@ fn search(app: &mut Prev, input: Search, answer: &Answer) -> Task<Message> {
         return reply(answer, Err(invalid("The query is empty.")));
     }
     let limit = input.max_matches.unwrap_or(50).max(1);
-    let (id, shown) = match app.shown(input.window) {
+    let (id, shown) = match app.shown(input.doc) {
         Ok(shown) => shown,
         Err(error) => return reply(answer, Err(error)),
     };
@@ -722,19 +726,19 @@ fn search(app: &mut Prev, input: Search, answer: &Answer) -> Task<Message> {
                 |result| result,
             ))
         }
-        shown => reply(answer, Err(not_for(id, shown.what(), "search"))),
+        shown => reply(answer, Err(not_for(app, id, shown.what(), "search"))),
     }
 }
 
 fn current_view(app: &mut Prev, input: On, answer: &Answer) -> Task<Message> {
-    let (id, shown) = match app.shown(input.window) {
+    let (id, shown) = match app.shown(input.doc) {
         Ok(shown) => shown,
         Err(error) => return reply(answer, Err(error)),
     };
     let mut view = json!({
-        "window": number(id),
+        "window": app.doc_window_number(id),
         "file": app.shown_path(id).map(|path| path.display().to_string()),
-        "focused": app.focused == Some(id),
+        "focused": app.focused == app.locate(id).map(|(window, _)| window),
     });
     match shown {
         Shown::Pdf(viewer) => {
@@ -825,7 +829,7 @@ fn annotation_json(page: usize, annotation: &Annotation) -> Value {
 }
 
 fn list_annotations(app: &mut Prev, input: Annotations, answer: &Answer) -> Task<Message> {
-    let viewer = match app.shown_pdf(input.window, "list_annotations") {
+    let viewer = match app.shown_pdf(input.doc, "list_annotations") {
         Ok(viewer) => viewer,
         Err(error) => return reply(answer, Err(error)),
     };
@@ -856,7 +860,7 @@ fn list_annotations(app: &mut Prev, input: Annotations, answer: &Answer) -> Task
 }
 
 fn form_fields(app: &mut Prev, input: On, answer: &Answer) -> Task<Message> {
-    let viewer = match app.shown_pdf(input.window, "form_fields") {
+    let viewer = match app.shown_pdf(input.doc, "form_fields") {
         Ok(viewer) => viewer,
         Err(error) => return reply(answer, Err(error)),
     };
@@ -927,7 +931,7 @@ fn list_signatures(app: &mut Prev, _: Nothing, answer: &Answer) -> Task<Message>
 }
 
 fn render_page(app: &mut Prev, input: RenderPage, answer: &Answer) -> Task<Message> {
-    let viewer = match app.shown_pdf(input.window, "render_page") {
+    let viewer = match app.shown_pdf(input.doc, "render_page") {
         Ok(viewer) => viewer,
         Err(error) => return reply(answer, Err(error)),
     };
@@ -976,17 +980,17 @@ fn render_page(app: &mut Prev, input: RenderPage, answer: &Answer) -> Task<Messa
 
 fn render_image(app: &mut Prev, input: RenderImage, answer: &Answer) -> Task<Message> {
     let side = input.max_side.unwrap_or(1024).clamp(16, MAX_SIDE);
-    picture(app, input.window, Some(side), "render_image", answer)
+    picture(app, input.doc, Some(side), "render_image", answer)
 }
 
 fn get_image(app: &mut Prev, input: On, answer: &Answer) -> Task<Message> {
-    picture(app, input.window, None, "get_image", answer)
+    picture(app, input.doc, None, "get_image", answer)
 }
 
 /// Draws the image a window shows as a PNG, fitting `max_side` if given.
 fn picture(
     app: &Prev,
-    window: Option<u64>,
+    window: Option<DocId>,
     max_side: Option<u32>,
     tool: &str,
     answer: &Answer,
@@ -999,7 +1003,7 @@ fn picture(
             }
             images.shown_image()
         }
-        Ok((id, shown)) => return reply(answer, Err(not_for(id, shown.what(), tool))),
+        Ok((id, shown)) => return reply(answer, Err(not_for(app, id, shown.what(), tool))),
         Err(error) => return reply(answer, Err(error)),
     };
     let Some(image) = image else {

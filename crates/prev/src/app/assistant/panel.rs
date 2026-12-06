@@ -9,7 +9,7 @@ use base64::Engine;
 use iced::widget::{
     Id, column, container, image, markdown, operation, row, space, text, text_input,
 };
-use iced::{Center, Element, Fill, Length, Padding, Task, window};
+use iced::{Center, Element, Fill, Length, Padding, Task};
 use prev::control::{Call, Error};
 use prev::ui::button::Kind;
 use prev::ui::resize::{self, Drag, Width};
@@ -17,7 +17,7 @@ use prev::ui::{self, Icon, Type, component, style};
 use prev_assist::{Chat, Content, Event, ToolCall, ToolResult};
 use serde_json::{Value, json};
 
-use super::super::{Message, Prev, tools};
+use super::super::{DocId, Message, Prev, tools};
 use super::{AssistantModel, choice_of, key_of, shown_name};
 use crate::External;
 
@@ -159,9 +159,9 @@ impl Panel {
 
 impl Prev {
     /// Opens window `id`'s panel, with its chat so far, or closes it.
-    pub(crate) fn toggle_assistant(&mut self, id: window::Id) -> Task<Message> {
+    pub(crate) fn toggle_assistant(&mut self, id: DocId) -> Task<Message> {
         let model = self.settings.assistant_model.clone();
-        let Some(window) = self.windows.get_mut(&id) else {
+        let Some(window) = self.tab_mut(id) else {
             return Task::none();
         };
         let panel = window.assistant.get_or_insert_with(|| {
@@ -204,7 +204,7 @@ impl Prev {
         else {
             return;
         };
-        for window in self.windows.values() {
+        for window in self.windows.values().flat_map(|window| &window.tabs) {
             if let Some(panel) = &window.assistant
                 && panel.model.as_deref() == Some(id)
                 && let Some(chat) = &panel.chat
@@ -216,29 +216,29 @@ impl Prev {
 
     /// What the model is told of the panel's window: its number and the
     /// file it shows, so it does not have to ask.
-    fn window_context(&self, id: window::Id) -> String {
+    fn window_context(&self, id: DocId) -> String {
         use prev::filetype::FileKind;
-        let number = tools::number(id);
-        let file = self
-            .windows
-            .get(&id)
-            .and_then(|window| match &window.content {
-                super::super::Content::Document(document) => {
-                    let path = document
-                        .images
-                        .as_ref()
-                        .map_or(document.path.as_path(), |images| images.current_path());
-                    let name = path.file_name()?.to_string_lossy().into_owned();
-                    let kind = match &document.kind {
-                        Ok(Some(FileKind::Pdf)) => "a PDF",
-                        Ok(Some(FileKind::Image(_) | FileKind::Svg)) => "an image",
-                        Ok(Some(FileKind::Markdown)) => "a Markdown document",
-                        _ => "a file",
-                    };
-                    Some(format!("{name}, {kind}"))
-                }
-                super::super::Content::Start(_) => None,
-            });
+        let Some((window, _)) = self.locate(id) else {
+            return String::new();
+        };
+        let number = tools::number(window);
+        let file = self.tab(id).and_then(|window| match &window.content {
+            super::super::Content::Document(document) => {
+                let path = document
+                    .images
+                    .as_ref()
+                    .map_or(document.path.as_path(), |images| images.current_path());
+                let name = path.file_name()?.to_string_lossy().into_owned();
+                let kind = match &document.kind {
+                    Ok(Some(FileKind::Pdf)) => "a PDF",
+                    Ok(Some(FileKind::Image(_) | FileKind::Svg)) => "an image",
+                    Ok(Some(FileKind::Markdown)) => "a Markdown document",
+                    _ => "a file",
+                };
+                Some(format!("{name}, {kind}"))
+            }
+            super::super::Content::Start(_) => None,
+        });
         let summary = tools::summary(self, id)
             .map(|summary| format!(" {summary}"))
             .unwrap_or_default();
@@ -267,12 +267,12 @@ impl Prev {
             .or_else(|| models.first())
     }
 
-    pub(crate) fn panel_update(&mut self, id: window::Id, message: PanelMessage) -> Task<Message> {
-        let Some(mut panel) = self.windows.get_mut(&id).and_then(|w| w.assistant.take()) else {
+    pub(crate) fn panel_update(&mut self, id: DocId, message: PanelMessage) -> Task<Message> {
+        let Some(mut panel) = self.tab_mut(id).and_then(|w| w.assistant.take()) else {
             return Task::none();
         };
         let task = self.panel_message(id, &mut panel, message);
-        if let Some(window) = self.windows.get_mut(&id) {
+        if let Some(window) = self.tab_mut(id) {
             window.assistant = Some(panel);
         }
         task
@@ -280,7 +280,7 @@ impl Prev {
 
     fn panel_message(
         &mut self,
-        id: window::Id,
+        id: DocId,
         panel: &mut Panel,
         message: PanelMessage,
     ) -> Task<Message> {
@@ -462,8 +462,8 @@ impl Prev {
     }
 
     /// What window `id`'s chat or a tool call said.
-    pub(crate) fn panel_heard(&mut self, id: window::Id, heard: Heard) -> Task<Message> {
-        let Some(mut panel) = self.windows.get_mut(&id).and_then(|w| w.assistant.take()) else {
+    pub(crate) fn panel_heard(&mut self, id: DocId, heard: Heard) -> Task<Message> {
+        let Some(mut panel) = self.tab_mut(id).and_then(|w| w.assistant.take()) else {
             return Task::none();
         };
         let task = match heard {
@@ -477,13 +477,13 @@ impl Prev {
             }
             Heard::Chat(..) | Heard::Tool(..) => Task::none(),
         };
-        if let Some(window) = self.windows.get_mut(&id) {
+        if let Some(window) = self.tab_mut(id) {
             window.assistant = Some(panel);
         }
         task
     }
 
-    fn chat_event(&mut self, id: window::Id, panel: &mut Panel, event: Event) -> Task<Message> {
+    fn chat_event(&mut self, id: DocId, panel: &mut Panel, event: Event) -> Task<Message> {
         if let Event::Reasoning(more) = &event {
             match panel.entries.last_mut() {
                 Some(Entry::Reasoning {
@@ -573,7 +573,7 @@ impl Prev {
 
     /// Runs the next tool call waiting, or sends the model the results
     /// once none are left.
-    fn next_call(&mut self, id: window::Id, panel: &mut Panel) -> Task<Message> {
+    fn next_call(&mut self, id: DocId, panel: &mut Panel) -> Task<Message> {
         if panel.running {
             return Task::none();
         }
@@ -591,8 +591,11 @@ impl Prev {
             Value::Object(arguments) => arguments,
             _ => serde_json::Map::new(),
         };
-        if tools::takes_window(&call.name) && !arguments.contains_key("window") {
-            arguments.insert("window".to_owned(), json!(tools::number(id)));
+        if tools::takes_window(&call.name)
+            && arguments.get("window").is_none_or(Value::is_null)
+            && arguments.get("doc").is_none_or(Value::is_null)
+        {
+            arguments.insert("doc".to_owned(), json!(id.0));
         }
         let (number, turn, call_id) = (panel.chat_number, panel.turn, call.id);
         let local = Call::local(
@@ -613,7 +616,7 @@ impl Prev {
 
     fn tool_answered(
         &mut self,
-        id: window::Id,
+        id: DocId,
         panel: &mut Panel,
         call: String,
         outcome: Result<Value, Error>,
@@ -651,10 +654,9 @@ impl Prev {
     }
 
     /// Window `id`'s panel, or nothing when it is closed.
-    pub(crate) fn panel_view(&self, id: window::Id) -> Option<Element<'_, Message>> {
+    pub(crate) fn panel_view(&self, id: DocId) -> Option<Element<'_, Message>> {
         let panel = self
-            .windows
-            .get(&id)?
+            .tab(id)?
             .assistant
             .as_ref()
             .filter(|panel| panel.open)?;
@@ -779,7 +781,7 @@ impl Prev {
 impl Prev {
     /// The menu of models, grouped by who serves them, under a button
     /// showing the one in use.
-    fn model_menu<'a>(&'a self, id: window::Id, panel: &'a Panel) -> Element<'a, Message> {
+    fn model_menu<'a>(&'a self, id: DocId, panel: &'a Panel) -> Element<'a, Message> {
         use prev::ui::dropdown::{self, Entry as Item};
         let message = move |message: PanelMessage| Message::Assistant(id, message);
         let models = &self.assistant_models;
@@ -880,7 +882,7 @@ fn entry_view<'a>(
     entry: &'a Entry,
     index: usize,
     theme: &'a iced::Theme,
-    id: window::Id,
+    id: DocId,
 ) -> Element<'a, Message> {
     match entry {
         Entry::Reasoning {

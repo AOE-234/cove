@@ -438,3 +438,177 @@ fn an_applied_edit_signals_changed_when_the_page_cannot_be_read_back() {
     step(&mut viewer, EditMessage::Undo);
     assert_eq!(colored_pixels(&saved(&viewer, &dir), 20, 1), 10_000);
 }
+
+#[test]
+fn cove_05_pkg_b_clear_annotations_replays_one_action_in_popup_order() {
+    let (dir, mut viewer) = open_fixture(fixture::form_fixture());
+    for (id, kind) in [
+        ("first", Kind::Note),
+        ("middle", Kind::Square),
+        ("last", Kind::Note),
+    ] {
+        let mut annotation = Annotation::new(id, kind, Rect::new(60., 60., 90., 90.));
+        annotation.contents = format!("Contents of {id}");
+        let added = agent(
+            &mut viewer,
+            AgentEdit::Add {
+                page: 0,
+                annotation,
+            },
+        );
+        assert_eq!(deliver(&mut viewer, added), 1);
+    }
+    let contents = |viewer: &PdfViewer| {
+        let path = dir.path().join("check-order.pdf");
+        let output = path.clone();
+        flatten(block_on(viewer.handle.save(Box::new(move |bytes| {
+            std::fs::write(output, bytes).map_err(|err| err.to_string())
+        }))))
+        .unwrap();
+        let raw = mupdf::pdf::PdfDocument::from_bytes(&std::fs::read(path).unwrap()).unwrap();
+        let page = raw.load_pdf_page(0).unwrap();
+        let annots = page.object().get_dict("Annots").unwrap().unwrap();
+        (0..annots.len().unwrap())
+            .map(|index| {
+                let object = annots.get_array(index as i32).unwrap().unwrap();
+                let kind = object
+                    .get_dict("Subtype")
+                    .unwrap()
+                    .unwrap()
+                    .as_name()
+                    .unwrap();
+                let name = object
+                    .get_dict("NM")
+                    .unwrap()
+                    .and_then(|v| v.as_string().ok())
+                    .unwrap_or_default();
+                (object.as_indirect().unwrap(), kind, name)
+            })
+            .collect::<Vec<_>>()
+    };
+    let original = contents(&viewer);
+    assert_eq!(
+        original
+            .iter()
+            .filter(|(_, kind, _)| kind == b"Popup")
+            .count(),
+        2
+    );
+    let targets = ["first", "middle", "last"].map(|id| (0, id.to_owned()));
+    let apply = |viewer: &mut PdfViewer, task: Task<PdfMessage>| {
+        let mut stream = iced_runtime::task::into_stream(task).unwrap();
+        let mut edits = 0;
+        while let Some(action) = block_on(stream.next()) {
+            if let iced_runtime::Action::Output(message) = action {
+                edits += deliver(viewer, message);
+            }
+        }
+        assert_eq!(edits, 3);
+    };
+    let remove = viewer.remove_annotations(targets.to_vec());
+    apply(&mut viewer, remove);
+    let cleared = contents(&viewer);
+    assert!(cleared.iter().all(|(_, kind, _)| kind == b"Widget"));
+    let undo = viewer.update(PdfMessage::Editing(EditMessage::Undo));
+    apply(&mut viewer, undo);
+    assert_eq!(contents(&viewer), original);
+    let redo = viewer.update(PdfMessage::Editing(EditMessage::Redo));
+    apply(&mut viewer, redo);
+    assert_eq!(contents(&viewer), cleared);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn cove_05_pkg_b_context_text_uses_the_clicked_page_and_title_round_trips() {
+    let (dir, mut viewer) = open_fixture(fixture::form_fixture());
+    let point = Point::new(127., 225.);
+    let _ = viewer.update(PdfMessage::Editing(EditMessage::SetTool(
+        crate::pdf::markup::Tool::Note,
+    )));
+    assert!(viewer.edit.tool.is_sticky());
+    let _ = viewer.update(PdfMessage::Editing(EditMessage::CreateContextText {
+        page: 0,
+        point,
+        note: true,
+    }));
+    let edit = viewer.edit.text.as_ref().unwrap();
+    assert_eq!(edit.page, 0);
+    assert_eq!(edit.annotation.rect.center(), point);
+    let note_id = edit.annotation.id.clone();
+    let _ = viewer.update(PdfMessage::Editing(EditMessage::NoteTitle(
+        "Iron\n metabolism".into(),
+    )));
+    let _ = viewer.update(PdfMessage::Editing(EditMessage::TextAction(
+        iced::widget::text_editor::Action::Edit(iced::widget::text_editor::Edit::Paste(Arc::new(
+            "Add units".into(),
+        ))),
+    )));
+    step(&mut viewer, EditMessage::CommitText);
+    assert_eq!(viewer.edit.tool, crate::pdf::markup::Tool::Note);
+    let disk = saved(&viewer, &dir);
+    let read = |handle: &DocumentHandle, id: &str| {
+        flatten(block_on(handle.markup(0)))
+            .unwrap()
+            .annotations
+            .into_iter()
+            .find(|note| note.id == id)
+            .unwrap()
+    };
+    let note = read(&disk, &note_id);
+    assert_eq!(note.subject.as_deref(), Some("Iron metabolism"));
+    assert_eq!(note.contents, "Add units");
+    assert!(note.named);
+    drop(disk);
+
+    viewer.open_text(0, &note);
+    let _ = viewer.update(PdfMessage::Editing(EditMessage::NoteTitle(String::new())));
+    step(&mut viewer, EditMessage::CommitText);
+    let cleared = read(&saved(&viewer, &dir), &note_id);
+    assert_eq!(cleared.subject.as_deref(), Some("Note"));
+    assert_eq!(cleared.contents, note.contents);
+    step(&mut viewer, EditMessage::Undo);
+    assert_eq!(read(&saved(&viewer, &dir), &note_id).subject, note.subject);
+
+    let _ = viewer.update(PdfMessage::Editing(EditMessage::CreateContextText {
+        page: 0,
+        point,
+        note: false,
+    }));
+    let text = viewer.edit.text.as_ref().unwrap();
+    assert_eq!(text.annotation.kind, Kind::FreeText);
+    assert_eq!(
+        (text.annotation.rect.x0, text.annotation.rect.y0),
+        (point.x, point.y)
+    );
+    assert!(text.unwritten_box);
+    let _ = viewer.update(PdfMessage::Editing(EditMessage::TextAction(
+        iced::widget::text_editor::Action::Edit(iced::widget::text_editor::Edit::Paste(Arc::new(
+            "B+".into(),
+        ))),
+    )));
+    step(&mut viewer, EditMessage::CommitText);
+    step(&mut viewer, EditMessage::Undo);
+    assert_eq!(
+        flatten(block_on(viewer.handle.all_annotations())).unwrap()[0]
+            .1
+            .len(),
+        1
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn cove_05_pkg_b_paste_uses_the_exact_context_point() {
+    let (_dir, mut viewer) = open_fixture(fixture::form_fixture());
+    let point = Point::new(202., 360.);
+    let message = reply(viewer.update(PdfMessage::Editing(EditMessage::PasteOnPage {
+        page: 0,
+        point,
+        clip: Box::new(crate::paste::Clip::Text("14 / 15".into())),
+    })));
+    assert_eq!(deliver(&mut viewer, message), 1);
+    let (page, annotation) = viewer.selected_annotation().unwrap();
+    assert_eq!(page, 0);
+    assert_eq!(annotation.rect.center(), point);
+    assert_eq!(annotation.contents, "14 / 15");
+}

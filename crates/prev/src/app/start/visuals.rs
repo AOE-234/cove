@@ -1,0 +1,1626 @@
+use std::sync::OnceLock;
+
+use iced::font::Weight;
+use iced::gradient::Linear;
+use iced::widget::canvas;
+use iced::widget::{button, image, mouse_area, responsive, sensor, text_input};
+use iced::{Background, Border, Padding, Radians, Shadow, Vector, border};
+use prev::column;
+use prev::ui::reading as bar;
+use ui::font::TEXT;
+
+use super::*;
+
+const TOOLBAR_Y: f32 = 40.0;
+const TOOLBAR_HEIGHT: f32 = 36.0;
+const RING_INSET: f32 = 5.0;
+
+#[derive(Clone, Copy)]
+struct Palette {
+    dark: bool,
+    card: Color,
+    hint: Color,
+    ink: Color,
+    title: Color,
+    accent: Color,
+    stage_edge: Color,
+    doc_edge: Color,
+    chip_shadow: Color,
+    doc_near: Color,
+    doc_far: Color,
+}
+
+impl Palette {
+    fn new(theme: &Theme) -> Self {
+        let dark = theme.extended_palette().is_dark;
+        Self {
+            dark,
+            card: bar::tone(theme, 0xfffdfa, 0x302a26),
+            hint: bar::tone(theme, 0x7b6d62, 0xa39588),
+            ink: bar::ink(theme),
+            title: bar::title(theme),
+            accent: bar::accent(theme),
+            stage_edge: if dark {
+                bar::title(theme).scale_alpha(0.07)
+            } else {
+                bar::ink(theme).scale_alpha(0.10)
+            },
+            doc_edge: if dark {
+                Color::BLACK.scale_alpha(0.35)
+            } else {
+                rgb(0x3d342e).scale_alpha(0.13)
+            },
+            chip_shadow: if dark {
+                Color::BLACK.scale_alpha(0.30)
+            } else {
+                rgb(0x32221a).scale_alpha(0.10)
+            },
+            doc_near: if dark {
+                Color::BLACK.scale_alpha(0.30)
+            } else {
+                rgb(0x3c2819).scale_alpha(0.12)
+            },
+            doc_far: if dark {
+                Color::BLACK.scale_alpha(0.40)
+            } else {
+                rgb(0x3c2819).scale_alpha(0.14)
+            },
+        }
+    }
+
+    fn stage(self, hover: bool) -> Background {
+        let (top, bottom) = match (self.dark, hover) {
+            (false, false) => (0xf2ebe2, 0xede4d9),
+            (false, true) => (0xf6f0e8, 0xf1e9df),
+            (true, false) => (0x2f2925, 0x2b2521),
+            (true, true) => (0x37302b, 0x322b26),
+        };
+        gradient(rgb(top), rgb(bottom))
+    }
+
+    fn lift(self) -> Color {
+        if self.dark {
+            Color::BLACK.scale_alpha(0.30)
+        } else {
+            rgb(0x32221a).scale_alpha(0.13)
+        }
+    }
+}
+
+fn rgb(color: u32) -> Color {
+    Color::from_rgb8((color >> 16) as u8, (color >> 8) as u8, color as u8)
+}
+
+fn gradient(top: Color, bottom: Color) -> Background {
+    Linear::new(Radians(0.0))
+        .add_stop(0.0, top)
+        .add_stop(1.0, bottom)
+        .into()
+}
+
+fn edge(radius: impl Into<border::Radius>, width: f32, color: Color) -> Border {
+    Border {
+        radius: radius.into(),
+        width,
+        color,
+    }
+}
+
+fn shadow(color: Color, y: f32, blur_radius: f32) -> Shadow {
+    Shadow {
+        color,
+        offset: Vector::new(0.0, y),
+        blur_radius,
+    }
+}
+
+fn box_style(fill: impl Into<Background>, border: Border, shadow: Shadow) -> container::Style {
+    container::Style::default()
+        .background(fill)
+        .border(border)
+        .shadow(shadow)
+}
+
+fn label<'a>(
+    s: impl Into<String>,
+    size: f32,
+    weight: Weight,
+) -> text::Text<'a, Theme, iced::Renderer> {
+    text(s.into())
+        .size(size)
+        .font(iced::Font { weight, ..TEXT })
+}
+
+fn tint(get: fn(Palette) -> Color) -> impl Fn(&Theme) -> text::Style {
+    move |theme| text::Style {
+        color: Some(get(Palette::new(theme))),
+    }
+}
+
+fn action_tip(action: Action) -> String {
+    let name = action_name(action);
+    shortcuts::label(action).map_or_else(|| name.clone(), |key| format!("{name}  {key}"))
+}
+
+fn chrome_button(theme: &Theme, status: button::Status, radius: f32, clear: bool) -> button::Style {
+    let color = if clear {
+        bar::field_hint(theme)
+    } else {
+        bar::ink(theme)
+    };
+    let background = match status {
+        button::Status::Pressed if !clear => Some(bar::tone(theme, 0xe5d7c8, 0x4b4039).into()),
+        button::Status::Hovered | button::Status::Pressed => Some(
+            if clear {
+                bar::ink(theme).scale_alpha(0.10)
+            } else {
+                bar::field(theme)
+            }
+            .into(),
+        ),
+        _ => None,
+    };
+    button::Style {
+        text_color: color,
+        background,
+        border: border::rounded(radius),
+        ..Default::default()
+    }
+}
+
+fn capsule(id: window::Id, large: bool) -> Element<'static, Message> {
+    let (height, left, right, symbol, gap, font_size, key) = if large {
+        (
+            40.0,
+            16.0,
+            20.0,
+            19.0,
+            8.0,
+            15.0,
+            prev::fl!("app-start-open-file"),
+        )
+    } else {
+        (
+            34.0,
+            12.0,
+            15.0,
+            17.0,
+            6.0,
+            13.5,
+            prev::fl!("app-start-open"),
+        )
+    };
+    let control = button(
+        row![
+            icon::icon(Icon::FolderOpen, symbol),
+            label(key, font_size, Weight::Semibold)
+        ]
+        .spacing(gap)
+        .align_y(Center)
+        .height(height),
+    )
+    .padding(Padding {
+        left,
+        right,
+        ..Padding::ZERO
+    })
+    .on_press(Message::Perform(id, Action::Open))
+    .style(move |theme, status| {
+        let fill = match status {
+            button::Status::Hovered => bar::tone(theme, 0xa94c33, 0xf0947a),
+            button::Status::Pressed => bar::tone(theme, 0x943e28, 0xd67354),
+            _ => bar::accent(theme),
+        };
+        button::Style {
+            background: Some(fill.into()),
+            text_color: bar::tone(theme, 0xffffff, 0x24201d),
+            border: border::rounded(height / 2.0),
+            shadow: shadow(
+                bar::tone(theme, 0x501e0f, 0x000000).scale_alpha(if Palette::new(theme).dark {
+                    0.30
+                } else {
+                    0.20
+                }),
+                1.0,
+                2.0,
+            ),
+            ..Default::default()
+        }
+    });
+    let wrapped = container(control).style(move |theme| {
+        let p = Palette::new(theme);
+        container::Style::default()
+            .border(border::rounded(height / 2.0))
+            .shadow(if large {
+                shadow(
+                    p.accent.scale_alpha(if p.dark { 0.22 } else { 0.28 }),
+                    6.0,
+                    16.0,
+                )
+            } else {
+                Shadow::default()
+            })
+    });
+    component::tip(wrapped, action_tip(Action::Open))
+}
+
+fn toolbar<'a>(
+    id: window::Id,
+    start: &'a Start,
+    selected: Option<Target>,
+    show_recents: bool,
+    view: StartView,
+    width: f32,
+) -> Element<'a, Message> {
+    let brand = container(
+        row![
+            brand_image(),
+            label("Cove", 17.0, Weight::Semibold).style(tint(|p| p.title)),
+        ]
+        .spacing(8)
+        .align_y(Center),
+    )
+    .padding(Padding {
+        left: -2.0,
+        ..Padding::ZERO
+    });
+    let settings = component::tip(
+        button(
+            container(icon::icon(Icon::Settings, 20))
+                .center_x(34)
+                .center_y(34),
+        )
+        .padding(0)
+        .on_press(Message::Perform(id, Action::Settings))
+        .style(|theme, status| chrome_button(theme, status, 17.0, false)),
+        action_tip(Action::Settings),
+    );
+    let mut controls = row![].align_y(Center).spacing(6);
+    if show_recents {
+        controls = controls.push(
+            row![
+                search(
+                    id,
+                    start,
+                    selected,
+                    if width < 720.0 { 170.0 } else { 240.0 }
+                ),
+                view_switch(id, view),
+            ]
+            .spacing(10)
+            .align_y(Center),
+        );
+    }
+    controls = controls.push(settings);
+    if show_recents {
+        controls = controls.push(capsule(id, false));
+    }
+    row![brand, space().width(Fill), controls]
+        .height(TOOLBAR_HEIGHT)
+        .align_y(Center)
+        .into()
+}
+
+fn brand_image<'a>() -> Element<'a, Message> {
+    static LIGHT: OnceLock<image::Handle> = OnceLock::new();
+    static DARK: OnceLock<image::Handle> = OnceLock::new();
+    let decode = |bytes: &[u8]| {
+        let pixels = ::image::load_from_memory_with_format(bytes, ::image::ImageFormat::Png)
+            .expect("bundled Cove toolbar icon")
+            .into_rgba8();
+        image::Handle::from_rgba(pixels.width(), pixels.height(), pixels.into_raw())
+    };
+    let light = LIGHT.get_or_init(|| decode(include_bytes!("../../../assets/cove-icon-light.png")));
+    let dark = DARK.get_or_init(|| decode(include_bytes!("../../../assets/cove-icon-dark.png")));
+    Element::new(themed_image::ThemedIcon {
+        light: light.clone(),
+        dark: dark.clone(),
+    })
+}
+
+mod themed_image {
+    use super::*;
+    use iced::advanced::{
+        Widget,
+        image::{Image, Renderer as _},
+        layout, renderer,
+        widget::Tree,
+    };
+
+    pub(super) struct ThemedIcon {
+        pub light: image::Handle,
+        pub dark: image::Handle,
+    }
+
+    impl Widget<Message, Theme, iced::Renderer> for ThemedIcon {
+        fn size(&self) -> Size<iced::Length> {
+            Size::new(30.0.into(), 30.0.into())
+        }
+
+        fn layout(
+            &mut self,
+            _: &mut Tree,
+            _: &iced::Renderer,
+            limits: &layout::Limits,
+        ) -> layout::Node {
+            layout::Node::new(limits.resolve(30.0, 30.0, Size::new(30.0, 30.0)))
+        }
+
+        fn draw(
+            &self,
+            _: &Tree,
+            renderer: &mut iced::Renderer,
+            theme: &Theme,
+            _: &renderer::Style,
+            layout: layout::Layout<'_>,
+            _: iced::mouse::Cursor,
+            clip: &iced::Rectangle,
+        ) {
+            let handle = if theme.extended_palette().is_dark {
+                &self.dark
+            } else {
+                &self.light
+            };
+            renderer.draw_image(Image::new(handle.clone()), layout.bounds(), *clip);
+        }
+    }
+}
+
+fn search<'a>(
+    id: window::Id,
+    start: &'a Start,
+    selected: Option<Target>,
+    width: f32,
+) -> Element<'a, Message> {
+    let typed = !start.query.is_empty();
+    let mut field = text_input(&prev::fl!("app-start-filter"), &start.query)
+        .id(start.search.clone())
+        .on_input(move |query| Message::StartQuery(id, query))
+        .align_x(ui::dir::input_align(&start.query))
+        .size(13.0)
+        .padding(0)
+        .width(Fill)
+        .style(move |theme, status| {
+            let mut style = bar::search_input_style(theme, status);
+            if !typed {
+                style.value = bar::accent(theme);
+            }
+            style.selection = bar::accent(theme).scale_alpha(0.27);
+            style
+        });
+    if let Some(target) = selected {
+        field = field.on_submit(Message::StartOpenSelected(
+            id,
+            start.query.clone(),
+            start.kind,
+            target,
+        ));
+    }
+    let mut contents = row![icon::icon(Icon::Search, 16), field]
+        .spacing(7)
+        .align_y(Center);
+    if typed {
+        let clear = button(
+            container(icon::icon(Icon::Close, 16))
+                .center_x(20)
+                .center_y(20),
+        )
+        .padding(0)
+        .on_press(Message::StartQuery(id, String::new()))
+        .style(|theme, status| chrome_button(theme, status, 5.0, true));
+        contents = contents.push(component::tip(clear, prev::fl!("app-start-clear-filter")));
+    } else if width >= 200.0
+        && let Some(keys) = shortcuts::label(Action::Find)
+    {
+        contents = contents.push(label(keys, 11.5, Weight::Normal));
+    }
+    container(contents)
+        .width(width)
+        .height(32)
+        .align_y(Center)
+        .padding(Padding {
+            left: 10.0,
+            right: if typed { 6.0 } else { 10.0 },
+            ..Padding::ZERO
+        })
+        .style(move |theme| {
+            let (width, color) = if typed {
+                (1.5, bar::search_focus_ring(theme))
+            } else {
+                (1.0, bar::search_outline(theme))
+            };
+            container::Style::default()
+                .background(bar::field(theme))
+                .color(bar::field_hint(theme))
+                .border(edge(8.0, width, color))
+        })
+        .into()
+}
+
+fn view_switch(id: window::Id, view: StartView) -> Element<'static, Message> {
+    let segment = |choice, glyph, title| {
+        let selected = choice == view;
+        component::tip(
+            button(container(icon::icon(glyph, 17)).center_x(28).center_y(24))
+                .padding(0)
+                .on_press(Message::StartView(id, choice))
+                .style(move |theme, status| {
+                    let p = Palette::new(theme);
+                    if selected {
+                        button::Style {
+                            background: Some(bar::tone(theme, 0xfffdfa, 0x453c36).into()),
+                            border: edge(
+                                5.0,
+                                if p.dark { 1.0 } else { 0.0 },
+                                p.title.scale_alpha(0.10),
+                            ),
+                            shadow: shadow(p.chip_shadow, 1.0, 2.0),
+                            text_color: p.title,
+                            ..Default::default()
+                        }
+                    } else {
+                        let mut style = chrome_button(theme, status, 5.0, false);
+                        if status == button::Status::Hovered {
+                            style.background = Some(bar::tone(theme, 0xf0e6db, 0x3f3631).into());
+                        }
+                        style
+                    }
+                }),
+            title,
+        )
+    };
+    container(
+        row![
+            segment(
+                StartView::Grid,
+                Icon::GridView,
+                prev::fl!("app-start-view-grid")
+            ),
+            segment(
+                StartView::List,
+                Icon::ViewList,
+                prev::fl!("app-start-view-list")
+            ),
+        ]
+        .spacing(2)
+        .align_y(Center),
+    )
+    .center_x(64)
+    .center_y(32)
+    .style(|theme| {
+        container::Style::default()
+            .background(bar::field(theme))
+            .border(edge(8.0, 1.0, bar::search_outline(theme)))
+    })
+    .into()
+}
+
+fn pills(id: window::Id, recent: &[RecentFile], kind: Kind) -> Element<'static, Message> {
+    let kinds = [Kind::Pdf, Kind::Photo, Kind::Markdown, Kind::Other];
+    if kinds
+        .into_iter()
+        .filter(|kind| kind_present(recent, *kind))
+        .count()
+        < 2
+    {
+        return space().into();
+    }
+    let mut pills = row![].spacing(4).align_y(Center);
+    for (choice, title) in [
+        (Kind::All, prev::fl!("app-start-kind-all")),
+        (Kind::Pdf, prev::fl!("app-start-kind-pdfs")),
+        (Kind::Photo, prev::fl!("app-start-kind-photos")),
+        (Kind::Markdown, prev::fl!("app-start-kind-markdown")),
+    ] {
+        if !kind_present(recent, choice) {
+            continue;
+        }
+        let active = choice == kind;
+        pills = pills.push(
+            button(
+                container(label(
+                    title,
+                    13.0,
+                    if active {
+                        Weight::Semibold
+                    } else {
+                        Weight::Medium
+                    },
+                ))
+                .center_y(28),
+            )
+            .padding([0, 12])
+            .on_press(Message::StartKind(id, choice))
+            .style(move |theme, status| {
+                let p = Palette::new(theme);
+                if active {
+                    button::Style {
+                        background: Some(p.card.into()),
+                        border: edge(14.0, 1.0, bar::search_outline(theme)),
+                        shadow: shadow(p.chip_shadow, 1.0, 2.0),
+                        text_color: p.title,
+                        ..Default::default()
+                    }
+                } else {
+                    chrome_button(theme, status, 14.0, false)
+                }
+            }),
+        );
+    }
+    pills.into()
+}
+
+pub(super) fn page<'a>(
+    id: window::Id,
+    recent: &'a [RecentFile],
+    pictures: Pictures<'a>,
+    start: &'a Start,
+    view: StartView,
+    title_bar: f32,
+    control: bool,
+) -> Element<'a, Message> {
+    responsive(move |size| {
+        let files: Vec<_> = found(recent, &start.query, start.kind).collect();
+        let selected = start.selection(&files);
+        let top = toolbar(
+            id,
+            start,
+            selected.map(|file| Target::new(file, pictures.of(file))),
+            !recent.is_empty(),
+            view,
+            size.width,
+        );
+        let body = if recent.is_empty() {
+            welcome(id, start.cleared_here, size.height + title_bar, size.width)
+        } else {
+            let heading = row![
+                label(prev::fl!("app-start-heading"), 28.0, Weight::Semibold)
+                    .style(tint(|p| p.title)),
+                space().width(Fill),
+                pills(id, recent, start.kind),
+            ]
+            .height(40)
+            .align_y(Center);
+            let content = if files.is_empty() {
+                no_matches(id, &start.query)
+            } else {
+                let selected = selected.map(|f| f.path.as_path());
+                let layout = Layout::new(view, size.width);
+                let mut rows = column![].spacing(if view == StartView::Grid {
+                    layout.gap - RING_INSET
+                } else {
+                    layout.gap
+                });
+                for group in files.chunks(layout.columns) {
+                    let tiles = group.iter().map(|file| {
+                        let target = Target::new(file, pictures.of(file));
+                        let pressed = start.pressed.as_deref() == Some(&file.path);
+                        let hover = !pressed && start.hovered.as_deref() == Some(&file.path);
+                        let chosen = selected == Some(&file.path);
+                        let tile = match view {
+                            StartView::Grid => cover_tile(
+                                file,
+                                pictures.of(file),
+                                layout,
+                                chosen,
+                                hover,
+                                pressed,
+                                target.clone().open(id),
+                            ),
+                            StartView::List => list_row(
+                                file,
+                                pictures.of(file),
+                                layout.width,
+                                chosen,
+                                target.clone().open(id),
+                            ),
+                        };
+                        recent_target(id, file, target, tile, control, view == StartView::Grid)
+                    });
+                    rows = rows.push(row(tiles).spacing(24.0 - 2.0 * RING_INSET));
+                }
+                let inset = if view == StartView::Grid {
+                    0.0
+                } else {
+                    RING_INSET
+                };
+                let grid_top = if view == StartView::Grid {
+                    SCROLL_TOP - RING_INSET
+                } else {
+                    SCROLL_TOP
+                };
+                let grid_bottom = if view == StartView::Grid {
+                    SCROLL_BOTTOM - RING_INSET
+                } else {
+                    SCROLL_BOTTOM
+                };
+                let scroll = component::scroll(container(rows).width(Fill).padding(Padding {
+                    top: grid_top,
+                    bottom: grid_bottom,
+                    left: inset,
+                    right: inset,
+                }))
+                .id(start.scroll.clone())
+                .width(Fill)
+                .height(Fill)
+                .on_scroll(move |v| Message::StartScrolled(id, v.absolute_offset().y));
+                container(
+                    sensor(scroll).on_resize(move |size| Message::StartViewport(id, size.height)),
+                )
+                .padding([0.0, SIDE - RING_INSET])
+                .into()
+            };
+            column![
+                space().height(18),
+                container(heading).padding([0.0, SIDE]),
+                space().height(12),
+                content,
+                space().height(12)
+            ]
+            .height(Fill)
+            .into()
+        };
+        let rows = rows_of(id, start, size.width, view);
+        let stale = pictures.on
+            && shown_files(recent, &rows)
+                .iter()
+                .any(|f| pictures.previews.tile_revealed(&f.path));
+        container(
+            column![
+                space().height((TOOLBAR_Y - title_bar).max(0.0)),
+                container(top).padding([0.0, SIDE]),
+                body,
+                container(footer(id, recent.is_empty(), stale)).padding([0.0, SIDE]),
+                space().height(16),
+            ]
+            .width(Fill)
+            .height(Fill),
+        )
+        .style(bar::paper)
+        .into()
+    })
+    .into()
+}
+
+fn no_matches<'a>(id: window::Id, query: &str) -> Element<'a, Message> {
+    let title = if query.is_empty() {
+        prev::fl!("app-start-cleared")
+    } else {
+        prev::fl!("app-start-no-match", query = query.to_owned())
+    };
+    container(
+        column![
+            icon::icon(Icon::Search, 30).style(tint(|p| p.hint)),
+            space().height(10),
+            label(title, 15.0, Weight::Medium).style(tint(|p| p.ink)),
+            space().height(8),
+            footer_button(
+                prev::fl!("app-start-clear-filter"),
+                Message::StartClearFilter(id),
+                true,
+            ),
+        ]
+        .align_x(Center),
+    )
+    .center(Fill)
+    .into()
+}
+
+fn footer_button(label_text: String, message: Message, accent: bool) -> Element<'static, Message> {
+    button(container(label(label_text, 12.0, Weight::Medium)).center_y(22))
+        .on_press(message)
+        .padding([0, 6])
+        .style(move |theme, status| {
+            let mut style = chrome_button(theme, status, 6.0, false);
+            if accent {
+                style.text_color = bar::tone(theme, 0x9a4027, 0xf0947a);
+            }
+            style
+        })
+        .into()
+}
+
+fn footer(id: window::Id, empty: bool, stale: bool) -> Element<'static, Message> {
+    let cue = if stale {
+        prev::fl!("app-preview-stale")
+    } else {
+        prev::fl!("app-start-drop-cue")
+    };
+    let lead = row![
+        icon::icon(Icon::FileOpen, 16).style(tint(|p| p.hint)),
+        label(cue, 12.0, Weight::Normal).style(tint(|p| p.hint)),
+    ]
+    .spacing(6)
+    .align_y(Center);
+    let end: Element<'_, Message> = if empty {
+        let mut keys = row![].spacing(20).align_y(Center);
+        for (action, name) in [
+            (Action::Open, prev::fl!("app-start-key-open")),
+            (Action::Settings, prev::fl!("app-start-key-settings")),
+        ] {
+            if let Some(keys_text) = shortcuts::label(action) {
+                keys = keys.push(
+                    row![
+                        keycap(keys_text, false),
+                        label(name, 12.0, Weight::Normal).style(tint(|p| p.hint))
+                    ]
+                    .spacing(6)
+                    .align_y(Center),
+                );
+            }
+        }
+        keys.into()
+    } else {
+        footer_button(prev::fl!("app-start-clear"), Message::StartClear(id), false)
+    };
+    row![lead, space().width(Fill), end]
+        .height(22)
+        .align_y(Center)
+        .into()
+}
+
+fn keycap<'a>(value: String, selected: bool) -> Element<'a, Message> {
+    let width = if selected {
+        24.0
+    } else {
+        (value.chars().count() as f32 * 8.0 + 12.0).max(26.0)
+    };
+    container(label(
+        value,
+        if selected { 13.0 } else { 11.5 },
+        Weight::Medium,
+    ))
+    .center_x(width)
+    .center_y(if selected { 22.0 } else { 20.0 })
+    .style(move |theme| {
+        let p = Palette::new(theme);
+        let selink = bar::tone(theme, 0x9a4027, 0xf0947a);
+        box_style(
+            p.card,
+            if selected {
+                edge(6.0, 1.0, selink.scale_alpha(0.35))
+            } else {
+                edge(5.0, 1.0, bar::search_outline(theme))
+            },
+            if selected {
+                Shadow::default()
+            } else {
+                shadow(
+                    bar::tone(theme, 0x3d342e, 0x000000).scale_alpha(if p.dark {
+                        0.45
+                    } else {
+                        0.16
+                    }),
+                    1.0,
+                    0.0,
+                )
+            },
+        )
+        .color(if selected { selink } else { p.ink })
+    })
+    .into()
+}
+
+fn recent_target<'a>(
+    id: window::Id,
+    file: &RecentFile,
+    target: Target,
+    tile: Element<'a, Message>,
+    control: bool,
+    grid: bool,
+) -> Element<'a, Message> {
+    let bound: Element<'_, Message> = ui::bound::Bound::new(target.clone(), tile).into();
+    let tile = if grid {
+        mouse_area(bound)
+            .on_enter(Message::StartHover(id, file.path.clone(), true))
+            .on_exit(Message::StartHover(id, file.path.clone(), false))
+            .into()
+    } else {
+        bound
+    };
+    let tile = stack![
+        tile,
+        canvas(RecentPress {
+            id,
+            target,
+            control,
+            grid,
+        })
+        .width(Fill)
+        .height(Fill)
+    ];
+    let tip = if let Some(time) = file.modified {
+        let date = chrono::DateTime::<chrono::Local>::from(time)
+            .format("%-d %B %Y, %-I:%M %p")
+            .to_string();
+        format!(
+            "{}\n{}",
+            file.path.to_string_lossy(),
+            prev::fl!("app-start-modified", date = date)
+        )
+    } else {
+        file.path.to_string_lossy().into_owned()
+    };
+    component::tip(tile, tip)
+}
+
+struct RecentPress {
+    id: window::Id,
+    target: Target,
+    control: bool,
+    grid: bool,
+}
+
+impl canvas::Program<Message> for RecentPress {
+    type State = Option<bool>;
+
+    fn update(
+        &self,
+        control: &mut Self::State,
+        event: &Event,
+        bounds: iced::Rectangle,
+        cursor: iced::mouse::Cursor,
+    ) -> Option<canvas::Action<Message>> {
+        use iced::mouse::{Button, Event as Mouse};
+        if let Event::Keyboard(keyboard::Event::ModifiersChanged(new)) = event {
+            *control = Some(new.control());
+        }
+        let Event::Mouse(Mouse::ButtonPressed(button)) = event else {
+            return None;
+        };
+        if !cursor.is_over(bounds) {
+            return None;
+        }
+        #[cfg(target_os = "macos")]
+        if *button == Button::Right || (*button == Button::Left && control.unwrap_or(self.control))
+        {
+            return Some(
+                canvas::Action::publish(Message::StartContext(self.id, self.target.clone()))
+                    .and_capture(),
+            );
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = self.control;
+        (self.grid && *button == Button::Left).then(|| {
+            canvas::Action::publish(Message::StartPress(self.id, self.target.path.clone()))
+        })
+    }
+
+    fn draw(
+        &self,
+        _: &Self::State,
+        _: &iced::Renderer,
+        _: &Theme,
+        _: iced::Rectangle,
+        _: iced::mouse::Cursor,
+    ) -> Vec<canvas::Geometry> {
+        Vec::new()
+    }
+}
+
+fn cover_tile<'a>(
+    file: &RecentFile,
+    picture: Option<(&preview::Key, &preview::Picture)>,
+    layout: Layout,
+    selected: bool,
+    hover: bool,
+    pressed: bool,
+    open: Message,
+) -> Element<'a, Message> {
+    let width = layout.width;
+    let kind = Kind::of(&file.path);
+    let tray = container(cover_object(
+        file,
+        kind,
+        picture.map(|(_, pic)| pic),
+        Size::new(width - 48.0, layout.tray - 34.0),
+        false,
+        hover,
+    ))
+    .width(width)
+    .height(layout.tray)
+    .align_x(Center)
+    .align_y(iced::alignment::Vertical::Bottom)
+    .padding(Padding {
+        bottom: if hover { 19.0 } else { 16.0 },
+        ..Padding::ZERO
+    })
+    .style(move |theme| {
+        let p = Palette::new(theme);
+        box_style(
+            if pressed {
+                bar::tone(theme, 0xede4d9, 0x2b2521).into()
+            } else {
+                p.stage(hover)
+            },
+            edge(14.0, 1.0, p.stage_edge),
+            if hover {
+                shadow(p.lift(), 8.0, 20.0)
+            } else {
+                Shadow::default()
+            },
+        )
+    });
+    let tray = stack![
+        tray,
+        container(if selected {
+            keycap("↩".into(), true)
+        } else {
+            space().into()
+        })
+        .width(Fill)
+        .height(Fill)
+        .align_x(iced::alignment::Horizontal::Right)
+        .padding(10),
+    ];
+    let tray = container(tray).padding(RING_INSET).style(move |theme| {
+        container::Style::default().border(edge(
+            19.0,
+            2.0,
+            if selected {
+                bar::accent(theme)
+            } else {
+                Color::TRANSPARENT
+            },
+        ))
+    });
+    let name = fitted(
+        file.name(),
+        2.0 * (width - 4.0) - 16.0,
+        Type::TitleSmall,
+        Cut::Middle,
+    );
+    let date = file.date();
+    let date_width = ui::font::measure(&date, Type::BodySmall);
+    let folder = fitted(
+        file.folder(),
+        (width - 18.0 - date_width).max(0.0),
+        Type::BodySmall,
+        Cut::Start,
+    );
+    let mut caption = row![].align_y(Center).spacing(5);
+    if !date.is_empty() {
+        caption = caption
+            .push(label(date, 12.0, Weight::Medium).style(tint(|p| p.ink)))
+            .push(label("·", 12.0, Weight::Normal).style(tint(|p| p.hint)));
+    }
+    let caption = caption.push(
+        label(folder, 12.0, Weight::Normal)
+            .wrapping(text::Wrapping::None)
+            .style(tint(|p| p.hint)),
+    );
+    let content = column![
+        tray,
+        space().height(5),
+        container(
+            label(name, 13.5, Weight::Medium)
+                .line_height(text::LineHeight::Absolute(17.0.into()))
+                .wrapping(text::Wrapping::WordOrGlyph)
+                .style(tint(|p| p.title))
+        )
+        .width(width)
+        .height(34)
+        .padding([0, 2])
+        .clip(true),
+        space().height(3),
+        container(caption)
+            .width(width)
+            .height(15)
+            .padding([0, 2])
+            .clip(true),
+    ]
+    .align_x(Center);
+    button(content)
+        .width(width + 2.0 * RING_INSET)
+        .height(layout.height + RING_INSET)
+        .padding(0)
+        .on_press(open)
+        .style(|theme, _| button::Style {
+            text_color: bar::title(theme),
+            ..Default::default()
+        })
+        .into()
+}
+
+fn list_row<'a>(
+    file: &RecentFile,
+    picture: Option<(&preview::Key, &preview::Picture)>,
+    width: f32,
+    selected: bool,
+    open: Message,
+) -> Element<'a, Message> {
+    let kind = Kind::of(&file.path);
+    let slot = container(cover_object(
+        file,
+        kind,
+        picture.map(|(_, pic)| pic),
+        Size::new(44.0, 44.0),
+        true,
+        false,
+    ))
+    .center_x(44)
+    .center_y(44);
+    let available = (width - 194.0).max(0.0);
+    let name = fitted(file.name(), available, Type::TitleSmall, Cut::Middle);
+    let kind_text = kind.name();
+    let folder = fitted(
+        file.folder(),
+        (available - 12.0 - ui::font::measure(&kind_text, Type::BodySmall)).max(0.0),
+        Type::BodySmall,
+        Cut::Start,
+    );
+    let date = file.date();
+    let tail: Element<'_, Message> = if selected {
+        keycap("↩".into(), true)
+    } else {
+        label(date, 12.0, Weight::Normal)
+            .wrapping(text::Wrapping::None)
+            .style(tint(|p| p.hint))
+            .into()
+    };
+    let content = row![
+        slot,
+        column![
+            label(name, 14.0, Weight::Medium)
+                .style(tint(|p| p.title))
+                .wrapping(text::Wrapping::None),
+            row![
+                label(kind_text, 12.0, Weight::Normal).style(tint(|p| p.ink)),
+                label("·", 12.0, Weight::Normal).style(tint(|p| p.hint)),
+                label(folder, 12.0, Weight::Normal)
+                    .style(tint(|p| p.ink))
+                    .wrapping(text::Wrapping::None),
+            ]
+            .spacing(5),
+        ]
+        .spacing(3),
+        space().width(Fill),
+        tail,
+    ]
+    .spacing(12)
+    .align_y(Center)
+    .height(LIST_HEIGHT);
+    button(content)
+        .padding(Padding {
+            left: 10.0,
+            right: 14.0,
+            ..Padding::ZERO
+        })
+        .width(width)
+        .height(LIST_HEIGHT)
+        .on_press(open)
+        .style(move |theme, status| {
+            let p = Palette::new(theme);
+            let pressed = status == button::Status::Pressed;
+            let hovered = status == button::Status::Hovered && !selected;
+            let fill = if pressed {
+                Some(bar::tone(theme, 0xe5d7c8, 0x4b4039).into())
+            } else if selected {
+                Some(bar::tone(theme, 0xf4ddd3, 0x3d2a22).into())
+            } else {
+                hovered.then_some(p.card.into())
+            };
+            button::Style {
+                background: fill,
+                text_color: p.title,
+                border: if selected {
+                    edge(
+                        12.0,
+                        1.0,
+                        p.accent.scale_alpha(if p.dark { 0.55 } else { 0.75 }),
+                    )
+                } else if hovered {
+                    edge(12.0, 1.0, p.stage_edge)
+                } else {
+                    border::rounded(12)
+                },
+                shadow: if hovered {
+                    shadow(p.lift(), 4.0, 12.0)
+                } else {
+                    Shadow::default()
+                },
+                ..Default::default()
+            }
+        })
+        .into()
+}
+
+fn paper_color(theme: &Theme) -> Color {
+    bar::tone(theme, 0xffffff, 0xf3eee8)
+}
+fn back_color(theme: &Theme) -> Color {
+    bar::tone(theme, 0xf1ece6, 0xd9d2ca)
+}
+fn note_color(theme: &Theme) -> Color {
+    bar::tone(theme, 0xfff9ec, 0xede3d1)
+}
+
+fn object<'a>(
+    content: impl Into<Element<'a, Message>>,
+    size: Size,
+    radius: f32,
+    fill: impl Fn(&Theme) -> Background + 'a,
+    mini: bool,
+    lifted: bool,
+) -> Element<'a, Message> {
+    let framed = container(content)
+        .width(size.width)
+        .height(size.height)
+        .style(move |theme| {
+            let p = Palette::new(theme);
+            box_style(
+                fill(theme),
+                edge(radius, 1.0, p.doc_edge),
+                if mini {
+                    shadow(p.doc_far, 2.0, 5.0)
+                } else {
+                    shadow(p.doc_near, 1.0, 2.0)
+                },
+            )
+        });
+    if mini {
+        return framed.into();
+    }
+    container(framed)
+        .style(move |theme| {
+            let p = Palette::new(theme);
+            let shade = if lifted {
+                p.doc_far
+                    .scale_alpha(if p.dark { 1.25 } else { 0.20 / 0.14 })
+            } else {
+                p.doc_far
+            };
+            container::Style::default()
+                .border(border::rounded(radius))
+                .shadow(shadow(
+                    shade,
+                    if lifted { 10.0 } else { 6.0 },
+                    if lifted { 22.0 } else { 14.0 },
+                ))
+        })
+        .into()
+}
+
+fn backs<'a>(size: Size) -> Element<'a, Message> {
+    container(space())
+        .width(size.width)
+        .height(size.height)
+        .style(|theme| {
+            let p = Palette::new(theme);
+            box_style(
+                back_color(theme),
+                edge(3.0, 1.0, p.doc_edge),
+                shadow(p.doc_near, 1.0, 2.0),
+            )
+        })
+        .into()
+}
+
+fn cover_object<'a>(
+    file: &RecentFile,
+    kind: Kind,
+    picture: Option<&preview::Picture>,
+    bounds: Size,
+    mini: bool,
+    hover: bool,
+) -> Element<'a, Message> {
+    if let Some(picture) = picture
+        && let image::Handle::Rgba { width, height, .. } = picture.handle
+    {
+        let back = kind == Kind::Pdf && picture.pages >= 2 && !mini;
+        let scale = (bounds.width / width as f32).min(bounds.height / height as f32);
+        let size = Size::new(
+            (width as f32 * scale).round(),
+            (height as f32 * scale).round(),
+        );
+        let radius = match (kind, mini) {
+            (Kind::Photo, true) => 4.0,
+            (Kind::Photo, false) => 8.0,
+            (_, true) => 2.0,
+            _ => 3.0,
+        };
+        let picture = object(
+            image(picture.handle.clone())
+                .width(size.width)
+                .height(size.height)
+                .border_radius(radius),
+            size,
+            radius,
+            |_| Color::TRANSPARENT.into(),
+            mini,
+            hover,
+        );
+        return if back {
+            stack![
+                space().width(size.width).height(size.height),
+                place(5.0, -5.0, backs(size)),
+                picture,
+            ]
+            .into()
+        } else {
+            picture
+        };
+    }
+    let height = bounds.height;
+    let note_size = Size::new((height * 0.77).round(), height);
+    let kind_size = Size::new(
+        if kind == Kind::Photo {
+            (height * 4.0 / 3.0).round().min(bounds.width)
+        } else {
+            note_size.width
+        },
+        if mini && kind == Kind::Photo {
+            33.0
+        } else {
+            height
+        },
+    );
+    match kind {
+        Kind::Markdown => note_sheet(note_size, mini, false, hover),
+        Kind::Photo => {
+            let contents = designed_label(
+                Icon::Image,
+                if mini { 16.0 } else { 30.0 },
+                "PHOTO".into(),
+                mini,
+            );
+            object(
+                container(contents).center(Fill).style(|theme| {
+                    container::Style::default().color(bar::tone(theme, 0x2f5e9e, 0x8db4e8))
+                }),
+                kind_size,
+                if mini { 4.0 } else { 8.0 },
+                |theme| {
+                    gradient(
+                        bar::tone(theme, 0xdce6f2, 0x263240),
+                        bar::tone(theme, 0xcddaea, 0x212b37),
+                    )
+                },
+                mini,
+                hover,
+            )
+        }
+        _ => {
+            let pdf = kind == Kind::Pdf;
+            let tag = if pdf {
+                "PDF".into()
+            } else {
+                file.path
+                    .extension()
+                    .map(|ext| {
+                        ext.to_string_lossy()
+                            .chars()
+                            .take(4)
+                            .collect::<String>()
+                            .to_uppercase()
+                    })
+                    .unwrap_or_default()
+            };
+            let glyph = icon::filled(
+                if pdf { Icon::PictureAsPdf } else { Icon::Draft },
+                if mini { 16 } else { 21 },
+            );
+            let mark = container(glyph)
+                .center_x(if mini { 24 } else { 40 })
+                .center_y(if mini { 24 } else { 40 })
+                .style(move |_| {
+                    container::Style::default()
+                        .border(border::rounded(20))
+                        .background(if pdf { rgb(0xf6ded4) } else { rgb(0xefe7dd) })
+                        .color(if pdf { rgb(0xb8573b) } else { rgb(0x6f6157) })
+                });
+            let mut contents = column![mark].align_x(Center).spacing(7);
+            if !mini {
+                contents = contents.push(label(tag, 8.5, Weight::Bold).color(if pdf {
+                    rgb(0x9a4027)
+                } else {
+                    rgb(0x6f6157)
+                }));
+            }
+            object(
+                container(contents).center(Fill),
+                kind_size,
+                3.0,
+                |theme| paper_color(theme).into(),
+                mini,
+                hover,
+            )
+        }
+    }
+}
+
+fn designed_label<'a>(glyph: Icon, size: f32, tag: String, mini: bool) -> Element<'a, Message> {
+    let mut contents = column![icon::filled(glyph, size)]
+        .align_x(Center)
+        .spacing(7);
+    if !mini {
+        contents = contents.push(label(tag, 8.5, Weight::Bold));
+    }
+    contents.into()
+}
+
+fn note_sheet<'a>(size: Size, mini: bool, desk: bool, hover: bool) -> Element<'a, Message> {
+    let green = rgb(0x2e7048);
+    let glyph = icon::filled(Icon::StickyNote, if mini || desk { 15 } else { 17 }).color(green);
+    if mini {
+        return object(
+            container(glyph).center(Fill),
+            size,
+            3.0,
+            |theme| note_color(theme).into(),
+            true,
+            false,
+        );
+    }
+    let (first, step, count) = if desk {
+        (26.0, 10.0, 7)
+    } else {
+        (28.0, 11.0, 9)
+    };
+    let mut note = stack![
+        space().width(size.width).height(size.height),
+        place(
+            if desk { 8.0 } else { 9.0 },
+            if desk { 7.0 } else { 8.0 },
+            glyph
+        ),
+        place(
+            if desk { 27.0 } else { size.width - 22.0 },
+            10.0,
+            label("MD", if desk { 8.0 } else { 8.5 }, Weight::Bold).color(green)
+        ),
+    ];
+    for index in 0..count {
+        note = note.push(place(
+            0.0,
+            first + index as f32 * step,
+            container(space())
+                .width(size.width)
+                .height(1)
+                .style(|theme| {
+                    container::Style::default().background(
+                        rgb(0x3d342e).scale_alpha(if Palette::new(theme).dark {
+                            0.13
+                        } else {
+                            0.10
+                        }),
+                    )
+                }),
+        ));
+    }
+    object(
+        note,
+        size,
+        4.0,
+        |theme| note_color(theme).into(),
+        false,
+        hover,
+    )
+}
+
+fn welcome<'a>(id: window::Id, cleared: bool, height: f32, width: f32) -> Element<'a, Message> {
+    let slack = height - 114.0 - 312.0;
+    let top = (slack / 2.0 - 16.0).max((slack / 2.0).min(12.0)).max(0.0);
+    let desk = container(still_life())
+        .width(456.0_f32.min(width - 2.0 * SIDE))
+        .height(164)
+        .align_x(Center)
+        .align_y(iced::alignment::Vertical::Bottom)
+        .padding(Padding {
+            bottom: 20.0,
+            ..Padding::ZERO
+        })
+        .style(|theme| {
+            let p = Palette::new(theme);
+            box_style(
+                p.stage(false),
+                edge(20.0, 1.0, p.stage_edge),
+                shadow(
+                    bar::tone(theme, 0x32221a, 0x000000).scale_alpha(if p.dark {
+                        0.25
+                    } else {
+                        0.06
+                    }),
+                    1.0,
+                    2.0,
+                ),
+            )
+        });
+    let heading = if cleared {
+        prev::fl!("app-start-cleared")
+    } else {
+        prev::fl!("app-start-welcome")
+    };
+    column![
+        space().height(top),
+        desk,
+        space().height(24),
+        container(label(heading, 28.0, Weight::Semibold).style(tint(|p| p.title))).center_y(36),
+        space().height(6),
+        container(
+            label(prev::fl!("app-start-subtitle"), 14.0, Weight::Normal).style(tint(|p| p.ink))
+        )
+        .center_y(20),
+        space().height(22),
+        capsule(id, true),
+    ]
+    .width(Fill)
+    .height(Fill)
+    .align_x(Center)
+    .into()
+}
+
+fn place<'a>(x: f32, y: f32, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    container(content)
+        .padding(Padding {
+            left: x,
+            top: y,
+            ..Padding::ZERO
+        })
+        .into()
+}
+
+fn block<'a>(
+    width: f32,
+    height: f32,
+    radius: impl Into<border::Radius>,
+    fill: impl Fn(&Theme) -> Color + 'a,
+) -> Element<'a, Message> {
+    let radius = radius.into();
+    container(space())
+        .width(width)
+        .height(height)
+        .style(move |theme| {
+            container::Style::default()
+                .background(fill(theme))
+                .border(edge(radius, 0.0, Color::TRANSPARENT))
+        })
+        .into()
+}
+
+fn still_life<'a>() -> Element<'a, Message> {
+    let note = note_sheet(Size::new(78.0, 100.0), false, true, false);
+    let photo = stack![
+        space().width(128).height(90),
+        place(
+            88.0,
+            14.0,
+            block(18.0, 18.0, 9.0, |t| bar::tone(t, 0xf2c14e, 0xe9b649))
+        ),
+        place(
+            0.0,
+            50.0,
+            block(
+                84.0,
+                40.0,
+                border::Radius {
+                    top_left: 42.0,
+                    top_right: 42.0,
+                    bottom_right: 0.0,
+                    bottom_left: 8.0
+                },
+                |t| bar::tone(t, 0xa9cfb0, 0x93bc9c)
+            )
+        ),
+        place(
+            34.0,
+            58.0,
+            block(
+                94.0,
+                32.0,
+                border::Radius {
+                    top_left: 47.0,
+                    top_right: 47.0,
+                    bottom_right: 8.0,
+                    bottom_left: 0.0
+                },
+                |t| bar::tone(t, 0x6fa884, 0x5e9672)
+            )
+        ),
+    ];
+    let photo = object(
+        photo,
+        Size::new(128.0, 90.0),
+        8.0,
+        |t| {
+            gradient(
+                bar::tone(t, 0xc9dcec, 0xa9c2d8),
+                bar::tone(t, 0xeef1ec, 0xd9dfda),
+            )
+        },
+        false,
+        false,
+    );
+
+    let mark = |_: &Theme| rgb(0xb8573b);
+    let tint_line = |_: &Theme| rgb(0xddbbad);
+    let mut contents = stack![
+        space().width(90).height(116),
+        place(10.0, 12.0, block(38.0, 4.0, 2.0, mark)),
+        place(10.0, 20.0, block(24.0, 2.5, 1.25, tint_line)),
+        place(10.0, 58.0, block(70.0, 20.0, 2.0, |_| rgb(0xfbede6))),
+        place(10.0, 58.0, block(2.0, 20.0, 1.0, mark)),
+        place(15.0, 63.0, block(52.0, 2.5, 1.25, tint_line)),
+        place(15.0, 69.0, block(44.0, 2.5, 1.25, tint_line)),
+        place(64.0, 6.0, icon::icon(Icon::Check, 19).color(rgb(0xb8573b))),
+        place(
+            38.0,
+            96.0,
+            icon::icon(Icon::Gesture, 16).color(rgb(0xb8573b))
+        ),
+    ];
+    for (width, y) in [
+        (70.0, 31.0),
+        (64.0, 37.0),
+        (70.0, 43.0),
+        (52.0, 49.0),
+        (70.0, 86.0),
+        (58.0, 92.0),
+        (66.0, 98.0),
+    ] {
+        contents = contents.push(place(10.0, y, block(width, 2.5, 1.25, |_| rgb(0xd9d1c9))));
+    }
+    let dimensions = Size::new(90.0, 116.0);
+    let page = object(
+        contents,
+        dimensions,
+        3.0,
+        |theme| paper_color(theme).into(),
+        false,
+        true,
+    );
+    stack![
+        space().width(262).height(126),
+        place(0.0, 26.0, note),
+        place(134.0, 36.0, photo),
+        place(67.0, 0.0, backs(dimensions)),
+        place(61.0, 6.0, page),
+    ]
+    .into()
+}
+
+pub(in crate::app) fn drop_ring(opaque: bool) -> Element<'static, Message> {
+    let disc = container(icon::filled(Icon::FileOpen, 30).style(tint(|p| p.accent)))
+        .center_x(60)
+        .center_y(60)
+        .style(|theme| {
+            container::Style::default()
+                .background(bar::accent(theme).scale_alpha(0.18))
+                .border(border::rounded(30))
+        });
+    let ring = container(
+        column![
+            disc,
+            space().height(14),
+            label(prev::fl!("app-start-drop-here"), 18.0, Weight::Semibold)
+                .style(tint(|p| p.title)),
+            space().height(4),
+            label(prev::fl!("app-start-drop-kinds"), 13.0, Weight::Normal).style(tint(|p| p.ink)),
+        ]
+        .align_x(Center),
+    )
+    .center(Fill)
+    .style(move |theme| {
+        let p = Palette::new(theme);
+        let paper = bar::tone(theme, 0xf8f4ee, 0x24201d);
+        let fill = Color::from_rgba(
+            paper.r * 0.93 + p.accent.r * 0.07,
+            paper.g * 0.93 + p.accent.g * 0.07,
+            paper.b * 0.93 + p.accent.b * 0.07,
+            if opaque { 1.0 } else { 0.9 },
+        );
+        container::Style::default()
+            .background(fill)
+            .border(edge(16.0, 2.0, p.accent))
+    });
+    container(iced::widget::opaque(ring))
+        .width(Fill)
+        .height(Fill)
+        .padding(Padding {
+            top: 36.0,
+            left: 10.0,
+            right: 10.0,
+            bottom: 10.0,
+        })
+        .into()
+}

@@ -184,11 +184,6 @@ drag-file-page-range = { $name }（第 { $first }–{ $last } 页）
 drag-file-image = 图像
 # Asked when PDF files are dropped on a document's page. $name is a
 # file name; $count is 2 or more.
-drop-pdf-title = 要添加到此文档吗？
-drop-pdf-body = 要将“{ $name }”添加到此文档的末尾，还是在单独的窗口中打开？
-drop-pdfs-body = 要将这 { $count } 个 PDF 添加到此文档的末尾，还是分别在单独的窗口中打开？
-drop-pdf-add = 添加到末尾
-drop-pdf-open = 单独打开
 
 ## PDF window
 
@@ -361,13 +356,7 @@ pages-export-stopped = 导出已中断
 ## Start window
 
 # Under the app name in a window with no file open.
-app-start-hint = 打开或拖入 PDF、图像、SVG 或 Markdown 文件。
 app-start-open = 打开…
-app-start-recent = 最近使用
-app-start-show-all = 显示全部
-app-start-recent-files = 最近使用的文件
-app-start-search = 搜索最近使用的文件
-app-start-no-matches = 无匹配项
 app-changed-while-opening = 此文件在打开过程中发生了变化，因此可能不是其预览所显示的文件。
 # A window title in a development build; $title is the usual title.
 app-title-dev = { $title }（开发版）
@@ -984,3 +973,36 @@ assistant-problem-other = { $model } 未回答：{ $message }
 
 pdf-look-up = 查询“{ $text }”
 pdf-open-link = 打开链接
+
+app-start-filter = Search recents…
+app-start-heading = Recents
+app-start-view-grid = Grid
+app-start-view-list = List
+app-start-kind-all = All
+app-start-kind-pdfs = PDFs
+app-start-kind-photos = Photos
+app-start-kind-markdown = Markdown
+app-start-type-pdf = PDF
+app-start-type-photo = Photo
+app-start-type-markdown = Markdown
+app-start-type-other = File
+app-start-drop-cue = Drop files anywhere to open
+app-start-clear = Clear Recents
+app-start-clear-title = Clear recent files?
+app-start-clear-body = This empties Cove’s recent files and File › Open Recent. Your files aren’t touched.
+app-start-clear-confirm = Clear
+app-start-menu-open = Open
+app-start-menu-reveal = Show in Finder
+app-start-menu-remove = Remove from Recents
+app-start-no-match = No recent files match “{ $query }”
+app-start-clear-filter = Clear Search
+app-start-modified = Modified { $date }
+app-start-welcome = Welcome to Cove
+app-start-subtitle = Read and mark up PDFs, photos and Markdown.
+app-start-open-file = Open File…
+app-start-drop-here = Drop to open
+app-start-drop-kinds = PDFs, photos and Markdown
+app-start-key-open = Open
+app-start-key-settings = Settings
+app-start-cleared = No recent files
+app-start-yesterday = Yesterday

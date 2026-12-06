@@ -133,21 +133,24 @@ fn click_field(driver: &mut Driver, id: window::Id, name: &str) {
         .center();
     let (x, y) = viewer.layout.to_document(0, center).unwrap();
     driver.send(Message::Pdf(
-        id,
+        driver.prev.doc(id),
         pdf_window::Message::Viewer(PdfMessage::Press { x, y, clicks: 1 }),
     ));
     driver.send(Message::Pdf(
-        id,
+        driver.prev.doc(id),
         pdf_window::Message::Viewer(PdfMessage::Release { x, y }),
     ));
 }
 
 /// Opens the name popover with `typed` and submits Return.
 fn submit_rename(driver: &mut Driver, id: window::Id, typed: &str) {
-    if let Some(pdf) = driver.prev.pdf_mut(id) {
+    if let Some(pdf) = driver.prev.pdf_mut(driver.prev.doc(id)) {
         let _ = pdf.open_name_popover_with_text(typed);
     }
-    driver.send(Message::Pdf(id, pdf_window::Message::RenameSubmitted));
+    driver.send(Message::Pdf(
+        driver.prev.doc(id),
+        pdf_window::Message::RenameSubmitted,
+    ));
 }
 
 #[test]
@@ -158,7 +161,10 @@ fn rename_settled_file_preserves_contents_and_moves_versions_and_bookmarks() {
     let id = driver.open(&old);
 
     // Bookmark page 1 and save one edit so VersionStore holds the original.
-    driver.send(Message::Pdf(id, pdf_window::Message::ToggleBookmark(0)));
+    driver.send(Message::Pdf(
+        driver.prev.doc(id),
+        pdf_window::Message::ToggleBookmark(0),
+    ));
     driver.edit(id, note("Initial comment"));
     assert!(driver.run_until(AMPLE, |d| {
         d.pdf(id)
@@ -173,7 +179,7 @@ fn rename_settled_file_preserves_contents_and_moves_versions_and_bookmarks() {
 
     // Move reading position and open inspector before renaming.
     driver.send(Message::Pdf(
-        id,
+        driver.prev.doc(id),
         pdf_window::Message::Viewer(PdfMessage::GoTo {
             page: 0,
             point: Some(prev_pdf::geometry::Point::new(0.0, 120.0)),
@@ -181,7 +187,10 @@ fn rename_settled_file_preserves_contents_and_moves_versions_and_bookmarks() {
     ));
     let view_before = driver.pdf(id).unwrap().viewer().unwrap().view;
     let page_before = driver.pdf(id).unwrap().viewer().unwrap().current;
-    driver.send(Message::Pdf(id, pdf_window::Message::ToggleInspector));
+    driver.send(Message::Pdf(
+        driver.prev.doc(id),
+        pdf_window::Message::ToggleInspector,
+    ));
 
     // Type without .pdf: auto-appends .pdf.
     submit_rename(&mut driver, id, "Maya Chen Graded");
@@ -203,8 +212,8 @@ fn rename_settled_file_preserves_contents_and_moves_versions_and_bookmarks() {
 
     // Every in-app path holder updated in one turn.
     assert_eq!(driver.prev.title(id), "Maya Chen Graded.pdf");
-    assert_eq!(driver.prev.window_showing(&new), Some(id));
-    assert_eq!(driver.prev.window_showing(&old), None);
+    assert_eq!(driver.prev.tab_showing(&new), Some(driver.prev.doc(id)));
+    assert_eq!(driver.prev.tab_showing(&old), None);
     let viewer_after = driver.pdf(id).unwrap().viewer().unwrap();
     assert_eq!(viewer_after.current, page_before);
     assert_eq!(viewer_after.view, view_before);
@@ -212,7 +221,10 @@ fn rename_settled_file_preserves_contents_and_moves_versions_and_bookmarks() {
     assert!(facts.iter().any(|(_, v)| v == "Maya Chen Graded.pdf"));
 
     // Print produces a valid copy after rename (job title reads pdf.path().file_name()).
-    driver.send(Message::Pdf(id, pdf_window::Message::Print));
+    driver.send(Message::Pdf(
+        driver.prev.doc(id),
+        pdf_window::Message::Print,
+    ));
     assert!(driver.run_until(AMPLE, |d| !d.printed.is_empty()));
     let printed_path = old.with_file_name("printed-check.pdf");
     std::fs::write(&printed_path, driver.printed.last().unwrap()).unwrap();
@@ -228,7 +240,10 @@ fn rename_settled_file_preserves_contents_and_moves_versions_and_bookmarks() {
     assert_eq!(bm.get(&new)[0].page, 0);
 
     // Apply redactions after rename: no backup may remain under either path.
-    driver.send(Message::Pdf(id, pdf_window::Message::ApplyRedactions));
+    driver.send(Message::Pdf(
+        driver.prev.doc(id),
+        pdf_window::Message::ApplyRedactions,
+    ));
     assert!(driver.run_until(AMPLE, |d| d.pdf(id).is_some_and(|p| p.is_settled())));
     assert!(versions.list(&new).is_empty());
     assert!(versions.list(&old).is_empty());
@@ -244,7 +259,7 @@ fn type_grade_and_press_return_at_once_waits_then_renames_with_grade() {
 
     click_field(&mut driver, id, "name");
     driver.send(Message::Pdf(
-        id,
+        driver.prev.doc(id),
         pdf_window::Message::Edit(EditMessage::FieldInput("Grade 95/100".into())),
     ));
     assert!(driver.pdf(id).unwrap().is_typing());
@@ -282,7 +297,7 @@ fn type_grade_and_press_return_at_once_waits_then_renames_with_grade() {
     let new2 = old2.with_file_name("Graded_Essay.pdf");
     let id2 = driver.open(&old2);
     driver.send(Message::Pdf(
-        id2,
+        driver.prev.doc(id2),
         pdf_window::Message::Edit(EditMessage::PasteText("Grade 98 A+".into(), None)),
     ));
     submit_rename(&mut driver, id2, "Graded_Essay.pdf");
@@ -469,7 +484,7 @@ fn rename_then_share_targets_new_path_with_grade_and_preserves_stale_latch() {
 
     click_field(&mut driver, id, "name");
     driver.send(Message::Pdf(
-        id,
+        driver.prev.doc(id),
         pdf_window::Message::Edit(EditMessage::FieldInput("A- 92".into())),
     ));
     submit_rename(&mut driver, id, "Maya_A_minus");
@@ -480,6 +495,7 @@ fn rename_then_share_targets_new_path_with_grade_and_preserves_stale_latch() {
 
     // Share target points to the renamed path, not the old one.
     let share_path = driver.prev.windows[&id]
+        .active_tab()
         .content
         .share_path(false)
         .unwrap()
@@ -535,7 +551,7 @@ fn escape_during_saving_cancels_wait_and_nothing_moves() {
 
     click_field(&mut driver, id, "name");
     driver.send(Message::Pdf(
-        id,
+        driver.prev.doc(id),
         pdf_window::Message::Edit(EditMessage::FieldInput("Grade 91".into())),
     ));
     submit_rename(&mut driver, id, "ShouldNotMove.pdf");
@@ -545,7 +561,7 @@ fn escape_during_saving_cancels_wait_and_nothing_moves() {
     ));
 
     // Press Esc while line 2 shows "Saving…".
-    let esc = driver.prev.shortcut(id, Action::Escape);
+    let esc = driver.prev.shortcut(driver.prev.doc(id), Action::Escape);
     driver.add(esc);
     assert!(!driver.pdf(id).unwrap().name_popover_open());
 
@@ -591,7 +607,7 @@ fn save_failed_and_settle_timeout_refuse_cleanly() {
     let id2 = driver.open(&old2);
     click_field(&mut driver, id2, "name");
     driver.send(Message::Pdf(
-        id2,
+        driver.prev.doc(id2),
         pdf_window::Message::Edit(EditMessage::FieldInput("90".into())),
     ));
     submit_rename(&mut driver, id2, "TypedName.pdf");
@@ -600,7 +616,7 @@ fn save_failed_and_settle_timeout_refuse_cleanly() {
         other => panic!("expected WaitingToSettle, got {other:?}"),
     };
     driver.send(Message::Pdf(
-        id2,
+        driver.prev.doc(id2),
         pdf_window::Message::RenameWaitOver(wait_id),
     ));
     assert_eq!(
@@ -666,7 +682,7 @@ fn external_replacement_with_live_grade_before_return_keeps_replacement_and_allo
         };
         click_field(&mut driver, id, "name");
         driver.send(Message::Pdf(
-            id,
+            driver.prev.doc(id),
             pdf_window::Message::Edit(EditMessage::FieldInput(grade.into())),
         ));
         assert!(driver.pdf(id).unwrap().is_typing());
@@ -679,15 +695,21 @@ fn external_replacement_with_live_grade_before_return_keeps_replacement_and_allo
         let beta_ino = inode_of(&old);
 
         // Open the name popover (without closing the live field) and submit Return.
-        driver.send(Message::Pdf(id, pdf_window::Message::ToggleNamePopover));
+        driver.send(Message::Pdf(
+            driver.prev.doc(id),
+            pdf_window::Message::ToggleNamePopover,
+        ));
         assert!(driver.pdf(id).unwrap().is_typing());
         let stem = target.file_stem().unwrap().to_string_lossy().into_owned();
         let paste = iced::widget::text_editor::Edit::Paste(std::sync::Arc::new(stem));
         driver.send(Message::Pdf(
-            id,
+            driver.prev.doc(id),
             pdf_window::Message::NamePopoverAction(iced::widget::text_editor::Action::Edit(paste)),
         ));
-        driver.send(Message::Pdf(id, pdf_window::Message::RenameSubmitted));
+        driver.send(Message::Pdf(
+            driver.prev.doc(id),
+            pdf_window::Message::RenameSubmitted,
+        ));
 
         // Let any accidental tasks run to prove nothing saves over Beta or moves it.
         driver.run_for(Duration::from_millis(400));
@@ -731,7 +753,7 @@ fn external_replacement_with_live_grade_before_return_keeps_replacement_and_allo
         let copy = export_dir.path().join("Alpha_recovery.pdf");
         let commit = driver
             .prev
-            .with_pdf(id, pdf_window::PdfWindow::commit_typing);
+            .with_pdf(driver.prev.doc(id), pdf_window::PdfWindow::commit_typing);
         driver.add(commit);
         let handle = driver.pdf(id).unwrap().document().unwrap().clone();
         let copy_out = copy.clone();
@@ -756,7 +778,7 @@ fn external_replacement_with_live_grade_before_return_keeps_replacement_and_allo
         let id = driver.open(&old);
         click_field(&mut driver, id, "name");
         driver.send(Message::Pdf(
-            id,
+            driver.prev.doc(id),
             pdf_window::Message::Edit(EditMessage::FieldInput("Alpha 88".into())),
         ));
         std::fs::remove_file(&old).unwrap();
@@ -807,7 +829,7 @@ fn inflight_paste_during_rename_waits_for_save_before_close_quit_and_share() {
             // Real async clipboard paste queued behind the in-flight rename, holding
             // delivery of its Edited acknowledgement.
             let task = driver.prev.update(Message::Pdf(
-                id,
+                driver.prev.doc(id),
                 pdf_window::Message::Pasted(Ok(prev::paste::Clip::Text("Paste grade 86".into()))),
             ));
             let mut stream = iced_runtime::task::into_stream(task).unwrap();
@@ -906,8 +928,11 @@ fn opening_target_during_inflight_rename_focuses_existing_window_without_duplica
         std::thread::sleep(Duration::from_millis(2));
     }
     assert!(target.is_file(), "move on disk did not complete");
-    assert_eq!(driver.prev.window_showing(&target), Some(id));
-    assert_eq!(driver.prev.window_showing(&target_lower), Some(id));
+    assert_eq!(driver.prev.tab_showing(&target), Some(driver.prev.doc(id)));
+    assert_eq!(
+        driver.prev.tab_showing(&target_lower),
+        Some(driver.prev.doc(id))
+    );
 
     // Open via both open_document and open_paths (exact and case-variant spelling).
     let open_doc = driver.prev.open_document(target.clone());
@@ -942,8 +967,8 @@ fn opening_target_during_inflight_rename_focuses_existing_window_without_duplica
             .is_some_and(|p| p.path() == target && p.pending_rename_target().is_none())
     }));
     assert_eq!(driver.prev.windows.len(), 1);
-    assert_eq!(driver.prev.window_showing(&target), Some(id));
-    assert_eq!(driver.prev.window_showing(&old), None);
+    assert_eq!(driver.prev.tab_showing(&target), Some(driver.prev.doc(id)));
+    assert_eq!(driver.prev.tab_showing(&old), None);
 
     driver.edit(id, note("GRADE FIRST WINDOW"));
     assert!(driver.run_until(AMPLE, |d| {
@@ -961,7 +986,7 @@ fn opening_target_during_inflight_rename_focuses_existing_window_without_duplica
         d.pdf(id).and_then(|p| p.name_popover_error()).is_some()
     }));
     assert_eq!(driver.pdf(id).unwrap().pending_rename_target(), None);
-    assert_eq!(driver.prev.window_showing(&sibling), None);
+    assert_eq!(driver.prev.tab_showing(&sibling), None);
 }
 
 #[test]
@@ -1006,8 +1031,12 @@ fn page_move_drop_into_renaming_window_keeps_sheet_in_source_while_control_moves
 
             // Also verify DragEvent::Dropped directly on a renaming surface refuses
             // and cancels the source move synchronously.
-            driver.prev.pdf_mut(a).unwrap().set_outgoing_pages(vec![0]);
-            driver.prev.drag_origin = Some(a);
+            driver
+                .prev
+                .pdf_mut(driver.prev.doc(a))
+                .unwrap()
+                .set_outgoing_pages(vec![0]);
+            driver.prev.drag_origin = Some(driver.prev.doc(a));
             let t = driver.prev.handle_drag(DragEvent::Dropped {
                 surface: 0xB002,
                 x: 0.0,
@@ -1024,10 +1053,14 @@ fn page_move_drop_into_renaming_window_keeps_sheet_in_source_while_control_moves
         }
 
         // Exact headless DropDecoded + SourceEnded sequence.
-        driver.prev.pdf_mut(a).unwrap().set_outgoing_pages(vec![0]);
-        driver.prev.drag_origin = Some(a);
+        driver
+            .prev
+            .pdf_mut(driver.prev.doc(a))
+            .unwrap()
+            .set_outgoing_pages(vec![0]);
+        driver.prev.drag_origin = Some(driver.prev.doc(a));
         driver.send(Message::DropDecoded(
-            b,
+            driver.prev.doc(b),
             0.0,
             0.0,
             prev::drag::Action::Move,
@@ -1187,7 +1220,10 @@ fn relocation_failure_on_rename_still_erases_old_backups_on_redaction() {
         );
         assert!(driver.run_until(AMPLE, |d| d.pdf(id).is_some_and(|p| p.is_settled())));
 
-        driver.send(Message::Pdf(id, pdf_window::Message::ApplyRedactions));
+        driver.send(Message::Pdf(
+            driver.prev.doc(id),
+            pdf_window::Message::ApplyRedactions,
+        ));
         assert!(driver.run_until(AMPLE, |d| d.pdf(id).is_some_and(|p| p.is_settled())));
 
         check_qpdf(&target);
@@ -1297,7 +1333,10 @@ fn relocation_failure_on_rename_still_erases_old_backups_on_redaction() {
         assert!(driver.run_until(AMPLE, |d| d.pdf(id).is_some_and(|p| p.is_settled())));
 
         std::fs::set_permissions(&old_folder, std::fs::Permissions::from_mode(0o555)).unwrap();
-        driver.send(Message::Pdf(id, pdf_window::Message::ApplyRedactions));
+        driver.send(Message::Pdf(
+            driver.prev.doc(id),
+            pdf_window::Message::ApplyRedactions,
+        ));
         let settled = driver.run_until(AMPLE, |d| d.pdf(id).is_some_and(|p| p.is_settled()));
         std::fs::set_permissions(&old_folder, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(settled);
@@ -1318,7 +1357,10 @@ fn relocation_failure_on_rename_still_erases_old_backups_on_redaction() {
         );
 
         // Once permissions recover, a subsequent ApplyRedactions erases the retained backup.
-        driver.send(Message::Pdf(id, pdf_window::Message::ApplyRedactions));
+        driver.send(Message::Pdf(
+            driver.prev.doc(id),
+            pdf_window::Message::ApplyRedactions,
+        ));
         assert!(driver.run_until(AMPLE, |d| d.pdf(id).is_some_and(|p| p.is_settled())));
         assert!(
             driver
@@ -1368,7 +1410,7 @@ fn reviewer_actual_export_after_rename_refusal() {
         click_field(&mut driver, id, "name");
         let grade = "Rubric grade 91";
         driver.send(Message::Pdf(
-            id,
+            driver.prev.doc(id),
             pdf_window::Message::Edit(EditMessage::FieldInput(grade.into())),
         ));
         assert!(driver.pdf(id).unwrap().is_typing());
@@ -1392,14 +1434,20 @@ fn reviewer_actual_export_after_rename_refusal() {
         );
         record_file(&old, &format!("{mode}-before"));
 
-        driver.send(Message::Pdf(id, pdf_window::Message::ToggleNamePopover));
         driver.send(Message::Pdf(
-            id,
+            driver.prev.doc(id),
+            pdf_window::Message::ToggleNamePopover,
+        ));
+        driver.send(Message::Pdf(
+            driver.prev.doc(id),
             pdf_window::Message::NamePopoverAction(iced::widget::text_editor::Action::Edit(
                 iced::widget::text_editor::Edit::Paste(std::sync::Arc::new("Graded".into())),
             )),
         ));
-        driver.send(Message::Pdf(id, pdf_window::Message::RenameSubmitted));
+        driver.send(Message::Pdf(
+            driver.prev.doc(id),
+            pdf_window::Message::RenameSubmitted,
+        ));
         driver.run_for(Duration::from_millis(200));
         assert_eq!(
             driver.pdf(id).unwrap().name_popover_phase(),
@@ -1418,13 +1466,16 @@ fn reviewer_actual_export_after_rename_refusal() {
 
         // Real toolbar action and file-chooser reply. All subsequent messages and writes
         // are dispatched normally. Do not call the worker's export or commit method.
-        driver.send(Message::Pdf(id, pdf_window::Message::CloseNamePopover));
         driver.send(Message::Pdf(
-            id,
+            driver.prev.doc(id),
+            pdf_window::Message::CloseNamePopover,
+        ));
+        driver.send(Message::Pdf(
+            driver.prev.doc(id),
             pdf_window::Message::PageAction(pdf_window::PageAction::Export),
         ));
         driver.send(Message::Pdf(
-            id,
+            driver.prev.doc(id),
             pdf_window::Message::Export(pdf_window::ExportMessage::Target(Ok(Some(copy.clone())))),
         ));
         let exported = driver.run_until(AMPLE, |_| copy.is_file());
@@ -1518,7 +1569,10 @@ fn check_later_redaction(reopen: bool) {
         },
     );
     assert!(driver.run_until(AMPLE, |d| d.pdf(id).unwrap().is_settled()));
-    driver.send(Message::Pdf(id, pdf_window::Message::ApplyRedactions));
+    driver.send(Message::Pdf(
+        driver.prev.doc(id),
+        pdf_window::Message::ApplyRedactions,
+    ));
     assert!(driver.run_until(AMPLE, |d| d.pdf(id).unwrap().is_settled()));
     assert!(!extract_pdftotext(&target).contains(&secret));
     record_file(&target, case);

@@ -5,13 +5,18 @@ fn tips_are_open(app: &mut App) -> bool {
 }
 
 fn show_tips(app: &mut App) {
-    app.deliver(vec![Message::Pdf(app.id, pdf_window::Message::Tips(true))]);
+    app.deliver(vec![Message::Pdf(
+        app.doc(),
+        pdf_window::Message::Tips(true),
+    )]);
     app.settle(vec![]);
     assert!(tips_are_open(app));
 }
 
 fn key(app: &mut App, named: keyboard::key::Named, modifiers: Modifiers) {
-    let task = app.prev.document_key(app.id, Key::Named(named), modifiers);
+    let task = app
+        .prev
+        .document_key(app.doc(), Key::Named(named), modifiers);
     app.absorb(task);
     app.settle(vec![]);
 }

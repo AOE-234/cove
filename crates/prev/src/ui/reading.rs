@@ -8,7 +8,7 @@ use tile::Tile;
 
 use iced::advanced::image::{Image, Renderer as _};
 use iced::advanced::{Layout, Widget, layout, renderer, widget::Tree};
-use iced::widget::{button, container, image::Handle, text, tooltip};
+use iced::widget::{button, container, image::Handle, text, text_input, tooltip};
 use iced::{Center, Color, Element, Length, Rectangle, Size, Theme, mouse};
 
 pub fn tone(theme: &Theme, light: u32, dark: u32) -> Color {
@@ -61,6 +61,16 @@ pub fn search_focus_ring(theme: &Theme) -> Color {
         ..accent(theme)
     }
 }
+pub fn search_input_style(theme: &iced::Theme, status: text_input::Status) -> text_input::Style {
+    text_input::Style {
+        background: Color::TRANSPARENT.into(),
+        border: Default::default(),
+        icon: field_hint(theme),
+        placeholder: field_hint(theme),
+        value: title(theme),
+        ..text_input::default(theme, status)
+    }
+}
 /// The hairline under the bar once the page is scrolled beneath it:
 /// black at 12% in light, white at 16% in dark, faded in by `shown`.
 pub fn scrolled_edge(theme: &Theme, shown: f32) -> Color {
@@ -71,6 +81,38 @@ pub fn scrolled_edge(theme: &Theme, shown: f32) -> Color {
         Color::from_rgba(0., 0., 0., 0.12 * shown)
     }
 }
+pub fn tab_well(theme: &Theme) -> Color {
+    tone(theme, 0xefe7dd, 0x1b1816)
+}
+
+pub fn tab_active(theme: &Theme) -> Color {
+    tone(theme, 0xf8f4ee, 0x332f2d)
+}
+
+pub fn tab_outline(theme: &Theme) -> Color {
+    if theme.extended_palette().is_dark {
+        Color::WHITE.scale_alpha(0.08)
+    } else {
+        ink(theme).scale_alpha(0.12)
+    }
+}
+
+pub fn tab_hover(theme: &Theme, pressed: bool) -> Color {
+    let base = if theme.extended_palette().is_dark {
+        Color::WHITE
+    } else {
+        ink(theme)
+    };
+    base.scale_alpha(if pressed { 0.10 } else { 0.06 })
+}
+
+pub fn name_font() -> iced::Font {
+    iced::Font {
+        weight: iced::font::Weight::Semibold,
+        ..crate::ui::font::TEXT
+    }
+}
+
 pub fn accent(theme: &Theme) -> Color {
     tone(theme, 0xb8573b, 0xe8805f)
 }
@@ -239,7 +281,7 @@ impl Glyph {
         opacity: f32,
     ) -> Element<'a, M> {
         match self.mask(scale) {
-            Some(mask) => Element::new(Mask(mask, opacity)),
+            Some(mask) => Element::new(Mask(mask, Some(opacity))),
             None if opacity < 1. => container(self.fallback_image(scale))
                 .style(move |theme| {
                     container::Style::default().color(ink(theme).scale_alpha(opacity))
@@ -248,6 +290,21 @@ impl Glyph {
             None => self.fallback_image(scale),
         }
     }
+}
+
+/// The new-tab or failed-save icon, sized to its ink.
+pub fn tab_symbol<'a, M: 'a>(failed: bool) -> Element<'a, M> {
+    let size = if failed { 12.0 } else { 11.0 };
+    #[cfg(target_os = "macos")]
+    if let Some(mask) = symbols_macos::tab_mask(failed) {
+        return Element::new(Mask(mask, None));
+    }
+    let glyph = if failed {
+        crate::ui::Icon::Error
+    } else {
+        crate::ui::Icon::Add
+    };
+    crate::ui::icon::icon(glyph, size).into()
 }
 
 /// Markup-strip tool icons loaded from macOS SF Symbols at runtime,
@@ -348,9 +405,9 @@ impl<M> iced::widget::canvas::Program<M> for EraserIcon {
     }
 }
 
-struct Mask(&'static [u8], f32);
+struct Mask(&'static [u8], Option<f32>);
 pub fn mask_image<'a, M: 'a>(mask: &'static [u8]) -> Element<'a, M> {
-    Element::new(Mask(mask, 1.))
+    Element::new(Mask(mask, Some(1.)))
 }
 thread_local! { static MASKS: RefCell<HashMap<(usize, [u8; 4]), Handle>> = RefCell::default(); }
 impl<M> Widget<M, Theme, iced::Renderer> for Mask {
@@ -378,7 +435,8 @@ impl<M> Widget<M, Theme, iced::Renderer> for Mask {
         _: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        let rgba = style.text_color.into_rgba8();
+        let mut rgba = style.text_color.into_rgba8();
+        rgba[3] = 255;
         let handle = MASKS.with_borrow_mut(|cache| {
             cache
                 .entry((self.0.as_ptr() as usize, rgba))
@@ -393,13 +451,21 @@ impl<M> Widget<M, Theme, iced::Renderer> for Mask {
                 .clone()
         });
         renderer.draw_image(
-            Image::new(handle).opacity(self.1),
+            Image::new(handle).opacity(self.1.unwrap_or(style.text_color.a)),
             layout.bounds(),
             *viewport,
         );
     }
 }
 pub fn hover<'a, M: 'a>(control: impl Into<Element<'a, M>>, label: String) -> Element<'a, M> {
+    hover_after(control, label, 450)
+}
+
+pub fn hover_after<'a, M: 'a>(
+    control: impl Into<Element<'a, M>>,
+    label: String,
+    millis: u64,
+) -> Element<'a, M> {
     tooltip(
         control,
         container(text(label).size(11))
@@ -413,7 +479,7 @@ pub fn hover<'a, M: 'a>(control: impl Into<Element<'a, M>>, label: String) -> El
         tooltip::Position::Bottom,
     )
     .gap(4)
-    .delay(std::time::Duration::from_millis(450))
+    .delay(std::time::Duration::from_millis(millis))
     .into()
 }
 #[cfg(target_os = "macos")]
@@ -603,6 +669,8 @@ fn reading_glyph<'a, M: Clone + 'a>(
         height: tile_height,
         radius: tile_radius,
         outset: None,
+        #[cfg(target_os = "macos")]
+        heading: None,
         tail,
         active,
         enabled,
@@ -644,6 +712,8 @@ pub(crate) fn find_arrow<'a, M: Clone + 'a>(
         height: scale.points(20.),
         radius: scale.points(7.),
         outset: None,
+        #[cfg(target_os = "macos")]
+        heading: None,
         tail: 0.,
         active: false,
         enabled,
@@ -659,21 +729,112 @@ pub(crate) fn find_arrow<'a, M: Clone + 'a>(
         .into()
 }
 
-/// Paint behind the filename while leaving the measured title box alone.
+/// Paint under both lines without changing their layout or press bounds.
 #[cfg(target_os = "macos")]
-pub(crate) fn title_tile<'a, M: 'a>(title: Element<'a, M>, active: bool) -> Element<'a, M> {
-    iced::widget::stack![title]
+pub(crate) fn title_tile<'a, M: 'a>(
+    heading: Element<'a, M>,
+    active: bool,
+    scale: BarScale,
+) -> Element<'a, M> {
+    let pointer = std::rc::Rc::new(std::cell::Cell::new(tile::TileState::default()));
+    iced::widget::stack![heading, tile::heading_pointer(pointer.clone())]
         .push_under(Element::new(Tile {
             width: 0.,
             height: 0.,
-            radius: 7.,
-            outset: Some(iced::Padding::from([2., 6.])),
+            radius: if scale == BarScale::Standard { 8. } else { 10. },
+            outset: Some(iced::Padding::from([3., 6.])),
+            heading: Some(pointer),
             tail: 0.,
             active,
             enabled: true,
             held: false,
         }))
         .into()
+}
+
+/// Paint a crisp input pill directly behind the focused page number digits
+/// without shifting surrounding text horizontally or vertically.
+#[cfg(target_os = "macos")]
+pub(crate) fn page_input_pill<'a, M: 'a>(
+    field: Element<'a, M>,
+    focused: bool,
+    left: f32,
+    right: f32,
+) -> Element<'a, M> {
+    iced::widget::stack![field]
+        .push_under(Element::new(tile::PagePill {
+            focused,
+            left,
+            right,
+        }))
+        .into()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct GhostColors {
+    pub border: Color,
+    pub back: Color,
+    pub shadow: Color,
+    pub blur: f32,
+    pub accent: Color,
+    pub ring: Color,
+    pub count: Color,
+}
+
+pub(crate) fn drag_ghost_colors(theme: &Theme) -> GhostColors {
+    let dark = theme.extended_palette().is_dark;
+    GhostColors {
+        border: tone(theme, 0x3d342e, 0xffffff).scale_alpha(0.14),
+        back: tone(theme, 0xfffdfa, 0x3a3330),
+        shadow: if dark {
+            Color::BLACK.scale_alpha(0.55)
+        } else {
+            Color::from_rgba8(50, 34, 26, 0.28)
+        },
+        blur: if dark { 18. } else { 16. },
+        accent: accent(theme),
+        ring: crate::ui::Scheme::of(theme).chrome,
+        count: tone(theme, 0xffffff, 0x2a1308),
+    }
+}
+
+pub(crate) fn sidebar_row_style(t: &Theme, status: button::Status, current: bool) -> button::Style {
+    let background = if current {
+        choice_style(t, status, true).background
+    } else {
+        match status {
+            button::Status::Hovered => Some(tone(t, 0xede3d9, 0x3a3330).into()),
+            button::Status::Pressed => Some(tone(t, 0xe5d9cc, 0x443b36).into()),
+            _ => None,
+        }
+    };
+    button::Style {
+        background,
+        text_color: title(t),
+        border: iced::border::rounded(8),
+        ..Default::default()
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn search_drop_surface(t: &Theme, scale: BarScale) -> container::Style {
+    let dark = t.extended_palette().is_dark;
+    paper(t)
+        .color(ink(t))
+        .border(
+            iced::border::rounded(scale.points(8.) + 6.)
+                .width(1.)
+                .color(tone(t, 0xe4d9ce, 0x51463e)),
+        )
+        .shadow(iced::Shadow {
+            color: if dark {
+                Color::BLACK.scale_alpha(0.40)
+            } else {
+                Color::from_rgba8(50, 34, 26, 0.14)
+            },
+            offset: iced::Vector::new(0., 3.),
+            blur_radius: if dark { 12. } else { 10. },
+        })
 }
 
 pub fn choice_style(t: &Theme, s: button::Status, selected: bool) -> button::Style {
@@ -892,6 +1053,105 @@ pub fn document_search<'a, M: Clone + 'a>(
     }
 }
 
+/// Shortens a filename while keeping a steady suffix and its extension.
+pub fn fit_name(content: &str, fits: impl FnMut(&str) -> bool) -> String {
+    fit_filename(content, fits, false)
+}
+
+/// Narrow pills give the complete filename suffix priority over the head.
+pub fn fit_tab_name(content: &str, fits: impl FnMut(&str) -> bool) -> String {
+    fit_filename(content, fits, true)
+}
+
+fn fit_filename(content: &str, mut fits: impl FnMut(&str) -> bool, suffix_first: bool) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+
+    if fits(content) {
+        return content.to_owned();
+    }
+    if !fits("…") {
+        return String::new();
+    }
+    let boundaries: Vec<_> = content
+        .grapheme_indices(true)
+        .map(|(start, _)| start)
+        .chain(std::iter::once(content.len()))
+        .collect();
+    let count = boundaries.len() - 1;
+    let extension = content
+        .rfind('.')
+        .filter(|&dot| dot > 0 && dot + 1 < content.len())
+        .and_then(|dot| boundaries.binary_search(&dot).ok())
+        .map_or(0, |stem| count - stem);
+    let stem_end = count - extension;
+    let last_word = (0..stem_end)
+        .rev()
+        .find(|&i| {
+            content[boundaries[i]..boundaries[i + 1]].chars().any(|c| {
+                c.is_whitespace()
+                    || matches!(c, '_' | '-' | '–' | '—' | '(' | '[' | '{' | ',' | ';')
+            })
+        })
+        .map_or(stem_end, |i| stem_end - i - 1);
+    let word = if (1..=12).contains(&last_word) {
+        last_word
+    } else {
+        6
+    };
+    let floor = (extension + stem_end.min(3)).min(count.saturating_sub(1));
+    let tail = (extension + word.max(stem_end.min(3))).min(count.saturating_sub(1));
+    let elide = |head: usize, tail: usize| {
+        let prefix = content[..boundaries[head]].trim_end();
+        let suffix = content[boundaries[count - tail]..].trim_start();
+        format!("{prefix}…{suffix}")
+    };
+    if suffix_first && !fits(&elide(1, tail)) {
+        let suffix = elide(0, tail);
+        if fits(&suffix) {
+            return suffix;
+        }
+    }
+    let mut shown = elide(0, floor);
+    if !fits(&shown) {
+        return "…".into();
+    }
+    let tail = tail.min(count.saturating_sub(2));
+    for n in floor..=tail {
+        let next = elide(1, n);
+        if !fits(&next) {
+            return shown;
+        }
+        shown = next;
+    }
+    // The tail is now fixed. Find the longest head that fits without shaping
+    // every prefix of a potentially long filename.
+    if floor > tail {
+        return shown;
+    }
+    let mut low = 1;
+    let mut high = count - tail - 1;
+    while low < high {
+        let middle = (low + high).div_ceil(2);
+        if fits(&elide(middle, tail)) {
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    if low == 1 { shown } else { elide(low, tail) }
+}
+
+pub(crate) fn note_ghost_surface(theme: &Theme) -> container::Style {
+    let mut style = menu_surface(theme);
+    style.background = Some(menu_fill(theme).scale_alpha(0.92).into());
+    style.shadow = iced::Shadow {
+        color: Color::from_rgba8(50, 34, 26, 0.18),
+        offset: iced::Vector::new(0., 4.),
+        blur_radius: 12.,
+    };
+    style
+}
+
 #[cfg(test)]
 mod light_icon_tests {
     use super::*;
@@ -1027,8 +1287,12 @@ mod light_icon_tests {
     #[test]
     fn small_text_hints_sit_just_above_four_point_five_contrast_in_both_themes() {
         for dark in [false, true] {
-            let theme =
-                crate::ui::scheme::theme("Reading".into(), Color::from_rgb8(184, 87, 59), dark);
+            let theme = crate::ui::scheme::theme(
+                "Reading".into(),
+                Color::from_rgb8(184, 87, 59),
+                dark,
+                true,
+            );
             let paper_bg = tone(&theme, 0xf8f4ee, 0x24201d);
             let field_bg = field(&theme);
             let paper_ratio = contrast_ratio(paper_hint(&theme), paper_bg);

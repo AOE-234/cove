@@ -38,7 +38,7 @@ fn launch_command(app: &Path) -> Command {
         .stdout(Stdio::null());
     cmd
 }
-fn launch(id: window::Id, app: PathBuf) -> Task<Message> {
+fn launch(id: DocId, app: PathBuf) -> Task<Message> {
     Task::perform(
         async move {
             let result = launch_command(&app)
@@ -54,7 +54,7 @@ fn launch(id: window::Id, app: PathBuf) -> Task<Message> {
     )
 }
 impl Prev {
-    pub(super) fn reading_assistant(&mut self, id: window::Id, choose_only: bool) -> Task<Message> {
+    pub(super) fn reading_assistant(&mut self, id: DocId, choose_only: bool) -> Task<Message> {
         if !choose_only
             && let Some(path) = self
                 .settings
@@ -83,7 +83,7 @@ impl Prev {
     }
     pub(super) fn reading_app_chosen(
         &mut self,
-        id: window::Id,
+        id: DocId,
         choose_only: bool,
         picked: Option<PathBuf>,
     ) -> Task<Message> {
@@ -91,14 +91,14 @@ impl Prev {
         let Some(path) = picked else {
             return Task::none();
         };
-        if !self.windows.contains_key(&id) {
+        if self.tab(id).is_none() {
             return Task::none();
         }
         if !application(&path) {
             let error = prev::fl!("reading-invalid-app");
             if choose_only {
                 self.settings_error = Some(error);
-            } else if let Some(window) = self.windows.get_mut(&id) {
+            } else if let Some(window) = self.tab_mut(id) {
                 window.notice = Some(error);
             }
             return Task::none();
@@ -107,7 +107,7 @@ impl Prev {
         self.save_settings();
         if let Some(error) = self.settings_error.clone() {
             self.settings.reading_assistant_app = previous;
-            if let Some(window) = self.windows.get_mut(&id) {
+            if let Some(window) = self.tab_mut(id) {
                 window.notice = Some(error);
             }
             return Task::none();
@@ -154,12 +154,12 @@ mod preference_tests {
         let prefs = scratch.path().join("prefs.toml");
         let mut app = Prev::with_settings(Settings::default(), Some(prefs.clone()), None, None);
         let id = window::Id::unique();
-        app.windows.insert(
-            id,
-            Window::new(Content::Start(Default::default()), Size::new(640., 900.)),
-        );
+        let tab = app.new_tab(Content::Start(Default::default()));
+        let doc = tab.id;
+        app.windows
+            .insert(id, Window::new(tab, Size::new(640., 900.)));
         let chosen = PathBuf::from("/System/Applications/TextEdit.app");
-        let work = app.reading_app_chosen(id, true, Some(chosen.clone()));
+        let work = app.reading_app_chosen(doc, true, Some(chosen.clone()));
         assert!(
             iced_runtime::task::into_stream(work).is_none(),
             "Settings started a task"
@@ -168,7 +168,7 @@ mod preference_tests {
             Settings::load_from(&prefs).unwrap().reading_assistant_app,
             Some(chosen.clone())
         );
-        let work = app.reading_app_chosen(id, false, None);
+        let work = app.reading_app_chosen(doc, false, None);
         assert!(iced_runtime::task::into_stream(work).is_none());
         assert_eq!(app.settings.reading_assistant_app, Some(chosen));
     }

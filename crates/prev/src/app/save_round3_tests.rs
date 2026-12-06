@@ -76,7 +76,10 @@ fn print_keeps_a_hidden_layer_hidden() {
     let (_dir, path) = in_folder("worksheet.pdf", &original);
     let mut driver = Driver::new();
     let id = driver.open(&path);
-    driver.send(Message::Pdf(id, pdf_window::Message::Print));
+    driver.send(Message::Pdf(
+        driver.prev.doc(id),
+        pdf_window::Message::Print,
+    ));
     assert!(driver.run_until(AMPLE, |driver| driver.printed.len() == 1));
     let printed = drawn(&driver.printed[0]);
     assert_eq!(red(&printed), 0, "the answer layer printed");
@@ -86,7 +89,10 @@ fn print_keeps_a_hidden_layer_hidden() {
     );
     driver.edit(id, note("Grade 10/10"));
     driver.run_for(Duration::from_millis(100));
-    driver.send(Message::Pdf(id, pdf_window::Message::Print));
+    driver.send(Message::Pdf(
+        driver.prev.doc(id),
+        pdf_window::Message::Print,
+    ));
     assert!(driver.run_until(AMPLE, |driver| driver.printed.len() == 2));
     assert_eq!(
         red(&drawn(&driver.printed[1])),
@@ -108,7 +114,10 @@ fn printing_never_changes_what_is_saved() {
     {
         driver.edit(id, note(grade));
         driver.run_for(Duration::from_millis(100));
-        driver.send(Message::Pdf(id, pdf_window::Message::Print));
+        driver.send(Message::Pdf(
+            driver.prev.doc(id),
+            pdf_window::Message::Print,
+        ));
         assert!(driver.run_until(AMPLE, |driver| driver.printed.len() == round + 1));
         driver.run_for(Duration::from_millis(2300));
     }

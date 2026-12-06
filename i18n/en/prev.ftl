@@ -194,11 +194,6 @@ drag-file-page-count = { $name } ({ $count } pages)
 drag-file-image = Image
 # Asked when PDF files are dropped on a document's page. $name is a
 # file name; $count is 2 or more.
-drop-pdf-title = Add to This Document?
-drop-pdf-body = Add “{ $name }” to the end of this document, or open it in its own window?
-drop-pdfs-body = Add these { $count } PDFs to the end of this document, or open them in their own windows?
-drop-pdf-add = Add to End
-drop-pdf-open = Open Separately
 
 ## PDF window
 
@@ -407,18 +402,12 @@ pages-export-stopped = exporting stopped
 ## Start window
 
 # Under the app name in a window with no file open.
-app-start-hint = PDF, image, and Markdown viewer — open or drop a file.
 app-start-open = Open…
 # The heading over the start window's recent files.
-app-start-recent = Recent
 # Opens the full list of recent files, in the start window.
-app-start-show-all = Show All
 # The title of the start window's full list of recent files.
-app-start-recent-files = Recent Files
 # The placeholder of that list's search field.
-app-start-search = Search recent files
 # Shown when no recent file matches the search.
-app-start-no-matches = No matches
 app-preview-stale = This file changed after its preview was made. Click it again to open it as it is now.
 app-changed-while-opening = This file or its folder changed while it was opening, so it may not match the preview you clicked. Check that it is the file you meant.
 app-still-saving = This window is still saving its changes, so it stayed open. Try again in a moment.
@@ -544,6 +533,10 @@ settings-input-language-note = Sets the side an empty text field starts on. Text
 settings-appearance-system = System
 settings-appearance-light = Light
 settings-appearance-dark = Dark
+settings-colors-cove = Cove
+settings-colors-system = System Accent
+settings-colors-custom = Custom
+settings-colors-cove-note = Cove's warm cream and coral, in light and dark.
 settings-system-accent = Use the system accent color
 # $theme is the Omarchy theme's name.
 settings-omarchy-note = Colors are built from the accent of “{ $theme }”.
@@ -933,7 +926,10 @@ settings-tab-general = General
 settings-tab-agents = Agents
 settings-tab-assistant = Assistant
 settings-assistant-note = Clicking the Assistant button opens Cove’s built-in chat sidebar using your API key or a local model.
-settings-assistant-external = Open a Mac app
+settings-assistant-lead = The Assistant button opens:
+settings-assistant-external = Separate AI app
+settings-assistant-external-detail = Opens a Mac app you choose, such as ChatGPT or Claude.
+settings-assistant-panel-detail = Chat about this PDF in a panel inside Cove.
 settings-assistant-panel = Built-in side panel
 settings-assistant-external-note = Clicking the Assistant button opens the Mac app you pick below.
 settings-assistant-choose = Choose…
@@ -1180,3 +1176,110 @@ tips-toolbar = Make the toolbar yours
 tips-toolbar-body = Choose ⋯ → Customize Toolbar… and drag tools onto or off the bar. Reset to Default brings back the standard bar.
 tips-replaced-file = Keep both versions of a file
 tips-replaced-file-body = If Cove detects that another app has replaced the PDF, it stops saving to that file. Choose Export a Copy to keep your edits.
+
+# Document tabs
+menu-new-window = New Window
+menu-new-tab = Open in New Tab…
+menu-close-tab = Close Tab
+menu-close-other-tabs = Close Other Tabs
+menu-close-whole-window = Close Window
+menu-previous-tab = Show Previous Tab
+menu-next-tab = Show Next Tab
+tab-open-tooltip = Open in New Tab  { $shortcut }
+tab-save-failed = Cove couldn't save the edits in this file. Open this tab to choose what to do.
+settings-open-files-in = Open files in
+settings-open-files-tabs = Tabs
+settings-open-files-windows = New windows
+
+
+reading-go-to-note-page = Go to Page { $page }
+reading-edit-note = Edit Note
+reading-edit-text = Edit Text
+reading-note-more = more
+reading-rename-bookmark = Rename Bookmark
+
+markup-note-title-placeholder = Title (optional)
+notes-delete = Delete { $kind }
+pdf-context-add-note = Add Note
+pdf-context-add-text = Add Text
+pdf-context-bookmark = Bookmark Page
+pdf-context-remove-bookmark = Remove Bookmark
+pdf-context-share = Share…
+pdf-context-delete-pages = { $count ->
+    [one] Delete Page
+   *[other] Delete { $count } Pages
+}
+reading-delete-bookmark = Delete Bookmark
+sidebar-clear-all = Clear All…
+bookmarks-count = { $count ->
+    [one] 1 bookmark
+   *[other] { $count } bookmarks
+}
+markup-notes-count = { $count ->
+    [one] 1 item
+   *[other] { $count } items
+}
+bookmarks-clear-title = { $count ->
+    [one] Clear 1 bookmark?
+   *[other] Clear all { $count } bookmarks?
+}
+bookmarks-clear-detail = This removes every bookmark from “{ $file }”. The PDF itself isn't changed.
+bookmarks-clear-confirm = Clear Bookmarks
+notes-clear-title = Clear all { $count } notes?
+notes-clear-markups-title = Clear all { $count } notes and markups?
+notes-clear-detail = This removes { $breakdown } from “{ $file }”. Undo (⌘Z) brings them all back.
+notes-clear-confirm = Clear All
+notes-new-folder = New Folder
+notes-folder-default = New Folder
+notes-folder-rename = Rename Folder
+notes-folder-delete-action = Delete Folder
+notes-folder-delete = Delete Folder (keeps its notes)
+notes-folder-none = No Folder
+notes-folder-unfile = Drop here to remove from folder
+notes-move-folder = Move to Folder
+notes-folders-save-failed = Couldn't save note folders: { $error }
+rename-note-folders-failed = Couldn't move note folders: { $error }
+share-customize = Customize Share Menu…
+share-app-failed = Couldn't open “{ $file }” in { $app }: { $error }
+share-web-app-notice = { $app } is open, and “{ $file }” is selected in Finder. Drag it into { $app } to attach it.
+settings-share-menu = Share menu
+settings-share-note = Apps added here appear in Share, below AirDrop, Mail and Messages. Cove saves your edits first, then hands the PDF to the app.
+settings-share-web = Web app: opens { $app } and selects the PDF in Finder to drag in.
+settings-share-browser = Opens the PDF in a browser tab.
+settings-share-missing = Not found
+settings-share-remove = Remove
+settings-share-add = Add App…
+settings-share-picker = Choose apps for the Share menu
+settings-share-picker-hint = Web apps made with Chrome or Safari are in the Applications folder inside your home folder.
+app-start-filter = Search recents…
+app-start-heading = Recents
+app-start-view-grid = Grid
+app-start-view-list = List
+app-start-kind-all = All
+app-start-kind-pdfs = PDFs
+app-start-kind-photos = Photos
+app-start-kind-markdown = Markdown
+app-start-type-pdf = PDF
+app-start-type-photo = Photo
+app-start-type-markdown = Markdown
+app-start-type-other = File
+app-start-drop-cue = Drop files anywhere to open
+app-start-clear = Clear Recents
+app-start-clear-title = Clear recent files?
+app-start-clear-body = This empties Cove’s recent files and File › Open Recent. Your files aren’t touched.
+app-start-clear-confirm = Clear
+app-start-menu-open = Open
+app-start-menu-reveal = Show in Finder
+app-start-menu-remove = Remove from Recents
+app-start-no-match = No recent files match “{ $query }”
+app-start-clear-filter = Clear Search
+app-start-modified = Modified { $date }
+app-start-welcome = Welcome to Cove
+app-start-subtitle = Read and mark up PDFs, photos and Markdown.
+app-start-open-file = Open File…
+app-start-drop-here = Drop to open
+app-start-drop-kinds = PDFs, photos and Markdown
+app-start-key-open = Open
+app-start-key-settings = Settings
+app-start-cleared = No recent files
+app-start-yesterday = Yesterday

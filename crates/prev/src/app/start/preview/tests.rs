@@ -20,6 +20,7 @@ fn pixels(width: u32, height: u32) -> Made {
     Made::Picture(
         Handle::from_rgba(width, height, vec![0; (width * height * 4) as usize]),
         None,
+        0,
     )
 }
 
@@ -339,6 +340,7 @@ fn a_replaced_file_loses_its_preview_and_its_stale_row_does_not_open() {
     std::fs::write(&path, [1; 64]).unwrap();
     let shown = Key::now(&path).unwrap();
     let mut recent = vec![RecentFile {
+        modified: None,
         path: path.clone(),
         preview: Some(shown.clone()),
     }];

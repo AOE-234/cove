@@ -13,15 +13,18 @@ type FieldState =
 pub(super) struct Leaving<'a, Message> {
     field: Element<'a, Message>,
     on_leave: Message,
+    on_enter: Option<Message>,
 }
 
 pub(super) fn leaving<'a, Message: Clone + 'a>(
     field: impl Into<Element<'a, Message>>,
     on_leave: Message,
+    on_enter: Option<Message>,
 ) -> Element<'a, Message> {
     Element::new(Leaving {
         field: field.into(),
         on_leave,
+        on_enter,
     })
 }
 
@@ -114,8 +117,14 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Leaving<'_, Message> {
         self.field.as_widget_mut().update(
             field, event, layout, cursor, renderer, clipboard, shell, viewport,
         );
-        if was && focused(field).is_none() {
-            shell.publish(self.on_leave.clone());
+        match (was, focused(field).is_some()) {
+            (true, false) => shell.publish(self.on_leave.clone()),
+            (false, true) => {
+                if let Some(message) = self.on_enter.clone() {
+                    shell.publish(message);
+                }
+            }
+            _ => {}
         }
     }
 

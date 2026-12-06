@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use base64::Engine;
-use iced::{Task, window};
+use iced::Task;
 use prev::control::Error;
 use prev::filetype::{self, FileKind};
 use prev::image::editor;
@@ -24,7 +24,7 @@ use serde_json::json;
 
 use super::markup::{Route, later_edits};
 use super::read::{Shown, answered, failed, invalid, off_thread};
-use super::{Answer, Kind, Output, Tool, number, reply, tool};
+use super::{Answer, DocId, Kind, Output, Tool, reply, tool};
 use crate::app::{Message, Prev};
 
 pub(super) fn tools() -> Vec<Tool> {
@@ -134,7 +134,8 @@ pub(super) fn tools() -> Vec<Tool> {
 #[serde(deny_unknown_fields)]
 struct RotatePages {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// The pages, from 1.
     pages: Vec<usize>,
     /// 90, 180, 270 or -90.
@@ -145,7 +146,8 @@ struct RotatePages {
 #[serde(deny_unknown_fields)]
 struct Pages {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// The pages, from 1.
     pages: Vec<usize>,
 }
@@ -154,7 +156,8 @@ struct Pages {
 #[serde(deny_unknown_fields)]
 struct MovePages {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// The pages to move, from 1.
     pages: Vec<usize>,
     /// The page, counted before the move, to put them in front of; the end
@@ -166,7 +169,8 @@ struct MovePages {
 #[serde(deny_unknown_fields)]
 struct InsertBlank {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// The page to insert after, from 1, or 0 for the start.
     after: usize,
 }
@@ -175,7 +179,8 @@ struct InsertBlank {
 #[serde(deny_unknown_fields)]
 struct CropPages {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// The pages, from 1.
     pages: Vec<usize>,
     /// The box [x0, y0, x1, y1] in points to keep.
@@ -187,7 +192,8 @@ struct CropPages {
 #[serde(deny_unknown_fields)]
 struct FillField {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// The field's page, from 1.
     page: usize,
     /// The field's id from form_fields.
@@ -204,7 +210,8 @@ struct FillField {
 #[serde(deny_unknown_fields)]
 struct PlaceImage {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// The page, from 1.
     page: usize,
     /// An image file to place.
@@ -227,7 +234,8 @@ struct PlaceImage {
 #[serde(deny_unknown_fields)]
 struct Crop {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// The box [x0, y0, x1, y1] in image pixels to keep.
     #[serde(rename = "box")]
     area: [u32; 4],
@@ -244,7 +252,8 @@ enum Flip {
 #[serde(deny_unknown_fields)]
 struct Rotate {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// 90, 180, 270 or -90.
     degrees: Option<i32>,
     flip: Option<Flip>,
@@ -254,7 +263,8 @@ struct Rotate {
 #[serde(deny_unknown_fields)]
 struct Resize {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// The new width in pixels.
     width: Option<u32>,
     /// The new height in pixels.
@@ -265,7 +275,8 @@ struct Resize {
 #[serde(deny_unknown_fields)]
 struct AdjustColor {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// Start from no adjustments rather than the current ones.
     reset: Option<bool>,
     exposure: Option<f32>,
@@ -284,7 +295,8 @@ struct AdjustColor {
 #[serde(deny_unknown_fields)]
 struct ReplaceImage {
     /// The window's number from list_windows; the one in front if left out.
-    window: Option<u64>,
+    #[serde(rename = "window")]
+    doc: Option<DocId>,
     /// An image file with the new image.
     path: Option<String>,
     /// The new image as a PNG, base64-encoded.
@@ -372,12 +384,12 @@ impl Prev {
     /// Makes page `change` in the PDF window `window` shows.
     fn page_edit(
         &mut self,
-        window: Option<u64>,
+        window: Option<DocId>,
         tool: &str,
         answer: &Answer,
         edit: impl FnOnce(&prev::pdf::viewer::PdfViewer) -> Result<(AgentEdit, String), Error>,
     ) -> Task<Message> {
-        let made = self.tool_window(window).and_then(|id| {
+        let made = self.tool_doc(window).and_then(|id| {
             let viewer = self.shown_pdf(window, tool)?;
             Ok((id, edit(viewer)?))
         });
@@ -392,9 +404,9 @@ impl Prev {
     /// The image window `window` shows, for an edit of its pixels.
     fn image_target(
         &self,
-        window: Option<u64>,
+        window: Option<DocId>,
         tool: &str,
-    ) -> Result<(window::Id, &ImageWindow), Error> {
+    ) -> Result<(DocId, &ImageWindow), Error> {
         match self.shown(window)? {
             (id, Shown::Image(images)) => {
                 if images.agent_markup().is_some() {
@@ -410,7 +422,7 @@ impl Prev {
             }
             (id, shown) => Err(invalid(format!(
                 "Window {} shows {}; {tool} is for images.",
-                number(id),
+                self.doc_window_number(id),
                 shown.what()
             ))),
         }
@@ -419,7 +431,7 @@ impl Prev {
     /// Applies `operation` to the image window `window` shows.
     fn image_edit(
         &mut self,
-        window: Option<u64>,
+        window: Option<DocId>,
         tool: &str,
         answer: &Answer,
         operation: impl FnOnce(&ImageWindow, (u32, u32)) -> Result<Operation, Error>,
@@ -434,7 +446,7 @@ impl Prev {
         match made {
             Ok((id, operation, (width, height))) => {
                 answer.send(Ok(Output::Json(json!({
-                    "window": number(id),
+                    "window": self.doc_window_number(id),
                     "width": width,
                     "height": height,
                 }))));
@@ -449,7 +461,7 @@ impl Prev {
 }
 
 fn rotate_pages(app: &mut Prev, input: RotatePages, answer: &Answer) -> Task<Message> {
-    app.page_edit(input.window, "rotate_pages", answer, |viewer| {
+    app.page_edit(input.doc, "rotate_pages", answer, |viewer| {
         let pages = page_indices(&input.pages, viewer.page_count())?;
         let quarter_turns = quarter_turns(input.degrees)?;
         let done = format!("Turned {}.", count_pages(pages.len()));
@@ -464,7 +476,7 @@ fn rotate_pages(app: &mut Prev, input: RotatePages, answer: &Answer) -> Task<Mes
 }
 
 fn delete_pages(app: &mut Prev, input: Pages, answer: &Answer) -> Task<Message> {
-    app.page_edit(input.window, "delete_pages", answer, |viewer| {
+    app.page_edit(input.doc, "delete_pages", answer, |viewer| {
         let count = viewer.page_count();
         let pages = page_indices(&input.pages, count)?;
         if pages.len() >= count {
@@ -486,7 +498,7 @@ fn delete_pages(app: &mut Prev, input: Pages, answer: &Answer) -> Task<Message> 
 }
 
 fn move_pages(app: &mut Prev, input: MovePages, answer: &Answer) -> Task<Message> {
-    app.page_edit(input.window, "move_pages", answer, |viewer| {
+    app.page_edit(input.doc, "move_pages", answer, |viewer| {
         let count = viewer.page_count();
         let moving = page_indices(&input.pages, count)?;
         let to = match input.before {
@@ -507,7 +519,7 @@ fn move_pages(app: &mut Prev, input: MovePages, answer: &Answer) -> Task<Message
 }
 
 fn insert_blank_page(app: &mut Prev, input: InsertBlank, answer: &Answer) -> Task<Message> {
-    app.page_edit(input.window, "insert_blank_page", answer, |viewer| {
+    app.page_edit(input.doc, "insert_blank_page", answer, |viewer| {
         let count = viewer.page_count();
         if input.after > count {
             return Err(invalid(format!(
@@ -529,7 +541,7 @@ fn insert_blank_page(app: &mut Prev, input: InsertBlank, answer: &Answer) -> Tas
 }
 
 fn crop_pages(app: &mut Prev, input: CropPages, answer: &Answer) -> Task<Message> {
-    app.page_edit(input.window, "crop_pages", answer, |viewer| {
+    app.page_edit(input.doc, "crop_pages", answer, |viewer| {
         let pages = page_indices(&input.pages, viewer.page_count())?;
         let rect = super::markup::area(input.area);
         if rect.width() < 1.0 || rect.height() < 1.0 {
@@ -548,7 +560,7 @@ fn crop_pages(app: &mut Prev, input: CropPages, answer: &Answer) -> Task<Message
 }
 
 fn fill_field(app: &mut Prev, input: FillField, answer: &Answer) -> Task<Message> {
-    let target = match app.markup_target(input.window, input.page, "fill_field") {
+    let target = match app.markup_target(input.doc, input.page, "fill_field") {
         Ok(target) if matches!(target.route, Route::Pdf) => target,
         Ok(_) => return reply(answer, Err(invalid("Images have no form fields."))),
         Err(error) => return reply(answer, Err(error)),
@@ -639,7 +651,7 @@ fn fill_field(app: &mut Prev, input: FillField, answer: &Answer) -> Task<Message
 }
 
 fn place_image(app: &mut Prev, input: PlaceImage, answer: &Answer) -> Task<Message> {
-    let target = match app.markup_target(input.window, input.page, "place_image") {
+    let target = match app.markup_target(input.doc, input.page, "place_image") {
         Ok(target) => target,
         Err(error) => return reply(answer, Err(error)),
     };
@@ -702,7 +714,7 @@ enum Placement {
 }
 
 fn crop(app: &mut Prev, input: Crop, answer: &Answer) -> Task<Message> {
-    app.image_edit(input.window, "crop", answer, |_, (width, height)| {
+    app.image_edit(input.doc, "crop", answer, |_, (width, height)| {
         let [x0, y0, x1, y1] = input.area;
         let (left, right) = (x0.min(x1).min(width), x0.max(x1).min(width));
         let (top, bottom) = (y0.min(y1).min(height), y0.max(y1).min(height));
@@ -721,7 +733,7 @@ fn crop(app: &mut Prev, input: Crop, answer: &Answer) -> Task<Message> {
 }
 
 fn rotate(app: &mut Prev, input: Rotate, answer: &Answer) -> Task<Message> {
-    app.image_edit(input.window, "rotate", answer, |_, _| {
+    app.image_edit(input.doc, "rotate", answer, |_, _| {
         match (input.degrees, input.flip) {
             (Some(degrees), None) => Ok(Operation::Rotate(quarter_turns(degrees)? as u8)),
             (None, Some(Flip::Horizontal)) => Ok(Operation::FlipHorizontal),
@@ -732,7 +744,7 @@ fn rotate(app: &mut Prev, input: Rotate, answer: &Answer) -> Task<Message> {
 }
 
 fn resize(app: &mut Prev, input: Resize, answer: &Answer) -> Task<Message> {
-    app.image_edit(input.window, "resize", answer, |_, size| {
+    app.image_edit(input.doc, "resize", answer, |_, size| {
         if input.width.is_none() && input.height.is_none() {
             return Err(invalid("Give a width, a height or both."));
         }
@@ -745,7 +757,7 @@ fn resize(app: &mut Prev, input: Resize, answer: &Answer) -> Task<Message> {
 }
 
 fn adjust_color(app: &mut Prev, input: AdjustColor, answer: &Answer) -> Task<Message> {
-    app.image_edit(input.window, "adjust_color", answer, |images, _| {
+    app.image_edit(input.doc, "adjust_color", answer, |images, _| {
         let mut adjust = if input.reset == Some(true) {
             ColorAdjust::default()
         } else {
@@ -772,7 +784,7 @@ fn adjust_color(app: &mut Prev, input: AdjustColor, answer: &Answer) -> Task<Mes
 
 fn replace_image(app: &mut Prev, input: ReplaceImage, answer: &Answer) -> Task<Message> {
     let target = app
-        .image_target(input.window, "replace_image")
+        .image_target(input.doc, "replace_image")
         .and_then(|(id, images)| {
             let format = images.save_format().ok_or_else(|| {
                 invalid("prev cannot save this image's format in place; export it instead.")
@@ -802,14 +814,14 @@ impl Prev {
     /// replace_image saved the file: the window shows it anew.
     pub(in crate::app) fn image_replaced(
         &mut self,
-        id: window::Id,
+        id: DocId,
         answer: &Answer,
         result: Result<(u32, u32), Error>,
     ) -> Task<Message> {
         match result {
             Ok((width, height)) => {
                 answer.send(Ok(Output::Json(json!({
-                    "window": number(id),
+                    "window": self.locate(id).map(|(window, _)| super::number(window)),
                     "width": width,
                     "height": height,
                     "version_kept": true,

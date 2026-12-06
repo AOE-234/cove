@@ -403,7 +403,7 @@ pub struct PdfViewer {
     tiles: HashMap<TileKey, (Handle, usize, u64)>,
     tile_bytes: usize,
     /// This window's place in the tile memory the windows share.
-    _tile_share: super::tile_budget::Share,
+    tile_share: Option<super::tile_budget::Share>,
     /// A share of tile memory for this viewer alone, in tests.
     #[cfg(test)]
     test_share: Option<usize>,
@@ -485,6 +485,7 @@ pub struct PdfViewer {
     panning: bool,
     /// Bumped whenever page numbers change.
     epoch: u64,
+    page_changes_in_flight: usize,
     /// Pages chosen in the sidebar, for page edits.
     pub selected_pages: std::collections::BTreeSet<usize>,
     /// An area outlined for a moment, as an agent points at it: its page,
@@ -563,7 +564,7 @@ impl PdfViewer {
             thumbnails_waiting: HashSet::new(),
             tiles: HashMap::new(),
             tile_bytes: 0,
-            _tile_share: super::tile_budget::Share::new(),
+            tile_share: Some(super::tile_budget::Share::new()),
             #[cfg(test)]
             test_share: None,
             tiles_in_flight: HashMap::new(),
@@ -611,6 +612,7 @@ impl PdfViewer {
             hand_drag: std::cell::Cell::new(HandDrag::Idle),
             panning: false,
             epoch: 0,
+            page_changes_in_flight: 0,
             selected_pages: std::collections::BTreeSet::new(),
             pointed: None,
         }
@@ -1832,7 +1834,9 @@ impl PdfViewer {
             .as_ref()
             .is_some_and(|(_, bytes)| *bytes > self.ahead_room(self.tile_share()))
             && !self.layout.visible_pages(&self.view).contains(&key.page);
-        let unwanted = unasked && (old_zoom || no_room);
+        let background =
+            self.tile_share.is_none() && !self.layout.visible_pages(&self.view).contains(&key.page);
+        let unwanted = background || (unasked && (old_zoom || no_room));
         if let Some((handle, bytes)) = result.filter(|_| !unwanted) {
             // The page's previous look is no longer needed here.
             if let Some(previous) = key.generation.checked_sub(1)
@@ -2128,6 +2132,23 @@ impl PdfViewer {
             }
         }
         Task::batch(tasks)
+    }
+
+    pub(super) fn set_tab_active(&mut self, active: bool) {
+        if active == self.tile_share.is_some() {
+            return;
+        }
+        self.tile_share = active.then(super::tile_budget::Share::new);
+        if !active {
+            let visible = self.layout.visible_pages(&self.view);
+            self.tiles.retain(|key, (_, bytes, _)| {
+                let keep = visible.contains(&key.page);
+                if !keep {
+                    self.tile_bytes -= *bytes;
+                }
+                keep
+            });
+        }
     }
 
     /// Gives back tile memory over this window's share, as when another

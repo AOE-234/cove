@@ -47,11 +47,14 @@ use objc2::rc::Retained;
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSMenu, NSMenuDelegate, NSMenuItem, NSSharingService,
-    NSSharingServiceNameComposeEmail, NSSharingServiceNameComposeMessage,
-    NSSharingServiceNameSendViaAirDrop,
+    NSApplication, NSBitmapImageFileType, NSBitmapImageRep, NSImage, NSMenu, NSMenuDelegate,
+    NSMenuItem, NSRunningApplication, NSSharingService, NSSharingServiceNameComposeEmail,
+    NSSharingServiceNameComposeMessage, NSSharingServiceNameSendViaAirDrop, NSWorkspace,
+    NSWorkspaceOpenConfiguration,
 };
-use objc2_foundation::{NSArray, NSString, NSURL};
+use objc2_foundation::{
+    NSArray, NSBundle, NSDictionary, NSError, NSFileManager, NSSize, NSString, NSURL,
+};
 
 use crate::menu_macos::native::{file_menu, file_url, menu_item, show_image};
 
@@ -107,12 +110,42 @@ pub fn set_save_handler(handler: impl Fn() + Send + 'static) {
     *SAVE_HANDLER.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(handler));
 }
 
+enum ShareTarget {
+    Service(Retained<NSSharingService>),
+    App(PathBuf),
+}
+
+struct Pending {
+    target: ShareTarget,
+    path: PathBuf,
+}
+
+#[derive(Debug, Clone)]
+pub enum Event {
+    Customize,
+    Notice { path: PathBuf, text: String },
+}
+
+type EventHandler = Box<dyn Fn(Event) + Send>;
+static EVENTS: std::sync::Mutex<Option<EventHandler>> = std::sync::Mutex::new(None);
+
+pub fn set_event_handler(handler: impl Fn(Event) + Send + 'static) {
+    *EVENTS.lock().unwrap_or_else(|error| error.into_inner()) = Some(Box::new(handler));
+}
+
+fn emit(event: Event) {
+    if let Some(handler) = &*EVENTS.lock().unwrap_or_else(|error| error.into_inner()) {
+        handler(event);
+    }
+}
+
 struct State {
     item: Retained<NSMenuItem>,
     document: RefCell<Option<(usize, PathBuf, ShareStatus)>>,
     listed_url: RefCell<Option<Retained<NSURL>>>,
+    apps: RefCell<Vec<PathBuf>>,
     /// A service chosen for a file whose edits are being written first.
-    pending: RefCell<Option<(Retained<NSSharingService>, Retained<NSURL>)>>,
+    pending: RefCell<Option<Pending>>,
 }
 
 define_class!(
@@ -138,6 +171,11 @@ define_class!(
         #[unsafe(method(shareFile:))]
         fn share_file(&self, item: &NSMenuItem) {
             self.perform(item);
+        }
+
+        #[unsafe(method(customizeShare:))]
+        fn customize_share(&self, _: &NSMenuItem) {
+            emit(Event::Customize);
         }
     }
 );
@@ -181,18 +219,62 @@ impl ShareMenu {
             for service in services {
                 self.add_service(menu, &service);
             }
+            let apps = self.ivars().apps.borrow();
+            let apps = apps.iter().filter(|app| app_kind(app) != AppKind::Missing);
+            let mut apps = apps.peekable();
+            if menu.numberOfItems() > 0 && apps.peek().is_some() {
+                menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
+            }
+            for app in apps {
+                self.add_app(menu, app);
+            }
+            if menu.numberOfItems() > 0 {
+                menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
+            }
+            let customize = menu_item(
+                self.mtm(),
+                &crate::fl!("share-customize"),
+                Some(sel!(customizeShare:)),
+            );
+            // SAFETY: ShareMenu exports customizeShare: above.
+            unsafe {
+                customize.setTarget(Some(self));
+            }
+            menu.addItem(&customize);
         }
         self.ivars().listed_url.replace(url);
     }
 
     fn perform(&self, item: &NSMenuItem) {
-        let Some(service) = item
-            .representedObject()
-            .and_then(|object| object.downcast::<NSSharingService>().ok())
-        else {
+        if self.ivars().pending.borrow().is_some() {
+            return;
+        }
+        let Some(object) = item.representedObject() else {
             return;
         };
-        let Some(url) = self.listed_front_url() else {
+        let target = match object.downcast::<NSSharingService>() {
+            Ok(service) => ShareTarget::Service(service),
+            Err(object) => {
+                let Some(app) = object
+                    .downcast::<NSURL>()
+                    .ok()
+                    .filter(|url| url.isFileURL())
+                    .and_then(|url| url.path())
+                    .map(|path| PathBuf::from(path.to_string()))
+                else {
+                    return;
+                };
+                if app_kind(&app) == AppKind::Missing || !self.ivars().apps.borrow().contains(&app)
+                {
+                    return;
+                }
+                ShareTarget::App(app)
+            }
+        };
+        let Some(path) = self.listed_front_path() else {
+            return;
+        };
+        let Some(url) = file_url(&path) else {
             return;
         };
         if self.ivars().listed_url.borrow().as_ref() != Some(&url) {
@@ -204,11 +286,16 @@ impl ShareMenu {
         let handler = SAVE_HANDLER.lock().unwrap_or_else(|e| e.into_inner());
         match &*handler {
             Some(handler) => {
-                self.ivars().pending.replace(Some((service, url)));
+                self.ivars().pending.replace(Some(Pending { target, path }));
                 handler();
             }
-            None if self.front_url().as_ref() == Some(&url) => hand_over(&service, &url),
-            None => {}
+            None => {
+                if let ShareTarget::Service(service) = &target
+                    && self.front_url().as_ref() == Some(&url)
+                {
+                    hand_over_service(service, &url);
+                }
+            }
         }
     }
 
@@ -228,6 +315,21 @@ impl ShareMenu {
         menu.addItem(&item);
     }
 
+    fn add_app(&self, menu: &NSMenu, app: &Path) {
+        let Some(url) = file_url(app) else { return };
+        let item = menu_item(self.mtm(), &app_name(app), Some(sel!(shareFile:)));
+        // SAFETY: represented NSURL is read by shareFile: on this delegate.
+        unsafe {
+            item.setTarget(Some(self));
+            item.setRepresentedObject(Some(&url));
+        }
+        let image = app_icon(app);
+        image.setSize(NSSize::new(16., 16.));
+        item.setImage(Some(&image));
+        show_image(&item);
+        menu.addItem(&item);
+    }
+
     /// iced supplies its content view and path. Check the key window again
     /// while the native menu tracks, before handing a file to another app.
     fn front_url(&self) -> Option<Retained<NSURL>> {
@@ -239,9 +341,13 @@ impl ShareMenu {
     /// The front window's file, to list services for: one it may share
     /// now, or once its edits are written.
     fn listed_front_url(&self) -> Option<Retained<NSURL>> {
+        file_url(&self.listed_front_path()?)
+    }
+
+    fn listed_front_path(&self) -> Option<PathBuf> {
         let view = self.key_view()?;
         let target = self.ivars().document.borrow();
-        file_url(listed_file(view, target.as_ref())?)
+        listed_file(view, target.as_ref()).map(Path::to_path_buf)
     }
 
     fn key_view(&self) -> Option<usize> {
@@ -252,7 +358,7 @@ impl ShareMenu {
     }
 }
 
-fn hand_over(service: &NSSharingService, url: &NSURL) {
+fn hand_over_service(service: &NSSharingService, url: &NSURL) {
     let items = attachment(url);
     // SAFETY: both calls take the same single file URL.
     unsafe {
@@ -262,20 +368,42 @@ fn hand_over(service: &NSSharingService, url: &NSURL) {
     }
 }
 
-/// The app has written the front window's edits: the service chosen for
-/// its file gets the file, if the key window, the file and the window's
-/// status still permit it, as when a service is chosen.
-pub fn share_pending() {
-    SETTLED.set(Some(true));
+/// The URL chosen by the menu, before any later window or tab switch.
+pub fn pending_path() -> Option<PathBuf> {
     DELEGATE.with_borrow(|slot| {
-        let Some(delegate) = slot else { return };
-        let Some((service, url)) = delegate.ivars().pending.take() else {
-            return;
+        let delegate = slot.as_ref()?;
+        let pending = delegate.ivars().pending.borrow();
+        pending.as_ref().map(|pending| pending.path.clone())
+    })
+}
+
+/// The app validated the originating document after its writes. Check
+/// the original selection again and hand over the file's verified URL,
+/// which may have changed due to a rename of that same document.
+pub fn share_pending(requested: &Path, saved: &Path) {
+    let shared = DELEGATE.with_borrow(|slot| {
+        let Some(delegate) = slot else { return true };
+        let Some(pending) = delegate.ivars().pending.take() else {
+            return false;
         };
-        if delegate.front_url().as_ref() == Some(&url) {
-            hand_over(&service, &url);
+        if pending.path != requested {
+            return false;
         }
+        let Some(url) = file_url(saved) else {
+            return false;
+        };
+        match pending.target {
+            ShareTarget::Service(service) => hand_over_service(&service, &url),
+            ShareTarget::App(app) => {
+                if delegate.front_url().as_ref() != Some(&url) {
+                    return false;
+                }
+                return hand_over_app(&app, saved, &url);
+            }
+        }
+        true
     });
+    SETTLED.set(Some(shared));
 }
 
 /// The edits could not be written: nothing is shared.
@@ -332,6 +460,164 @@ pub fn set_document(target: Option<(usize, &Path, ShareStatus)>) {
     });
 }
 
+pub fn set_apps(apps: &[PathBuf]) {
+    DELEGATE.with_borrow(|slot| {
+        if let Some(delegate) = slot {
+            let mut stored = delegate.ivars().apps.borrow_mut();
+            if stored.as_slice() != apps {
+                *stored = apps.to_vec();
+            }
+        }
+    });
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppKind {
+    Web,
+    Browser,
+    Ordinary,
+    Missing,
+}
+
+fn bundle_kind(id: &str) -> AppKind {
+    if id.starts_with("com.google.Chrome.app.") || id.starts_with("com.apple.Safari.WebApp.") {
+        AppKind::Web
+    } else if [
+        "com.google.Chrome",
+        "com.apple.Safari",
+        "org.mozilla.firefox",
+        "com.microsoft.edgemac",
+        "company.thebrowser.Browser",
+    ]
+    .contains(&id)
+    {
+        AppKind::Browser
+    } else {
+        AppKind::Ordinary
+    }
+}
+
+pub fn app_kind(path: &Path) -> AppKind {
+    if !path.is_dir()
+        || !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+    {
+        return AppKind::Missing;
+    }
+    let Some(bundle) = path
+        .to_str()
+        .and_then(|path| NSBundle::bundleWithPath(&NSString::from_str(path)))
+    else {
+        return AppKind::Missing;
+    };
+    bundle
+        .bundleIdentifier()
+        .map_or(AppKind::Missing, |id| bundle_kind(&id.to_string()))
+}
+
+pub fn app_name(path: &Path) -> String {
+    if path.is_dir() {
+        let name = NSFileManager::defaultManager()
+            .displayNameAtPath(&NSString::from_str(&path.to_string_lossy()))
+            .to_string();
+        name.strip_suffix(".app").unwrap_or(&name).to_owned()
+    } else {
+        path.file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
+fn app_icon(path: &Path) -> Retained<NSImage> {
+    NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(&path.to_string_lossy()))
+}
+
+pub fn app_icon_png(path: &Path) -> Option<Vec<u8>> {
+    let tiff = app_icon(path).TIFFRepresentation()?;
+    let bitmap = NSBitmapImageRep::imageRepWithData(&tiff)?;
+    // SAFETY: an empty properties dictionary accepts the PNG defaults.
+    let png = unsafe {
+        bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
+    }?;
+    Some(png.to_vec())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum AppHandoff<'a> {
+    OpenWith(&'a Path),
+    OpenAndReveal(&'a Path),
+}
+
+fn app_handoff(kind: AppKind, file: &Path) -> Option<AppHandoff<'_>> {
+    match kind {
+        AppKind::Web => Some(AppHandoff::OpenAndReveal(file)),
+        AppKind::Browser | AppKind::Ordinary => Some(AppHandoff::OpenWith(file)),
+        AppKind::Missing => None,
+    }
+}
+
+fn hand_over_app(app: &Path, file: &Path, url: &NSURL) -> bool {
+    let Some(handoff) = app_handoff(app_kind(app), file) else {
+        return false;
+    };
+    let Some(app_url) = file_url(app) else {
+        return false;
+    };
+    let workspace = NSWorkspace::sharedWorkspace();
+    let config = NSWorkspaceOpenConfiguration::new();
+    config.setActivates(true);
+    let web = matches!(handoff, AppHandoff::OpenAndReveal(_));
+    let file = match handoff {
+        AppHandoff::OpenWith(file) | AppHandoff::OpenAndReveal(file) => file.to_owned(),
+    };
+    let name = app_name(app);
+    let callback =
+        block2::RcBlock::new(move |_: *mut NSRunningApplication, error: *mut NSError| {
+            let leaf = file.file_name().unwrap_or_default().to_string_lossy();
+            // SAFETY: Workspace supplies a live NSError for the duration of the block.
+            let text = if let Some(error) = unsafe { error.as_ref() } {
+                crate::fl!(
+                    "share-app-failed",
+                    file = leaf.as_ref(),
+                    app = name.as_str(),
+                    error = error.localizedDescription().to_string()
+                )
+            } else if web {
+                let Some(url) = file_url(&file) else { return };
+                NSWorkspace::sharedWorkspace()
+                    .activateFileViewerSelectingURLs(&NSArray::from_slice(&[&*url]));
+                crate::fl!(
+                    "share-web-app-notice",
+                    app = name.as_str(),
+                    file = leaf.as_ref()
+                )
+            } else {
+                return;
+            };
+            emit(Event::Notice {
+                path: file.clone(),
+                text,
+            });
+        });
+    if web {
+        workspace.openApplicationAtURL_configuration_completionHandler(
+            &app_url,
+            &config,
+            Some(&callback),
+        );
+    } else {
+        workspace.openURLs_withApplicationAtURL_configuration_completionHandler(
+            &NSArray::from_slice(&[url]),
+            &app_url,
+            &config,
+            Some(&callback),
+        );
+    }
+    true
+}
+
 /// Installs a native submenu immediately after Export.
 pub fn install_menu(title: &str, export: &str) {
     let Some(mtm) = MainThreadMarker::new() else {
@@ -350,6 +636,7 @@ pub fn install_menu(title: &str, export: &str) {
             item: item.clone(),
             document: RefCell::new(None),
             listed_url: RefCell::new(None),
+            apps: RefCell::new(Vec::new()),
             pending: RefCell::new(None),
         });
         unsafe { msg_send![super(this), init] }
@@ -365,6 +652,27 @@ pub fn install_menu(title: &str, export: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cove_05_pkg_b_share_distinguishes_web_wrappers_and_normal_apps() {
+        let file = Path::new("/tmp/graded.pdf");
+        for bundle in [
+            "com.google.Chrome.app.gmail",
+            "com.apple.Safari.WebApp.calendar",
+        ] {
+            assert_eq!(
+                app_handoff(bundle_kind(bundle), file),
+                Some(AppHandoff::OpenAndReveal(file))
+            );
+        }
+        for bundle in ["com.google.Chrome", "com.apple.Safari", "com.openai.chat"] {
+            assert_eq!(
+                app_handoff(bundle_kind(bundle), file),
+                Some(AppHandoff::OpenWith(file))
+            );
+        }
+        assert_eq!(app_handoff(AppKind::Missing, file), None);
+    }
 
     #[test]
     fn share_requires_an_existing_file_with_all_acknowledged_edits_saved() {

@@ -423,7 +423,8 @@ fn pdf_bytes(bytes: &[u8]) -> Option<Outcome> {
     if doc.needs_password().ok()? {
         return Some(Outcome::Password);
     }
-    if doc.page_count().ok()? == 0 {
+    let pages = u32::try_from(doc.page_count().ok()?).ok()?;
+    if pages == 0 {
         return Some(Outcome::Empty);
     }
     let page = doc.load_page(0).ok()?;
@@ -459,5 +460,5 @@ fn pdf_bytes(bytes: &[u8]) -> Option<Outcome> {
         .iter()
         .flat_map(|rgb| [rgb[0], rgb[1], rgb[2], 255])
         .collect();
-    Some(picture(width, height, pixels))
+    Some(picture(width, height, pixels, pages))
 }

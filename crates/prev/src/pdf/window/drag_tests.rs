@@ -154,6 +154,8 @@ fn horizontal_page_drags_write_the_exact_pages_and_live_grade() {
             content: iced::widget::text_editor::Content::with_text("Graded with feedback"),
             runs: Vec::new(),
             fresh: false,
+            title: String::new(),
+            unwritten_box: false,
         });
         horizontal_drag(&mut window, pages);
         let (exported_pages, file) = prepared(window.drag_pages_out());
@@ -226,7 +228,14 @@ fn unreadable_page_drag_shows_a_notice_and_starts_no_drag() {
     let _ = window.update(Message::ThumbnailsMoved(Point::new(50., 100.)));
     let (pages, result) = prepared(window.drag_pages_out());
     assert!(result.is_err());
-    assert!(iced_runtime::task::into_stream(window.pages_drag_ready(pages, result)).is_none());
+    assert!(
+        iced_runtime::task::into_stream(window.pages_drag_ready(
+            pages,
+            result,
+            &iced::Theme::Light
+        ))
+        .is_none()
+    );
     assert_eq!(
         window.notice(),
         Some("Could not drag the pages: the copy did not come out as it should")
@@ -261,4 +270,204 @@ fn reorder_requires_vertical_intent_and_ignores_own_gap_and_sidebar_exit() {
     assert!(iced_runtime::task::into_stream(window.update(Message::ThumbnailsReleased)).is_none());
     assert_eq!(window.edits(), 0);
     assert!(!drag::watching_pointer());
+}
+
+#[test]
+fn escape_clears_the_thumbnail_drag_without_reordering() {
+    let _guard = THUMBNAIL_DRAG.lock().unwrap();
+    let (_dir, mut window) = open_form(0);
+    let _ = window.update(Message::ShowSidebar(Some(Sidebar::Thumbnails)));
+    let _ = window.update(Message::ThumbnailsViewportMoved(Point::new(50., 60.)));
+    let _ = window.update(Message::ThumbnailPressed(0));
+    let _ = window.update(Message::ThumbnailsViewportMoved(Point::new(50., 90.)));
+    let _ = window.update(Message::ThumbnailsMoved(Point::new(50., 700.)));
+    assert!(window.is_dragged(0));
+    assert!(window.dragging_gap().is_some());
+    let started = window.viewer().unwrap().edits_sent();
+    assert!(window.shortcut(crate::shortcuts::Action::Escape).is_some());
+    assert!(!window.wants_release());
+    assert!(!drag::watching_pointer());
+    assert!(!window.is_dragged(0));
+    assert!(window.dragging_gap().is_none());
+    let _ = window.update(Message::ThumbnailsReleased);
+    assert_eq!(window.viewer().unwrap().edits_sent(), started);
+}
+
+#[test]
+fn drop_anywhere_thumbnail_sidebar_and_control_still_insert_pages() {
+    let (_fixture, source) = open_form(0);
+    for (x, control, expected_gap) in [(25.0, false, 0), (410.0, true, 1)] {
+        let (_dir, mut window) = crate::pdf::window::tests::open_test_pdf();
+        window.sidebar = Some(Sidebar::Thumbnails);
+        window.thumbnails_bounds.set(iced::Rectangle {
+            x: 0.0,
+            y: 70.0,
+            width: 145.0,
+            height: 400.0,
+        });
+        let (toolbar, paths, accepted) = window.drop_in_checked(
+            25.0,
+            20.0,
+            Dropped::Files(vec![source.path.clone()]),
+            Action::Copy,
+            false,
+        );
+        assert!(accepted && iced_runtime::task::into_stream(toolbar).is_none());
+        assert_eq!(paths, std::slice::from_ref(&source.path));
+        window.drag_over(Some((x, 74.0)));
+        if !control {
+            assert_eq!(window.dragging_gap(), Some(expected_gap));
+        }
+        let (task, others, accepted) = window.drop_in_checked(
+            x,
+            74.0,
+            Dropped::Files(vec![source.path.clone()]),
+            Action::Copy,
+            control,
+        );
+        assert!(accepted && others.is_empty());
+        assert_eq!(window.insert_at, Some(expected_gap));
+        let read = test_output(task);
+        assert!(matches!(read, Message::InsertRead(Ok(_))));
+        let insert = window.update(read);
+        let mut stream = iced_runtime::task::into_stream(insert).expect("insert task");
+        while let Some(action) = block_on(stream.next()) {
+            if let iced_runtime::Action::Output(message) = action {
+                let _ = window.update(message);
+            }
+        }
+        assert_eq!(window.viewer().unwrap().page_count(), 1 + SOURCE_PAGES);
+    }
+}
+
+#[test]
+fn drop_anywhere_photo_is_an_edit_only_with_markup_open() {
+    let (dir, mut window) = crate::pdf::window::tests::open_test_pdf();
+    let path = dir.path().join("photo.png");
+    ::image::RgbaImage::from_pixel(5, 5, ::image::Rgba([41, 49, 61, 255]))
+        .save(&path)
+        .unwrap();
+    window.sidebar = None;
+    window.canvas_bounds.set(iced::Rectangle {
+        x: 0.0,
+        y: 0.0,
+        width: 300.0,
+        height: 400.0,
+    });
+    let x = 90.0;
+    let y = 90.0;
+    assert!(window.document_point(x, y).is_some());
+    for markup in [false, true] {
+        window.markup_bar = markup;
+        let (task, others, accepted) = window.drop_in_checked(
+            x,
+            y,
+            Dropped::Files(vec![path.clone()]),
+            Action::Copy,
+            false,
+        );
+        assert!(accepted);
+        if markup {
+            assert!(others.is_empty());
+            let decoded = test_output(task);
+            assert!(matches!(decoded, Message::DroppedImage(Some(_), Some(_))));
+            let edit = window.update(decoded);
+            if let Some(mut stream) = iced_runtime::task::into_stream(edit) {
+                while let Some(action) = block_on(stream.next()) {
+                    if let iced_runtime::Action::Output(message) = action {
+                        let _ = window.update(message);
+                    }
+                }
+            }
+            assert!(window.viewer().unwrap().selected_annotation().is_some());
+        } else {
+            assert_eq!(others, std::slice::from_ref(&path));
+            assert!(iced_runtime::task::into_stream(task).is_none());
+            assert!(window.viewer().unwrap().selected_annotation().is_none());
+        }
+    }
+    // Raw pixel image drops also refuse to mutate a PDF while Markup is closed.
+    let raw = prev_pdf::engine::Bitmap {
+        width: 4,
+        height: 4,
+        pixels: vec![255; 4 * 4 * 4],
+    };
+    window.markup_bar = false;
+    let (task, others, accepted) =
+        window.drop_in_checked(x, y, Dropped::Image(raw.clone()), Action::Copy, false);
+    assert!(!accepted && others.is_empty() && iced_runtime::task::into_stream(task).is_none());
+    window.markup_bar = true;
+    let (task, others, accepted) =
+        window.drop_in_checked(x, y, Dropped::Image(raw), Action::Copy, false);
+    assert!(accepted && others.is_empty());
+    if let Some(mut stream) = iced_runtime::task::into_stream(task) {
+        while let Some(action) = block_on(stream.next()) {
+            if let iced_runtime::Action::Output(message) = action {
+                let _ = window.update(message);
+            }
+        }
+    }
+    assert!(window.viewer().unwrap().selected_annotation().is_some());
+}
+
+#[test]
+fn thumbnail_pdf_drop_commits_open_note_before_inserting_pages() {
+    use iced::widget::text_editor::{Action as EditorAction, Edit};
+    use prev_pdf::annotation::{Annotation, Kind};
+    use prev_pdf::geometry::Rect;
+
+    let (_fixture, source) = open_form(0);
+    let (_dir, mut window) = crate::pdf::window::tests::open_test_pdf();
+    let mut note = Annotation::new("my-typed-grade", Kind::Note, Rect::new(40., 40., 64., 64.));
+    note.contents = "Initial text".into();
+    block_on(
+        window
+            .viewer()
+            .unwrap()
+            .handle
+            .edit(0, prev_pdf::worker::Edit::Add(note.clone(), None)),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(window.viewer_mut().unwrap().open_text(0, &note));
+    let _ = window.update(Message::Edit(
+        crate::pdf::viewer::editing::EditMessage::TextAction(EditorAction::SelectAll),
+    ));
+    let _ = window.update(Message::Edit(
+        crate::pdf::viewer::editing::EditMessage::TextAction(EditorAction::Edit(Edit::Paste(
+            std::sync::Arc::new("CHECKER GRADE 17/20".to_owned()),
+        ))),
+    ));
+    window.sidebar = Some(Sidebar::Thumbnails);
+    window.thumbnails_bounds.set(iced::Rectangle {
+        x: 0.0,
+        y: 70.0,
+        width: 145.0,
+        height: 400.0,
+    });
+    let (task, others, accepted) = window.drop_in_checked(
+        25.0,
+        74.0,
+        Dropped::Files(vec![source.path.clone()]),
+        Action::Copy,
+        false,
+    );
+    assert!(accepted && others.is_empty());
+    let read = test_output(task);
+    let insert = window.update(read);
+    let mut stream = iced_runtime::task::into_stream(insert).expect("insert task");
+    while let Some(action) = block_on(stream.next()) {
+        if let iced_runtime::Action::Output(message) = action {
+            let _ = window.update(message);
+        }
+    }
+    let viewer = window.viewer().unwrap();
+    assert_eq!(viewer.page_count(), 1 + SOURCE_PAGES);
+    let all = block_on(viewer.handle.all_annotations()).unwrap().unwrap();
+    let found = all
+        .iter()
+        .flat_map(|(_, annots)| annots)
+        .find(|a| a.id == "my-typed-grade")
+        .expect("grade note survives page insertion");
+    assert_eq!(found.contents, "CHECKER GRADE 17/20");
 }

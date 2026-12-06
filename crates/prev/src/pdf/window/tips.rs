@@ -13,7 +13,7 @@ impl PdfWindow {
         }
         self.tips = open;
         if open {
-            self.overflow = None;
+            self.close_overflow();
             self.menu = None;
             self.cancel_name_popover_if_not_renaming();
             self.search_dropdown(false)

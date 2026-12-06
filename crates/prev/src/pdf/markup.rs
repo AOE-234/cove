@@ -103,6 +103,7 @@ impl Tool {
                 | Tool::Eraser
                 | Tool::Sketch
                 | Tool::Area
+                | Tool::Note
                 | Tool::Redact
         )
     }

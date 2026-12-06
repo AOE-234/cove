@@ -16,16 +16,20 @@
 
 #![allow(unsafe_code)]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, Once};
 
+use muda::{ContextMenu, Menu, MenuItem, PredefinedMenuItem};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
-use objc2_app_kit::{NSDocumentController, NSMenu, NSMenuDelegate, NSMenuItem, NSWorkspace};
-use objc2_foundation::{NSDictionary, NSNumber, NSSize, NSString, NSURL, NSUserDefaults};
+use objc2_app_kit::{
+    NSAlert, NSAlertFirstButtonReturn, NSApplication, NSDocumentController, NSMenu, NSMenuDelegate,
+    NSMenuItem, NSWorkspace,
+};
+use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSSize, NSString, NSURL, NSUserDefaults};
 
 use crate::menu_macos::native::{file_menu, file_url, menu_item, show_image};
 
@@ -89,6 +93,126 @@ pub fn note(path: &Path) {
         return;
     };
     controller(mtm).noteNewRecentDocumentURL(&url);
+}
+
+fn kept_oldest_first<T>(
+    urls: impl DoubleEndedIterator<Item = (PathBuf, T)>,
+    removed: &Path,
+) -> Vec<T> {
+    urls.rev()
+        .filter_map(|(path, url)| (path != removed).then_some(url))
+        .collect()
+}
+
+pub fn remove(path: &Path) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let controller = controller(mtm);
+    let urls = controller.recentDocumentURLs();
+    let keep = kept_oldest_first(
+        urls.to_vec().into_iter().map(|url| (url_path(&url), url)),
+        path,
+    );
+    // Re-note the original URLs, including entries on unavailable volumes.
+    unsafe { controller.clearRecentDocuments(None) };
+    for url in keep {
+        controller.noteNewRecentDocumentURL(&url);
+    }
+}
+
+pub fn reveal(path: &Path) {
+    if let Some(url) = file_url(path) {
+        NSWorkspace::sharedWorkspace()
+            .activateFileViewerSelectingURLs(&NSArray::from_retained_slice(&[url]));
+    }
+}
+
+fn clear(mtm: MainThreadMarker) {
+    // The sender is optional for this action.
+    unsafe { controller(mtm).clearRecentDocuments(None) };
+}
+
+pub fn clear_with_confirmation() -> bool {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return false;
+    };
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str(&crate::fl!("app-start-clear-title")));
+    alert.setInformativeText(&NSString::from_str(&crate::fl!("app-start-clear-body")));
+    let accept =
+        alert.addButtonWithTitle(&NSString::from_str(&crate::fl!("app-start-clear-confirm")));
+    accept.setHasDestructiveAction(true);
+    accept.setKeyEquivalent(&NSString::from_str(""));
+    let cancel = alert.addButtonWithTitle(&NSString::from_str(&crate::fl!("common-cancel")));
+    cancel.setKeyEquivalent(&NSString::from_str("\r"));
+    // AppKit recognizes the Cancel button for Escape. Give its window
+    // the same default cell as the Return key equivalent.
+    alert.window().setDefaultButtonCell(
+        cancel
+            .cell()
+            .and_then(|cell| cell.downcast().ok())
+            .as_deref(),
+    );
+    if alert.runModal() != NSAlertFirstButtonReturn {
+        return false;
+    }
+    clear(mtm);
+    true
+}
+
+#[derive(Clone, Copy)]
+pub enum StartMenu {
+    Open,
+    Reveal,
+    Remove,
+}
+
+const CONTEXT_PREFIX: &str = "prev-start-context-";
+
+thread_local! {
+    static PICKED: Cell<Option<StartMenu>> = const { Cell::new(None) };
+}
+
+pub(crate) fn handle_context_event(id: &str) -> bool {
+    let pick = match id.strip_prefix(CONTEXT_PREFIX) {
+        Some("open") => StartMenu::Open,
+        Some("reveal") => StartMenu::Reveal,
+        Some("remove") => StartMenu::Remove,
+        _ => return false,
+    };
+    PICKED.set(Some(pick));
+    true
+}
+
+pub fn context_menu(surface: usize) -> Option<StartMenu> {
+    let view = NSApplication::sharedApplication(MainThreadMarker::new()?)
+        .keyWindow()?
+        .contentView()?;
+    if Retained::as_ptr(&view) as usize != surface {
+        return None;
+    }
+    let menu = Menu::new();
+    for (name, label) in [
+        ("open", crate::fl!("app-start-menu-open")),
+        ("reveal", crate::fl!("app-start-menu-reveal")),
+        ("remove", crate::fl!("app-start-menu-remove")),
+    ] {
+        if name == "remove" {
+            menu.append(&PredefinedMenuItem::separator()).ok()?;
+        }
+        menu.append(&MenuItem::with_id(
+            format!("{CONTEXT_PREFIX}{name}"),
+            label.replace('&', "&&"),
+            true,
+            None,
+        ))
+        .ok()?;
+    }
+    PICKED.set(None);
+    // This retained view belongs to the key window on the main thread.
+    unsafe { menu.show_context_menu_for_nsview(Retained::as_ptr(&view).cast(), None) };
+    PICKED.take()
 }
 
 /// The recent files as AppKit keeps them, newest first, not yet looked
@@ -228,9 +352,7 @@ define_class!(
 
         #[unsafe(method(clearRecent:))]
         fn clear_recent(&self, _item: &NSMenuItem) {
-            let mtm = self.mtm();
-            // SAFETY: the sender is only passed on as the action's sender.
-            unsafe { controller(mtm).clearRecentDocuments(None) };
+            clear(self.mtm());
             if let Some(handler) = &*HANDLER.lock().unwrap_or_else(|e| e.into_inner()) {
                 handler(Event::Cleared);
             }
@@ -444,4 +566,20 @@ mod tests {
             ]
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn removing_a_recent_keeps_the_other_urls_in_oldest_first_order() {
+    let paths = [
+        "/new.pdf",
+        "/chosen.pdf",
+        "/Volumes/Unplugged/old.pdf",
+        "/oldest.pdf",
+    ];
+    let urls = paths.into_iter().map(|path| (PathBuf::from(path), path));
+    assert_eq!(
+        kept_oldest_first(urls, Path::new("/chosen.pdf")),
+        [paths[3], paths[2], paths[0]]
+    );
 }

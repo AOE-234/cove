@@ -1,10 +1,10 @@
-//! The native menu for a secondary click on a PDF page.
+//! Native menus opened by a secondary click in a PDF window.
 
 #![allow(unsafe_code)]
 
 use std::cell::Cell;
 
-use muda::{ContextMenu, Menu, MenuItem, PredefinedMenuItem};
+use muda::{CheckMenuItem, ContextMenu, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::NSApplication;
 
@@ -71,11 +71,23 @@ pub(super) enum Command {
     Copy,
     LookUp,
     Highlight,
+    Underline,
+    Strikethrough,
     OpenLink,
+    AddNote,
+    AddText,
+    Paste,
+    Bookmark,
+    RemoveBookmark,
+    RotateLeft,
+    RotateRight,
     ZoomIn,
     ZoomOut,
+    ZoomFit,
     Back,
     Forward,
+    Share,
+    Print,
 }
 
 impl Command {
@@ -84,6 +96,18 @@ impl Command {
             Self::Copy => crate::fl!("menu-copy"),
             Self::LookUp => crate::fl!("pdf-look-up", text = excerpt(text)),
             Self::Highlight => crate::fl!("markup-tool-highlight"),
+            Self::Underline => crate::fl!("markup-style-underline"),
+            Self::Strikethrough => crate::fl!("markup-style-strikethrough"),
+            Self::AddNote => crate::fl!("pdf-context-add-note"),
+            Self::AddText => crate::fl!("pdf-context-add-text"),
+            Self::Paste => crate::fl!("menu-paste"),
+            Self::Bookmark => crate::fl!("pdf-context-bookmark"),
+            Self::RemoveBookmark => crate::fl!("pdf-context-remove-bookmark"),
+            Self::RotateLeft => crate::fl!("menu-rotate-left"),
+            Self::RotateRight => crate::fl!("menu-rotate-right"),
+            Self::ZoomFit => crate::fl!("menu-zoom-to-fit"),
+            Self::Share => crate::fl!("pdf-context-share"),
+            Self::Print => crate::fl!("menu-print"),
             Self::OpenLink => crate::fl!("pdf-open-link"),
             Self::ZoomIn => crate::fl!("menu-zoom-in"),
             Self::ZoomOut => crate::fl!("menu-zoom-out"),
@@ -126,7 +150,12 @@ fn entries(text: SelectedText, link: bool, zoom: f32, back: bool, forward: bool)
         entries.push(Item(Copy, true));
     }
     if text == SelectedText::Ready {
-        entries.extend([Item(LookUp, true), Item(Highlight, true)]);
+        entries.extend([
+            Item(LookUp, true),
+            Item(Highlight, true),
+            Item(Underline, true),
+            Item(Strikethrough, true),
+        ]);
     }
     if link {
         entries.push(Item(OpenLink, true));
@@ -137,6 +166,7 @@ fn entries(text: SelectedText, link: bool, zoom: f32, back: bool, forward: bool)
     entries.extend([
         Item(ZoomIn, zoom < MAX_ZOOM),
         Item(ZoomOut, zoom > MIN_ZOOM),
+        Item(ZoomFit, true),
         Item(Back, back),
         Item(Forward, forward),
     ]);
@@ -191,42 +221,328 @@ fn page_entries(viewer: &PdfViewer, link: bool) -> (String, Vec<Entry>) {
     (text, entries)
 }
 
-/// Tracks the menu on the originating window and returns the selected page action.
-pub(super) fn choose(surface: usize, viewer: &PdfViewer, link: bool) -> Option<Command> {
-    let app = NSApplication::sharedApplication(MainThreadMarker::new()?);
-    let window = app.keyWindow()?;
-    let view = window.contentView()?;
-    if Retained::as_ptr(&view) as usize != surface {
-        return None;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MenuPick {
+    Page(Command),
+    GoToNote,
+    EditNote,
+    DeleteNote,
+    DeletePages,
+    DeleteBookmark,
+    MoveNote(Option<u64>),
+    RenameFolder,
+    DeleteFolder,
+    RenameBookmark,
+    CustomizeToolbar,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum MenuEntry {
+    Item {
+        id: MenuPick,
+        label: String,
+        enabled: bool,
+    },
+    Check {
+        id: MenuPick,
+        label: String,
+        checked: bool,
+    },
+    Submenu {
+        label: String,
+        items: Vec<MenuEntry>,
+    },
+    Divider,
+}
+
+impl MenuEntry {
+    pub(super) fn check(id: MenuPick, label: String, checked: bool) -> Self {
+        Self::Check { id, label, checked }
     }
-    let at = view.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
-    let (text, entries) = page_entries(viewer, link);
-    let menu = Menu::new();
-    for (index, entry) in entries.iter().enumerate() {
+
+    pub(super) fn item(id: MenuPick, label: String) -> Self {
+        Self::Item {
+            id,
+            label,
+            enabled: true,
+        }
+    }
+}
+
+fn append(
+    entries: &[MenuEntry],
+    picks: &mut Vec<Option<MenuPick>>,
+    add: &mut dyn FnMut(&dyn muda::IsMenuItem) -> muda::Result<()>,
+) -> muda::Result<()> {
+    for entry in entries {
         match entry {
-            Entry::Divider => menu.append(&PredefinedMenuItem::separator()).ok()?,
-            Entry::Item(command, enabled) => {
-                let label = command.label(&text).replace('&', "&&");
-                menu.append(&MenuItem::with_id(
+            MenuEntry::Divider => add(&PredefinedMenuItem::separator())?,
+            MenuEntry::Item { id, label, enabled } => {
+                let index = picks.len();
+                picks.push(enabled.then_some(*id));
+                add(&MenuItem::with_id(
                     format!("{PREFIX}{index}"),
-                    label,
+                    label.replace('&', "&&"),
                     *enabled,
                     None,
-                ))
-                .ok()?;
+                ))?;
+            }
+            MenuEntry::Check { id, label, checked } => {
+                let index = picks.len();
+                picks.push(Some(*id));
+                add(&CheckMenuItem::with_id(
+                    format!("{PREFIX}{index}"),
+                    label.replace('&', "&&"),
+                    true,
+                    *checked,
+                    None,
+                ))?;
+            }
+            MenuEntry::Submenu { label, items } => {
+                let submenu = Submenu::new(label.replace('&', "&&"), true);
+                append(items, picks, &mut |item| submenu.append(item))?;
+                add(&submenu)?;
             }
         }
     }
+    Ok(())
+}
+
+fn window_view(surface: usize) -> Option<Retained<objc2_app_kit::NSView>> {
+    let app = NSApplication::sharedApplication(MainThreadMarker::new()?);
+    let view = app.keyWindow()?.contentView()?;
+    (Retained::as_ptr(&view) as usize == surface).then_some(view)
+}
+
+pub(super) fn show(surface: usize, entries: &[MenuEntry]) -> Option<MenuPick> {
+    let view = window_view(surface)?;
+    let menu = Menu::new();
+    let mut picks = Vec::new();
+    append(entries, &mut picks, &mut |item| menu.append(item)).ok()?;
     PICKED.set(None);
     // SAFETY: the retained content view belongs to this window on the main thread.
     unsafe { menu.show_context_menu_for_nsview(Retained::as_ptr(&view).cast(), None) };
-    let Entry::Item(command, true) = entries.get(PICKED.take()?)? else {
+    picks.get(PICKED.take()?).copied().flatten()
+}
+
+pub(super) struct PageMenuActions {
+    pub paste: bool,
+    pub bookmarked: bool,
+    pub image_mode: bool,
+    pub share: bool,
+    pub print: bool,
+}
+
+impl PageMenuActions {
+    fn insert(&self, entries: &mut Vec<Entry>) {
+        use Command::*;
+        use Entry::*;
+        let at = entries
+            .iter()
+            .position(|entry| matches!(entry, Item(ZoomIn, _)))
+            .unwrap_or(entries.len());
+        if !self.image_mode {
+            entries.splice(
+                at..at,
+                [
+                    Item(AddNote, true),
+                    Item(AddText, true),
+                    Item(Paste, self.paste),
+                    Divider,
+                    Item(
+                        if self.bookmarked {
+                            RemoveBookmark
+                        } else {
+                            Bookmark
+                        },
+                        true,
+                    ),
+                    Item(RotateLeft, true),
+                    Item(RotateRight, true),
+                    Divider,
+                ],
+            );
+        }
+        entries.extend([Divider, Item(Share, self.share), Item(Print, self.print)]);
+    }
+}
+
+pub(super) fn delete_entry(kind: &prev_pdf::annotation::Kind) -> MenuEntry {
+    MenuEntry::item(
+        MenuPick::DeleteNote,
+        super::window::markup_ui::note_delete_label(kind),
+    )
+}
+
+pub(super) fn annotation_entries(kind: &prev_pdf::annotation::Kind) -> Vec<MenuEntry> {
+    let mut entries = Vec::new();
+    if let Some(label) = note_edit_label(kind) {
+        entries.extend([
+            MenuEntry::item(MenuPick::EditNote, label),
+            MenuEntry::Divider,
+        ]);
+    }
+    entries.push(delete_entry(kind));
+    entries
+}
+
+pub(super) fn thumbnail_entries(
+    bookmarked: bool,
+    count: usize,
+    can_delete: bool,
+) -> [MenuEntry; 5] {
+    [
+        MenuEntry::item(
+            MenuPick::Page(Command::RotateLeft),
+            Command::RotateLeft.label(""),
+        ),
+        MenuEntry::item(
+            MenuPick::Page(Command::RotateRight),
+            Command::RotateRight.label(""),
+        ),
+        MenuEntry::item(
+            MenuPick::Page(Command::Bookmark),
+            if bookmarked {
+                Command::RemoveBookmark
+            } else {
+                Command::Bookmark
+            }
+            .label(""),
+        ),
+        MenuEntry::Divider,
+        MenuEntry::Item {
+            id: MenuPick::DeletePages,
+            label: crate::fl!("pdf-context-delete-pages", count = count),
+            enabled: can_delete,
+        },
+    ]
+}
+
+/// Look Up still uses the point from before the popup started tracking.
+pub(super) fn choose(
+    surface: usize,
+    viewer: &PdfViewer,
+    link: bool,
+    actions: PageMenuActions,
+) -> Option<Command> {
+    let view = window_view(surface)?;
+    let window = view.window()?;
+    let at = view.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
+    let (text, mut entries) = page_entries(viewer, link);
+    actions.insert(&mut entries);
+    let entries: Vec<_> = entries
+        .into_iter()
+        .map(|entry| match entry {
+            Entry::Divider => MenuEntry::Divider,
+            Entry::Item(command, enabled) => MenuEntry::Item {
+                id: MenuPick::Page(command),
+                label: command.label(&text),
+                enabled,
+            },
+        })
+        .collect();
+    let MenuPick::Page(command) = show(surface, &entries)? else {
         return None;
     };
-    if *command == Command::LookUp {
+    if command == Command::LookUp {
         crate::lookup_macos::show(&text, (at.x, at.y), 14.0);
     }
-    Some(*command)
+    Some(command)
+}
+
+pub(super) fn note_entries(label: &str, kind: &prev_pdf::annotation::Kind) -> Vec<MenuEntry> {
+    let mut items = vec![MenuEntry::item(
+        MenuPick::GoToNote,
+        crate::fl!("reading-go-to-note-page", page = label),
+    )];
+    if let Some(label) = note_edit_label(kind) {
+        items.push(MenuEntry::item(MenuPick::EditNote, label));
+    }
+    items
+}
+
+pub(super) fn note_edit_label(kind: &prev_pdf::annotation::Kind) -> Option<String> {
+    use prev_pdf::annotation::Kind;
+    match kind {
+        Kind::Note => Some(crate::fl!("reading-edit-note")),
+        Kind::FreeText => Some(crate::fl!("reading-edit-text")),
+        _ => None,
+    }
+}
+
+pub(super) fn bookmark_entries() -> [MenuEntry; 2] {
+    [
+        MenuEntry::item(
+            MenuPick::RenameBookmark,
+            crate::fl!("reading-rename-bookmark"),
+        ),
+        MenuEntry::item(
+            MenuPick::DeleteBookmark,
+            crate::fl!("reading-delete-bookmark"),
+        ),
+    ]
+}
+
+pub(super) fn toolbar_entries() -> [MenuEntry; 1] {
+    [MenuEntry::item(
+        MenuPick::CustomizeToolbar,
+        crate::fl!("toolbar-customize"),
+    )]
+}
+
+/// A transparent layer receives Control-click even over a primary button
+/// or text field. Right and trackpad secondary clicks use iced's right press.
+pub(super) fn area<'a>(
+    content: iced::Element<'a, super::window::Message>,
+    modifiers: iced::keyboard::Modifiers,
+    message: super::window::Message,
+) -> iced::Element<'a, super::window::Message> {
+    use super::window::Message;
+    use iced::widget::{canvas, mouse_area, stack};
+    use iced::{Event, Fill, keyboard, mouse};
+
+    struct ControlClick {
+        initial: keyboard::Modifiers,
+        message: Message,
+    }
+    impl canvas::Program<Message> for ControlClick {
+        type State = Option<keyboard::Modifiers>;
+        fn update(
+            &self,
+            state: &mut Self::State,
+            event: &Event,
+            bounds: iced::Rectangle,
+            cursor: mouse::Cursor,
+        ) -> Option<canvas::Action<Message>> {
+            if let Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) = event {
+                *state = Some(*modifiers);
+            }
+            (matches!(
+                event,
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+            ) && secondary(mouse::Button::Left, state.unwrap_or(self.initial))
+                && cursor.is_over(bounds))
+            .then(|| canvas::Action::publish(self.message.clone()).and_capture())
+        }
+
+        fn draw(
+            &self,
+            _: &Self::State,
+            _: &iced::Renderer,
+            _: &iced::Theme,
+            _: iced::Rectangle,
+            _: mouse::Cursor,
+        ) -> Vec<canvas::Geometry> {
+            Vec::new()
+        }
+    }
+    let control = canvas(ControlClick {
+        initial: modifiers,
+        message: message.clone(),
+    })
+    .width(Fill)
+    .height(Fill);
+    stack![content, mouse_area(control).on_right_press(message)].into()
 }
 
 #[cfg(test)]
@@ -241,6 +557,7 @@ mod tests {
         let navigation = [
             Item(ZoomIn, true),
             Item(ZoomOut, true),
+            Item(ZoomFit, true),
             Item(Back, false),
             Item(Forward, false),
         ];
@@ -254,6 +571,8 @@ mod tests {
                     Item(Copy, true),
                     Item(LookUp, true),
                     Item(Highlight, true),
+                    Item(Underline, true),
+                    Item(Strikethrough, true),
                     Divider,
                 ],
             ),
@@ -265,6 +584,8 @@ mod tests {
                     Item(Copy, true),
                     Item(LookUp, true),
                     Item(Highlight, true),
+                    Item(Underline, true),
+                    Item(Strikethrough, true),
                     Item(OpenLink, true),
                     Divider,
                 ],
@@ -278,6 +599,7 @@ mod tests {
             [
                 Item(ZoomIn, true),
                 Item(ZoomOut, false),
+                Item(ZoomFit, true),
                 Item(Back, true),
                 Item(Forward, false)
             ]
@@ -287,8 +609,50 @@ mod tests {
             [
                 Item(ZoomIn, false),
                 Item(ZoomOut, true),
+                Item(ZoomFit, true),
                 Item(Back, false),
                 Item(Forward, true)
+            ]
+        );
+    }
+
+    #[test]
+    fn cove_05_pkg_b_default_page_menu_groups_actions_with_live_availability() {
+        let mut menu = entries(SelectedText::Ready, true, 1., true, false);
+        PageMenuActions {
+            paste: false,
+            bookmarked: true,
+            image_mode: false,
+            share: false,
+            print: false,
+        }
+        .insert(&mut menu);
+        assert_eq!(
+            menu,
+            [
+                Item(Copy, true),
+                Item(LookUp, true),
+                Item(Highlight, true),
+                Item(Underline, true),
+                Item(Strikethrough, true),
+                Item(OpenLink, true),
+                Divider,
+                Item(AddNote, true),
+                Item(AddText, true),
+                Item(Paste, false),
+                Divider,
+                Item(RemoveBookmark, true),
+                Item(RotateLeft, true),
+                Item(RotateRight, true),
+                Divider,
+                Item(ZoomIn, true),
+                Item(ZoomOut, true),
+                Item(ZoomFit, true),
+                Item(Back, true),
+                Item(Forward, false),
+                Divider,
+                Item(Share, false),
+                Item(Print, false),
             ]
         );
     }
@@ -342,6 +706,8 @@ mod tests {
                 content: iced::widget::text_editor::Content::with_text("Grade"),
                 runs: vec![],
                 fresh: false,
+                title: String::new(),
+                unwritten_box: false,
             }
         };
         for editor in ["field", "note"] {
@@ -373,5 +739,45 @@ mod tests {
     fn lookup_preview_keeps_one_line_and_bounds_long_words() {
         assert_eq!(excerpt("  selected\n\t words "), "selected words");
         assert_eq!(excerpt(&"界".repeat(42)), format!("{}…", "界".repeat(40)));
+    }
+}
+
+#[cfg(test)]
+mod sidebar_tests {
+    use super::*;
+    use prev_pdf::annotation::Kind;
+
+    #[test]
+    fn package_a_menus_only_navigate_or_open_editors() {
+        let item = |id, label: &str| MenuEntry::item(id, label.to_owned());
+        assert_eq!(
+            note_entries("23", &Kind::Note),
+            [
+                item(MenuPick::GoToNote, "Go to Page 23"),
+                item(MenuPick::EditNote, "Edit Note")
+            ]
+        );
+        assert_eq!(
+            note_entries("iv", &Kind::FreeText),
+            [
+                item(MenuPick::GoToNote, "Go to Page iv"),
+                item(MenuPick::EditNote, "Edit Text")
+            ]
+        );
+        assert_eq!(
+            note_entries("3", &Kind::Square),
+            [item(MenuPick::GoToNote, "Go to Page 3")]
+        );
+        assert_eq!(
+            bookmark_entries(),
+            [
+                item(MenuPick::RenameBookmark, "Rename Bookmark"),
+                item(MenuPick::DeleteBookmark, "Delete Bookmark")
+            ]
+        );
+        assert_eq!(
+            toolbar_entries(),
+            [item(MenuPick::CustomizeToolbar, "Customize Toolbar…")]
+        );
     }
 }

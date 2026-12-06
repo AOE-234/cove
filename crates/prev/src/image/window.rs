@@ -954,6 +954,16 @@ impl ImageWindow {
 
     /// Asks whether to close without the edits prev could not write,
     /// offering to export a copy that holds them.
+    pub fn settle_tab(&mut self) -> Task<Message> {
+        self.with_markup(|pdf, _| {
+            if let Some(viewer) = pdf.viewer() {
+                viewer.interrupt_hand_drag();
+            }
+            pdf.commit_markup_typing().0
+        })
+        .unwrap_or_else(Task::none)
+    }
+
     pub fn ask_unsaved(&mut self) {
         self.unsaved_prompt = true;
     }
@@ -2646,12 +2656,16 @@ impl ImageWindow {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        self.view_with(None)
+        self.view_with(None, None)
     }
 
     /// The window, with `side` in the place of a panel on the right: the
     /// window's whole height, beside the bars, as the inspector is.
-    pub fn view_with<'a>(&'a self, side: Option<Element<'a, Message>>) -> Element<'a, Message> {
+    pub fn view_with<'a>(
+        &'a self,
+        side: Option<Element<'a, Message>>,
+        strip: Option<Element<'a, Message>>,
+    ) -> Element<'a, Message> {
         let index = self.current;
         if let Some(parts) = self.markup_parts() {
             let wrap = markup::wrap(index);
@@ -2661,6 +2675,7 @@ impl ImageWindow {
                 bar,
                 parts.overlay.map(wrap),
                 side,
+                strip,
             );
         }
         let canvas: Element<'_, Message> = match &self.items[self.current].state {
@@ -2695,7 +2710,22 @@ impl ImageWindow {
                 None => component::empty_state(Icon::Image, crate::fl!("image-opening"), ""),
             },
         };
-        self.frame_view(canvas, None, space().into(), side)
+        self.frame_view(canvas, None, space().into(), side, strip)
+    }
+
+    pub fn tab_strip_visible(&self) -> bool {
+        !component::floating_bars_enabled() || self.bars_shown()
+    }
+
+    fn bars_shown(&self) -> bool {
+        self.pointer_inside
+            || self.overflow_open
+            || self.export_menu
+            || self.pending_export.is_some()
+            || self.export_dialog_open()
+            || self.close_prompt
+            || self.unsaved_prompt
+            || self.markup_holds_bars()
     }
 
     /// The window around `canvas`: bars, sidebar, panel, notices and
@@ -2706,6 +2736,7 @@ impl ImageWindow {
         markup_bar: Option<Element<'a, Message>>,
         overlay: Element<'a, Message>,
         side: Option<Element<'a, Message>>,
+        strip: Option<Element<'a, Message>>,
     ) -> Element<'a, Message> {
         let bottom = markup_bar.is_some();
         // The panels keep their sides in every language.
@@ -2728,15 +2759,9 @@ impl ImageWindow {
                 ));
         }
         content = content.push(canvas);
-        let shown = self.pointer_inside
-            || self.overflow_open
-            || self.export_menu
-            || self.pending_export.is_some()
-            || self.export_dialog_open()
-            || self.close_prompt
-            || self.unsaved_prompt
-            || self.markup_holds_bars();
-        let bars = component::window_bars(self.toolbar(), markup_bar, content.into(), shown);
+        let shown = self.bars_shown();
+        let top = iced::widget::column![self.toolbar(), strip.unwrap_or_else(|| space().into())];
+        let bars = component::window_bars(top.into(), markup_bar, content.into(), shown);
         // The panels on the right run the window's whole height, and the
         // bars end where they begin.
         let mut window = iced::widget::Row::new().push(bars).height(Fill);

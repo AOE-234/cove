@@ -271,6 +271,7 @@ fn read_annotation(
     };
     Ok(Annotation {
         id: annotation_id(annot),
+        named: string_entry(&object, "NM").is_some(),
         kind,
         rect,
         style,

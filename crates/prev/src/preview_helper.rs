@@ -33,10 +33,9 @@ use crate::filetype::{self, FileKind};
 /// The hidden first argument that makes prev a preview helper.
 pub const ARG: &str = "--preview-helper";
 
-/// The largest a preview is, in pixels: its slot less a one point border
-/// on each side, at two pixels a point.
-pub const MOST_WIDE: u32 = 68;
-pub const MOST_HIGH: u32 = 84;
+/// The cover box, at two pixels per point.
+pub const MOST_WIDE: u32 = 344;
+pub const MOST_HIGH: u32 = 244;
 
 /// How long the parent waits for a helper before killing it.
 pub const TIMEOUT: Duration = Duration::from_secs(5);
@@ -64,7 +63,7 @@ pub const MOST_PIXELS: u64 = 100_000_000;
 pub const DATALESS: u32 = 0x4000_0000;
 
 /// The start of every result a helper writes.
-const MAGIC: &[u8; 4] = b"PRV1";
+const MAGIC: &[u8; 4] = b"PRV2";
 
 /// What a helper made of its input.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,6 +73,8 @@ pub enum Outcome {
         width: u32,
         height: u32,
         pixels: Vec<u8>,
+        /// Zero for an image, otherwise the document page count.
+        pages: u32,
     },
     /// Not a PDF or image a preview is made of.
     Unsupported,
@@ -114,7 +115,7 @@ impl Outcome {
     }
 
     /// The framed result a helper writes: the magic, a code, and for a
-    /// picture its width and height and pixels.
+    /// picture its width, height, page count and pixels.
     pub fn encode(&self) -> Vec<u8> {
         let mut bytes = MAGIC.to_vec();
         bytes.push(self.code());
@@ -122,10 +123,12 @@ impl Outcome {
             width,
             height,
             pixels,
+            pages,
         } = self
         {
             bytes.extend_from_slice(&width.to_le_bytes());
             bytes.extend_from_slice(&height.to_le_bytes());
+            bytes.extend_from_slice(&pages.to_le_bytes());
             bytes.extend_from_slice(pixels);
         }
         bytes
@@ -142,16 +145,18 @@ impl Outcome {
             [2] => Self::Password,
             [3] => Self::Empty,
             [4] => Self::TooLarge,
-            [0, rest @ ..] if rest.len() >= 8 => {
+            [0, rest @ ..] if rest.len() >= 12 => {
                 let width = u32::from_le_bytes([rest[0], rest[1], rest[2], rest[3]]);
                 let height = u32::from_le_bytes([rest[4], rest[5], rest[6], rest[7]]);
-                let pixels = &rest[8..];
+                let pages = u32::from_le_bytes([rest[8], rest[9], rest[10], rest[11]]);
+                let pixels = &rest[12..];
                 let fits = (1..=MOST_WIDE).contains(&width) && (1..=MOST_HIGH).contains(&height);
                 if fits && pixels.len() == (width * height * 4) as usize {
                     Self::Picture {
                         width,
                         height,
                         pixels: pixels.to_vec(),
+                        pages,
                     }
                 } else {
                     Self::Failed
@@ -163,7 +168,7 @@ impl Outcome {
 }
 
 /// The most bytes a result can take.
-const MOST_RESULT: usize = MAGIC.len() + 1 + 8 + (MOST_WIDE * MOST_HIGH * 4) as usize;
+const MOST_RESULT: usize = MAGIC.len() + 1 + 12 + (MOST_WIDE * MOST_HIGH * 4) as usize;
 
 /// A file as it was when its preview was made, from the open file: its
 /// device and inode, length, and when its contents and its details last
@@ -829,10 +834,10 @@ pub fn render_from(engine_path: &Path, reader: &mut dyn Read, extension: &str) -
 /// The engine failing to open, count, lay out or draw it is a failure,
 /// tried again later, not something the file is known to be.
 fn first_page(path: &Path) -> Outcome {
-    let page = match MupdfEngine::preview_first_page(path) {
+    let (page, pages) = match MupdfEngine::preview_first_page(path) {
         Ok(PreviewPage::Password) => return Outcome::Password,
         Ok(PreviewPage::Empty) => return Outcome::Empty,
-        Ok(PreviewPage::Page(page)) => page,
+        Ok(PreviewPage::Page(page, pages)) => (page, pages),
         Err(_) => return Outcome::Failed,
     };
     let size = page.size();
@@ -848,7 +853,12 @@ fn first_page(path: &Path) -> Outcome {
             height,
         },
     ) {
-        Ok(bitmap) => picture(bitmap.width, bitmap.height, bitmap.pixels),
+        Ok(bitmap) => picture(
+            bitmap.width,
+            bitmap.height,
+            bitmap.pixels,
+            u32::try_from(pages).unwrap_or(u32::MAX),
+        ),
         Err(_) => Outcome::Failed,
     }
 }
@@ -866,7 +876,7 @@ pub fn fitted(width: f32, height: f32) -> Option<(u32, u32, f32)> {
 }
 
 /// A picture, made smaller to fit the preview's bounds if it does not.
-fn picture(width: u32, height: u32, pixels: Vec<u8>) -> Outcome {
+fn picture(width: u32, height: u32, pixels: Vec<u8>, pages: u32) -> Outcome {
     let Some(full) = ::image::RgbaImage::from_raw(width, height, pixels) else {
         return Outcome::Failed;
     };
@@ -882,6 +892,7 @@ fn picture(width: u32, height: u32, pixels: Vec<u8>) -> Outcome {
         width: small.width(),
         height: small.height(),
         pixels: small.into_raw(),
+        pages,
     }
 }
 
@@ -922,7 +933,7 @@ fn image(bytes: &[u8], format: ImageFormat) -> Outcome {
                 if u64::from(frame.width) * u64::from(frame.height) > MOST_PIXELS {
                     return Outcome::TooLarge;
                 }
-                picture(frame.width, frame.height, frame.pixels)
+                picture(frame.width, frame.height, frame.pixels, 0)
             }
             Err(_) => Outcome::Failed,
         };
@@ -948,7 +959,7 @@ fn image(bytes: &[u8], format: ImageFormat) -> Outcome {
     full.apply_orientation(orientation);
     let full = full.into_rgba8();
     let (width, height) = full.dimensions();
-    picture(width, height, full.into_raw())
+    picture(width, height, full.into_raw(), 0)
 }
 
 /// What an error of the image crate's decoders comes to: a kind of image
@@ -981,6 +992,7 @@ mod tests {
             width: 2,
             height: 3,
             pixels: vec![7; 24],
+            pages: 3,
         };
         for outcome in [
             picture.clone(),
@@ -1000,14 +1012,15 @@ mod tests {
             width: MOST_WIDE + 1,
             height: 1,
             pixels: vec![0; (MOST_WIDE as usize + 1) * 4],
+            pages: 0,
         }
         .encode();
         for garbage in [
             b"".to_vec(),
             b"PRV".to_vec(),
-            b"PRV1".to_vec(),
-            b"PRV1\x09".to_vec(),
-            b"PRV1\x01\x00".to_vec(),
+            b"PRV2".to_vec(),
+            b"PRV2\x09".to_vec(),
+            b"PRV2\x01\x00".to_vec(),
             b"hello".to_vec(),
             long,
             short,

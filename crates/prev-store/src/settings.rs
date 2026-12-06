@@ -20,6 +20,11 @@ pub const DEFAULT_CORNER_RADIUS: f32 = 20.0;
 #[serde(default, rename_all = "kebab-case")]
 pub struct Settings {
     pub appearance: Appearance,
+    #[serde(rename = "open-in-tabs", default = "default_true")]
+    pub open_in_tabs: bool,
+    /// The recent files layout on the Start page.
+    #[serde(alias = "start_view", deserialize_with = "lenient_start_view")]
+    pub start_view: StartView,
     /// The interface's language, as a tag such as `he` or `pt-BR`, or
     /// `system` to follow the system's language.
     pub language: String,
@@ -32,6 +37,12 @@ pub struct Settings {
     /// files call it `omarchy-palette`.
     #[serde(alias = "omarchy-palette")]
     pub system_accent: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_colors"
+    )]
+    pub colors: Option<ColorChoice>,
     /// The color picked for the scheme, as "#RRGGBB", used when the system
     /// accent is off or the system has none; prev's blue when unset.
     pub accent_color: Option<String>,
@@ -80,6 +91,8 @@ pub struct Settings {
     pub assistant_mode: AssistantMode,
     /// Mac application activated by the reading bar.
     pub reading_assistant_app: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub share_apps: Vec<PathBuf>,
     /// Tools on the PDF reading bar, by name, in order. Unknown names are skipped.
     #[serde(
         default,
@@ -89,18 +102,41 @@ pub struct Settings {
     pub reading_bar: Option<ReadingBar>,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StartView {
+    #[default]
+    Grid,
+    List,
+}
+
+fn lenient_start_view<'de, D: serde::Deserializer<'de>>(d: D) -> Result<StartView, D::Error> {
+    Ok(match toml::Value::deserialize(d)?.as_str() {
+        Some("list") => StartView::List,
+        _ => StartView::Grid,
+    })
+}
+
+fn default_true() -> bool {
+    true
+}
+
 impl Default for Settings {
     fn default() -> Self {
         let locations = paths::Locations::defaults().unwrap_or(paths::Locations {
             signatures: PathBuf::from("signatures"),
             versions: PathBuf::from("versions"),
             bookmarks: PathBuf::from("bookmarks.toml"),
+            note_folders: PathBuf::from("note-folders.toml"),
         });
         Self {
             appearance: Appearance::System,
+            open_in_tabs: true,
+            start_view: StartView::Grid,
             language: SYSTEM_LANGUAGE.to_owned(),
             input_language: SYSTEM_LANGUAGE.to_owned(),
             system_accent: true,
+            colors: None,
             accent_color: None,
             auto_hide_toolbar: false,
             corner_radius: DEFAULT_CORNER_RADIUS,
@@ -117,6 +153,7 @@ impl Default for Settings {
             assistant_model: None,
             assistant_mode: AssistantMode::default(),
             reading_assistant_app: None,
+            share_apps: Vec::new(),
             reading_bar: None,
         }
     }
@@ -130,7 +167,29 @@ pub enum AssistantMode {
     SidePanel,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ColorChoice {
+    Cove,
+    System,
+    Custom,
+}
+
 impl Settings {
+    pub fn color_choice(&self) -> ColorChoice {
+        self.colors
+            .unwrap_or(if self.accent_color.is_some() && !self.system_accent {
+                ColorChoice::Custom
+            } else {
+                ColorChoice::Cove
+            })
+    }
+
+    pub fn set_color_choice(&mut self, choice: ColorChoice) {
+        self.colors = Some(choice);
+        self.system_accent = choice == ColorChoice::System;
+    }
+
     pub fn uses_assistant_panel(&self) -> bool {
         !cfg!(target_os = "macos") || self.assistant_mode == AssistantMode::SidePanel
     }
@@ -142,6 +201,18 @@ impl Settings {
 pub struct ReadingBar {
     pub left: Vec<String>,
     pub right: Vec<String>,
+}
+
+fn lenient_colors<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<ColorChoice>, D::Error> {
+    let value = Option::<toml::Value>::deserialize(deserializer)?;
+    Ok(match value.as_ref().and_then(toml::Value::as_str) {
+        Some("cove") => Some(ColorChoice::Cove),
+        Some("system") => Some(ColorChoice::System),
+        Some("custom") => Some(ColorChoice::Custom),
+        _ => None,
+    })
 }
 
 fn lenient_reading_bar<'de, D: serde::Deserializer<'de>>(
@@ -237,6 +308,7 @@ impl Settings {
             signatures: self.signatures.clone(),
             versions: self.versions.clone(),
             bookmarks: self.bookmarks.clone(),
+            note_folders: self.bookmarks.with_file_name("note-folders.toml"),
         }
     }
 }
@@ -344,6 +416,28 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn start_view_defaults_to_grid_and_persists_list() {
+        assert_eq!(
+            toml::from_str::<Settings>("").unwrap().start_view,
+            StartView::Grid
+        );
+        for value in ["\"gallery\"", "3", "{ mode = \"list\" }"] {
+            let settings = toml::from_str::<Settings>(&format!("start-view = {value}")).unwrap();
+            assert_eq!(settings.start_view, StartView::Grid);
+        }
+        let settings = Settings {
+            start_view: StartView::List,
+            ..Settings::default()
+        };
+        let text = toml::to_string(&settings).unwrap();
+        assert!(text.contains("start-view = \"list\""));
+        assert_eq!(
+            toml::from_str::<Settings>(&text).unwrap().start_view,
+            StartView::List
+        );
+    }
 
     #[test]
     fn assistant_mode_defaults_for_existing_settings_and_round_trips() {
@@ -650,5 +744,70 @@ mod reading_bar_tests {
     fn standard_layout_writes_no_key() {
         let text = toml::to_string(&Settings::default()).unwrap();
         assert!(!text.contains("reading-bar"));
+    }
+}
+
+#[cfg(test)]
+mod color_tests {
+    use super::*;
+
+    #[test]
+    fn color_choice_migrates_and_keeps_rollback_fields() {
+        for (legacy, expected) in [
+            ("system-accent = true", ColorChoice::Cove),
+            ("system-accent = false", ColorChoice::Cove),
+            (
+                r##"system-accent = false
+accent-color = "#43A047""##,
+                ColorChoice::Custom,
+            ),
+            (
+                r##"system-accent = true
+accent-color = "#43A047""##,
+                ColorChoice::Cove,
+            ),
+        ] {
+            let mut settings: Settings = toml::from_str(legacy).unwrap();
+            assert_eq!(settings.color_choice(), expected);
+            let original_accent = settings.accent_color.clone();
+            for choice in [ColorChoice::Cove, ColorChoice::System, ColorChoice::Custom] {
+                settings.set_color_choice(choice);
+                let saved = toml::to_string(&settings).unwrap();
+                let reopened: Settings = toml::from_str(&saved).unwrap();
+                assert_eq!(reopened.color_choice(), choice);
+                assert_eq!(reopened.system_accent, choice == ColorChoice::System);
+                assert_eq!(reopened.accent_color, original_accent);
+                assert!(saved.contains("system-accent = "));
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_colors_value_preserves_other_settings() {
+        for raw in [
+            r#"
+colors = "ocean"
+language = "fr"
+open-in-tabs = false
+"#,
+            r#"
+colors = 42
+language = "fr"
+open-in-tabs = false
+"#,
+        ] {
+            let mut settings: Settings = toml::from_str(raw).unwrap();
+            assert_eq!(settings.colors, None);
+            assert_eq!(settings.color_choice(), ColorChoice::Cove);
+            assert_eq!(settings.language, "fr");
+            assert!(!settings.open_in_tabs);
+
+            settings.animations = !settings.animations;
+            let saved = toml::to_string(&settings).unwrap();
+            let reopened: Settings = toml::from_str(&saved).unwrap();
+            assert_eq!(reopened.language, "fr");
+            assert!(!reopened.open_in_tabs);
+            assert_eq!(reopened.color_choice(), ColorChoice::Cove);
+        }
     }
 }

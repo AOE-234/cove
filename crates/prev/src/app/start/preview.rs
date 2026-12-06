@@ -28,10 +28,10 @@ pub(in crate::app) use prev::preview_helper::{MOST_HIGH, MOST_WIDE};
 pub(in crate::app) const AT_ONCE: usize = 1;
 
 /// How many previews are kept, for the life of the app.
-const KEPT: usize = 64;
+const KEPT: usize = 50;
 
 /// The most bytes of pixels the kept previews may hold together.
-const KEPT_BYTES: usize = 4 * 1024 * 1024;
+const KEPT_BYTES: usize = KEPT * (MOST_WIDE * MOST_HIGH * 4) as usize;
 
 /// How long after a preview could not be made for a file, as it is, it is
 /// tried again, if its row is still shown.
@@ -137,7 +137,7 @@ pub(in crate::app) fn worth_trying(path: &Path, len: u64) -> bool {
 #[derive(Clone, Debug)]
 pub(crate) enum Made {
     /// The preview of the file.
-    Picture(Handle, preview_helper::Fingerprint),
+    Picture(Handle, preview_helper::Fingerprint, u32),
     /// The file has no preview, as it is: it is of a kind not previewed,
     /// needs a password or is empty. It keeps its tile.
     Tile,
@@ -157,7 +157,8 @@ impl Made {
                 width,
                 height,
                 pixels,
-            } => Self::Picture(Handle::from_rgba(width, height, pixels), hash),
+                pages,
+            } => Self::Picture(Handle::from_rgba(width, height, pixels), hash, pages),
             Outcome::Failed | Outcome::TooLarge => Self::Failed,
             Outcome::Unsupported | Outcome::Password | Outcome::Empty => Self::Tile,
         }
@@ -168,6 +169,7 @@ impl Made {
 pub(in crate::app) struct Picture {
     pub handle: Handle,
     pub hash: preview_helper::Fingerprint,
+    pub pages: u32,
 }
 
 /// The previews made, the one being made and those waiting their turn.
@@ -389,11 +391,18 @@ impl Previews {
         }
         let key = of.unwrap_or(asked);
         match made {
-            Made::Picture(handle, hash) => {
+            Made::Picture(handle, hash, pages) => {
                 // Only a preview no larger than its slot is kept.
                 let small = pixel_size(&handle)
                     .is_some_and(|(width, height)| width <= MOST_WIDE && height <= MOST_HIGH);
-                self.keep(key, small.then_some(Picture { handle, hash }));
+                self.keep(
+                    key,
+                    small.then_some(Picture {
+                        handle,
+                        hash,
+                        pages,
+                    }),
+                );
             }
             Made::Tile => self.keep(key, None),
             Made::Failed => {
@@ -554,19 +563,6 @@ pub(in crate::app) fn recheck(
             let _ = sender.send(keys);
         });
     async move { receiver.await.unwrap_or_default() }
-}
-
-/// The preview of the file at `path` made in this process, without a
-/// helper, as the helper makes it: for pictures of the start window.
-#[cfg(test)]
-pub(in crate::app) fn render_here(path: &Path) -> Made {
-    let Ok(mut file) = std::fs::File::open(path) else {
-        return Made::Failed;
-    };
-    Made::from(
-        preview_helper::render_from(path, &mut file, &extension(path)),
-        None,
-    )
 }
 
 #[cfg(test)]

@@ -148,14 +148,7 @@ drag-file-pages = Sivut
 drag-file-one-page = { $name } (sivu { $page })
 drag-file-page-range = { $name } (sivut { $first }–{ $last })
 drag-file-image = Kuva
-drop-pdf-title = Lisätäänkö tähän asiakirjaan?
-drop-pdf-body = Lisätäänkö ”{ $name }” tämän asiakirjan loppuun vai avataanko se omaan ikkunaansa?
-drop-pdfs-body = { $count ->
-    [one] Lisätäänkö tämä PDF-tiedosto tämän asiakirjan loppuun vai avataanko se omaan ikkunaansa?
-   *[other] Lisätäänkö nämä { $count } PDF-tiedostoa tämän asiakirjan loppuun vai avataanko ne omiin ikkunoihinsa?
 }
-drop-pdf-add = Lisää loppuun
-drop-pdf-open = Avaa erikseen
 
 ## PDF window
 
@@ -319,13 +312,7 @@ pages-export-stopped = vieminen keskeytyi
 
 ## Start window
 
-app-start-hint = Avaa tai pudota tähän PDF-, kuva-, SVG- tai Markdown-tiedosto.
 app-start-open = Avaa…
-app-start-recent = Viimeisimmät
-app-start-show-all = Näytä kaikki
-app-start-recent-files = Viimeisimmät tiedostot
-app-start-search = Hae viimeisimmistä tiedostoista
-app-start-no-matches = Ei osumia
 app-changed-while-opening = Tiedosto muuttui avaamisen aikana, joten se ei ehkä ole se tiedosto, jonka esikatselu näytti.
 app-title-dev = { $title } (kehitys)
 app-viewer-missing = { $kind }: tätä katseluohjelmaa ei ole vielä tehty.
@@ -872,3 +859,36 @@ assistant-problem-other = { $model } ei vastannut: { $message }
 
 pdf-look-up = Hae sanakirjasta ”{ $text }”
 pdf-open-link = Avaa linkki
+
+app-start-filter = Search recents…
+app-start-heading = Recents
+app-start-view-grid = Grid
+app-start-view-list = List
+app-start-kind-all = All
+app-start-kind-pdfs = PDFs
+app-start-kind-photos = Photos
+app-start-kind-markdown = Markdown
+app-start-type-pdf = PDF
+app-start-type-photo = Photo
+app-start-type-markdown = Markdown
+app-start-type-other = File
+app-start-drop-cue = Drop files anywhere to open
+app-start-clear = Clear Recents
+app-start-clear-title = Clear recent files?
+app-start-clear-body = This empties Cove’s recent files and File › Open Recent. Your files aren’t touched.
+app-start-clear-confirm = Clear
+app-start-menu-open = Open
+app-start-menu-reveal = Show in Finder
+app-start-menu-remove = Remove from Recents
+app-start-no-match = No recent files match “{ $query }”
+app-start-clear-filter = Clear Search
+app-start-modified = Modified { $date }
+app-start-welcome = Welcome to Cove
+app-start-subtitle = Read and mark up PDFs, photos and Markdown.
+app-start-open-file = Open File…
+app-start-drop-here = Drop to open
+app-start-drop-kinds = PDFs, photos and Markdown
+app-start-key-open = Open
+app-start-key-settings = Settings
+app-start-cleared = No recent files
+app-start-yesterday = Yesterday

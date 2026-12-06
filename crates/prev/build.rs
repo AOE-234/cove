@@ -1,5 +1,8 @@
 //! Rebuilds prev when its translations change, and records the commit
-//! and time it is built from. On Windows, also embeds version metadata.
+//! and time it is built from for its version line. On Windows, also puts
+//! prev's icon and version details into prev.exe, for Explorer, the
+//! taskbar and Alt+Tab; other systems take their icons from the desktop
+//! entry.
 
 fn git(args: &[&str]) -> Option<String> {
     std::process::Command::new("git")
@@ -97,6 +100,7 @@ fn main() {
     for path in watched.iter().filter(|path| path.exists()) {
         println!("cargo:rerun-if-changed={}", path.display());
     }
+    println!("cargo:rerun-if-changed=../../packaging/windows/prev.ico");
     // The translations are embedded when prev compiles; a new or changed
     // language file must rebuild it.
     println!("cargo:rerun-if-changed=../../i18n");
@@ -107,6 +111,7 @@ fn main() {
     }
     let mut resource = winresource::WindowsResource::new();
     resource
+        .set_icon("../../packaging/windows/prev.ico")
         .set("ProductName", "prev")
         .set("FileDescription", "prev, a document and image viewer")
         .set("CompanyName", "Scramble Tools")
@@ -116,6 +121,6 @@ fn main() {
         )
         .set("OriginalFilename", "prev.exe");
     if let Err(error) = resource.compile() {
-        panic!("could not embed executable version metadata: {error}");
+        panic!("could not embed prev's icon: {error}");
     }
 }

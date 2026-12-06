@@ -41,7 +41,7 @@ fn survey_window(width: f32) -> App {
 }
 
 fn pdf_message(app: &mut App, message: pdf_window::Message) {
-    app.deliver(vec![Message::Pdf(app.id, message)]);
+    app.deliver(vec![Message::Pdf(app.doc(), message)]);
     app.settle(vec![]);
 }
 
@@ -86,7 +86,7 @@ fn press_key(app: &mut App, named: keyboard::key::Named, modifiers: Modifiers) {
 }
 
 fn document_path(app: &App) -> PathBuf {
-    let Content::Document(document) = &app.prev.windows[&app.id].content else {
+    let Content::Document(document) = &app.prev.windows[&app.id].active_tab().content else {
         panic!("no document")
     };
     document.path.clone()
@@ -154,12 +154,9 @@ fn note_escape_done_delete_and_outside_click_discard_blank_drafts_or_keep_text()
             "done" => toolbar_click_label(&mut app, "Done"),
             "outside" => toolbar_click(&mut app, outside),
             _ => {
-                let header = label_bounds(&mut app, "Note").unwrap();
                 let done = label_bounds(&mut app, "Done").unwrap();
-                toolbar_click(
-                    &mut app,
-                    iced::Point::new(done.x + done.width - 1., header.center_y()),
-                );
+                let trash = iced::Point::new(done.x + done.width - 1., done.y - 134.);
+                toolbar_click(&mut app, trash);
             }
         }
         let viewer = app.pdf().viewer().unwrap();
@@ -551,7 +548,9 @@ fn settings_show_only_controls_for_the_selected_mac_mode() {
         "System",
         "Light",
         "Dark",
-        "Use the system accent color",
+        "Cove",
+        "System Accent",
+        "Custom",
         "Animations",
         "Show previews of recent files",
     ] {
@@ -566,7 +565,7 @@ fn settings_show_only_controls_for_the_selected_mac_mode() {
     }
     settings_tab(&mut app, SettingsTab::Assistant);
     for label in [
-        "Open a Mac app",
+        "Separate AI app",
         "Built-in side panel",
         "No app chosen",
         "Choose…",
@@ -585,13 +584,14 @@ fn settings_show_only_controls_for_the_selected_mac_mode() {
     assert!(label_bounds(&mut app, "Add a model").is_some());
     assert!(label_bounds(&mut app, "No app chosen").is_none());
     assert!(label_bounds(&mut app, "Choose…").is_none());
-    toolbar_click_label(&mut app, "Open a Mac app");
+    toolbar_click_label(&mut app, "Separate AI app");
     assert_eq!(app.prev.settings.assistant_mode, AssistantMode::ExternalApp);
     assert!(label_bounds(&mut app, "Add a model").is_none());
 }
 
 fn assistant_open(app: &App) -> bool {
     app.prev.windows[&app.id]
+        .active_tab()
         .assistant
         .as_ref()
         .is_some_and(|panel| panel.open)
@@ -614,7 +614,7 @@ fn coral_count(image: &::image::RgbaImage, region: Rectangle, dark: bool) -> usi
 
 #[test]
 fn assistant_routes_each_document_type_and_paints_coral_only_for_open_panel() {
-    type AssistantRoute = (&'static str, fn(&Path), fn(window::Id) -> Message);
+    type AssistantRoute = (&'static str, fn(&Path), fn(DocId) -> Message);
     let routes: [AssistantRoute; 3] = [
         ("Reading.pdf", five_pages, |id| {
             Message::Pdf(id, pdf_window::Message::OpenReadingAssistant)
@@ -636,7 +636,7 @@ fn assistant_routes_each_document_type_and_paints_coral_only_for_open_panel() {
         let mut app = App::open(name, write);
         app.frame(TITLE_BAR, Size::new(1300., 700.), false);
         preferences(&mut app);
-        let id = app.id;
+        let id = app.doc();
         let region = Rectangle::new(iced::Point::ORIGIN, Size::new(1300., 56.));
         // Receive the toolbar command without polling the native app picker.
         let picker = app.prev.update(assistant(id));
@@ -770,7 +770,7 @@ fn marking_strip_exposes_eight_tools_and_removes_color_choices_for_note_and_eras
     app.frame(TITLE_BAR, Size::new(350., 700.), false);
     // Extra tools remain reachable at narrow width, with their labels.
     app.deliver(vec![Message::Pdf(
-        app.id,
+        app.doc(),
         pdf_window::Message::Overflow(Some(pdf_window::Bar::Markup)),
     )]);
     app.settle(vec![]);

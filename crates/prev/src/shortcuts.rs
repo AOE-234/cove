@@ -7,6 +7,12 @@ use iced::keyboard::{Key, Modifiers, key::Named};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Open,
+    NewWindow,
+    NewTab,
+    CloseWholeWindow,
+    NextTab,
+    PreviousTab,
+    SelectTab(u8),
     CloseWindow,
     Quit,
     Settings,
@@ -59,11 +65,41 @@ const NONE: u8 = 0;
 const CTRL: u8 = 1;
 const SHIFT: u8 = 2;
 const ALT: u8 = 4;
+const MAC_CONTROL: u8 = 8;
 
 /// The default shortcuts: (modifiers, key, action); modifiers must match
 /// exactly. The first for each action is the one menus and hints show.
 const TABLE: &[(u8, Chord, Action)] = &[
     (CTRL, Chord::Character("o"), Action::Open),
+    (CTRL, Chord::Character("n"), Action::NewWindow),
+    (CTRL, Chord::Character("t"), Action::NewTab),
+    (
+        CTRL | SHIFT,
+        Chord::Character("w"),
+        Action::CloseWholeWindow,
+    ),
+    #[cfg(target_os = "macos")]
+    (MAC_CONTROL, Chord::Named(Named::Tab), Action::NextTab),
+    #[cfg(target_os = "macos")]
+    (
+        MAC_CONTROL | SHIFT,
+        Chord::Named(Named::Tab),
+        Action::PreviousTab,
+    ),
+    #[cfg(not(target_os = "macos"))]
+    (CTRL, Chord::Named(Named::Tab), Action::NextTab),
+    #[cfg(not(target_os = "macos"))]
+    (CTRL | SHIFT, Chord::Named(Named::Tab), Action::PreviousTab),
+    (CTRL | SHIFT, Chord::Character("]"), Action::NextTab),
+    (CTRL | SHIFT, Chord::Character("["), Action::PreviousTab),
+    (CTRL, Chord::Character("1"), Action::SelectTab(1)),
+    (CTRL, Chord::Character("2"), Action::SelectTab(2)),
+    (CTRL, Chord::Character("3"), Action::SelectTab(3)),
+    (CTRL, Chord::Character("4"), Action::SelectTab(4)),
+    (CTRL, Chord::Character("5"), Action::SelectTab(5)),
+    (CTRL, Chord::Character("6"), Action::SelectTab(6)),
+    (CTRL, Chord::Character("7"), Action::SelectTab(7)),
+    (CTRL, Chord::Character("8"), Action::SelectTab(8)),
     (CTRL, Chord::Character("w"), Action::CloseWindow),
     (CTRL, Chord::Character("q"), Action::Quit),
     (CTRL, Chord::Character(","), Action::Settings),
@@ -112,6 +148,19 @@ const TABLE: &[(u8, Chord, Action)] = &[
 /// closes and cancels, so it stays on Escape.
 pub const NAMES: &[(Action, &str)] = &[
     (Action::Open, "open"),
+    (Action::NewWindow, "new-window"),
+    (Action::NewTab, "new-tab"),
+    (Action::CloseWholeWindow, "close-whole-window"),
+    (Action::NextTab, "next-tab"),
+    (Action::PreviousTab, "previous-tab"),
+    (Action::SelectTab(1), "select-tab-1"),
+    (Action::SelectTab(2), "select-tab-2"),
+    (Action::SelectTab(3), "select-tab-3"),
+    (Action::SelectTab(4), "select-tab-4"),
+    (Action::SelectTab(5), "select-tab-5"),
+    (Action::SelectTab(6), "select-tab-6"),
+    (Action::SelectTab(7), "select-tab-7"),
+    (Action::SelectTab(8), "select-tab-8"),
     (Action::CloseWindow, "close-window"),
     (Action::Quit, "quit"),
     (Action::Settings, "settings"),
@@ -183,6 +232,11 @@ impl Binding {
         self.modifiers & CTRL != 0
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn control(&self) -> bool {
+        self.modifiers & MAC_CONTROL != 0
+    }
+
     pub fn shift(&self) -> bool {
         self.modifiers & SHIFT != 0
     }
@@ -220,7 +274,12 @@ impl Binding {
     /// Written as the settings file takes it, such as "Ctrl+Shift+E".
     fn written(&self) -> String {
         let mut text = String::new();
-        for (bit, name) in [(CTRL, "Ctrl+"), (ALT, "Alt+"), (SHIFT, "Shift+")] {
+        for (bit, name) in [
+            (CTRL, "Ctrl+"),
+            (MAC_CONTROL, "MacControl+"),
+            (ALT, "Alt+"),
+            (SHIFT, "Shift+"),
+        ] {
             if self.modifiers & bit != 0 {
                 text.push_str(name);
             }
@@ -249,6 +308,7 @@ impl Binding {
         for part in rest.split('+').filter(|part| !part.trim().is_empty()) {
             modifiers |= match part.trim().to_lowercase().as_str() {
                 "ctrl" | "control" | "cmd" | "command" | "⌘" => CTRL,
+                "maccontrol" | "⌃" if cfg!(target_os = "macos") => MAC_CONTROL,
                 "shift" | "⇧" => SHIFT,
                 "alt" | "option" | "opt" | "⌥" => ALT,
                 other => return Err(format!("“{other}” is not a modifier")),
@@ -427,17 +487,13 @@ fn build(keys: &toml::Table, system: &str) -> (Vec<(Binding, Action)>, Vec<Strin
 }
 
 fn modifier_bits(modifiers: Modifiers) -> Option<u8> {
-    // The key that is not the command key (the logo key outside macOS,
-    // Control on it) belongs to the system.
-    let other = if cfg!(target_os = "macos") {
-        modifiers.control()
-    } else {
-        modifiers.logo()
-    };
-    if other {
+    if !cfg!(target_os = "macos") && modifiers.logo() {
         return None;
     }
     let mut bits = NONE;
+    if cfg!(target_os = "macos") && modifiers.control() {
+        bits |= MAC_CONTROL;
+    }
     if modifiers.command() {
         bits |= CTRL;
     }
@@ -466,6 +522,22 @@ pub fn binding(action: Action) -> Option<Binding> {
         .map(|(binding, _)| binding.clone())
 }
 
+/// All shortcuts to register for native tab switching.
+#[cfg(target_os = "macos")]
+pub fn bindings(action: Action) -> Vec<Binding> {
+    keymap()
+        .iter()
+        .filter(|(_, bound)| *bound == action)
+        .map(|(binding, _)| binding.clone())
+        .collect()
+}
+
+impl Action {
+    pub fn switches_tabs(self) -> bool {
+        matches!(self, Self::NextTab | Self::PreviousTab | Self::SelectTab(_))
+    }
+}
+
 /// The shortcut for `action` as the platform writes it: "Ctrl+Shift+S",
 /// or "⇧⌘S" on macOS. `None` when no shortcut is set for it.
 pub fn label(action: Action) -> Option<String> {
@@ -480,13 +552,13 @@ fn platform_label(label: &str) -> String {
         return label.to_owned();
     }
     let (mut modifiers, mut key) = (String::new(), label);
-    for (name, symbol) in [("Alt+", "⌥"), ("Shift+", "⇧")] {
+    for (name, symbol) in [("MacControl+", "⌃"), ("Alt+", "⌥"), ("Shift+", "⇧")] {
         if key.contains(name) {
             modifiers.push_str(symbol);
         }
     }
     let command = key.starts_with("Ctrl+");
-    for name in ["Ctrl+", "Alt+", "Shift+"] {
+    for name in ["Ctrl+", "MacControl+", "Alt+", "Shift+"] {
         key = key.strip_prefix(name).unwrap_or(key);
     }
     if command {

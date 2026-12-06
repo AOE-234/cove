@@ -16,7 +16,7 @@ use prev::markdown::{self, MarkdownWindow};
 use prev::pdf::window::{self as pdf_window, Effect, PdfWindow};
 use prev::saving::SaveState;
 use prev::shortcuts::{self, Action};
-use prev::ui::button::{self, Kind};
+use prev::ui::button::{self, Kind as ButtonKind};
 use prev::ui::component::Backdrop;
 use prev::ui::dir::row;
 use prev::ui::{Icon, Type, component, icon, style};
@@ -41,8 +41,40 @@ mod rename_tests;
 #[cfg(all(test, unix))]
 mod save_tests;
 mod settings_view;
+#[path = "ui/tab_keep.rs"]
+mod tab_keep;
+mod tab_open;
+#[path = "ui/tabs.rs"]
+mod tabs;
+use tab_open::OpenFrom;
 mod start;
 mod tools;
+
+// Iced's render-result filter runs before update, without access to Prev.
+// Only a document drawn in a live window can scope a paced redraw.
+#[cfg(target_os = "macos")]
+thread_local! {
+    static PACED_DOCS: std::cell::RefCell<BTreeMap<window::Id, DocId>> =
+        const { std::cell::RefCell::new(BTreeMap::new()) };
+}
+
+#[cfg(target_os = "macos")]
+fn remember_paced_doc(id: window::Id, doc: DocId) {
+    PACED_DOCS.with_borrow_mut(|docs| docs.insert(id, doc));
+}
+
+#[cfg(target_os = "macos")]
+fn forget_paced_window(id: window::Id) {
+    PACED_DOCS.with_borrow_mut(|docs| docs.remove(&id));
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn paced_window(doc: DocId) -> Option<window::Id> {
+    PACED_DOCS.with_borrow(|docs| {
+        docs.iter()
+            .find_map(|(&id, &active)| (active == doc).then_some(id))
+    })
+}
 
 /// The app id desktops match windows and launchers by: prev.run
 /// reversed. Inside the Flatpak it is the Flatpak's own, which takes three
@@ -56,12 +88,13 @@ fn app_id() -> String {
     }
 }
 
-/// The document window of `windows` showing the file at `path`, if any:
+/// The tab in `windows` showing the file at `path`, if any:
 /// as its document, as its in-flight rename destination, or among its images.
-fn showing(windows: &BTreeMap<window::Id, Window>, path: &Path) -> Option<window::Id> {
+fn showing(windows: &BTreeMap<window::Id, Window>, path: &Path) -> Option<DocId> {
     windows
-        .iter()
-        .find_map(|(id, window)| match &window.content {
+        .values()
+        .flat_map(|window| &window.tabs)
+        .find_map(|tab| match &tab.content {
             Content::Document(document)
                 if document.path == path
                     || document
@@ -78,7 +111,7 @@ fn showing(windows: &BTreeMap<window::Id, Window>, path: &Path) -> Option<window
                         .as_ref()
                         .is_some_and(|images| images.paths().any(|shown| shown == path)) =>
             {
-                Some(*id)
+                Some(tab.id)
             }
             _ => None,
         })
@@ -87,22 +120,25 @@ fn showing(windows: &BTreeMap<window::Id, Window>, path: &Path) -> Option<window
 /// The files the document windows of `windows` show, in window order.
 #[cfg(target_os = "macos")]
 fn shown_documents(windows: &BTreeMap<window::Id, Window>) -> impl Iterator<Item = &Path> {
-    windows.values().flat_map(|window| {
-        let (path, pending, images) = match &window.content {
-            Content::Document(document) => (
-                Some(document.path.as_path()),
-                document
-                    .pdf
-                    .as_deref()
-                    .and_then(PdfWindow::pending_rename_target),
-                document.images.as_deref(),
-            ),
-            Content::Start(_) => (None, None, None),
-        };
-        path.into_iter()
-            .chain(pending)
-            .chain(images.into_iter().flat_map(|images| images.paths()))
-    })
+    windows
+        .values()
+        .flat_map(|window| &window.tabs)
+        .flat_map(|tab| {
+            let (path, pending, images) = match &tab.content {
+                Content::Document(document) => (
+                    Some(document.path.as_path()),
+                    document
+                        .pdf
+                        .as_deref()
+                        .and_then(PdfWindow::pending_rename_target),
+                    document.images.as_deref(),
+                ),
+                Content::Start(_) => (None, None, None),
+            };
+            path.into_iter()
+                .chain(pending)
+                .chain(images.into_iter().flat_map(|images| images.paths()))
+        })
 }
 
 /// How long a notice shows before it goes away by itself.
@@ -113,14 +149,16 @@ const CLOSE_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 #[cfg(target_os = "macos")]
 struct ShareWait {
-    window: window::Id,
+    doc: DocId,
+    requested_path: PathBuf,
+    path: PathBuf,
     ticket: u64,
     checking_disk: bool,
 }
 
 pub struct Prev {
-    /// The window that started the drag under way, told how it ends.
-    drag_origin: Option<window::Id>,
+    /// The tab that started the drag under way, told how it ends.
+    drag_origin: Option<DocId>,
     #[cfg(target_os = "macos")]
     reading_app_picker: bool,
     /// Whether Ctrl (Control on macOS) is held, which puts drops in the
@@ -128,27 +166,23 @@ pub struct Prev {
     /// window's images.
     control: bool,
     windows: BTreeMap<window::Id, Window>,
+    next_doc: u64,
     /// The recent files the start window lists, newest first.
     #[cfg(target_os = "macos")]
     recent_files: Vec<start::RecentFile>,
-    /// Whether the last read of the recent files stopped with enough for
-    /// the compact view, so the full list reads them again.
-    #[cfg(target_os = "macos")]
-    recent_cut: bool,
     /// Reads of the recent files started, so that only the latest is used.
     #[cfg(target_os = "macos")]
     recent_reads: u64,
-    /// A read of the recent files under way, and how many files it looks
-    /// for; no other starts until it ends.
+    /// A read of the recent files is under way.
     #[cfg(target_os = "macos")]
-    recent_slow: Option<usize>,
+    recent_slow: bool,
     /// The recent files were asked for again while that read was under way.
     #[cfg(target_os = "macos")]
     recent_again: bool,
     /// The recent files' previews, made and to be made.
     previews: start::preview::Previews,
     #[cfg(target_os = "macos")]
-    checking_clicks: BTreeMap<PathBuf, (start::preview::Key, prev::preview_helper::Fingerprint)>,
+    checking_clicks: BTreeMap<PathBuf, preview_open::Click>,
     #[cfg(target_os = "macos")]
     checked_open: Option<preview_open::Opening>,
     /// The files the document windows showed after the last update.
@@ -188,9 +222,9 @@ pub struct Prev {
     theme: Theme,
     /// Documents still being written after their windows closed.
     pending_saves: usize,
-    /// Windows that close once their edits are written, with the number
-    /// of the wait, which its time limit names.
-    closing: BTreeMap<window::Id, u64>,
+    /// Tabs being saved for a window close or Quit.
+    closing: BTreeMap<DocId, CloseWait>,
+    close_prompts: BTreeMap<DocId, Scope>,
     close_waits: u64,
     /// Quit was chosen: prev ends once every window's edits are written.
     quitting: bool,
@@ -212,6 +246,7 @@ pub struct Prev {
     keyboard_rtl: Option<bool>,
     /// The window that last had the focus, which menu bar items act on.
     focused: Option<window::Id>,
+    focus_order: Vec<window::Id>,
     /// Agents waiting to be allowed to control prev, and the ones turned
     /// away.
     agents: agents::Agents,
@@ -219,9 +254,9 @@ pub struct Prev {
     settings_tab: settings_view::SettingsTab,
     /// The model being added in Settings' Assistant tab.
     model_form: assistant::ModelForm,
-    /// The notices each window showed after the last update, so new ones
+    /// The notices each tab held after the last update, so new ones
     /// get their timer.
-    notices_seen: BTreeMap<window::Id, Vec<String>>,
+    notices_seen: BTreeMap<DocId, Vec<String>>,
     /// Storage paths as typed in the settings dialog, before applying.
     storage_drafts: [String; 3],
     /// Why a typed or chosen path was refused, per storage row.
@@ -346,7 +381,7 @@ fn may_keep(window: &Window) -> Option<u64> {
 /// allows; every other window starts afresh at the top, as the installed
 /// build always did.
 fn keep_scrolling(window: &Window) -> Option<u64> {
-    let Content::Document(Document { pdf: Some(pdf), .. }) = &window.content else {
+    let Content::Document(Document { pdf: Some(pdf), .. }) = &window.active_tab().content else {
         return None;
     };
     pdf.place_to_keep()
@@ -359,61 +394,125 @@ fn shown_path(path: &std::path::Path) -> String {
         .into_owned()
 }
 
-struct Window {
+/// An open document, wherever it is shown. Never reused during a run.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(transparent)]
+pub struct DocId(u64);
+
+struct Tab {
+    id: DocId,
     content: Content,
-    fullscreen: bool,
     notice: Option<String>,
     #[cfg(target_os = "macos")]
     preview_open: Option<preview_open::Opening>,
     #[cfg(target_os = "macos")]
     preview_notice: Option<String>,
-    /// The `wl_surface`, window or content view pointer, used to match
-    /// drag events to windows.
+    assistant: Option<assistant::Panel>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Reading,
+    Viewer,
+    Single,
+}
+
+impl Kind {
+    fn of(content: &Content) -> Self {
+        match content {
+            Content::Document(Document { pdf: Some(pdf), .. }) if !pdf.is_image_mode() => {
+                Self::Reading
+            }
+            Content::Document(Document {
+                images: Some(_), ..
+            })
+            | Content::Document(Document {
+                markdown: Some(_), ..
+            }) => Self::Viewer,
+            _ => Self::Single,
+        }
+    }
+}
+
+struct Window {
+    // A live window always has at least one tab, and active indexes it.
+    tabs: Vec<Tab>,
+    active: usize,
+    kind: Kind,
+    fullscreen: bool,
+    /// The native surface pointer, used to match drag events to windows.
     surface: Option<usize>,
     drag_hover: bool,
-    /// The settings dialog, shown over this window.
+    drag_accepted: bool,
+    strip: tabs::Strip,
+    closing_native: bool,
+    confirmed_photo_closes: Vec<DocId>,
+    device_scale: f32,
+    pointer_inside: bool,
+    native_open: bool,
+    focus_on_open: bool,
     settings_open: bool,
-    /// The window's size, for telling when the pointer leaves it.
     size: Size,
-    /// The assistant panel, when open, with the window's chat.
-    assistant: Option<assistant::Panel>,
-    /// The height of the system title bar over the window's content, which
-    /// prev leaves room for in its chrome color: on macOS, where the bar is
-    /// transparent; zero elsewhere and in full screen.
+    /// The height of the system title bar over the window's content.
     title_bar: f32,
 }
 
 impl Window {
-    /// A window showing `content` at `size`, as it opens.
-    fn new(content: Content, size: Size) -> Self {
+    fn new(tab: Tab, size: Size) -> Self {
         Self {
-            content,
+            kind: Kind::of(&tab.content),
+            tabs: vec![tab],
+            active: 0,
             fullscreen: false,
-            notice: None,
-            #[cfg(target_os = "macos")]
-            preview_open: None,
-            #[cfg(target_os = "macos")]
-            preview_notice: None,
             surface: None,
             drag_hover: false,
+            drag_accepted: false,
+            strip: tabs::Strip::default(),
+            closing_native: false,
+            confirmed_photo_closes: Vec::new(),
+            device_scale: 1.0,
+            pointer_inside: true,
+            native_open: false,
+            focus_on_open: false,
             settings_open: false,
             size,
-            assistant: None,
             title_bar: 0.0,
         }
     }
 
-    #[cfg(target_os = "macos")]
-    fn pdf_chrome(&self) -> bool {
-        matches!(
-            self.content,
-            Content::Document(Document { pdf: Some(_), .. })
-        )
+    fn active_tab(&self) -> &Tab {
+        &self.tabs[self.active]
     }
 
-    /// Notes whether the window is full screen, for its toolbar's button.
+    fn active_tab_mut(&mut self) -> &mut Tab {
+        &mut self.tabs[self.active]
+    }
+
+    fn pdf_chrome(&self) -> bool {
+        self.kind == Kind::Reading
+    }
+
     fn show_fullscreen(&mut self, fullscreen: bool) {
         self.fullscreen = fullscreen;
+        for tab in &mut self.tabs {
+            tab.set_fullscreen(fullscreen);
+        }
+    }
+}
+
+impl Tab {
+    fn set_fullscreen(&mut self, fullscreen: bool) {
         if let Content::Document(document) = &mut self.content {
             if let Some(pdf) = document.pdf.as_mut() {
                 pdf.set_fullscreen(fullscreen);
@@ -426,11 +525,60 @@ impl Window {
             }
         }
     }
+
+    fn set_pointer_inside(&mut self, inside: bool) {
+        if let Content::Document(document) = &mut self.content {
+            if let Some(pdf) = document.pdf.as_mut() {
+                pdf.set_pointer_inside(inside);
+            }
+            if let Some(images) = document.images.as_mut() {
+                images.set_pointer_inside(inside);
+            }
+            if let Some(markdown) = document.markdown.as_mut() {
+                markdown.set_pointer_inside(inside);
+            }
+        }
+    }
+
+    fn set_pdf_active(&mut self, active: bool) {
+        if let Content::Document(document) = &mut self.content
+            && let Some(pdf) = document.pdf.as_mut()
+        {
+            pdf.set_tab_active(active);
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    Tab,
+    Window(window::Id),
+    Quit,
+}
+
+struct CloseWait {
+    ticket: u64,
+    scope: Scope,
 }
 
 enum Content {
     Start(start::Start),
     Document(Document),
+}
+
+impl Content {
+    fn title(&self) -> String {
+        match self {
+            Self::Document(document) => {
+                let path = document.shown_path();
+                path.file_name().map_or_else(
+                    || path.display().to_string(),
+                    |name| name.to_string_lossy().into_owned(),
+                )
+            }
+            Self::Start(_) => "Cove".to_owned(),
+        }
+    }
 }
 
 struct Document {
@@ -468,10 +616,11 @@ impl Content {
 #[derive(Debug, Clone)]
 pub enum Message {
     External(External),
+    Strip(window::Id, tabs::StripMessage),
     /// The recent files a slow read found, and which read it was.
     #[cfg(target_os = "macos")]
     #[allow(clippy::type_complexity)]
-    RecentFilesRead(u64, Option<(Vec<(PathBuf, std::fs::Metadata)>, bool)>),
+    RecentFilesRead(u64, Option<Vec<(PathBuf, std::fs::Metadata)>>),
     WindowOpened(window::Id),
     SurfaceKnown(window::Id, Option<usize>),
     #[cfg(target_os = "macos")]
@@ -496,11 +645,11 @@ pub enum Message {
     /// drag and drop: on Windows and X11.
     FileDropped(window::Id, PathBuf),
     /// A notice has shown for NOTICE_TIME.
-    NoticeExpired(window::Id, String),
+    NoticeExpired(DocId, String),
     /// A drop was read: where it landed, what it brought, and whether Ctrl
     /// sent it to the sidebar.
     DropDecoded(
-        window::Id,
+        DocId,
         f32,
         f32,
         prev::drag::Action,
@@ -509,23 +658,19 @@ pub enum Message {
     ),
     ScaleFactor(window::Id, f32),
     Frame(std::time::Instant),
-    /// A start window's full list of recent files opens (`true`) or
-    /// closes.
-    StartAll(window::Id, bool),
-    /// The search typed in a start window's full list.
+    StartView(window::Id, prev_store::settings::StartView),
+    StartKind(window::Id, start::Kind),
+    StartMove(window::Id, start::Move),
     StartQuery(window::Id, String),
-    /// The start window's full list was scrolled to this far down.
+    StartClearFilter(window::Id),
+    StartHover(window::Id, PathBuf, bool),
+    StartPress(window::Id, PathBuf),
     StartScrolled(window::Id, f32),
     StartViewport(window::Id, f32),
-    /// Return in that search, with the search and the first file found
-    /// as the window showed them, and the key of the preview it showed for
-    /// it, if any; it opens that file if the window still shows the same.
-    StartOpenFirst(
-        window::Id,
-        String,
-        PathBuf,
-        Option<(start::preview::Key, prev::preview_helper::Fingerprint)>,
-    ),
+    StartOpenSelected(window::Id, String, start::Kind, start::Target),
+    StartClear(window::Id),
+    #[cfg(target_os = "macos")]
+    StartContext(window::Id, start::Target),
     /// What making a recent file's preview, off the update thread, came
     /// to: the key asked for, the key of the file it was made from, and
     /// what it made.
@@ -546,7 +691,14 @@ pub enum Message {
     ),
     /// A click on a row that shows a preview made for the file with this
     /// key; the file opens only if it is still that one.
+    #[cfg(all(test, target_os = "macos"))]
     StartOpenShown(start::preview::Key, prev::preview_helper::Fingerprint),
+    #[cfg(target_os = "macos")]
+    StartOpenPicture(
+        window::Id,
+        start::preview::Key,
+        prev::preview_helper::Fingerprint,
+    ),
     #[cfg(target_os = "macos")]
     ClickChecked(
         start::preview::Key,
@@ -554,17 +706,18 @@ pub enum Message {
         Option<prev::preview_helper::Snapshot>,
     ),
     #[cfg(target_os = "macos")]
-    OpenChecked(window::Id, preview_open::Stage, bool),
+    OpenChecked(DocId, preview_open::Stage, bool),
     #[cfg(target_os = "macos")]
-    OpenTimedOut(window::Id),
+    OpenTimedOut(DocId),
     #[cfg(target_os = "macos")]
-    DismissPreviewNotice(window::Id),
+    DismissPreviewNotice(DocId),
     /// Escape, which a text field takes for itself; the start window's
     /// full list still closes with it.
     EscapeCaptured(window::Id),
-    Pdf(window::Id, pdf_window::Message),
-    Image(window::Id, image_window::Message),
-    Markdown(window::Id, markdown::Message),
+    StartArrowCaptured(window::Id, Key, Modifiers),
+    Pdf(DocId, pdf_window::Message),
+    Image(DocId, image_window::Message),
+    Markdown(DocId, markdown::Message),
     SystemTheme(iced::theme::Mode),
     Key(window::Id, Key, Modifiers),
     Modifiers(window::Id, Modifiers),
@@ -572,6 +725,12 @@ pub enum Message {
     /// The pointer entered (`true`) or left a window.
     Pointer(window::Id, bool),
     CloseSettings(window::Id),
+    #[cfg(target_os = "macos")]
+    PickShareApps,
+    #[cfg(target_os = "macos")]
+    ShareAppsChosen(Vec<PathBuf>),
+    #[cfg(target_os = "macos")]
+    RemoveShareApp(PathBuf),
     #[cfg(not(target_os = "macos"))]
     CornerRadius(f32),
     #[cfg(not(target_os = "macos"))]
@@ -590,31 +749,33 @@ pub enum Message {
     StorageChosen(Storage, Result<Option<PathBuf>, String>),
     AutoHideToolbarToggled(bool),
     Perform(window::Id, Action),
-    DialogFinished(window::Id, Result<Vec<PathBuf>, String>),
+    DialogFinished(OpenFrom, DocId, Result<Vec<PathBuf>, String>),
+    StartOpen(window::Id, PathBuf),
     AppearanceSelected(Appearance),
+    OpenInTabs(bool),
     /// A language tag, or `system`.
     LanguageSelected(String),
     /// The input language's tag, or `system`.
     InputLanguageSelected(String),
     /// The keyboard layout changed direction.
     KeyboardDirection(Option<bool>),
-    SystemAccentToggled(bool),
+    ColorChoiceSelected(settings::ColorChoice),
     OutsideControlToggled(bool),
     SettingsTab(settings_view::SettingsTab),
     ModelSettings(assistant::ModelMessage),
     #[cfg(target_os = "macos")]
-    ChooseReadingApp(window::Id),
+    ChooseReadingApp(DocId),
     #[cfg(target_os = "macos")]
     AssistantModeSelected(settings::AssistantMode),
     #[cfg(target_os = "macos")]
     ClearReadingApp,
     #[cfg(target_os = "macos")]
-    ReadingAppChosen(window::Id, bool, Option<PathBuf>),
+    ReadingAppChosen(DocId, bool, Option<PathBuf>),
     #[cfg(target_os = "macos")]
-    ReadingAppOpened(window::Id, Result<(), String>),
+    ReadingAppOpened(DocId, Result<(), String>),
     /// Open or close a window's assistant panel.
-    ToggleAssistant(window::Id),
-    Assistant(window::Id, assistant::PanelMessage),
+    ToggleAssistant(DocId),
+    Assistant(DocId, assistant::PanelMessage),
     /// The assistant's models, saved again by prev or another app.
     Models(Result<Vec<assistant::AssistantModel>, String>),
     /// A task finished with nothing to do.
@@ -627,14 +788,14 @@ pub enum Message {
     /// A new prompt's buttons now take clicks.
     AgentPromptReady,
     /// The user allowed the tool call waiting on a window, or not.
-    RunAnswered(window::Id, bool),
+    RunAnswered(DocId, bool),
     /// Settings: ask before a tool of this kind runs, or not.
     AskBeforeToggled(tools::Kind, bool),
     /// A tool that waited on something answers.
     ToolAnswer(tools::Answer, Result<tools::Output, prev::control::Error>),
     /// point_at found the text to outline on a page, or not.
     ToolPoint(
-        window::Id,
+        DocId,
         tools::Answer,
         usize,
         f32,
@@ -643,20 +804,16 @@ pub enum Message {
     /// A tool waiting for an image's markup to open looks again.
     ToolDeferred(tools::Answer, &'static str, serde_json::Value, u32),
     /// apply_redactions counted the marks to apply, or found none.
-    ToolRedact(
-        window::Id,
-        tools::Answer,
-        Result<usize, prev::control::Error>,
-    ),
+    ToolRedact(DocId, tools::Answer, Result<usize, prev::control::Error>),
     /// replace_image saved the new image, or could not.
     ToolReplaced(
-        window::Id,
+        DocId,
         tools::Answer,
         Result<(u32, u32), prev::control::Error>,
     ),
     /// A markup tool found the edits to make in a window, then answers.
     ToolMarkup(
-        window::Id,
+        DocId,
         tools::Route,
         tools::Answer,
         Vec<prev::pdf::viewer::editing::AgentEdit>,
@@ -664,13 +821,13 @@ pub enum Message {
     ),
     /// A color picked for the scheme, as "#RRGGBB".
     AccentPicked(String),
-    DismissNotice(window::Id),
+    DismissNotice(DocId),
     AnimationsEnabled(Option<bool>),
     SystemAccent(Option<(u8, u8, u8)>),
     FinalSaveDone,
     /// A window waiting to close has waited CLOSE_WAIT for its edits to be
     /// written.
-    CloseWaitOver(window::Id, u64),
+    CloseWaitOver(DocId, u64),
     /// Check again once Iced has applied its current batch of input.
     SystemQuitReady(u64),
     /// Bounds the whole AppKit request, including any later round of saves.
@@ -678,9 +835,9 @@ pub enum Message {
     SystemQuitWaitOver(u64),
     /// File > Share has waited CLOSE_WAIT for a window's edits.
     #[cfg(target_os = "macos")]
-    ShareWaitOver(u64),
+    ShareWaitOver(DocId, u64),
     #[cfg(target_os = "macos")]
-    ShareDiskChecked(u64, u64, bool),
+    ShareDiskChecked(DocId, u64, u64, PathBuf, bool),
     /// Window `id` got the keyboard focus.
     WindowFocused(window::Id),
     #[cfg(target_os = "macos")]
@@ -716,12 +873,7 @@ impl Prev {
         prev_store::paths::set_locations(settings.locations());
         prev::i18n::set_language(settings.chosen_language());
         let mut prev = Self::with_settings(settings, settings_path, settings_error, omarchy_dir);
-        // Only read here: the file is written when the switch is flipped.
-        prev.recent_previews_file = previews_switch::default_path();
-        prev.recent_previews = prev
-            .recent_previews_file
-            .as_deref()
-            .is_some_and(previews_switch::is_on);
+        prev.load_previews_switch(previews_switch::default_path());
         let models = prev.load_models();
         ui::component::set_floating_bars(prev.settings.auto_hide_toolbar);
         ui::shape::set_surface(prev.settings.corner_radius);
@@ -752,6 +904,11 @@ impl Prev {
 
     /// prev with `settings`, before it loads anything, opens a window or
     /// sets up the menu bar.
+    fn load_previews_switch(&mut self, path: Option<PathBuf>) {
+        self.recent_previews = path.as_deref().is_some_and(previews_switch::is_on);
+        self.recent_previews_file = path;
+    }
+
     fn with_settings(
         settings: Settings,
         settings_path: Option<PathBuf>,
@@ -764,14 +921,13 @@ impl Prev {
             reading_app_picker: false,
             control: false,
             windows: BTreeMap::new(),
+            next_doc: 0,
             #[cfg(target_os = "macos")]
             recent_files: Vec::new(),
             #[cfg(target_os = "macos")]
-            recent_cut: false,
-            #[cfg(target_os = "macos")]
             recent_reads: 0,
             #[cfg(target_os = "macos")]
-            recent_slow: None,
+            recent_slow: false,
             #[cfg(target_os = "macos")]
             recent_again: false,
             previews: Default::default(),
@@ -803,6 +959,7 @@ impl Prev {
             theme: Theme::Light,
             pending_saves: 0,
             closing: BTreeMap::new(),
+            close_prompts: BTreeMap::new(),
             close_waits: 0,
             quitting: false,
             system_terminating: false,
@@ -819,6 +976,7 @@ impl Prev {
             system_animations: true,
             keyboard_rtl: None,
             focused: None,
+            focus_order: Vec::new(),
             agents: agents::Agents::default(),
             settings_tab: settings_view::SettingsTab::default(),
             model_form: assistant::ModelForm::default(),
@@ -840,100 +998,50 @@ impl Prev {
             self.system_accent,
             self.system_mode == iced::theme::Mode::Dark,
         );
-        let name = match (&self.omarchy, self.settings.system_accent) {
-            (Some(palette), true) => format!("prev ({})", palette.name),
-            _ => "Cove".to_owned(),
-        };
-        self.theme = ui::scheme::theme(name, seed, dark);
+        let cove = self.settings.color_choice() == settings::ColorChoice::Cove;
+        self.theme = ui::scheme::theme("Cove".to_owned(), seed, dark, cove);
     }
 
-    /// Opens a window per path; an empty list opens a start window.
-    fn open_paths(&mut self, paths: Vec<PathBuf>) -> Task<Message> {
-        if paths.is_empty() {
-            #[cfg(target_os = "macos")]
-            let refreshed = self.refresh_recent_files();
-            #[cfg(not(target_os = "macos"))]
-            let refreshed = Task::none();
-            return Task::batch([
-                refreshed,
-                self.open_window(Content::Start(start::Start::default())),
-            ]);
-        }
-        let start_windows: Vec<window::Id> = self
-            .windows
-            .iter()
-            .filter(|(_, window)| matches!(window.content, Content::Start(_)))
-            .map(|(id, _)| *id)
-            .collect();
-        let mut tasks = Vec::new();
-        let mut images = Vec::new();
-        for path in paths {
-            let path = prev_store::paths::canonical(&path);
-            if let Some(id) = self.window_showing(&path) {
-                #[cfg(target_os = "macos")]
-                if self.checked_open.take().is_some() {
-                    self.warn_preview(id);
-                }
-                // Opened again, a file goes to the top of the recent ones,
-                // as in Preview, and an image among others is shown.
-                #[cfg(target_os = "macos")]
-                prev::recents_macos::note(&path);
-                tasks.push(tools::bring_forward(id));
-                let index = self
-                    .images_mut(id)
-                    .and_then(|images| images.paths().position(|shown| shown == path));
-                if let Some(index) = index {
-                    tasks.push(self.with_images(id, |images| {
-                        images.update(image_window::Message::Select(index))
-                    }));
-                }
-                continue;
-            }
-            let kind = filetype::detect_path(&path);
-            // Only files prev can show go among the recent ones.
-            #[cfg(target_os = "macos")]
-            if matches!(kind, Ok(Some(_))) {
-                prev::recents_macos::note(&path);
-            }
-            match kind {
-                Ok(Some(FileKind::Image(format))) => images.push((path, Source::Raster(format))),
-                Ok(Some(FileKind::Svg)) => images.push((path, Source::Svg)),
-                _ => tasks.push(self.open_document(path)),
-            }
-        }
-        // Images opened together share one window, as in Preview.
-        if !images.is_empty() {
-            tasks.push(self.open_images(images));
-        }
-        tasks.extend(start_windows.into_iter().map(window::close));
-        Task::batch(tasks)
-    }
-
+    #[cfg(test)]
     fn open_images(&mut self, files: Vec<(PathBuf, Source)>) -> Task<Message> {
+        self.open_images_in(files, None).1
+    }
+
+    fn open_images_in(
+        &mut self,
+        files: Vec<(PathBuf, Source)>,
+        target: Option<window::Id>,
+    ) -> (DocId, Task<Message>) {
         let path = files[0].0.clone();
         let (images, loading) = ImageWindow::open(files);
-        let (id, opened) = self.open_window_with_id(Content::Document(Document {
-            path,
-            kind: Ok(None),
-            pdf: None,
-            images: Some(Box::new(images)),
-            markdown: None,
-        }));
-        Task::batch([
-            opened,
-            loading.map(move |message| Message::Image(id, message)),
-        ])
+        let (id, opened) = self.insert_document(
+            Content::Document(Document {
+                path,
+                kind: Ok(None),
+                pdf: None,
+                images: Some(Box::new(images)),
+                markdown: None,
+            }),
+            target,
+        );
+        (
+            id,
+            Task::batch([
+                opened,
+                loading.map(move |message| Message::Image(id, message)),
+            ]),
+        )
     }
 
-    fn markdown_mut(&mut self, id: window::Id) -> Option<&mut MarkdownWindow> {
-        match &mut self.windows.get_mut(&id)?.content {
+    fn markdown_mut(&mut self, id: DocId) -> Option<&mut MarkdownWindow> {
+        match &mut self.tab_mut(id)?.content {
             Content::Document(document) => document.markdown.as_deref_mut(),
             _ => None,
         }
     }
 
-    fn images_mut(&mut self, id: window::Id) -> Option<&mut ImageWindow> {
-        match &mut self.windows.get_mut(&id)?.content {
+    fn images_mut(&mut self, id: DocId) -> Option<&mut ImageWindow> {
+        match &mut self.tab_mut(id)?.content {
             Content::Document(document) => document.images.as_deref_mut(),
             _ => None,
         }
@@ -941,7 +1049,7 @@ impl Prev {
 
     fn with_images(
         &mut self,
-        id: window::Id,
+        id: DocId,
         run: impl FnOnce(&mut ImageWindow) -> Task<image_window::Message>,
     ) -> Task<Message> {
         match self.images_mut(id) {
@@ -953,7 +1061,13 @@ impl Prev {
                     self.drag_origin = Some(id);
                 }
                 if closing {
-                    Task::batch([task, self.begin_close(id)])
+                    Task::batch([
+                        task,
+                        match self.close_prompts.remove(&id) {
+                            Some(Scope::Window(window)) => self.begin_close(window, Some(id)),
+                            _ => self.begin_tab_close(id, true),
+                        },
+                    ])
                 } else {
                     task
                 }
@@ -963,8 +1077,8 @@ impl Prev {
     }
 
     /// How far window `id`'s file is from holding every edit it shows.
-    fn save_state(&self, id: window::Id) -> SaveState {
-        let Some(Content::Document(document)) = self.windows.get(&id).map(|w| &w.content) else {
+    fn save_state(&self, id: DocId) -> SaveState {
+        let Some(Content::Document(document)) = self.tab(id).map(|tab| &tab.content) else {
             return SaveState::Saved;
         };
         if let Some(pdf) = &document.pdf {
@@ -977,7 +1091,7 @@ impl Prev {
     }
 
     /// Asks window `id` to write every edit it holds now.
-    fn start_saving(&mut self, id: window::Id) -> Task<Message> {
+    fn start_saving(&mut self, id: DocId) -> Task<Message> {
         let pdf = self.with_pdf(id, PdfWindow::save_everything);
         let images = match self.images_mut(id) {
             Some(images) => images
@@ -988,31 +1102,110 @@ impl Prev {
         Task::batch([pdf, images])
     }
 
-    /// Closes window `id` once its edits are written; until then it
-    /// stays, and if a write fails it stays open with the error shown.
-    fn begin_close(&mut self, id: window::Id) -> Task<Message> {
-        if !self.windows.contains_key(&id) {
+    fn begin_close(&mut self, id: window::Id, confirmed: Option<DocId>) -> Task<Message> {
+        let Some(window) = self.windows.get_mut(&id) else {
+            return Task::none();
+        };
+        if window.closing_native || self.quitting || self.system_terminating {
             return Task::none();
         }
+        let scope = Scope::Window(id);
+        if let Some(doc) = confirmed {
+            window.confirmed_photo_closes.push(doc);
+        } else {
+            window.confirmed_photo_closes.clear();
+        }
+        let docs: Vec<_> = window.tabs.iter().map(|tab| tab.id).collect();
+        let confirmed = window.confirmed_photo_closes.clone();
+        self.close_prompts.retain(|_, pending| *pending != scope);
+        if let Some(doc) = docs
+            .iter()
+            .copied()
+            .find(|doc| !confirmed.contains(doc) && self.photo_close_prompt(*doc))
+        {
+            self.closing.retain(|_, wait| wait.scope != scope);
+            self.close_prompts.insert(doc, scope);
+            return self.focus_doc(doc);
+        }
+        self.windows
+            .get_mut(&id)
+            .unwrap()
+            .confirmed_photo_closes
+            .clear();
+        Task::batch(docs.into_iter().map(|doc| self.wait_for_close(doc, scope)))
+    }
+
+    fn begin_tab_close(&mut self, doc: DocId, confirmed: bool) -> Task<Message> {
+        let Some((id, _)) = self.locate(doc) else {
+            return Task::none();
+        };
+        let window = &self.windows[&id];
+        if window.closing_native || self.quit_in_progress() || self.closing.contains_key(&doc) {
+            return Task::none();
+        }
+        if window.tabs.len() == 1 {
+            return self.begin_close(id, confirmed.then_some(doc));
+        }
+        if !confirmed && self.photo_close_prompt(doc) {
+            self.close_prompts.insert(doc, Scope::Tab);
+            return self.focus_doc(doc);
+        }
+        self.wait_for_close(doc, Scope::Tab)
+    }
+
+    fn remove_saved_tab(&mut self, doc: DocId) -> Task<Message> {
+        let Some((id, index)) = self.locate(doc) else {
+            return Task::none();
+        };
+        let window = self.windows.get_mut(&id).unwrap();
+        self.closing.remove(&doc);
+        if window.tabs.len() == 1 {
+            window.closing_native = true;
+            return window::close(id);
+        }
+        let changed = index == window.active;
+        window.tabs.remove(index);
+        window.strip.forget(doc);
+        if index < window.active || (changed && index == window.tabs.len()) {
+            window.active -= 1;
+        }
+        let active = window.active;
+        window.tabs[active].set_pointer_inside(window.pointer_inside);
+        window.tabs[active].set_pdf_active(true);
+        window.strip.show_active();
+        self.doc_gone(doc);
+        self.close_prompts.remove(&doc);
         #[cfg(target_os = "macos")]
-        if let Some(pdf) = self.pdf_mut(id) {
+        if changed {
+            return self.sync_title_bar(id, false);
+        }
+        Task::none()
+    }
+
+    fn photo_close_prompt(&mut self, doc: DocId) -> bool {
+        self.images_mut(doc)
+            .is_some_and(|images| !images.request_close())
+    }
+
+    fn wait_for_close(&mut self, doc: DocId, scope: Scope) -> Task<Message> {
+        #[cfg(target_os = "macos")]
+        if let Some(pdf) = self.pdf_mut(doc) {
             pdf.cancel_customizing();
             pdf.cancel_name_popover_if_not_renaming();
         }
-        let saving = self.start_saving(id);
+        let saving = self.start_saving(doc);
         self.close_waits += 1;
-        let wait = self.close_waits;
-        self.closing.insert(id, wait);
+        let ticket = self.close_waits;
+        self.closing.insert(doc, CloseWait { ticket, scope });
         let limit = Task::perform(
             prev::image::editor::spawn(|| std::thread::sleep(CLOSE_WAIT)),
-            move |_| Message::CloseWaitOver(id, wait),
+            move |_| Message::CloseWaitOver(doc, ticket),
         );
         Task::batch([saving, limit])
     }
 
-    /// Closes the windows whose edits are now written, asks again of
-    /// those with edits still owed, and keeps open those whose write
-    /// failed. Once quitting and every window is written, prev ends.
+    /// Recheck writes for each document, and close a native window only
+    /// when every tab in its close request has saved.
     fn settle_closing(&mut self, confirm_system_quit: bool) -> Task<Message> {
         if confirm_system_quit {
             self.system_quit_check_queued = false;
@@ -1021,62 +1214,82 @@ impl Prev {
             return Task::none();
         }
         let mut tasks = Vec::new();
-        let ids: Vec<window::Id> = self.closing.keys().copied().collect();
-        for id in ids {
-            if !self.windows.contains_key(&id) {
-                self.closing.remove(&id);
+        let mut ready_windows = std::collections::BTreeSet::new();
+        let mut ready_tabs = Vec::new();
+        let docs: Vec<_> = self.closing.keys().copied().collect();
+        for doc in docs {
+            let Some(scope) = self.closing.get(&doc).map(|wait| wait.scope) else {
+                continue;
+            };
+            if self.tab(doc).is_none() {
+                self.closing.remove(&doc);
                 continue;
             }
-            match self.save_state(id) {
-                SaveState::Saved => {
-                    self.closing.remove(&id);
-                    if !self.quit_in_progress() {
-                        tasks.push(window::close(id));
+            match self.save_state(doc) {
+                SaveState::Saved => match scope {
+                    Scope::Quit => {
+                        self.closing.remove(&doc);
                     }
-                }
-                SaveState::Owed => tasks.push(self.start_saving(id)),
+                    Scope::Window(id) => {
+                        ready_windows.insert(id);
+                    }
+                    Scope::Tab => ready_tabs.push(doc),
+                },
+                SaveState::Owed => tasks.push(self.start_saving(doc)),
                 SaveState::Saving => {}
                 SaveState::Failed => {
-                    // The window shows why, and asks whether to close
-                    // without the edits or export a copy; nothing closes
-                    // on its own.
                     let was_quitting = self.quit_in_progress();
-                    self.stop_closing(id);
-                    self.ask_unsaved(id);
-                    tasks.push(window::gain_focus(id));
+                    self.stop_closing(doc);
+                    self.ask_unsaved(doc);
+                    tasks.push(self.focus_doc(doc));
                     if was_quitting {
                         return Task::batch(tasks);
                     }
                 }
             }
         }
+        for doc in ready_tabs {
+            tasks.push(self.remove_saved_tab(doc));
+        }
+        for id in ready_windows {
+            if self.windows[&id].tabs.iter().all(|tab| {
+                self.closing
+                    .get(&tab.id)
+                    .is_some_and(|wait| wait.scope == Scope::Window(id))
+                    && self.save_state(tab.id) == SaveState::Saved
+            }) {
+                self.closing
+                    .retain(|_, wait| wait.scope != Scope::Window(id));
+                self.windows.get_mut(&id).unwrap().closing_native = true;
+                tasks.push(window::close(id));
+            }
+        }
         if self.quit_in_progress() && self.closing.is_empty() {
-            // A window that finished early could have taken another edit
-            // while Quit was still waiting for a different window.
+            // A tab that finished early may have received more input.
             let mut still_saving = Vec::new();
-            let ids: Vec<_> = self.windows.keys().copied().collect();
-            for id in ids {
-                if self
-                    .images_mut(id)
-                    .is_some_and(|images| !images.request_close())
-                {
+            for doc in self.all_docs() {
+                if self.photo_close_prompt(doc) {
                     self.cancel_quit();
-                    tasks.push(window::gain_focus(id));
+                    tasks.push(self.focus_doc(doc));
                     return Task::batch(tasks);
                 }
-                match self.save_state(id) {
+                match self.save_state(doc) {
                     SaveState::Saved => {}
-                    SaveState::Owed | SaveState::Saving => still_saving.push(id),
+                    SaveState::Owed | SaveState::Saving => still_saving.push(doc),
                     SaveState::Failed => {
                         self.cancel_quit();
-                        self.ask_unsaved(id);
-                        tasks.push(window::gain_focus(id));
+                        self.ask_unsaved(doc);
+                        tasks.push(self.focus_doc(doc));
                         return Task::batch(tasks);
                     }
                 }
             }
             if !still_saving.is_empty() {
-                tasks.extend(still_saving.into_iter().map(|id| self.begin_close(id)));
+                tasks.extend(
+                    still_saving
+                        .into_iter()
+                        .map(|doc| self.wait_for_close(doc, Scope::Quit)),
+                );
             } else if self.system_terminating {
                 if self.pending_saves == 0 {
                     if confirm_system_quit {
@@ -1091,7 +1304,7 @@ impl Prev {
                         )));
                     }
                 }
-            } else {
+            } else if self.pending_saves == 0 {
                 self.quitting = false;
                 prev::drag::clean_up();
                 tasks.push(quit());
@@ -1105,7 +1318,17 @@ impl Prev {
     /// handed over once they are ([`Self::settle_share`]).
     #[cfg(target_os = "macos")]
     fn save_for_share(&mut self) -> Task<Message> {
-        let Some(id) = self.focused.filter(|id| self.windows.contains_key(id)) else {
+        let pending = prev::share_macos::pending_path();
+        let doc = pending.as_deref().map_or_else(
+            || self.focused.and_then(|id| self.active(id)),
+            |path| self.tab_showing(path),
+        );
+        let Some((id, path)) = doc.and_then(|id| {
+            let path = pending
+                .as_deref()
+                .or_else(|| self.tab(id)?.content.share_path(false))?;
+            Some((id, path.to_path_buf()))
+        }) else {
             prev::share_macos::drop_pending();
             return Task::none();
         };
@@ -1113,13 +1336,15 @@ impl Prev {
         self.close_waits += 1;
         let wait = self.close_waits;
         self.share_wait = Some(ShareWait {
-            window: id,
+            doc: id,
+            requested_path: path.clone(),
+            path,
             ticket: wait,
             checking_disk: false,
         });
         let limit = Task::perform(
             prev::image::editor::spawn(|| std::thread::sleep(CLOSE_WAIT)),
-            move |_| Message::ShareWaitOver(wait),
+            move |_| Message::ShareWaitOver(id, wait),
         );
         Task::batch([saving, limit])
     }
@@ -1132,10 +1357,10 @@ impl Prev {
         let Some(wait) = &self.share_wait else {
             return Task::none();
         };
-        let id = wait.window;
+        let id = wait.doc;
         let ticket = wait.ticket;
         let checking_disk = wait.checking_disk;
-        if !self.windows.contains_key(&id) {
+        if self.tab(id).is_none() {
             self.share_wait = None;
             prev::share_macos::drop_pending();
             return Task::none();
@@ -1145,6 +1370,7 @@ impl Prev {
                 if checking_disk {
                     return Task::none();
                 }
+                let path = wait.path.clone();
                 if let Some(pdf) = self.pdf_mut(id) {
                     let Some(document) = pdf.document() else {
                         self.share_wait = None;
@@ -1156,11 +1382,12 @@ impl Prev {
                     self.share_wait.as_mut().unwrap().checking_disk = true;
                     return Task::perform(
                         async move { check.await.unwrap_or(false) },
-                        move |matches| Message::ShareDiskChecked(ticket, edits, matches),
+                        move |matches| {
+                            Message::ShareDiskChecked(id, ticket, edits, path.clone(), matches)
+                        },
                     );
                 }
-                self.share_wait = None;
-                prev::share_macos::share_pending();
+                self.finish_share();
                 Task::none()
             }
             SaveState::Owed => self.start_saving(id),
@@ -1173,12 +1400,36 @@ impl Prev {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    fn finish_share(&mut self) {
+        let Some(wait) = self.share_wait.take() else {
+            return;
+        };
+        let permitted = self.tab(wait.doc).is_some_and(|tab| {
+            let Content::Document(doc) = &tab.content else {
+                return false;
+            };
+            if tab.content.share_path(false) != Some(wait.path.as_path()) {
+                return false;
+            }
+            let status = match (&doc.pdf, &doc.images) {
+                (Some(pdf), _) => pdf.share_status(),
+                (_, Some(images)) => images.share_status(),
+                _ => Default::default(),
+            };
+            status.permits(wait.path.is_file())
+        });
+        if permitted {
+            prev::share_macos::share_pending(&wait.requested_path, &wait.path);
+        } else {
+            prev::share_macos::drop_pending();
+        }
+    }
+
     /// Window `id` asks whether to close without the edits it could not
     /// write.
-    fn ask_unsaved(&mut self, id: window::Id) {
-        let Some(Content::Document(document)) =
-            self.windows.get_mut(&id).map(|window| &mut window.content)
-        else {
+    fn ask_unsaved(&mut self, id: DocId) {
+        let Some(Content::Document(document)) = self.tab_mut(id).map(|tab| &mut tab.content) else {
             return;
         };
         if let Some(pdf) = document.pdf.as_mut() {
@@ -1191,8 +1442,15 @@ impl Prev {
 
     /// Window `id` stays open: it stops waiting to close, and a quit
     /// under way stops, leaving every window open.
-    fn stop_closing(&mut self, id: window::Id) {
-        self.closing.remove(&id);
+    fn stop_closing(&mut self, doc: DocId) {
+        if let Some(CloseWait {
+            scope: Scope::Window(id),
+            ..
+        }) = self.closing.remove(&doc)
+        {
+            self.closing
+                .retain(|_, wait| wait.scope != Scope::Window(id));
+        }
         if self.quit_in_progress() {
             self.cancel_quit();
         }
@@ -1248,12 +1506,12 @@ impl Prev {
         Task::batch([saving, limit])
     }
 
-    fn close_wait_over(&mut self, id: window::Id) -> Task<Message> {
+    fn close_wait_over(&mut self, id: DocId) -> Task<Message> {
         self.stop_closing(id);
-        if let Some(window) = self.windows.get_mut(&id) {
-            window.notice = Some(prev::fl!("app-still-saving"));
+        if let Some(tab) = self.tab_mut(id) {
+            tab.notice = Some(prev::fl!("app-still-saving"));
         }
-        window::gain_focus(id)
+        self.focus_doc(id)
     }
 
     /// Quit: windows with markup that would be lost ask first; otherwise
@@ -1266,39 +1524,45 @@ impl Prev {
     }
 
     fn begin_quit(&mut self) -> Task<Message> {
-        let ids: Vec<window::Id> = self.windows.keys().copied().collect();
-        let asking: Vec<window::Id> = ids
-            .iter()
-            .copied()
-            .filter(|id| {
-                self.images_mut(*id)
-                    .is_some_and(|images| !images.request_close())
-            })
-            .collect();
-        if let Some(first) = asking.first() {
-            if self.system_terminating {
-                self.cancel_quit();
+        let docs = self.all_docs();
+        // Preserve the prompts on every photo window with unexported edits.
+        let mut first = None;
+        for &doc in &docs {
+            if self.photo_close_prompt(doc) {
+                first.get_or_insert(doc);
             }
-            return window::gain_focus(*first);
+        }
+        if let Some(first) = first {
+            self.cancel_quit();
+            return self.focus_doc(first);
         }
         self.quitting = !self.system_terminating;
         Task::batch(
-            ids.into_iter()
-                .map(|id| self.begin_close(id))
-                .collect::<Vec<_>>(),
+            docs.into_iter()
+                .map(|doc| self.wait_for_close(doc, Scope::Quit)),
         )
     }
 
+    #[cfg(test)]
     fn open_document(&mut self, path: PathBuf) -> Task<Message> {
         let path = prev_store::paths::canonical(&path);
-        if let Some(id) = self.window_showing(&path) {
+        if let Some(id) = self.tab_showing(&path) {
             #[cfg(target_os = "macos")]
             if self.checked_open.take().is_some() {
                 self.warn_preview(id);
             }
-            return window::gain_focus(id);
+            return self.focus_doc(id);
         }
         let kind = filetype::detect_path(&path).map_err(|error| error.to_string());
+        self.open_file_in(path, kind, None).1
+    }
+
+    fn open_file_in(
+        &mut self,
+        path: PathBuf,
+        kind: Result<Option<FileKind>, String>,
+        target: Option<window::Id>,
+    ) -> (DocId, Task<Message>) {
         if matches!(kind, Ok(Some(FileKind::Pdf))) {
             let (pdf, opening) = PdfWindow::open(path.clone());
             #[cfg(target_os = "macos")]
@@ -1309,43 +1573,58 @@ impl Prev {
                 ));
                 pdf
             };
-            let (id, opened) = self.open_window_with_id(Content::Document(Document {
-                path,
-                kind,
-                pdf: Some(Box::new(pdf)),
-                images: None,
-                markdown: None,
-            }));
-            return Task::batch([
-                opened,
-                opening.map(move |message| Message::Pdf(id, message)),
-            ]);
+            let (id, opened) = self.insert_document(
+                Content::Document(Document {
+                    path,
+                    kind,
+                    pdf: Some(Box::new(pdf)),
+                    images: None,
+                    markdown: None,
+                }),
+                target,
+            );
+            return (
+                id,
+                Task::batch([
+                    opened,
+                    opening.map(move |message| Message::Pdf(id, message)),
+                ]),
+            );
         }
         if matches!(kind, Ok(Some(FileKind::Markdown))) {
             let (document, loading) = MarkdownWindow::open(path.clone());
-            let (id, opened) = self.open_window_with_id(Content::Document(Document {
+            let (id, opened) = self.insert_document(
+                Content::Document(Document {
+                    path,
+                    kind,
+                    pdf: None,
+                    images: None,
+                    markdown: Some(Box::new(document)),
+                }),
+                target,
+            );
+            return (
+                id,
+                Task::batch([
+                    opened,
+                    loading.map(move |message| Message::Markdown(id, message)),
+                ]),
+            );
+        }
+        self.insert_document(
+            Content::Document(Document {
                 path,
                 kind,
                 pdf: None,
                 images: None,
-                markdown: Some(Box::new(document)),
-            }));
-            return Task::batch([
-                opened,
-                loading.map(move |message| Message::Markdown(id, message)),
-            ]);
-        }
-        self.open_window(Content::Document(Document {
-            path,
-            kind,
-            pdf: None,
-            images: None,
-            markdown: None,
-        }))
+                markdown: None,
+            }),
+            target,
+        )
     }
 
-    fn pdf_mut(&mut self, id: window::Id) -> Option<&mut PdfWindow> {
-        match &mut self.windows.get_mut(&id)?.content {
+    fn pdf_mut(&mut self, id: DocId) -> Option<&mut PdfWindow> {
+        match &mut self.tab_mut(id)?.content {
             Content::Document(document) => document.pdf.as_deref_mut(),
             _ => None,
         }
@@ -1354,9 +1633,12 @@ impl Prev {
     /// Runs a PDF window update and applies the window changes it asks for.
     fn with_pdf(
         &mut self,
-        id: window::Id,
+        id: DocId,
         run: impl FnOnce(&mut PdfWindow) -> Task<pdf_window::Message>,
     ) -> Task<Message> {
+        let Some((window, _)) = self.locate(id) else {
+            return Task::none();
+        };
         let Some(pdf) = self.pdf_mut(id) else {
             return Task::none();
         };
@@ -1369,45 +1651,216 @@ impl Prev {
         let effect_tasks: Vec<Task<Message>> = effects
             .into_iter()
             .map(|effect| match effect {
-                Effect::EnterFullscreen => self.set_fullscreen(id, Some(true)),
-                Effect::LeaveFullscreen => self.set_fullscreen(id, Some(false)),
+                Effect::EnterFullscreen => self.set_fullscreen(window, Some(true)),
+                Effect::LeaveFullscreen => self.set_fullscreen(window, Some(false)),
                 Effect::Quit if !self.system_terminating => quit(),
                 Effect::Quit => Task::none(),
-                Effect::Open(paths) => self.open_paths_if_any(paths),
+                Effect::Open(paths) => self.open_from(paths, OpenFrom::Window(window)),
                 Effect::ToSidebar(_) => Task::none(),
             })
             .collect();
         Task::batch(std::iter::once(task).chain(effect_tasks))
     }
 
-    fn window_showing(&self, path: &Path) -> Option<window::Id> {
+    fn tab_showing(&self, path: &Path) -> Option<DocId> {
         showing(&self.windows, path)
+    }
+
+    fn new_tab(&mut self, content: Content) -> Tab {
+        let id = DocId(self.next_doc);
+        self.next_doc = self
+            .next_doc
+            .checked_add(1)
+            .expect("document IDs exhausted");
+        Tab {
+            id,
+            content,
+            notice: None,
+            #[cfg(target_os = "macos")]
+            preview_open: None,
+            #[cfg(target_os = "macos")]
+            preview_notice: None,
+            assistant: None,
+        }
+    }
+
+    fn locate(&self, doc: DocId) -> Option<(window::Id, usize)> {
+        self.windows.iter().find_map(|(&id, window)| {
+            window
+                .tabs
+                .iter()
+                .position(|tab| tab.id == doc)
+                .map(|index| (id, index))
+        })
+    }
+
+    fn tab(&self, doc: DocId) -> Option<&Tab> {
+        let (id, index) = self.locate(doc)?;
+        Some(&self.windows[&id].tabs[index])
+    }
+
+    fn tab_mut(&mut self, doc: DocId) -> Option<&mut Tab> {
+        let (id, index) = self.locate(doc)?;
+        Some(&mut self.windows.get_mut(&id)?.tabs[index])
+    }
+
+    fn active(&self, id: window::Id) -> Option<DocId> {
+        Some(self.windows.get(&id)?.active_tab().id)
+    }
+
+    #[cfg(test)]
+    fn doc(&self, id: window::Id) -> DocId {
+        self.active(id).expect("window has an active tab")
+    }
+
+    fn all_docs(&self) -> Vec<DocId> {
+        self.windows
+            .values()
+            .flat_map(|window| &window.tabs)
+            .map(|tab| tab.id)
+            .collect()
+    }
+
+    fn strip_action(&mut self, id: window::Id, message: tabs::StripMessage) -> Task<Message> {
+        use tabs::StripMessage;
+        let doc = match message {
+            StripMessage::Select(doc)
+            | StripMessage::Close(doc)
+            | StripMessage::Context(doc)
+            | StripMessage::New(doc)
+            | StripMessage::Scroll(doc, _) => doc,
+        };
+        if self.locate(doc).is_none_or(|(owner, _)| owner != id) || self.windows[&id].settings_open
+        {
+            return Task::none();
+        }
+        match message {
+            StripMessage::Select(_) => self.select(id, doc),
+            StripMessage::Close(_) => self.begin_tab_close(doc, false),
+            StripMessage::New(_) => self.perform(doc, Action::NewTab),
+            StripMessage::Scroll(_, offset) => {
+                if self.active(id) == Some(doc) {
+                    let strip = &mut self.windows.get_mut(&id).unwrap().strip;
+                    strip.scroll = offset;
+                    strip.follow_active = false;
+                }
+                Task::none()
+            }
+            StripMessage::Context(_) => {
+                #[cfg(target_os = "macos")]
+                if let Some(other) = self.windows[&id].surface.and_then(|surface| {
+                    prev::menu_macos::choose_tab_context(surface, self.closing.contains_key(&doc))
+                }) {
+                    if !other {
+                        return self.begin_tab_close(doc, false);
+                    }
+                    let others: Vec<_> = self.windows[&id]
+                        .tabs
+                        .iter()
+                        .filter(|tab| tab.id != doc)
+                        .map(|tab| tab.id)
+                        .collect();
+                    return Task::batch(
+                        others
+                            .into_iter()
+                            .map(|doc| self.begin_tab_close(doc, false)),
+                    );
+                }
+                Task::none()
+            }
+        }
+    }
+
+    fn select(&mut self, id: window::Id, doc: DocId) -> Task<Message> {
+        let Some((owner, index)) = self.locate(doc) else {
+            return Task::none();
+        };
+        if owner != id || self.active(id) == Some(doc) {
+            return Task::none();
+        }
+        let Some(old) = self.active(id) else {
+            return Task::none();
+        };
+        let pdf = self.with_pdf(old, |pdf| {
+            #[cfg(target_os = "macos")]
+            pdf.cancel_name_popover_if_not_renaming();
+            if let Some(viewer) = pdf.viewer() {
+                viewer.interrupt_hand_drag();
+            }
+            pdf.drag_over(None);
+            Task::batch([
+                pdf.commit_typing(),
+                #[cfg(target_os = "macos")]
+                if pdf.is_customizing() {
+                    pdf.update(pdf_window::Message::Customize(pdf_window::Customize::Done))
+                } else {
+                    Task::none()
+                },
+            ])
+        });
+        let photo = self.with_images(old, ImageWindow::settle_tab);
+        let window = self.windows.get_mut(&id).unwrap();
+        window.active_tab_mut().set_pdf_active(false);
+        window.active = index;
+        // Returning to a photo lets the user edit it again. Its earlier
+        // permission to discard markup cannot cover those later edits.
+        window
+            .confirmed_photo_closes
+            .retain(|confirmed| *confirmed != doc);
+        let fullscreen = window.fullscreen;
+        let inside = window.pointer_inside;
+        let tab = window.active_tab_mut();
+        tab.set_fullscreen(fullscreen);
+        tab.set_pointer_inside(inside);
+        tab.set_pdf_active(true);
+        window.strip.show_active();
+        #[cfg(target_os = "macos")]
+        let chrome = self.sync_title_bar(id, false);
+        #[cfg(not(target_os = "macos"))]
+        let chrome = Task::none();
+        Task::batch([pdf, photo, chrome])
+    }
+
+    fn focus_doc(&mut self, doc: DocId) -> Task<Message> {
+        let Some((id, _)) = self.locate(doc) else {
+            return Task::none();
+        };
+        // A duplicate open or a recovery prompt must be visible when
+        // the window comes forward, even if Settings covered it.
+        self.windows.get_mut(&id).unwrap().settings_open = false;
+        Task::batch([self.select(id, doc), tools::bring_forward(id)])
+    }
+
+    fn focus_opened_doc(&mut self, doc: DocId) -> Task<Message> {
+        let Some((id, _)) = self.locate(doc) else {
+            return Task::none();
+        };
+        let window = self.windows.get_mut(&id).unwrap();
+        if window.native_open {
+            return self.focus_doc(doc);
+        }
+        window.focus_on_open = true;
+        self.select(id, doc)
     }
 
     /// The state of the start window `id`, if it is one.
     fn start_mut(&mut self, id: window::Id) -> Option<&mut start::Start> {
-        match &mut self.windows.get_mut(&id)?.content {
+        match &mut self.windows.get_mut(&id)?.active_tab_mut().content {
             Content::Start(start) => Some(start),
             Content::Document(_) => None,
         }
     }
 
-    /// Reads the recent files again: as many as the compact view needs, or
-    /// all of them while a start window shows its full list.
+    /// Refreshes the recent files without waiting on the disk.
     #[cfg(target_os = "macos")]
     fn refresh_recent_files(&mut self) -> Task<Message> {
         // One slow look at the disk at a time: a drive that does not answer
         // holds a thread, and more looks would hold more. This one is
         // made once that one ends.
-        if self.recent_slow.is_some() {
+        if self.recent_slow {
             self.recent_again = true;
             return Task::none();
         }
-        let wanted = if self.full_list_shown() {
-            prev::recents_macos::KEPT
-        } else {
-            start::COMPACT_ROWS + 1
-        };
         // The list comes from AppKit here; the files are looked for on
         // disk on a thread of their own, which a file on a sleeping or
         // network drive can hold up, and the list fills when the look is
@@ -1419,12 +1872,14 @@ impl Prev {
         let spawned = std::thread::Builder::new()
             .name("prev-recent-files".into())
             .spawn(move || {
-                let _ = found.send(prev::recents_macos::start_paths(paths.into_iter(), wanted));
+                let (files, _) =
+                    prev::recents_macos::start_paths(paths.into_iter(), prev::recents_macos::KEPT);
+                let _ = found.send(files);
             });
         if spawned.is_err() {
             return Task::none();
         }
-        self.recent_slow = Some(wanted);
+        self.recent_slow = true;
         Task::perform(arrived, move |found| {
             Message::RecentFilesRead(read, found.ok())
         })
@@ -1433,16 +1888,13 @@ impl Prev {
     /// Lists `files` in the start windows, starts the previews of the rows
     /// shown, and fits the windows' smallest size to the new count.
     #[cfg(target_os = "macos")]
-    fn set_recent_files(
-        &mut self,
-        files: Vec<(PathBuf, std::fs::Metadata)>,
-        cut: bool,
-    ) -> Task<Message> {
+    fn set_recent_files(&mut self, files: Vec<(PathBuf, std::fs::Metadata)>) -> Task<Message> {
         let before = self.recent_files.len();
         let on = self.previews_on();
         self.recent_files = files
             .into_iter()
             .map(|(path, metadata)| start::RecentFile {
+                modified: metadata.modified().ok(),
                 preview: on
                     .then(|| start::preview::Key::of(&path, &metadata))
                     .flatten(),
@@ -1452,17 +1904,90 @@ impl Prev {
         if on {
             self.previews.retain_tiles(&self.recent_files);
         }
-        self.recent_cut = cut;
+        let arrived = before == 0 && !self.recent_files.is_empty();
+        let kinds = &self.recent_files;
+        for window in self.windows.values_mut() {
+            if let Content::Start(start) = &mut window.active_tab_mut().content {
+                if !kinds.is_empty() {
+                    start.cleared_here = false;
+                }
+                if !start::kind_present(kinds, start.kind) {
+                    start.kind = start::Kind::All;
+                    start.selected = None;
+                }
+            }
+        }
         self.start_generation += 1;
-        Task::batch([self.make_previews(), self.fit_start_min_sizes(before)])
+        let changed = Task::batch([self.make_previews(), self.fit_start_min_sizes(before)]);
+        if arrived {
+            Task::batch([
+                changed,
+                Task::batch(
+                    self.start_windows()
+                        .into_iter()
+                        .map(|id| self.focus_start(id, false)),
+                ),
+            ])
+        } else {
+            changed
+        }
     }
 
-    /// Whether a start window shows its full list.
+    fn focus_start(&self, id: window::Id, select_all: bool) -> Task<Message> {
+        let Some(window) = self.windows.get(&id) else {
+            return Task::none();
+        };
+        if window.settings_open || self.recent().is_empty() {
+            return Task::none();
+        }
+        let Content::Start(start) = &window.active_tab().content else {
+            return Task::none();
+        };
+        if select_all {
+            start
+                .focus()
+                .chain(iced::widget::operation::select_all(start.search.clone()))
+        } else {
+            start.focus()
+        }
+    }
+
+    fn start_escape(&mut self, id: window::Id) -> Task<Message> {
+        let Some(window) = self.windows.get(&id) else {
+            return Task::none();
+        };
+        if window.settings_open
+            || window
+                .active_tab()
+                .assistant
+                .as_ref()
+                .is_some_and(|panel| panel.open)
+        {
+            return Task::none();
+        }
+        match &window.active_tab().content {
+            Content::Start(start) if !start.query.is_empty() => {
+                self.update_inner(Message::StartQuery(id, String::new()))
+            }
+            Content::Start(start) if start.kind != start::Kind::All => {
+                self.update_inner(Message::StartKind(id, start::Kind::All))
+            }
+            _ => Task::none(),
+        }
+    }
+
     #[cfg(target_os = "macos")]
-    fn full_list_shown(&self) -> bool {
-        self.windows
-            .values()
-            .any(|window| matches!(&window.content, Content::Start(start) if start.all))
+    fn clear_start_recents(&mut self, origin: Option<window::Id>) -> Task<Message> {
+        self.recent_reads += 1;
+        for (&id, window) in &mut self.windows {
+            if let Content::Start(start) = &mut window.active_tab_mut().content {
+                *start = start::Start {
+                    cleared_here: origin == Some(id),
+                    ..start::Start::default()
+                };
+            }
+        }
+        self.set_recent_files(Vec::new())
     }
 
     /// Whether the Settings switch for previews of recent files is on.
@@ -1490,11 +2015,6 @@ impl Prev {
             return self.update_inner(Message::StartRecheck);
         }
         self.previews.switch_off();
-        for window in self.windows.values_mut() {
-            if let Content::Start(start) = &mut window.content {
-                start.viewport = 0.0;
-            }
-        }
         if let Some(cancel) = &self.recheck_running {
             cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
@@ -1509,7 +2029,7 @@ impl Prev {
     fn start_shown(&self) -> bool {
         self.windows
             .values()
-            .any(|window| matches!(window.content, Content::Start(_)))
+            .any(|window| matches!(window.active_tab().content, Content::Start(_)))
     }
 
     /// The paths of the rows the start windows show, each once.
@@ -1534,12 +2054,12 @@ impl Prev {
     fn start_rows(&self) -> Vec<start::Rows> {
         self.windows
             .iter()
-            .filter_map(|(id, window)| match &window.content {
+            .filter_map(|(id, window)| match &window.active_tab().content {
                 Content::Start(start) => Some(start::rows_of(
                     *id,
                     start,
-                    window.size.height - window.title_bar,
-                    self.recent_files.len(),
+                    window.size.width,
+                    self.settings.start_view,
                 )),
                 Content::Document(_) => None,
             })
@@ -1547,11 +2067,10 @@ impl Prev {
     }
 
     /// The start windows, in window order.
-    #[cfg(target_os = "macos")]
     fn start_windows(&self) -> Vec<window::Id> {
         self.windows
             .iter()
-            .filter(|(_, window)| matches!(window.content, Content::Start(_)))
+            .filter(|(_, window)| matches!(window.active_tab().content, Content::Start(_)))
             .map(|(id, _)| *id)
             .collect()
     }
@@ -1598,21 +2117,40 @@ impl Prev {
         Task::batch(
             self.windows
                 .iter()
-                .filter(|(_, window)| matches!(window.content, Content::Start(_)))
-                .map(|(id, _)| window::set_min_size(*id, min_size)),
+                .filter(|(_, window)| matches!(window.active_tab().content, Content::Start(_)))
+                .map(|(id, window)| {
+                    let set_min = window::set_min_size(*id, min_size);
+                    if let Some(minimum) = min_size
+                        && (window.size.width < minimum.width
+                            || window.size.height < minimum.height)
+                    {
+                        set_min.chain(window::resize(
+                            *id,
+                            Size::new(
+                                window.size.width.max(minimum.width),
+                                window.size.height.max(minimum.height),
+                            ),
+                        ))
+                    } else {
+                        set_min
+                    }
+                }),
         )
     }
 
     fn open_window(&mut self, content: Content) -> Task<Message> {
-        self.open_window_with_id(content).1
+        self.open_window_with_doc(content).1
     }
 
-    fn open_window_with_id(&mut self, content: Content) -> (window::Id, Task<Message>) {
+    fn open_window_with_doc(&mut self, content: Content) -> (DocId, Task<Message>) {
         let (size, min_size) = window_sizes(&content, self.recent().len());
+        let tab = self.new_tab(content);
+        let doc = tab.id;
+        let window = Window::new(tab, size);
         let platform = platform_settings();
         #[cfg(target_os = "macos")]
         let platform = PlatformSpecific {
-            title_hidden: matches!(&content, Content::Document(Document { pdf: Some(_), .. })),
+            title_hidden: window.pdf_chrome(),
             ..platform
         };
         let (id, opened) = window::open(window::Settings {
@@ -1624,15 +2162,15 @@ impl Prev {
             icon: window_icon(),
             ..window::Settings::default()
         });
-        self.windows.insert(id, Window::new(content, size));
+        self.windows.insert(id, window);
         let opened = opened.map(Message::WindowOpened);
         #[cfg(target_os = "macos")]
         let opened = if let Some(proof) = self.checked_open.take() {
-            Task::batch([opened, self.bind_preview_open(id, proof)])
+            Task::batch([opened, self.bind_preview_open(doc, proof)])
         } else {
             opened
         };
-        (id, opened)
+        (doc, opened)
     }
 
     #[cfg(target_os = "macos")]
@@ -1645,6 +2183,9 @@ impl Prev {
             return Task::none();
         }
         with_live_title_bar(id, move |handle| {
+            if measure {
+                prev::title_bar_macos::disallow_window_tabbing(handle);
+            }
             if align {
                 prev::title_bar_macos::align_reading_buttons(handle);
             }
@@ -1660,7 +2201,7 @@ impl Prev {
     fn customizing_window(&self) -> Option<window::Id> {
         self.windows
             .iter()
-            .find_map(|(&id, window)| match &window.content {
+            .find_map(|(&id, window)| match &window.active_tab().content {
                 Content::Document(Document { pdf: Some(pdf), .. }) if pdf.is_customizing() => {
                     Some(id)
                 }
@@ -1716,8 +2257,8 @@ impl Prev {
         let shares = prev::pdf::tile_budget::changes();
         if shares != self.tile_shares_seen {
             self.tile_shares_seen = shares;
-            for window in self.windows.values_mut() {
-                if let Content::Document(document) = &mut window.content {
+            for tab in self.windows.values_mut().map(Window::active_tab_mut) {
+                if let Content::Document(document) = &mut tab.content {
                     if let Some(pdf) = document.pdf.as_mut() {
                         pdf.fit_tile_memory();
                     }
@@ -1770,9 +2311,17 @@ impl Prev {
             let _ = self.previews.want(std::iter::empty());
         }
         #[cfg(target_os = "macos")]
+        prev::menu_macos::set_close_tab_label(self.focused.is_some_and(|id| {
+            self.windows
+                .get(&id)
+                .is_some_and(|window| window.tabs.len() > 1)
+        }));
+        #[cfg(target_os = "macos")]
+        prev::share_macos::set_apps(&self.settings.share_apps);
+        #[cfg(target_os = "macos")]
         prev::share_macos::set_document(self.focused.and_then(|id| {
             let window = self.windows.get(&id)?;
-            let Content::Document(document) = &window.content else {
+            let Content::Document(document) = &window.active_tab().content else {
                 return None;
             };
             let status = match (&document.pdf, &document.images) {
@@ -1782,7 +2331,10 @@ impl Prev {
             };
             Some((
                 window.surface?,
-                window.content.share_path(window.settings_open)?,
+                window
+                    .active_tab()
+                    .content
+                    .share_path(window.settings_open)?,
                 status,
             ))
         }));
@@ -1790,7 +2342,7 @@ impl Prev {
         for window in self.windows.values() {
             if let Some(surface) = window.surface {
                 let blocked = matches!(
-                    &window.content,
+                    &window.active_tab().content,
                     Content::Document(Document { pdf: Some(pdf), .. }) if pdf.rename_in_progress()
                 );
                 prev::dnd::set_surface_blocked(surface, blocked);
@@ -1807,11 +2359,15 @@ impl Prev {
     /// such as the inspector, opened while the assistant was open, closes
     /// the assistant. Opening the assistant closes the window's own.
     fn one_side_panel(&mut self) {
-        for window in self.windows.values_mut() {
-            let Content::Document(document) = &mut window.content else {
+        for tab in self
+            .windows
+            .values_mut()
+            .flat_map(|window| &mut window.tabs)
+        {
+            let Content::Document(document) = &mut tab.content else {
                 continue;
             };
-            let Some(panel) = window.assistant.as_mut().filter(|panel| panel.open) else {
+            let Some(panel) = tab.assistant.as_mut().filter(|panel| panel.open) else {
                 continue;
             };
             let own = document
@@ -1841,13 +2397,14 @@ impl Prev {
         }
     }
 
-    /// Every window's notices, as they show now.
-    fn notices(&self) -> BTreeMap<window::Id, Vec<String>> {
+    /// Notices currently held by each tab.
+    fn notices(&self) -> BTreeMap<DocId, Vec<String>> {
         self.windows
-            .iter()
-            .map(|(id, window)| {
-                let mut notices: Vec<String> = window.notice.iter().cloned().collect();
-                if let Content::Document(document) = &window.content {
+            .values()
+            .flat_map(|window| &window.tabs)
+            .map(|tab| {
+                let mut notices: Vec<String> = tab.notice.iter().cloned().collect();
+                if let Content::Document(document) = &tab.content {
                     notices.extend(
                         document
                             .pdf
@@ -1866,7 +2423,7 @@ impl Prev {
                         notices.extend(images.notices().into_iter().map(str::to_owned));
                     }
                 }
-                (*id, notices)
+                (tab.id, notices)
             })
             .collect()
     }
@@ -1894,14 +2451,14 @@ impl Prev {
     }
 
     /// Clears `notice` from window `id`, wherever it still shows.
-    fn expire_notice(&mut self, id: window::Id, notice: &str) {
-        let Some(window) = self.windows.get_mut(&id) else {
+    fn expire_notice(&mut self, id: DocId, notice: &str) {
+        let Some(tab) = self.tab_mut(id) else {
             return;
         };
-        if window.notice.as_deref() == Some(notice) {
-            window.notice = None;
+        if tab.notice.as_deref() == Some(notice) {
+            tab.notice = None;
         }
-        if let Content::Document(document) = &mut window.content {
+        if let Content::Document(document) = &mut tab.content {
             if let Some(pdf) = document.pdf.as_mut() {
                 pdf.dismiss_notice(notice);
             }
@@ -1915,31 +2472,125 @@ impl Prev {
     }
 
     fn update_inner(&mut self, message: Message) -> Task<Message> {
+        // Even app-level document effects must be ignored once their tab is gone.
+        match &message {
+            Message::Pdf(doc, _) | Message::Image(doc, _) | Message::Markdown(doc, _)
+                if self.tab(*doc).is_none() =>
+            {
+                return Task::none();
+            }
+            _ => {}
+        }
         match message {
             Message::NoticeExpired(id, notice) => {
                 self.expire_notice(id, &notice);
                 Task::none()
             }
-            Message::StartAll(id, all) => {
+            Message::StartView(id, view) => {
+                if self.settings.start_view == view || self.start_mut(id).is_none() {
+                    return Task::none();
+                }
+                self.settings.start_view = view;
+                self.save_settings();
+                let width = self.windows[&id].size.width;
+                let Content::Start(start) = &self.windows[&id].active_tab().content else {
+                    return Task::none();
+                };
+                let offset = start.selected_offset(self.recent(), view, width);
+                self.scroll_start(id, offset)
+            }
+            Message::StartMove(id, direction) => {
+                let Some(window) = self.windows.get(&id).filter(|window| !window.settings_open)
+                else {
+                    return Task::none();
+                };
+                let Content::Start(start) = &window.active_tab().content else {
+                    return Task::none();
+                };
+                let Some((path, offset)) = start.movement(
+                    self.recent(),
+                    self.settings.start_view,
+                    window.size.width,
+                    direction,
+                ) else {
+                    return Task::none();
+                };
+                self.start_mut(id).unwrap().selected = Some(path);
+                self.scroll_start(id, offset)
+            }
+            Message::StartKind(id, kind) => {
+                if !start::kind_present(self.recent(), kind) {
+                    return Task::none();
+                }
                 let Some(start) = self.start_mut(id) else {
                     return Task::none();
                 };
-                let shown = start.show_all(all);
-                // The full list reads the rest of the recent files and
-                // looks up their icons.
-                #[cfg(target_os = "macos")]
-                if all {
-                    let refreshed = if self.recent_cut {
-                        self.refresh_recent_files()
-                    } else {
-                        self.make_previews()
-                    };
-                    return Task::batch([shown, refreshed]);
+                start.kind = kind;
+                start.reset_selection()
+            }
+            Message::StartClearFilter(id) => {
+                let Some(start) = self.start_mut(id) else {
+                    return Task::none();
+                };
+                start.kind = start::Kind::All;
+                start.query.clear();
+                Task::batch([start.reset_selection(), start.focus()])
+            }
+            Message::StartHover(id, path, hovering) => {
+                if let Some(start) = self.start_mut(id) {
+                    if hovering {
+                        start.hovered = Some(path);
+                    } else if start.hovered.as_ref() == Some(&path) {
+                        start.hovered = None;
+                    }
                 }
-                // Back: only the compact view's rows are shown.
+                Task::none()
+            }
+            Message::StartPress(id, path) => {
+                if let Some(start) = self.start_mut(id) {
+                    start.pressed = Some(path);
+                }
+                Task::none()
+            }
+            Message::StartClear(id) => {
                 #[cfg(target_os = "macos")]
-                let shown = Task::batch([shown, self.make_previews()]);
-                shown
+                if self.start_mut(id).is_some() && prev::recents_macos::clear_with_confirmation() {
+                    return self.clear_start_recents(Some(id));
+                }
+                let _ = id;
+                Task::none()
+            }
+            #[cfg(target_os = "macos")]
+            Message::StartContext(id, target) => {
+                use prev::recents_macos::{self, StartMenu};
+                let Some(window) = self.windows.get(&id).filter(|w| !w.settings_open) else {
+                    return Task::none();
+                };
+                if !matches!(window.active_tab().content, Content::Start(_)) {
+                    return Task::none();
+                }
+                match window.surface.and_then(recents_macos::context_menu) {
+                    Some(StartMenu::Open) => self.update_inner(target.open(id)),
+                    Some(StartMenu::Reveal) => {
+                        recents_macos::reveal(&target.path);
+                        Task::none()
+                    }
+                    Some(StartMenu::Remove) => {
+                        recents_macos::remove(&target.path);
+                        self.recent_reads += 1;
+                        let before = self.recent_files.len();
+                        self.recent_files.retain(|file| file.path != target.path);
+                        self.previews.forget(&target.path);
+                        self.checking_clicks.remove(&target.path);
+                        self.start_generation += 1;
+                        Task::batch([
+                            self.fit_start_min_sizes(before),
+                            self.make_previews(),
+                            self.refresh_recent_files(),
+                        ])
+                    }
+                    None => Task::none(),
+                }
             }
             Message::StartPreview(asked, job, of, made) => {
                 // Kept only while a start window can show it.
@@ -1987,10 +2638,7 @@ impl Prev {
                 }
             }
             Message::StartViewport(id, height) => {
-                if self.previews_on()
-                    && let Some(start) = self.start_mut(id)
-                    && start.all
-                {
+                if let Some(start) = self.start_mut(id) {
                     start.viewport = height;
                 }
                 Task::none()
@@ -2001,8 +2649,10 @@ impl Prev {
                 }
                 Task::none()
             }
+            #[cfg(all(test, target_os = "macos"))]
+            Message::StartOpenShown(key, hash) => self.check_click(key, hash, None),
             #[cfg(target_os = "macos")]
-            Message::StartOpenShown(key, hash) => self.check_click(key, hash),
+            Message::StartOpenPicture(id, key, hash) => self.check_click(key, hash, Some(id)),
             #[cfg(target_os = "macos")]
             Message::ClickChecked(key, hash, snapshot) => self.clicked(key, hash, snapshot),
             #[cfg(target_os = "macos")]
@@ -2013,9 +2663,8 @@ impl Prev {
             #[cfg(target_os = "macos")]
             Message::OpenTimedOut(id) => {
                 if self
-                    .windows
-                    .get(&id)
-                    .and_then(|w| w.preview_open.as_ref())
+                    .tab(id)
+                    .and_then(|tab| tab.preview_open.as_ref())
                     .is_some_and(|o| o.waiting_load)
                 {
                     self.warn_preview(id)
@@ -2024,93 +2673,68 @@ impl Prev {
             }
             #[cfg(target_os = "macos")]
             Message::DismissPreviewNotice(id) => {
-                if let Some(w) = self.windows.get_mut(&id) {
-                    w.preview_notice = None
+                if let Some(tab) = self.tab_mut(id) {
+                    tab.preview_notice = None
                 }
                 Task::none()
             }
             #[cfg(not(target_os = "macos"))]
-            Message::StartRecheck | Message::StartRechecked(..) | Message::StartOpenShown(..) => {
-                Task::none()
-            }
+            Message::StartRecheck | Message::StartRechecked(..) => Task::none(),
             Message::StartQuery(id, query) => {
-                if let Some(start) = self.start_mut(id) {
-                    start.query = query;
-                }
-                // Only the rows the search finds are shown.
-                #[cfg(target_os = "macos")]
-                let wanted = self.make_previews();
-                #[cfg(not(target_os = "macos"))]
-                let wanted = Task::none();
-                wanted
-            }
-            Message::StartOpenFirst(id, query, path, shown) => {
-                let Some(Window {
-                    content: Content::Start(start),
-                    ..
-                }) = self.windows.get(&id)
-                else {
+                let Some(start) = self.start_mut(id) else {
                     return Task::none();
                 };
-                if !start::still_first(self.recent(), start, &query, &path) {
+                start.query = query;
+                start.reset_selection()
+            }
+            Message::StartOpenSelected(id, query, kind, target) => {
+                let Some(window) = self.windows.get(&id).filter(|w| !w.settings_open) else {
+                    return Task::none();
+                };
+                let Content::Start(start) = &window.active_tab().content else {
+                    return Task::none();
+                };
+                if !start::still_selected(self.recent(), start, &query, kind, &target.path) {
                     return Task::none();
                 }
-                // A file shown with its preview opens only if it is still
-                // the file the preview was made from.
-                match shown {
-                    Some((key, hash)) if key.path == path => {
-                        self.update_inner(Message::StartOpenShown(key, hash))
-                    }
-                    Some(_) => Task::none(),
-                    None => self.open_paths(vec![path]),
-                }
-            }
-            Message::EscapeCaptured(id) => {
-                if self
-                    .pdf_mut(id)
-                    .is_some_and(PdfWindow::cancel_bookmark_rename)
+                if target
+                    .picture
+                    .as_ref()
+                    .is_some_and(|(key, _)| key.path != target.path)
                 {
                     return Task::none();
                 }
+                self.update_inner(target.open(id))
+            }
+            Message::EscapeCaptured(id) => {
+                let Some(doc) = self.active(id) else {
+                    return Task::none();
+                };
+                if self.pdf_mut(doc).is_some_and(|pdf| {
+                    pdf.cancel_thumbnail_drag()
+                        || pdf.cancel_note_gesture()
+                        || pdf.cancel_bookmark_rename()
+                }) {
+                    return Task::none();
+                }
                 #[cfg(target_os = "macos")]
-                if let Some(viewer) = self.pdf_mut(id).and_then(|pdf| pdf.viewer()) {
+                if let Some(viewer) = self.pdf_mut(doc).and_then(|pdf| pdf.viewer()) {
                     viewer.release_hand();
                 }
-                // Only the list's own search: Settings and the assistant
-                // have fields of their own over or beside it.
-                let over = self.windows.get(&id).is_some_and(|window| {
-                    window.settings_open
-                        || window.assistant.as_ref().is_some_and(|panel| panel.open)
-                });
-                match self.start_mut(id) {
-                    Some(start) if start.all && !over => {
-                        let back = start.show_all(false);
-                        // Only the compact view's rows are shown.
-                        #[cfg(target_os = "macos")]
-                        let back = Task::batch([back, self.make_previews()]);
-                        back
-                    }
-                    _ => Task::none(),
-                }
+                self.start_escape(id)
             }
             #[cfg(target_os = "macos")]
             Message::External(External::SystemQuitRequested) => self.system_quit_requested(),
             Message::External(External::OpenPaths(paths)) => self.open_paths(paths),
             #[cfg(target_os = "macos")]
             Message::RecentFilesRead(read, found) => {
-                let wanted = self.recent_slow.take();
+                self.recent_slow = false;
                 let again = std::mem::take(&mut self.recent_again);
-                // A read for the compact view, once the full list shows,
-                // would cut it short: read again for the full list instead.
-                let short = wanted.is_some_and(|wanted| wanted < prev::recents_macos::KEPT)
-                    && self.full_list_shown();
                 let listed = match found {
-                    Some((files, cut)) if read == self.recent_reads && !short => {
-                        self.set_recent_files(files, cut)
-                    }
+                    Some(files) if read == self.recent_reads => self.set_recent_files(files),
                     _ => Task::none(),
                 };
-                let more = if again || short {
+                let more = if again {
                     self.refresh_recent_files()
                 } else {
                     Task::none()
@@ -2118,29 +2742,88 @@ impl Prev {
                 Task::batch([listed, more])
             }
             #[cfg(target_os = "macos")]
-            Message::External(External::RecentsCleared) => {
-                // A read still on its way is of the list before.
-                self.recent_reads += 1;
-                for window in self.windows.values_mut() {
-                    if let Content::Start(start) = &mut window.content {
-                        *start = start::Start::default();
-                    }
-                }
-                self.set_recent_files(Vec::new(), false)
-            }
+            Message::External(External::RecentsCleared) => self.clear_start_recents(None),
             Message::External(External::Control(call)) => self.control(call),
             #[cfg(target_os = "macos")]
             Message::External(External::SaveForShare) => self.save_for_share(),
+            #[cfg(target_os = "macos")]
+            Message::External(External::Share(prev::share_macos::Event::Customize)) => {
+                let Some(window) = self.focused else {
+                    return Task::none();
+                };
+                let Some(doc) = self.active(window) else {
+                    return Task::none();
+                };
+                self.settings_tab = settings_view::SettingsTab::General;
+                let opened = self.perform(doc, Action::Settings);
+                Task::batch([opened, settings_view::scroll_to_share_section(window)])
+            }
+            #[cfg(target_os = "macos")]
+            Message::External(External::Share(prev::share_macos::Event::Notice { path, text })) => {
+                if let Some(doc) = self.tab_showing(&path)
+                    && let Some(tab) = self.tab_mut(doc)
+                {
+                    tab.notice = Some(text);
+                }
+                Task::none()
+            }
+            #[cfg(target_os = "macos")]
+            Message::PickShareApps => Task::perform(
+                async {
+                    rfd::AsyncFileDialog::new()
+                        .set_title(prev::fl!("settings-share-picker"))
+                        .set_directory("/Applications")
+                        .add_filter("Applications", &["app"])
+                        .pick_files()
+                        .await
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|file| file.path().to_owned())
+                        .collect()
+                },
+                Message::ShareAppsChosen,
+            ),
+            #[cfg(target_os = "macos")]
+            Message::ShareAppsChosen(chosen) => {
+                let mut apps = self.settings.share_apps.clone();
+                for app in chosen
+                    .into_iter()
+                    .filter_map(|path| path.canonicalize().ok())
+                {
+                    if prev::share_macos::app_kind(&app) != prev::share_macos::AppKind::Missing
+                        && !apps.iter().any(|stored| {
+                            *stored == app
+                                || stored
+                                    .canonicalize()
+                                    .as_ref()
+                                    .is_ok_and(|stored| stored == &app)
+                        })
+                    {
+                        apps.push(app);
+                    }
+                }
+                self.save_share_apps(apps);
+                Task::none()
+            }
+            #[cfg(target_os = "macos")]
+            Message::RemoveShareApp(path) => {
+                let mut apps = self.settings.share_apps.clone();
+                apps.retain(|app| app != &path);
+                self.save_share_apps(apps);
+                Task::none()
+            }
             Message::External(External::Assistant(id, heard)) => self.panel_heard(id, heard),
             #[cfg(target_os = "macos")]
             Message::External(External::Menu(action)) => {
                 let target = self
                     .focused
                     .filter(|id| self.windows.contains_key(id))
-                    .or_else(|| self.windows.keys().next().copied());
+                    .or_else(|| self.windows.keys().next().copied())
+                    .and_then(|id| self.active(id));
                 match (target, action) {
                     (Some(id), action) => self.shortcut(id, action),
                     (None, Action::Quit) => self.quit_when_saved(),
+                    (None, Action::NewWindow) => self.new_start_window(),
                     (None, Action::Open) => {
                         Task::perform(dialog::open_files(), Message::OpenChosen)
                     }
@@ -2149,8 +2832,15 @@ impl Prev {
             }
             #[cfg(target_os = "macos")]
             Message::WindowUnfocused(id) => {
-                if let Some(pdf) = self.pdf_mut(id) {
+                if let Some(start) = self.start_mut(id) {
+                    start.pressed = None;
+                }
+                let Some(doc) = self.active(id) else {
+                    return Task::none();
+                };
+                if let Some(pdf) = self.pdf_mut(doc) {
                     pdf.cancel_customizing();
+                    pdf.cancel_note_gesture();
                     if let Some(viewer) = pdf.viewer() {
                         viewer.interrupt_hand_drag();
                     }
@@ -2160,7 +2850,8 @@ impl Prev {
             Message::WindowFocused(id) => {
                 #[cfg(target_os = "macos")]
                 if let Some(previous) = self.focused.filter(|old| *old != id)
-                    && let Some(pdf) = self.pdf_mut(previous)
+                    && let Some(doc) = self.active(previous)
+                    && let Some(pdf) = self.pdf_mut(doc)
                 {
                     pdf.cancel_customizing();
                     if let Some(viewer) = pdf.viewer() {
@@ -2168,22 +2859,24 @@ impl Prev {
                     }
                 }
                 self.focused = Some(id);
+                self.focus_order.retain(|&window| window != id);
+                self.focus_order.push(id);
                 #[cfg(target_os = "macos")]
                 let chrome = self.sync_title_bar(id, false);
                 #[cfg(target_os = "macos")]
-                let refreshed = if self
-                    .windows
-                    .get(&id)
-                    .is_some_and(|window| matches!(window.content, Content::Start(_)))
-                {
-                    self.refresh_recent_files()
-                } else {
-                    Task::none()
-                };
+                let refreshed =
+                    if self.windows.get(&id).is_some_and(|window| {
+                        matches!(window.active_tab().content, Content::Start(_))
+                    }) {
+                        self.refresh_recent_files()
+                    } else {
+                        Task::none()
+                    };
                 #[cfg(target_os = "macos")]
                 let refreshed = Task::batch([refreshed, chrome]);
                 #[cfg(not(target_os = "macos"))]
                 let refreshed = Task::none();
+                let refreshed = Task::batch([refreshed, self.focus_start(id, false)]);
                 // Back from the system's own dialogs or settings, where the
                 // default app may have changed.
                 if self
@@ -2206,19 +2899,32 @@ impl Prev {
                 Task::none()
             }
             Message::External(External::Drag(event)) => self.handle_drag(event),
-            Message::WindowOpened(id) => Task::batch([
-                window::run(id, |window| {
-                    let surface = wayland_surface(window);
-                    #[cfg(target_os = "macos")]
-                    if let Some(handle) = surface {
-                        prev::dnd::register(handle);
-                    }
-                    surface
-                })
-                .map(move |surface| Message::SurfaceKnown(id, surface)),
-                window::scale_factor(id).map(move |scale| Message::ScaleFactor(id, scale)),
-                fit_to_monitor(id),
-            ]),
+            Message::WindowOpened(id) => {
+                let Some(window) = self.windows.get_mut(&id) else {
+                    return Task::none();
+                };
+                window.native_open = true;
+                let focus = if std::mem::take(&mut window.focus_on_open) {
+                    tools::bring_forward(id)
+                } else {
+                    Task::none()
+                };
+                Task::batch([
+                    focus,
+                    self.focus_start(id, false),
+                    window::run(id, |window| {
+                        let surface = wayland_surface(window);
+                        #[cfg(target_os = "macos")]
+                        if let Some(handle) = surface {
+                            prev::dnd::register(handle);
+                        }
+                        surface
+                    })
+                    .map(move |surface| Message::SurfaceKnown(id, surface)),
+                    window::scale_factor(id).map(move |scale| Message::ScaleFactor(id, scale)),
+                    fit_to_monitor(id),
+                ])
+            }
             Message::MonitorSize(id, Some(monitor)) => {
                 // Room for the taskbar and window borders.
                 let room = Size::new(monitor.width * 0.9, monitor.height * 0.85);
@@ -2240,14 +2946,20 @@ impl Prev {
             }
             Message::MonitorSize(_, None) => Task::none(),
             Message::ScaleFactor(id, scale) => {
-                // Sliding bars and sheets step by whole pixels of it.
+                let Some(window) = self.windows.get_mut(&id) else {
+                    return Task::none();
+                };
+                window.device_scale = scale;
+                let docs: Vec<_> = window.tabs.iter().map(|tab| tab.id).collect();
                 ui::motion::set_scale_factor(scale);
-                Task::batch([
-                    #[cfg(target_os = "macos")]
-                    self.sync_title_bar(id, false),
-                    self.with_pdf(id, |pdf| pdf.set_device_scale(scale)),
-                    self.with_images(id, |images| images.set_device_scale(scale)),
-                ])
+                let mut tasks = Vec::new();
+                #[cfg(target_os = "macos")]
+                tasks.push(self.sync_title_bar(id, false));
+                for doc in docs {
+                    tasks.push(self.with_pdf(doc, |pdf| pdf.set_device_scale(scale)));
+                    tasks.push(self.with_images(doc, |images| images.set_device_scale(scale)));
+                }
+                Task::batch(tasks)
             }
             Message::Pdf(_, pdf_window::Message::ToggleFloatingBars)
             | Message::Image(_, image_window::Message::ToggleFloatingBars)
@@ -2266,12 +2978,12 @@ impl Prev {
             Message::Pdf(id, pdf_window::Message::ToggleFullscreen)
             | Message::Image(id, image_window::Message::ToggleFullscreen)
             | Message::Markdown(id, markdown::Message::ToggleFullscreen) => {
-                self.set_fullscreen(id, None)
+                self.perform(id, Action::ToggleFullscreen)
             }
             Message::Pdf(id, pdf_window::Message::CloseWindow)
             | Message::Image(id, image_window::Message::CloseWindow)
             | Message::Markdown(id, markdown::Message::CloseWindow) => {
-                self.update(Message::CloseRequested(id))
+                self.begin_tab_close(id, false)
             }
             Message::Pdf(id, pdf_window::Message::ToggleAssistant)
             | Message::Image(id, image_window::Message::ToggleAssistant)
@@ -2288,6 +3000,7 @@ impl Prev {
                 Task::none()
             }
             Message::Nothing => Task::none(),
+            Message::Strip(id, message) => self.strip_action(id, message),
             // The assistant's messages, back from the window's side.
             Message::Pdf(_, pdf_window::Message::Side(outside))
             | Message::Image(_, image_window::Message::Side(outside))
@@ -2299,13 +3012,16 @@ impl Prev {
             }
             #[cfg(target_os = "macos")]
             Message::Pdf(id, pdf_window::Message::ReadingBarPressed) => {
+                let Some((window, _)) = self.locate(id) else {
+                    return Task::none();
+                };
                 if self
                     .windows
-                    .get(&id)
+                    .get(&window)
                     .is_some_and(|w| w.pdf_chrome() && !w.fullscreen)
                     && self.pdf_mut(id).is_some_and(|pdf| !pdf.is_customizing())
                 {
-                    with_live_title_bar(id, |handle| {
+                    with_live_title_bar(window, |handle| {
                         prev::title_bar_macos::reading_bar_pressed(handle);
                         Message::Nothing
                     })
@@ -2315,9 +3031,13 @@ impl Prev {
             }
             #[cfg(target_os = "macos")]
             Message::Pdf(id, pdf_window::Message::Customize(pdf_window::Customize::Open)) => {
-                for (other, window) in &mut self.windows {
-                    if *other != id
-                        && let Content::Document(document) = &mut window.content
+                for tab in self
+                    .windows
+                    .values_mut()
+                    .flat_map(|window| &mut window.tabs)
+                {
+                    if tab.id != id
+                        && let Content::Document(document) = &mut tab.content
                         && let Some(pdf) = &mut document.pdf
                     {
                         let _ =
@@ -2332,8 +3052,12 @@ impl Prev {
             Message::Pdf(_, pdf_window::Message::ReadingBarChanged(layout)) => {
                 self.settings.reading_bar = layout.to_settings();
                 self.save_settings();
-                for window in self.windows.values_mut() {
-                    if let Content::Document(document) = &mut window.content
+                for tab in self
+                    .windows
+                    .values_mut()
+                    .flat_map(|window| &mut window.tabs)
+                {
+                    if let Content::Document(document) = &mut tab.content
                         && let Some(pdf) = &mut document.pdf
                     {
                         pdf.set_reading_bar_layout(layout.clone());
@@ -2345,10 +3069,7 @@ impl Prev {
             Message::Pdf(id, pdf_window::Message::OpenReadingAssistant)
             | Message::Markdown(id, markdown::Message::OpenReadingAssistant)
             | Message::Image(id, image_window::Message::OpenReadingAssistant) => {
-                if let Some(window) = self.windows.get_mut(&id)
-                    && let Content::Document(document) = &mut window.content
-                    && let Some(pdf) = &mut document.pdf
-                {
+                if let Some(pdf) = self.pdf_mut(id) {
                     pdf.dismiss_overflow();
                 }
                 if self.settings.uses_assistant_panel() {
@@ -2371,13 +3092,13 @@ impl Prev {
                 } else {
                     let open: Vec<_> = self
                         .windows
-                        .iter()
-                        .filter_map(|(&id, window)| {
-                            window
-                                .assistant
+                        .values()
+                        .flat_map(|window| &window.tabs)
+                        .filter_map(|tab| {
+                            tab.assistant
                                 .as_ref()
                                 .is_some_and(|p| p.open)
-                                .then_some(id)
+                                .then_some(tab.id)
                         })
                         .collect();
                     Task::batch(open.into_iter().map(|id| self.toggle_assistant(id)))
@@ -2401,29 +3122,56 @@ impl Prev {
             #[cfg(target_os = "macos")]
             Message::ReadingAppOpened(id, result) => {
                 if let Err(error) = result
-                    && let Some(window) = self.windows.get_mut(&id)
+                    && let Some(tab) = self.tab_mut(id)
                 {
-                    window.notice = Some(prev::fl!("reading-launch-error", error = error));
+                    tab.notice = Some(prev::fl!("reading-launch-error", error = error));
                 }
                 Task::none()
             }
             #[cfg(target_os = "macos")]
             Message::Pdf(id, pdf_window::Message::ShowShareMenu) => {
-                if let Some(window) = self.windows.get_mut(&id) {
-                    if let Content::Document(document) = &mut window.content
-                        && let Some(pdf) = &mut document.pdf
-                    {
-                        pdf.dismiss_overflow();
-                    }
-                    if let Some(surface) = window.surface {
-                        prev::menu_macos::present_share_menu(surface);
-                    }
+                let surface = self.locate(id).and_then(|(window, _)| {
+                    let window = &self.windows[&window];
+                    (!window.settings_open && window.active_tab().id == id)
+                        .then_some(window.surface)
+                        .flatten()
+                });
+                if let Some(surface) = surface
+                    && let Some(pdf) = self.pdf_mut(id)
+                    && pdf.share_available()
+                {
+                    pdf.dismiss_overflow();
+                    prev::menu_macos::present_share_menu(surface);
                 }
                 Task::none()
             }
             #[cfg(target_os = "macos")]
+            Message::Pdf(id, pdf_window::Message::SidebarContext(target)) => {
+                let Some((window, _)) = self.locate(id) else {
+                    return Task::none();
+                };
+                let origin = &self.windows[&window];
+                if origin.settings_open || origin.active_tab().id != id {
+                    return Task::none();
+                }
+                let Some(surface) = origin.surface else {
+                    return Task::none();
+                };
+                let action = self
+                    .pdf_mut(id)
+                    .and_then(|pdf| pdf.sidebar_context(surface, target));
+                action.map_or_else(Task::none, |action| {
+                    self.update_inner(Message::Pdf(id, action))
+                })
+            }
+            #[cfg(target_os = "macos")]
             Message::Pdf(id, pdf_window::Message::ContextMenu { x, y }) => {
-                let Some(surface) = self.windows.get(&id).and_then(|w| w.surface) else {
+                let Some(surface) = self.locate(id).and_then(|(window, _)| {
+                    let origin = &self.windows[&window];
+                    (!origin.settings_open && origin.active_tab().id == id)
+                        .then_some(origin.surface)
+                        .flatten()
+                }) else {
                     return Task::none();
                 };
                 self.with_pdf(id, |pdf| pdf.context_menu(surface, x, y))
@@ -2433,6 +3181,11 @@ impl Prev {
             #[cfg(target_os = "macos")]
             Message::Pdf(id, pdf_window::Message::Renamed(result)) => {
                 self.finish_rename(id, result)
+            }
+            #[cfg(target_os = "macos")]
+            Message::Pdf(id, pdf_window::Message::PagesDragReady(pages, result)) => {
+                let theme = self.theme.clone();
+                self.with_pdf(id, |pdf| pdf.pages_drag_ready(pages, result, &theme))
             }
             Message::Pdf(id, message) => {
                 if self.system_terminating
@@ -2446,6 +3199,16 @@ impl Prev {
                 self.with_pdf(id, |pdf| pdf.update(message))
             }
             Message::Image(id, message) => {
+                if matches!(
+                    message,
+                    image_window::Message::Close(
+                        image_window::CloseChoice::Cancel | image_window::CloseChoice::Export
+                    )
+                ) && let Some(Scope::Window(window)) = self.close_prompts.remove(&id)
+                    && let Some(window) = self.windows.get_mut(&window)
+                {
+                    window.confirmed_photo_closes.clear();
+                }
                 if self.system_terminating
                     && matches!(
                         message,
@@ -2475,7 +3238,10 @@ impl Prev {
                     .into_iter()
                     .map(|markdown::Effect::OpenPath(path)| path)
                     .collect();
-                Task::batch([task, self.open_paths_if_any(paths)])
+                let opened = self.locate(id).map_or_else(Task::none, |(window, _)| {
+                    self.open_from(paths, OpenFrom::Window(window))
+                });
+                Task::batch([task, opened])
             }
             Message::SystemTheme(mode) => {
                 // iced reports no preference when the portal is slow to
@@ -2496,7 +3262,11 @@ impl Prev {
                 Task::none()
             }
             Message::Frame(now) => {
-                let ids: Vec<window::Id> = self.windows.keys().copied().collect();
+                let ids: Vec<_> = self
+                    .windows
+                    .values()
+                    .map(|window| window.active_tab().id)
+                    .collect();
                 Task::batch(
                     ids.into_iter()
                         .map(|id| self.with_pdf(id, |pdf| pdf.bench_frame(now))),
@@ -2518,25 +3288,35 @@ impl Prev {
                 Task::none()
             }
             Message::WindowClosed(id) => {
-                self.closing.remove(&id);
-                self.window_gone(id);
-                let removed = self.windows.remove(&id);
+                let Some(window) = self.windows.remove(&id) else {
+                    return self.exit_if_done();
+                };
+                self.focus_order.retain(|&window| window != id);
+                if self.focused == Some(id) {
+                    self.focused = self.focus_order.last().copied();
+                }
+                prev_frame_timing::remove(id);
                 #[cfg(target_os = "macos")]
-                if let Some(surface) = removed.as_ref().and_then(|window| window.surface) {
+                forget_paced_window(id);
+                #[cfg(target_os = "macos")]
+                if let Some(surface) = window.surface {
                     prev::dnd::set_surface_blocked(surface, false);
                 }
-                let flush = removed.and_then(|window| match window.content {
-                    Content::Document(Document {
+                let mut saves = Vec::new();
+                for tab in window.tabs {
+                    self.doc_gone(tab.id);
+                    self.closing.remove(&tab.id);
+                    self.close_prompts.remove(&tab.id);
+                    if let Content::Document(Document {
                         pdf: Some(mut pdf), ..
-                    }) => pdf.flush(),
-                    _ => None,
-                });
-                if let Some(flush) = flush {
-                    // Finish writing edits before the last window's exit.
-                    self.pending_saves += 1;
-                    return flush.map(|_| Message::FinalSaveDone);
+                    }) = tab.content
+                        && let Some(flush) = pdf.flush()
+                    {
+                        self.pending_saves += 1;
+                        saves.push(flush.map(|_| Message::FinalSaveDone));
+                    }
                 }
-                self.exit_if_done()
+                Task::batch(saves.into_iter().chain([self.exit_if_done()]))
             }
             #[cfg(target_os = "macos")]
             Message::TitleBarMeasured(id, height) => {
@@ -2563,12 +3343,14 @@ impl Prev {
                     .windows
                     .get(&id)
                     .is_some_and(|window| size.width < window.size.width)
-                    && let Some(pdf) = self.pdf_mut(id)
+                    && let Some(doc) = self.active(id)
+                    && let Some(pdf) = self.pdf_mut(doc)
                 {
                     pdf.cancel_customizing();
                 }
                 if let Some(window) = self.windows.get_mut(&id) {
                     window.size = size;
+                    window.strip.show_active();
                 }
                 Task::batch([
                     #[cfg(target_os = "macos")]
@@ -2586,10 +3368,13 @@ impl Prev {
                 Task::none()
             }
             Message::PointerMoved(id, point) => {
-                if let Some(pdf) = self.pdf_mut(id) {
+                let Some(doc) = self.active(id) else {
+                    return Task::none();
+                };
+                if let Some(pdf) = self.pdf_mut(doc) {
                     pdf.thumbnail_drag_moved_in_window(point.x);
                 }
-                if let Some(images) = self.images_mut(id) {
+                if let Some(images) = self.images_mut(doc) {
                     images.pointer_at(point);
                 }
                 let Some(window) = self.windows.get(&id) else {
@@ -2601,7 +3386,7 @@ impl Prev {
                 if !outside {
                     return Task::none();
                 }
-                self.with_pdf(id, |pdf| pdf.drag_pages_out())
+                self.with_pdf(doc, |pdf| pdf.drag_pages_out())
             }
             Message::FileDropped(id, path) => {
                 // No drop position comes with it; take the window's middle.
@@ -2609,57 +3394,54 @@ impl Prev {
                     return Task::none();
                 };
                 let (x, y) = (window.size.width / 2.0, window.size.height / 2.0);
+                if window.tabs.len() > 1
+                    && !window.settings_open
+                    && window.strip.over.get()
+                    && window.strip.bounds.get().is_some()
+                {
+                    return self.open_from(vec![path], OpenFrom::Strip(id));
+                }
+                let doc = window.active_tab().id;
                 let dropped = prev::drag::Dropped::Files(vec![path]);
-                self.drop_in(id, x, y, prev::drag::Action::Copy, dropped, self.control)
+                self.drop_in(doc, x, y, prev::drag::Action::Copy, dropped, self.control)
             }
             Message::DropDecoded(id, x, y, action, dropped, to_panel) => {
                 self.drop_in(id, x, y, action, dropped, to_panel)
             }
-            Message::CloseRequested(id) => {
-                if self
-                    .images_mut(id)
-                    .is_some_and(|images| !images.request_close())
-                {
-                    if self.system_terminating {
-                        self.stop_closing(id);
-                        return window::gain_focus(id);
-                    }
-                    return Task::none();
-                }
-                self.begin_close(id)
-            }
+            Message::CloseRequested(id) => self.begin_close(id, None),
             Message::FinalSaveDone => {
                 self.pending_saves = self.pending_saves.saturating_sub(1);
                 self.exit_if_done()
             }
             #[cfg(target_os = "macos")]
-            Message::ShareWaitOver(ticket) => {
+            Message::ShareWaitOver(id, ticket) => {
                 if let Some(wait) = &self.share_wait
+                    && wait.doc == id
                     && wait.ticket == ticket
                 {
-                    let id = wait.window;
                     self.share_wait = None;
                     prev::share_macos::drop_pending();
-                    if let Some(window) = self.windows.get_mut(&id) {
-                        window.notice = Some(prev::fl!("app-share-still-saving"));
+                    if let Some(tab) = self.tab_mut(id) {
+                        tab.notice = Some(prev::fl!("app-share-still-saving"));
                     }
                 }
                 Task::none()
             }
             #[cfg(target_os = "macos")]
-            Message::ShareDiskChecked(ticket, edits, matches) => {
+            Message::ShareDiskChecked(id, ticket, edits, path, matches) => {
                 if let Some(wait) = &mut self.share_wait
+                    && wait.doc == id
                     && wait.ticket == ticket
                 {
-                    let id = wait.window;
                     wait.checking_disk = false;
-                    if self.save_state(id) == SaveState::Saved
+                    if wait.path == path
+                        && self.save_state(id) == SaveState::Saved
                         && self.pdf_mut(id).is_some_and(|pdf| pdf.edits() == edits)
                     {
-                        self.share_wait = None;
                         if matches {
-                            prev::share_macos::share_pending();
+                            self.finish_share();
                         } else {
+                            self.share_wait = None;
                             prev::share_macos::drop_pending();
                         }
                     }
@@ -2667,7 +3449,11 @@ impl Prev {
                 Task::none()
             }
             Message::CloseWaitOver(id, wait) => {
-                if self.closing.get(&id) == Some(&wait) {
+                if self
+                    .closing
+                    .get(&id)
+                    .is_some_and(|closing| closing.ticket == wait)
+                {
                     return self.close_wait_over(id);
                 }
                 Task::none()
@@ -2683,27 +3469,49 @@ impl Prev {
                 }
                 Task::none()
             }
-            Message::Key(_, Key::Named(keyboard::key::Named::Tab), modifiers)
-                if !modifiers.command() && !modifiers.alt() =>
+            Message::Key(id, Key::Named(keyboard::key::Named::Tab), modifiers)
+                if !modifiers.command() && !modifiers.alt() && !modifiers.control() =>
             {
+                if let Some(doc) = self.active(id)
+                    && self.pdf_mut(doc).is_some_and(|pdf| pdf.editing_note())
+                {
+                    let focus = if modifiers.shift() {
+                        pdf_window::Message::FocusNoteTitle
+                    } else {
+                        pdf_window::Message::FocusNoteBody
+                    };
+                    return self.with_pdf(doc, |pdf| pdf.update(focus));
+                }
                 if modifiers.shift() {
                     iced::widget::operation::focus_previous()
                 } else {
                     iced::widget::operation::focus_next()
                 }
             }
-            Message::Key(id, key, modifiers) => self.document_key(id, key, modifiers),
+            Message::Key(id, key, modifiers) => {
+                if let Some(task) = self.start_key(id, &key, modifiers) {
+                    return task;
+                }
+                self.active(id)
+                    .map_or_else(Task::none, |doc| self.document_key(doc, key, modifiers))
+            }
+            Message::StartArrowCaptured(id, key, modifiers) => self
+                .start_key(id, &key, modifiers)
+                .unwrap_or_else(Task::none),
             Message::Modifiers(id, modifiers) => {
+                let Some(doc) = self.active(id) else {
+                    return Task::none();
+                };
                 // Shift, or Command on macOS, moves dropped pages instead of
                 // copying them; Ctrl puts drops in the sidebar.
                 self.control = modifiers.control();
                 prev::dnd::set_prefer_move(
                     modifiers.shift() || (cfg!(target_os = "macos") && modifiers.logo()),
                 );
-                if let Some(pdf) = self.pdf_mut(id) {
+                if let Some(pdf) = self.pdf_mut(doc) {
                     pdf.set_modifiers(modifiers);
                 }
-                if let Some(images) = self.images_mut(id) {
+                if let Some(images) = self.images_mut(doc) {
                     images.set_modifiers(modifiers);
                 }
                 Task::none()
@@ -2828,17 +3636,12 @@ impl Prev {
                 if let Some(window) = self.windows.get_mut(&id) {
                     window.settings_open = false;
                 }
-                Task::none()
+                self.focus_start(id, false)
             }
             Message::Pointer(id, inside) => {
-                if let Some(pdf) = self.pdf_mut(id) {
-                    pdf.set_pointer_inside(inside);
-                }
-                if let Some(images) = self.images_mut(id) {
-                    images.set_pointer_inside(inside);
-                }
-                if let Some(document) = self.markdown_mut(id) {
-                    document.set_pointer_inside(inside);
+                if let Some(window) = self.windows.get_mut(&id) {
+                    window.pointer_inside = inside;
+                    window.active_tab_mut().set_pointer_inside(inside);
                 }
                 Task::none()
             }
@@ -2849,32 +3652,46 @@ impl Prev {
                 Task::none()
             }
             Message::MouseReleased(id) => {
+                if let Some(start) = self.start_mut(id) {
+                    start.pressed = None;
+                }
+                let Some(doc) = self.active(id) else {
+                    return Task::none();
+                };
                 // A release may belong to a different window or be captured above the canvas.
                 #[cfg(target_os = "macos")]
                 for window in self.windows.values() {
-                    if let Content::Document(doc) = &window.content
+                    if let Content::Document(doc) = &window.active_tab().content
                         && let Some(viewer) = doc.pdf.as_ref().and_then(|pdf| pdf.viewer())
                     {
                         viewer.interrupt_hand_drag();
                     }
                 }
-                match self.pdf_mut(id) {
-                    Some(pdf) if pdf.wants_release() => self.with_pdf(id, |pdf| {
+                match self.pdf_mut(doc) {
+                    Some(pdf) if pdf.wants_release() => self.with_pdf(doc, |pdf| {
                         pdf.update(pdf_window::Message::ThumbnailsReleased)
                     }),
                     _ => Task::none(),
                 }
             }
-            Message::Perform(id, action) => self.perform(id, action),
-            Message::DialogFinished(id, result) => match result {
-                Ok(paths) => self.open_paths_if_any(paths),
+            Message::Perform(id, action) => self
+                .active(id)
+                .map_or_else(Task::none, |doc| self.perform(doc, action)),
+            Message::StartOpen(window, path) => self.open_from(vec![path], OpenFrom::Start(window)),
+            Message::DialogFinished(from, id, result) => match result {
+                Ok(paths) => self.open_from(paths, from),
                 Err(error) => {
-                    if let Some(window) = self.windows.get_mut(&id) {
-                        window.notice = Some(prev::fl!("app-file-dialog-failed", error = error));
+                    if let Some(tab) = self.tab_mut(id) {
+                        tab.notice = Some(prev::fl!("app-file-dialog-failed", error = error));
                     }
                     Task::none()
                 }
             },
+            Message::OpenInTabs(tabs) => {
+                self.settings.open_in_tabs = tabs;
+                self.save_settings();
+                Task::none()
+            }
             Message::AppearanceSelected(appearance) => {
                 self.settings.appearance = appearance;
                 self.save_settings();
@@ -2908,8 +3725,8 @@ impl Prev {
                 Task::none()
             }
             Message::DismissNotice(id) => {
-                if let Some(window) = self.windows.get_mut(&id) {
-                    window.notice = None;
+                if let Some(tab) = self.tab_mut(id) {
+                    tab.notice = None;
                 }
                 Task::none()
             }
@@ -2919,8 +3736,8 @@ impl Prev {
                 self.refresh_theme();
                 Task::none()
             }
-            Message::SystemAccentToggled(enabled) => {
-                self.settings.system_accent = enabled;
+            Message::ColorChoiceSelected(choice) => {
+                self.settings.set_color_choice(choice);
                 self.save_settings();
                 self.refresh_theme();
                 Task::none()
@@ -2971,12 +3788,12 @@ impl Prev {
     }
 
     #[cfg(target_os = "macos")]
-    fn submit_rename(&mut self, id: window::Id) -> Task<Message> {
+    fn submit_rename(&mut self, id: DocId) -> Task<Message> {
         let closing = self.closing.contains_key(&id) || self.quitting;
         let share_waiting = self
             .share_wait
             .as_ref()
-            .is_some_and(|waiting| waiting.window == id);
+            .is_some_and(|waiting| waiting.doc == id);
         let Some(pdf) = self.pdf_mut(id) else {
             return Task::none();
         };
@@ -3014,10 +3831,7 @@ impl Prev {
             }
         };
         let new_path = old_path.with_file_name(&new_name);
-        if self
-            .window_showing(&new_path)
-            .is_some_and(|other| other != id)
-        {
+        if self.tab_showing(&new_path).is_some_and(|other| other != id) {
             if let Some(pdf) = self.pdf_mut(id) {
                 pdf.set_name_popover_error(prev::fl!("rename-taken"));
             }
@@ -3052,12 +3866,13 @@ impl Prev {
 
     #[cfg(target_os = "macos")]
     fn settle_renames(&mut self) -> Task<Message> {
-        let waiting: Vec<(window::Id, PathBuf)> = self
+        let waiting: Vec<(DocId, PathBuf)> = self
             .windows
-            .iter()
-            .filter_map(|(&id, window)| match &window.content {
+            .values()
+            .flat_map(|window| &window.tabs)
+            .filter_map(|tab| match &tab.content {
                 Content::Document(Document { pdf: Some(pdf), .. }) => {
-                    pdf.waiting_rename_target().map(|target| (id, target))
+                    pdf.waiting_rename_target().map(|target| (tab.id, target))
                 }
                 _ => None,
             })
@@ -3074,7 +3889,7 @@ impl Prev {
             if self
                 .share_wait
                 .as_ref()
-                .is_some_and(|waiting| waiting.window == id)
+                .is_some_and(|waiting| waiting.doc == id)
             {
                 if let Some(pdf) = self.pdf_mut(id) {
                     pdf.set_name_popover_error(prev::fl!("rename-share-wait"));
@@ -3100,10 +3915,7 @@ impl Prev {
                 continue;
             }
             if pdf.is_settled() {
-                if self
-                    .window_showing(&target)
-                    .is_some_and(|other| other != id)
-                {
+                if self.tab_showing(&target).is_some_and(|other| other != id) {
                     if let Some(pdf) = self.pdf_mut(id) {
                         pdf.set_name_popover_error(prev::fl!("rename-taken"));
                     }
@@ -3120,7 +3932,7 @@ impl Prev {
     #[cfg(target_os = "macos")]
     fn finish_rename(
         &mut self,
-        id: window::Id,
+        id: DocId,
         result: Result<prev_pdf::worker::RenameMove, prev_pdf::engine::Error>,
     ) -> Task<Message> {
         use prev_pdf::engine::Error as PdfError;
@@ -3131,10 +3943,10 @@ impl Prev {
                 path: new_path,
                 identity,
             }) => {
-                let Some(window) = self.windows.get_mut(&id) else {
+                let Some(tab) = self.tab_mut(id) else {
                     return Task::none();
                 };
-                let Content::Document(document) = &mut window.content else {
+                let Content::Document(document) = &mut tab.content else {
                     return Task::none();
                 };
                 let Some(pdf) = document.pdf.as_mut() else {
@@ -3187,6 +3999,22 @@ impl Prev {
                         ));
                     }
                 }
+                if let Some(path) = prev_store::note_folders::default_path() {
+                    let moved = prev_store::note_folders::NoteFolderStore::load_from(&path)
+                        .and_then(|mut store| {
+                            if store.relocate(&old_path, &new_path) {
+                                store.save_to(&path)?;
+                            }
+                            Ok(())
+                        });
+                    match moved {
+                        Ok(()) => pdf.reload_note_folders(),
+                        Err(error) => notices.push(prev::fl!(
+                            "rename-note-folders-failed",
+                            error = error.to_string()
+                        )),
+                    }
+                }
                 if !notices.is_empty() {
                     pdf.set_notice(notices.join(" "));
                 }
@@ -3197,7 +4025,13 @@ impl Prev {
 
                 // Clear stale Start-window caches for old_path and note new_path
                 // in macOS recent files.
-                window.preview_open = None;
+                tab.preview_open = None;
+                if let Some(wait) = &mut self.share_wait
+                    && wait.doc == id
+                    && wait.path == old_path
+                {
+                    wait.path = new_path.clone();
+                }
                 prev::recents_macos::note(&new_path);
                 self.previews.forget(&old_path);
                 self.checking_clicks.remove(&old_path);
@@ -3237,7 +4071,7 @@ impl Prev {
     }
 
     fn exit_if_done(&self) -> Task<Message> {
-        if !self.system_terminating && self.windows.is_empty() && self.pending_saves == 0 {
+        if !self.quit_in_progress() && self.windows.is_empty() && self.pending_saves == 0 {
             prev::drag::clean_up();
             quit()
         } else {
@@ -3267,35 +4101,45 @@ impl Prev {
         else {
             return Task::none();
         };
-        let pdf = match &mut window.content {
-            Content::Document(Document { pdf: Some(pdf), .. }) => Some(pdf),
+        let on_strip = match &event {
+            DragEvent::Entered { x, y, .. }
+            | DragEvent::Moved { x, y, .. }
+            | DragEvent::Dropped { x, y, .. } => {
+                window.tabs.len() > 1
+                    && !window.settings_open
+                    && window
+                        .strip
+                        .contains(iced::Point::new(*x as f32, *y as f32))
+            }
+            _ => false,
+        };
+        let doc = window.active_tab().id;
+        let settings_open = window.settings_open;
+        let pdf = match &mut window.tabs[window.active].content {
+            Content::Document(Document { pdf: Some(pdf), .. }) if !settings_open => Some(pdf),
             _ => None,
         };
         let renaming = pdf.as_ref().is_some_and(|pdf| pdf.rename_in_progress());
         match event {
             DragEvent::Entered { accepted, x, y, .. } => {
-                let accepted = accepted && !renaming;
+                window.drag_accepted = accepted;
+                let accepted = accepted && !renaming && !on_strip;
                 window.drag_hover = accepted;
                 if let Some(pdf) = pdf {
                     pdf.drag_over(accepted.then_some((x as f32, y as f32)));
                 }
             }
             DragEvent::Left { .. } => {
+                window.drag_accepted = false;
                 window.drag_hover = false;
                 if let Some(pdf) = pdf {
                     pdf.drag_over(None);
                 }
             }
             DragEvent::Moved { x, y, .. } => {
-                if renaming {
-                    window.drag_hover = false;
-                    if let Some(pdf) = pdf {
-                        pdf.drag_over(None);
-                    }
-                } else if let Some(pdf) = pdf
-                    && window.drag_hover
-                {
-                    pdf.drag_over(Some((x as f32, y as f32)));
+                window.drag_hover = window.drag_accepted && !renaming && !on_strip;
+                if let Some(pdf) = pdf {
+                    pdf.drag_over(window.drag_hover.then_some((x as f32, y as f32)));
                 }
             }
             DragEvent::Dropped {
@@ -3306,20 +4150,41 @@ impl Prev {
                 action,
                 ..
             } => {
+                window.drag_accepted = false;
                 window.drag_hover = false;
-                if renaming {
+                if renaming || on_strip || settings_open {
                     if action == prev::drag::Action::Move
                         && let Some(origin) = self.drag_origin
                         && let Some(src) = self.pdf_mut(origin)
                     {
                         src.cancel_outgoing_move();
                     }
+                    if (on_strip || settings_open) && mime == prev::dnd::URI_LIST_MIME {
+                        let files = prev::dnd::parse_uri_list(&String::from_utf8_lossy(&data))
+                            .iter()
+                            .filter_map(|uri| dialog::file_uri_to_path(uri))
+                            .collect();
+                        return self.open_from(
+                            files,
+                            if settings_open {
+                                OpenFrom::External
+                            } else {
+                                OpenFrom::Strip(id)
+                            },
+                        );
+                    }
                     return Task::none();
                 }
                 let (x, y) = (x as f32, y as f32);
                 let to_panel = self.control || prev::dnd::control_held();
+                // The private page payload is already PDF bytes. Accept or
+                // reject it before SourceEnded can remove its source pages.
+                if mime == prev::paste::PAGES_TYPE {
+                    let dropped = prev::drag::decode(&mime, data);
+                    return self.drop_in(doc, x, y, action, dropped, to_panel);
+                }
                 // Pictures joining an image window's images need files.
-                let as_file = match &window.content {
+                let as_file = match &window.active_tab().content {
                     Content::Document(Document {
                         images: Some(images),
                         ..
@@ -3336,7 +4201,7 @@ impl Prev {
                     }),
                     move |dropped| {
                         Message::DropDecoded(
-                            id,
+                            doc,
                             x,
                             y,
                             action,
@@ -3354,7 +4219,7 @@ impl Prev {
     /// Hands a drop to the window it landed on, opening files it leaves.
     fn drop_in(
         &mut self,
-        id: window::Id,
+        doc: DocId,
         x: f32,
         y: f32,
         action: prev::drag::Action,
@@ -3363,8 +4228,7 @@ impl Prev {
     ) -> Task<Message> {
         let is_page_move =
             action == prev::drag::Action::Move && matches!(dropped, prev::drag::Dropped::Pages(_));
-        let from_here = self.drag_origin == Some(id);
-        let Some(window) = self.windows.get_mut(&id) else {
+        let Some((id, _)) = self.locate(doc) else {
             if is_page_move
                 && let Some(origin) = self.drag_origin
                 && let Some(src) = self.pdf_mut(origin)
@@ -3373,11 +4237,24 @@ impl Prev {
             }
             return Task::none();
         };
-        let (task, files, accepted) = match &mut window.content {
+        if self.windows[&id].settings_open {
+            if is_page_move
+                && let Some(origin) = self.drag_origin
+                && let Some(src) = self.pdf_mut(origin)
+            {
+                src.cancel_outgoing_move();
+            }
+            return match dropped {
+                prev::drag::Dropped::Files(files) => self.open_from(files, OpenFrom::External),
+                _ => Task::none(),
+            };
+        }
+        let from_here = self.drag_origin == Some(doc);
+        let (task, files, accepted) = match &mut self.tab_mut(doc).unwrap().content {
             Content::Document(Document { pdf: Some(pdf), .. }) => {
                 let (task, files, accepted) = pdf.drop_in_checked(x, y, dropped, action, to_panel);
                 (
-                    task.map(move |message| Message::Pdf(id, message)),
+                    task.map(move |message| Message::Pdf(doc, message)),
                     files,
                     accepted,
                 )
@@ -3395,7 +4272,7 @@ impl Prev {
                 let accepted = !matches!(dropped, prev::drag::Dropped::Pages(_));
                 let (task, files) = images.drop_in(x, y, dropped, action, to_panel);
                 (
-                    task.map(move |message| Message::Image(id, message)),
+                    task.map(move |message| Message::Image(doc, message)),
                     files,
                     accepted,
                 )
@@ -3413,8 +4290,8 @@ impl Prev {
             src.cancel_outgoing_move();
         }
         // Updates that start drags or change windows run as usual.
-        let after = self.with_pdf(id, |_| Task::none());
-        Task::batch([task, after, self.open_paths_if_any(files)])
+        let after = self.with_pdf(doc, |_| Task::none());
+        Task::batch([task, after, self.open_from(files, OpenFrom::Window(id))])
     }
 
     /// Answers a call on the control channel. The tools come in later;
@@ -3427,12 +4304,61 @@ impl Prev {
         }
     }
 
-    fn document_key(
+    fn start_key(
         &mut self,
         id: window::Id,
+        key: &Key,
+        modifiers: Modifiers,
+    ) -> Option<Task<Message>> {
+        let window = self.windows.get(&id)?;
+        if window.settings_open
+            || window
+                .active_tab()
+                .assistant
+                .as_ref()
+                .is_some_and(|panel| panel.open)
+            || !matches!(window.active_tab().content, Content::Start(_))
+        {
+            return None;
+        }
+        if shortcuts::lookup(key, modifiers) == Some(Action::Find) {
+            return Some(self.focus_start(id, true));
+        }
+        if !modifiers.is_empty() {
+            return None;
+        }
+        use keyboard::key::Named;
+        let direction = match key {
+            Key::Named(Named::ArrowUp) => start::Move::Up,
+            Key::Named(Named::ArrowDown) => start::Move::Down,
+            Key::Named(Named::ArrowLeft) => start::Move::Left,
+            Key::Named(Named::ArrowRight) => start::Move::Right,
+            _ => return None,
+        };
+        Some(self.update_inner(Message::StartMove(id, direction)))
+    }
+
+    fn scroll_start(&mut self, id: window::Id, y: f32) -> Task<Message> {
+        let Some(start) = self.start_mut(id) else {
+            return Task::none();
+        };
+        start.scrolled = y;
+        iced::widget::operation::scroll_to(
+            start.scroll.clone(),
+            iced::widget::scrollable::AbsoluteOffset { x: 0.0, y },
+        )
+    }
+
+    fn document_key(
+        &mut self,
+        id: DocId,
         key: Key,
         modifiers: keyboard::Modifiers,
     ) -> Task<Message> {
+        let action = shortcuts::lookup(&key, modifiers);
+        if let Some(action) = action.filter(|action| action.switches_tabs()) {
+            return self.perform(id, action);
+        }
         #[cfg(target_os = "macos")]
         if let Some(task) = self
             .pdf_mut(id)
@@ -3440,7 +4366,7 @@ impl Prev {
         {
             return task.map(move |message| Message::Pdf(id, message));
         }
-        match shortcuts::lookup(&key, modifiers) {
+        match action {
             Some(action) => self.shortcut(id, action),
             None => {
                 let handled = self.pdf_mut(id).and_then(|pdf| pdf.key(&key, modifiers));
@@ -3458,12 +4384,23 @@ impl Prev {
 
     /// Runs `action` in window `id`, from its shortcut or a menu item: the
     /// window's document takes it first, then the app.
-    fn shortcut(&mut self, id: window::Id, action: Action) -> Task<Message> {
+    fn shortcut(&mut self, id: DocId, action: Action) -> Task<Message> {
+        let Some((window, _)) = self.locate(id) else {
+            return Task::none();
+        };
+        if action.switches_tabs()
+            || matches!(
+                action,
+                Action::NewWindow | Action::NewTab | Action::CloseWholeWindow
+            )
+        {
+            return self.perform(id, action);
+        }
         #[cfg(target_os = "macos")]
         if action == Action::Escape
             && !self
                 .windows
-                .get(&id)
+                .get(&window)
                 .is_some_and(|window| window.settings_open)
             && let Some(pdf) = self.pdf_mut(id)
             && pdf.is_customizing()
@@ -3481,23 +4418,24 @@ impl Prev {
         }
         #[cfg(target_os = "macos")]
         if action == Action::Escape
-            && let Some(task) = self.answer_prompt(id, false)
+            && let Some(task) = self.answer_prompt(window, false)
         {
             return task;
         }
         if action == Action::Escape
             && self
                 .windows
-                .get(&id)
+                .get(&window)
                 .is_some_and(|window| window.settings_open)
         {
-            return self.update(Message::CloseSettings(id));
+            return self.update(Message::CloseSettings(window));
         }
-        if action == Action::Escape
-            && let Some(start) = self.start_mut(id)
-            && start.all
-        {
-            return start.show_all(false);
+        if self.start_mut(window).is_some() {
+            match action {
+                Action::Escape => return self.start_escape(window),
+                Action::Find => return self.focus_start(window, true),
+                _ => {}
+            }
         }
         if let Some(task) = self.pdf_mut(id).and_then(|pdf| pdf.shortcut(action)) {
             let task = task.map(move |message| Message::Pdf(id, message));
@@ -3518,22 +4456,60 @@ impl Prev {
         }
     }
 
-    fn perform(&mut self, id: window::Id, action: Action) -> Task<Message> {
+    fn perform(&mut self, id: DocId, action: Action) -> Task<Message> {
+        let Some((window_id, _)) = self.locate(id) else {
+            return Task::none();
+        };
         match action {
-            Action::Open => Task::perform(dialog::open_files(), move |result| {
-                Message::DialogFinished(id, result)
-            }),
-            Action::CloseWindow => self.update(Message::CloseRequested(id)),
+            Action::Open | Action::NewTab => {
+                let from = if self.start_mut(window_id).is_some() {
+                    OpenFrom::Start(window_id)
+                } else if action == Action::NewTab {
+                    OpenFrom::NewTab(window_id)
+                } else {
+                    OpenFrom::Window(window_id)
+                };
+                Task::perform(dialog::open_files(), move |result| {
+                    Message::DialogFinished(from, id, result)
+                })
+            }
+            Action::NewWindow => self.new_start_window(),
+            Action::CloseWindow => self.begin_tab_close(id, false),
+            Action::CloseWholeWindow => self.begin_close(window_id, None),
+            Action::NextTab | Action::PreviousTab | Action::SelectTab(_) => {
+                let window = &self.windows[&window_id];
+                if window.settings_open {
+                    return Task::none();
+                }
+                let count = window.tabs.len();
+                let index = match action {
+                    Action::NextTab => (window.active + 1) % count,
+                    Action::PreviousTab => (window.active + count - 1) % count,
+                    Action::SelectTab(number) => usize::from(number).wrapping_sub(1),
+                    _ => unreachable!(),
+                };
+                window
+                    .tabs
+                    .get(index)
+                    .map(|tab| tab.id)
+                    .map_or_else(Task::none, |doc| self.select(window_id, doc))
+            }
             Action::Quit => self.quit_when_saved(),
             Action::Settings => {
                 self.reset_storage_drafts();
-                if let Some(window) = self.windows.get_mut(&id) {
+                if let Some(window) = self.windows.get_mut(&window_id) {
                     window.settings_open = true;
+                    window.drag_hover = false;
+                    if let Content::Document(Document { pdf: Some(pdf), .. }) =
+                        &mut window.active_tab_mut().content
+                    {
+                        pdf.drag_over(None);
+                    }
                 }
                 Task::batch([refresh_default_app_status(), self.assistant_tab_shown()])
             }
-            Action::ToggleFullscreen => self.set_fullscreen(id, None),
-            Action::Escape => self.set_fullscreen(id, Some(false)),
+            Action::ToggleFullscreen => self.set_fullscreen(window_id, None),
+            Action::Escape => self.set_fullscreen(window_id, Some(false)),
             _ => Task::none(),
         }
     }
@@ -3557,6 +4533,17 @@ impl Prev {
         )
     }
 
+    #[cfg(target_os = "macos")]
+    fn save_share_apps(&mut self, apps: Vec<PathBuf>) {
+        if apps != self.settings.share_apps {
+            let previous = std::mem::replace(&mut self.settings.share_apps, apps);
+            self.save_settings();
+            if self.settings_error.is_some() {
+                self.settings.share_apps = previous;
+            }
+        }
+    }
+
     fn save_settings(&mut self) {
         self.settings_error = match &self.settings_path {
             Some(path) => self
@@ -3575,16 +4562,10 @@ impl Prev {
     }
 
     fn base_title(&self, id: window::Id) -> String {
-        match self.windows.get(&id).map(|window| &window.content) {
-            Some(Content::Document(document)) => {
-                let path = document.shown_path();
-                path.file_name().map_or_else(
-                    || path.display().to_string(),
-                    |name| name.to_string_lossy().into_owned(),
-                )
-            }
-            _ => "Cove".to_owned(),
-        }
+        self.windows.get(&id).map_or_else(
+            || "Cove".to_owned(),
+            |window| window.active_tab().content.title(),
+        )
     }
 
     pub fn theme(&self, _id: window::Id) -> Option<Theme> {
@@ -3592,8 +4573,10 @@ impl Prev {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
+        // Watchers and save timers are tasks owned by the tabs. Their messages
+        // carry DocIds even when a tab is outside the active view.
         let benchmarking = self.windows.values().any(|window| {
-            matches!(&window.content, Content::Document(Document { pdf: Some(pdf), .. }) if pdf.wants_frames())
+            matches!(&window.active_tab().content, Content::Document(Document { pdf: Some(pdf), .. }) if pdf.wants_frames())
         });
         let frames = if benchmarking {
             window::frames().map(Message::Frame)
@@ -3638,6 +4621,21 @@ impl Prev {
                     }),
                     event::Status::Captured,
                 ) => Some(Message::EscapeCaptured(id)),
+                (
+                    Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }),
+                    event::Status::Captured,
+                ) if matches!(
+                    &key,
+                    Key::Named(
+                        keyboard::key::Named::ArrowUp
+                            | keyboard::key::Named::ArrowDown
+                            | keyboard::key::Named::ArrowLeft
+                            | keyboard::key::Named::ArrowRight
+                    )
+                ) || shortcuts::lookup(&key, modifiers) == Some(Action::Find) =>
+                {
+                    Some(Message::StartArrowCaptured(id, key, modifiers))
+                }
                 (Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)), _) => {
                     Some(Message::Modifiers(id, modifiers))
                 }
@@ -3677,7 +4675,11 @@ impl Prev {
         let Some(window) = self.windows.get(&id) else {
             return text("").into();
         };
-        match &window.content {
+        let tab = window.active_tab();
+        let doc = tab.id;
+        #[cfg(target_os = "macos")]
+        remember_paced_doc(id, doc);
+        match &tab.content {
             Content::Document(doc) => {
                 let pdf = doc.pdf.as_deref();
                 prev_frame_timing::pacing_document(id, pdf.is_some() || doc.images.is_some());
@@ -3696,33 +4698,78 @@ impl Prev {
         // the bars, where the inspector goes; the window carries its
         // messages back.
         let side = move || {
-            self.panel_view(id)
+            self.panel_view(doc)
                 .map(|panel| panel.map(prev::ui::Outside::new))
         };
         let mut beside = None;
-        let body = match &window.content {
+        if window.tabs.len() < 2
+            || window.settings_open
+            || !match &tab.content {
+                Content::Document(document) => {
+                    document
+                        .pdf
+                        .as_ref()
+                        .is_some_and(|pdf| pdf.tab_strip_visible())
+                        || document
+                            .images
+                            .as_ref()
+                            .is_some_and(|images| images.tab_strip_visible())
+                        || document
+                            .markdown
+                            .as_ref()
+                            .is_some_and(|md| md.tab_strip_visible())
+                }
+                _ => false,
+            }
+        {
+            window.strip.bounds.set(None);
+        }
+        let strip = (window.tabs.len() > 1).then(|| {
+            let pills = window
+                .tabs
+                .iter()
+                .map(|tab| tabs::Pill {
+                    doc: tab.id,
+                    name: tab.content.title(),
+                    closing: self.closing.contains_key(&tab.id),
+                    badge: match self.save_state(tab.id) {
+                        SaveState::Failed => tabs::Badge::Failed,
+                        SaveState::Owed | SaveState::Saving if tab.id != doc => tabs::Badge::Dirty,
+                        _ => tabs::Badge::None,
+                    },
+                })
+                .collect();
+            tabs::view(&window.strip, pills, window.active)
+                .map(move |message| prev::ui::Outside::new(Message::Strip(id, message)))
+        });
+        let body = match &tab.content {
             Content::Start(start) => {
-                beside = self.panel_view(id);
+                beside = self.panel_view(doc);
                 with_close(id, self.start_view(id, start))
             }
             Content::Document(Document { pdf: Some(pdf), .. }) => {
                 #[cfg(target_os = "macos")]
-                let panel = window
-                    .assistant
-                    .as_ref()
-                    .filter(|panel| panel.open)
-                    .map(|_| ui::reading::beside_pdf_bar(window.fullscreen, move || side().into()));
+                let panel =
+                    tab.assistant.as_ref().filter(|panel| panel.open).map(|_| {
+                        ui::reading::beside_pdf_bar(window.fullscreen, move || side().into())
+                    });
                 #[cfg(not(target_os = "macos"))]
                 let panel = side();
-                pdf.view_with(panel.map(|panel| panel.map(pdf_window::Message::Side)))
-                    .map(move |message| Message::Pdf(id, message))
+                pdf.view_with(
+                    panel.map(|panel| panel.map(pdf_window::Message::Side)),
+                    strip.map(|strip| strip.map(pdf_window::Message::Side)),
+                )
+                .map(move |message| Message::Pdf(doc, message))
             }
             Content::Document(Document {
                 images: Some(images),
                 ..
             }) => images
-                .view_with(side().map(|panel| panel.map(image_window::Message::Side)))
-                .map(move |message| Message::Image(id, message)),
+                .view_with(
+                    side().map(|panel| panel.map(image_window::Message::Side)),
+                    strip.map(|strip| strip.map(image_window::Message::Side)),
+                )
+                .map(move |message| Message::Image(doc, message)),
             Content::Document(Document {
                 markdown: Some(document),
                 ..
@@ -3730,26 +4777,31 @@ impl Prev {
                 .view_with(
                     &self.theme,
                     side().map(|panel| panel.map(markdown::Message::Side)),
+                    strip.map(|strip| strip.map(markdown::Message::Side)),
                 )
-                .map(move |message| Message::Markdown(id, message)),
+                .map(move |message| Message::Markdown(doc, message)),
             Content::Document(document) => with_close(id, document_view(document)),
         };
         // Layers over the window are always in the tree, empty when not
         // shown, so opening one keeps the state underneath, such as the
         // scroll position.
         let full = || Element::from(space().width(Fill).height(Fill));
-        let notice = match &window.notice {
-            Some(notice) => component::snackbar(full(), notice, Message::DismissNotice(id)),
+        let notice = match &tab.notice {
+            Some(notice) => component::snackbar(full(), notice, Message::DismissNotice(doc)),
             None => full(),
         };
         #[cfg(target_os = "macos")]
-        let notice = if let Some(text) = &window.preview_notice {
-            component::snackbar(full(), text, Message::DismissPreviewNotice(id))
+        let notice = if let Some(text) = &tab.preview_notice {
+            component::snackbar(full(), text, Message::DismissPreviewNotice(doc))
         } else {
             notice
         };
-        let drop = if window.drag_hover {
-            drop_highlight()
+        let drop = if window.drag_hover && !window.settings_open {
+            if matches!(tab.content, Content::Start(_)) {
+                start::drop_ring(self.recent().is_empty())
+            } else {
+                drop_highlight()
+            }
         } else {
             full()
         };
@@ -3765,11 +4817,13 @@ impl Prev {
         };
         // Room for a transparent system title bar, in the chrome color, so
         // the bar shows prev's toolbar color behind its buttons and title.
+        let body = Element::new(tab_keep::Kept {
+            key: doc,
+            live: window.tabs.iter().map(|tab| tab.id).collect(),
+            content: body,
+        });
         let keep = may_keep(window);
-        #[cfg(target_os = "macos")]
-        let integrated = window.pdf_chrome();
-        #[cfg(not(target_os = "macos"))]
-        let integrated = false;
+        let integrated = cfg!(target_os = "macos") && window.pdf_chrome();
         #[cfg(not(all(test, target_os = "macos")))]
         let body = ui::window_title_strip(
             window.title_bar,
@@ -3852,12 +4906,12 @@ impl Prev {
             .align_y(Center);
             if changed {
                 entry = entry.push(component::beside_field(
-                    ui::button(Kind::Filled, prev::fl!("settings-storage-apply"))
+                    ui::button(ButtonKind::Filled, prev::fl!("settings-storage-apply"))
                         .on_press(Message::StorageApply(storage)),
                 ));
             }
             entry = entry.push(component::beside_field(
-                ui::button(Kind::Tonal, prev::fl!("settings-storage-choose"))
+                ui::button(ButtonKind::Tonal, prev::fl!("settings-storage-choose"))
                     .on_press(Message::StorageChoose(storage)),
             ));
             rows = rows.push(entry);
@@ -3978,7 +5032,8 @@ impl Prev {
         if let (Some(status), Some(summary)) = (self.default_app_status, &summary) {
             action = action.push(component::tip(status_dot(status), summary.clone()));
         }
-        action = action.push(ui::button(Kind::Tonal, button).on_press(Message::MakeDefaultApp));
+        action =
+            action.push(ui::button(ButtonKind::Tonal, button).on_press(Message::MakeDefaultApp));
         let mut rows = column![
             row![
                 column![
@@ -4071,7 +5126,7 @@ impl Prev {
                 .style(style::on_surface_variant)
             ))
             .width(Fill),
-            ui::button(Kind::Text, prev::fl!("settings-forget-agents"))
+            ui::button(ButtonKind::Text, prev::fl!("settings-forget-agents"))
                 .on_press(Message::ForgetAgents),
         ]
         .spacing(16)
@@ -4213,7 +5268,7 @@ fn accent_swatch<'a>(color: Color, selected: bool) -> Element<'a, Message> {
     });
     let hex = color_to_hex(color);
     component::tip(
-        button::custom(Kind::Standard, dot)
+        button::custom(ButtonKind::Standard, dot)
             .size(button::Size::ExtraSmall)
             .width(36)
             .on_press(Message::AccentPicked(hex.clone())),
@@ -4236,18 +5291,25 @@ fn theme_choice(
     system_accent: Option<Color>,
     system_dark: bool,
 ) -> (Color, bool) {
-    ui::appearance::choose(ui::appearance::Inputs {
+    let colors = settings.color_choice();
+    let (seed, dark) = ui::appearance::choose(ui::appearance::Inputs {
         appearance: match settings.appearance {
             Appearance::System => ui::appearance::Appearance::System,
             Appearance::Light => ui::appearance::Appearance::Light,
             Appearance::Dark => ui::appearance::Appearance::Dark,
         },
-        system_accent: settings.system_accent,
+        system_accent: colors == settings::ColorChoice::System,
         omarchy,
         system_accent_color: system_accent,
         system_dark,
         chosen_accent: chosen_accent(settings),
-    })
+    });
+    let seed = if colors == settings::ColorChoice::Cove {
+        ui::scheme::COVE_SEED
+    } else {
+        seed
+    };
+    (seed, dark)
 }
 
 /// `content` with the close button in its top right corner, for a window
@@ -4426,6 +5488,89 @@ mod tests {
     /// Document windows keep room for their toolbars; start windows keep
     /// theirs as before.
     #[test]
+    fn document_ids_are_unique_and_find_each_tab() {
+        let mut app = Prev::with_settings(Settings::default(), None, None, None);
+        let doc_content = |path: &str| {
+            Content::Document(Document {
+                path: PathBuf::from(path),
+                kind: Ok(None),
+                pdf: None,
+                images: None,
+                markdown: None,
+            })
+        };
+        let (a, _) = app.open_window_with_doc(doc_content("first.pdf"));
+        let (b, _) = app.open_window_with_doc(doc_content("second.pdf"));
+        let (first, _) = app.locate(a).unwrap();
+        let (second, _) = app.locate(b).unwrap();
+        let background = app.windows.remove(&second).unwrap().tabs.pop().unwrap();
+        app.windows.get_mut(&first).unwrap().tabs.push(background);
+        assert_eq!(app.all_docs(), [a, b]);
+        assert_eq!(app.active(first), Some(a));
+        assert_eq!(app.locate(b), Some((first, 1)));
+        assert_eq!(app.tab_showing(Path::new("second.pdf")), Some(b));
+
+        let _ = app.update(Message::WindowClosed(first));
+        let (c, _) = app.open_window_with_doc(doc_content("first.pdf"));
+        assert_ne!(c, a);
+        assert_ne!(c, b);
+        assert_eq!(app.all_docs(), [c]);
+        assert_eq!(app.locate(a), None);
+        assert_eq!(app.tab_showing(Path::new("first.pdf")), Some(c));
+        app.tab_mut(c).unwrap().notice = Some("new tab".into());
+        let _ = app.update(Message::DismissNotice(a));
+        assert_eq!(app.tab(c).unwrap().notice.as_deref(), Some("new tab"));
+    }
+
+    #[test]
+    fn window_kind_follows_its_document_viewer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fixture");
+        let document = || Document {
+            path: path.clone(),
+            kind: Ok(None),
+            pdf: None,
+            images: None,
+            markdown: None,
+        };
+        let kind = |document| Kind::of(&Content::Document(document));
+        assert_eq!(Kind::of(&Content::Start(Default::default())), Kind::Single);
+        assert_eq!(kind(document()), Kind::Single);
+        let (pdf, _) = PdfWindow::open(path.clone());
+        assert_eq!(
+            kind(Document {
+                pdf: Some(Box::new(pdf)),
+                ..document()
+            }),
+            Kind::Reading
+        );
+        let (markup, _) = PdfWindow::open_image_markup(path.clone());
+        assert_eq!(
+            kind(Document {
+                pdf: Some(Box::new(markup)),
+                ..document()
+            }),
+            Kind::Single
+        );
+        let (markdown, _) = MarkdownWindow::open(path.clone());
+        assert_eq!(
+            kind(Document {
+                markdown: Some(Box::new(markdown)),
+                ..document()
+            }),
+            Kind::Viewer
+        );
+        let (images, _) = ImageWindow::open(vec![(path.clone(), Source::Svg)]);
+        assert_eq!(
+            kind(Document {
+                images: Some(Box::new(images)),
+                ..document()
+            }),
+            Kind::Viewer
+        );
+    }
+
+    #[test]
     fn document_windows_have_a_smallest_size() {
         let document = Content::Document(Document {
             path: PathBuf::from("paper.pdf"),
@@ -4439,7 +5584,10 @@ mod tests {
         assert!(min.width >= 400.0 && min.width <= size.width, "{min:?}");
         assert!(min.height <= size.height, "{min:?}");
         let start = Content::Start(Default::default());
-        assert_eq!(window_sizes(&start, 0), (start::window_size(0), None));
+        assert_eq!(
+            window_sizes(&start, 0),
+            (start::window_size(0), start::min_size(0))
+        );
         assert_eq!(window_sizes(&start, 4).1, start::min_size(4));
     }
 
@@ -4500,10 +5648,13 @@ mod tests {
     #[cfg(target_os = "macos")]
     fn start_window(prev: &mut Prev) -> window::Id {
         let id = window::Id::unique();
-        prev.windows.insert(
-            id,
-            Window::new(Content::Start(Default::default()), Size::new(640.0, 900.0)),
-        );
+        let start = start::Start {
+            viewport: 704.0,
+            ..Default::default()
+        };
+        let tab = prev.new_tab(Content::Start(start));
+        prev.windows
+            .insert(id, Window::new(tab, Size::new(640.0, 900.0)));
         id
     }
 
@@ -4533,22 +5684,21 @@ mod tests {
         prev.recent_reads = 2;
         let _ = prev.update(Message::RecentFilesRead(
             1,
-            Some((recent_samples(dir.path()), false)),
+            Some(recent_samples(dir.path())),
         ));
         assert!(prev.recent_files.is_empty());
         let _ = prev.update(Message::RecentFilesRead(2, None));
         assert!(prev.recent_files.is_empty());
         let _ = prev.update(Message::RecentFilesRead(
             2,
-            Some((recent_samples(dir.path()), true)),
+            Some(recent_samples(dir.path())),
         ));
         assert_eq!(prev.recent_files.len(), 2);
-        assert!(prev.recent_cut);
         let _ = prev.update(Message::External(External::RecentsCleared));
         assert!(prev.recent_files.is_empty());
         let _ = prev.update(Message::RecentFilesRead(
             2,
-            Some((recent_samples(dir.path()), false)),
+            Some(recent_samples(dir.path())),
         ));
         assert!(prev.recent_files.is_empty());
     }
@@ -4558,24 +5708,20 @@ mod tests {
     /// shown does not cut it short.
     #[cfg(target_os = "macos")]
     #[test]
-    fn a_slow_read_of_the_recent_files_is_not_repeated_or_cut_short() {
+    fn a_slow_read_of_the_recent_files_is_not_repeated_until_it_finishes() {
         let dir = tempfile::tempdir().unwrap();
         let mut prev = bare(false);
-        prev.recent_slow = Some(start::COMPACT_ROWS + 1);
+        prev.recent_slow = true;
         let reads = prev.recent_reads;
         let _ = prev.refresh_recent_files();
         assert_eq!(prev.recent_reads, reads);
         assert!(prev.recent_again);
-        let id = start_window(&mut prev);
-        if let Some(start) = prev.start_mut(id) {
-            start.all = true;
-        }
         let _ = prev.update(Message::RecentFilesRead(
             reads,
-            Some((recent_samples(dir.path()), true)),
+            Some(recent_samples(dir.path())),
         ));
-        // Not listed; read again, for the full list.
-        assert!(prev.recent_files.is_empty());
+        // Complete this read before starting the one queued behind it.
+        assert_eq!(prev.recent_files.len(), 2);
         assert!(!prev.recent_again);
         assert!(prev.recent_reads > reads);
     }
@@ -4589,7 +5735,7 @@ mod tests {
         let mut prev = bare(false);
         let task = prev.refresh_recent_files();
         let read = prev.recent_reads;
-        assert!(prev.recent_slow.is_some(), "under way, not waited for");
+        assert!(prev.recent_slow, "under way, not waited for");
         let mut stream = iced_runtime::task::into_stream(task).expect("a message to come");
         let message = loop {
             match block_on(stream.next()) {
@@ -4600,7 +5746,7 @@ mod tests {
         };
         assert!(matches!(message, Message::RecentFilesRead(r, Some(_)) if r == read));
         let _ = prev.update(message);
-        assert!(prev.recent_slow.is_none());
+        assert!(!prev.recent_slow);
     }
 
     #[cfg(target_os = "macos")]
@@ -4618,15 +5764,15 @@ mod tests {
         let mut prev = bare(false);
         let id = start_window(&mut prev);
         let before = looks();
-        let _ = prev.set_recent_files(recent_samples(dir.path()), false);
+        let _ = prev.set_recent_files(recent_samples(dir.path()));
         assert!(prev.recent_files.iter().all(|file| file.preview.is_none()));
         assert!(!prev.rechecks_wanted());
         for message in [
             Message::StartRecheck,
             Message::StartQuery(id, "a".into()),
-            Message::StartAll(id, true),
+            Message::StartView(id, prev_store::settings::StartView::List),
             Message::StartQuery(id, String::new()),
-            Message::StartAll(id, false),
+            Message::StartView(id, prev_store::settings::StartView::Grid),
             Message::StartRechecked(0, vec![], vec![]),
         ] {
             let _ = prev.update(message);
@@ -4649,6 +5795,7 @@ mod tests {
         // a helper.
         for (path, metadata) in recent_samples(dir.path()) {
             prev.recent_files.push(start::RecentFile {
+                modified: None,
                 preview: start::preview::Key::of(&path, &metadata),
                 path,
             });
@@ -4668,7 +5815,7 @@ mod tests {
         prev.recent_previews_file = Some(switch.clone());
         let _ = prev.update(Message::RecentPreviewsToggled(false));
         assert!(!prev.recent_previews);
-        assert!(!switch.exists());
+        assert_eq!(std::fs::read(&switch).unwrap(), b"off\n");
         assert!(!prev.rechecks_wanted());
         assert!(prev.recent_files.iter().all(|file| file.preview.is_none()));
         assert!(
@@ -4715,7 +5862,11 @@ mod tests {
 
         let _ = prev.update(Message::RecentPreviewsToggled(false));
         assert!(!prev.recent_previews);
-        assert!(!switch.exists());
+        if on {
+            assert_eq!(std::fs::read(&switch).unwrap(), b"off\n");
+        } else {
+            assert!(!switch.exists());
+        }
         assert!(prev.recent_previews_error.is_none());
         assert_eq!(std::fs::read(&settings_path).unwrap(), after_other);
         let mut names: Vec<_> = std::fs::read_dir(dir.path())
@@ -4723,7 +5874,11 @@ mod tests {
             .map(|entry| entry.unwrap().file_name())
             .collect();
         names.sort();
-        assert_eq!(names, ["prev.toml"]);
+        if on {
+            assert_eq!(names, ["prev.toml", "recent-previews"]);
+        } else {
+            assert_eq!(names, ["prev.toml"]);
+        }
     }
 
     /// When the switch's file cannot be written, the switch stays off and
@@ -4774,7 +5929,7 @@ mod tests {
             assert_eq!(previews_switch::is_on(&switch), prev.recent_previews);
             let _ = prev.update(Message::RecentPreviewsToggled(false));
             assert!(!prev.recent_previews && prev.recent_previews_error.is_none());
-            assert!(!switch.exists());
+            assert_eq!(std::fs::read(&switch).unwrap(), b"off\n");
         }
     }
 
@@ -4861,7 +6016,11 @@ printing = true
                     assert_eq!(std::fs::read_to_string(&old).unwrap(), text);
                 }
                 let switch = dir.path().join("recent-previews");
-                assert!(!previews_switch::is_on(&switch), "{value}");
+                assert_eq!(
+                    previews_switch::is_on(&switch),
+                    cfg!(target_os = "macos"),
+                    "{value}"
+                );
                 assert!(!switch.exists());
             }
         }
@@ -4888,24 +6047,17 @@ printing = true
         let mut prev = bare(true);
         let _ = start_window(&mut prev);
         let open = window::Id::unique();
-        prev.windows.insert(
-            open,
-            Window::new(
-                Content::Document(Document {
-                    path: path.clone(),
-                    kind: Ok(None),
-                    pdf: None,
-                    images: None,
-                    markdown: None,
-                }),
-                Size::new(900.0, 700.0),
-            ),
-        );
+        let tab = prev.new_tab(Content::Document(Document {
+            path: path.clone(),
+            kind: Ok(None),
+            pdf: None,
+            images: None,
+            markdown: None,
+        }));
+        prev.windows
+            .insert(open, Window::new(tab, Size::new(900.0, 700.0)));
         let before = looks();
-        let _ = prev.set_recent_files(
-            vec![(path.clone(), std::fs::metadata(&path).unwrap())],
-            false,
-        );
+        let _ = prev.set_recent_files(vec![(path.clone(), std::fs::metadata(&path).unwrap())]);
         assert!(prev.recent_files[0].preview.is_some());
         assert_eq!(looks(), before, "a preview was started for an open file");
         assert!(prev.previews.is_empty());
@@ -4932,7 +6084,7 @@ printing = true
         let _ = prev.previews.made(
             replaced.clone(),
             Some(replaced.clone()),
-            start::preview::Made::Picture(picture, None),
+            start::preview::Made::Picture(picture, None, 0),
             true,
         );
         assert!(prev.pictures().of(&prev.recent_files[0]).is_none());
@@ -4969,6 +6121,7 @@ printing = true
         let _ = start_window(&mut prev);
         let shown = start::preview::Key::now(path).unwrap();
         prev.recent_files.push(start::RecentFile {
+            modified: None,
             path: path.to_owned(),
             preview: Some(shown.clone()),
         });
@@ -4986,6 +6139,7 @@ printing = true
         let id = start_window(&mut prev);
         for (path, metadata) in recent_samples(dir) {
             prev.recent_files.push(start::RecentFile {
+                modified: None,
                 preview: start::preview::Key::of(&path, &metadata),
                 path,
             });
@@ -5016,7 +6170,7 @@ printing = true
         // The file changes, and the list is read again meanwhile.
         std::fs::write(&pdf, b"changed, and longer than before").unwrap();
         let listed = recent_samples(dir.path());
-        let _ = prev.set_recent_files(listed, false);
+        let _ = prev.set_recent_files(listed);
         let new = prev.recent_files[0].preview.clone().unwrap();
         assert_ne!(new, old);
         // The look started before comes back with what it found then.
@@ -5035,7 +6189,10 @@ printing = true
         // closed.
         let current = |prev: &Prev| (prev.start_generation, prev.start_windows());
         let (generation, windows) = current(&prev);
-        let _ = prev.update(Message::StartAll(id, true));
+        let _ = prev.update(Message::StartView(
+            id,
+            prev_store::settings::StartView::List,
+        ));
         let _ = prev.update(Message::StartQuery(id, "a".into()));
         let _ = prev.update(Message::StartRechecked(
             generation,
@@ -5073,9 +6230,11 @@ printing = true
         let mut prev = bare(true);
         // Room for one row only.
         let short = start_window(&mut prev);
-        prev.windows.get_mut(&short).unwrap().size.height = 100.0;
+        prev.settings.start_view = prev_store::settings::StartView::List;
+        prev.start_mut(short).unwrap().viewport = 60.0;
         for (path, metadata) in recent_samples(dir.path()) {
             prev.recent_files.push(start::RecentFile {
+                modified: None,
                 preview: start::preview::Key::of(&path, &metadata),
                 path,
             });
@@ -5083,13 +6242,131 @@ printing = true
         let pdf = prev.recent_files[0].preview.clone().unwrap();
         // The other shows only the PNG, found by a search.
         let searching = start_window(&mut prev);
-        let _ = prev.update(Message::StartAll(searching, true));
+        let _ = prev.update(Message::StartView(
+            searching,
+            prev_store::settings::StartView::List,
+        ));
         let _ = prev.update(Message::StartQuery(searching, "b.png".into()));
         assert_eq!(prev.previews.running(), [(pdf.clone(), false)]);
         // One at a time: the PNG waits for the PDF.
         prev.windows.remove(&short);
         let _ = prev.update(Message::Nothing);
         assert_eq!(prev.previews.running(), [(pdf, true)]);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn previews_default_on_and_the_explicit_off_choice_survives_relaunch() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = dir.path().join("prev.toml");
+        let switch = dir.path().join("recent-previews");
+        let launch = || {
+            let loaded = Settings::load_or_create(&settings, None).unwrap();
+            let mut prev = Prev::with_settings(loaded, Some(settings.clone()), None, None);
+            prev.load_previews_switch(Some(switch.clone()));
+            prev
+        };
+        let mut prev = launch();
+        assert!(prev.previews_on());
+        let saved = std::fs::read(&settings).unwrap();
+        let _ = prev.update(Message::RecentPreviewsToggled(false));
+        assert!(!prev.previews_on());
+        assert_eq!(std::fs::read(&switch).unwrap(), b"off\n");
+        assert_eq!(std::fs::read(settings.clone()).unwrap(), saved);
+        let mut prev = launch();
+        assert!(!prev.previews_on());
+        let _ = start_window(&mut prev);
+        let before = looks();
+        let _ = prev.set_recent_files(recent_samples(dir.path()));
+        assert_eq!(looks(), before);
+        assert!(prev.previews.is_empty());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn drop_anywhere_opens_a_second_pdf_tab_or_skips_the_document_under_settings() {
+        use iced::futures::{StreamExt, executor::block_on};
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("Original.pdf");
+        let second = dir.path().join("Dropped.pdf");
+        let bitmap = prev_pdf::engine::Bitmap {
+            width: 1,
+            height: 1,
+            pixels: vec![255; 4],
+        };
+        let bytes =
+            prev_pdf::image_page_document(&bitmap, prev_pdf::geometry::Size::new(200.0, 300.0))
+                .unwrap();
+        std::fs::write(&first, &bytes).unwrap();
+        std::fs::write(&second, &bytes).unwrap();
+        for settings_open in [false, true] {
+            let mut prev = bare(false);
+            let (mut pdf, opening) = PdfWindow::open(first.clone());
+            let mut opening = iced_runtime::task::into_stream(opening).unwrap();
+            let Some(iced_runtime::Action::Output(loaded)) = block_on(opening.next()) else {
+                panic!("PDF did not load")
+            };
+            let _ = pdf.update(loaded);
+            assert!(pdf.viewer().is_some());
+            let content = Content::Document(Document {
+                path: first.clone(),
+                kind: Ok(Some(FileKind::Pdf)),
+                pdf: Some(Box::new(pdf)),
+                images: None,
+                markdown: None,
+            });
+            let tab = prev.new_tab(content);
+            let old = tab.id;
+            let id = window::Id::unique();
+            let mut window = Window::new(tab, Size::new(780.0, 660.0));
+            window.surface = Some(60);
+            window.settings_open = settings_open;
+            prev.windows.insert(id, window);
+            if settings_open {
+                // Even with Control held, the native file drop belongs to Settings.
+                prev.control = true;
+                let _ = prev.update(Message::External(External::Drag(DragEvent::Entered {
+                    surface: 60,
+                    x: 410.0,
+                    y: 300.0,
+                    accepted: true,
+                })));
+                let uri_list = format!("file://{}\r\n", second.to_string_lossy());
+                let _ = prev.update(Message::External(External::Drag(DragEvent::Dropped {
+                    surface: 60,
+                    x: 410.0,
+                    y: 300.0,
+                    mime: prev::dnd::URI_LIST_MIME.into(),
+                    data: uri_list.into_bytes(),
+                    action: prev::drag::Action::Copy,
+                })));
+            } else {
+                let _ = prev.update(Message::DropDecoded(
+                    old,
+                    410.0,
+                    300.0,
+                    prev::drag::Action::Copy,
+                    prev::drag::Dropped::Files(vec![second.clone()]),
+                    false,
+                ));
+            }
+            let target = std::fs::canonicalize(&second).unwrap();
+            let dropped = prev
+                .tab_showing(&target)
+                .expect("dropped PDF opened immediately");
+            let (where_opened, _) = prev.locate(dropped).unwrap();
+            assert_eq!(prev.pdf_mut(old).unwrap().viewer().unwrap().page_count(), 1);
+            assert_eq!(std::fs::read(&first).unwrap(), bytes);
+            if settings_open {
+                assert_ne!(where_opened, id);
+                assert_eq!(prev.windows[&id].tabs.len(), 1);
+                assert!(prev.windows[&id].settings_open);
+            } else {
+                assert_eq!(where_opened, id);
+                assert_eq!(prev.windows[&id].tabs.len(), 2);
+                assert!(prev.pdf_mut(dropped).unwrap().tab_strip_visible());
+            }
+        }
     }
 
     fn omarchy_dark() -> omarchy::Palette {
@@ -5115,7 +6392,7 @@ printing = true
         theme_choice(
             &Settings {
                 appearance,
-                system_accent,
+                colors: system_accent.then_some(settings::ColorChoice::System),
                 ..Settings::default()
             },
             omarchy,
@@ -5157,7 +6434,7 @@ printing = true
         let with = |on: bool, omarchy: Option<&omarchy::Palette>| {
             theme_choice(
                 &Settings {
-                    system_accent: on,
+                    colors: on.then_some(settings::ColorChoice::System),
                     ..Settings::default()
                 },
                 omarchy,
@@ -5167,7 +6444,7 @@ printing = true
             .0
         };
         assert_eq!(with(true, None), accent);
-        assert_eq!(with(false, None), ui::scheme::DEFAULT_SEED);
+        assert_eq!(with(false, None), ui::scheme::COVE_SEED);
         assert_eq!(
             with(true, Some(&omarchy_dark())),
             Color::from_rgb8(0x82, 0xfb, 0x9c),
@@ -5179,7 +6456,11 @@ printing = true
     fn picked_color_seeds_the_scheme_without_the_system_accent() {
         let red = Color::from_rgb8(0xe5, 0x39, 0x35);
         let settings = |system_accent: bool| Settings {
-            system_accent,
+            colors: Some(if system_accent {
+                settings::ColorChoice::System
+            } else {
+                settings::ColorChoice::Custom
+            }),
             accent_color: Some("#E53935".into()),
             ..Settings::default()
         };
@@ -5207,7 +6488,7 @@ printing = true
         let omarchy = omarchy_dark();
         assert_eq!(
             choice(Appearance::System, false, Some(&omarchy), false),
-            (ui::scheme::DEFAULT_SEED, false)
+            (ui::scheme::COVE_SEED, false)
         );
     }
 }

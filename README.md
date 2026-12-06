@@ -34,7 +34,7 @@ Cove is a standalone macOS viewer and lightweight PDF markup app built in Rust o
 
 ## Download & Install (macOS Apple Silicon)
 
-1. Download **`Cove-0.3.0-arm64.dmg`** from the [latest GitHub Release](https://github.com/AOE-234/cove/releases/latest).
+1. Download **`Cove-0.6.0-arm64.dmg`** from the [latest GitHub Release](https://github.com/AOE-234/cove/releases/latest).
 2. Open the disk image and drag **Cove.app** into **Applications**.
 3. **First launch:** This build is ad-hoc signed. It has no Apple notarization ticket. On first launch, macOS Gatekeeper may show a warning:
    - Open **System Settings → Privacy & Security**, scroll to the message about **Cove**, and click **Open Anyway**, or
@@ -42,14 +42,19 @@ Cove is a standalone macOS viewer and lightweight PDF markup app built in Rust o
 
 Cove bundles a self-contained, decode-only `libheif` for HEIC and AVIF photos (see `Contents/Resources/licenses/` inside the app bundle) and loads macOS system toolbar icons live from AppKit at runtime.
 
-## New in Cove 0.3
+## New in Cove 0.6
 
-- **Customizable Cream Coral reading bar.** Choose, arrange, and reorder its controls.
-- **Minimal PDF notes.** Write a note on the page and press `⌘Return` to finish.
-- **Markup Eraser.** Erase markup and use Undo or Redo to step through the changes.
-- **Smart Bookmarks and Contents.** Rename bookmarks inline. When a PDF lacks an outline, Cove can use its hyperlinked contents pages.
-- **Drag pages to Finder.** Drag selected page thumbnails out to save them as a PDF.
-- **Assistant in Settings.** Choose the built-in chat sidebar or open a Mac app of your choice.
+- **Redesigned Start page & real previews.** Browse recent PDFs, photos, and Markdown in Grid or List view with real page/photo previews ON by default, type filters, `⌘F` search, and a warm welcome desk.
+- **Document tabs & drop-anywhere opening.** Keep multiple PDFs in one Cove window and drop PDFs anywhere on an open document to open a new tab — or onto the thumbnail sidebar to insert pages.
+- **Matching Espresso Dark Mode & Light/Dark App Icon.** Warm Cream Coral surfaces across Light and Dark modes (plus System Accent and Custom color choices in Settings) and a native macOS Light/Dark Dock icon.
+- **Better Notes, Bookmarks & Mini Note Folders.** Full wrapped Bookmark cards, optional wrapped note titles, quick Edit/Delete buttons, Clear All with one-step `⌘Z` Undo, and mini folders stored safely outside your PDFs.
+- **Custom Share apps & native right-click menus.** Add favorite Mac apps (like ChatGPT, Chrome, or web apps) to Cove's Share menu with save-first protection, plus right-click menus across pages, notes, bookmarks, thumbnails, and toolbars.
+- **Floating page-drag stack & crisp focused page jump.** Dragging thumbnails shows a floating page stack with count badge, and clicking `Page X of Y` frames the editable number clearly.
+
+<p align="center">
+  <img src="docs/screenshots/start-recents-light.png" alt="Cove Start page recent files grid in light mode" width="415" />
+  <img src="docs/screenshots/start-recents-dark.png" alt="Cove Start page recent files grid in dark mode" width="415" />
+</p>
 
 ## Features
 
@@ -86,7 +91,7 @@ Cove bundles a self-contained, decode-only `libheif` for HEIC and AVIF photos (s
 
 ## Known Limitations
 
-Cove is an early open-source release. Version 0.3 has a few current limitations.
+Cove is an early open-source release. Version 0.6 has a few current limitations.
 - **Not notarized yet:** macOS requires one-time Gatekeeper approval on first launch (see installation steps above).
 - **Narrow rename race window:** Cove checks file identity both before starting a save and immediately before renaming the new file into place, leaving only the brief OS-level atomic rename window.
 - **Apple Silicon binaries only:** pre-built releases target Apple Silicon (`arm64`) Macs. Intel Macs can build from source.
