@@ -117,33 +117,79 @@ diff -ruN a/src/platform/drag_drop.rs b/src/platform/drag_drop.rs
 diff -ruN a/src/platform/force_click.rs b/src/platform/force_click.rs
 --- a/src/platform/force_click.rs	1969-12-31 17:00:00
 +++ b/src/platform/force_click.rs	2026-12-03 23:17:21
-@@ -0,0 +1,27 @@
+@@ -0,0 +1,73 @@
 +//! prev: a force click on a trackpad, for Look Up and link previews.
 +//!
-+//! iced drops winit's pressure events, so on macOS, when a click presses
-+//! through to a force click, winit notes where it happened and sends a
-+//! cursor move there, on which the application takes it.
++//! Each macOS view owns its gesture. The stage transition is delivered as a
++//! window event, using a reserved mouse button so iced can carry it to widgets.
 +
-+use std::sync::Mutex;
-+use std::sync::atomic::{AtomicI64, Ordering};
++/// Reserved for the start of a Force Click in the window receiving the event.
++pub const BUTTON: u16 = u16::MAX;
 +
-+static STAGE: AtomicI64 = AtomicI64::new(0);
-+static PENDING: Mutex<Option<(f64, f64)>> = Mutex::new(None);
-+
-+/// Where the last force click happened, in logical points from the top
-+/// left of the view, once.
-+pub fn take() -> Option<(f64, f64)> {
-+    PENDING.lock().unwrap_or_else(|e| e.into_inner()).take()
++#[derive(Debug, Default, Clone, Copy)]
++pub(crate) struct Gesture {
++    pressed: bool,
++    forced: bool,
 +}
 +
-+/// Notes the pressure stage; true when it has just reached a force click.
-+pub(crate) fn stage_changed(stage: i64, at: (f64, f64)) -> bool {
-+    let before = STAGE.swap(stage, Ordering::Relaxed);
-+    let forced = stage >= 2 && before < 2;
-+    if forced {
-+        *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(at);
++impl Gesture {
++    pub(crate) fn press(&mut self) {
++        *self = Self {
++            pressed: true,
++            forced: false,
++        };
 +    }
-+    forced
++
++    pub(crate) fn pressure(&mut self, stage: i64) -> bool {
++        let force = self.pressed && !self.forced && stage >= 2;
++        self.forced |= force;
++        force
++    }
++
++    /// Ends the gesture and says whether its ordinary click must be suppressed.
++    pub(crate) fn release(&mut self) -> bool {
++        std::mem::take(self).forced
++    }
++
++    pub(crate) fn cancel(&mut self) {
++        // Keep the suppression latch until mouseUp. Leaving and re-entering
++        // during the same press must neither re-arm nor follow a link.
++        self.pressed = false;
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn pressure_armed_in_a_never_dispatches_a_force_click_to_b() {
++        let mut a = Gesture::default();
++        let mut b = Gesture::default();
++        a.press();
++        assert!(!a.pressure(1));
++        assert!(a.pressure(2));
++        a.cancel();
++        assert!(!b.pressure(2));
++        assert!(!a.pressure(2));
++        assert!(a.release());
++        assert!(!b.release());
++    }
++
++    #[test]
++    fn force_release_suppresses_the_ordinary_click_and_rearms_only_on_a_new_press() {
++        assert_eq!(BUTTON, u16::MAX);
++        let mut gesture = Gesture::default();
++        gesture.press();
++        assert!(gesture.pressure(2));
++        assert!(!gesture.pressure(0));
++        assert!(!gesture.pressure(2));
++        assert!(gesture.release());
++        assert!(!gesture.release());
++        assert!(!gesture.pressure(2));
++        gesture.press();
++        assert!(!gesture.release());
++    }
 +}
 diff -ruN a/src/platform/keyboard_layout.rs b/src/platform/keyboard_layout.rs
 --- a/src/platform/keyboard_layout.rs	1969-12-31 17:00:00
@@ -1203,10 +1249,11 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
  use crate::event::{
      DeviceEvent, ElementState, Ime, KeyEvent, Modifiers, MouseButton, MouseScrollDelta, TouchPhase,
      WindowEvent,
-@@ -113,12 +116,17 @@
+@@ -113,12 +116,18 @@
      /// Strong reference to the global application state.
      app_delegate: Retained<ApplicationDelegate>,
 
++    force_click: Cell<crate::platform::force_click::Gesture>,
 +    pacing_enabled: Cell<bool>,
 +    link: RefCell<Option<Retained<CADisplayLink>>>,
 +    expiry: RefCell<Option<Retained<objc2_foundation::NSTimer>>>,
@@ -1222,7 +1269,7 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
      ime_state: Cell<ImeState>,
      input_source: RefCell<String>,
 
-@@ -156,41 +164,51 @@
+@@ -156,41 +165,51 @@
      }
 
      unsafe impl WinitView {
@@ -1295,20 +1342,18 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
              // Emit resize event here rather than from windowDidResize because:
              // 1. When a new window is created as a tab, the frame size may change without a window resize occurring.
              // 2. Even when a window resize does occur on a new tabbed window, it contains the wrong size (includes tab height).
-@@ -522,8 +540,31 @@
-             trace_scope!("flagsChanged:");
-
+@@ -524,6 +543,29 @@
              self.update_modifiers(event, true);
-+        }
-+
+         }
+
 +        // prev: the menu bar's Cut, Copy, Paste and Select All take their
 +        // keys before the view sees them; these hand the keys on, so the
 +        // application handles them as it does without a menu.
 +        #[method(cut:)]
 +        fn cut(&self, _sender: Option<&AnyObject>) {
 +            self.edit_key("x", 7);
-         }
-
++        }
++
 +        #[method(copy:)]
 +        fn copy(&self, _sender: Option<&AnyObject>) {
 +            self.edit_key("c", 8);
@@ -1327,7 +1372,33 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
          #[method(insertTab:)]
          fn insert_tab(&self, _sender: Option<&AnyObject>) {
              trace_scope!("insertTab:");
-@@ -624,7 +665,12 @@
+@@ -581,6 +623,9 @@
+         #[method(mouseDown:)]
+         fn mouse_down(&self, event: &NSEvent) {
+             trace_scope!("mouseDown:");
++            let mut gesture = self.ivars().force_click.get();
++            gesture.press();
++            self.ivars().force_click.set(gesture);
+             self.mouse_motion(event);
+             self.mouse_click(event, ElementState::Pressed);
+         }
+@@ -589,7 +634,14 @@
+         fn mouse_up(&self, event: &NSEvent) {
+             trace_scope!("mouseUp:");
+             self.mouse_motion(event);
+-            self.mouse_click(event, ElementState::Released);
++            let mut gesture = self.ivars().force_click.get();
++            let forced = gesture.release();
++            self.ivars().force_click.set(gesture);
++            if forced {
++                self.force_event(ElementState::Released);
++            } else {
++                self.mouse_click(event, ElementState::Released);
++            }
+         }
+
+         #[method(rightMouseDown:)]
+@@ -624,7 +676,12 @@
 
          #[method(mouseMoved:)]
          fn mouse_moved(&self, event: &NSEvent) {
@@ -1341,7 +1412,7 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
          }
 
          #[method(mouseDragged:)]
-@@ -645,9 +691,11 @@
+@@ -645,14 +702,17 @@
          #[method(mouseEntered:)]
          fn mouse_entered(&self, _event: &NSEvent) {
              trace_scope!("mouseEntered:");
@@ -1356,7 +1427,13 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
          }
 
          #[method(mouseExited:)]
-@@ -663,18 +711,21 @@
+         fn mouse_exited(&self, _event: &NSEvent) {
+             trace_scope!("mouseExited:");
++            self.cancel_force_click();
+
+             self.queue_event(WindowEvent::CursorLeft {
+                 device_id: DEVICE_ID,
+@@ -663,18 +723,21 @@
          fn scroll_wheel(&self, event: &NSEvent) {
              trace_scope!("scrollWheel:");
 
@@ -1382,7 +1459,7 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
              // The "momentum phase," if any, has higher priority than touch phase (the two should
              // be mutually exclusive anyhow, which is why the API is rather incoherent). If no momentum
              // phase is recorded (or rather, the started/ended cases of the momentum phase) then we
-@@ -693,33 +744,39 @@
+@@ -693,33 +756,39 @@
              self.update_modifiers(event, false);
 
              self.ivars().app_delegate.maybe_queue_device_event(DeviceEvent::MouseWheel { delta });
@@ -1428,22 +1505,22 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
          }
 
          #[method(smartMagnifyWithEvent:)]
-@@ -764,6 +821,14 @@
+@@ -764,6 +833,14 @@
                  pressure: unsafe { event.pressure() },
                  stage: unsafe { event.stage() } as i64,
              });
 +
-+            // prev: a force click, which iced would drop with the event
-+            // above, is noted and the application woken with a cursor move.
-+            let point = self.convertPoint_fromView(unsafe { event.locationInWindow() }, None);
-+            let stage = unsafe { event.stage() } as i64;
-+            if crate::platform::force_click::stage_changed(stage, (point.x, point.y)) {
++            let mut gesture = self.ivars().force_click.get();
++            let forced = gesture.pressure(unsafe { event.stage() } as i64);
++            self.ivars().force_click.set(gesture);
++            if forced {
 +                self.mouse_motion(event);
++                self.force_event(ElementState::Pressed);
 +            }
          }
 
          // Allows us to receive Ctrl-Tab and Ctrl-Esc.
-@@ -784,6 +849,50 @@
+@@ -784,6 +861,50 @@
  );
 
  impl WinitView {
@@ -1494,10 +1571,11 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
      pub(super) fn new(
          app_delegate: &ApplicationDelegate,
          window: &WinitWindow,
-@@ -793,12 +902,17 @@
+@@ -793,12 +914,18 @@
          let mtm = MainThreadMarker::from(window);
          let this = mtm.alloc().set_ivars(ViewState {
              app_delegate: app_delegate.retain(),
++            force_click: Cell::default(),
 +            pacing_enabled: Default::default(),
 +            link: Default::default(),
 +            expiry: Default::default(),
@@ -1513,22 +1591,22 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
              ime_state: Default::default(),
              input_source: Default::default(),
              ime_allowed: Default::default(),
-@@ -833,6 +947,14 @@
-         //
-         // unsafe { msg_send_id![self, window] }
+@@ -835,6 +962,14 @@
          self.ivars()._ns_window.load().expect("view to have a window")
-+    }
-+
+     }
+
 +    fn queue_gesture_event(&self, event: WindowEvent) {
 +        if let Some(sample) = self.ivars().captured.borrow_mut().as_mut() {
 +            sample.events.push(event);
 +            return;
 +        }
 +        self.queue_event(event);
-     }
-
++    }
++
      fn queue_event(&self, event: WindowEvent) {
-@@ -859,6 +981,10 @@
+         self.ivars().app_delegate.maybe_queue_window_event(self.window().id(), event);
+     }
+@@ -859,6 +994,10 @@
          self.ivars().cursor_state.borrow().cursor.clone()
      }
 
@@ -1539,13 +1617,31 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
      pub(super) fn set_cursor_icon(&self, icon: Retained<NSCursor>) {
          let mut cursor_state = self.ivars().cursor_state.borrow_mut();
          cursor_state.cursor = icon;
-@@ -907,7 +1033,43 @@
-         if !self.ivars().modifiers.get().state().is_empty() {
-             self.ivars().modifiers.set(Modifiers::default());
-             self.queue_event(WindowEvent::ModifiersChanged(self.ivars().modifiers.get()));
-+        }
+@@ -902,6 +1041,20 @@
+         input_context.invalidateCharacterCoordinates();
+     }
+
++    pub(super) fn cancel_force_click(&self) {
++        let mut gesture = self.ivars().force_click.get();
++        gesture.cancel();
++        self.ivars().force_click.set(gesture);
 +    }
 +
++    fn force_event(&self, state: ElementState) {
++        self.queue_event(WindowEvent::MouseInput {
++            device_id: DEVICE_ID,
++            state,
++            button: MouseButton::Other(crate::platform::force_click::BUTTON),
++        });
++    }
++
+     /// Reset modifiers and emit a synthetic ModifiersChanged event if deemed necessary.
+     pub(super) fn reset_modifiers(&self) {
+         if !self.ivars().modifiers.get().state().is_empty() {
+@@ -910,6 +1063,42 @@
+         }
+     }
+
 +    /// Sends a trackpad pinch as a Command-scroll, which prev zooms with
 +    /// about the pointer, as Preview does a pinch; only while prev says the
 +    /// pointer is over something a pinch zooms (`platform::pinch`), so
@@ -1571,7 +1667,7 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
 +        if changed {
 +            let command = Modifiers::from(ModifiersState::SUPER);
 +            self.queue_gesture_event(WindowEvent::ModifiersChanged(command));
-         }
++        }
 +        self.queue_gesture_event(WindowEvent::MouseWheel {
 +            device_id: DEVICE_ID,
 +            delta: MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, pixels)),
@@ -1580,10 +1676,12 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
 +        if changed {
 +            self.queue_gesture_event(WindowEvent::ModifiersChanged(held));
 +        }
-     }
-
++    }
++
      pub(super) fn set_option_as_alt(&self, value: OptionAsAlt) {
-@@ -1059,6 +1221,10 @@
+         self.ivars().option_as_alt.set(value)
+     }
+@@ -1059,6 +1248,10 @@
      }
 
      fn mouse_motion(&self, event: &NSEvent) {
@@ -1594,7 +1692,7 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
          let window_point = unsafe { event.locationInWindow() };
          let view_point = self.convertPoint_fromView(window_point, None);
          let frame = self.frame();
-@@ -1079,13 +1245,24 @@
+@@ -1079,10 +1272,21 @@
 
          self.update_modifiers(event, false);
 
@@ -1605,9 +1703,9 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
 -        });
 +        };
 +        if gesture_anchor { self.queue_gesture_event(moved); } else { self.queue_event(moved); }
-     }
- }
-
++    }
++}
++
 +/// Inactive tracking areas can report movement through a covering window.
 +pub(super) fn window_under_pointer(window: &NSWindow) -> bool {
 +    unsafe {
@@ -1615,12 +1713,9 @@ diff -ruN a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
 +            NSEvent::mouseLocation(), 0, MainThreadMarker::from(window),
 +        )
 +            == window.windowNumber()
-+    }
-+}
-+
- /// Get the mouse button from the NSEvent.
- fn mouse_button(event: &NSEvent) -> MouseButton {
-     // The buttonNumber property only makes sense for the mouse events:
+     }
+ }
+
 diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos/window_delegate.rs
 --- a/src/platform_impl/macos/window_delegate.rs
 +++ b/src/platform_impl/macos/window_delegate.rs
@@ -1641,15 +1736,16 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
              // `setDelegate:` retains the previous value and then autoreleases it
              autoreleasepool(|_| {
                  // Since El Capitan, we need to be careful that delegate methods can't
-@@ -215,6 +216,7 @@
+@@ -215,6 +216,8 @@
          #[method(windowDidResignKey:)]
          fn window_did_resign_key(&self, _: Option<&AnyObject>) {
              trace_scope!("windowDidResignKey:");
++            self.view().cancel_force_click();
 +            self.view().stop_display_link();
              // It happens rather often, e.g. when the user is Cmd+Tabbing, that the
              // NSWindowDelegate will receive a didResignKey event despite no event
              // being received when the modifiers are released.  This is because
-@@ -276,15 +278,9 @@
+@@ -276,15 +279,9 @@
              // still want to make this configurable for borderless fullscreen. Right now
              // we don't, for consistency. If we do, it should be documented that the
              // user-provided options are ignored in exclusive fullscreen.
@@ -1668,7 +1764,7 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
          }
 
          /// Invoked when entered fullscreen
-@@ -296,6 +292,9 @@
+@@ -296,6 +293,9 @@
              if let Some(target_fullscreen) = self.ivars().target_fullscreen.take() {
                  self.set_fullscreen(target_fullscreen);
              }
@@ -1678,7 +1774,7 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
          }
 
          /// Invoked when exited fullscreen
-@@ -308,6 +307,10 @@
+@@ -308,6 +308,10 @@
              if let Some(target_fullscreen) = self.ivars().target_fullscreen.take() {
                  self.set_fullscreen(target_fullscreen);
              }
@@ -1689,7 +1785,7 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
          }
 
          /// Invoked when fail to enter fullscreen
-@@ -341,6 +344,7 @@
+@@ -341,6 +345,7 @@
                  };
              } else {
                  self.restore_state_from_fullscreen();
@@ -1697,7 +1793,7 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
              }
          }
 
-@@ -349,12 +353,19 @@
+@@ -349,12 +354,19 @@
          fn window_did_change_occlusion_state(&self, _: Option<&AnyObject>) {
              trace_scope!("windowDidChangeOcclusionState:");
              let visible = self.window().occlusionState().contains(NSWindowOcclusionState::Visible);
@@ -1717,7 +1813,7 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
              let is_simple_fullscreen = self.ivars().is_simple_fullscreen.get();
              if is_simple_fullscreen {
                  if let Some(screen) = self.window().screen() {
-@@ -367,15 +378,19 @@
+@@ -367,15 +379,19 @@
      unsafe impl NSDraggingDestination for WindowDelegate {
          /// Invoked when the dragged image enters destination bounds or frame
          #[method(draggingEntered:)]
@@ -1739,7 +1835,7 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
              };
              let filenames: Retained<NSArray<NSString>> = unsafe { Retained::cast(filenames) };
 
-@@ -384,9 +399,18 @@
+@@ -384,9 +400,18 @@
                  self.queue_event(WindowEvent::HoveredFile(path));
              });
 
@@ -1759,7 +1855,7 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
          /// Invoked when the image is released
          #[method(prepareForDragOperation:)]
          fn prepare_for_drag_operation(&self, _sender: &NSObject) -> bool {
-@@ -399,6 +423,10 @@
+@@ -399,6 +424,10 @@
          fn perform_drag_operation(&self, sender: &NSObject) -> bool {
              trace_scope!("performDragOperation:");
 
@@ -1770,7 +1866,7 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
              use std::path::PathBuf;
 
              let pb: Retained<NSPasteboard> = unsafe { msg_send_id![sender, draggingPasteboard] };
-@@ -424,8 +452,11 @@
+@@ -424,8 +453,11 @@
 
          /// Invoked when the dragging operation is cancelled
          #[method(draggingExited:)]
@@ -1783,7 +1879,7 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
              self.queue_event(WindowEvent::HoveredFileCancelled);
          }
      }
-@@ -436,7 +467,7 @@
+@@ -436,7 +468,7 @@
          fn observe_value(
              &self,
              key_path: Option<&NSString>,
@@ -1792,11 +1888,10 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
              change: Option<&NSDictionary<NSKeyValueChangeKey, AnyObject>>,
              _context: *mut c_void,
          ) {
-@@ -457,11 +488,20 @@
-                 let new: &NSAppearance = unsafe { &*new };
+@@ -458,10 +490,19 @@
 
                  trace!(old = %unsafe { old.name() }, new = %unsafe { new.name() }, "effectiveAppearance changed");
-+
+
 +                // The application's appearance follows the system's even when
 +                // the window's is set, as iced sets it to the app's theme: a
 +                // change there is the system's, which the app should hear of.
@@ -1805,7 +1900,7 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
 +                let from_app = object.is_some_and(|object| {
 +                    ptr::eq(object as *const AnyObject, Retained::as_ptr(&app).cast())
 +                });
-
++
                  // Ignore the change if the window's theme is customized by the user (since in that
                  // case the `effectiveAppearance` is only emitted upon said customization, and then
                  // it's triggered directly by a user action, and we don't want to emit the event).
@@ -1814,7 +1909,7 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
                      return;
                  }
 
-@@ -486,6 +526,8 @@
+@@ -486,6 +527,8 @@
      fn drop(&mut self) {
          unsafe {
              self.window().removeObserver_forKeyPath(self, ns_string!("effectiveAppearance"));
@@ -1823,7 +1918,7 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
          }
      }
  }
-@@ -673,6 +715,19 @@
+@@ -673,6 +716,19 @@
  }
 
  impl WindowDelegate {
@@ -1843,23 +1938,23 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
      pub(super) fn new(
          app_delegate: &ApplicationDelegate,
          attrs: WindowAttributes,
-@@ -751,6 +806,15 @@
-         // SAFETY: The observer is un-registered in the `Drop` of the delegate.
-         unsafe {
-             window.addObserver_forKeyPath_options_context(
+@@ -756,6 +812,15 @@
+                 NSKeyValueObservingOptions::NSKeyValueObservingOptionNew
+                     | NSKeyValueObservingOptions::NSKeyValueObservingOptionOld,
+                 ptr::null_mut(),
++            );
++            // And the application's, which follows the system's when the
++            // window's appearance is set; see `observe_value`.
++            NSApplication::sharedApplication(mtm).addObserver_forKeyPath_options_context(
 +                &delegate,
 +                ns_string!("effectiveAppearance"),
 +                NSKeyValueObservingOptions::NSKeyValueObservingOptionNew
 +                    | NSKeyValueObservingOptions::NSKeyValueObservingOptionOld,
 +                ptr::null_mut(),
-+            );
-+            // And the application's, which follows the system's when the
-+            // window's appearance is set; see `observe_value`.
-+            NSApplication::sharedApplication(mtm).addObserver_forKeyPath_options_context(
-                 &delegate,
-                 ns_string!("effectiveAppearance"),
-                 NSKeyValueObservingOptions::NSKeyValueObservingOptionNew
-@@ -844,6 +908,13 @@
+             )
+         };
+
+@@ -844,6 +909,13 @@
          app_delegate.handle_window_event(window.id(), WindowEvent::Resized(physical_size));
      }
 
@@ -1873,7 +1968,7 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
      fn emit_move_event(&self) {
          let position = flip_window_screen_coordinates(self.window().frame());
          if self.ivars().previous_position.get() == position {
-@@ -1111,12 +1182,21 @@
+@@ -1111,12 +1183,21 @@
              Cursor::Custom(cursor) => cursor.inner.0,
          };
 
@@ -1900,7 +1995,7 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
      }
 
      #[inline]
-@@ -1725,6 +1805,16 @@
+@@ -1725,6 +1806,16 @@
  }
 
  impl WindowExtMacOS for WindowDelegate {
@@ -1917,10 +2012,13 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
      #[inline]
      fn simple_fullscreen(&self) -> bool {
          self.ivars().is_simple_fullscreen.get()
-@@ -1895,6 +1985,41 @@
-     }
- }
-
+@@ -1892,6 +1983,41 @@
+         warn!(?appearance, "failed to determine the theme of the appearance");
+         // Default to light in this case
+         Theme::Light
++    }
++}
++
 +fn fullscreen_presentation_options(
 +    proposed_options: NSApplicationPresentationOptions,
 +    exclusive: bool,
@@ -1953,12 +2051,9 @@ diff -ruN a/src/platform_impl/macos/window_delegate.rs b/src/platform_impl/macos
 +        options
 +    } else {
 +        proposed_options
-+    }
-+}
-+
- fn theme_to_appearance(theme: Option<Theme>) -> Option<Retained<NSAppearance>> {
-     let appearance = match theme? {
-         Theme::Light => unsafe { NSAppearance::appearanceNamed(NSAppearanceNameAqua) },
+     }
+ }
+
 diff -ruN a/src/window.rs b/src/window.rs
 --- a/src/window.rs	2026-12-03 23:17:21
 +++ b/src/window.rs	2026-12-03 23:17:21

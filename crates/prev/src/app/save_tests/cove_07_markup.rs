@@ -92,7 +92,16 @@ fn point(driver: &Driver, id: window::Id, x: f32, y: f32) -> (f32, f32) {
 
 fn click(driver: &mut Driver, id: window::Id, x: f32, y: f32) {
     let (x, y) = point(driver, id, x, y);
-    view(driver, id, PdfMessage::Press { x, y, clicks: 1 });
+    view(
+        driver,
+        id,
+        PdfMessage::Press {
+            x,
+            y,
+            clicks: 1,
+            link: None,
+        },
+    );
     view(driver, id, PdfMessage::Release { x, y });
 }
 
@@ -299,7 +308,16 @@ fn eraser(driver: &mut Driver, id: window::Id, size: CircleSize) {
 
 fn sweep(driver: &mut Driver, id: window::Id, from: (f32, f32), to: (f32, f32), release: bool) {
     let (x, y) = point(driver, id, from.0, from.1);
-    view(driver, id, PdfMessage::Press { x, y, clicks: 1 });
+    view(
+        driver,
+        id,
+        PdfMessage::Press {
+            x,
+            y,
+            clicks: 1,
+            link: None,
+        },
+    );
     let (x, y) = point(driver, id, to.0, to.1);
     view(driver, id, PdfMessage::Drag { x, y });
     if release {

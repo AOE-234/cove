@@ -60,10 +60,10 @@ fn finish(app: &mut App) {
         let ready = match &app.prev.windows[&app.id].active_tab().content {
             Content::Document(doc) => {
                 doc.pdf.as_ref().is_some_and(|p| p.viewer().is_some())
-                    || doc
-                        .images
-                        .as_ref()
-                        .is_some_and(|p| p.shown_image().is_some())
+                    || doc.images.as_ref().is_some_and(|p| {
+                        p.shown_image().is_some()
+                            && p.save_state() != prev::saving::SaveState::Saving
+                    })
                     || doc.markdown.as_ref().is_some_and(|p| p.counts().0 > 0)
             }
             _ => false,
@@ -247,9 +247,9 @@ fn pen_tile_follows_the_markup_row_in_windowed_and_full_screen_bars() {
             app.pointer = mouse::Cursor::Unavailable;
             assert_eq!(app.pdf().markup_bar_shown(), open);
             let image = reading_image(&mut app, false);
-            // Look for the reading theme's coral tile inside the Pen hit area at 2×.
+            // Look for the active neutral tile inside the Pen hit area at 2×.
             let coral = (2 * pen_x - 12..2 * pen_x + 12)
-                .any(|x| (34..58).any(|y| image.get_pixel(x, y).0 == [244, 221, 211, 255]));
+                .any(|x| (34..58).any(|y| image.get_pixel(x, y).0 == [229, 231, 235, 255]));
             assert_eq!(coral, open, "Pen at {width} points after {step} clicks");
         }
     }
@@ -617,6 +617,15 @@ fn reading_polish_pictures() {
         "First full row {first}; preceding compact row {}",
         first - 1
     );
+    let settle_sidebar = |app: &mut App| {
+        let start = Instant::now();
+        for frame in 0..60 {
+            app.settle(vec![Event::Window(window::Event::RedrawRequested(
+                start + Duration::from_millis(16 * frame),
+            ))]);
+        }
+        finish(app);
+    };
     for width in [
         420.,
         613.,
@@ -634,6 +643,7 @@ fn reading_polish_pictures() {
         }
         let mut app = fixture(width);
         app.shortcut(Action::Thumbnails);
+        settle_sidebar(&mut app);
         app.tell_pdf(PdfMessage::Zoom(prev::pdf::viewer::Zoom::FitWidth));
         let height = if width == 420. { 320. } else { 700. };
         for fullscreen in [false, true] {
@@ -786,9 +796,10 @@ fn reading_polish_pictures() {
             ))]);
         }
     }
-    let long_name = "Field Atlas of Intertidal Ecology and Marine Botany, Eighth Edition.pdf";
+    let long_name = "A. Rivera, M. Chen, S. Patel - Field Guide to Coastal Ecology and Watershed Survey, Eighth Edition.pdf";
     let mut long = named_fixture(900., long_name);
     long.shortcut(Action::Thumbnails);
+    settle_sidebar(&mut long);
     long.tell_pdf(PdfMessage::Zoom(prev::pdf::viewer::Zoom::FitWidth));
     for width in [420., 613., 712., 900., 1512., 1728.] {
         if wide_only && width < 1500. {
@@ -809,9 +820,9 @@ fn reading_polish_pictures() {
                 finish(&mut long);
             }
             let name = if fullscreen {
-                "long-book-fullscreen"
+                "long_title-fullscreen"
             } else {
-                "long-book"
+                "long_title"
             };
             if width >= 613. {
                 let labels = laid_out_labels(&mut long);
@@ -1635,7 +1646,12 @@ fn history_from_the_bar_and_more_preserves_live_notes_and_fields_in_the_shared_p
             };
             let (x, y) = viewer.layout.to_document(0, at).unwrap();
             app.tell_pdf(PdfMessage::MarkupReady(0, Some(markup)));
-            app.tell_pdf(PdfMessage::Press { x, y, clicks: 1 });
+            app.tell_pdf(PdfMessage::Press {
+                x,
+                y,
+                clicks: 1,
+                link: None,
+            });
             app.tell_pdf(PdfMessage::Release { x, y });
             finish(&mut app);
             for ch in "GRADE".chars() {
@@ -1798,7 +1814,7 @@ fn reading_button_feedback_has_the_selected_tile_size_and_theme_colours() {
     let size = Size::new(hit * 3., 26.);
     for dark in [false, true] {
         let theme = ui::scheme::theme("Reading".into(), Color::from_rgb8(184, 87, 59), dark, true);
-        let base = reading::tone(&theme, 0xf8f4ee, 0x24201d);
+        let base = reading::tone(&theme, 0xf7f8f9, 0x222326);
         let row = iced::widget::Row::with_children(
             [(Some(()), false), (Some(()), true), (None, false)]
                 .map(|(message, on)| reading::glyph_button(glyph, "Pen".into(), message, on, 32.)),
@@ -1853,7 +1869,7 @@ fn reading_button_feedback_has_the_selected_tile_size_and_theme_colours() {
                         (true, true) => 0.22,
                     };
                     let from = if active {
-                        reading::tone(&theme, 0xf4ddd3, 0x3d2a22)
+                        reading::tone(&theme, 0xe5e7eb, 0x36393f)
                     } else {
                         base
                     }
@@ -1957,7 +1973,7 @@ fn the_short_more_menu_scrolls_below_the_bar_and_its_button_stays_reachable() {
         let end = ((bounds.x + bounds.width) * 2.) as u32;
         (end - 28..end)
             .filter(|x| {
-                picture.get_pixel(*x, ((bounds.y + 14.) * 2.) as u32).0[..3] == [184, 87, 59]
+                picture.get_pixel(*x, ((bounds.y + 14.) * 2.) as u32).0[..3] == [194, 198, 206]
             })
             .count()
     };
@@ -1997,7 +2013,7 @@ fn standard_and_overflow_menu_commands_share_the_same_row_pitch() {
     app.deliver(vec![Message::Pdf(app.doc(), P::Overflow(Some(Bar::Main)))]);
     app.settle(vec![]);
     let tools = prev::fl!("reading-page-tools");
-    let print = prev::fl!("menu-print");
+    let export = prev::fl!("menu-export");
     let customize = prev::fl!("toolbar-customize");
     let undo = label_bounds(&mut app, &prev::fl!("pdf-undo")).unwrap();
     let mut rows = laid_out_labels(&mut app);
@@ -2006,7 +2022,7 @@ fn standard_and_overflow_menu_commands_share_the_same_row_pitch() {
     assert!(label_bounds(&mut app, &prev::fl!("reading-tools")).is_some());
     assert_eq!(rows.last().unwrap().0, prev::fl!("reading-tips"));
     for pair in rows.windows(2) {
-        let divider = pair[1].0 == tools || pair[1].0 == print || pair[1].0 == customize;
+        let divider = pair[1].0 == tools || pair[1].0 == export || pair[1].0 == customize;
         let pitch = pair[1].1.center_y() - pair[0].1.center_y();
         let expected = if divider { 33. } else { 26. };
         assert!(
@@ -2018,13 +2034,13 @@ fn standard_and_overflow_menu_commands_share_the_same_row_pitch() {
     }
 }
 
-const LONG_BOOK: &str = "Field Atlas of Intertidal Ecology and Marine Botany, Eighth Edition.pdf";
+const LONG_TITLE: &str = "A. Rivera, M. Chen, S. Patel - Field Guide to Coastal Ecology and Watershed Survey, Eighth Edition.pdf";
 
 fn bar_paper(dark: bool) -> [u8; 3] {
     if dark {
-        [0x24, 0x20, 0x1d]
+        [0x22, 0x23, 0x26]
     } else {
-        [0xf8, 0xf4, 0xee]
+        [0xf7, 0xf8, 0xf9]
     }
 }
 
@@ -2113,18 +2129,14 @@ fn page_line_gaps(app: &mut App, dark: bool) -> (f32, f32, f32) {
     // shifting them. Exclude ring pixels (strongly warmer than neutral text ink)
     // and the taller insertion caret when measuring digit-to-label gaps.
     let digit_columns = |y_band: (f32, f32)| -> Vec<u32> {
-        let paper = if dark {
-            [0x24, 0x20, 0x1d]
-        } else {
-            [0xf8, 0xf4, 0xee]
-        };
+        let paper = bar_paper(dark);
         let (x0, x1) = number_band;
         let (y0, y1) = y_band;
         ((2. * x0).max(0.) as u32..(2. * x1) as u32)
             .filter(|&x| {
                 ((2. * y0) as u32..(2. * y1) as u32).any(|y| {
                     let p = image.get_pixel(x, y).0;
-                    let warm_ring = (p[0] as i32 - p[2] as i32) > 40;
+                    let warm_ring = (p[0] as i32 - p[2] as i32) > 25;
                     !warm_ring && (0..3).map(|c| p[c].abs_diff(paper[c]) as u32).sum::<u32>() > 120
                 })
             })
@@ -2157,7 +2169,7 @@ fn polished_reading_bar_measures_right_in_its_own_pixels() {
             .load_font(font);
     }
     let find = prev::shortcuts::label(Action::Find).unwrap();
-    for name in ["Coastal survey.pdf", LONG_BOOK] {
+    for name in ["Coastal survey.pdf", LONG_TITLE] {
         let mut app = named_fixture(900., name);
         for width in [613., 712., 900., 1512., 1728.] {
             app.frame(TITLE_BAR, Size::new(width, 700.), false);
@@ -2277,7 +2289,7 @@ fn the_window_title_keeps_the_last_glyphs_full_ink() {
     let bytes = app.renderer.screenshot(
         Size::new(1800, 1400),
         2.,
-        ui::reading::tone(theme, 0xf8f4ee, 0x24201d),
+        ui::reading::tone(theme, 0xf7f8f9, 0x222326),
     );
     let end = (2. * bounds.x + 2. * bounds.width).round() as u32;
     let mut ink = 0;
@@ -2334,9 +2346,9 @@ fn full_screen_keeps_the_larger_controls_and_spaces_them_evenly() {
             }
             // Search: the widest run of field colour through the bar's middle.
             let field = if dark {
-                [0x33, 0x2f, 0x2d]
+                [0x31, 0x33, 0x38]
             } else {
-                [0xef, 0xe7, 0xdd]
+                [0xec, 0xee, 0xf0]
             };
             let row: Vec<u32> = (0..image.width())
                 .filter(|&x| (28..80).any(|y| image.get_pixel(x, y).0[..3] == field))
@@ -3033,20 +3045,20 @@ fn round_six_pictures() {
     for dark in [false, true] {
         capture(&mut app, dark, &out, "page-field-after-leaving");
     }
-    let mut sample = named_fixture(
+    let mut reader = named_fixture(
         889.,
         "Exam 4 Study Guide - Nutritional Biochemistry, Spring Semester.pdf",
     );
     for width in [613., 712., 889., 1200.] {
-        sample.frame(TITLE_BAR, Size::new(width, 700.), false);
-        finish(&mut sample);
-        let shown = laid_out_labels(&mut sample)
+        reader.frame(TITLE_BAR, Size::new(width, 700.), false);
+        finish(&mut reader);
+        let shown = laid_out_labels(&mut reader)
             .into_iter()
             .find(|(s, b)| s.ends_with(".pdf") && b.y < 54.)
             .unwrap();
         println!("exam name at {width}: {} in {}", shown.0, shown.1.width);
         for dark in [false, true] {
-            capture(&mut sample, dark, &out, "exam-name");
+            capture(&mut reader, dark, &out, "exam-name");
         }
     }
 }
@@ -3382,17 +3394,17 @@ fn check_filename_hover_tooltip(pictures: Option<&Path>) {
                 .save(pictures.join(format!("tooltip-{label}.png")))
                 .unwrap();
         }
-        // `bar::hover` renders a dark warm pill (#3d342e) below the title at 2x Retina.
+        // `bar::hover` renders a dark charcoal pill (#1c1e21) below the title at 2x Retina.
         let y0 = ((title.y + title.height) * 2.) as u32;
         let y1 = ((title.y + title.height + 40.) * 2.).min(image.height() as f32) as u32;
         let x0 = (title.x * 2.).max(0.) as u32;
         let x1 = ((title.x + title.width + 120.) * 2.).min(image.width() as f32) as u32;
-        (y0..y1).any(|y| (x0..x1).any(|x| image.get_pixel(x, y).0 == [0x3d, 0x34, 0x2e, 255]))
+        (y0..y1).any(|y| (x0..x1).any(|x| image.get_pixel(x, y).0 == [0x1c, 0x1e, 0x21, 255]))
     };
 
     // 1. Long filename that truncates in the reading bar: tooltip appears on hover
     // while popover is closed, and disappears once the rename popover is open.
-    let long_name = "Field Atlas of Intertidal Ecology and Marine Botany, Eighth Edition.pdf";
+    let long_name = "A. Rivera, M. Chen, S. Patel - Field Guide to Coastal Ecology and Watershed Survey, Eighth Edition.pdf";
     let mut long = named_fixture(900., long_name);
     let (shown, title_bounds) = laid_out_labels(&mut long)
         .into_iter()
@@ -3487,28 +3499,28 @@ fn name_popover_pictures() {
         save_crop(&mut short, dark, "short-name");
     }
 
-    // 2. Coastal Ecology long name (light & dark): wraps across lines, stem selected.
-    let long_book = "Field Atlas of Intertidal Ecology and Marine Botany, Eighth Edition.pdf";
-    let long_book_rel = format!("FieldGuide/{long_book}");
-    let mut long = folder_fixture(900., &long_book_rel);
+    // 2. Long Title long name (light & dark): wraps across lines, stem selected.
+    let long_title = "A. Rivera, M. Chen, S. Patel - Field Guide to Coastal Ecology and Watershed Survey, Eighth Edition.pdf";
+    let long_title_rel = format!("Ecology/{long_title}");
+    let mut long = folder_fixture(900., &long_title_rel);
     let long_id = long.doc();
     let open = long
         .prev
         .pdf_mut(long_id)
         .unwrap()
-        .open_name_popover_with_text(long_book);
+        .open_name_popover_with_text(long_title);
     long.absorb(open.map(move |m| Message::Pdf(long_id, m)));
     long.settle(vec![]);
     long.pointer = mouse::Cursor::Unavailable;
     for dark in [false, true] {
-        save_crop(&mut long, dark, "long-book-name");
+        save_crop(&mut long, dark, "long_title-name");
     }
 
     // 3. "Saving…" state (light & dark): read-only field, "Saving…" on line 2.
     let target = long
         .pdf()
         .path()
-        .with_file_name("Coastal Ecology_Graded.pdf");
+        .with_file_name("Watershed_Survey_Reviewed.pdf");
     let _ = long
         .prev
         .pdf_mut(long_id)
@@ -3530,8 +3542,8 @@ fn name_popover_pictures() {
         save_crop(&mut short, dark, "message-taken");
     }
 
-    // 5. Full screen Coastal Ecology (light): left edge aligned with full-screen name.
-    let mut fs = folder_fixture(1512., &long_book_rel);
+    // 5. Full screen Long Title (light): left edge aligned with full-screen name.
+    let mut fs = folder_fixture(1512., &long_title_rel);
     let fs_id = fs.doc();
     fs.frame(0., Size::new(1512., 700.), true);
     finish(&mut fs);
@@ -3539,11 +3551,11 @@ fn name_popover_pictures() {
         .prev
         .pdf_mut(fs_id)
         .unwrap()
-        .open_name_popover_with_text(long_book);
+        .open_name_popover_with_text(long_title);
     fs.absorb(open.map(move |m| Message::Pdf(fs_id, m)));
     fs.settle(vec![]);
     fs.pointer = mouse::Cursor::Unavailable;
-    save_crop(&mut fs, false, "fullscreen-long-book");
+    save_crop(&mut fs, false, "fullscreen-long_title");
 }
 
 fn load_toolbar_picture_fonts() {
@@ -3922,7 +3934,7 @@ fn compact_search_opens_on_click_and_cmd_f() {
     assert!(label_bounds(&mut app, "1 of 12").is_none());
     app.pointer = mouse::Cursor::Unavailable;
     let active = reading_image(&mut app, false);
-    assert_eq!(active.get_pixel(674, 34).0, [244, 221, 211, 255]);
+    assert_eq!(active.get_pixel(674, 34).0, [229, 231, 235, 255]);
     assert_eq!(query(&app), "glucose");
     app.shortcut(Action::Find);
     assert!(app.pdf().search_focused());
@@ -4102,7 +4114,7 @@ fn narrow_more_keeps_daily_commands_only_once() {
     for title in [
         "Undo",
         "Redo",
-        "Rotate left",
+        "Rotate Left",
         "Bookmark this page",
         "One page",
         "Two pages",
@@ -4131,12 +4143,12 @@ fn more_hover_press_and_open_anchor_have_distinct_pixels() {
     for (dark, resting, hover, pressed, active_tile) in [
         (
             false,
-            [255, 253, 250],
-            [240, 230, 219],
-            [229, 215, 200],
-            [244, 221, 211],
+            [255, 255, 255],
+            [229, 231, 234],
+            [220, 223, 228],
+            [229, 231, 235],
         ),
-        (true, [48, 42, 38], [63, 54, 49], [75, 64, 57], [61, 42, 34]),
+        (true, [43, 45, 49], [54, 56, 62], [63, 66, 72], [54, 57, 63]),
     ] {
         move_pointer(&mut app, iced::Point::new(460., 360.));
         assert_eq!(menu_color(&mut app, dark, sample), resting);
@@ -4156,9 +4168,9 @@ fn more_hover_press_and_open_anchor_have_distinct_pixels() {
     let two = label_bounds(&mut app, &prev::fl!("pdf-view-two-pages")).unwrap();
     let sample = iced::Point::new(two.x - 24., two.center_y());
     move_pointer(&mut app, two.center());
-    assert_eq!(menu_color(&mut app, false, sample), [230, 220, 207]);
+    assert_eq!(menu_color(&mut app, false, sample), [229, 231, 234]);
     app.mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
-    assert_eq!(menu_color(&mut app, false, sample), [221, 209, 195]);
+    assert_eq!(menu_color(&mut app, false, sample), [220, 223, 228]);
 }
 
 #[test]
@@ -4175,7 +4187,7 @@ fn more_rows_do_not_leave_a_gap_in_the_hover_highlight() {
     finish(&mut app);
     assert_eq!(app.pdf().can_undo(), (true, true));
     toolbar_click(&mut app, iced::Point::new(868., 27.));
-    let rows = ["Undo", "Redo", "Rotate left", "Bookmark this page"]
+    let rows = ["Undo", "Redo", "Rotate Left", "Bookmark this page"]
         .map(|name| label_bounds(&mut app, name).unwrap());
     let x = rows[0].x - 26.;
     for y in rows[0].center_y() as u32..=rows[3].center_y() as u32 {
@@ -4187,7 +4199,7 @@ fn more_rows_do_not_leave_a_gap_in_the_hover_highlight() {
                 frame
                     .get_pixel((x * 2.) as u32, (row.center_y() * 2.) as u32)
                     .0[..3]
-                    == [240, 230, 219]
+                    == [229, 231, 234]
             })
             .count();
         assert_eq!(highlighted, 1, "menu hover crossing y={y}");
@@ -4208,8 +4220,8 @@ fn scrolling_more_menu_keeps_right_end_of_rows_hoverable() {
     let probe_y = (rotate.center_y() * 2.) as u32;
     assert_eq!(
         frame.get_pixel(probe_x, probe_y).0[..3],
-        [240, 230, 219],
-        "hovering the right shortcut end of Rotate left in the scrolling 420×320 menu should show hover fill"
+        [229, 231, 234],
+        "hovering the right shortcut end of Rotate Left in the scrolling 420×320 menu should show hover fill"
     );
 }
 
@@ -4293,7 +4305,7 @@ fn sidebar_inspector_and_more_show_coral_active_tile_when_open() {
     let coral_in = |app: &mut App, (left, right): (u32, u32)| {
         let image = reading_image(app, false);
         (2 * left..=2 * right)
-            .any(|px| (34..58).any(|py| image.get_pixel(px, py).0 == [244, 221, 211, 255]))
+            .any(|px| (34..58).any(|py| image.get_pixel(px, py).0 == [229, 231, 235, 255]))
     };
     let button_span =
         |app: &mut App, range: std::ops::Range<u32>, check: fn(&pdf_window::Message) -> bool| {
@@ -4469,10 +4481,10 @@ fn package_a_page_tools_opens_on_hover_and_stays_open_across_the_seam() {
     for width in [420., 889.] {
         let mut app = fixture(width);
         toolbar_click(&mut app, iced::Point::new(width - 21., 27.));
-        let page_tools = label_bounds(&mut app, "Page tools").unwrap();
+        let page_tools = label_bounds(&mut app, "Page Tools").unwrap();
         move_pointer(&mut app, page_tools.center());
         let first = label_bounds(&mut app, &prev::fl!("pages-insert-blank")).unwrap();
-        let row = label_bounds(&mut app, "Page tools").unwrap();
+        let row = label_bounds(&mut app, "Page Tools").unwrap();
         assert_eq!(first.x < row.x, width >= 480.);
         assert!((first.center_y() - row.center_y()).abs() < 14.);
         // Enter the child in one-point steps across the overlapping surfaces.
@@ -4486,11 +4498,11 @@ fn package_a_page_tools_opens_on_hover_and_stays_open_across_the_seam() {
         let export = label_bounds(&mut app, &prev::fl!("menu-export")).unwrap();
         move_pointer(&mut app, export.center());
         assert!(label_bounds(&mut app, &prev::fl!("pages-insert-blank")).is_none());
-        assert!(label_bounds(&mut app, "Page tools").is_some());
+        assert!(label_bounds(&mut app, "Page Tools").is_some());
         // Clicking Page tools pins it open across other menu rows until clicked again.
-        let row = label_bounds(&mut app, "Page tools").unwrap();
+        let row = label_bounds(&mut app, "Page Tools").unwrap();
         move_pointer(&mut app, row.center());
-        let row = label_bounds(&mut app, "Page tools").unwrap();
+        let row = label_bounds(&mut app, "Page Tools").unwrap();
         toolbar_click(&mut app, row.center());
         assert!(
             label_bounds(&mut app, &prev::fl!("pages-insert-blank")).is_some(),
@@ -4502,7 +4514,7 @@ fn package_a_page_tools_opens_on_hover_and_stays_open_across_the_seam() {
             label_bounds(&mut app, &prev::fl!("pages-insert-blank")).is_some(),
             "width {width} stayed pinned"
         );
-        let row = label_bounds(&mut app, "Page tools").unwrap();
+        let row = label_bounds(&mut app, "Page Tools").unwrap();
         toolbar_click(&mut app, row.center());
         assert!(
             label_bounds(&mut app, &prev::fl!("pages-insert-blank")).is_none(),
@@ -4545,8 +4557,8 @@ fn package_a_bookmark_toggle_and_inline_rename_through_the_app() {
     send(&mut app, P::Overflow(Some(Bar::Main)));
     toolbar_click_label(&mut app, "Bookmark this page");
     assert_eq!(read()[0].title, "Chapter One");
-    assert!(label_bounds(&mut app, "Bookmarked").is_some());
-    toolbar_click_label(&mut app, "Bookmarked");
+    assert!(label_bounds(&mut app, "Remove Bookmark").is_some());
+    toolbar_click_label(&mut app, "Remove Bookmark");
     assert!(read().is_empty());
     assert!(label_bounds(&mut app, "Bookmark this page").is_some());
     send(&mut app, P::Overflow(None));
@@ -4649,7 +4661,7 @@ fn package_a_retina_previews() {
     save(&mut app, "title-hover", &[false, true]);
 
     send(&mut app, P::Overflow(Some(Bar::Main)));
-    let page_tools = label_bounds(&mut app, "Page tools").unwrap();
+    let page_tools = label_bounds(&mut app, "Page Tools").unwrap();
     move_pointer(&mut app, page_tools.center());
     assert!(label_bounds(&mut app, &prev::fl!("pages-insert-blank")).is_some());
     save(&mut app, "page-tools-hover", &[false, true]);
@@ -4657,7 +4669,7 @@ fn package_a_retina_previews() {
     send(&mut app, P::Menu(None));
     send(&mut app, P::ToggleBookmark(0));
     finish(&mut app);
-    assert!(label_bounds(&mut app, "Bookmarked").is_some());
+    assert!(label_bounds(&mut app, "Remove Bookmark").is_some());
     save(&mut app, "more-bookmarked", &[false, true]);
 
     send(&mut app, P::Overflow(None));
@@ -4703,8 +4715,8 @@ fn package_a_retina_previews() {
 #[test]
 fn package_a_filename_tile_has_hover_press_and_active_colors_without_moving_text() {
     for (dark, hover, pressed, active) in [
-        (false, [237, 232, 226], [226, 220, 213], [244, 221, 211]),
-        (true, [52, 47, 42], [65, 58, 54], [61, 42, 34]),
+        (false, [234, 236, 237], [222, 224, 226], [229, 231, 235]),
+        (true, [50, 51, 55], [63, 64, 69], [54, 57, 63]),
     ] {
         let mut app = fixture(889.);
         let label = label_bounds(&mut app, "Coastal survey.pdf").unwrap();

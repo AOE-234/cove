@@ -517,8 +517,8 @@ fn tray_header<'a>(
         .padding([0, 10])
         .on_press(Message::ArrangeMarkup(Change::Done))
         .style(|theme, status| button::Style {
-            background: Some(palette::note_button(Rgb::CREAM_CORAL, theme, status).into()),
-            text_color: bar::tone(theme, 0xfffdfa, 0x24201d),
+            background: Some(bar::cta_fill(theme, status).into()),
+            text_color: Color::WHITE,
             border: iced::border::rounded(7.0),
             ..Default::default()
         });
@@ -627,7 +627,7 @@ impl canvas::Program<Message> for Input<'_> {
         }
         let top_left = drag.position - Vector::new(38.0, 12.0);
         let ghost = Path::rounded_rectangle(top_left, Size::new(76.0, 24.0), 7.0.into());
-        frame.fill(&ghost, bar::tone(theme, 0xfffdfa, 0x302a26));
+        frame.fill(&ghost, bar::menu_fill(theme));
         frame.stroke(&ghost, Stroke::default().with_color(bar::accent(theme)));
         frame.fill_text(canvas::Text {
             content: capsules::label(drag.item),

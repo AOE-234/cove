@@ -161,6 +161,23 @@ pub(super) fn capsule<'a>(
     let mut values = Row::new().align_y(Center).spacing(2);
     let tools = viewer.edit.tools;
     if let Some((swatches, current)) = color_choices(item, viewer) {
+        let note = item == Item::NoteColor;
+        let swatch_dot = |color: Rgb, selected: bool, message: Message, tip: String| {
+            if note {
+                palette::color_cell(
+                    move |theme| palette::note_dot(color, theme),
+                    selected,
+                    14.,
+                    20.,
+                    1.5,
+                    false,
+                    message,
+                    tip,
+                )
+            } else {
+                palette::dot(color, selected, 14., 20., 1.5, message, tip)
+            }
+        };
         if compact {
             let name = [
                 palette::INK.as_slice(),
@@ -177,23 +194,17 @@ pub(super) fn capsule<'a>(
                 },
                 |(_, name)| (*name).into(),
             );
-            values = values.push(palette::dot(
+            values = values.push(swatch_dot(
                 current,
                 false,
-                14.,
-                20.,
-                1.5,
                 toggle.clone(),
                 value_tip(item, name),
             ));
         } else {
             for (name, color) in swatches {
-                values = values.push(palette::dot(
+                values = values.push(swatch_dot(
                     color,
                     current == color,
-                    14.,
-                    20.,
-                    1.5,
                     setting(color_setting(item, viewer, color), true),
                     value_tip(item, name),
                 ));
@@ -360,12 +371,12 @@ pub(super) fn badge<'a>(mark: Mark, active: bool, size: f32) -> Element<'a, Mess
         .style(move |theme| {
             container::Style::default()
                 .background(if active {
-                    bar::tone(theme, 0xf4ddd3, 0x3d2a22)
+                    bar::document::selected(theme)
                 } else {
                     bar::field(theme)
                 })
                 .color(if active {
-                    bar::tone(theme, 0x9a4027, 0xf0947a)
+                    bar::active_ink(theme)
                 } else {
                     bar::ink(theme)
                 })

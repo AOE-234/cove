@@ -134,7 +134,12 @@ fn click_field(driver: &mut Driver, id: window::Id, name: &str) {
     let (x, y) = viewer.layout.to_document(0, center).unwrap();
     driver.send(Message::Pdf(
         driver.prev.doc(id),
-        pdf_window::Message::Viewer(PdfMessage::Press { x, y, clicks: 1 }),
+        pdf_window::Message::Viewer(PdfMessage::Press {
+            x,
+            y,
+            clicks: 1,
+            link: None,
+        }),
     ));
     driver.send(Message::Pdf(
         driver.prev.doc(id),
@@ -954,12 +959,14 @@ fn opening_target_during_inflight_rename_focuses_existing_window_without_duplica
     );
 
     let open_paths = driver.prev.open_paths(vec![target_lower.clone()]);
-    driver.add(open_paths);
+    let routed = super::tab_open::finish_probes(&mut driver.prev, open_paths);
+    driver.add(routed);
     assert_eq!(
-        driver.prev.windows.len(),
+        driver.prev.windows[&id].tabs.len(),
         1,
-        "open_paths must not open a second window"
+        "the completed probe must reuse the tab before Renamed is delivered"
     );
+    assert_eq!(driver.prev.windows.len(), 1);
 
     // Once the Renamed reply lands, reservation clears and the single writer keeps grades.
     assert!(driver.run_until(AMPLE, |d| {

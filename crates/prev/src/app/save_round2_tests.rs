@@ -104,7 +104,12 @@ pub(super) fn click_field(driver: &mut Driver, id: window::Id, name: &str) {
     let (x, y) = viewer.layout.to_document(0, center).unwrap();
     driver.send(Message::Pdf(
         driver.prev.doc(id),
-        pdf_window::Message::Viewer(PdfMessage::Press { x, y, clicks: 1 }),
+        pdf_window::Message::Viewer(PdfMessage::Press {
+            x,
+            y,
+            clicks: 1,
+            link: None,
+        }),
     ));
     driver.send(Message::Pdf(
         driver.prev.doc(id),

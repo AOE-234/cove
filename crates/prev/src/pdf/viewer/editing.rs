@@ -2576,7 +2576,8 @@ impl PdfViewer {
                 Task::batch([commit, field, circle])
             }
             EditMessage::Undo | EditMessage::Redo
-                if self.edit.text.is_some()
+                if self.page_change_pending()
+                    || self.edit.text.is_some()
                     || self.edit.field.is_some()
                     || self.edit.circle.is_some() =>
             {

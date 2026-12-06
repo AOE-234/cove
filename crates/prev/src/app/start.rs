@@ -266,6 +266,29 @@ fn found<'a>(
     })
 }
 
+impl Prev {
+    pub(super) fn start_open_selected(&mut self, id: window::Id) -> Task<Message> {
+        let Some(Content::Start(start)) = self
+            .windows
+            .get(&id)
+            .map(|window| &window.active_tab().content)
+        else {
+            return Task::none();
+        };
+        let files: Vec<_> = found(self.recent(), &start.query, start.kind).collect();
+        let Some(file) = start.selection(&files) else {
+            return Task::none();
+        };
+        let target = Target::new(file, self.pictures().of(file));
+        self.update_inner(Message::StartOpenSelected(
+            id,
+            start.query.clone(),
+            start.kind,
+            target,
+        ))
+    }
+}
+
 pub(super) fn still_selected(
     recent: &[RecentFile],
     start: &Start,

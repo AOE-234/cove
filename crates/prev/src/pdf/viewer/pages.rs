@@ -134,6 +134,9 @@ impl PdfViewer {
         change: PageChange,
         select: Option<Vec<usize>>,
     ) -> Task<PdfMessage> {
+        if self.page_change_pending() {
+            return Task::none();
+        }
         let erase = self.finish_circle_erase();
         let edit = change.forward();
         let entry = self.edit.history.record(Change::Pages(change));
@@ -167,6 +170,9 @@ impl PdfViewer {
     }
 
     pub fn remove_pages(&mut self) -> Task<PdfMessage> {
+        if self.page_change_pending() {
+            return Task::none();
+        }
         let pages = self.target_pages();
         if pages.len() >= self.page_count() {
             self.requests
@@ -182,6 +188,9 @@ impl PdfViewer {
     /// Moves `moving` to the gap before page `to` (`page_count` for the
     /// end).
     pub fn move_pages(&mut self, moving: &[usize], to: usize) -> Task<PdfMessage> {
+        if self.page_change_pending() {
+            return Task::none();
+        }
         let order = pages::moved_order(self.page_count(), moving, to);
         if pages::is_identity(&order) {
             return Task::none();
@@ -236,9 +245,46 @@ impl PdfViewer {
         })
     }
 
+    /// A single insert command can contain several documents at one gap.
+    pub(in crate::pdf) fn insert_documents(
+        &mut self,
+        at: usize,
+        documents: Vec<Vec<u8>>,
+    ) -> Task<PdfMessage> {
+        if self.page_change_pending() {
+            return Task::none();
+        }
+        let at = at.min(self.page_count());
+        let erase = self.finish_circle_erase();
+        // The worker applies insertions at the same gap in reverse order.
+        let tasks: Vec<_> = documents
+            .into_iter()
+            .rev()
+            .map(|bytes| {
+                let change = PageChange::Inserted {
+                    at,
+                    count: 0,
+                    source: Insertion::Document(Arc::new(bytes)),
+                    removed: None,
+                };
+                let edit = change.forward();
+                let entry = self.edit.history.record(Change::Pages(change));
+                self.send_pages(edit, Some(entry), None)
+            })
+            .collect();
+        Task::batch(std::iter::once(erase).chain(tasks))
+    }
+
+    pub(in crate::pdf) fn page_map(&self) -> u64 {
+        self.epoch
+    }
+
     /// Crops to the rectangular selection: every selected page when the
     /// selection's page is one of them, otherwise that page.
     pub fn crop_to_area(&mut self) -> Task<PdfMessage> {
+        if self.page_change_pending() {
+            return Task::none();
+        }
         let Some((page, rect)) = self.edit.area else {
             self.requests
                 .push(Request::Notice(crate::fl!("pages-crop-needs-area")));
@@ -260,6 +306,9 @@ impl PdfViewer {
     /// Applies every redaction mark for good. The history is cleared: what
     /// was removed cannot come back.
     pub fn apply_redactions(&mut self) -> Task<PdfMessage> {
+        if self.page_change_pending() {
+            return Task::none();
+        }
         self.edit.history.clear();
         let erase = self.finish_circle_erase();
         Task::batch([

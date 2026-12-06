@@ -10,7 +10,7 @@ use settings_view::SettingsTab;
 
 const NOTE_A: &str = "Explain how the observed changes relate to the initial measurements. Then compare the second set of readings and show the calculations used to justify each step. Include the units for the final measurement and label all three axes.";
 const NOTE_B: &str = "Good use of the evidence. Show the full calculation on the next line and make the comparison with the starting value explicit. State why the upper bound changes, then give the final value and check it against the original observation.";
-const BOOKMARK: &str = "Coastal Ecology Exam 4 Study Guide — Lecture 21: Calcium, Phosphorus, and Magnesium, including absorption and clinical examples";
+const BOOKMARK: &str = "Coastal Ecology Field Notes — Lecture 21: Estuaries, Tides, and Sediment Layers, including survey transects and examples";
 
 fn send(app: &mut App, message: Pdf) {
     app.deliver(vec![Message::Pdf(app.doc(), message)]);
@@ -30,14 +30,10 @@ fn marked_packet(path: &Path) {
 }
 
 pub(super) fn notes() -> App {
-    let mut app = App::open_with(
-        "Coastal Ecology Study Guide.pdf",
-        marked_packet,
-        |app, task| {
-            app.held = Some(Held::new());
-            app.absorb(task);
-        },
-    );
+    let mut app = App::open_with("Coastal Ecology Guide.pdf", marked_packet, |app, task| {
+        app.held = Some(Held::new());
+        app.absorb(task);
+    });
     app.frame(TITLE_BAR, Size::new(960., 700.), false);
     finish(&mut app);
     send(&mut app, Pdf::ShowSidebar(Some(Sidebar::Notes)));
@@ -53,11 +49,11 @@ fn cove_05_color_modes_choose_the_seed_and_preserve_the_reading_paper() {
     app.prev.system_accent = Some(Color::from_rgb8(0, 120, 212));
     app.prev.refresh_theme();
     let scheme = |app: &App| ui::Scheme::of(&app.prev.theme);
-    assert_eq!(scheme(&app).chrome.into_rgba8(), [42, 37, 33, 255]);
-    assert_eq!(scheme(&app).primary.into_rgba8(), [232, 128, 95, 255]);
+    assert_eq!(scheme(&app).chrome.into_rgba8(), [34, 35, 38, 255]);
+    assert_eq!(scheme(&app).primary.into_rgba8(), [232, 139, 109, 255]);
     let paper = ui::reading::paper(&app.prev.theme).background;
     app.deliver(vec![Message::ColorChoiceSelected(ColorChoice::System)]);
-    assert_ne!(scheme(&app).primary.into_rgba8(), [232, 128, 95, 255]);
+    assert_ne!(scheme(&app).primary.into_rgba8(), [232, 139, 109, 255]);
     assert_eq!(ui::reading::paper(&app.prev.theme).background, paper);
     app.deliver(vec![
         Message::AppearanceSelected(Appearance::Light),
@@ -69,7 +65,7 @@ fn cove_05_color_modes_choose_the_seed_and_preserve_the_reading_paper() {
     app.deliver(vec![Message::ColorChoiceSelected(ColorChoice::Cove)]);
     assert_eq!(
         scheme(&app).outline_variant.into_rgba8(),
-        [228, 217, 206, 255]
+        [223, 225, 229, 255]
     );
 }
 
@@ -167,7 +163,7 @@ fn cove_05_secondary_presses_stay_on_the_clicked_widget() {
     let _ = app.pass(&[Event::Keyboard(keyboard::Event::ModifiersChanged(
         Modifiers::empty(),
     ))]);
-    let name = label_bounds(&mut app, "Coastal Ecology Study Guide.pdf")
+    let name = label_bounds(&mut app, "Coastal Ecology Guide.pdf")
         .unwrap()
         .center();
     app.pointer = mouse::Cursor::Available(name);

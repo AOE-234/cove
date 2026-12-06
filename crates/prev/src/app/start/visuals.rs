@@ -35,54 +35,50 @@ impl Palette {
         let dark = theme.extended_palette().is_dark;
         Self {
             dark,
-            card: bar::tone(theme, 0xfffdfa, 0x302a26),
-            hint: bar::tone(theme, 0x7b6d62, 0xa39588),
+            card: bar::menu_fill(theme),
+            hint: bar::paper_hint(theme),
             ink: bar::ink(theme),
             title: bar::title(theme),
             accent: bar::accent(theme),
-            stage_edge: if dark {
-                bar::title(theme).scale_alpha(0.07)
-            } else {
-                bar::ink(theme).scale_alpha(0.10)
-            },
+            stage_edge: bar::hairline(theme),
             doc_edge: if dark {
                 Color::BLACK.scale_alpha(0.35)
             } else {
-                rgb(0x3d342e).scale_alpha(0.13)
+                Color::BLACK.scale_alpha(0.10)
             },
             chip_shadow: if dark {
                 Color::BLACK.scale_alpha(0.30)
             } else {
-                rgb(0x32221a).scale_alpha(0.10)
+                Color::BLACK.scale_alpha(0.08)
             },
             doc_near: if dark {
                 Color::BLACK.scale_alpha(0.30)
             } else {
-                rgb(0x3c2819).scale_alpha(0.12)
+                Color::BLACK.scale_alpha(0.10)
             },
             doc_far: if dark {
-                Color::BLACK.scale_alpha(0.40)
+                Color::BLACK.scale_alpha(0.42)
             } else {
-                rgb(0x3c2819).scale_alpha(0.14)
+                Color::BLACK.scale_alpha(0.12)
             },
         }
     }
 
     fn stage(self, hover: bool) -> Background {
-        let (top, bottom) = match (self.dark, hover) {
-            (false, false) => (0xf2ebe2, 0xede4d9),
-            (false, true) => (0xf6f0e8, 0xf1e9df),
-            (true, false) => (0x2f2925, 0x2b2521),
-            (true, true) => (0x37302b, 0x322b26),
+        let fill = match (self.dark, hover) {
+            (false, false) => 0xeceef0,
+            (false, true) => 0xe5e7ea,
+            (true, false) => 0x313338,
+            (true, true) => 0x36383e,
         };
-        gradient(rgb(top), rgb(bottom))
+        rgb(fill).into()
     }
 
     fn lift(self) -> Color {
         if self.dark {
-            Color::BLACK.scale_alpha(0.30)
+            Color::BLACK.scale_alpha(0.32)
         } else {
-            rgb(0x32221a).scale_alpha(0.13)
+            Color::BLACK.scale_alpha(0.11)
         }
     }
 }
@@ -149,12 +145,12 @@ fn chrome_button(theme: &Theme, status: button::Status, radius: f32, clear: bool
         bar::ink(theme)
     };
     let background = match status {
-        button::Status::Pressed if !clear => Some(bar::tone(theme, 0xe5d7c8, 0x4b4039).into()),
+        button::Status::Pressed if !clear => Some(bar::tone(theme, 0xdcdfe4, 0x3f4248).into()),
         button::Status::Hovered | button::Status::Pressed => Some(
             if clear {
                 bar::ink(theme).scale_alpha(0.10)
             } else {
-                bar::field(theme)
+                bar::tone(theme, 0xe5e7ea, 0x36383e)
             }
             .into(),
         ),
@@ -206,21 +202,13 @@ fn capsule(id: window::Id, large: bool) -> Element<'static, Message> {
     })
     .on_press(Message::Perform(id, Action::Open))
     .style(move |theme, status| {
-        let fill = match status {
-            button::Status::Hovered => bar::tone(theme, 0xa94c33, 0xf0947a),
-            button::Status::Pressed => bar::tone(theme, 0x943e28, 0xd67354),
-            _ => bar::accent(theme),
-        };
+        let fill = bar::cta_fill(theme, status);
         button::Style {
             background: Some(fill.into()),
-            text_color: bar::tone(theme, 0xffffff, 0x24201d),
+            text_color: Color::WHITE,
             border: border::rounded(height / 2.0),
             shadow: shadow(
-                bar::tone(theme, 0x501e0f, 0x000000).scale_alpha(if Palette::new(theme).dark {
-                    0.30
-                } else {
-                    0.20
-                }),
+                Color::BLACK.scale_alpha(if Palette::new(theme).dark { 0.30 } else { 0.16 }),
                 1.0,
                 2.0,
             ),
@@ -448,7 +436,7 @@ fn view_switch(id: window::Id, view: StartView) -> Element<'static, Message> {
                     let p = Palette::new(theme);
                     if selected {
                         button::Style {
-                            background: Some(bar::tone(theme, 0xfffdfa, 0x453c36).into()),
+                            background: Some(bar::tone(theme, 0xffffff, 0x3b3e45).into()),
                             border: edge(
                                 5.0,
                                 if p.dark { 1.0 } else { 0.0 },
@@ -461,7 +449,7 @@ fn view_switch(id: window::Id, view: StartView) -> Element<'static, Message> {
                     } else {
                         let mut style = chrome_button(theme, status, 5.0, false);
                         if status == button::Status::Hovered {
-                            style.background = Some(bar::tone(theme, 0xf0e6db, 0x3f3631).into());
+                            style.background = Some(bar::tone(theme, 0xe5e7ea, 0x36383e).into());
                         }
                         style
                     }
@@ -676,7 +664,7 @@ pub(super) fn page<'a>(
             .width(Fill)
             .height(Fill),
         )
-        .style(bar::paper)
+        .style(bar::canvas)
         .into()
     })
     .into()
@@ -713,7 +701,7 @@ fn footer_button(label_text: String, message: Message, accent: bool) -> Element<
         .style(move |theme, status| {
             let mut style = chrome_button(theme, status, 6.0, false);
             if accent {
-                style.text_color = bar::tone(theme, 0x9a4027, 0xf0947a);
+                style.text_color = bar::active_ink(theme);
             }
             style
         })
@@ -774,7 +762,7 @@ fn keycap<'a>(value: String, selected: bool) -> Element<'a, Message> {
     .center_y(if selected { 22.0 } else { 20.0 })
     .style(move |theme| {
         let p = Palette::new(theme);
-        let selink = bar::tone(theme, 0x9a4027, 0xf0947a);
+        let selink = bar::active_ink(theme);
         box_style(
             p.card,
             if selected {
@@ -786,11 +774,7 @@ fn keycap<'a>(value: String, selected: bool) -> Element<'a, Message> {
                 Shadow::default()
             } else {
                 shadow(
-                    bar::tone(theme, 0x3d342e, 0x000000).scale_alpha(if p.dark {
-                        0.45
-                    } else {
-                        0.16
-                    }),
+                    Color::BLACK.scale_alpha(if p.dark { 0.45 } else { 0.12 }),
                     1.0,
                     0.0,
                 )
@@ -929,7 +913,7 @@ fn cover_tile<'a>(
         let p = Palette::new(theme);
         box_style(
             if pressed {
-                bar::tone(theme, 0xede4d9, 0x2b2521).into()
+                bar::tone(theme, 0xdcdfe4, 0x3f4248).into()
             } else {
                 p.stage(hover)
             },
@@ -1094,9 +1078,9 @@ fn list_row<'a>(
             let pressed = status == button::Status::Pressed;
             let hovered = status == button::Status::Hovered && !selected;
             let fill = if pressed {
-                Some(bar::tone(theme, 0xe5d7c8, 0x4b4039).into())
+                Some(bar::tone(theme, 0xdcdfe4, 0x3f4248).into())
             } else if selected {
-                Some(bar::tone(theme, 0xf4ddd3, 0x3d2a22).into())
+                Some(bar::tone(theme, 0xe5e7eb, 0x36393f).into())
             } else {
                 hovered.then_some(p.card.into())
             };
@@ -1126,13 +1110,13 @@ fn list_row<'a>(
 }
 
 fn paper_color(theme: &Theme) -> Color {
-    bar::tone(theme, 0xffffff, 0xf3eee8)
+    bar::tone(theme, 0xffffff, 0xf0f1f3)
 }
 fn back_color(theme: &Theme) -> Color {
-    bar::tone(theme, 0xf1ece6, 0xd9d2ca)
+    bar::tone(theme, 0xedeff2, 0xd5d8de)
 }
 fn note_color(theme: &Theme) -> Color {
-    bar::tone(theme, 0xfff9ec, 0xede3d1)
+    bar::tone(theme, 0xfefcf5, 0xede9dc)
 }
 
 fn object<'a>(
@@ -1306,15 +1290,15 @@ fn cover_object<'a>(
                 .style(move |_| {
                     container::Style::default()
                         .border(border::rounded(20))
-                        .background(if pdf { rgb(0xf6ded4) } else { rgb(0xefe7dd) })
-                        .color(if pdf { rgb(0xb8573b) } else { rgb(0x6f6157) })
+                        .background(if pdf { rgb(0xf4e6e1) } else { rgb(0xeceef0) })
+                        .color(if pdf { rgb(0xa6462b) } else { rgb(0x5a6069) })
                 });
             let mut contents = column![mark].align_x(Center).spacing(7);
             if !mini {
                 contents = contents.push(label(tag, 8.5, Weight::Bold).color(if pdf {
-                    rgb(0x9a4027)
+                    rgb(0x9e4229)
                 } else {
-                    rgb(0x6f6157)
+                    rgb(0x5a6069)
                 }));
             }
             object(
@@ -1379,7 +1363,7 @@ fn note_sheet<'a>(size: Size, mini: bool, desk: bool, hover: bool) -> Element<'a
                 .height(1)
                 .style(|theme| {
                     container::Style::default().background(
-                        rgb(0x3d342e).scale_alpha(if Palette::new(theme).dark {
+                        rgb(0x1c1e21).scale_alpha(if Palette::new(theme).dark {
                             0.13
                         } else {
                             0.10
@@ -1416,11 +1400,7 @@ fn welcome<'a>(id: window::Id, cleared: bool, height: f32, width: f32) -> Elemen
                 p.stage(false),
                 edge(20.0, 1.0, p.stage_edge),
                 shadow(
-                    bar::tone(theme, 0x32221a, 0x000000).scale_alpha(if p.dark {
-                        0.25
-                    } else {
-                        0.06
-                    }),
+                    Color::BLACK.scale_alpha(if p.dark { 0.25 } else { 0.06 }),
                     1.0,
                     2.0,
                 ),
@@ -1602,7 +1582,7 @@ pub(in crate::app) fn drop_ring(opaque: bool) -> Element<'static, Message> {
     .center(Fill)
     .style(move |theme| {
         let p = Palette::new(theme);
-        let paper = bar::tone(theme, 0xf8f4ee, 0x24201d);
+        let paper = bar::tone(theme, 0xf2f3f5, 0x1a1b1d);
         let fill = Color::from_rgba(
             paper.r * 0.93 + p.accent.r * 0.07,
             paper.g * 0.93 + p.accent.g * 0.07,

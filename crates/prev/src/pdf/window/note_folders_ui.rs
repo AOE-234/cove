@@ -322,7 +322,7 @@ impl PdfWindow {
                 container::Style::default()
                     .color(bar::paper_hint(theme))
                     .background(if over {
-                        bar::tone(theme, 0xf4ddd3, 0x3d2a22)
+                        bar::document::selected(theme)
                     } else {
                         Color::TRANSPARENT
                     })

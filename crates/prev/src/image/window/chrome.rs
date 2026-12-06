@@ -42,9 +42,9 @@ impl Backdrop {
 
     fn color(self, theme: &Theme) -> Color {
         match self {
-            Self::Warm => bar::tone(theme, 0xefe7dd, 0x2d2824),
+            Self::Warm => bar::tone(theme, 0xf2f1ee, 0x242529),
             Self::Light | Self::Check => Color::WHITE,
-            Self::Dark => bar::tone(theme, 0x141211, 0x141211),
+            Self::Dark => bar::tone(theme, 0x141517, 0x141517),
         }
     }
 }
@@ -55,6 +55,7 @@ pub(super) struct State {
     pub name: Option<Name>,
     pub tips: bool,
     pub context: Option<iced::Point>,
+    pub filmstrip_context: Option<(usize, iced::Point)>,
     pub revert: Option<Version>,
     pub narrow: Cell<bool>,
     pub filmstrip_overlay: bool,
@@ -126,7 +127,7 @@ fn layout(width: f32, filmstrip: bool, svg: bool, animated: bool) -> (Vec<Tool>,
 }
 
 impl ImageWindow {
-    fn is_svg(&self) -> bool {
+    pub(super) fn is_svg(&self) -> bool {
         matches!(self.items[self.current].source, Source::Svg)
     }
 
@@ -157,7 +158,7 @@ impl ImageWindow {
         editor::selection_to_crop(self.selection?, self.items[self.current].size?)
     }
 
-    fn edited(&self) -> bool {
+    pub(super) fn edited(&self) -> bool {
         self.shown()
             .and_then(|shown| shown.editor.as_ref())
             .is_some_and(|editor| !editor.is_saved())
@@ -212,34 +213,57 @@ impl ImageWindow {
                 }
             }
             Message::CopyImage => {
+                return self.copy_image_at(self.current);
+            }
+            Message::FilmstripCopyImage(index) => {
+                return self.copy_image_at(index);
+            }
+            Message::FilmstripEdit(index, edit) => {
                 self.chrome.context = None;
-                if self.is_early_preview() {
+                self.chrome.filmstrip_context = None;
+                self.overflow_open = false;
+                #[cfg(target_os = "macos")]
+                if self.chrome.rename_target.is_some() {
                     return Task::none();
                 }
-                let commit = self.settle_tab();
-                let drawn = if let Some(svg) =
-                    self.shown().and_then(|shown| shown.image.svg.clone())
+                if index >= self.items.len()
+                    || self.item_is_svg(index)
+                    || self.item_is_marked(index)
+                    || self.restoring.is_some_and(|(i, _)| i == index)
                 {
-                    Task::perform(
-                        spawn(move || {
-                            svg.render(1.)
-                                .map_err(|error| crate::i18n::Describe::describe(&error))
-                        }),
-                        |result| {
-                            Message::Copied(
-                                result.unwrap_or_else(|_| Err(crate::fl!("image-loading-stopped"))),
-                            )
-                        },
-                    )
-                } else if let Some(frame) = self.printed_frame() {
-                    Task::perform(
-                        self.marked_frame(self.current, frame, crate::fl!("image-loading-stopped")),
-                        Message::Copied,
-                    )
-                } else {
-                    Task::none()
-                };
-                return Task::batch([commit, drawn]);
+                    return Task::none();
+                }
+                if self.item_decoded(index) {
+                    if !self.item_editable(index) {
+                        return Task::none();
+                    }
+                    return self.edit_at(index, edit);
+                }
+                // A distant selection change may have unloaded the clicked
+                // thumbnail before this bound command executed. Reload the
+                // same verified file and apply the edit once decoded.
+                if matches!(
+                    self.items[index].state,
+                    super::ItemState::Waiting | super::ItemState::Loading
+                ) {
+                    let expected = self.items[index].known_revision.clone();
+                    let path = self.items[index].path.clone();
+                    if expected
+                        .as_ref()
+                        .is_some_and(|revision| !revision.matches(&path))
+                    {
+                        self.save_failed = true;
+                        self.notice = Some(crate::fl!(
+                            "image-save-failed",
+                            path = path.display().to_string(),
+                            error = "the file changed on disk"
+                        ));
+                        return Task::none();
+                    }
+                    self.pending_filmstrip_edits.push((index, edit, expected));
+                    return self.load_item_now(index);
+                }
+                return Task::none();
             }
             Message::Copied(result) => {
                 self.notice = result
@@ -253,6 +277,7 @@ impl ImageWindow {
                     .err();
             }
             Message::TogglePlayback => {
+                self.chrome.context = None;
                 let playing = !self.chrome.playing.unwrap_or(true);
                 self.chrome.playing = Some(playing);
                 if playing {
@@ -261,17 +286,26 @@ impl ImageWindow {
                 self.next_frame = None;
             }
             Message::Save => {
-                if self.edited() && self.can_edit_current() {
-                    if self.save_format().is_none() || self.marked() {
-                        self.overflow_open = false;
-                        return self.export();
-                    }
+                if self.edited()
+                    && self.can_edit_current()
+                    && (self.save_format().is_none() || self.marked())
+                {
+                    self.overflow_open = false;
+                    return self.export();
+                }
+                if (self.edited() && self.can_edit_current()) || self.has_unsaved_pixel_edits() {
                     return self.flush();
                 }
             }
             Message::Context(open) => {
                 self.chrome.context = open;
+                self.chrome.filmstrip_context = None;
                 self.overflow_open = false;
+            }
+            Message::FilmstripContext(open) => {
+                self.chrome.context = None;
+                self.overflow_open = false;
+                self.chrome.filmstrip_context = open.filter(|(index, _)| *index < self.items.len());
             }
             Message::AskRevert(version) => {
                 if self.can_revert() {
@@ -307,8 +341,15 @@ impl ImageWindow {
                 }
             }
             Message::RevealFile => {
+                self.chrome.filmstrip_context = None;
                 crate::recents_macos::reveal(self.current_path());
                 self.chrome.name = None;
+            }
+            Message::FilmstripReveal(index) => {
+                self.chrome.filmstrip_context = None;
+                if let Some(item) = self.items.get(index) {
+                    crate::recents_macos::reveal(&item.path);
+                }
             }
             Message::ImageRename => {
                 let Some(name) = self.chrome.name.as_ref().filter(|name| !name.waiting) else {
@@ -597,7 +638,7 @@ impl ImageWindow {
         if self.items.len() > 1 {
             details.push(crate::fl!(
                 "image-position",
-                current = (self.current + 1),
+                current = (self.photo_position() + 1),
                 total = self.items.len()
             ));
         }
@@ -660,7 +701,7 @@ impl ImageWindow {
                 )
                 .push(doc::menu_row(
                     Icon::Edit,
-                    crate::fl!("reading-rename-file"),
+                    crate::fl!("reading-rename-confirm"),
                     "",
                     (!_name.waiting).then_some(Message::ImageRename),
                 ))
@@ -706,8 +747,8 @@ impl ImageWindow {
                         let style = container::Style::default()
                             .border(iced::border::rounded(8).width(1).color(ring));
                         if backdrop == Backdrop::Warm {
-                            let warm = bar::tone(theme, 0xefe7dd, 0xefe7dd);
-                            let dark = bar::tone(theme, 0x4a3f38, 0x4a3f38);
+                            let warm = bar::tone(theme, 0xf2f1ee, 0xf2f1ee);
+                            let dark = bar::tone(theme, 0x242529, 0x242529);
                             style.background(
                                 Linear::new(iced::Degrees(135.))
                                     .add_stop(0., warm)
@@ -777,6 +818,15 @@ impl ImageWindow {
                 .push(self.backdrop_control(true))
                 .push(doc::divider());
         }
+        let undo_key = shortcuts::label(Action::Undo).unwrap_or_default();
+        let redo_key = shortcuts::label(Action::Redo).unwrap_or_default();
+        let crop_key = shortcuts::label(Action::Crop).unwrap_or_default();
+        let color_key = shortcuts::label(Action::AdjustColor).unwrap_or_default();
+        let inspector_key = shortcuts::label(Action::Inspector).unwrap_or_default();
+        let copy_key = shortcuts::label(Action::Copy).unwrap_or_default();
+        let save_key = shortcuts::label(Action::Save).unwrap_or_default();
+        let export_key = shortcuts::label(Action::Export).unwrap_or_default();
+        let print_key = shortcuts::label(Action::Print).unwrap_or_default();
         if !svg {
             let editor = self
                 .shown()
@@ -786,7 +836,7 @@ impl ImageWindow {
                 .push(doc::menu_row(
                     Icon::Undo,
                     crate::fl!("image-undo"),
-                    "⌘Z",
+                    &undo_key,
                     editor
                         .is_some_and(|e| e.stack.can_undo())
                         .then_some(Message::Edit(Edit::Undo)),
@@ -794,7 +844,7 @@ impl ImageWindow {
                 .push(doc::menu_row(
                     Icon::Redo,
                     crate::fl!("image-redo"),
-                    "⇧⌘Z",
+                    &redo_key,
                     editor
                         .is_some_and(|e| e.stack.can_redo())
                         .then_some(Message::Edit(Edit::Redo)),
@@ -802,13 +852,13 @@ impl ImageWindow {
                 .push(doc::menu_row(
                     Icon::Crop,
                     crate::fl!("reading-crop"),
-                    "",
+                    &crop_key,
                     editable.then_some(Message::StartCrop),
                 ))
                 .push(doc::menu_row(
                     Icon::Tune,
                     crate::fl!("reading-adjust-color"),
-                    "",
+                    &color_key,
                     editable.then_some(Message::TogglePanel(Panel::AdjustColor)),
                 ))
                 .push(doc::menu_row(
@@ -821,34 +871,42 @@ impl ImageWindow {
                 .push(
                     container(
                         row![
-                            bar::boxed_glyph(
+                            container(bar::boxed_glyph(
                                 Glyph::RotateLeft,
                                 crate::fl!("reading-rotate-left"),
                                 editable.then_some(Message::Edit(Edit::RotateLeft)),
                                 false,
-                                56.,
+                                44.,
                                 bar::BarScale::Standard
-                            ),
-                            bar::boxed_glyph(
+                            ))
+                            .width(Fill)
+                            .center_x(Fill),
+                            container(bar::boxed_glyph(
                                 Glyph::Rotate,
                                 crate::fl!("reading-rotate-right"),
                                 editable.then_some(Message::Edit(Edit::RotateRight)),
                                 false,
-                                56.,
+                                44.,
                                 bar::BarScale::Standard
-                            ),
-                            bar::document_tool(
+                            ))
+                            .width(Fill)
+                            .center_x(Fill),
+                            container(bar::document_tool(
                                 Icon::Flip,
                                 crate::fl!("reading-flip-horizontal"),
                                 false,
                                 editable.then_some(Message::Edit(Edit::FlipHorizontal))
-                            ),
-                            bar::document_tool(
+                            ))
+                            .width(Fill)
+                            .center_x(Fill),
+                            container(bar::document_tool(
                                 Icon::FlipVertical,
                                 crate::fl!("reading-flip-vertical"),
                                 false,
                                 editable.then_some(Message::Edit(Edit::FlipVertical))
-                            ),
+                            ))
+                            .width(Fill)
+                            .center_x(Fill),
                         ]
                         .width(Fill)
                         .align_y(Center),
@@ -872,10 +930,16 @@ impl ImageWindow {
             .push(doc::menu_row(
                 Icon::Info,
                 crate::fl!("reading-inspector"),
-                "⌘I",
+                &inspector_key,
                 Some(Message::TogglePanel(Panel::Inspector)),
             ))
-            .push(doc::divider());
+            .push(doc::divider())
+            .push(doc::menu_row(
+                Icon::ContentCopy,
+                crate::fl!("reading-copy-image"),
+                &copy_key,
+                (!self.is_early_preview() && self.shown().is_some()).then_some(Message::CopyImage),
+            ));
         menu = if svg {
             menu.push(doc::menu_row(
                 Icon::ContentCopy,
@@ -888,7 +952,7 @@ impl ImageWindow {
             menu.push(doc::menu_row(
                 Icon::Output,
                 crate::fl!("reading-save"),
-                "⌘S",
+                &save_key,
                 (self.edited() && self.can_edit_current()).then_some(Message::Save),
             ))
         };
@@ -900,13 +964,13 @@ impl ImageWindow {
                 } else {
                     crate::fl!("reading-export")
                 },
-                "⇧⌘S",
+                &export_key,
                 (loaded || self.is_early_preview()).then_some(Message::Export),
             ))
             .push(doc::menu_row(
                 Icon::Print,
                 crate::fl!("reading-print"),
-                "⌘P",
+                &print_key,
                 (loaded || self.is_early_preview()).then_some(Message::Print),
             ))
             .push(doc::divider())
@@ -920,7 +984,8 @@ impl ImageWindow {
     }
 
     pub(super) fn sidebar_view(&self) -> Element<'_, Message> {
-        let entries = self.items.iter().enumerate().map(|(index, item)| {
+        let entries = self.order.iter().map(|&index| {
+            let item = &self.items[index];
             let (width, height) = item.size.map_or((98., 73.5), |(w, h)| {
                 let scale = 98. / w.max(h).max(1) as f32;
                 (w as f32 * scale, h as f32 * scale)
@@ -1008,15 +1073,107 @@ impl ImageWindow {
             let entry = mouse_area(face)
                 .on_press(Message::SidebarPressed(index))
                 .interaction(iced::mouse::Interaction::Pointer);
+            let entry = doc::on_context(entry.into(), move |at| {
+                Message::FilmstripContext(Some((index, at)))
+            });
             Element::new(ui::bound::Bound::new((index, item.load), entry))
         });
         let list = mouse_area(column(entries).spacing(6).padding(10).width(Fill))
             .on_move(Message::SidebarMoved)
             .on_release(Message::SidebarReleased);
-        component::scroll(list)
+        let scroll = component::scroll(list)
             .id(self.sidebar_id.clone())
             .height(Fill)
-            .into()
+            .into();
+        let target = self
+            .chrome
+            .filmstrip_context
+            .filter(|(index, _)| *index < self.items.len());
+        doc::context_overlay(
+            scroll,
+            target.map(|(_, at)| at),
+            || self.filmstrip_context_menu(target.map(|(index, _)| index)),
+            Message::FilmstripContext(None),
+        )
+    }
+
+    fn copy_image_at(&mut self, index: usize) -> Task<Message> {
+        self.chrome.context = None;
+        self.chrome.filmstrip_context = None;
+        self.overflow_open = false;
+        if index >= self.items.len() || self.item_is_early_preview(index) {
+            return Task::none();
+        }
+        let commit = if index == self.current {
+            self.settle_tab()
+        } else {
+            Task::none()
+        };
+        let drawn = if let Some(svg) = self
+            .item_shown(index)
+            .and_then(|shown| shown.image.svg.clone())
+        {
+            Task::perform(
+                spawn(move || {
+                    svg.render(1.)
+                        .map_err(|error| crate::i18n::Describe::describe(&error))
+                }),
+                |result| {
+                    Message::Copied(
+                        result.unwrap_or_else(|_| Err(crate::fl!("image-loading-stopped"))),
+                    )
+                },
+            )
+        } else if let Some(frame) = self.printed_frame_at(index) {
+            Task::perform(
+                self.marked_frame(index, frame, crate::fl!("image-loading-stopped")),
+                Message::Copied,
+            )
+        } else {
+            Task::none()
+        };
+        Task::batch([commit, drawn])
+    }
+
+    fn filmstrip_context_menu<'a>(&self, target: Option<usize>) -> Element<'a, Message> {
+        let Some(target) = target.filter(|&index| index < self.items.len()) else {
+            return doc::menu(column![]);
+        };
+        let mut menu = column![];
+        #[cfg(target_os = "macos")]
+        {
+            menu = menu.push(doc::menu_row(
+                Icon::FolderOpen,
+                crate::fl!("reading-reveal-file"),
+                "",
+                Some(Message::FilmstripReveal(target)),
+            ));
+        }
+        menu = menu.push(doc::menu_row(
+            Icon::ContentCopy,
+            crate::fl!("reading-copy-image"),
+            "",
+            (!self.item_is_early_preview(target) && self.item_shown(target).is_some())
+                .then_some(Message::FilmstripCopyImage(target)),
+        ));
+        let editable = self.item_editable(target) && !self.item_is_marked(target);
+        if !self.item_is_svg(target) && editable {
+            menu = menu
+                .push(doc::divider())
+                .push(doc::menu_row(
+                    Icon::RotateLeft,
+                    crate::fl!("reading-rotate-left"),
+                    "",
+                    Some(Message::FilmstripEdit(target, Edit::RotateLeft)),
+                ))
+                .push(doc::menu_row(
+                    Icon::RotateRight,
+                    crate::fl!("reading-rotate-right"),
+                    "",
+                    Some(Message::FilmstripEdit(target, Edit::RotateRight)),
+                ));
+        }
+        doc::menu(menu)
     }
 
     pub(super) fn with_canvas_chrome<'a>(
@@ -1067,36 +1224,34 @@ impl ImageWindow {
         );
         let control = |caption: String, primary: bool, message: Option<Message>| {
             let enabled = message.is_some();
-            button(text(caption).size(12).font(if primary {
-                bar::name_font()
-            } else {
-                ui::font::TEXT
-            }))
+            button(
+                container(text(caption).size(12).font(if primary {
+                    bar::name_font()
+                } else {
+                    ui::font::TEXT
+                }))
+                .center_y(28),
+            )
             .padding([0, 10])
             .height(28)
             .on_press_maybe(message)
             .style(move |theme, status| {
                 let background = if primary && enabled {
-                    bar::accent(theme)
+                    bar::cta_fill(theme, status)
+                } else if enabled && status == button::Status::Pressed {
+                    bar::tone(theme, 0xdcdfe4, 0x3f4248)
                 } else {
                     bar::field(theme)
                 };
                 let foreground = if primary && enabled {
-                    doc::on_accent(theme)
+                    Color::WHITE
                 } else if enabled {
                     bar::title(theme)
                 } else {
-                    bar::tone(theme, 0xc9bcb0, 0x5c524a)
+                    bar::disabled_ink(theme)
                 };
                 button::Style {
-                    background: Some(
-                        if status == button::Status::Pressed {
-                            background.scale_alpha(0.8)
-                        } else {
-                            background
-                        }
-                        .into(),
-                    ),
+                    background: Some(background.into()),
                     text_color: foreground,
                     border: iced::border::rounded(8),
                     ..Default::default()
@@ -1151,12 +1306,29 @@ impl ImageWindow {
             "",
             (!self.is_early_preview() && self.shown().is_some()).then_some(Message::CopyImage)
         )];
+        let animated = self.shown().is_some_and(|s| s.image.frames.len() > 1);
         if self.is_svg() {
             menu = menu.push(doc::menu_row(
                 Icon::ContentCopy,
                 crate::fl!("reading-copy-svg"),
                 "",
                 Some(Message::CopySvg),
+            ));
+        } else if animated {
+            let playing = self.chrome.playing.unwrap_or(true);
+            menu = menu.push(doc::divider()).push(doc::menu_row(
+                if playing {
+                    Icon::Pause
+                } else {
+                    Icon::PlayArrow
+                },
+                if playing {
+                    crate::fl!("reading-pause")
+                } else {
+                    crate::fl!("reading-play")
+                },
+                "",
+                Some(Message::TogglePlayback),
             ));
         } else {
             let editable = self.can_edit_current() && !self.marked();
@@ -1194,7 +1366,7 @@ impl ImageWindow {
         doc::menu(
             menu.push(doc::divider())
                 .push(doc::menu_row(
-                    Icon::OneToOne,
+                    Icon::FitPage,
                     crate::fl!("reading-fit"),
                     "",
                     Some(Message::FitToWindow),
@@ -1264,7 +1436,11 @@ impl ImageWindow {
                 base,
                 Some(Icon::Lightbulb),
                 crate::fl!("reading-cove-tips"),
-                crate::fl!("reading-photo-tips"),
+                if self.is_svg() {
+                    crate::fl!("reading-svg-tips")
+                } else {
+                    crate::fl!("reading-photo-tips")
+                },
                 vec![doc::menu_row(
                     Icon::Close,
                     crate::fl!("reading-done"),
@@ -1295,11 +1471,11 @@ impl canvas::Program<Message> for Check {
         _: iced::mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
         let (base, alternate) = if self.swatch {
-            (Color::WHITE, bar::tone(theme, 0xbdb6ae, 0xbdb6ae))
+            (Color::WHITE, bar::tone(theme, 0xbcc0c7, 0xbcc0c7))
         } else {
             (
-                bar::tone(theme, 0xffffff, 0x3a3633),
-                bar::tone(theme, 0xe9e4de, 0x2c2926),
+                bar::tone(theme, 0xffffff, 0x35383e),
+                bar::tone(theme, 0xe8eaee, 0x282a2f),
             )
         };
         // The pattern moves neither with the image nor with scrolling.

@@ -341,7 +341,9 @@ impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
                 r.fill_quad(quad(track), ink.scale_alpha(0.06 * t));
             }
             let thumb = match self.kind {
-                Kind::Page | Kind::Menu => crate::ui::reading::accent(theme).into(),
+                Kind::Page | Kind::Menu => {
+                    crate::ui::reading::tone(theme, 0xc2c6ce, 0x4e525a).into()
+                }
                 Kind::Sidebar => {
                     crate::ui::style::scrollbar(
                         theme,

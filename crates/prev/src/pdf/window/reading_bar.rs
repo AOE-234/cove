@@ -4,7 +4,7 @@ pub(super) mod arranging;
 pub(crate) mod customize;
 mod fullscreen;
 mod name_popover;
-mod page_field;
+use crate::ui::text_field as page_field;
 
 use super::*;
 use crate::ui::reading::{self as bar, BarScale, Glyph};
@@ -456,10 +456,12 @@ impl PdfWindow {
             && !self.image_mode
             && let Some(row) = self.expanded_bar(viewer, width, &name, &page, natural)
         {
+            self.expanded_bar_shown.set(true);
             self.search_compact.set(false);
             self.search_open.set(false);
             return row;
         }
+        self.expanded_bar_shown.set(false);
         viewer
             .reading_pointer
             .set(super::super::viewer::ReadingPointer::Hidden);
@@ -731,7 +733,7 @@ impl PdfWindow {
                 } else {
                     bar::paper_hint(t)
                 };
-                style.selection = bar::tone(t, 0xedc3b3, 0x6a3b2b);
+                style.selection = bar::selection_fill(t);
                 style
             });
         // "of" is placed by its ink, so it may sit over the editable
@@ -848,12 +850,12 @@ impl PdfWindow {
         let input = if inert {
             page_field::display(input)
         } else {
-            page_field::watching(
-                input
-                    .on_input(|q| Message::Viewer(PdfMessage::SearchChanged(q)))
-                    .on_submit(Message::Viewer(PdfMessage::NextMatch)),
-                self.search_focused,
-                Message::SearchFocusChanged,
+            page_field::search(
+                input,
+                !search.query.is_empty(),
+                |q| Message::Viewer(PdfMessage::SearchChanged(q)),
+                Some((self.search_focused, Message::SearchFocusChanged)),
+                self.search_keys(),
             )
         };
         let mut row = iced::widget::row![Glyph::Search.image_at(scale), input]
@@ -1108,20 +1110,20 @@ impl PdfWindow {
                 Some(Message::ReadingShortcut(Action::ToggleBookmark)),
             ),
             (
-                Icon::Print,
-                crate::fl!("menu-print"),
-                Action::Print,
-                self.print_available().then_some(Message::Print),
-            ),
-            (
                 Icon::FileExport,
                 crate::fl!("menu-export"),
                 Action::Export,
                 Some(Message::PageAction(PageAction::Export)),
             ),
+            (
+                Icon::Print,
+                crate::fl!("menu-print"),
+                Action::Print,
+                self.print_available().then_some(Message::Print),
+            ),
         ];
         for (glyph, name, action, message) in commands {
-            if action == Action::Print {
+            if action == Action::Export {
                 items = items.push(divider());
             }
             let key = crate::shortcuts::label(action).unwrap_or_default();
@@ -1237,6 +1239,7 @@ impl PdfWindow {
                 .into()
         };
         let content = open.then(|| {
+            let can_delete = viewer.target_pages().len() < viewer.page_count();
             let rows = self.page_entries(viewer).into_iter().filter_map(|entry| {
                 let ui::dropdown::Entry::Item {
                     icon,
@@ -1250,9 +1253,11 @@ impl PdfWindow {
                 let leading: Element<'_, Message> = icon
                     .map(|glyph| icon::icon(glyph, 15).into())
                     .unwrap_or_else(|| space().into());
+                let enabled =
+                    !matches!(message, Message::PageAction(PageAction::Delete)) || can_delete;
                 Some(
                     menu_row(leading, label, space(), false)
-                        .on_press(message)
+                        .on_press_maybe(enabled.then_some(message))
                         .into(),
                 )
             });
@@ -1411,7 +1416,7 @@ fn ink(s: &str, px: f32, font: iced::Font) -> Option<(f32, f32)> {
     found
 }
 
-/// The file name: 15 points in the PDF window and full screen (Reader asked
+/// The file name: 15 points in the PDF window and full screen (sized as requested
 /// for it smaller than the straight 1.35 scale), semibold.
 fn name_size(scale: BarScale) -> f32 {
     match scale {
@@ -1476,7 +1481,7 @@ mod layout_tests {
     fn long_names_keep_their_first_and_last_graphemes_and_pdf_extension() {
         load_fonts();
         let font = semibold();
-        let name = "Field Atlas of Intertidal Ecology and Marine Botany, Eighth Edition.pdf";
+        let name = "A. Rivera, M. Chen, S. Patel - Field Guide to Coastal Ecology and Watershed Survey, Eighth Edition.pdf";
         for room in [59., 84., 100., 200., 240., 320.] {
             let shown = fit_text(name, 12.5, room);
             let (start, end) = shown.split_once('…').unwrap();
@@ -1504,7 +1509,7 @@ mod layout_tests {
         }
     }
     const SHORT: &str = "Coastal survey.pdf";
-    const LONG: &str = "Field Atlas of Intertidal Ecology and Marine Botany, Eighth Edition.pdf";
+    const LONG: &str = "A. Rivera, M. Chen, S. Patel - Field Guide to Coastal Ecology and Watershed Survey, Eighth Edition.pdf";
     pub(super) fn arranged_tool_id(item: Item) -> Id {
         Id::from(format!("test-arranged-tool-{}", item.key()))
     }
@@ -2206,7 +2211,7 @@ mod layout_tests {
         let floor = floor(scale);
         let short = name_width(SHORT, name_size(scale)).ceil();
         assert_eq!((name_size(scale), page_size(scale)), (15., 12.5));
-        // the reader's 889-point window (with AppKit unified toolbar button reserve):
+        // Standard 889-point window (with AppKit unified toolbar button reserve):
         // the long name has 181 points and Search 110.
         for (width, gap, short_title, short_search, long_title, long_search, hidden) in [
             (613., 23., 89., 90., 89., 90., 4),

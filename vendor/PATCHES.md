@@ -157,11 +157,12 @@ Copied from crates.io and wired in with `[patch.crates-io]` in the root
   windows ask for it in place of the `Pointer` their links ask for
   (`crates/prev/src/markdown/links.rs`). The rule is the function
   `shown_cursor`, with tests beside it.
-- `src/platform_impl/macos/view.rs`: when a click on a trackpad presses
-  through to a force click, the place is noted in
-  `src/platform/force_click.rs` (new) and a cursor move is sent, on
-  which prev takes it, for Look Up and the peek at where a link goes.
-  iced drops winit's pressure events.
+- `src/platform_impl/macos/view.rs` and `window_delegate.rs`: each view
+  tracks its own Force Click gesture using `src/platform/force_click.rs`.
+  Since iced drops pressure events, winit sends a reserved mouse button
+  in that window after the cursor location. Losing focus or leaving the
+  window disarms the gesture. A forced release uses the reserved button
+  as well so it cannot follow a link after opening its preview.
 
 - `src/platform_impl/macos/view/display_link.rs` and
   `src/platform/macos/pacing.rs` add a display link for the active PDF or

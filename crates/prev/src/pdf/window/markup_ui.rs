@@ -1861,7 +1861,7 @@ fn note_card<'a>(
         .on_press(edit(EditMessage::CommitText))
         .style(move |theme, status| action::Style {
             background: Some(palette::note_button(color, theme, status).into()),
-            text_color: bar::tone(theme, 0xfffdfa, 0x24201d),
+            text_color: palette::note_button_ink(color, theme),
             border: iced::border::rounded(7),
             ..Default::default()
         });
@@ -1953,12 +1953,16 @@ fn note_card<'a>(
     .padding([10, 12])
     .width(NOTE_CARD_WIDTH)
     .style(|theme: &Theme| container::Style {
-        background: Some(bar::tone(theme, 0xfffdfa, 0x302a26).into()),
+        background: Some(bar::menu_fill(theme).into()),
         border: iced::border::rounded(12)
             .width(1)
-            .color(bar::search_outline(theme)),
+            .color(bar::hairline(theme)),
         shadow: iced::Shadow {
-            color: Color::from_rgba8(50, 34, 26, 0.18),
+            color: Color::BLACK.scale_alpha(if theme.extended_palette().is_dark {
+                0.45
+            } else {
+                0.14
+            }),
             offset: iced::Vector::new(0.0, 6.0),
             blur_radius: 18.0,
         },

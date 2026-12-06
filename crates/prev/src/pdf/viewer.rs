@@ -76,7 +76,7 @@ const STAND_IN_ZOOMS: usize = 3;
 const ZOOM_STILL: Duration = Duration::from_millis(60);
 /// A tile of a page slower than this to draw, after the page's first, marks
 /// the page as one whose tiles are worth drawing side by side, as a
-/// scanned page's are (some 20 ms each on an benchmark measurements, against half a
+/// scanned page's are (some 20 ms each on an Apple Silicon Mac, against half a
 /// millisecond for a typed page's).
 const SLOW_TILE: Duration = Duration::from_millis(4);
 /// The same for the page's first tile, which may also load its fonts: a
@@ -220,6 +220,7 @@ pub enum Zoom {
 pub enum PdfMessage {
     /// The visible part of the document, in document space.
     ViewChanged(Area),
+    UserViewChanged(Area),
     /// Fallback from the canvas, which sees the drawn, whole-pixel translation.
     CanvasView(Area),
     DeviceScale(f32),
@@ -253,6 +254,8 @@ pub enum PdfMessage {
     PeekReady(u64, Option<Handle>),
     OpenPeek,
     FollowLink(LinkTarget),
+    #[cfg(target_os = "macos")]
+    CancelPress,
     Unpeek,
     /// Back to where the view was before the last jump, and forward again.
     Back,
@@ -283,6 +286,7 @@ pub enum PdfMessage {
         x: f32,
         y: f32,
         clicks: u8,
+        link: Option<LinkTarget>,
     },
     Drag {
         x: f32,
@@ -454,10 +458,13 @@ pub struct PdfViewer {
     peeks: u64,
     pub selection: Option<TextSelection>,
     press: Option<(f32, f32)>,
+    pressed_link: Option<LinkTarget>,
     dragged: bool,
     /// The selection a text Copy was asked for, waiting for its pages'
     /// text; what is selected later does not change what it copies.
     pending_copy: Option<TextSelection>,
+    pub(super) place_to_restore: Option<prev_store::places::Place>,
+    reading_place_change: Option<prev_store::places::Place>,
     /// A zoom and a point of the first page, as fractions of its size, to
     /// centre once the view's real size is known.
     pub pending_view: Option<(f32, (f32, f32))>,
@@ -593,8 +600,11 @@ impl PdfViewer {
             peeks: 0,
             selection: None,
             press: None,
+            pressed_link: None,
             dragged: false,
             pending_copy: None,
+            place_to_restore: None,
+            reading_place_change: None,
             pending_view: None,
             edge: None,
             edge_ticking: false,
@@ -844,9 +854,38 @@ impl PdfViewer {
     pub fn update(&mut self, message: PdfMessage) -> Task<PdfMessage> {
         let previous = self.view;
         let page_count = self.page_count();
+        let reading_input = !self.edit.image_mode
+            && matches!(
+                &message,
+                PdfMessage::UserViewChanged(_)
+                    | PdfMessage::Zoom(_)
+                    | PdfMessage::SetMode(_)
+                    | PdfMessage::GoTo { .. }
+                    | PdfMessage::Show { .. }
+                    | PdfMessage::Back
+                    | PdfMessage::Forward
+                    | PdfMessage::FollowLink(_)
+                    | PdfMessage::OpenPeek
+                    | PdfMessage::Release { .. }
+                    | PdfMessage::NextPage
+                    | PdfMessage::PreviousPage
+                    | PdfMessage::ScrollBy { .. }
+                    | PdfMessage::Pan { .. }
+                    | PdfMessage::NextMatch
+                    | PdfMessage::PreviousMatch
+                    | PdfMessage::SearchEvent(_, SearchEvent::Matches { .. })
+            );
+        let before_place = reading_input.then(|| self.reading_place()).flatten();
+        let restoring = self.place_to_restore.is_some();
         let task = self.handle_message(message);
         let cause = std::mem::take(&mut self.page_cause);
         self.settle_page(cause, previous);
+        if reading_input && !restoring {
+            let place = self.reading_place();
+            if place != before_place {
+                self.reading_place_change = place;
+            }
+        }
         if self.page_count() < page_count {
             self.prune_history_after_removal();
         }
@@ -867,7 +906,14 @@ impl PdfViewer {
                 }
                 self.handle_message(PdfMessage::ViewChanged(view))
             }
-            PdfMessage::ViewChanged(view) => {
+            PdfMessage::ViewChanged(view) | PdfMessage::UserViewChanged(view) => {
+                if let Some(place) = self.place_to_restore.take()
+                    && place.page < self.page_count()
+                {
+                    self.view = view;
+                    self.restore_place(place);
+                    return self.schedule();
+                }
                 let resized = (view.width, view.height) != (self.view.width, self.view.height);
                 let keep_left = resized && view.x == 0.0 && self.can_keep_place();
                 self.note_scroll(&view, resized);
@@ -995,8 +1041,16 @@ impl PdfViewer {
                 self.scroll_by(dx, dy);
                 self.schedule()
             }
+            #[cfg(target_os = "macos")]
+            PdfMessage::CancelPress => {
+                self.press = None;
+                self.pressed_link = None;
+                self.edge = None;
+                self.edit.drag = None;
+                Task::none()
+            }
             PdfMessage::FollowLink(target) => self.follow_link(target),
-            PdfMessage::Press { x, y, clicks } => self.press(x, y, clicks),
+            PdfMessage::Press { x, y, clicks, link } => self.press(x, y, clicks, link),
             PdfMessage::Drag { x, y } => {
                 if let Some(task) = self.erase_drag(x, y) {
                     return task;
@@ -1505,6 +1559,44 @@ impl PdfViewer {
         })
     }
 
+    pub(super) fn take_reading_place_change(&mut self) -> Option<prev_store::places::Place> {
+        self.reading_place_change.take()
+    }
+
+    fn reading_place(&self) -> Option<prev_store::places::Place> {
+        use prev_store::places::{Layout, Place};
+        let (page, point) = self.here()?;
+        Some(Place {
+            page,
+            x: point.x,
+            y: point.y,
+            zoom: self.layout.zoom,
+            layout: match self.mode {
+                ViewMode::Continuous => Layout::Continuous,
+                ViewMode::SinglePage => Layout::SinglePage,
+                ViewMode::TwoPages => Layout::TwoPages,
+            },
+        })
+    }
+
+    fn restore_place(&mut self, place: prev_store::places::Place) {
+        use prev_store::places::Layout;
+        self.mode = match place.layout {
+            Layout::Continuous => ViewMode::Continuous,
+            Layout::SinglePage => ViewMode::SinglePage,
+            Layout::TwoPages => ViewMode::TwoPages,
+        };
+        self.fit = Fit::Zoom(place.zoom.clamp(layout::MIN_ZOOM, layout::MAX_ZOOM));
+        self.relayout(place.page);
+        if let Some((x, y)) = self
+            .layout
+            .to_document(place.page, Point::new(place.x, place.y))
+        {
+            self.pin_destination(place.page);
+            self.scroll_to(x, y);
+        }
+    }
+
     /// Where the view is: the current page, and the point of it at the
     /// view's top left corner, in page points, which may lie in the gap
     /// above it.
@@ -1520,13 +1612,17 @@ impl PdfViewer {
         if page < self.page_count()
             && let Some(here) = self.here()
         {
-            if self.back.len() >= HISTORY {
-                self.back.remove(0);
-            }
-            self.back.push(here);
-            self.forward.clear();
+            self.record_jump(here);
         }
         self.go_to(page, point)
+    }
+
+    fn record_jump(&mut self, here: (usize, Point)) {
+        if self.back.len() >= HISTORY {
+            self.back.remove(0);
+        }
+        self.back.push(here);
+        self.forward.clear();
     }
 
     pub(super) fn can_go_back(&self) -> bool {
@@ -2202,7 +2298,9 @@ impl PdfViewer {
 
     // Selection and links.
 
-    fn press(&mut self, x: f32, y: f32, clicks: u8) -> Task<PdfMessage> {
+    fn press(&mut self, x: f32, y: f32, clicks: u8, link: Option<LinkTarget>) -> Task<PdfMessage> {
+        self.press = None;
+        self.pressed_link = link;
         // Pressing inside an explicit Area crop box starts dragging it out as
         // an image; dragging over selected text always begins a normal text
         // selection rather than turning selected text into a dropped textbox.
@@ -2267,7 +2365,8 @@ impl PdfViewer {
         if let Some(task) = self.editing_release(x, y) {
             return task;
         }
-        let was_click = !self.dragged;
+        let was_click = self.press.is_some() && !self.dragged;
+        let pressed_link = self.pressed_link.take();
         self.press = None;
         if let Some(selection) = self.selection
             && selection.granularity == Granularity::Character
@@ -2275,7 +2374,10 @@ impl PdfViewer {
         {
             self.selection = None;
         }
-        if was_click && let Some(target) = self.link_at(x, y) {
+        if was_click
+            && let Some(target) = pressed_link
+            && self.link_at(x, y).as_ref() == Some(&target)
+        {
             return self.follow_link(target);
         }
         Task::none()
@@ -2525,21 +2627,34 @@ impl PdfViewer {
     fn select_match(&mut self, index: usize) {
         self.search.current = Some(index);
         let (page, quad) = self.search.matches[index];
+        let bounds = quad.bounds();
+        let corner = |layout: &layout::Layout, x, y| layout.to_document(page, Point::new(x, y));
+        if corner(&self.layout, bounds.x0, bounds.y0)
+            .zip(corner(&self.layout, bounds.x1, bounds.y1))
+            .is_some_and(|((x0, y0), (x1, y1))| {
+                self.view.contains(x0, y0) && self.view.contains(x1, y1)
+            })
+        {
+            self.pin_destination(page);
+            return;
+        }
+
+        let here = self.here();
+        let before = self.view;
+        let previous_arrangement = self.layout.page_area(page);
         if self.mode != ViewMode::Continuous && self.current != page {
             self.current = page;
-            self.relayout(self.current);
+            self.relayout(page);
         }
-        let bounds = quad.bounds();
-        let Some((x, y)) = self
-            .layout
-            .to_document(page, Point::new(bounds.x0, bounds.y0))
-        else {
+        let Some((x, y)) = corner(&self.layout, bounds.x0, bounds.y0) else {
             return;
         };
         self.pin_destination(page);
-        let visible = self.view.contains(x, y) && self.view.contains(x, y + 20.0);
-        if !visible {
-            self.scroll_to(x - self.view.width / 3.0, y - self.view.height / 3.0);
+        self.scroll_to(x - self.view.width / 3.0, y - self.view.height / 3.0);
+        if (before != self.view || previous_arrangement != self.layout.page_area(page))
+            && let Some(here) = here
+        {
+            self.record_jump(here);
         }
     }
 
@@ -3939,6 +4054,7 @@ mod tests {
             x: x0,
             y: y0,
             clicks: 1,
+            link: None,
         });
         let _ = viewer.update(PdfMessage::Drag { x: x1, y: y1 });
         let _ = viewer.update(PdfMessage::Release { x: x1, y: y1 });
@@ -3952,6 +4068,7 @@ mod tests {
             x: dx0,
             y: dy0,
             clicks: 1,
+            link: None,
         });
         let _ = viewer.update(PdfMessage::Drag { x: dx1, y: dy1 });
         let _ = viewer.update(PdfMessage::Release { x: dx1, y: dy1 });
@@ -3975,6 +4092,7 @@ mod tests {
             x: ax0,
             y: ay0,
             clicks: 1,
+            link: None,
         });
         let _ = viewer.update(PdfMessage::Drag { x: ax1, y: ay1 });
         let requests = viewer.take_requests();
@@ -3986,3 +4104,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod wishlist_tests;

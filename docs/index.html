@@ -19,59 +19,59 @@
   <style>
     :root {
       color-scheme: light dark;
-      --paper: #f8f4ee;
-      --well: #efe7dd;
-      --surface: #fcf9f5;
-      --title: #3d342e;
-      --ink: #6a5d53;
-      --hint: #7b6d62;
-      --accent: #b8573b;
-      --accent-hover: #9f482f;
-      --accent-soft: rgba(184, 87, 59, 0.10);
-      --hairline: rgba(61, 52, 46, 0.12);
-      --kbd-bg: #fcf9f5;
-      --kbd-border: rgba(61, 52, 46, 0.18);
-      --shadow-win: 0 18px 44px rgba(61, 52, 46, 0.12), 0 1px 4px rgba(61, 52, 46, 0.08);
-      --shadow-pop: 0 14px 36px rgba(61, 52, 46, 0.18), 0 2px 6px rgba(61, 52, 46, 0.10);
-      --on-accent: #fffaf6;
+      --paper: #f2f3f5;
+      --well: #eceef0;
+      --surface: #ffffff;
+      --title: #1c1e21;
+      --ink: #2e3238;
+      --hint: #60666f;
+      --accent: #a6462b;
+      --accent-hover: #923d26;
+      --accent-soft: rgba(166, 70, 43, 0.10);
+      --hairline: #dfe1e5;
+      --kbd-bg: #f7f8f9;
+      --kbd-border: #b8bdc5;
+      --shadow-win: 0 18px 44px rgba(0, 0, 0, 0.10), 0 1px 4px rgba(0, 0, 0, 0.06);
+      --shadow-pop: 0 14px 36px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.08);
+      --on-accent: #ffffff;
     }
 
     @media (prefers-color-scheme: dark) {
       :root:not([data-theme="light"]) {
-        --paper: #24201d;
-        --well: #1b1816;
-        --surface: #2d2824;
-        --title: #f1e7dd;
-        --ink: #b9aaa0;
-        --hint: #96877a;
-        --accent: #e8805f;
-        --accent-hover: #f19477;
-        --accent-soft: rgba(232, 128, 95, 0.15);
-        --hairline: rgba(241, 231, 221, 0.13);
-        --kbd-bg: #332f2d;
-        --kbd-border: rgba(241, 231, 221, 0.20);
+        --paper: #1a1b1d;
+        --well: #222326;
+        --surface: #2b2d31;
+        --title: #f2f3f5;
+        --ink: #e1e3e8;
+        --hint: #9ca2ae;
+        --accent: #e88b6d;
+        --accent-hover: #f09c81;
+        --accent-soft: rgba(232, 139, 109, 0.15);
+        --hairline: #3b3e45;
+        --kbd-bg: #313338;
+        --kbd-border: #5b5f68;
         --shadow-win: 0 22px 50px rgba(0, 0, 0, 0.45), 0 1px 5px rgba(0, 0, 0, 0.30);
         --shadow-pop: 0 18px 42px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
-        --on-accent: #1d1612;
+        --on-accent: #1a1b1d;
       }
     }
 
     :root[data-theme="dark"] {
-      --paper: #24201d;
-      --well: #1b1816;
-      --surface: #2d2824;
-      --title: #f1e7dd;
-      --ink: #b9aaa0;
-      --hint: #96877a;
-      --accent: #e8805f;
-      --accent-hover: #f19477;
-      --accent-soft: rgba(232, 128, 95, 0.15);
-      --hairline: rgba(241, 231, 221, 0.13);
-      --kbd-bg: #332f2d;
-      --kbd-border: rgba(241, 231, 221, 0.20);
+      --paper: #1a1b1d;
+      --well: #222326;
+      --surface: #2b2d31;
+      --title: #f2f3f5;
+      --ink: #e1e3e8;
+      --hint: #9ca2ae;
+      --accent: #e88b6d;
+      --accent-hover: #f09c81;
+      --accent-soft: rgba(232, 139, 109, 0.15);
+      --hairline: #3b3e45;
+      --kbd-bg: #313338;
+      --kbd-border: #5b5f68;
       --shadow-win: 0 22px 50px rgba(0, 0, 0, 0.45), 0 1px 5px rgba(0, 0, 0, 0.30);
       --shadow-pop: 0 18px 42px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
-      --on-accent: #1d1612;
+      --on-accent: #1a1b1d;
     }
 
     * { box-sizing: border-box; }
@@ -656,13 +656,13 @@
             </div>
           </div>
           <div class="download-block">
-            <a class="dl-btn" href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.8.0-arm64.dmg">Download for Mac</a>
-            <span class="dl-meta">Free · Apple Silicon (M1–M5) · v0.8</span>
+            <a class="dl-btn" href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.9.0-arm64.dmg">Download for Mac</a>
+            <span class="dl-meta">Free · Apple Silicon (M1–M5) · v0.9</span>
           </div>
         </div>
 
         <figure class="window-frame">
-          <img src="screenshots/cove-reading-bar-hero.png" alt="Cove reading a PDF in warm paper light mode" />
+          <img src="screenshots/cove-reading-bar-hero.png" alt="Cove 0.9 reading a PDF in crisp neutral stone light mode" />
         </figure>
       </div>
 
@@ -719,6 +719,11 @@
                 <td class="compare-no">Manual inspector removal only</td>
               </tr>
               <tr>
+                <td>Reading-Place Memory &amp; Search Back</td>
+                <td class="compare-yes">Reopens exact page, scroll &amp; zoom without modifying PDFs; Back (⌘[) returns after Search; Escape clears highlights</td>
+                <td class="compare-no">No zoom/scroll memory or Back-after-search</td>
+              </tr>
+              <tr>
                 <td>External File-Replacement Protection</td>
                 <td class="compare-yes">Refuses to overwrite a file another app replaced; validated atomic saves</td>
                 <td class="compare-no">Silent overwrite risk</td>
@@ -753,8 +758,8 @@
           </div>
 
           <div class="thing">
-            <h3>PDFs, photos &amp; Markdown in matching Light &amp; Dark</h3>
-            <p>Open PDFs, iPhone HEIC photos, and Markdown files in Cove’s warm Paper light mode or Espresso dark mode — complete with a native Light/Dark Mac icon and your favorite AI app one click away.</p>
+            <h3>PDFs, photos &amp; Markdown in crisp Light &amp; Dark</h3>
+            <p>Open PDFs, iPhone HEIC photos, SVGs, and Markdown files in Cove’s neutral stone light mode or graphite dark mode — with restrained terracotta accents, classic yellow search matches, a dynamic Mac Menu Bar, and your favorite AI app one click away.</p>
           </div>
 
           <div class="thing">
@@ -773,23 +778,23 @@
 
           <figure class="shot">
             <div class="shot-frame">
-              <img src="screenshots/start-recents-dark.png" alt="Cove Start page recent files grid in dark espresso mode" />
+              <img src="screenshots/start-recents-dark.png" alt="Cove Start page recent files grid in graphite dark mode" />
             </div>
-            <figcaption><strong>Espresso dark mode</strong> — matching warm surfaces and native Espresso Glass dark icon</figcaption>
+            <figcaption><strong>Graphite dark mode</strong> — neutral macOS-grade surfaces with crisp contrast and restrained terracotta accents</figcaption>
           </figure>
 
           <figure class="shot">
             <div class="shot-frame">
-              <img src="screenshots/bar-windowed-900-light.png" alt="Cove in warm paper light mode with Table of Contents" />
+              <img src="screenshots/bar-windowed-900-light.png" alt="Cove in neutral stone light mode with Bookmarks sidebar" />
             </div>
-            <figcaption><strong>Paper light mode</strong> — clean reading bar and clickable Table of Contents</figcaption>
+            <figcaption><strong>Neutral stone light mode</strong> — clean reading bar, crisp page contrast, and inline-editable Bookmarks</figcaption>
           </figure>
 
           <figure class="shot">
             <div class="shot-frame">
-              <img src="screenshots/bar-fullscreen-1512-dark.png" alt="Cove full-screen reading bar in dark espresso mode" />
+              <img src="screenshots/bar-fullscreen-1512-dark.png" alt="Cove full-screen reading bar in graphite dark mode" />
             </div>
-            <figcaption><strong>Full-screen reading</strong> — distraction-free bar for late nights</figcaption>
+            <figcaption><strong>Full-screen reading</strong> — distraction-free graphite bar for late nights</figcaption>
           </figure>
 
           <figure class="shot">

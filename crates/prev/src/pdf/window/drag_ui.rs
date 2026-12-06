@@ -107,6 +107,10 @@ impl PdfWindow {
         };
         let at = self.document_point(x, y);
         match dropped {
+            Dropped::Pages(_) if !self.image_mode && self.page_commands_wait() => {
+                self.notice = Some(crate::fl!("pages-insert-busy"));
+                (Task::none(), Vec::new(), false)
+            }
             Dropped::Pages(bytes) if !self.image_mode => {
                 let commit = self.commit_typing();
                 let State::Ready(viewer) = &mut self.state else {
@@ -139,9 +143,12 @@ impl PdfWindow {
                 self.notice = Some(crate::fl!("drag-pages-need-document"));
                 (Task::none(), Vec::new(), false)
             }
+            Dropped::Image(_) if to_pages && self.page_commands_wait() => {
+                self.notice = Some(crate::fl!("pages-insert-busy"));
+                (Task::none(), Vec::new(), false)
+            }
             Dropped::Image(image) if to_pages => {
-                self.insert_at = gap;
-                (self.insert_images(vec![image]), Vec::new(), true)
+                (self.insert_images_at(vec![image], gap), Vec::new(), true)
             }
             Dropped::Image(image) if self.markup_bar => (
                 self.viewer_update(PdfMessage::Editing(EditMessage::PasteImage(
@@ -165,8 +172,11 @@ impl PdfWindow {
                 if pages.is_empty() {
                     return (Task::none(), others, true);
                 }
-                self.insert_at = gap;
-                (self.insert_files(pages), others, true)
+                if self.page_commands_wait() {
+                    self.notice = Some(crate::fl!("pages-insert-busy"));
+                    return (Task::none(), others, false);
+                }
+                (self.insert_files_at(pages, gap), others, true)
             }
             // A photo dropped on the canvas is an edit only during markup.
             Dropped::Files(paths)
@@ -259,8 +269,7 @@ impl PdfWindow {
             self.effects.push(super::Effect::ToSidebar(image));
             Task::none()
         } else {
-            self.insert_at = Some(gap);
-            self.insert_images(vec![image])
+            self.insert_images_at(vec![image], Some(gap))
         };
         if !moving {
             return added;
@@ -452,7 +461,7 @@ impl PdfWindow {
         let Some(outgoing) = self.outgoing_pages.take() else {
             return Task::none();
         };
-        if action != Some(Action::Move) || outgoing.handled {
+        if action != Some(Action::Move) || outgoing.handled || self.page_commands_wait() {
             return Task::none();
         }
         let commit = self.commit_typing();

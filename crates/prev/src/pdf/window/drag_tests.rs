@@ -328,7 +328,7 @@ fn drop_anywhere_thumbnail_sidebar_and_control_still_insert_pages() {
         assert!(accepted && others.is_empty());
         assert_eq!(window.insert_at, Some(expected_gap));
         let read = test_output(task);
-        assert!(matches!(read, Message::InsertRead(Ok(_))));
+        assert!(matches!(read, Message::InsertRead(_, Ok(_))));
         let insert = window.update(read);
         let mut stream = iced_runtime::task::into_stream(insert).expect("insert task");
         while let Some(action) = block_on(stream.next()) {
@@ -470,4 +470,198 @@ fn thumbnail_pdf_drop_commits_open_note_before_inserting_pages() {
         .find(|a| a.id == "my-typed-grade")
         .expect("grade note survives page insertion");
     assert_eq!(found.contents, "CHECKER GRADE 17/20");
+}
+
+#[test]
+fn overlapping_pdf_drops_preserve_their_gaps_in_both_completion_orders() {
+    use iced::futures::{StreamExt, executor::block_on};
+    use prev_pdf::geometry::Size;
+
+    fn drain(window: &mut PdfWindow, task: iced::Task<Message>) {
+        let mut queue = vec![task];
+        while let Some(next) = queue.pop() {
+            if let Some(mut stream) = iced_runtime::task::into_stream(next) {
+                while let Some(action) = block_on(stream.next()) {
+                    if let iced_runtime::Action::Output(message) = action {
+                        queue.push(window.update(message));
+                    }
+                }
+            }
+        }
+    }
+
+    for reverse in [false, true] {
+        let (dir, mut window) = crate::pdf::window::tests::open_test_pdf();
+        let make = |name: &str, width: f32| {
+            let path = dir.path().join(name);
+            let bitmap = Bitmap {
+                width: 1,
+                height: 1,
+                pixels: vec![0, 90, 170, 255],
+            };
+            std::fs::write(
+                &path,
+                prev_pdf::image_page_document(&bitmap, Size::new(width, 300.0)).unwrap(),
+            )
+            .unwrap();
+            path
+        };
+        let front_path = make("front.pdf", 215.0);
+        let back_path = make("back.pdf", 275.0);
+        window.sidebar = Some(Sidebar::Thumbnails);
+        window.thumbnails_bounds.set(iced::Rectangle {
+            x: 0.0,
+            y: 60.0,
+            width: 145.0,
+            height: 460.0,
+        });
+        window.drag_over(Some((40.0, 65.0)));
+        assert_eq!(window.dragging_gap(), Some(0));
+        let (front, other, accepted) = window.drop_in_checked(
+            40.0,
+            65.0,
+            Dropped::Files(vec![front_path]),
+            Action::Copy,
+            false,
+        );
+        assert!(accepted && other.is_empty());
+
+        window.drag_over(Some((40.0, 450.0)));
+        assert_eq!(window.dragging_gap(), Some(1));
+        let (back, other, accepted) = window.drop_in_checked(
+            40.0,
+            450.0,
+            Dropped::Files(vec![back_path]),
+            Action::Copy,
+            false,
+        );
+        assert!(accepted && other.is_empty());
+
+        let ordered = if reverse {
+            [back, front]
+        } else {
+            [front, back]
+        };
+        for task in ordered {
+            let read = test_output(task);
+            let next = window.update(read);
+            drain(&mut window, next);
+        }
+        let save = window.save_everything();
+        drain(&mut window, save);
+
+        let widths: Vec<u32> = window
+            .viewer()
+            .unwrap()
+            .info
+            .page_sizes
+            .iter()
+            .map(|size| size.width as u32)
+            .collect();
+        assert_eq!(
+            widths,
+            [215, 200, 275],
+            "reverse={reverse}: both drops must land at their own markers"
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn expanded_fullscreen_blocks_markup_toolbar_context_menu() {
+    let (_dir, mut window) = crate::pdf::window::tests::open_test_pdf();
+    let _ = window.update(Message::ToggleMarkupBar);
+    window.set_fullscreen(true);
+    window.set_pointer_inside(true);
+    let _row = window.toolbar_at(window.viewer().unwrap(), 2500.0);
+    assert!(window.expanded_bar_shown.get());
+    assert!(!window.toolbar_context_available());
+    assert!(!window.markup_toolbar_context_available());
+}
+
+#[test]
+fn slow_thumbnail_drop_overlapping_insert_from_file_preserves_f_o_b_order() {
+    use iced::futures::{StreamExt, executor::block_on};
+    use prev_pdf::geometry::Size;
+
+    fn drain(window: &mut PdfWindow, task: iced::Task<Message>) {
+        let mut queue = vec![task];
+        while let Some(next) = queue.pop() {
+            if let Some(mut stream) = iced_runtime::task::into_stream(next) {
+                while let Some(action) = block_on(stream.next()) {
+                    if let iced_runtime::Action::Output(message) = action {
+                        queue.push(window.update(message));
+                    }
+                }
+            }
+        }
+    }
+
+    for reverse in [true, false] {
+        let (dir, mut window) = crate::pdf::window::tests::open_test_pdf();
+        let make = |name: &str, width: f32| {
+            let path = dir.path().join(name);
+            let bitmap = Bitmap {
+                width: 1,
+                height: 1,
+                pixels: vec![0, 90, 170, 255],
+            };
+            std::fs::write(
+                &path,
+                prev_pdf::image_page_document(&bitmap, Size::new(width, 300.0)).unwrap(),
+            )
+            .unwrap();
+            path
+        };
+        let front_path = make("front.pdf", 215.0);
+        let back_path = make("back.pdf", 275.0);
+        window.sidebar = Some(Sidebar::Thumbnails);
+        window.thumbnails_bounds.set(iced::Rectangle {
+            x: 0.0,
+            y: 60.0,
+            width: 145.0,
+            height: 460.0,
+        });
+        window.drag_over(Some((40.0, 65.0)));
+        assert_eq!(window.dragging_gap(), Some(0));
+        let (front_drop, other, accepted) = window.drop_in_checked(
+            40.0,
+            65.0,
+            Dropped::Files(vec![front_path]),
+            Action::Copy,
+            false,
+        );
+        assert!(accepted && other.is_empty());
+
+        // While the front thumbnail drop is still reading, choose Insert from File…
+        // (selected page O is still page 0, so its insertion point is 1, after O).
+        let chooser_insert = window.update(Message::InsertChosen(Ok(vec![back_path])));
+
+        let ordered = if reverse {
+            [chooser_insert, front_drop]
+        } else {
+            [front_drop, chooser_insert]
+        };
+        for task in ordered {
+            let read = test_output(task);
+            let next = window.update(read);
+            drain(&mut window, next);
+        }
+        let save = window.save_everything();
+        drain(&mut window, save);
+
+        let widths: Vec<u32> = window
+            .viewer()
+            .unwrap()
+            .info
+            .page_sizes
+            .iter()
+            .map(|size| size.width as u32)
+            .collect();
+        assert_eq!(
+            widths,
+            [215, 200, 275],
+            "reverse={reverse}: Insert from File must stay after O while drop lands before O"
+        );
+    }
 }

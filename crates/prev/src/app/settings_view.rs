@@ -14,7 +14,9 @@ use prev::{column, row};
 use prev_store::settings::AssistantMode;
 use prev_store::settings::{Appearance, ColorChoice};
 
-use iced::window;
+use iced::keyboard::{Key, Modifiers};
+use iced::{Task, window};
+use prev::shortcuts::{self, Action};
 
 use super::{ACCENT_SWATCHES, Message, Prev, accent_swatch, chosen_accent, color_to_hex};
 
@@ -86,7 +88,40 @@ fn slider_row<'a>(
     .into()
 }
 
+impl SettingsTab {
+    fn step(self, forward: bool) -> Self {
+        let tabs = [
+            Self::General,
+            Self::Appearance,
+            Self::Assistant,
+            Self::Agents,
+            Self::Storage,
+        ];
+        let index = tabs.iter().position(|&tab| tab == self).unwrap();
+        tabs[(index + if forward { 1 } else { tabs.len() - 1 }) % tabs.len()]
+    }
+}
+
 impl Prev {
+    pub(super) fn settings_key(
+        &mut self,
+        id: window::Id,
+        key: &Key,
+        modifiers: Modifiers,
+    ) -> Task<Message> {
+        match shortcuts::lookup(key, modifiers) {
+            Some(action @ (Action::NextTab | Action::PreviousTab)) => {
+                let next = self.settings_tab.step(action == Action::NextTab);
+                self.update_inner(Message::SettingsTab(next))
+            }
+            Some(Action::Escape | Action::Settings | Action::CloseWindow) => {
+                self.update_inner(Message::CloseSettings(id))
+            }
+            Some(Action::Quit) => self.quit_when_saved(),
+            _ => Task::none(),
+        }
+    }
+
     pub(super) fn settings_dialog(&self, id: window::Id) -> Element<'_, Message> {
         let tab = |label: String, which: SettingsTab| component::Tab {
             label: prev::i18n::lasting(label),
@@ -130,11 +165,11 @@ impl Prev {
                 ui::styled(error, Type::BodyMedium).style(style::error_text),
             ));
         }
-        let version = "0.8";
+        let version = "0.9";
         let build = prev::fl!(
             "settings-version",
             version = version,
-            build = concat!("Build 8 · ", env!("COVE_BUILT_DATE"))
+            build = concat!("Build 9 · ", env!("COVE_BUILT_DATE"))
         );
         let footer = container(ui::styled(build, Type::BodySmall).style(style::on_surface_variant))
             .padding(iced::Padding {
@@ -157,9 +192,8 @@ impl Prev {
             bottom: 8.,
             left: 24.,
         }))
-        .height(Fill);
-        #[cfg(target_os = "macos")]
-        let settings_scroll = settings_scroll.id(settings_scroll_id(id));
+        .height(Fill)
+        .id(settings_scroll_id(id));
         let card = container(column![
             container(header).padding(iced::Padding {
                 top: 24.0,
@@ -966,7 +1000,19 @@ fn assistant_choice<'a>(
         .into()
 }
 
-#[cfg(target_os = "macos")]
+pub(super) fn move_focus(id: window::Id, backward: bool) -> Task<Message> {
+    use iced::advanced::widget::{operate, operation};
+    let scope = settings_scroll_id(id);
+    if backward {
+        operate(operation::scope(
+            scope,
+            operation::focusable::focus_previous(),
+        ))
+    } else {
+        operate(operation::scope(scope, operation::focusable::focus_next()))
+    }
+}
+
 fn settings_scroll_id(id: window::Id) -> iced::widget::Id {
     iced::widget::Id::from(format!("settings-scroll-{id:?}"))
 }

@@ -319,6 +319,13 @@ impl Prev {
         !self.agents.prompts.is_empty() && self.prompt_window() == Some(id)
     }
 
+    pub(super) fn has_agent_prompt(&self, id: window::Id) -> bool {
+        self.shows_connect_prompt(id)
+            || self
+                .active(id)
+                .is_some_and(|doc| self.agents.approvals.iter().any(|asked| asked.doc == doc))
+    }
+
     /// Answers the prompt over window `id`, if it shows one, as Escape
     /// does with Don't Allow.
     pub(super) fn answer_prompt(&mut self, id: window::Id, allow: bool) -> Option<Task<Message>> {

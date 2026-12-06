@@ -101,7 +101,7 @@ impl<M> Widget<M, Theme, iced::Renderer> for Tile {
             ..Default::default()
         };
         if self.active {
-            renderer.fill_quad(quad, tone(theme, 0xf4ddd3, 0x3d2a22));
+            renderer.fill_quad(quad, tone(theme, 0xe5e7eb, 0x36393f));
         }
         let pointer = TileState {
             hovered: cursor.is_over(bounds),
@@ -188,7 +188,7 @@ impl<M> Widget<M, Theme, iced::Renderer> for ArrangedTile {
                 ..Default::default()
             },
             if !self.selected && !self.dragging && cursor.is_over(bounds) {
-                tone(theme, 0xe6dccf, 0x3d3734)
+                tone(theme, 0xe5e7ea, 0x36383e)
             } else {
                 field(theme)
             },
@@ -307,7 +307,7 @@ impl<M> Widget<M, Theme, iced::Renderer> for PagePill {
                     .color(search_focus_ring(theme)),
                 ..Default::default()
             },
-            tone(theme, 0xfffdfa, 0x302a26),
+            menu_fill(theme),
         );
     }
 }

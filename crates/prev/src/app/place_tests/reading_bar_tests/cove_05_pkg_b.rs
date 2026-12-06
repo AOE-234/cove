@@ -20,7 +20,7 @@ fn click(app: &mut App, label: &str) {
 fn cove_05_pkg_b_page_tools_hovers_across_the_gap_and_pins_until_escape() {
     let mut app = fixture(1024.);
     send(&mut app, Pdf::Overflow(Some(Bar::Main)));
-    let anchor = label_bounds(&mut app, "Page tools").unwrap();
+    let anchor = label_bounds(&mut app, "Page Tools").unwrap();
     move_pointer(&mut app, anchor.center());
     let insert = label_bounds(&mut app, "Insert Blank Page").unwrap();
     move_pointer(
@@ -33,14 +33,14 @@ fn cove_05_pkg_b_page_tools_hovers_across_the_gap_and_pins_until_escape() {
 
     move_pointer(&mut app, iced::Point::new(80., 640.));
     assert!(label_bounds(&mut app, "Insert Blank Page").is_none());
-    let page_tools = label_bounds(&mut app, "Page tools").unwrap().center();
+    let page_tools = label_bounds(&mut app, "Page Tools").unwrap().center();
     move_pointer(&mut app, page_tools);
     assert!(label_bounds(&mut app, "Insert Blank Page").is_some());
     let undo = label_bounds(&mut app, "Undo").unwrap().center();
     move_pointer(&mut app, undo);
     assert!(label_bounds(&mut app, "Insert Blank Page").is_none());
 
-    click(&mut app, "Page tools");
+    click(&mut app, "Page Tools");
     assert!(label_bounds(&mut app, "Insert Blank Page").is_some());
     move_pointer(&mut app, iced::Point::new(80., 640.));
     assert!(label_bounds(&mut app, "Insert Blank Page").is_some());
@@ -51,7 +51,7 @@ fn cove_05_pkg_b_page_tools_hovers_across_the_gap_and_pins_until_escape() {
         assert!(label_bounds(&mut app, "Insert Blank Page").is_some());
     }
     app.shortcut(Action::Escape);
-    assert!(label_bounds(&mut app, "Page tools").is_none());
+    assert!(label_bounds(&mut app, "Page Tools").is_none());
 }
 
 #[test]
@@ -72,7 +72,7 @@ fn cove_05_pkg_b_pinned_page_tools_uses_the_hand_picked_selection() {
     click(&mut app, "Delete 2 Pages");
     finish(&mut app);
     assert_eq!(app.pdf().viewer().unwrap().page_count(), 10);
-    assert!(label_bounds(&mut app, "Page tools").is_some());
+    assert!(label_bounds(&mut app, "Page Tools").is_some());
     send(&mut app, Pdf::PinPageTools);
     assert!(label_bounds(&mut app, "Insert Blank Page").is_none());
 }
@@ -137,7 +137,7 @@ fn title_note(app: &mut App) {
     send(
         app,
         Pdf::Edit(EditMessage::NoteTitle(
-            "Tidal chart question: check part (b)".into(),
+            "Section 2 question: check part (b)".into(),
         )),
     );
     send(app, Pdf::Edit(EditMessage::CommitText));
@@ -148,16 +148,16 @@ fn title_note(app: &mut App) {
 fn cove_05_pkg_b_titled_note_can_be_deleted_in_place_and_undone() {
     let mut app = cove_05_pkg_a::notes();
     title_note(&mut app);
-    assert!(label_bounds(&mut app, "Tidal chart question: check part (b)").is_some());
+    assert!(label_bounds(&mut app, "Section 2 question: check part (b)").is_some());
     assert!(label_bounds(&mut app, "Clear All…").is_some());
     let view = app.pdf().viewer().unwrap().view;
     send(&mut app, Pdf::DeleteNote(0, "note-a".into()));
     finish(&mut app);
     assert_eq!(app.pdf().viewer().unwrap().view, view);
-    assert!(label_bounds(&mut app, "Tidal chart question: check part (b)").is_none());
+    assert!(label_bounds(&mut app, "Section 2 question: check part (b)").is_none());
     app.shortcut(Action::Undo);
     finish(&mut app);
-    assert!(label_bounds(&mut app, "Tidal chart question: check part (b)").is_some());
+    assert!(label_bounds(&mut app, "Section 2 question: check part (b)").is_some());
     assert_eq!(app.pdf().viewer().unwrap().view, view);
 }
 
@@ -359,7 +359,7 @@ fn cove_05_pkg_b_retina_previews() {
             .as_ref()
             .unwrap()
             .title,
-        "Tidal chart question: check part (b)"
+        "Section 2 question: check part (b)"
     );
     notes.pointer = mouse::Cursor::Unavailable;
     notes.mouse(mouse::Event::CursorLeft);

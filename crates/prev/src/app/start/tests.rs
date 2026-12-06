@@ -51,14 +51,14 @@ fn long_names_lose_their_middle_and_keep_their_extension() {
 #[test]
 fn long_folders_keep_their_last_folders() {
     load_fonts();
-    let folder = "~/Desktop/Claude & Codex Projects/Coastal Ecology - Nutritional FieldGuide/Course Field Packet/Survey 4";
+    let folder = "~/Documents/Field Projects/Coastal Ecology - Watershed Survey/Course Reference Files/Unit 4";
     let short = leading_ellipsis(folder, 260.0, Type::BodySmall);
     assert!(
         ui::font::measure(&short, Type::BodySmall) <= 260.0,
         "{short}"
     );
     assert!(short.starts_with("…/"), "{short}");
-    assert!(short.ends_with("/Course Field Packet/Survey 4"), "{short}");
+    assert!(short.ends_with("/Course Reference Files/Unit 4"), "{short}");
     // A last folder too wide alone keeps its end.
     let short = leading_ellipsis("~/A very long folder name indeed", 80.0, Type::BodySmall);
     assert!(
@@ -205,7 +205,7 @@ fn leading_ellipsis_one_by_one(path: &str, width: f32, style: Type) -> String {
 #[test]
 fn folder_shortening_matches_one_folder_at_a_time() {
     load_fonts();
-    let home = "~/Desktop/Claude & Codex Projects/Coastal Ecology - Nutritional FieldGuide/Course Field Packet/Survey 4";
+    let home = "~/Documents/Field Projects/Coastal Ecology - Watershed Survey/Course Reference Files/Unit 4";
     for path in [
         home,
         "/Volumes/Files/Shared/Teaching/2026/Fall/Section 3/Grades",

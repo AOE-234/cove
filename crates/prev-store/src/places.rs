@@ -1,0 +1,274 @@
+//! Last reading places, ordered from most to least recently saved.
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{atomic, paths};
+
+const LIMIT: usize = 500;
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub enum Layout {
+    #[default]
+    Continuous,
+    SinglePage,
+    TwoPages,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Place {
+    pub page: usize,
+    /// The viewport's top-left corner, in points relative to that page.
+    pub x: f32,
+    pub y: f32,
+    pub zoom: f32,
+    #[serde(default)]
+    pub layout: Layout,
+}
+
+impl Place {
+    fn valid(self) -> bool {
+        self.x.is_finite() && self.y.is_finite() && self.zoom.is_finite() && self.zoom > 0.0
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Entry {
+    path: PathBuf,
+    place: Place,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Entries {
+    #[serde(default, rename = "document")]
+    documents: Vec<Entry>,
+}
+
+#[derive(Default)]
+pub struct Places {
+    path: Option<PathBuf>,
+    cached: Option<Entries>,
+}
+
+impl Places {
+    pub fn default_path() -> Option<PathBuf> {
+        paths::data_dir().map(|directory| directory.join("places.toml"))
+    }
+
+    pub fn new(path: Option<PathBuf>) -> Self {
+        Self { path, cached: None }
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.path.is_some()
+    }
+
+    fn read_disk(path: &Path) -> Option<Entries> {
+        let text = std::fs::read_to_string(path).ok()?;
+        let mut entries: Entries = toml::from_str(&text).ok()?;
+        entries.documents.retain(|entry| entry.place.valid());
+        entries.documents.truncate(LIMIT);
+        Some(entries)
+    }
+
+    fn entries(&mut self) -> &mut Entries {
+        // Read only once, including failures. A malformed file stays on disk
+        // until the reader moves and saves a valid entry or clears Recents.
+        self.cached.get_or_insert_with(|| {
+            self.path
+                .as_deref()
+                .and_then(Self::read_disk)
+                .unwrap_or_default()
+        })
+    }
+
+    fn lock_file(&self) -> io::Result<Option<std::fs::File>> {
+        let Some(path) = &self.path else {
+            return Ok(None);
+        };
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let lock_path = path.with_extension("lock");
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(lock_path)?;
+        file.lock()?;
+        Ok(Some(file))
+    }
+
+    pub fn get(&mut self, path: &Path) -> Option<Place> {
+        self.entries()
+            .documents
+            .iter()
+            .find(|entry| entry.path == path)
+            .map(|entry| entry.place)
+    }
+
+    pub fn remember(&mut self, path: &Path, place: Place) -> io::Result<()> {
+        if !place.valid() || self.path.as_deref() == Some(path) {
+            return Ok(());
+        }
+        let _lock = self.lock_file()?;
+        // Merge against the locked on-disk catalog when it is valid (including
+        // an empty catalog after clear()), falling back to the local cache only
+        // when no valid catalog exists on disk yet.
+        let disk = self
+            .path
+            .as_deref()
+            .and_then(Self::read_disk)
+            .map(|entries| entries.documents);
+        let base = disk.unwrap_or_else(|| std::mem::take(&mut self.entries().documents));
+        let mut merged = Vec::with_capacity(LIMIT);
+        merged.push(Entry {
+            path: path.to_path_buf(),
+            place,
+        });
+        for entry in base {
+            if merged.len() >= LIMIT {
+                break;
+            }
+            if merged.iter().all(|existing| existing.path != entry.path) {
+                merged.push(entry);
+            }
+        }
+        self.cached = Some(Entries { documents: merged });
+        self.write()
+    }
+
+    pub fn clear(&mut self) -> io::Result<()> {
+        let _lock = self.lock_file()?;
+        self.cached = Some(Entries::default());
+        self.write()
+    }
+
+    fn write(&self) -> io::Result<()> {
+        let (Some(path), Some(entries)) = (&self.path, &self.cached) else {
+            return Ok(());
+        };
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let text = toml::to_string(entries).map_err(io::Error::other)?;
+        atomic::write(path, text.as_bytes())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn place(page: usize) -> Place {
+        Place {
+            page,
+            x: -1.25,
+            y: 123.5,
+            zoom: 1.25,
+            layout: Layout::TwoPages,
+        }
+    }
+
+    #[test]
+    fn only_the_500_most_recent_places_survive_and_updates_refresh_recency() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("places.toml");
+        let mut places = Places::new(Some(path.clone()));
+        for page in 0..501 {
+            let name = PathBuf::from(format!("{page}.pdf"));
+            let entries = &mut places.entries().documents;
+            if page < 499 {
+                entries.push(Entry {
+                    path: name,
+                    place: place(page),
+                });
+            } else {
+                places.remember(&name, place(page)).unwrap();
+            }
+        }
+        let mut reopened = Places::new(Some(path));
+        assert_eq!(reopened.entries().documents.len(), 500);
+        assert_eq!(reopened.get(Path::new("499.pdf")), Some(place(499)));
+        assert_eq!(reopened.get(Path::new("500.pdf")), Some(place(500)));
+        assert_eq!(reopened.get(Path::new("498.pdf")), None);
+        reopened.remember(Path::new("0.pdf"), place(10)).unwrap();
+        assert_eq!(reopened.entries().documents[0].path, Path::new("0.pdf"));
+        assert_eq!(reopened.get(Path::new("0.pdf")), Some(place(10)));
+        assert_eq!(reopened.entries().documents.len(), 500);
+    }
+
+    #[test]
+    fn malformed_storage_is_cached_as_empty_until_a_valid_write_or_clear() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("places.toml");
+        let pdf = Path::new("reading.pdf");
+        let malformed = "[[document]\nthis is not TOML";
+        std::fs::write(&path, malformed).unwrap();
+        let mut places = Places::new(Some(path.clone()));
+        assert_eq!(places.get(pdf), None);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), malformed);
+
+        let mut other = Places::new(Some(path.clone()));
+        other.remember(pdf, place(2)).unwrap();
+        for _ in 0..100 {
+            assert_eq!(places.get(pdf), None, "a subsequent open re-read the store");
+        }
+        places.remember(pdf, place(3)).unwrap();
+        assert_eq!(Places::new(Some(path.clone())).get(pdf), Some(place(3)));
+
+        std::fs::write(&path, malformed).unwrap();
+        let mut places = Places::new(Some(path.clone()));
+        places.clear().unwrap();
+        assert!(
+            toml::from_str::<Entries>(&std::fs::read_to_string(&path).unwrap())
+                .unwrap()
+                .documents
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn separate_stores_preserve_each_others_unrelated_documents() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("places.toml");
+        let mut seed = Places::new(Some(path.clone()));
+        seed.remember(Path::new("seed.pdf"), place(1)).unwrap();
+
+        let mut first = Places::new(Some(path.clone()));
+        let mut second = Places::new(Some(path.clone()));
+        assert_eq!(first.get(Path::new("seed.pdf")), Some(place(1)));
+        assert_eq!(second.get(Path::new("seed.pdf")), Some(place(1)));
+
+        first.remember(Path::new("first.pdf"), place(4)).unwrap();
+        second.remember(Path::new("second.pdf"), place(7)).unwrap();
+
+        let mut reopened = Places::new(Some(path));
+        assert_eq!(reopened.get(Path::new("first.pdf")), Some(place(4)));
+        assert_eq!(reopened.get(Path::new("second.pdf")), Some(place(7)));
+        assert_eq!(reopened.get(Path::new("seed.pdf")), Some(place(1)));
+    }
+
+    #[test]
+    fn stale_writer_does_not_restore_cleared_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("places.toml");
+        let mut first = Places::new(Some(path.clone()));
+        let mut second = Places::new(Some(path.clone()));
+
+        first.remember(Path::new("old.pdf"), place(3)).unwrap();
+        second.clear().unwrap();
+        assert_eq!(
+            Places::new(Some(path.clone())).get(Path::new("old.pdf")),
+            None
+        );
+
+        first.remember(Path::new("new.pdf"), place(6)).unwrap();
+        let mut reopened = Places::new(Some(path));
+        assert_eq!(reopened.get(Path::new("old.pdf")), None);
+        assert_eq!(reopened.get(Path::new("new.pdf")), Some(place(6)));
+    }
+}

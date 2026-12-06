@@ -7,6 +7,7 @@ pub use scramble_ui::*;
 pub mod bound;
 pub mod export;
 pub mod renew;
+pub(crate) mod text_field;
 
 use iced::Element;
 

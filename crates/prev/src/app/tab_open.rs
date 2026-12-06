@@ -1,5 +1,81 @@
 //! Resolve placement before adding any of an open request's tabs.
 use super::*;
+use iced::futures::{StreamExt, channel::oneshot, stream::FuturesUnordered};
+use std::time::Duration;
+
+pub type Probed = (usize, PathBuf, Result<Option<FileKind>, String>);
+
+#[derive(Default)]
+struct Group {
+    target: Option<window::Id>,
+    tabs: BTreeMap<usize, DocId>,
+}
+
+pub(super) struct Batch {
+    from: OpenFrom,
+    start: Option<window::Id>,
+    strip: Option<window::Id>,
+    reading: Group,
+    viewer: Group,
+    seen: std::collections::HashSet<PathBuf>,
+    photo: Option<DocId>,
+    photos: std::collections::BTreeSet<usize>,
+    focused: bool,
+    closed_start: bool,
+    #[cfg(target_os = "macos")]
+    proof: Option<preview_open::Opening>,
+}
+
+type Probe = fn(&Path) -> std::io::Result<Option<FileKind>>;
+
+fn probe_paths(
+    paths: Vec<PathBuf>,
+    detect: Probe,
+) -> impl iced::futures::Stream<Item = (Vec<Probed>, bool)> + Send {
+    let pending: FuturesUnordered<_> = paths
+        .into_iter()
+        .enumerate()
+        .map(|(index, path)| {
+            let (sender, receiver) = oneshot::channel();
+            let requested = path.clone();
+            let _ = std::thread::Builder::new()
+                .name("prev-file-probe".into())
+                .spawn(move || {
+                    let canonical = prev_store::paths::canonical(&requested);
+                    let kind = detect(&canonical).map_err(|error| error.to_string());
+                    let _ = sender.send((index, canonical, kind));
+                });
+            async move {
+                receiver.await.unwrap_or_else(|_| {
+                    (
+                        index,
+                        path,
+                        Err("File probe stopped before identifying the file.".into()),
+                    )
+                })
+            }
+        })
+        .collect();
+
+    iced::futures::stream::unfold(pending, |mut pending| async move {
+        let first = pending.next().await?;
+        let mut ready = vec![first];
+        // Coalesce the usual local batch and open its first file in request
+        // order. A slow probe only delays that file, never the rest of the batch.
+        let deadline = futures_timer::Delay::new(Duration::from_millis(24));
+        iced::futures::pin_mut!(deadline);
+        while !pending.is_empty() {
+            use iced::futures::future::{Either, select};
+            match select(pending.next(), deadline.as_mut()).await {
+                Either::Left((Some(next), _)) => ready.push(next),
+                _ => break,
+            }
+        }
+        ready.sort_unstable_by_key(|(index, ..)| *index);
+        let done = pending.is_empty();
+        Some(((ready, done), pending))
+    })
+}
 
 #[derive(Debug, Clone, Copy)]
 pub enum OpenFrom {
@@ -12,7 +88,7 @@ pub enum OpenFrom {
 
 enum Incoming {
     File(PathBuf, Result<Option<FileKind>, String>),
-    Photos(Vec<(PathBuf, Source)>),
+    Photos(Vec<(usize, PathBuf, Source)>),
     Existing(DocId, PathBuf),
 }
 
@@ -24,6 +100,21 @@ impl Incoming {
             _ => Kind::Single,
         }
     }
+}
+
+#[cfg(test)]
+pub(super) fn finish_probes(app: &mut Prev, task: Task<Message>) -> Task<Message> {
+    use iced::futures::executor::block_on;
+    let Some(mut stream) = iced_runtime::task::into_stream(task) else {
+        return Task::none();
+    };
+    let mut result = Vec::new();
+    while let Some(action) = block_on(stream.next()) {
+        if let iced_runtime::Action::Output(message @ Message::FilesProbed(..)) = action {
+            result.push(app.update(message));
+        }
+    }
+    Task::batch(result)
 }
 
 impl Prev {
@@ -72,6 +163,15 @@ impl Prev {
     }
 
     pub(super) fn open_from(&mut self, paths: Vec<PathBuf>, from: OpenFrom) -> Task<Message> {
+        self.open_with_probe(paths, from, filetype::detect_path)
+    }
+
+    pub(super) fn open_with_probe(
+        &mut self,
+        paths: Vec<PathBuf>,
+        from: OpenFrom,
+        detect: Probe,
+    ) -> Task<Message> {
         let source = match from {
             OpenFrom::Window(id)
             | OpenFrom::NewTab(id)
@@ -91,7 +191,7 @@ impl Prev {
             OpenFrom::Strip(id) => Some(id),
             _ => None,
         };
-        if self.quit_in_progress() || (strip.is_some() && paths.is_empty()) {
+        if self.quit_in_progress() || paths.is_empty() {
             return Task::none();
         }
         let prefer_tabs = self.settings.open_in_tabs || matches!(from, OpenFrom::NewTab(_));
@@ -106,20 +206,65 @@ impl Prev {
                 .filter(|&id| self.tab_target(id, kind))
                 .or_else(|| self.recent_tab_target(kind))
         };
-        // Each compatible group uses its original target, even if opening a
-        // duplicate changes which window comes forward during the request.
-        let mut reading = (target(Kind::Reading), None);
-        let mut viewer = (target(Kind::Viewer), None);
+        let (reading, viewer) = (target(Kind::Reading), target(Kind::Viewer));
+        self.open_batch_id += 1;
+        let id = self.open_batch_id;
+        self.open_batches.insert(
+            id,
+            Batch {
+                from,
+                start,
+                strip,
+                reading: Group {
+                    target: reading,
+                    ..Group::default()
+                },
+                viewer: Group {
+                    target: viewer,
+                    ..Group::default()
+                },
+                seen: Default::default(),
+                photo: None,
+                photos: Default::default(),
+                focused: false,
+                closed_start: false,
+                #[cfg(target_os = "macos")]
+                proof: self.checked_open.take(),
+            },
+        );
+        Task::run(probe_paths(paths, detect), move |(ready, done)| {
+            Message::FilesProbed(id, ready, done)
+        })
+    }
+
+    pub(super) fn opened_probes(
+        &mut self,
+        id: u64,
+        ready: Vec<Probed>,
+        done: bool,
+    ) -> Task<Message> {
+        let Some(mut batch) = self.open_batches.remove(&id) else {
+            return Task::none();
+        };
+        if self.quit_in_progress() {
+            return Task::none();
+        }
+        let opened = self.open_probed(&mut batch, ready);
+        if !done {
+            self.open_batches.insert(id, batch);
+        }
+        Task::batch([opened, self.exit_if_done()])
+    }
+
+    fn open_probed(&mut self, batch: &mut Batch, ready: Vec<Probed>) -> Task<Message> {
         let mut entries = Vec::new();
         let mut photo_slot = None;
-        let mut seen = std::collections::HashSet::new();
-        for path in paths {
-            let path = prev_store::paths::canonical(&path);
-            if !seen.insert(path.clone()) {
+        for (order, path, kind) in ready {
+            if !batch.seen.insert(path.clone()) {
                 continue;
             }
-            let kind = filetype::detect_path(&path).map_err(|error| error.to_string());
-            let existing = self.tab_showing(&path);
+            // The probe already resolved aliases and the on-disk spelling.
+            let existing = showing(&self.windows, &path);
             let window_kind = existing.and_then(|doc| self.locate(doc)).map_or_else(
                 || match kind {
                     Ok(Some(FileKind::Pdf)) => Kind::Reading,
@@ -130,17 +275,18 @@ impl Prev {
                 },
                 |(id, _)| self.windows[&id].kind,
             );
-            if strip
+            if batch
+                .strip
                 .is_some_and(|id| window_kind == Kind::Single || !self.tab_target(id, window_kind))
             {
                 continue;
             }
             #[cfg(target_os = "macos")]
             if matches!(kind, Ok(Some(_))) {
-                prev::recents_macos::note(&path);
+                prev::recents_macos::note_probed_file(&path);
             }
             if let Some(doc) = existing {
-                entries.push(Incoming::Existing(doc, path));
+                entries.push((order, Incoming::Existing(doc, path)));
                 continue;
             }
             let photo = match kind {
@@ -150,28 +296,32 @@ impl Prev {
             };
             if let Some(source) = photo {
                 let index = *photo_slot.get_or_insert_with(|| {
-                    entries.push(Incoming::Photos(Vec::new()));
+                    entries.push((order, Incoming::Photos(Vec::new())));
                     entries.len() - 1
                 });
-                if let Incoming::Photos(files) = &mut entries[index] {
-                    files.push((path, source));
+                if let (_, Incoming::Photos(files)) = &mut entries[index] {
+                    files.push((order, path, source));
                 }
             } else {
-                entries.push(Incoming::File(path, kind));
+                entries.push((order, Incoming::File(path, kind)));
             }
         }
         if entries.is_empty() {
             return Task::none();
         }
-        let windows_before = self.windows.len();
         let mut tasks = Vec::new();
         let mut first = None;
-        for entry in entries {
+        let mut opened_window = false;
+        for (order, entry) in entries {
             let group = match entry.kind() {
-                Kind::Reading => Some(&mut reading),
-                Kind::Viewer => Some(&mut viewer),
+                Kind::Reading => Some(&mut batch.reading),
+                Kind::Viewer => Some(&mut batch.viewer),
                 Kind::Single => None,
             };
+            #[cfg(target_os = "macos")]
+            {
+                self.checked_open = batch.proof.take();
+            }
             if let Incoming::Existing(doc, path) = entry {
                 #[cfg(target_os = "macos")]
                 if self.checked_open.take().is_some() {
@@ -188,45 +338,105 @@ impl Prev {
                 first.get_or_insert((doc, true));
                 continue;
             }
-            let target = group.as_ref().and_then(|group| group.0);
+            let target = group.as_ref().and_then(|group| group.target);
+            let windows_before = self.windows.len();
             let (doc, task) = match entry {
                 Incoming::File(path, kind) => self.open_file_in(path, kind, target),
-                Incoming::Photos(files) => self.open_images_in(files, target),
+                Incoming::Photos(files) => {
+                    if let Some(doc) = batch.photo
+                        && self
+                            .locate(doc)
+                            .is_some_and(|(id, _)| self.tab_target(id, Kind::Viewer))
+                        && !self.closing.contains_key(&doc)
+                    {
+                        for (position, path, source) in files {
+                            let insertion = batch.photos.range(..position).count();
+                            batch.photos.insert(position);
+                            tasks.push(self.with_images(doc, |images| {
+                                images.add_photo(insertion, path, source)
+                            }));
+                        }
+                        let group = group.expect("photos have a viewer group");
+                        group.tabs.retain(|_, other| *other != doc);
+                        let earliest = *batch.photos.first().unwrap();
+                        self.order_opened_tab(group, earliest, doc);
+                        continue;
+                    }
+                    batch.photos.clear();
+                    let files = files
+                        .into_iter()
+                        .map(|(position, path, source)| {
+                            batch.photos.insert(position);
+                            (path, source)
+                        })
+                        .collect();
+                    let (doc, task) = self.open_images_in(files, target);
+                    batch.photo = Some(doc);
+                    (doc, task)
+                }
                 Incoming::Existing(..) => unreachable!(),
             };
+            opened_window |= self.windows.len() > windows_before;
             tasks.push(task);
             first.get_or_insert((doc, false));
             if let Some(group) = group {
-                group.1.get_or_insert(doc);
-                if group.0.is_none() {
-                    group.0 = self.locate(doc).map(|(window, _)| window);
+                let first_group = group.tabs.is_empty();
+                self.order_opened_tab(group, order, doc);
+                if let Some((window, _)) = self.locate(doc) {
+                    group.target = Some(window);
+                    if first_group {
+                        tasks.push(self.select(window, doc));
+                    }
                 }
             }
         }
-        for (_, doc) in [reading, viewer] {
-            if let Some(doc) = doc
-                && let Some((window, _)) = self.locate(doc)
-            {
-                tasks.push(self.select(window, doc));
-            }
-        }
-        if let Some((doc, existing)) = first {
+        if let Some((doc, existing)) = first.filter(|_| !batch.focused) {
+            batch.focused = true;
             let focus = if existing {
                 self.focus_doc(doc)
             } else {
                 self.focus_opened_doc(doc)
             };
-            let opening = Task::batch(tasks);
-            let close_start = if let Some(id) = start {
-                window::close(id)
-            } else if matches!(from, OpenFrom::External) && self.windows.len() > windows_before {
-                Task::batch(self.start_windows().into_iter().map(window::close))
-            } else {
-                Task::none()
-            };
-            Task::batch([opening, focus, close_start])
-        } else {
-            Task::batch(tasks)
+            tasks.push(focus);
+        }
+        if first.is_some() && !batch.closed_start {
+            if let Some(id) = batch.start {
+                batch.closed_start = true;
+                tasks.push(window::close(id));
+            } else if matches!(batch.from, OpenFrom::External) && opened_window {
+                batch.closed_start = true;
+                tasks.extend(self.start_windows().into_iter().map(window::close));
+            }
+        }
+        Task::batch(tasks)
+    }
+
+    fn order_opened_tab(&mut self, group: &mut Group, order: usize, doc: DocId) {
+        group.tabs.insert(order, doc);
+        let Some((id, index)) = self.locate(doc) else {
+            return;
+        };
+        let next = group
+            .tabs
+            .range((std::ops::Bound::Excluded(order), std::ops::Bound::Unbounded))
+            .find_map(|(_, &other)| {
+                let (window, index) = self.locate(other)?;
+                (window == id).then_some(index)
+            });
+        let previous = group.tabs.range(..order).rev().find_map(|(_, &other)| {
+            let (window, index) = self.locate(other)?;
+            (window == id).then_some(index)
+        });
+        let target = next.or_else(|| previous.map(|index| index + 1));
+        if let Some(target) = target {
+            let window = self.windows.get_mut(&id).unwrap();
+            let active = window.active_tab().id;
+            let tab = window.tabs.remove(index);
+            window
+                .tabs
+                .insert(target - usize::from(index < target), tab);
+            window.active = window.tabs.iter().position(|tab| tab.id == active).unwrap();
+            window.strip.show_active();
         }
     }
 
@@ -261,5 +471,92 @@ impl Prev {
             );
         }
         (doc, scaled)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::save_tests::Driver;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static RELEASE_SLOW: AtomicBool = AtomicBool::new(false);
+
+    fn gated(path: &Path) -> std::io::Result<Option<FileKind>> {
+        if path.ends_with("slow.pdf") {
+            let started = std::time::Instant::now();
+            while !RELEASE_SLOW.load(Ordering::Acquire)
+                && started.elapsed() < Duration::from_secs(4)
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        filetype::detect_path(path)
+    }
+
+    #[test]
+    fn a_stalled_probe_does_not_stop_fast_files_or_ui_updates_and_tabs_keep_request_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let slow = dir.path().join("slow.pdf");
+        let fast = dir.path().join("fast.pdf");
+        let later = dir.path().join("later.pdf");
+        let alias = dir.path().join("alias.pdf");
+        for file in [&slow, &fast, &later] {
+            let pixel = prev_pdf::engine::Bitmap {
+                width: 1,
+                height: 1,
+                pixels: vec![255; 4],
+            };
+            std::fs::write(
+                file,
+                prev_pdf::image_page_document(&pixel, prev_pdf::geometry::Size::new(200., 300.))
+                    .unwrap(),
+            )
+            .unwrap();
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&fast, &alias).unwrap();
+        #[cfg(not(unix))]
+        let alias = fast.clone();
+        let [slow, fast, later] =
+            [slow, fast, later].map(|path| std::fs::canonicalize(path).unwrap());
+        let mut driver = Driver::new();
+        let task = driver.prev.open_with_probe(
+            vec![slow.clone(), fast.clone(), later.clone(), alias],
+            OpenFrom::External,
+            gated,
+        );
+        driver.add(task);
+        assert!(driver.prev.windows.is_empty());
+        driver.send(Message::OpenInTabs(false));
+        assert!(
+            !driver.prev.settings.open_in_tabs,
+            "the application could not process input during the probe"
+        );
+        assert!(driver.run_until(Duration::from_secs(3), |d| {
+            d.prev.tab_showing(&fast).is_some() && d.prev.tab_showing(&later).is_some()
+        }));
+        assert!(driver.prev.tab_showing(&slow).is_none());
+        let fast_doc = driver.prev.tab_showing(&fast).unwrap();
+        let later_doc = driver.prev.tab_showing(&later).unwrap();
+        let (window, _) = driver.prev.locate(fast_doc).unwrap();
+        assert_eq!(driver.prev.active(window), Some(fast_doc));
+        RELEASE_SLOW.store(true, Ordering::Release);
+        assert!(driver.run_until(Duration::from_secs(5), |d| d.prev.open_batches.is_empty()));
+        let slow_doc = driver.prev.tab_showing(&slow).unwrap();
+        assert_eq!(driver.prev.windows.len(), 1);
+        assert_eq!(
+            driver.prev.windows[&window]
+                .tabs
+                .iter()
+                .map(|tab| tab.id)
+                .collect::<Vec<_>>(),
+            [slow_doc, fast_doc, later_doc]
+        );
+        assert_eq!(
+            driver.prev.active(window),
+            Some(fast_doc),
+            "the late probe stole keyboard focus"
+        );
     }
 }

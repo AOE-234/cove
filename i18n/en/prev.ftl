@@ -109,7 +109,7 @@ markup-dashed = Dashed
 # The heading of a note being edited, when it has no author, and the
 # notes sidebar's name for an empty note.
 markup-kind-note = Note
-markup-kind-text-box = Text box
+markup-kind-text-box = Text Box
 markup-kind-stamp = Stamp
 markup-kind-redaction = Redaction
 markup-kind-shape = Shape
@@ -244,7 +244,7 @@ pdf-view-single-page = Single page
 pdf-view-two-pages = Two pages
 pdf-undo = Undo
 pdf-redo = Redo
-pdf-rotate-left = Rotate left
+pdf-rotate-left = Rotate Left
 pdf-rotate-right = Rotate right
 pdf-inspector = Inspector
 pdf-markup = Markup
@@ -302,7 +302,7 @@ pdf-no-bookmarks-detail = Press { $keys } to bookmark a page.
 pdf-no-bookmarks-detail-unbound = Bookmarked pages show here.
 pdf-bookmark-page-badge = p. { $page }
 pdf-rename-bookmark = Rename bookmark
-reading-bookmarked = Bookmarked
+reading-bookmarked = Remove Bookmark
 reading-remove-bookmark = Remove bookmark
 pdf-remove-bookmark = Remove bookmark
 
@@ -340,6 +340,8 @@ pages-reading-stopped = reading stopped
 # not be read.
 pages-image-unreadable = not an image Cove can read
 pages-read-failed = Could not read the file: { $error }
+pages-insert-cancelled = Page insertion was cancelled because the document's pages changed.
+pages-insert-busy = Wait for the current page change to finish before dropping more pages.
 pages-at-least-one = A document needs at least one page.
 pages-crop-needs-area = Choose an area with the rectangular selection tool first.
 pages-change-failed = Could not change the pages: { $error }
@@ -1073,7 +1075,7 @@ reading-more-marks = More marking tools
 reading-pen = Pen
 reading-text = Text
 reading-shape = Shape
-reading-page-tools = Page tools
+reading-page-tools = Page Tools
 reading-choose-app = Choose application…
 reading-invalid-app = Choose a Mac application.
 reading-launch-error = Could not open the Assistant application. { $error }
@@ -1209,7 +1211,7 @@ pdf-context-delete-pages = { $count ->
     [one] Delete Page
    *[other] Delete { $count } Pages
 }
-reading-delete-bookmark = Delete Bookmark
+reading-delete-bookmark = Remove Bookmark
 sidebar-clear-all = Clear All…
 bookmarks-count = { $count ->
     [one] 1 bookmark
@@ -1354,6 +1356,18 @@ reading-export-image = Export Image…
 reading-cove-tips = Cove Tips
 reading-markdown-tips = Use the Outline to jump to a heading, or search with ⌘F. Change text size with ⌘− and ⌘+.
 reading-photo-tips = Use the arrow keys to browse the filmstrip. Choose Crop from More to select the area you want to keep.
+reading-svg-tips = Switch the Backdrop to check transparency on Warm, Light, Dark, or Checkerboard backgrounds. Copy as PNG or SVG source from More or right-click.
+reading-copy-code = Copy Code
+reading-rename-confirm = Rename
+menu-save = Save
+menu-rename = Rename…
+menu-reveal = Show in Finder
+menu-first-page = First Page
+menu-last-page = Last Page
+menu-customize-toolbar = Customize Toolbar…
+menu-help = Help
+pdf-context-copy-link = Copy Link
+pdf-context-crop-selection = Crop to Selection
 reading-done = Done
 reading-characters = Characters
 reading-headings = Headings

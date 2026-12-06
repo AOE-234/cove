@@ -83,9 +83,10 @@ pub struct State {
     copy_ticket: u64,
     pub context: Option<iced::Point>,
     context_link: Option<String>,
+    context_code: Option<String>,
     pub selection: Option<Selection>,
     pub hovered_link: Option<(usize, String)>,
-    tips: bool,
+    pub tips: bool,
 }
 
 impl Default for State {
@@ -105,6 +106,7 @@ impl Default for State {
             copy_ticket: 0,
             context: None,
             context_link: None,
+            context_code: None,
             selection: None,
             hovered_link: None,
             tips: false,
@@ -257,6 +259,31 @@ impl MarkdownWindow {
         })
     }
 
+    pub(super) fn hide_outline(&mut self) -> Task<Message> {
+        if self.chrome.outline_overlay {
+            self.chrome.outline_overlay = false;
+            return Task::none();
+        }
+        if self.chrome.outline {
+            let anchor = self.geometry.anchor();
+            self.chrome.outline = false;
+            return self.restore(anchor);
+        }
+        Task::none()
+    }
+
+    fn hovered_code_source(&self) -> Option<String> {
+        let wanted = self.chrome.hover_code?;
+        self.items
+            .iter()
+            .filter_map(|item| match item {
+                iced::widget::markdown::Item::CodeBlock { code, .. } => Some(code.as_str()),
+                _ => None,
+            })
+            .nth(wanted)
+            .map(str::to_owned)
+    }
+
     pub(super) fn update_chrome(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::TextSizeBegin => {
@@ -362,6 +389,7 @@ impl MarkdownWindow {
                 Task::none()
             }
             Message::CopyBlock(code) => {
+                self.chrome.context = None;
                 self.chrome.copied_code = true;
                 self.chrome.copy_ticket = self.chrome.copy_ticket.wrapping_add(1);
                 let ticket = self.chrome.copy_ticket;
@@ -384,6 +412,7 @@ impl MarkdownWindow {
             Message::Context(point) => {
                 self.chrome.context = point;
                 self.chrome.context_link = None;
+                self.chrome.context_code = point.and_then(|_| self.hovered_code_source());
                 Task::none()
             }
             Message::LinkHovered(block, link) => {
@@ -401,6 +430,10 @@ impl MarkdownWindow {
             }
             Message::LinkContext(url) => {
                 self.chrome.context_link = Some(url);
+                Task::none()
+            }
+            Message::CodeContext(code) => {
+                self.chrome.context_code = Some(code);
                 Task::none()
             }
             Message::TextSelected(selection) => {
@@ -520,7 +553,7 @@ impl MarkdownWindow {
                 )
                 .push(doc::menu_row(
                     Icon::Edit,
-                    crate::fl!("reading-rename-file"),
+                    crate::fl!("reading-rename-confirm"),
                     "",
                     (!_name.saving).then_some(Message::Rename),
                 ))
@@ -658,37 +691,40 @@ impl MarkdownWindow {
         doc::bar(controls, drag, self.geometry.y > 0. && !tabs)
     }
 
+    pub(super) fn search_accepts_return(&self) -> bool {
+        self.chrome.search
+            && self.chrome.font_draft.is_none()
+            && self.chrome.name.is_none()
+            && !self.chrome.more
+            && !self.chrome.outline_overlay
+            && self.chrome.context.is_none()
+            && !self.chrome.tips
+            && !self.export_open()
+    }
+
     fn search_pill(&self, width: f32) -> Element<'_, Message> {
         let empty = self.query.trim().is_empty();
         let focused = self.chrome.search;
         let count = self.found.get();
         let glyph = Glyph::Search.image_at(doc::SCALE);
         let input: Element<'_, Message> = if focused {
-            let input: Element<'_, Message> =
-                text_input(&crate::fl!("markdown-search"), &self.query)
-                    .size(15.5)
-                    .padding(0)
-                    .width(Fill)
-                    .id(self.search_id.clone())
-                    .on_input(Message::SearchChanged)
-                    .on_submit(Message::NextMatch)
-                    .style(bar::search_input_style)
-                    .into();
-            let active = self.chrome.font_draft.is_none();
-            Element::new(
-                ui::bound::Bound::new((), input).observe(move |event, _, _| {
-                    if let iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
-                        key: Key::Named(Named::Enter),
-                        modifiers,
-                        ..
-                    }) = event
-                        && modifiers.shift()
-                        && active
-                    {
-                        return Some((Message::PreviousMatch, true));
-                    }
-                    None
-                }),
+            let input = text_input(&crate::fl!("markdown-search"), &self.query)
+                .size(15.5)
+                .padding(0)
+                .width(Fill)
+                .id(self.search_id.clone())
+                .style(bar::search_input_style);
+            ui::text_field::search(
+                input,
+                !self.query.is_empty(),
+                Message::SearchChanged,
+                None,
+                ui::text_field::SearchKeys {
+                    next: Message::SearchReturn { previous: false },
+                    previous: Message::SearchReturn { previous: true },
+                    dismiss: None,
+                    enabled: self.search_accepts_return(),
+                },
             )
         } else {
             button(text(crate::fl!("markdown-search")).size(15.5))
@@ -777,7 +813,7 @@ impl MarkdownWindow {
                 .on_input(Message::TextSizeInput)
                 .on_submit(Message::TextSizeCommit)
                 .style(|t, status| text_input::Style {
-                    selection: bar::tone(t, 0xedc3b3, 0x6a3b2b),
+                    selection: bar::selection_fill(t),
                     ..bar::search_input_style(t, status)
                 })
                 .into()
@@ -909,6 +945,9 @@ impl MarkdownWindow {
         .padding(2)
         .style(doc::field);
         let has_text = !self.items.is_empty();
+        let inspector_key = crate::shortcuts::label(Action::Inspector).unwrap_or_default();
+        let export_key = crate::shortcuts::label(Action::Export).unwrap_or_default();
+        let print_key = crate::shortcuts::label(Action::Print).unwrap_or_default();
         doc::menu(
             items
                 .push(doc::menu_label(crate::fl!("reading-width-label")))
@@ -917,7 +956,7 @@ impl MarkdownWindow {
                 .push(doc::menu_row(
                     Icon::Info,
                     crate::fl!("markdown-inspector"),
-                    "⌘I",
+                    &inspector_key,
                     Some(Message::ToggleInspector),
                 ))
                 .push(doc::menu_row(
@@ -930,13 +969,13 @@ impl MarkdownWindow {
                 .push(doc::menu_row(
                     Icon::FileExport,
                     crate::fl!("reading-export-image"),
-                    "",
+                    &export_key,
                     has_text.then_some(Message::Export),
                 ))
                 .push(doc::menu_row(
                     Icon::Print,
                     crate::fl!("menu-print"),
-                    "⌘P",
+                    &print_key,
                     has_text.then_some(Message::Print),
                 ))
                 .push(doc::divider())
@@ -1043,9 +1082,10 @@ impl MarkdownWindow {
             #[cfg(target_os = "macos")]
             if matches!(
                 event,
-                iced::Event::Window(iced::window::Event::RedrawRequested(_))
+                iced::Event::Mouse(iced::mouse::Event::ButtonPressed(
+                    iced::mouse::Button::Other(winit::platform::force_click::BUTTON)
+                ))
             ) && self.chrome.selection.is_some()
-                && winit::platform::force_click::take().is_some()
             {
                 return Some((Message::LookUpSelected, true));
             }
@@ -1095,10 +1135,19 @@ impl MarkdownWindow {
                         ))
                         .push(doc::divider());
                 }
+                if let Some(code) = &self.chrome.context_code {
+                    items = items.push(doc::menu_row(
+                        Icon::ContentCopy,
+                        crate::fl!("reading-copy-code"),
+                        "",
+                        Some(Message::CopyBlock(code.clone())),
+                    ));
+                }
                 #[cfg(target_os = "macos")]
                 let share = Some(Message::Share);
                 #[cfg(not(target_os = "macos"))]
                 let share = None;
+                let has_text = !self.items.is_empty();
                 if self.chrome.selection.is_none() {
                     items = items.push(doc::menu_row(
                         Icon::ContentCopy,
@@ -1109,6 +1158,7 @@ impl MarkdownWindow {
                 }
                 doc::menu(
                     items
+                        .push(doc::divider())
                         .push(doc::menu_row(
                             Icon::ZoomIn,
                             crate::fl!("reading-larger-text"),
@@ -1138,7 +1188,7 @@ impl MarkdownWindow {
                             Icon::Print,
                             crate::fl!("reading-print"),
                             "",
-                            Some(Message::Print),
+                            has_text.then_some(Message::Print),
                         )),
                 )
             },
@@ -1215,9 +1265,9 @@ pub(super) fn lookup_event(event: &iced::Event) -> bool {
                 && modifiers.logo()
                 && matches!(key.as_ref(), Key::Character("d" | "D"))
         }
-        iced::Event::Window(iced::window::Event::RedrawRequested(_)) => {
-            winit::platform::force_click::take().is_some()
-        }
+        iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Other(
+            winit::platform::force_click::BUTTON,
+        ))) => true,
         _ => false,
     }
 }

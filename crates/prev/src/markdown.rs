@@ -95,6 +95,7 @@ pub enum Message {
     Copied(u64),
     Context(Option<iced::Point>),
     LinkContext(String),
+    CodeContext(String),
     LinkHovered(usize, Option<String>),
     CopyLink(String),
     TextSelected(Option<chrome::Selection>),
@@ -110,6 +111,9 @@ pub enum Message {
     SearchChanged(String),
     NextMatch,
     PreviousMatch,
+    SearchReturn {
+        previous: bool,
+    },
     /// How far to scroll to show the current match, if it is out of view.
     Reveal(Option<f32>),
     ToggleInspector,
@@ -505,14 +509,23 @@ impl MarkdownWindow {
                 self.notice = result.err();
                 Task::none()
             }
-            Message::ZoomIn => self.set_font(step_size(self.font_size, true)),
-            Message::ZoomOut => self.set_font(step_size(self.font_size, false)),
+            Message::ZoomIn => {
+                self.chrome.context = None;
+                self.set_font(step_size(self.font_size, true))
+            }
+            Message::ZoomOut => {
+                self.chrome.context = None;
+                self.set_font(step_size(self.font_size, false))
+            }
             Message::ToggleFullWidth => {
                 let anchor = self.geometry.anchor();
                 self.full_width = !self.full_width;
                 self.restore(anchor)
             }
-            Message::ActualSize => self.set_font(NORMAL_SIZE),
+            Message::ActualSize => {
+                self.chrome.context = None;
+                self.set_font(NORMAL_SIZE)
+            }
             Message::TextSizeBegin
             | Message::TextSizeInput(_)
             | Message::TextSizeCommit
@@ -532,6 +545,7 @@ impl MarkdownWindow {
             | Message::Copied(_)
             | Message::Context(_)
             | Message::LinkContext(_)
+            | Message::CodeContext(_)
             | Message::LinkHovered(_, _)
             | Message::CopyLink(_)
             | Message::TextSelected(_)
@@ -547,7 +561,13 @@ impl MarkdownWindow {
             | Message::Renamed(_)
             | Message::RevealFile => self.update_name(message),
             #[cfg(target_os = "macos")]
-            Message::Share | Message::BarPressed => Task::none(),
+            Message::Share => {
+                self.chrome.context = None;
+                self.chrome.more = false;
+                Task::none()
+            }
+            #[cfg(target_os = "macos")]
+            Message::BarPressed => Task::none(),
             Message::SearchChanged(query) => {
                 self.current = (!query.trim().is_empty()).then_some(0);
                 self.query = query;
@@ -555,6 +575,13 @@ impl MarkdownWindow {
             }
             Message::NextMatch => self.step_match(1),
             Message::PreviousMatch => self.step_match(-1),
+            Message::SearchReturn { previous } => {
+                if self.search_accepts_return() {
+                    self.step_match(if previous { -1 } else { 1 })
+                } else {
+                    Task::none()
+                }
+            }
             Message::Reveal(Some(y)) => operation::scroll_to(
                 self.scroll_id.clone(),
                 scrollable::AbsoluteOffset { x: 0.0, y },
@@ -648,6 +675,7 @@ impl MarkdownWindow {
             }
             Message::Print => {
                 self.chrome.more = false;
+                self.chrome.context = None;
                 self.print()
             }
             Message::PrintFinished(result) => {
@@ -680,6 +708,27 @@ impl MarkdownWindow {
             .map(Message::Reveal)
     }
 
+    pub fn dismiss_overflow(&mut self) {
+        self.chrome.more = false;
+        self.chrome.context = None;
+    }
+
+    pub fn context_open(&self) -> bool {
+        self.chrome.context.is_some()
+    }
+
+    pub fn tips_open(&self) -> bool {
+        self.chrome.tips
+    }
+
+    pub fn has_headings(&self) -> bool {
+        self.headings().next().is_some()
+    }
+
+    pub fn has_content(&self) -> bool {
+        !self.items.is_empty()
+    }
+
     pub fn shortcut(&mut self, action: Action) -> Option<Task<Message>> {
         let task = match action {
             Action::ZoomIn => self.update(Message::ZoomIn),
@@ -690,9 +739,17 @@ impl MarkdownWindow {
             Action::Copy if self.chrome.selection.is_some() => self.update(Message::CopySelected),
             Action::FindNext => self.update(Message::NextMatch),
             Action::FindPrevious => self.update(Message::PreviousMatch),
+            Action::HideSidebar => self.hide_outline(),
+            Action::Contents if self.has_headings() => self.update(Message::Outline),
             Action::Inspector => self.update(Message::ToggleInspector),
+            #[cfg(target_os = "macos")]
+            Action::Rename => self.update(Message::Name(true)),
+            #[cfg(target_os = "macos")]
+            Action::RevealInFinder => self.update(Message::RevealFile),
+            Action::Tips => self.update(Message::Tips(true)),
             Action::Export => self.update(Message::Export),
             Action::Print => self.update(Message::Print),
+            Action::Escape if self.chrome.tips => self.update(Message::Tips(false)),
             Action::Escape if self.export_open() => self.update(Message::ExportCancel),
             Action::Escape if self.inspector => {
                 self.inspector = false;
@@ -1098,8 +1155,8 @@ impl MarkdownWindow {
                 query,
                 self.current,
                 found,
-                chrome_style::selected(theme),
-                bar::accent(theme),
+                bar::search_match(theme, false),
+                bar::search_match(theme, true),
             ),
             highlights: &self.highlights,
             dark: scheme.dark,
@@ -1108,7 +1165,7 @@ impl MarkdownWindow {
             title: bar::title(theme),
             table_width: width,
             table_header: false,
-            match_ink: chrome_style::on_accent(theme),
+            match_ink: bar::search_match_ink(theme),
             code_hover: interactive.then_some(self.chrome.hover_code).flatten(),
             copied: interactive && self.chrome.copied_code,
             code_index: std::rc::Rc::new(Cell::new(0)),
@@ -1119,7 +1176,7 @@ impl MarkdownWindow {
             hovered_link: interactive
                 .then_some(self.chrome.hovered_link.as_ref())
                 .flatten(),
-            selection_fill: bar::tone(theme, 0xedc3b3, 0x6a3b2b),
+            selection_fill: bar::selection_fill(theme),
             interactive,
         };
         let preferences = settings(theme, f32::from(self.font_size));
@@ -1167,7 +1224,7 @@ impl MarkdownWindow {
                 .width(Fill)
                 .height(Fill),
         )
-        .style(|t| bar::paper(t).color(reading_text(t)));
+        .style(|t| bar::reading_page(t).color(reading_text(t)));
         self.with_context(article.into())
     }
 
@@ -1202,19 +1259,19 @@ impl MarkdownWindow {
     }
 }
 
-/// Warm reading text, a little softer than the title in Espresso.
+/// Crisp reading text balanced for long sessions on both Light and Dark paper.
 fn reading_text(theme: &Theme) -> iced::Color {
-    bar::tone(theme, 0x3d342e, 0xe3d7ca)
+    bar::tone(theme, 0x2e3238, 0xe1e3e8)
 }
 
 /// Reading background for code examples, inline and fenced.
 fn code_fill(theme: &Theme) -> iced::Color {
-    bar::tone(theme, 0xefe7dd, 0x2d2824)
+    bar::tone(theme, 0xeceef0, 0x2b2d31)
 }
 
 /// Text in code without a language-specific highlight.
 fn code_text(theme: &Theme) -> iced::Color {
-    bar::tone(theme, 0x3d342e, 0xe9ddd1)
+    bar::tone(theme, 0x2e3238, 0xe1e3e8)
 }
 
 fn settings(theme: &Theme, size: f32) -> markdown::Settings {
@@ -1563,6 +1620,7 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer<'a> {
         mouse_area(stack![content, copy])
             .on_enter(Message::HoverCode(Some(index)))
             .on_exit(Message::HoverCode(None))
+            .on_right_press(Message::CodeContext(code.to_owned()))
             .into()
     }
 
@@ -1873,5 +1931,74 @@ mod tests {
                 .any(|message| matches!(message, Message::SearchChanged(query) if query == "x")),
             "{messages:?}"
         );
+    }
+    #[test]
+    fn markdown_shift_return_uses_the_focused_search_field_in_both_directions() {
+        use iced::advanced::clipboard;
+        use iced::futures::{StreamExt, executor::block_on};
+        use iced::keyboard::{self, key};
+        use iced::{Event, Size, mouse};
+        use iced_runtime::user_interface::{Cache, UserInterface};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.md");
+        std::fs::write(&path, "").unwrap();
+        let (mut window, _) = MarkdownWindow::open(path);
+        let _ = window.update(Message::Loaded(Ok("Alpha here.\n\nAlpha there.\n".into())));
+        let _ = window.update(Message::SearchChanged("alpha".into()));
+        let focus = window.shortcut(Action::Find).unwrap();
+        let mut renderer = picture_renderer().unwrap();
+        let mut ui = UserInterface::build(
+            window.view(&Theme::Light),
+            Size::new(900., 600.),
+            Cache::default(),
+            &mut renderer,
+        );
+        let mut stream = iced_runtime::task::into_stream(focus).unwrap();
+        while let Some(action) = block_on(stream.next()) {
+            if let iced_runtime::Action::Widget(mut operation) = action {
+                ui.operate(&renderer, operation.as_mut());
+                let _ = operation.finish();
+            }
+        }
+        let enter = |modifiers| {
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key: Key::Named(key::Named::Enter),
+                modified_key: Key::Named(key::Named::Enter),
+                physical_key: key::Physical::Code(key::Code::Enter),
+                location: keyboard::Location::Standard,
+                modifiers,
+                text: None,
+                repeat: false,
+            })
+        };
+        let mut messages = Vec::new();
+        let _ = ui.update(
+            &[
+                enter(Modifiers::SHIFT),
+                enter(Modifiers::SHIFT | Modifiers::ALT),
+                enter(Modifiers::empty()),
+            ],
+            mouse::Cursor::Unavailable,
+            &mut renderer,
+            &mut clipboard::Null,
+            &mut messages,
+        );
+        assert!(
+            matches!(
+                messages.as_slice(),
+                [
+                    Message::SearchReturn { previous: true },
+                    Message::SearchReturn { previous: false },
+                    Message::SearchReturn { previous: false }
+                ]
+            ),
+            "{messages:?}"
+        );
+        drop(ui);
+        assert_eq!(window.found.get(), 2);
+        let _ = window.update(messages.remove(0));
+        assert_eq!(window.current, Some(1));
+        let _ = window.update(messages.remove(0));
+        assert_eq!(window.current, Some(0));
     }
 }

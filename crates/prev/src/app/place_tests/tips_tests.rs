@@ -86,7 +86,7 @@ fn tips_fit_and_scroll_to_the_last_row() {
         // Sample inside the header throughout its opening animation.
         let paper = iced::Point::new(bounds.center_x() + bounds.width / 3., bounds.y - 20.);
         for dark in [false, true] {
-            let fill = if dark { [48, 42, 38] } else { [255, 253, 250] };
+            let fill = if dark { [43, 45, 49] } else { [255, 255, 255] };
             assert_eq!(menu_color(&mut app, dark, paper), fill);
         }
         app.shortcut(Action::Escape);
