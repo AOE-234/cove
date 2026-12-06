@@ -162,7 +162,7 @@ impl canvas::Program<Message> for Drawing {
             Point::new(bounds.width / 2.0, bounds.height / 2.0)
         };
         let ink = if self.selected {
-            bar::tone(theme, 0x9a4027, 0xf0947a)
+            bar::active_ink(theme)
         } else if self.corner {
             bar::ink(theme).scale_alpha(0.6)
         } else {
@@ -241,6 +241,7 @@ fn colors<'a>(
     swatches: &palette::Swatches,
     current: Rgb,
     columns: usize,
+    note: bool,
     make: impl Fn(Rgb) -> ToolSetting,
 ) -> Element<'a, Message> {
     let mut grid = Column::new().spacing(4);
@@ -249,15 +250,29 @@ fn colors<'a>(
             .align_y(Center)
             .spacing(if columns == 5 { 12 } else { 4 });
         for &(color, name) in colors {
-            row = row.push(palette::dot(
-                color,
-                current == color,
-                20.0,
-                28.0,
-                2.0,
-                setting(make(color), false),
-                name.into(),
-            ));
+            let dot = if note {
+                palette::color_cell(
+                    move |theme| palette::note_dot(color, theme),
+                    current == color,
+                    20.0,
+                    28.0,
+                    2.0,
+                    false,
+                    setting(make(color), false),
+                    name.into(),
+                )
+            } else {
+                palette::dot(
+                    color,
+                    current == color,
+                    20.0,
+                    28.0,
+                    2.0,
+                    setting(make(color), false),
+                    name.into(),
+                )
+            };
+            row = row.push(dot);
         }
         grid = grid.push(row);
     }
@@ -272,6 +287,7 @@ pub(super) fn popover<'a>(menu: Menu, editing: &Editing) -> Element<'a, Message>
             let pen = editing.pen_style();
             let widths = PEN_WIDTHS.into_iter().enumerate().map(|(index, width)| {
                 let chosen = width == pen.line_width;
+                let pill_width = [54.0, 72.0, 54.0][index];
                 let face = iced::widget::row![
                     Glyph::Width(width).view(chosen, 14.0, 14.0),
                     text(pen_width_name(index)).size(11)
@@ -281,7 +297,7 @@ pub(super) fn popover<'a>(menu: Menu, editing: &Editing) -> Element<'a, Message>
                 bar::hover(
                     choice(
                         face,
-                        60.0,
+                        pill_width,
                         30.0,
                         chosen,
                         setting(ToolSetting::PenWidth(width), false),
@@ -294,6 +310,7 @@ pub(super) fn popover<'a>(menu: Menu, editing: &Editing) -> Element<'a, Message>
                     &palette::INK,
                     pen.color.unwrap_or(Rgb::BLACK),
                     5,
+                    false,
                     ToolSetting::PenColor,
                 )))
                 .push(section(
@@ -325,6 +342,7 @@ pub(super) fn popover<'a>(menu: Menu, editing: &Editing) -> Element<'a, Message>
                     display_palette(style),
                     editing.highlight_color(style),
                     6,
+                    false,
                     |color| ToolSetting::HighlightColor(style, color),
                 )));
         }
@@ -347,6 +365,7 @@ pub(super) fn popover<'a>(menu: Menu, editing: &Editing) -> Element<'a, Message>
                     &palette::INK,
                     style.text_color,
                     5,
+                    false,
                     ToolSetting::TextColor,
                 )))
                 .push(section(
@@ -360,6 +379,7 @@ pub(super) fn popover<'a>(menu: Menu, editing: &Editing) -> Element<'a, Message>
                     &palette::NOTES,
                     editing.note_color(),
                     6,
+                    true,
                     ToolSetting::NoteColor,
                 )))
                 .push(hint(crate::fl!("markup-note-color-hint")));
@@ -394,12 +414,27 @@ pub(super) fn popover<'a>(menu: Menu, editing: &Editing) -> Element<'a, Message>
             ));
             if tools.eraser_mode == EraserMode::Circle {
                 let sizes = [
-                    (CircleSize::Small, 6.0, crate::fl!("markup-eraser-small")),
-                    (CircleSize::Medium, 10.0, crate::fl!("markup-eraser-medium")),
-                    (CircleSize::Large, 16.0, crate::fl!("markup-eraser-large")),
+                    (
+                        CircleSize::Small,
+                        6.0,
+                        54.0,
+                        crate::fl!("markup-eraser-small"),
+                    ),
+                    (
+                        CircleSize::Medium,
+                        10.0,
+                        72.0,
+                        crate::fl!("markup-eraser-medium"),
+                    ),
+                    (
+                        CircleSize::Large,
+                        16.0,
+                        54.0,
+                        crate::fl!("markup-eraser-large"),
+                    ),
                 ]
                 .into_iter()
-                .map(|(size, glyph, name)| {
+                .map(|(size, glyph, pill_width, name)| {
                     let chosen = size == tools.eraser_size;
                     let face = iced::widget::row![
                         Glyph::Ring(glyph).view(chosen, glyph, 18.0),
@@ -409,7 +444,7 @@ pub(super) fn popover<'a>(menu: Menu, editing: &Editing) -> Element<'a, Message>
                     .align_y(Center);
                     choice(
                         face,
-                        60.0,
+                        pill_width,
                         30.0,
                         chosen,
                         setting(ToolSetting::EraserSize(size), false),

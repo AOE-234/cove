@@ -2607,6 +2607,7 @@ fn round_three_edge_scroll() {
         x: 80.0,
         y: top + 35.0,
         clicks: 1,
+        link: None,
     });
     app.tell_pdf(PdfMessage::Drag {
         x: 180.0,
@@ -2696,7 +2697,7 @@ fn inserted_pages_highlight_the_result_and_target_only_the_landing_sheet() {
     numbered_packet(&path, &[(600, 900); 3]);
     let task = app.prev.update(Message::Pdf(
         app.doc(),
-        pdf_window::Message::InsertRead(Ok(vec![std::fs::read(path).unwrap()])),
+        pdf_window::Message::InsertChosen(Ok(vec![path])),
     ));
     app.load(task);
     app.settle(vec![]);
@@ -3414,3 +3415,5 @@ mod display_pacing {
 }
 
 mod reading_bar_tests;
+
+mod wishlist_tests;

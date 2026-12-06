@@ -91,7 +91,7 @@ impl PdfWindow {
                     }
                 };
                 container::Style::default()
-                    .background(bar::tone(t, 0xf6efe6, 0x26211e))
+                    .background(bar::field(t))
                     .border(iced::border::rounded(6).width(1).color(border_color))
             });
 
@@ -118,7 +118,22 @@ impl PdfWindow {
                         color: Some(bar::accent(t)),
                     })
                     .into(),
-                None => folder_line(&self.path),
+                None => {
+                    let reveal = iced::widget::button(
+                        label(crate::fl!("reading-reveal-file")).size(SUBTITLE_SIZE),
+                    )
+                    .padding([1, 5])
+                    .on_press(Message::RevealInFinder)
+                    .style(|t, status| bar::menu_row_style(t, status, false));
+                    iced::widget::row![
+                        folder_line(&self.path),
+                        iced::widget::space::horizontal(),
+                        reveal,
+                    ]
+                    .align_y(iced::Center)
+                    .spacing(8)
+                    .into()
+                }
             },
         };
 
@@ -131,15 +146,19 @@ impl PdfWindow {
             .padding(POPOVER_PADDING)
             .style(|t| {
                 container::Style::default()
-                    .background(bar::tone(t, 0xfffdfa, 0x302a26))
+                    .background(bar::menu_fill(t))
                     .color(bar::ink(t))
                     .border(
                         iced::border::rounded(POPOVER_RADIUS)
                             .width(1)
-                            .color(bar::tone(t, 0xe4d9ce, 0x51463e)),
+                            .color(bar::hairline(t)),
                     )
                     .shadow(iced::Shadow {
-                        color: Color::from_rgba8(50, 34, 26, 0.18),
+                        color: Color::BLACK.scale_alpha(if t.extended_palette().is_dark {
+                            0.45
+                        } else {
+                            0.14
+                        }),
                         offset: iced::Vector::new(0., 4.),
                         blur_radius: 12.,
                     })

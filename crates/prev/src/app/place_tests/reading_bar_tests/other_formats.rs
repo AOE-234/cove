@@ -810,7 +810,8 @@ fn zooming_markdown_preserves_an_unreadable_settings_file() {
         Some(error),
         None,
     );
-    let _ = prev.open_paths(vec![md]);
+    let probes = prev.open_paths(vec![md]);
+    let _ = crate::app::tab_open::finish_probes(&mut prev, probes);
     let window = *prev.windows.keys().next().unwrap();
     let doc = prev.windows[&window].active_tab().id;
     let _ = prev.update(Message::Markdown(doc, M::ZoomIn));
@@ -930,4 +931,218 @@ fn saving_inspector_while_visiting_neighbour_rejects_stale_marked_share() {
         !images.still_showing_share(origin),
         "older Share copy must be rejected even after visiting a neighbour during Inspector save"
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn filmstrip_right_and_control_click_rotate_only_the_clicked_photo() {
+    use iced::{Event, keyboard::Modifiers, mouse};
+
+    for use_control in [false, true] {
+        let mut app = App::open_with(
+            "a.png",
+            |path| {
+                ::image::RgbImage::from_pixel(61, 23, ::image::Rgb([20, 60, 120]))
+                    .save(path)
+                    .unwrap();
+            },
+            held,
+        );
+        let folder = app._dir.path();
+        let path_a = folder.join("a.png");
+        let path_b = folder.join("b.png");
+        let path_c = folder.join("c.png");
+        ::image::RgbImage::from_pixel(89, 31, ::image::Rgb([140, 50, 40]))
+            .save(&path_b)
+            .unwrap();
+        ::image::RgbImage::from_pixel(45, 19, ::image::Rgb([40, 130, 60]))
+            .save(&path_c)
+            .unwrap();
+        let a_before = std::fs::read(&path_a).unwrap();
+        let c_before = std::fs::read(&path_c).unwrap();
+        let (images, opening) = ImageWindow::open(vec![
+            (path_a.clone(), Source::Raster(prev_image::ImageFormat::Png)),
+            (path_b.clone(), Source::Raster(prev_image::ImageFormat::Png)),
+        ]);
+        let doc = app.doc();
+        let Content::Document(document) = &mut app.prev.tab_mut(doc).unwrap().content else {
+            panic!("image window");
+        };
+        document.images = Some(Box::new(images));
+        app.absorb(opening.map(move |m| Message::Image(doc, m)));
+        app.frame(TITLE_BAR, Size::new(1040., 780.), false);
+        finish(&mut app);
+        send_image(&mut app, I::Select(1));
+        finish(&mut app);
+        send_image(&mut app, I::Select(0));
+        finish(&mut app);
+        // Insert a third photo before index 0 in display order so display order
+        // differs from stable item indices.
+        let add_task = app.prev.images_mut(app.doc()).unwrap().add_photo(
+            0,
+            path_c.clone(),
+            Source::Raster(prev_image::ImageFormat::Png),
+        );
+        app.absorb(add_task.map(move |m| Message::Image(doc, m)));
+        finish(&mut app);
+
+        let b_label = label_bounds(&mut app, "b").expect("photo b thumbnail in filmstrip");
+        let target_point = iced::Point::new(b_label.center_x(), b_label.y - 24.0);
+        move_pointer(&mut app, target_point);
+        let msgs = if use_control {
+            app.pass(&[
+                Event::Keyboard(iced::keyboard::Event::ModifiersChanged(Modifiers::CTRL)),
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+                Event::Keyboard(iced::keyboard::Event::ModifiersChanged(Modifiers::empty())),
+            ])
+        } else {
+            app.pass(&[
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Right)),
+            ])
+        };
+        app.deliver(msgs);
+        app.settle(vec![]);
+        let rotate_bounds = label_bounds(&mut app, &prev::fl!("reading-rotate-right"))
+            .expect("filmstrip context menu Rotate Right row");
+        toolbar_click(&mut app, rotate_bounds.center());
+        send_image(&mut app, I::Save);
+        finish(&mut app);
+
+        assert_eq!(
+            ::image::image_dimensions(&path_a).unwrap(),
+            (61, 23),
+            "use_control={use_control}: selected photo A must remain untouched"
+        );
+        assert_eq!(
+            ::image::image_dimensions(&path_b).unwrap(),
+            (31, 89),
+            "use_control={use_control}: clicked photo B must rotate and save"
+        );
+        assert_eq!(
+            ::image::image_dimensions(&path_c).unwrap(),
+            (45, 19),
+            "use_control={use_control}: out-of-order photo C must remain untouched"
+        );
+        assert_eq!(std::fs::read(&path_a).unwrap(), a_before);
+        assert_eq!(std::fs::read(&path_c).unwrap(), c_before);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn filmstrip_bound_rotate_survives_distant_selection_unload() {
+    use iced::{Event, keyboard::Modifiers, mouse};
+
+    for use_control in [false, true] {
+        let mut app = App::open_with(
+            "a.png",
+            |path| {
+                ::image::RgbImage::from_pixel(61, 23, ::image::Rgb([20, 60, 120]))
+                    .save(path)
+                    .unwrap();
+            },
+            held,
+        );
+        let folder = app._dir.path();
+        let path_a = folder.join("a.png");
+        let path_b = folder.join("b.png");
+        let path_c = folder.join("c.png");
+        ::image::RgbImage::from_pixel(89, 31, ::image::Rgb([140, 50, 40]))
+            .save(&path_b)
+            .unwrap();
+        ::image::RgbImage::from_pixel(45, 19, ::image::Rgb([40, 130, 60]))
+            .save(&path_c)
+            .unwrap();
+        let a_before = std::fs::read(&path_a).unwrap();
+        let c_before = std::fs::read(&path_c).unwrap();
+        let (images, opening) = ImageWindow::open(vec![
+            (path_a.clone(), Source::Raster(prev_image::ImageFormat::Png)),
+            (path_b.clone(), Source::Raster(prev_image::ImageFormat::Png)),
+        ]);
+        let doc = app.doc();
+        let Content::Document(document) = &mut app.prev.tab_mut(doc).unwrap().content else {
+            panic!("image window");
+        };
+        document.images = Some(Box::new(images));
+        app.absorb(opening.map(move |m| Message::Image(doc, m)));
+        app.frame(TITLE_BAR, Size::new(1040., 780.), false);
+        finish(&mut app);
+        send_image(&mut app, I::Select(1));
+        finish(&mut app);
+        send_image(&mut app, I::Select(0));
+        finish(&mut app);
+        // Layout is C (pos 0, idx 2), A (pos 1, idx 0), B (pos 2, idx 1).
+        let add_task = app.prev.images_mut(app.doc()).unwrap().add_photo(
+            0,
+            path_c.clone(),
+            Source::Raster(prev_image::ImageFormat::Png),
+        );
+        app.absorb(add_task.map(move |m| Message::Image(doc, m)));
+        finish(&mut app);
+
+        let b_label = label_bounds(&mut app, "b").expect("photo b thumbnail in filmstrip");
+        let target_point = iced::Point::new(b_label.center_x(), b_label.y - 24.0);
+        move_pointer(&mut app, target_point);
+        let msgs = if use_control {
+            app.pass(&[
+                Event::Keyboard(iced::keyboard::Event::ModifiersChanged(Modifiers::CTRL)),
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+                Event::Keyboard(iced::keyboard::Event::ModifiersChanged(Modifiers::empty())),
+            ])
+        } else {
+            app.pass(&[
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Right)),
+            ])
+        };
+        app.deliver(msgs);
+        app.settle(vec![]);
+
+        let rotate_bounds = label_bounds(&mut app, &prev::fl!("reading-rotate-right"))
+            .expect("filmstrip context menu Rotate Right row");
+        move_pointer(&mut app, rotate_bounds.center());
+        // Capture the bound Rotate Right message emitted by the widget, then
+        // switch selection to distant C (pos 0) so B (pos 2) unloads before
+        // the bound command executes.
+        let rotate_msgs = app.pass(&[
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+        ]);
+        assert!(
+            !rotate_msgs.is_empty(),
+            "Rotate Right row must emit its bound command"
+        );
+        send_image(&mut app, I::Select(2));
+        finish(&mut app);
+
+        app.deliver(rotate_msgs);
+        app.settle(vec![]);
+        assert!(
+            app.prev.images_mut(app.doc()).unwrap().can_save_current(),
+            "Save must stay enabled while bound filmstrip rotation reloads B"
+        );
+        send_image(&mut app, I::Save);
+        finish(&mut app);
+
+        assert_eq!(
+            ::image::image_dimensions(&path_a).unwrap(),
+            (61, 23),
+            "use_control={use_control}: A must remain untouched"
+        );
+        assert_eq!(
+            ::image::image_dimensions(&path_b).unwrap(),
+            (31, 89),
+            "use_control={use_control}: B must reload, rotate, and save"
+        );
+        assert_eq!(
+            ::image::image_dimensions(&path_c).unwrap(),
+            (45, 19),
+            "use_control={use_control}: C must remain untouched"
+        );
+        assert_eq!(std::fs::read(&path_a).unwrap(), a_before);
+        assert_eq!(std::fs::read(&path_c).unwrap(), c_before);
+    }
 }

@@ -116,6 +116,7 @@ pub struct ViewState {
     /// Strong reference to the global application state.
     app_delegate: Retained<ApplicationDelegate>,
 
+    force_click: Cell<crate::platform::force_click::Gesture>,
     pacing_enabled: Cell<bool>,
     link: RefCell<Option<Retained<CADisplayLink>>>,
     expiry: RefCell<Option<Retained<objc2_foundation::NSTimer>>>,
@@ -622,6 +623,9 @@ declare_class!(
         #[method(mouseDown:)]
         fn mouse_down(&self, event: &NSEvent) {
             trace_scope!("mouseDown:");
+            let mut gesture = self.ivars().force_click.get();
+            gesture.press();
+            self.ivars().force_click.set(gesture);
             self.mouse_motion(event);
             self.mouse_click(event, ElementState::Pressed);
         }
@@ -630,7 +634,14 @@ declare_class!(
         fn mouse_up(&self, event: &NSEvent) {
             trace_scope!("mouseUp:");
             self.mouse_motion(event);
-            self.mouse_click(event, ElementState::Released);
+            let mut gesture = self.ivars().force_click.get();
+            let forced = gesture.release();
+            self.ivars().force_click.set(gesture);
+            if forced {
+                self.force_event(ElementState::Released);
+            } else {
+                self.mouse_click(event, ElementState::Released);
+            }
         }
 
         #[method(rightMouseDown:)]
@@ -701,6 +712,7 @@ declare_class!(
         #[method(mouseExited:)]
         fn mouse_exited(&self, _event: &NSEvent) {
             trace_scope!("mouseExited:");
+            self.cancel_force_click();
 
             self.queue_event(WindowEvent::CursorLeft {
                 device_id: DEVICE_ID,
@@ -822,12 +834,12 @@ declare_class!(
                 stage: unsafe { event.stage() } as i64,
             });
 
-            // prev: a force click, which iced would drop with the event
-            // above, is noted and the application woken with a cursor move.
-            let point = self.convertPoint_fromView(unsafe { event.locationInWindow() }, None);
-            let stage = unsafe { event.stage() } as i64;
-            if crate::platform::force_click::stage_changed(stage, (point.x, point.y)) {
+            let mut gesture = self.ivars().force_click.get();
+            let forced = gesture.pressure(unsafe { event.stage() } as i64);
+            self.ivars().force_click.set(gesture);
+            if forced {
                 self.mouse_motion(event);
+                self.force_event(ElementState::Pressed);
             }
         }
 
@@ -902,6 +914,7 @@ impl WinitView {
         let mtm = MainThreadMarker::from(window);
         let this = mtm.alloc().set_ivars(ViewState {
             app_delegate: app_delegate.retain(),
+            force_click: Cell::default(),
             pacing_enabled: Default::default(),
             link: Default::default(),
             expiry: Default::default(),
@@ -1026,6 +1039,20 @@ impl WinitView {
         self.ivars().ime_size.set(size);
         let input_context = self.inputContext().expect("input context");
         input_context.invalidateCharacterCoordinates();
+    }
+
+    pub(super) fn cancel_force_click(&self) {
+        let mut gesture = self.ivars().force_click.get();
+        gesture.cancel();
+        self.ivars().force_click.set(gesture);
+    }
+
+    fn force_event(&self, state: ElementState) {
+        self.queue_event(WindowEvent::MouseInput {
+            device_id: DEVICE_ID,
+            state,
+            button: MouseButton::Other(crate::platform::force_click::BUTTON),
+        });
     }
 
     /// Reset modifiers and emit a synthetic ModifiersChanged event if deemed necessary.

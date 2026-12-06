@@ -77,7 +77,14 @@ fn after_click(
     task: Task<Message>,
 ) -> Task<Message> {
     reply(&k.path, true, Some(s.clone()));
-    p.update(next(task, |m| matches!(m, Message::ClickChecked(..))))
+    let reply = next(task, |m| matches!(m, Message::ClickChecked(..)));
+    let before = p.open_batch_id;
+    let opened = p.update(reply);
+    if p.open_batch_id == before {
+        opened
+    } else {
+        tab_open::finish_probes(p, opened)
+    }
 }
 fn image_loaded(task: Task<Message>) -> Message {
     next(task, |m| {
@@ -133,7 +140,8 @@ fn a_stale_picture_opens_nothing_and_the_tile_opens_the_replacement() {
         assert_eq!(p.previews.running(), [(k.clone(), false)]);
         assert!(p.tab_showing(&k.path).is_none());
         assert!(p.previews.tile_revealed(&k.path));
-        let opening = p.update(Message::External(External::OpenPaths(vec![k.path.clone()])));
+        let probe = p.update(Message::External(External::OpenPaths(vec![k.path.clone()])));
+        let opening = tab_open::finish_probes(&mut p, probe);
         let _ = image_loaded(opening);
         let w = p.tab(p.tab_showing(&k.path).unwrap()).unwrap();
         assert!(w.preview_open.is_none() && w.preview_notice.is_none());
@@ -273,7 +281,8 @@ fn switch_off_or_plain_tile_click_never_schedules_a_check() {
     for on in [false, true] {
         let (_dir, mut p, k, _) = fixture("student.png");
         p.recent_previews = on;
-        let opening = p.update(Message::External(External::OpenPaths(vec![k.path.clone()])));
+        let probe = p.update(Message::External(External::OpenPaths(vec![k.path.clone()])));
+        let opening = tab_open::finish_probes(&mut p, probe);
         let msg = image_loaded(opening);
         let _ = p.update(msg);
         let id = p.tab_showing(&k.path).unwrap();
@@ -417,9 +426,10 @@ fn pictured_and_tile_activations_send_the_same_open_and_load_messages() {
         } else {
             app.recent_previews = false;
             let _ = app.previews_switched();
-            app.update(Message::External(External::OpenPaths(vec![
+            let probe = app.update(Message::External(External::OpenPaths(vec![
                 key.path.clone(),
-            ])))
+            ])));
+            tab_open::finish_probes(&mut app, probe)
         };
         let tab = app.tab_showing(&key.path).unwrap();
         let (doc, _) = app.locate(tab).unwrap();

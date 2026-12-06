@@ -69,11 +69,14 @@ pub(super) fn secondary(button: iced::mouse::Button, modifiers: iced::keyboard::
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Command {
     Copy,
+    CopyArea,
+    CropSelection,
     LookUp,
     Highlight,
     Underline,
     Strikethrough,
     OpenLink,
+    CopyLink,
     AddNote,
     AddText,
     Paste,
@@ -83,6 +86,7 @@ pub(super) enum Command {
     RotateRight,
     ZoomIn,
     ZoomOut,
+    ActualSize,
     ZoomFit,
     Back,
     Forward,
@@ -93,7 +97,8 @@ pub(super) enum Command {
 impl Command {
     fn label(self, text: &str) -> String {
         match self {
-            Self::Copy => crate::fl!("menu-copy"),
+            Self::Copy | Self::CopyArea => crate::fl!("menu-copy"),
+            Self::CropSelection => crate::fl!("pdf-context-crop-selection"),
             Self::LookUp => crate::fl!("pdf-look-up", text = excerpt(text)),
             Self::Highlight => crate::fl!("markup-tool-highlight"),
             Self::Underline => crate::fl!("markup-style-underline"),
@@ -105,10 +110,12 @@ impl Command {
             Self::RemoveBookmark => crate::fl!("pdf-context-remove-bookmark"),
             Self::RotateLeft => crate::fl!("menu-rotate-left"),
             Self::RotateRight => crate::fl!("menu-rotate-right"),
+            Self::ActualSize => crate::fl!("menu-actual-size"),
             Self::ZoomFit => crate::fl!("menu-zoom-to-fit"),
             Self::Share => crate::fl!("pdf-context-share"),
             Self::Print => crate::fl!("menu-print"),
             Self::OpenLink => crate::fl!("pdf-open-link"),
+            Self::CopyLink => crate::fl!("pdf-context-copy-link"),
             Self::ZoomIn => crate::fl!("menu-zoom-in"),
             Self::ZoomOut => crate::fl!("menu-zoom-out"),
             Self::Back => crate::fl!("menu-back"),
@@ -142,14 +149,24 @@ enum SelectedText {
     Ready,
 }
 
-fn entries(text: SelectedText, link: bool, zoom: f32, back: bool, forward: bool) -> Vec<Entry> {
+fn entries(
+    text: SelectedText,
+    link: bool,
+    copy_link: bool,
+    area: bool,
+    zoom: f32,
+    back: bool,
+    forward: bool,
+) -> Vec<Entry> {
     use Command::*;
     use Entry::*;
     let mut entries = Vec::new();
-    if text != SelectedText::Empty {
+    if area {
+        entries.extend([Item(CopyArea, true), Item(CropSelection, true)]);
+    } else if text != SelectedText::Empty {
         entries.push(Item(Copy, true));
     }
-    if text == SelectedText::Ready {
+    if !area && text == SelectedText::Ready {
         entries.extend([
             Item(LookUp, true),
             Item(Highlight, true),
@@ -159,6 +176,9 @@ fn entries(text: SelectedText, link: bool, zoom: f32, back: bool, forward: bool)
     }
     if link {
         entries.push(Item(OpenLink, true));
+        if copy_link {
+            entries.push(Item(CopyLink, true));
+        }
     }
     if !entries.is_empty() {
         entries.push(Divider);
@@ -166,6 +186,7 @@ fn entries(text: SelectedText, link: bool, zoom: f32, back: bool, forward: bool)
     entries.extend([
         Item(ZoomIn, zoom < MAX_ZOOM),
         Item(ZoomOut, zoom > MIN_ZOOM),
+        Item(ActualSize, true),
         Item(ZoomFit, true),
         Item(Back, back),
         Item(Forward, forward),
@@ -188,17 +209,19 @@ pub(crate) fn handle_event(id: &str) -> bool {
     true
 }
 
-fn page_entries(viewer: &PdfViewer, link: bool) -> (String, Vec<Entry>) {
+fn page_entries(viewer: &PdfViewer, link: bool, copy_link: bool) -> (String, Vec<Entry>) {
     // Over a note or form field being edited, the menu leaves out what
     // acts on the page's selection, which is not the editor's.
     let editing = viewer.edit.text.is_some() || viewer.edit.field.is_some();
+    let area = !editing && viewer.edit.area.is_some();
     // Copy fetches missing pages. Look Up and Highlight need the complete selection.
     let missing = !editing
+        && !area
         && viewer.selection.is_some_and(|s| {
             let (a, b) = (s.anchor.0, s.focus.0);
             (a.min(b)..=a.max(b)).any(|page| !viewer.texts.contains_key(&page))
         });
-    let text = if missing || editing {
+    let text = if missing || editing || area {
         None
     } else {
         viewer.selected_text()
@@ -214,6 +237,8 @@ fn page_entries(viewer: &PdfViewer, link: bool) -> (String, Vec<Entry>) {
     let entries = entries(
         selection,
         link,
+        copy_link,
+        area,
         viewer.layout.zoom,
         viewer.can_go_back(),
         viewer.can_go_forward(),
@@ -226,7 +251,14 @@ pub(super) enum MenuPick {
     Page(Command),
     GoToNote,
     EditNote,
+    CopyNote,
     DeleteNote,
+    ApplyRedactions,
+    CopyPages,
+    PastePages,
+    InsertBlank,
+    InsertFile,
+    ExportPages,
     DeletePages,
     DeleteBookmark,
     MoveNote(Option<u64>),
@@ -234,6 +266,7 @@ pub(super) enum MenuPick {
     DeleteFolder,
     RenameBookmark,
     CustomizeToolbar,
+    CustomizeMarkupToolbar,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -381,6 +414,14 @@ pub(super) fn annotation_entries(kind: &prev_pdf::annotation::Kind) -> Vec<MenuE
             MenuEntry::item(MenuPick::EditNote, label),
             MenuEntry::Divider,
         ]);
+    } else if *kind == prev_pdf::annotation::Kind::Redact {
+        entries.extend([
+            MenuEntry::item(
+                MenuPick::ApplyRedactions,
+                crate::fl!("pages-apply-redactions"),
+            ),
+            MenuEntry::Divider,
+        ]);
     }
     entries.push(delete_entry(kind));
     entries
@@ -390,8 +431,9 @@ pub(super) fn thumbnail_entries(
     bookmarked: bool,
     count: usize,
     can_delete: bool,
-) -> [MenuEntry; 5] {
-    [
+    paste_pages: Option<usize>,
+) -> Vec<MenuEntry> {
+    let mut items = vec![
         MenuEntry::item(
             MenuPick::Page(Command::RotateLeft),
             Command::RotateLeft.label(""),
@@ -410,12 +452,26 @@ pub(super) fn thumbnail_entries(
             .label(""),
         ),
         MenuEntry::Divider,
+        MenuEntry::item(MenuPick::CopyPages, crate::fl!("pages-copy", count = count)),
+    ];
+    if let Some(paste_count) = paste_pages {
+        items.push(MenuEntry::item(
+            MenuPick::PastePages,
+            crate::fl!("pages-paste", count = paste_count),
+        ));
+    }
+    items.extend([
+        MenuEntry::item(MenuPick::InsertBlank, crate::fl!("pages-insert-blank")),
+        MenuEntry::item(MenuPick::InsertFile, crate::fl!("pages-insert-file")),
+        MenuEntry::item(MenuPick::ExportPages, crate::fl!("menu-export")),
+        MenuEntry::Divider,
         MenuEntry::Item {
             id: MenuPick::DeletePages,
             label: crate::fl!("pdf-context-delete-pages", count = count),
             enabled: can_delete,
         },
-    ]
+    ]);
+    items
 }
 
 /// Look Up still uses the point from before the popup started tracking.
@@ -423,12 +479,13 @@ pub(super) fn choose(
     surface: usize,
     viewer: &PdfViewer,
     link: bool,
+    copy_link: bool,
     actions: PageMenuActions,
 ) -> Option<Command> {
     let view = window_view(surface)?;
     let window = view.window()?;
     let at = view.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
-    let (text, mut entries) = page_entries(viewer, link);
+    let (text, mut entries) = page_entries(viewer, link, copy_link);
     actions.insert(&mut entries);
     let entries: Vec<_> = entries
         .into_iter()
@@ -450,13 +507,20 @@ pub(super) fn choose(
     Some(command)
 }
 
-pub(super) fn note_entries(label: &str, kind: &prev_pdf::annotation::Kind) -> Vec<MenuEntry> {
+pub(super) fn note_entries(
+    label: &str,
+    kind: &prev_pdf::annotation::Kind,
+    can_copy: bool,
+) -> Vec<MenuEntry> {
     let mut items = vec![MenuEntry::item(
         MenuPick::GoToNote,
         crate::fl!("reading-go-to-note-page", page = label),
     )];
     if let Some(label) = note_edit_label(kind) {
         items.push(MenuEntry::item(MenuPick::EditNote, label));
+    }
+    if can_copy {
+        items.push(MenuEntry::item(MenuPick::CopyNote, crate::fl!("menu-copy")));
     }
     items
 }
@@ -487,6 +551,13 @@ pub(super) fn toolbar_entries() -> [MenuEntry; 1] {
     [MenuEntry::item(
         MenuPick::CustomizeToolbar,
         crate::fl!("toolbar-customize"),
+    )]
+}
+
+pub(super) fn markup_toolbar_entries() -> [MenuEntry; 1] {
+    [MenuEntry::item(
+        MenuPick::CustomizeMarkupToolbar,
+        crate::fl!("markup-customize-menu"),
     )]
 }
 
@@ -557,15 +628,24 @@ mod tests {
         let navigation = [
             Item(ZoomIn, true),
             Item(ZoomOut, true),
+            Item(ActualSize, true),
             Item(ZoomFit, true),
             Item(Back, false),
             Item(Forward, false),
         ];
-        for (text, link, mut expected) in [
-            (Empty, false, vec![]),
-            (UnloadedPages, false, vec![Item(Copy, true), Divider]),
+        for (text, link, copy_link, area, mut expected) in [
+            (Empty, false, false, false, vec![]),
+            (
+                UnloadedPages,
+                false,
+                false,
+                false,
+                vec![Item(Copy, true), Divider],
+            ),
             (
                 Ready,
+                false,
+                false,
                 false,
                 vec![
                     Item(Copy, true),
@@ -576,10 +656,32 @@ mod tests {
                     Divider,
                 ],
             ),
-            (Empty, true, vec![Item(OpenLink, true), Divider]),
+            (
+                Empty,
+                true,
+                false,
+                false,
+                vec![Item(OpenLink, true), Divider],
+            ),
+            (
+                Empty,
+                true,
+                true,
+                false,
+                vec![Item(OpenLink, true), Item(CopyLink, true), Divider],
+            ),
+            (
+                Empty,
+                false,
+                false,
+                true,
+                vec![Item(CopyArea, true), Item(CropSelection, true), Divider],
+            ),
             (
                 Ready,
                 true,
+                false,
+                false,
                 vec![
                     Item(Copy, true),
                     Item(LookUp, true),
@@ -592,23 +694,28 @@ mod tests {
             ),
         ] {
             expected.extend(navigation);
-            assert_eq!(entries(text, link, 1.0, false, false), expected);
+            assert_eq!(
+                entries(text, link, copy_link, area, 1.0, false, false),
+                expected
+            );
         }
         assert_eq!(
-            entries(Empty, false, MIN_ZOOM, true, false),
+            entries(Empty, false, false, false, MIN_ZOOM, true, false),
             [
                 Item(ZoomIn, true),
                 Item(ZoomOut, false),
+                Item(ActualSize, true),
                 Item(ZoomFit, true),
                 Item(Back, true),
                 Item(Forward, false)
             ]
         );
         assert_eq!(
-            entries(Empty, false, MAX_ZOOM, false, true),
+            entries(Empty, false, false, false, MAX_ZOOM, false, true),
             [
                 Item(ZoomIn, false),
                 Item(ZoomOut, true),
+                Item(ActualSize, true),
                 Item(ZoomFit, true),
                 Item(Back, false),
                 Item(Forward, true)
@@ -618,7 +725,7 @@ mod tests {
 
     #[test]
     fn cove_05_pkg_b_default_page_menu_groups_actions_with_live_availability() {
-        let mut menu = entries(SelectedText::Ready, true, 1., true, false);
+        let mut menu = entries(SelectedText::Ready, true, true, false, 1., true, false);
         PageMenuActions {
             paste: false,
             bookmarked: true,
@@ -636,6 +743,7 @@ mod tests {
                 Item(Underline, true),
                 Item(Strikethrough, true),
                 Item(OpenLink, true),
+                Item(CopyLink, true),
                 Divider,
                 Item(AddNote, true),
                 Item(AddText, true),
@@ -647,6 +755,7 @@ mod tests {
                 Divider,
                 Item(ZoomIn, true),
                 Item(ZoomOut, true),
+                Item(ActualSize, true),
                 Item(ZoomFit, true),
                 Item(Back, true),
                 Item(Forward, false),
@@ -663,7 +772,7 @@ mod tests {
         let mut viewer = super::super::window::tests::test_viewer(pdf);
         viewer.select_all();
         viewer.texts.clear();
-        let (text, entries) = page_entries(&viewer, false);
+        let (text, entries) = page_entries(&viewer, false, false);
         assert!(text.is_empty());
         assert!(entries.contains(&Item(Copy, true)));
         assert!(!entries.contains(&Item(LookUp, true)));
@@ -678,7 +787,7 @@ mod tests {
         let (_dir, pdf) = super::super::window::tests::open_test_pdf();
         let mut viewer = super::super::window::tests::test_viewer(pdf);
         viewer.select_all();
-        let (_, selecting) = page_entries(&viewer, false);
+        let (_, selecting) = page_entries(&viewer, false, false);
         assert!(selecting.contains(&Item(Copy, true)));
         let field = FieldEdit {
             page: 0,
@@ -718,7 +827,7 @@ mod tests {
                 viewer.edit.text = Some(note());
             }
             for link in [false, true] {
-                let (text, entries) = page_entries(&viewer, link);
+                let (text, entries) = page_entries(&viewer, link, false);
                 assert!(text.is_empty(), "{editor}");
                 for command in [Copy, LookUp, Highlight] {
                     assert!(
@@ -751,33 +860,55 @@ mod sidebar_tests {
     fn package_a_menus_only_navigate_or_open_editors() {
         let item = |id, label: &str| MenuEntry::item(id, label.to_owned());
         assert_eq!(
-            note_entries("23", &Kind::Note),
+            note_entries("23", &Kind::Note, true),
             [
                 item(MenuPick::GoToNote, "Go to Page 23"),
-                item(MenuPick::EditNote, "Edit Note")
+                item(MenuPick::EditNote, "Edit Note"),
+                item(MenuPick::CopyNote, "Copy"),
             ]
         );
         assert_eq!(
-            note_entries("iv", &Kind::FreeText),
+            note_entries("iv", &Kind::FreeText, false),
             [
                 item(MenuPick::GoToNote, "Go to Page iv"),
                 item(MenuPick::EditNote, "Edit Text")
             ]
         );
         assert_eq!(
-            note_entries("3", &Kind::Square),
+            note_entries("3", &Kind::Square, false),
             [item(MenuPick::GoToNote, "Go to Page 3")]
         );
         assert_eq!(
             bookmark_entries(),
             [
                 item(MenuPick::RenameBookmark, "Rename Bookmark"),
-                item(MenuPick::DeleteBookmark, "Delete Bookmark")
+                item(MenuPick::DeleteBookmark, "Remove Bookmark")
             ]
         );
         assert_eq!(
             toolbar_entries(),
             [item(MenuPick::CustomizeToolbar, "Customize Toolbar…")]
         );
+        assert_eq!(
+            markup_toolbar_entries(),
+            [item(
+                MenuPick::CustomizeMarkupToolbar,
+                "Customize Markup Toolbar…"
+            )]
+        );
+        assert_eq!(
+            annotation_entries(&Kind::Redact),
+            [
+                item(MenuPick::ApplyRedactions, "Apply Redactions…"),
+                MenuEntry::Divider,
+                item(MenuPick::DeleteNote, "Delete Redaction"),
+            ]
+        );
+        let thumbs = thumbnail_entries(false, 2, true, Some(1));
+        assert!(thumbs.contains(&item(MenuPick::CopyPages, "Copy Pages")));
+        assert!(thumbs.contains(&item(MenuPick::PastePages, "Paste Page")));
+        assert!(thumbs.contains(&item(MenuPick::InsertBlank, "Insert Blank Page")));
+        assert!(thumbs.contains(&item(MenuPick::InsertFile, "Insert from File…")));
+        assert!(thumbs.contains(&item(MenuPick::ExportPages, "Export…")));
     }
 }

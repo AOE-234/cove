@@ -12,6 +12,7 @@
 pub(crate) mod native;
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 use iced::keyboard::key::Named;
@@ -23,6 +24,7 @@ use crate::shortcuts::{self, Action};
 thread_local! {
     /// The menu bar in use; AppKit only borrows it.
     static CLOSE_ITEM: RefCell<Option<MenuItem>> = const { RefCell::new(None) };
+    static ITEMS: RefCell<HashMap<&'static str, MenuItem>> = RefCell::new(HashMap::new());
     static TAB_CONTEXT: Cell<Option<bool>> = const { Cell::new(None) };
     static MENU: RefCell<Option<Menu>> = const { RefCell::new(None) };
 }
@@ -79,6 +81,9 @@ const ACTIONS: &[(&str, Action)] = &[
     ("select-tab-7", Action::SelectTab(7)),
     ("select-tab-8", Action::SelectTab(8)),
     ("close", Action::CloseWindow),
+    ("save", Action::Save),
+    ("rename", Action::Rename),
+    ("reveal", Action::RevealInFinder),
     ("export", Action::Export),
     ("print", Action::Print),
     ("undo", Action::Undo),
@@ -100,6 +105,9 @@ const ACTIONS: &[(&str, Action)] = &[
     ("zoom-to-fit", Action::ZoomToFit),
     ("inspector", Action::Inspector),
     ("slideshow", Action::Slideshow),
+    ("customize-toolbar", Action::CustomizeToolbar),
+    ("first-page", Action::FirstPage),
+    ("last-page", Action::LastPage),
     ("next-page", Action::NextPage),
     ("previous-page", Action::PreviousPage),
     ("back", Action::Back),
@@ -111,6 +119,7 @@ const ACTIONS: &[(&str, Action)] = &[
     ("rotate-right", Action::RotateRight),
     ("crop", Action::Crop),
     ("adjust-color", Action::AdjustColor),
+    ("tips", Action::Tips),
 ];
 
 /// The key equivalent for `action`'s shortcut, when it has one a menu can
@@ -238,23 +247,27 @@ fn named_code(named: Named) -> Option<Code> {
     })
 }
 
-/// The item for action `id`, with its label and shortcut.
-fn item(id: &str, label: String) -> MenuItem {
+/// The item for action `id`, with its label and shortcut, recorded so
+/// [`sync_menu_state`] can enable or disable it dynamically.
+fn item(id: &'static str, label: String, items: &mut HashMap<&'static str, MenuItem>) -> MenuItem {
     let key = ACTIONS
         .iter()
         .find(|(candidate, _)| *candidate == id)
         .and_then(|(_, action)| accelerator(*action));
-    MenuItem::with_id(id, label, true, key)
+    let entry = MenuItem::with_id(id, label, true, key);
+    items.insert(id, entry.clone());
+    entry
 }
 
 /// Copy, Paste and Select All: the system's own items while they keep
 /// their standard shortcuts, so text fields still get those keys; prev's,
 /// with the shortcut the settings give, when that changed.
 fn standard(
-    id: &str,
+    id: &'static str,
     label: String,
     system: fn(Option<&str>) -> PredefinedMenuItem,
     standard: Code,
+    items: &mut HashMap<&'static str, MenuItem>,
 ) -> Box<dyn IsMenuItem> {
     let action = ACTIONS
         .iter()
@@ -266,7 +279,7 @@ fn standard(
     if unchanged {
         Box::new(system(Some(&label)))
     } else {
-        Box::new(item(id, label))
+        Box::new(item(id, label, items))
     }
 }
 
@@ -274,10 +287,11 @@ fn standard(
 /// Called at start and when the language changes; on the main thread.
 pub fn install() {
     match build() {
-        Ok((menu, window)) => {
+        Ok((menu, window, help)) => {
             menu.init_for_nsapp();
             configure_native_tab_items();
             window.set_as_windows_menu_for_nsapp();
+            help.set_as_help_menu_for_nsapp();
             MENU.with(|slot| *slot.borrow_mut() = Some(menu));
             // AppKit's own submenu, after Open…; made anew with the bar.
             crate::recents_macos::install_menu(
@@ -286,18 +300,20 @@ pub fn install() {
                 2,
             );
             crate::share_macos::install_menu(&crate::fl!("menu-share"), &crate::fl!("menu-export"));
+            set_close_whole_window_visible(false);
         }
         Err(error) => eprintln!("prev: no menu bar: {error}"),
     }
 }
 
-fn build() -> muda::Result<(Menu, Submenu)> {
+fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
     use crate::fl;
     let separator = PredefinedMenuItem::separator;
+    let mut items = HashMap::new();
     let about = AboutMetadata {
         name: Some("Cove".into()),
-        version: Some("0.8".into()),
-        short_version: Some("Build 8".into()),
+        version: Some("0.9".into()),
+        short_version: Some("Build 9".into()),
         credits: Some(
             "Built on prev by Scramble Tools (AGPL-3.0-or-later)\nhttps://github.com/AOE-234/cove"
                 .into(),
@@ -312,7 +328,7 @@ fn build() -> muda::Result<(Menu, Submenu)> {
         &[
             &PredefinedMenuItem::about(Some(&fl!("menu-about")), Some(about)),
             &separator(),
-            &item("settings", fl!("menu-settings")),
+            &item("settings", fl!("menu-settings"), &mut items),
             &separator(),
             &PredefinedMenuItem::services(Some(&fl!("menu-services"))),
             &separator(),
@@ -320,23 +336,32 @@ fn build() -> muda::Result<(Menu, Submenu)> {
             &PredefinedMenuItem::hide_others(Some(&fl!("menu-hide-others"))),
             &PredefinedMenuItem::show_all(Some(&fl!("menu-show-all"))),
             &separator(),
-            &item("quit", fl!("menu-quit")),
+            &item("quit", fl!("menu-quit"), &mut items),
         ],
     )?;
-    let close = item("close", fl!("menu-close"));
+    let close = item("close", fl!("menu-close"), &mut items);
     let file = Submenu::with_items(
         fl!("menu-file"),
         true,
         &[
-            &item("new-window", fl!("menu-new-window")),
-            &item("new-tab", fl!("menu-new-tab")),
-            &item("open", fl!("menu-open")),
+            &item("new-window", fl!("menu-new-window"), &mut items),
+            &item("new-tab", fl!("menu-new-tab"), &mut items),
+            &item("open", fl!("menu-open"), &mut items),
+            &separator(),
             &close,
-            &item("close-whole-window", fl!("menu-close-whole-window")),
+            &item(
+                "close-whole-window",
+                fl!("menu-close-whole-window"),
+                &mut items,
+            ),
             &separator(),
-            &item("export", fl!("menu-export")),
+            &item("save", fl!("menu-save"), &mut items),
+            &item("rename", fl!("menu-rename"), &mut items),
+            &item("reveal", fl!("menu-reveal"), &mut items),
             &separator(),
-            &item("print", fl!("menu-print")),
+            &item("export", fl!("menu-export"), &mut items),
+            &separator(),
+            &item("print", fl!("menu-print"), &mut items),
         ],
     )?;
     let copy = standard(
@@ -344,80 +369,91 @@ fn build() -> muda::Result<(Menu, Submenu)> {
         fl!("menu-copy"),
         PredefinedMenuItem::copy,
         Code::KeyC,
+        &mut items,
     );
     let paste = standard(
         "paste",
         fl!("menu-paste"),
         PredefinedMenuItem::paste,
         Code::KeyV,
+        &mut items,
     );
     let select_all = standard(
         "select-all",
         fl!("menu-select-all"),
         PredefinedMenuItem::select_all,
         Code::KeyA,
+        &mut items,
     );
     let edit = Submenu::with_items(
         fl!("menu-edit"),
         true,
         &[
-            &item("undo", fl!("menu-undo")),
-            &item("redo", fl!("menu-redo")),
+            &item("undo", fl!("menu-undo"), &mut items),
+            &item("redo", fl!("menu-redo"), &mut items),
             &separator(),
             &PredefinedMenuItem::cut(Some(&fl!("menu-cut"))),
             copy.as_ref(),
             paste.as_ref(),
             select_all.as_ref(),
             &separator(),
-            &item("find", fl!("menu-find")),
-            &item("find-next", fl!("menu-find-next")),
-            &item("find-previous", fl!("menu-find-previous")),
+            &item("find", fl!("menu-find"), &mut items),
+            &item("find-next", fl!("menu-find-next"), &mut items),
+            &item("find-previous", fl!("menu-find-previous"), &mut items),
         ],
     )?;
     let view = Submenu::with_items(
         fl!("menu-view"),
         true,
         &[
-            &item("hide-sidebar", fl!("menu-hide-sidebar")),
-            &item("thumbnails", fl!("menu-thumbnails")),
-            &item("contents", fl!("menu-contents")),
-            &item("notes", fl!("menu-notes")),
-            &item("bookmarks", fl!("menu-bookmarks")),
+            &item("hide-sidebar", fl!("menu-hide-sidebar"), &mut items),
+            &item("thumbnails", fl!("menu-thumbnails"), &mut items),
+            &item("contents", fl!("menu-contents"), &mut items),
+            &item("notes", fl!("menu-notes"), &mut items),
+            &item("bookmarks", fl!("menu-bookmarks"), &mut items),
             &separator(),
-            &item("zoom-in", fl!("menu-zoom-in")),
-            &item("zoom-out", fl!("menu-zoom-out")),
-            &item("actual-size", fl!("menu-actual-size")),
-            &item("zoom-to-fit", fl!("menu-zoom-to-fit")),
+            &item("zoom-in", fl!("menu-zoom-in"), &mut items),
+            &item("zoom-out", fl!("menu-zoom-out"), &mut items),
+            &item("actual-size", fl!("menu-actual-size"), &mut items),
+            &item("zoom-to-fit", fl!("menu-zoom-to-fit"), &mut items),
             &separator(),
-            &item("inspector", fl!("menu-inspector")),
-            &item("slideshow", fl!("menu-slideshow")),
+            &item("inspector", fl!("menu-inspector"), &mut items),
+            &item("slideshow", fl!("menu-slideshow"), &mut items),
             &PredefinedMenuItem::fullscreen(Some(&fl!("menu-full-screen"))),
+            &separator(),
+            &item(
+                "customize-toolbar",
+                fl!("menu-customize-toolbar"),
+                &mut items,
+            ),
         ],
     )?;
     let go = Submenu::with_items(
         fl!("menu-go"),
         true,
         &[
-            &item("back", fl!("menu-back")),
-            &item("forward", fl!("menu-forward")),
+            &item("back", fl!("menu-back"), &mut items),
+            &item("forward", fl!("menu-forward"), &mut items),
             &separator(),
-            &item("next-page", fl!("menu-next-page")),
-            &item("previous-page", fl!("menu-previous-page")),
-            &item("go-to-page", fl!("menu-go-to-page")),
+            &item("first-page", fl!("menu-first-page"), &mut items),
+            &item("previous-page", fl!("menu-previous-page"), &mut items),
+            &item("next-page", fl!("menu-next-page"), &mut items),
+            &item("last-page", fl!("menu-last-page"), &mut items),
+            &item("go-to-page", fl!("menu-go-to-page"), &mut items),
             &separator(),
-            &item("bookmark", fl!("menu-bookmark")),
+            &item("bookmark", fl!("menu-bookmark"), &mut items),
         ],
     )?;
     let tools = Submenu::with_items(
         fl!("menu-tools"),
         true,
         &[
-            &item("markup", fl!("menu-markup")),
+            &item("markup", fl!("menu-markup"), &mut items),
             &separator(),
-            &item("rotate-left", fl!("menu-rotate-left")),
-            &item("rotate-right", fl!("menu-rotate-right")),
-            &item("crop", fl!("menu-crop")),
-            &item("adjust-color", fl!("menu-adjust-color")),
+            &item("rotate-left", fl!("menu-rotate-left"), &mut items),
+            &item("rotate-right", fl!("menu-rotate-right"), &mut items),
+            &item("crop", fl!("menu-crop"), &mut items),
+            &item("adjust-color", fl!("menu-adjust-color"), &mut items),
         ],
     )?;
     let window = Submenu::with_items(
@@ -427,19 +463,25 @@ fn build() -> muda::Result<(Menu, Submenu)> {
             &PredefinedMenuItem::minimize(Some(&fl!("menu-minimize"))),
             &PredefinedMenuItem::maximize(Some(&fl!("menu-zoom"))),
             &separator(),
-            &item("previous-tab", fl!("menu-previous-tab")),
-            &item("next-tab", fl!("menu-next-tab")),
+            &item("previous-tab", fl!("menu-previous-tab"), &mut items),
+            &item("next-tab", fl!("menu-next-tab"), &mut items),
             &separator(),
             &PredefinedMenuItem::bring_all_to_front(Some(&fl!("menu-bring-all-to-front"))),
         ],
     )?;
+    let help = Submenu::with_items(
+        fl!("menu-help"),
+        true,
+        &[&item("tips", fl!("reading-tips"), &mut items)],
+    )?;
     let menu = Menu::new();
-    for submenu in [&app, &file, &edit, &view, &go, &tools, &window] {
+    for submenu in [&app, &file, &edit, &view, &go, &tools, &window, &help] {
         menu.append(submenu)?;
     }
     add_key_only_tab_items(&window)?;
-    CLOSE_ITEM.with_borrow_mut(|item| *item = Some(close));
-    Ok((menu, window))
+    CLOSE_ITEM.with_borrow_mut(|slot| *slot = Some(close));
+    ITEMS.with_borrow_mut(|slot| *slot = items);
+    Ok((menu, window, help))
 }
 
 const KEY_ONLY_PREFIX: &str = "Cove tab key ";
@@ -506,6 +548,109 @@ fn configure_native_tab_items() {
     }
 }
 
+/// Live Menu Bar availability derived from the active window and document.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MenuState {
+    pub has_window: bool,
+    pub multiple_tabs: bool,
+    pub settings_open: bool,
+    pub save: bool,
+    pub rename: bool,
+    pub reveal: bool,
+    pub export: bool,
+    pub print: bool,
+    pub undo: bool,
+    pub redo: bool,
+    pub find: bool,
+    pub find_steps: bool,
+    pub hide_sidebar: bool,
+    pub thumbnails: bool,
+    pub contents: bool,
+    pub notes: bool,
+    pub bookmarks: bool,
+    pub zoom: bool,
+    pub inspector: bool,
+    pub slideshow: bool,
+    pub customize_toolbar: bool,
+    pub history: bool,
+    pub pages: bool,
+    pub go_to_page: bool,
+    pub bookmark: bool,
+    pub markup: bool,
+    pub rotate: bool,
+    pub crop: bool,
+    pub adjust_color: bool,
+    pub tips: bool,
+}
+
+impl MenuState {
+    pub fn enabled_for(self, id: &str) -> bool {
+        if self.settings_open {
+            return matches!(
+                id,
+                "settings" | "quit" | "new-window" | "open" | "close" | "close-whole-window"
+            );
+        }
+        match id {
+            "settings" | "quit" | "new-window" | "new-tab" | "open" => true,
+            "close" => self.has_window,
+            "close-whole-window" => self.has_window && self.multiple_tabs,
+            "previous-tab" | "next-tab" => self.has_window && self.multiple_tabs,
+            "save" => self.save,
+            "rename" => self.rename,
+            "reveal" => self.reveal,
+            "export" => self.export,
+            "print" => self.print,
+            "undo" => self.undo,
+            "redo" => self.redo,
+            "find" => self.find,
+            "find-next" | "find-previous" => self.find_steps,
+            "hide-sidebar" => self.hide_sidebar,
+            "thumbnails" => self.thumbnails,
+            "contents" => self.contents,
+            "notes" => self.notes,
+            "bookmarks" => self.bookmarks,
+            "zoom-in" | "zoom-out" | "actual-size" | "zoom-to-fit" => self.zoom,
+            "inspector" => self.inspector,
+            "slideshow" => self.slideshow,
+            "customize-toolbar" => self.customize_toolbar,
+            "back" | "forward" => self.history,
+            "first-page" | "previous-page" | "next-page" | "last-page" => self.pages,
+            "go-to-page" => self.go_to_page,
+            "bookmark" => self.bookmark,
+            "markup" => self.markup,
+            "rotate-left" | "rotate-right" => self.rotate,
+            "crop" => self.crop,
+            "adjust-color" => self.adjust_color,
+            "tips" => self.tips,
+            _ => self.has_window,
+        }
+    }
+}
+
+fn set_close_whole_window_visible(visible: bool) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSEventModifierFlags;
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let Some(file) = native::file_menu(mtm) else {
+        return;
+    };
+    let title = crate::fl!("menu-close-whole-window");
+    for item in file.itemArray().iter() {
+        let same_title = item.title().to_string() == title;
+        let has_shift = item
+            .keyEquivalentModifierMask()
+            .contains(NSEventModifierFlags::Shift);
+        if same_title && has_shift {
+            item.setHidden(!visible);
+            break;
+        }
+    }
+}
+
 pub fn set_close_tab_label(multiple: bool) {
     CLOSE_ITEM.with_borrow(|slot| {
         if let Some(item) = slot {
@@ -516,6 +661,19 @@ pub fn set_close_tab_label(multiple: bool) {
             };
             if item.text() != label {
                 item.set_text(label);
+            }
+        }
+    });
+    set_close_whole_window_visible(multiple);
+}
+
+pub fn sync_menu_state(state: MenuState) {
+    set_close_tab_label(state.multiple_tabs);
+    ITEMS.with_borrow(|items| {
+        for (&id, item) in items {
+            let enabled = state.enabled_for(id);
+            if item.is_enabled() != enabled {
+                item.set_enabled(enabled);
             }
         }
     });
@@ -592,6 +750,9 @@ mod reading_bar_menu_tests {
             ("open", Action::Open),
             ("settings", Action::Settings),
             ("close", Action::CloseWindow),
+            ("save", Action::Save),
+            ("rename", Action::Rename),
+            ("reveal", Action::RevealInFinder),
             ("zoom-in", Action::ZoomIn),
             ("zoom-out", Action::ZoomOut),
             ("actual-size", Action::ActualSize),
@@ -599,8 +760,45 @@ mod reading_bar_menu_tests {
             ("find-next", Action::FindNext),
             ("find-previous", Action::FindPrevious),
             ("go-to-page", Action::GoToPage),
+            ("first-page", Action::FirstPage),
+            ("last-page", Action::LastPage),
+            ("customize-toolbar", Action::CustomizeToolbar),
+            ("tips", Action::Tips),
         ] {
             assert!(ACTIONS.contains(&(identifier, command)), "{identifier}");
         }
+    }
+
+    #[test]
+    fn menu_state_disables_inapplicable_items_and_guards_settings() {
+        let settings = MenuState {
+            has_window: true,
+            settings_open: true,
+            rotate: true,
+            crop: true,
+            ..Default::default()
+        };
+        assert!(settings.enabled_for("settings"));
+        assert!(settings.enabled_for("quit"));
+        assert!(settings.enabled_for("close"));
+        assert!(!settings.enabled_for("rotate-right"));
+        assert!(!settings.enabled_for("crop"));
+        assert!(!settings.enabled_for("find"));
+
+        let single_tab = MenuState {
+            has_window: true,
+            multiple_tabs: false,
+            ..Default::default()
+        };
+        assert!(single_tab.enabled_for("close"));
+        assert!(!single_tab.enabled_for("close-whole-window"));
+        assert!(!single_tab.enabled_for("next-tab"));
+
+        let no_windows = MenuState::default();
+        assert!(no_windows.enabled_for("settings"));
+        assert!(no_windows.enabled_for("new-tab"));
+        assert!(no_windows.enabled_for("open"));
+        assert!(!no_windows.enabled_for("close"));
+        assert!(!no_windows.enabled_for("print"));
     }
 }

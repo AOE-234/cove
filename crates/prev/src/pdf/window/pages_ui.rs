@@ -30,7 +30,7 @@ use crate::ui::{self, Icon, Type, style};
 /// Pages copied with Ctrl+C, as a PDF, for pasting into any window.
 static CLIPBOARD: Mutex<Option<(Arc<Vec<u8>>, usize)>> = Mutex::new(None);
 
-fn clipboard() -> Option<(Arc<Vec<u8>>, usize)> {
+pub(super) fn clipboard() -> Option<(Arc<Vec<u8>>, usize)> {
     CLIPBOARD.lock().ok()?.clone()
 }
 
@@ -111,6 +111,22 @@ pub enum ExportMessage {
     Done(Result<String, String>),
 }
 
+/// A single accepted file/image page-insertion request with its own target gap.
+pub(super) struct PendingInsert {
+    id: u64,
+    base_map: u64,
+    gap: Option<usize>,
+    ready: Option<Result<Vec<Vec<u8>>, String>>,
+}
+
+/// An insertion currently running on the PDF worker thread.
+pub(super) struct ActiveInsert {
+    id: u64,
+    gap: usize,
+    pages_before: usize,
+    base_map: u64,
+}
+
 impl PdfWindow {
     pub fn set_modifiers(&mut self, modifiers: Modifiers) {
         self.modifiers = modifiers;
@@ -137,19 +153,23 @@ impl PdfWindow {
         }
     }
 
-    /// The size for pages made from images inserted at `insert_at`: that
+    /// The size for pages made from images inserted at `gap`: that
     /// of the page before it, else the first, else Letter.
-    fn image_page_size(&self) -> prev_pdf::geometry::Size {
+    fn image_page_size_at(&self, gap: Option<usize>) -> prev_pdf::geometry::Size {
         let Some(viewer) = self.viewer() else {
             return prev_pdf::geometry::Size::new(612.0, 792.0);
         };
-        let at = self.insert_at.unwrap_or_else(|| viewer.insertion_point());
+        let at = gap.unwrap_or_else(|| viewer.insertion_point());
         let sizes = &viewer.info.page_sizes;
         sizes
             .get(at.saturating_sub(1))
             .or(sizes.first())
             .copied()
             .unwrap_or(prev_pdf::geometry::Size::new(612.0, 792.0))
+    }
+
+    pub(super) fn page_commands_wait(&self) -> bool {
+        self.viewer().is_some_and(PdfViewer::page_change_pending)
     }
 
     pub(super) fn page_action(&mut self, action: PageAction) -> Task<Message> {
@@ -170,11 +190,9 @@ impl PdfWindow {
                 | PageAction::RotateLeft
                 | PageAction::RotateRight
         );
-        // Wait for the new page map before reusing the live pinned targets.
-        if changes_pages
-            && self.page_tools_pinned
-            && self.viewer().is_some_and(PdfViewer::page_change_pending)
-        {
+        // Extracting a page also uses the worker's page numbering. Copy and
+        // mutations must all wait for the window to receive the new page map.
+        if self.page_commands_wait() {
             return Task::none();
         }
         // The page worker will rebuild annotation positions. Settle the
@@ -281,9 +299,22 @@ impl PdfWindow {
         }
     }
 
-    /// Reads chosen or dropped PDFs, and images as pages of their own, to
-    /// insert at `insert_at`, else after the selected pages.
+    /// Reads chosen PDFs, and images as pages of their own, to insert after
+    /// the current selected pages without stealing a pending drop's marker.
     pub fn insert_files(&mut self, paths: Vec<PathBuf>) -> Task<Message> {
+        let gap = self.viewer().map(PdfViewer::insertion_point);
+        self.insert_files_at(paths, gap)
+    }
+
+    /// Reads dropped PDFs and images to insert at a dedicated `gap`.
+    pub(super) fn insert_files_at(
+        &mut self,
+        paths: Vec<PathBuf>,
+        gap: Option<usize>,
+    ) -> Task<Message> {
+        let Some(map) = self.insertion_map() else {
+            return Task::none();
+        };
         let paths: Vec<(PathBuf, Option<prev_image::ImageFormat>)> = paths
             .into_iter()
             .filter_map(|path| match crate::filetype::detect_path(&path) {
@@ -295,7 +326,8 @@ impl PdfWindow {
         if paths.is_empty() {
             return Task::none();
         }
-        let size = self.image_page_size();
+        let id = self.queue_pending_insert(map, gap);
+        let size = self.image_page_size_at(gap);
         Task::perform(
             spawn(move || {
                 paths
@@ -313,17 +345,26 @@ impl PdfWindow {
                     })
                     .collect::<Result<Vec<_>, String>>()
             }),
-            |result| {
+            move |result| {
                 Message::InsertRead(
+                    id,
                     result.unwrap_or_else(|_| Err(crate::fl!("pages-reading-stopped"))),
                 )
             },
         )
     }
 
-    /// Inserts `images` as pages of their own at `insert_at`.
-    pub fn insert_images(&mut self, images: Vec<prev_pdf::engine::Bitmap>) -> Task<Message> {
-        let size = self.image_page_size();
+    /// Inserts `images` as pages of their own at a dedicated `gap`.
+    pub(super) fn insert_images_at(
+        &mut self,
+        images: Vec<prev_pdf::engine::Bitmap>,
+        gap: Option<usize>,
+    ) -> Task<Message> {
+        let Some(map) = self.insertion_map() else {
+            return Task::none();
+        };
+        let id = self.queue_pending_insert(map, gap);
+        let size = self.image_page_size_at(gap);
         Task::perform(
             spawn(move || {
                 images
@@ -331,35 +372,140 @@ impl PdfWindow {
                     .map(|image| image_page(image, size))
                     .collect::<Result<Vec<_>, String>>()
             }),
-            |result| {
+            move |result| {
                 Message::InsertRead(
+                    id,
                     result.unwrap_or_else(|_| Err(crate::fl!("pages-reading-stopped"))),
                 )
             },
         )
     }
 
-    pub(super) fn insert_read(&mut self, result: Result<Vec<Vec<u8>>, String>) -> Task<Message> {
-        let documents = match result {
-            Ok(documents) => documents,
-            Err(error) => {
-                self.notice = Some(crate::fl!("pages-read-failed", error = error));
-                return Task::none();
+    fn queue_pending_insert(&mut self, base_map: u64, gap: Option<usize>) -> u64 {
+        let id = self.next_insert_id;
+        self.next_insert_id = self.next_insert_id.wrapping_add(1).max(1);
+        self.insert_at = gap;
+        self.pending_inserts.push(PendingInsert {
+            id,
+            base_map,
+            gap,
+            ready: None,
+        });
+        id
+    }
+
+    fn insertion_map(&mut self) -> Option<u64> {
+        if self.page_commands_wait() {
+            return None;
+        }
+        self.viewer().map(PdfViewer::page_map)
+    }
+
+    pub(super) fn cancel_pending_insert(&mut self, id: u64) {
+        self.pending_inserts.retain(|pending| pending.id != id);
+        if self.pending_inserts.is_empty() {
+            self.insert_at = None;
+        }
+    }
+
+    pub(super) fn insert_read(
+        &mut self,
+        id: u64,
+        result: Result<Vec<Vec<u8>>, String>,
+    ) -> Task<Message> {
+        let Some(pending) = self
+            .pending_inserts
+            .iter_mut()
+            .find(|pending| pending.id == id)
+        else {
+            return Task::none();
+        };
+        pending.ready = Some(result);
+        self.drain_pending_inserts()
+    }
+
+    /// Reconciles queued insertion gaps after a worker page change finishes,
+    /// then starts the next ready insertion if any.
+    pub(super) fn after_viewer_update(&mut self) -> Task<Message> {
+        let Some((pending_change, new_count, new_map)) = self.viewer().map(|viewer| {
+            (
+                viewer.page_change_pending(),
+                viewer.page_count(),
+                viewer.page_map(),
+            )
+        }) else {
+            return Task::none();
+        };
+        if pending_change {
+            return Task::none();
+        }
+        if let Some(active) = self.active_insert.take() {
+            let delta = new_count.saturating_sub(active.pages_before);
+            for pending in &mut self.pending_inserts {
+                if pending.base_map == active.base_map {
+                    if let Some(gap) = pending.gap.as_mut()
+                        && (*gap > active.gap || (*gap == active.gap && pending.id > active.id))
+                    {
+                        *gap += delta;
+                    }
+                    pending.base_map = new_map;
+                }
             }
-        };
-        let insert_at = self.insert_at.take();
-        let commit = self.commit_typing();
-        let Some(viewer) = self.viewer_mut() else {
-            return commit;
-        };
-        // Each goes in front of the next, so insert the last first.
-        let at = insert_at.unwrap_or_else(|| viewer.insertion_point());
-        let tasks: Vec<_> = documents
-            .into_iter()
-            .rev()
-            .map(|bytes| viewer.insert_document(at, Arc::new(bytes)))
-            .collect();
-        Task::batch([commit, self.viewer_task(Task::batch(tasks))])
+        }
+        self.drain_pending_inserts()
+    }
+
+    fn drain_pending_inserts(&mut self) -> Task<Message> {
+        if self.rename_in_progress()
+            || self.active_insert.is_some()
+            || self.viewer().is_none_or(PdfViewer::page_change_pending)
+        {
+            return Task::none();
+        }
+        let current_map = self.viewer().unwrap().page_map();
+        let before_len = self.pending_inserts.len();
+        self.pending_inserts
+            .retain(|pending| pending.ready.is_none() || pending.base_map == current_map);
+        if self.pending_inserts.len() < before_len {
+            self.notice = Some(crate::fl!("pages-insert-cancelled"));
+        }
+        while let Some(pos) = self
+            .pending_inserts
+            .iter()
+            .position(|pending| pending.ready.is_some())
+        {
+            let pending = self.pending_inserts.remove(pos);
+            if self.pending_inserts.is_empty() {
+                self.insert_at = None;
+            }
+            let result = pending.ready.expect("checked ready");
+            let documents = match result {
+                Ok(documents) => documents,
+                Err(error) => {
+                    self.notice = Some(crate::fl!("pages-read-failed", error = error));
+                    continue;
+                }
+            };
+            let commit = self.commit_typing();
+            let (pages_before, at, base_map, task) = {
+                let viewer = self.viewer_mut().unwrap();
+                let pages_before = viewer.page_count();
+                let at = pending
+                    .gap
+                    .map_or_else(|| viewer.insertion_point(), |gap| gap.min(pages_before));
+                let base_map = viewer.page_map();
+                let task = viewer.insert_documents(at, documents);
+                (pages_before, at, base_map, task)
+            };
+            self.active_insert = Some(ActiveInsert {
+                id: pending.id,
+                gap: at,
+                pages_before,
+                base_map,
+            });
+            return Task::batch([commit, self.viewer_task(task)]);
+        }
+        Task::none()
     }
 
     /// Whether a drop lands inside the thumbnails viewport. The toolbar
@@ -376,6 +522,9 @@ impl PdfWindow {
     // Thumbnails.
 
     pub(super) fn thumbnail_pressed(&mut self, page: usize) -> Task<Message> {
+        if self.page_commands_wait() {
+            return Task::none();
+        }
         let modifiers = self.modifiers;
         self.pages_focus = true;
         self.search_focused = false;
@@ -460,6 +609,9 @@ impl PdfWindow {
         else {
             return Task::none();
         };
+        if self.page_commands_wait() {
+            return Task::none();
+        }
         let commit = self.commit_typing();
         let pages = drag.pages;
         let Some(viewer) = self.viewer() else {
@@ -499,6 +651,9 @@ impl PdfWindow {
         let Some(drag) = self.thumbnail_drag.take() else {
             return Task::none();
         };
+        if self.page_commands_wait() {
+            return Task::none();
+        }
         let gap = self.reorder_gap(&drag);
         match gap {
             Some(gap) => {
@@ -712,6 +867,9 @@ impl PdfWindow {
     }
 
     pub(super) fn apply_redactions(&mut self) -> Task<Message> {
+        if self.page_commands_wait() {
+            return Task::none();
+        }
         self.redact_confirm = false;
         // The original must not survive as a version either.
         self.original_kept = true;

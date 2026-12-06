@@ -22,32 +22,66 @@ pub fn tone(theme: &Theme, light: u32, dark: u32) -> Color {
     Color::from_rgb8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
 pub fn paper(theme: &Theme) -> container::Style {
-    container::Style::default().background(tone(theme, 0xf8f4ee, 0x24201d))
+    container::Style::default().background(tone(theme, 0xf7f8f9, 0x222326))
+}
+pub fn canvas(theme: &Theme) -> container::Style {
+    container::Style::default().background(tone(theme, 0xf2f3f5, 0x1a1b1d))
+}
+pub fn reading_page(theme: &Theme) -> container::Style {
+    container::Style::default().background(tone(theme, 0xfbfaf8, 0x1e1f22))
 }
 pub fn ink(theme: &Theme) -> Color {
-    tone(theme, 0x6f6157, 0xa99a8d)
+    tone(theme, 0x5a6069, 0xa4a9b4)
 }
 pub fn muted(theme: &Theme) -> Color {
-    tone(theme, 0x9a8b7e, 0x8d7f73)
+    tone(theme, 0xa3a8b0, 0x5e626b)
 }
-/// Subtle informational text on the bar's paper (page subtitle, menu heading),
-/// shifted just past 4.5:1 along the muted-to-ink hue line.
+pub fn disabled_ink(theme: &Theme) -> Color {
+    muted(theme)
+}
+/// Subtle informational text on the bar's chrome (page subtitle, menu heading),
+/// meeting WCAG AA (>= 4.5:1) in both light and dark modes.
 pub fn paper_hint(theme: &Theme) -> Color {
-    tone(theme, 0x7b6d62, 0x948579)
+    tone(theme, 0x676d76, 0x8e94a0)
 }
 /// Subtle informational text on a search field (placeholder, ⌘F hint, match
-/// count), shifted just past 4.5:1 along the muted-to-ink hue line.
+/// count), meeting WCAG AA (>= 4.5:1) on the recessed field well.
 pub fn field_hint(theme: &Theme) -> Color {
-    tone(theme, 0x73655b, 0xa39588)
+    tone(theme, 0x60666f, 0x9ca2ae)
 }
 pub fn title(theme: &Theme) -> Color {
-    tone(theme, 0x3d342e, 0xf1e7dd)
+    tone(theme, 0x1c1e21, 0xf2f3f5)
 }
 pub fn field(theme: &Theme) -> Color {
-    tone(theme, 0xefe7dd, 0x332f2d)
+    tone(theme, 0xeceef0, 0x313338)
 }
-/// Search's faint one-point outline, as in the locked mock: the bar's
-/// icon ink at 14% in light and 18% in dark.
+pub fn hairline(theme: &Theme) -> Color {
+    tone(theme, 0xdfe1e5, 0x3b3e45)
+}
+pub fn active_ink(theme: &Theme) -> Color {
+    tone(theme, 0x9e4229, 0xe88b6d)
+}
+pub fn cta_fill(theme: &Theme, status: button::Status) -> Color {
+    match status {
+        button::Status::Hovered => tone(theme, 0xa3462d, 0xc65d41),
+        button::Status::Pressed => tone(theme, 0x923d26, 0xa5482f),
+        _ => tone(theme, 0xb55035, 0xb85237),
+    }
+}
+pub fn selection_fill(theme: &Theme) -> Color {
+    tone(theme, 0xf2d2c6, 0x5c362a)
+}
+pub fn search_match(theme: &Theme, current: bool) -> Color {
+    if current {
+        tone(theme, 0xf0cb69, 0x7c5f24)
+    } else {
+        tone(theme, 0xf5e5b8, 0x4c3f23)
+    }
+}
+pub fn search_match_ink(theme: &Theme) -> Color {
+    tone(theme, 0x1c1e21, 0xffffff)
+}
+/// Search's faint one-point outline: neutral ink at 14% in light and 18% in dark.
 pub fn search_outline(theme: &Theme) -> Color {
     let dark = theme.extended_palette().is_dark;
     Color {
@@ -55,12 +89,12 @@ pub fn search_outline(theme: &Theme) -> Color {
         ..ink(theme)
     }
 }
-/// Search's focused coral ring: the bar's accent at 78% in light and 85% in dark.
+/// Search's focused terracotta ring: 65% in light and 75% in dark.
 pub fn search_focus_ring(theme: &Theme) -> Color {
     let dark = theme.extended_palette().is_dark;
     Color {
-        a: if dark { 0.85 } else { 0.78 },
-        ..accent(theme)
+        a: if dark { 0.75 } else { 0.65 },
+        ..tone(theme, 0xb55035, 0xe88b6d)
     }
 }
 pub fn search_input_style(theme: &iced::Theme, status: text_input::Status) -> text_input::Style {
@@ -84,11 +118,11 @@ pub fn scrolled_edge(theme: &Theme, shown: f32) -> Color {
     }
 }
 pub fn tab_well(theme: &Theme) -> Color {
-    tone(theme, 0xefe7dd, 0x1b1816)
+    tone(theme, 0xe8eaed, 0x161719)
 }
 
 pub fn tab_active(theme: &Theme) -> Color {
-    tone(theme, 0xf8f4ee, 0x332f2d)
+    tone(theme, 0xf7f8f9, 0x2b2d31)
 }
 
 pub fn tab_outline(theme: &Theme) -> Color {
@@ -116,7 +150,7 @@ pub fn name_font() -> iced::Font {
 }
 
 pub fn accent(theme: &Theme) -> Color {
-    tone(theme, 0xb8573b, 0xe8805f)
+    tone(theme, 0xa6462b, 0xe88b6d)
 }
 
 /// Roboto Flex at weight 600, cut from the bundled variable font, so the
@@ -474,8 +508,8 @@ pub fn hover_after<'a, M: 'a>(
             .padding([5, 9])
             .style(|theme| {
                 container::Style::default()
-                    .background(tone(theme, 0x3d342e, 0x4a4038))
-                    .color(Color::from_rgb8(251, 247, 241))
+                    .background(tone(theme, 0x1c1e21, 0x313338))
+                    .color(Color::from_rgb8(0xf7, 0xf8, 0xf9))
                     .border(iced::border::rounded(7))
             }),
         tooltip::Position::Bottom,
@@ -689,9 +723,9 @@ fn reading_glyph<'a, M: Clone + 'a>(
             let disabled = !enabled && status == button::Status::Disabled;
             button::Style {
                 text_color: if disabled {
-                    tone(theme, 0xc9bcb0, 0x5c524a)
+                    disabled_ink(theme)
                 } else if active {
-                    tone(theme, 0x9a4027, 0xf0947a)
+                    active_ink(theme)
                 } else {
                     ink(theme)
                 },
@@ -786,17 +820,17 @@ pub(crate) struct GhostColors {
 pub(crate) fn drag_ghost_colors(theme: &Theme) -> GhostColors {
     let dark = theme.extended_palette().is_dark;
     GhostColors {
-        border: tone(theme, 0x3d342e, 0xffffff).scale_alpha(0.14),
-        back: tone(theme, 0xfffdfa, 0x3a3330),
+        border: tone(theme, 0x1c1e21, 0xffffff).scale_alpha(0.14),
+        back: tone(theme, 0xffffff, 0x2b2d31),
         shadow: if dark {
             Color::BLACK.scale_alpha(0.55)
         } else {
-            Color::from_rgba8(50, 34, 26, 0.28)
+            Color::BLACK.scale_alpha(0.18)
         },
         blur: if dark { 18. } else { 16. },
         accent: accent(theme),
         ring: crate::ui::Scheme::of(theme).chrome,
-        count: tone(theme, 0xffffff, 0x2a1308),
+        count: tone(theme, 0xffffff, 0x1a1b1d),
     }
 }
 
@@ -805,8 +839,8 @@ pub(crate) fn sidebar_row_style(t: &Theme, status: button::Status, current: bool
         choice_style(t, status, true).background
     } else {
         match status {
-            button::Status::Hovered => Some(tone(t, 0xede3d9, 0x3a3330).into()),
-            button::Status::Pressed => Some(tone(t, 0xe5d9cc, 0x443b36).into()),
+            button::Status::Hovered => Some(tone(t, 0xe5e7ea, 0x36383e).into()),
+            button::Status::Pressed => Some(tone(t, 0xdcdfe4, 0x3f4248).into()),
             _ => None,
         }
     };
@@ -825,13 +859,13 @@ pub(crate) fn search_drop_surface(t: &Theme, scale: BarScale) -> container::Styl
         .border(
             iced::border::rounded(scale.points(8.) + 6.)
                 .width(1.)
-                .color(tone(t, 0xe4d9ce, 0x51463e)),
+                .color(hairline(t)),
         )
         .shadow(iced::Shadow {
             color: if dark {
                 Color::BLACK.scale_alpha(0.40)
             } else {
-                Color::from_rgba8(50, 34, 26, 0.14)
+                Color::BLACK.scale_alpha(0.12)
             },
             offset: iced::Vector::new(0., 3.),
             blur_radius: if dark { 12. } else { 10. },
@@ -842,17 +876,17 @@ pub fn choice_style(t: &Theme, s: button::Status, selected: bool) -> button::Sty
     use button::Status::*;
     button::Style {
         background: match (selected, s) {
-            (true, Hovered) => Some(tone(t, 0xf0d3c6, 0x47312a).into()),
-            (true, Pressed) => Some(tone(t, 0xeac8b9, 0x523830).into()),
-            (true, _) => Some(tone(t, 0xf4ddd3, 0x3d2a22).into()),
-            (false, Hovered) => Some(field(t).into()),
-            (false, Pressed) => Some(tone(t, 0xe6dccf, 0x3d3835).into()),
+            (true, Hovered) => Some(tone(t, 0xdcdfe4, 0x3f4249).into()),
+            (true, Pressed) => Some(tone(t, 0xd3d7dd, 0x474b53).into()),
+            (true, _) => Some(tone(t, 0xe5e7eb, 0x36393f).into()),
+            (false, Hovered) => Some(tone(t, 0xe5e7ea, 0x36383e).into()),
+            (false, Pressed) => Some(tone(t, 0xdcdfe4, 0x3f4248).into()),
             (false, _) => None,
         },
         text_color: if s == button::Status::Disabled {
-            tone(t, 0xc9bcb0, 0x5c524a)
+            disabled_ink(t)
         } else if selected {
-            tone(t, 0x9a4027, 0xf0947a)
+            active_ink(t)
         } else {
             ink(t)
         },
@@ -865,15 +899,15 @@ pub(crate) fn menu_row_style(t: &Theme, status: button::Status, open: bool) -> b
     use button::Status::*;
     let fill = match status {
         Disabled => None,
-        Pressed => Some(tone(t, 0xe5d7c8, 0x4b4039)),
-        Hovered => Some(tone(t, 0xf0e6db, 0x3f3631)),
-        Active if open => Some(tone(t, 0xf0e6db, 0x3f3631)),
+        Pressed => Some(tone(t, 0xdcdfe4, 0x3f4248)),
+        Hovered => Some(tone(t, 0xe5e7ea, 0x36383e)),
+        Active if open => Some(tone(t, 0xe5e7ea, 0x36383e)),
         Active => None,
     };
     button::Style {
         background: fill.map(Into::into),
         text_color: if status == Disabled {
-            tone(t, 0xc9bcb0, 0x5c524a)
+            disabled_ink(t)
         } else if fill.is_some() {
             title(t)
         } else {
@@ -887,16 +921,16 @@ pub(crate) fn menu_row_style(t: &Theme, status: button::Status, open: bool) -> b
 pub(crate) fn segment_style(t: &Theme, status: button::Status, chosen: bool) -> button::Style {
     use button::Status::*;
     let fill = match (chosen, status) {
-        (true, Pressed) => Some(tone(t, 0xf7f1ea, 0x4d3f36)),
-        (true, _) => Some(tone(t, 0xfffdfa, 0x44372f)),
-        (false, Pressed) => Some(tone(t, 0xddd1c3, 0x474038)),
-        (false, Hovered) => Some(tone(t, 0xe6dccf, 0x3d3835)),
+        (true, Pressed) => Some(tone(t, 0xf2f3f5, 0x454952)),
+        (true, _) => Some(tone(t, 0xffffff, 0x3b3e45)),
+        (false, Pressed) => Some(tone(t, 0xdcdfe4, 0x36383e)),
+        (false, Hovered) => Some(tone(t, 0xe5e7ea, 0x2e3036)),
         (false, _) => None,
     };
     button::Style {
         background: fill.map(Into::into),
         text_color: if chosen {
-            tone(t, 0x9a4027, 0xf0947a)
+            active_ink(t)
         } else if fill.is_some() {
             title(t)
         } else {
@@ -905,7 +939,11 @@ pub(crate) fn segment_style(t: &Theme, status: button::Status, chosen: bool) -> 
         border: iced::border::rounded(7),
         shadow: if chosen {
             iced::Shadow {
-                color: Color::from_rgba8(50, 34, 26, 0.10),
+                color: Color::BLACK.scale_alpha(if t.extended_palette().is_dark {
+                    0.22
+                } else {
+                    0.08
+                }),
                 offset: iced::Vector::new(0., 1.),
                 blur_radius: 2.,
             }
@@ -916,21 +954,21 @@ pub(crate) fn segment_style(t: &Theme, status: button::Status, chosen: bool) -> 
     }
 }
 
-pub(crate) fn menu_fill(t: &Theme) -> Color {
-    tone(t, 0xfffdfa, 0x302a26)
+pub fn menu_fill(t: &Theme) -> Color {
+    tone(t, 0xffffff, 0x2b2d31)
 }
 
 pub(crate) fn menu_surface(t: &Theme) -> container::Style {
     container::Style::default()
         .background(menu_fill(t))
         .color(ink(t))
-        .border(
-            iced::border::rounded(12)
-                .width(1)
-                .color(tone(t, 0xe4d9ce, 0x51463e)),
-        )
+        .border(iced::border::rounded(12).width(1).color(hairline(t)))
         .shadow(iced::Shadow {
-            color: Color::from_rgba8(50, 34, 26, 0.18),
+            color: Color::BLACK.scale_alpha(if t.extended_palette().is_dark {
+                0.45
+            } else {
+                0.14
+            }),
             offset: iced::Vector::new(0., 4.),
             blur_radius: 12.,
         })
@@ -1042,7 +1080,7 @@ pub fn document_search<'a, M: Clone + 'a>(
                         .border(
                             iced::border::rounded(8)
                                 .width(1)
-                                .color(Color::from_rgba8(90, 60, 40, 0.07)),
+                                .color(search_outline(theme)),
                         )
                 }),
             crate::fl!("markdown-search"),
@@ -1140,9 +1178,13 @@ fn fit_filename(content: &str, mut fits: impl FnMut(&str) -> bool, suffix_first:
 
 pub(crate) fn note_ghost_surface(theme: &Theme) -> container::Style {
     let mut style = menu_surface(theme);
-    style.background = Some(menu_fill(theme).scale_alpha(0.92).into());
+    style.background = Some(menu_fill(theme).scale_alpha(0.94).into());
     style.shadow = iced::Shadow {
-        color: Color::from_rgba8(50, 34, 26, 0.18),
+        color: Color::BLACK.scale_alpha(if theme.extended_palette().is_dark {
+            0.45
+        } else {
+            0.14
+        }),
         offset: iced::Vector::new(0., 4.),
         blur_radius: 12.,
     };
@@ -1290,29 +1332,36 @@ mod light_icon_tests {
                 dark,
                 true,
             );
-            let paper = tone(&theme, 0xf8f4ee, 0x24201d);
-            let body = tone(&theme, 0x3d342e, 0xe3d7ca);
-            let code = tone(&theme, 0xefe7dd, 0x2d2824);
+            let bar_bg = tone(&theme, 0xf7f8f9, 0x222326);
+            let page_bg = tone(&theme, 0xfbfaf8, 0x1e1f22);
+            let body = tone(&theme, 0x2e3238, 0xe1e3e8);
+            let code = tone(&theme, 0xeceef0, 0x2b2d31);
             let well = field(&theme);
             let menu = menu_fill(&theme);
             let selected = document::selected(&theme);
-            let selection = tone(&theme, 0xedc3b3, 0x6a3b2b);
+            let selection = selection_fill(&theme);
             for (label, foreground, background) in [
-                ("body", body, paper),
-                ("heading", title(&theme), paper),
-                ("subtitle", paper_hint(&theme), paper),
-                ("outline", ink(&theme), paper),
+                ("body", body, page_bg),
+                ("heading", title(&theme), bar_bg),
+                ("subtitle", paper_hint(&theme), bar_bg),
+                ("outline", ink(&theme), bar_bg),
                 ("selected outline", document::link(&theme), selected),
-                ("link", document::link(&theme), paper),
+                ("link", document::link(&theme), page_bg),
                 ("search", field_hint(&theme), well),
-                ("code", tone(&theme, 0x3d342e, 0xe9ddd1), code),
+                ("code", body, code),
                 ("code comments", field_hint(&theme), code),
                 (
-                    "current match and apply crop",
-                    document::on_accent(&theme),
-                    accent(&theme),
+                    "primary cta",
+                    Color::WHITE,
+                    cta_fill(&theme, button::Status::Active),
                 ),
-                ("other matches", body, selected),
+                ("accent badge", document::on_accent(&theme), accent(&theme)),
+                (
+                    "current match",
+                    search_match_ink(&theme),
+                    search_match(&theme, true),
+                ),
+                ("other matches", body, search_match(&theme, false)),
                 ("table header", title(&theme), well),
                 ("menu item", ink(&theme), menu),
                 ("menu labels", document::menu_hint(&theme), menu),
@@ -1334,23 +1383,22 @@ mod light_icon_tests {
                 dark,
                 true,
             );
-            let paper_bg = tone(&theme, 0xf8f4ee, 0x24201d);
+            let bar_bg = tone(&theme, 0xf7f8f9, 0x222326);
             let field_bg = field(&theme);
-            let paper_ratio = contrast_ratio(paper_hint(&theme), paper_bg);
+            let paper_ratio = contrast_ratio(paper_hint(&theme), bar_bg);
             let field_ratio = contrast_ratio(field_hint(&theme), field_bg);
             assert!(
-                (4.5..4.7).contains(&paper_ratio),
-                "dark={dark}: paper_hint contrast {paper_ratio:.3} should be in [4.5, 4.7)"
+                (4.5..=5.5).contains(&paper_ratio),
+                "dark={dark}: paper_hint contrast {paper_ratio:.3} should be in [4.5, 5.5]"
             );
             assert!(
-                (4.5..4.7).contains(&field_ratio),
-                "dark={dark}: field_hint contrast {field_ratio:.3} should be in [4.5, 4.7)"
+                (4.5..=5.5).contains(&field_ratio),
+                "dark={dark}: field_hint contrast {field_ratio:.3} should be in [4.5, 5.5]"
             );
-            // Disabled controls keep muted unchanged.
             let expected_muted = if dark {
-                Color::from_rgb8(0x8d, 0x7f, 0x73)
+                Color::from_rgb8(0x5e, 0x62, 0x6b)
             } else {
-                Color::from_rgb8(0x9a, 0x8b, 0x7e)
+                Color::from_rgb8(0xa3, 0xa8, 0xb0)
             };
             assert_eq!(muted(&theme), expected_muted);
         }

@@ -155,7 +155,7 @@ impl PdfWindow {
                         .border(
                             iced::border::rounded(scale.points(8.))
                                 .width(1)
-                                .color(Color::from_rgba8(90, 60, 40, 0.07)),
+                                .color(bar::hairline(theme)),
                         )
                 })
         };

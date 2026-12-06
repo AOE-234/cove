@@ -205,9 +205,10 @@ impl PdfWindow {
                 tiles.into()
             };
             let hairline = || {
-                container(space()).width(Fill).height(1.).style(|theme| {
-                    container::Style::default().background(bar::tone(theme, 0xe4d9ce, 0x433a33))
-                })
+                container(space())
+                    .width(Fill)
+                    .height(1.)
+                    .style(|theme| container::Style::default().background(bar::hairline(theme)))
             };
             container(iced::widget::column![
                 hairline(),
@@ -217,9 +218,7 @@ impl PdfWindow {
             ])
             .width(Fill)
             .clip(true)
-            .style(|theme| {
-                container::Style::default().background(bar::tone(theme, 0xfffdfa, 0x302a26))
-            })
+            .style(|theme| container::Style::default().background(bar::menu_fill(theme)))
             .into()
         })
         .height(Length::Shrink)
@@ -264,7 +263,7 @@ impl PdfWindow {
                 if reset_enabled {
                     bar::ink(theme)
                 } else {
-                    bar::tone(theme, 0xc9bcb0, 0x5c524a)
+                    bar::disabled_ink(theme)
                 }
             })
             .height(Fill)
@@ -276,8 +275,8 @@ impl PdfWindow {
         .on_press_maybe(reset_enabled.then_some(Message::Customize(Customize::Reset)))
         .style(|theme, status| {
             let background = match status {
-                button::Status::Hovered => Some(bar::field(theme).into()),
-                button::Status::Pressed => Some(bar::tone(theme, 0xe6dccf, 0x3d3734).into()),
+                button::Status::Hovered => Some(bar::tone(theme, 0xe5e7ea, 0x36383e).into()),
+                button::Status::Pressed => Some(bar::tone(theme, 0xdcdfe4, 0x3f4248).into()),
                 _ => None,
             };
             button::Style {
@@ -299,18 +298,11 @@ impl PdfWindow {
         .height(28.)
         .padding([0, 16])
         .on_press(Message::Customize(Customize::Done))
-        .style(|theme, status| {
-            let color = match status {
-                button::Status::Hovered => bar::tone(theme, 0xa64d33, 0xf0947a),
-                button::Status::Pressed => bar::tone(theme, 0x93442d, 0xd9724f),
-                _ => bar::accent(theme),
-            };
-            button::Style {
-                background: Some(color.into()),
-                text_color: bar::tone(theme, 0xfffdfa, 0x24201d),
-                border: iced::border::rounded(14.),
-                ..Default::default()
-            }
+        .style(|theme, status| button::Style {
+            background: Some(bar::cta_fill(theme, status).into()),
+            text_color: Color::WHITE,
+            border: iced::border::rounded(14.),
+            ..Default::default()
         });
         let reset_tip = if reset_enabled {
             crate::fl!("toolbar-reset-tip")
@@ -605,15 +597,15 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Arranging<'_> {
                     bounds: ghost.bounds(),
                     border: iced::border::rounded(10.)
                         .width(1.)
-                        .color(bar::tone(theme, 0xe4d9ce, 0x51463e).scale_alpha(opacity)),
+                        .color(bar::hairline(theme).scale_alpha(opacity)),
                     shadow: Shadow {
-                        color: Color::from_rgba8(50, 34, 26, 0.18 * opacity),
+                        color: Color::BLACK.scale_alpha(0.14 * opacity),
                         offset: Vector::new(0., 4.),
                         blur_radius: 12.,
                     },
                     ..Default::default()
                 },
-                bar::tone(theme, 0xfffdfa, 0x3a332e).scale_alpha(opacity),
+                bar::menu_fill(theme).scale_alpha(opacity),
             );
             ink.as_widget().draw(
                 &tree.children[0],

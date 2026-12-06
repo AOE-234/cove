@@ -20,6 +20,7 @@ type Observe<'a, M> = Box<dyn Fn(&Event, mouse::Cursor, Rectangle) -> Option<(M,
 /// `content`, whose state lasts only while it stands for `target`.
 pub struct Bound<'a, T, Message, Theme, Renderer> {
     target: T,
+    keyboard_blocked: bool,
     observe: Option<Observe<'a, Message>>,
     content: Element<'a, Message, Theme, Renderer>,
 }
@@ -28,9 +29,15 @@ impl<'a, T, Message, Theme, Renderer> Bound<'a, T, Message, Theme, Renderer> {
     pub fn new(target: T, content: impl Into<Element<'a, Message, Theme, Renderer>>) -> Self {
         Self {
             target,
+            keyboard_blocked: false,
             observe: None,
             content: content.into(),
         }
+    }
+
+    pub fn block_keyboard(mut self, blocked: bool) -> Self {
+        self.keyboard_blocked = blocked;
+        self
     }
 
     pub(crate) fn observe(
@@ -136,6 +143,9 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        if self.keyboard_blocked && matches!(event, Event::Keyboard(_) | Event::InputMethod(_)) {
+            return;
+        }
         if let Some((message, capture)) = self
             .observe
             .as_ref()

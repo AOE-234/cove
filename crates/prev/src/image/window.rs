@@ -290,6 +290,9 @@ struct Item {
     load: u64,
     /// Counts saved metadata edits and version restores for Share validation.
     metadata_revision: u64,
+    /// Last verified disk revision for this item, used when reloading an
+    /// unloaded thumbnail for a bound filmstrip edit.
+    known_revision: Option<editor::Revision>,
 }
 
 /// A number for a new load of an image, never used before.
@@ -446,6 +449,11 @@ pub enum Message {
     CopySvg,
     Save,
     Context(Option<iced::Point>),
+    FilmstripContext(Option<(usize, iced::Point)>),
+    #[cfg(target_os = "macos")]
+    FilmstripReveal(usize),
+    FilmstripCopyImage(usize),
+    FilmstripEdit(usize, Edit),
     AskRevert(Version),
     CancelRevert,
     SizeWidth(String),
@@ -531,6 +539,7 @@ struct Inspector {
 
 pub struct ImageWindow {
     items: Vec<Item>,
+    order: Vec<usize>,
     current: usize,
     sidebar: bool,
     sidebar_width: Width,
@@ -571,6 +580,9 @@ pub struct ImageWindow {
     closing: bool,
     /// Pixel saves under way: the image and the edits' generation.
     saves_running: Vec<(usize, u64)>,
+    /// Bound filmstrip edits waiting for an unloaded target photo to finish
+    /// reloading its verified file before applying.
+    pending_filmstrip_edits: Vec<(usize, Edit, Option<editor::Revision>)>,
     /// Metadata writes under way.
     metadata_running: usize,
     restoring: Option<(usize, u64)>,
@@ -757,12 +769,14 @@ impl ImageWindow {
 
     pub fn open(files: Vec<(PathBuf, Source)>) -> (Self, Task<Message>) {
         let sidebar = files.len() > 1;
+        let order = (0..files.len()).collect();
         let items = files
             .into_iter()
             .map(|(path, source)| Item::new(path, source))
             .collect();
         let mut window = Self {
             items,
+            order,
             current: 0,
             sidebar,
             sidebar_width: SIDEBAR_WIDTH,
@@ -794,6 +808,7 @@ impl ImageWindow {
             close_prompt: false,
             closing: false,
             saves_running: Vec::new(),
+            pending_filmstrip_edits: Vec::new(),
             metadata_running: 0,
             restoring: None,
             save_failed: false,
@@ -806,6 +821,33 @@ impl ImageWindow {
         };
         let task = window.load_next();
         (window, task)
+    }
+
+    /// Adds another file from the same open request without moving any index
+    /// already held by a decoder, editor or save task.
+    pub fn add_photo(&mut self, position: usize, path: PathBuf, source: Source) -> Task<Message> {
+        self.order.insert(position, self.items.len());
+        self.items.push(Item::new(path, source));
+        if self.items.len() == 2 {
+            self.sidebar = true;
+        }
+        self.load_next()
+    }
+
+    fn photo_position_of(&self, target: usize) -> Option<usize> {
+        self.order.iter().position(|&index| index == target)
+    }
+
+    fn photo_position(&self) -> usize {
+        self.photo_position_of(self.current).unwrap()
+    }
+
+    fn step_photo(&mut self, step: isize) -> Task<Message> {
+        let position = self
+            .photo_position()
+            .saturating_add_signed(step)
+            .min(self.order.len() - 1);
+        self.select(self.order[position])
     }
 
     pub fn paths(&self) -> impl Iterator<Item = &Path> {
@@ -981,7 +1023,10 @@ impl ImageWindow {
     /// How far the files are from holding every edit the window shows.
     pub fn save_state(&self) -> crate::saving::SaveState {
         use crate::saving::SaveState;
-        if !self.saves_running.is_empty() || self.metadata_running > 0 {
+        if !self.saves_running.is_empty()
+            || self.metadata_running > 0
+            || !self.pending_filmstrip_edits.is_empty()
+        {
             return SaveState::Saving;
         }
         if self.discarded {
@@ -1027,7 +1072,7 @@ impl ImageWindow {
         }
         let unsaved: Vec<(usize, u64, bool, bool)> = self.unsaved_rendering().collect();
         // Written through, so the next edit waits the autosave's time.
-        self.flushing = !unsaved.is_empty();
+        self.flushing = !unsaved.is_empty() || !self.pending_filmstrip_edits.is_empty();
         let mut tasks = Vec::new();
         for (index, generation, drawn, rendering) in unsaved {
             if drawn {
@@ -1039,6 +1084,14 @@ impl ImageWindow {
                 tasks.push(self.render_full(index));
             }
         }
+        let reload_targets: Vec<usize> = self
+            .pending_filmstrip_edits
+            .iter()
+            .map(|(index, _, _)| *index)
+            .collect();
+        for index in reload_targets {
+            tasks.push(self.load_item_now(index));
+        }
         Task::batch(tasks)
     }
 
@@ -1049,6 +1102,7 @@ impl ImageWindow {
         self.overflow_open = false;
         self.chrome.name = None;
         self.chrome.context = None;
+        self.chrome.filmstrip_context = None;
         self.chrome.filmstrip_overlay = false;
         self.with_markup(|pdf, _| {
             if let Some(viewer) = pdf.viewer() {
@@ -1130,33 +1184,43 @@ impl ImageWindow {
         {
             return Task::none();
         }
-        let current = self.current;
+        let current = self.photo_position();
         let next = std::iter::once(current)
             .chain((1..=KEEP_AROUND).flat_map(|step| [current + step, current.wrapping_sub(step)]))
-            .filter(|index| *index < self.items.len())
-            .find(|index| matches!(self.items[*index].state, ItemState::Waiting))
+            .filter_map(|position| self.order.get(position).map(|&index| (position, index)))
+            .find(|&(_, index)| matches!(self.items[index].state, ItemState::Waiting))
             .or_else(|| {
-                self.items.iter().position(|item| {
+                self.order.iter().copied().enumerate().find(|&(_, index)| {
+                    let item = &self.items[index];
                     item.thumbnail.is_none() && matches!(item.state, ItemState::Waiting)
                 })
             });
-        for (index, item) in self.items.iter_mut().enumerate() {
+        for (position, &index) in self.order.iter().enumerate() {
+            let item = &mut self.items[index];
             let editing = matches!(&item.state, ItemState::Loaded(shown) if shown.editor.is_some())
-                || markup::keeps(item);
-            if index.abs_diff(current) > KEEP_AROUND
+                || markup::keeps(item)
+                || self
+                    .chrome
+                    .filmstrip_context
+                    .is_some_and(|(target, _)| target == index)
+                || self
+                    .pending_filmstrip_edits
+                    .iter()
+                    .any(|(target, _, _)| *target == index);
+            if position.abs_diff(current) > KEEP_AROUND
                 && matches!(item.state, ItemState::Loaded(_))
                 && !editing
             {
                 item.state = ItemState::Waiting;
             }
         }
-        let Some(index) = next else {
+        let Some((position, index)) = next else {
             return Task::none();
         };
         // Photos away from the one shown are only wanted for their
         // thumbnails, which the Mac's photo engine makes without a full
         // decode.
-        if index.abs_diff(current) > KEEP_AROUND
+        if position.abs_diff(current) > KEEP_AROUND
             && let Some(task) = self.start_early(index, true)
         {
             return task;
@@ -1171,12 +1235,33 @@ impl ImageWindow {
         // The one shown is read once for both the photo engine's
         // screen-sized copy, shown while the full decode runs, and prev's
         // own decode.
-        if index == current
+        if index == self.current
             && let Some(task) = self.start_current(index, this_load)
         {
             return task;
         }
         let item = &self.items[index];
+        let (path, source) = (item.path.clone(), item.source);
+        Task::perform(spawn(move || load(&path, source)), move |result| {
+            Message::Loaded(
+                index,
+                this_load,
+                result.unwrap_or_else(|_| Err(crate::fl!("image-loading-stopped"))),
+            )
+        })
+    }
+
+    pub(super) fn load_item_now(&mut self, index: usize) -> Task<Message> {
+        let Some(item) = self.items.get_mut(index) else {
+            return Task::none();
+        };
+        if !matches!(item.state, ItemState::Waiting) {
+            return Task::none();
+        }
+        item.state = ItemState::Loading;
+        let this_load = next_load();
+        item.load = this_load;
+        item.early = None;
         let (path, source) = (item.path.clone(), item.source);
         Task::perform(spawn(move || load(&path, source)), move |result| {
             Message::Loaded(
@@ -1199,7 +1284,14 @@ impl ImageWindow {
             | Message::ToggleAssistant
             | Message::Side(_) => Task::none(),
             Message::Loaded(index, load, result) => {
-                let near = index.abs_diff(self.current) <= KEEP_AROUND;
+                let has_pending_edit = self
+                    .pending_filmstrip_edits
+                    .iter()
+                    .any(|(target, _, _)| *target == index);
+                let near = has_pending_edit
+                    || self.photo_position_of(index).is_some_and(|position| {
+                        position.abs_diff(self.photo_position()) <= KEEP_AROUND
+                    });
                 let Some(item) = self.items.get_mut(index) else {
                     return Task::none();
                 };
@@ -1212,6 +1304,7 @@ impl ImageWindow {
                         item.thumbnail = Some(image.thumbnail.clone());
                         item.thumbnail_early = false;
                         item.size = Some((image.width, image.height));
+                        item.known_revision = image.revision.clone();
                         if near {
                             let copy = image.reduced.take();
                             let mut shown = Box::new(Shown::new(image));
@@ -1241,12 +1334,53 @@ impl ImageWindow {
                 let item = &mut self.items[index];
                 item.state = state;
                 item.early = None;
+                let mut pending_tasks = Vec::new();
+                if has_pending_edit {
+                    let mut queued = Vec::new();
+                    self.pending_filmstrip_edits.retain(|entry| {
+                        if entry.0 == index {
+                            queued.push((entry.1, entry.2.clone()));
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                    if matches!(self.items[index].state, ItemState::Loaded(_)) {
+                        for (pending_edit, expected_revision) in queued {
+                            let path = self.items[index].path.clone();
+                            if expected_revision
+                                .as_ref()
+                                .is_some_and(|revision| !revision.matches(&path))
+                            {
+                                self.save_failed = true;
+                                self.notice = Some(crate::fl!(
+                                    "image-save-failed",
+                                    path = path.display().to_string(),
+                                    error = "the file changed on disk"
+                                ));
+                                continue;
+                            }
+                            if let Some(expected) = expected_revision
+                                && let Some(shown) = self.shown_mut(index)
+                            {
+                                shown.image.revision = Some(expected);
+                            }
+                            pending_tasks.push(self.edit_at(index, pending_edit));
+                        }
+                    } else {
+                        self.save_failed = true;
+                    }
+                }
                 let frames = if index == self.current {
                     self.restart_animation()
                 } else {
                     Task::none()
                 };
-                Task::batch([reduced, self.schedule(), self.load_next(), frames])
+                Task::batch(
+                    [reduced, self.schedule(), self.load_next(), frames]
+                        .into_iter()
+                        .chain(pending_tasks),
+                )
             }
             Message::Early(index, load, only_thumbnail, image) => {
                 self.early_arrived(index, load, only_thumbnail, image)
@@ -1330,6 +1464,7 @@ impl ImageWindow {
             Message::ZoomIn | Message::ZoomOut | Message::FitToWindow | Message::FitWidth
                 if self.marked() =>
             {
+                self.chrome.context = None;
                 let zoom = match message {
                     Message::ZoomIn => Zoom::In,
                     Message::ZoomOut => Zoom::Out,
@@ -1342,24 +1477,36 @@ impl ImageWindow {
                 .unwrap_or_else(Task::none)
             }
             Message::ActualSize if self.marked() => {
+                self.chrome.context = None;
                 self.markup_zoom_to(1.0).unwrap_or_else(Task::none)
             }
             Message::ZoomTo(zoom) if self.marked() => {
                 self.markup_zoom_to(zoom).unwrap_or_else(Task::none)
             }
-            Message::ZoomIn => self.zoom_to(self.zoom() * ZOOM_STEP, None),
-            Message::ZoomOut => self.zoom_to(self.zoom() / ZOOM_STEP, None),
-            Message::ActualSize => self.zoom_to(1.0, None),
+            Message::ZoomIn => {
+                self.chrome.context = None;
+                self.zoom_to(self.zoom() * ZOOM_STEP, None)
+            }
+            Message::ZoomOut => {
+                self.chrome.context = None;
+                self.zoom_to(self.zoom() / ZOOM_STEP, None)
+            }
+            Message::ActualSize => {
+                self.chrome.context = None;
+                self.zoom_to(1.0, None)
+            }
             Message::ZoomTo(zoom) => self.zoom_to(zoom, None),
             Message::FitWidth => self.refit(Fit::Width, None),
             Message::Exporting(path, format, choice, scale) => {
                 self.export_to(path, format, &choice, scale)
             }
             Message::FitToWindow => {
+                self.chrome.context = None;
                 self.fit = Fit::Fit;
                 self.schedule()
             }
             Message::ToggleMarkup => {
+                self.chrome.context = None;
                 self.cancel_crop();
                 self.toggle_markup()
             }
@@ -1414,7 +1561,11 @@ impl ImageWindow {
                 Task::none()
             }
             Message::PictureSaved(path) => self.picture_saved(path),
-            Message::Edit(edit) => self.edit(edit),
+            Message::Edit(edit) => {
+                self.chrome.context = None;
+                self.chrome.filmstrip_context = None;
+                self.edit(edit)
+            }
             Message::PreviewRendered(index, generation, handle) => {
                 let Some(shown) = self.shown_mut(index) else {
                     return Task::none();
@@ -1493,7 +1644,9 @@ impl ImageWindow {
                         }
                         // Written through: later edits wait the autosave's
                         // time again, as File > Share leaves the window open.
-                        if self.unsaved().next().is_none() {
+                        if self.unsaved().next().is_none()
+                            && self.pending_filmstrip_edits.is_empty()
+                        {
                             self.flushing = false;
                         }
                         let refresh = self.refresh_inspector();
@@ -1556,15 +1709,26 @@ impl ImageWindow {
             | Message::CopySvg
             | Message::Save
             | Message::Context(_)
+            | Message::FilmstripContext(_)
+            | Message::FilmstripCopyImage(_)
+            | Message::FilmstripEdit(_, _)
             | Message::AskRevert(_)
             | Message::CancelRevert => self.update_chrome(message),
             #[cfg(target_os = "macos")]
             Message::ImageNamed(_)
             | Message::ImageRename
             | Message::ImageRenamed(_, _, _)
-            | Message::RevealFile => self.update_name(message),
+            | Message::RevealFile
+            | Message::FilmstripReveal(_) => self.update_name(message),
             #[cfg(target_os = "macos")]
-            Message::Share | Message::SharePrepared(..) | Message::BarPressed => Task::none(),
+            Message::Share => {
+                self.chrome.context = None;
+                self.chrome.filmstrip_context = None;
+                self.overflow_open = false;
+                Task::none()
+            }
+            #[cfg(target_os = "macos")]
+            Message::SharePrepared(..) | Message::BarPressed => Task::none(),
             Message::ToggleSelecting => {
                 if !self.selecting && !self.editable() {
                     return Task::none();
@@ -1856,7 +2020,7 @@ impl ImageWindow {
         let frames = self.restart_animation();
         // Sidebar entries share one height, so scrolling proportionally keeps
         // the current one fully in view.
-        let fraction = index as f32 / (self.items.len() - 1).max(1) as f32;
+        let fraction = self.photo_position() as f32 / (self.items.len() - 1).max(1) as f32;
         let follow = operation::snap_to(
             self.sidebar_id.clone(),
             scrollable::RelativeOffset {
@@ -2153,31 +2317,42 @@ impl ImageWindow {
     // Editing.
 
     fn edit(&mut self, edit: Edit) -> Task<Message> {
-        // Until prev's own decode of the photo shown is in, only the photo
+        self.edit_at(self.current, edit)
+    }
+
+    pub(super) fn edit_at(&mut self, index: usize, edit: Edit) -> Task<Message> {
+        let is_current = index == self.current;
+        if index >= self.items.len() {
+            return Task::none();
+        }
+        // Until prev's own decode of the photo is in, only the photo
         // engine's copy of it may show: nothing turns or flips that, and
         // nothing is kept to do later.
         if matches!(
             edit,
             Edit::RotateLeft | Edit::RotateRight | Edit::FlipHorizontal | Edit::FlipVertical
-        ) && !self.decoded()
+        ) && !self.item_decoded(index)
         {
             return Task::none();
         }
-        match edit {
-            Edit::Color(adjust) => self.color = adjust,
-            Edit::ResetColor => self.color = ColorAdjust::default(),
-            _ => {}
+        if is_current {
+            match edit {
+                Edit::Color(adjust) => self.color = adjust,
+                Edit::ResetColor => self.color = ColorAdjust::default(),
+                _ => {}
+            }
         }
-        if self.marked() {
+        if self.item_is_marked(index) {
             self.notice = Some(crate::fl!("image-marked-no-edit"));
             return Task::none();
         }
-        if !self.editable() {
-            self.cancel_crop();
+        if !self.item_editable(index) {
+            if is_current {
+                self.cancel_crop();
+            }
             return Task::none();
         }
-        let index = self.current;
-        let selection = self.selection;
+        let selection = if is_current { self.selection } else { None };
         let size_input = self.size_input.clone();
         let Some(shown) = self.shown_mut(index) else {
             return Task::none();
@@ -2295,22 +2470,26 @@ impl ImageWindow {
         }
         let output = editor.output_size();
         self.items[index].size = Some(output);
-        if matches!(
-            edit,
-            Edit::Crop
-                | Edit::RotateLeft
-                | Edit::RotateRight
-                | Edit::Undo
-                | Edit::Redo
-                | Edit::Apply(_)
-        ) {
+        if is_current
+            && matches!(
+                edit,
+                Edit::Crop
+                    | Edit::RotateLeft
+                    | Edit::RotateRight
+                    | Edit::Undo
+                    | Edit::Redo
+                    | Edit::Apply(_)
+            )
+        {
             self.selection = None;
             self.selecting = false;
         }
-        if matches!(
-            edit,
-            Edit::Undo | Edit::Redo | Edit::Apply(Operation::Color(_))
-        ) {
+        if is_current
+            && matches!(
+                edit,
+                Edit::Undo | Edit::Redo | Edit::Apply(Operation::Color(_))
+            )
+        {
             self.color = self
                 .shown()
                 .and_then(|shown| shown.editor.as_ref())
@@ -2319,7 +2498,11 @@ impl ImageWindow {
         Task::batch([
             self.render_preview(index),
             self.render_full(index),
-            self.schedule(),
+            if is_current {
+                self.schedule()
+            } else {
+                Task::none()
+            },
         ])
     }
 
@@ -2755,7 +2938,12 @@ impl ImageWindow {
     /// The image shown, with every edit, even one whose full-size image
     /// is still being drawn; for an animation, the frame shown.
     fn printed_frame(&self) -> Option<LatestFrame> {
-        let shown = self.shown()?;
+        self.printed_frame_at(self.current)
+    }
+
+    fn printed_frame_at(&self, index: usize) -> Option<LatestFrame> {
+        let shown = self.item_shown(index)?;
+        let frame_index = if index == self.current { self.frame } else { 0 };
         if shown.image.frames.len() > 1
             && let Some((
                 Handle::Rgba {
@@ -2765,7 +2953,7 @@ impl ImageWindow {
                     ..
                 },
                 _,
-            )) = shown.image.frames.get(self.frame)
+            )) = shown.image.frames.get(frame_index)
         {
             return Some(LatestFrame::Drawn(Arc::new(Frame {
                 width: *width,
@@ -2790,26 +2978,114 @@ impl ImageWindow {
     /// most the Mac photo engine's copy shows, and Rotate, flip and Markup
     /// do nothing, by any route.
     pub(super) fn decoded(&self) -> bool {
+        self.item_decoded(self.current)
+    }
+
+    pub(super) fn item_decoded(&self, index: usize) -> bool {
         self.items
-            .get(self.current)
+            .get(index)
             .is_some_and(|item| matches!(item.state, ItemState::Loaded(_)))
+    }
+
+    fn item_shown(&self, index: usize) -> Option<&Shown> {
+        match &self.items.get(index)?.state {
+            ItemState::Loaded(shown) => Some(shown),
+            _ => None,
+        }
+    }
+
+    pub(super) fn item_is_early_preview(&self, index: usize) -> bool {
+        self.items
+            .get(index)
+            .is_some_and(|item| item.early.is_some() && !matches!(item.state, ItemState::Loaded(_)))
+    }
+
+    pub(super) fn item_is_svg(&self, index: usize) -> bool {
+        self.items
+            .get(index)
+            .is_some_and(|item| matches!(item.source, Source::Svg))
+    }
+
+    pub(super) fn item_is_marked(&self, index: usize) -> bool {
+        self.items
+            .get(index)
+            .is_some_and(|item| item.markup.is_some() || item.markup_starting)
+    }
+
+    /// Whether the photo at `index` can be edited: decoded, editable raster
+    /// format, not waiting behind a rename or restore.
+    pub(super) fn item_editable(&self, index: usize) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.chrome.rename_target.is_some() {
+            return false;
+        }
+        !self.item_is_early_preview(index)
+            && self.restoring.is_none_or(|(i, _)| i != index)
+            && self.item_shown(index).is_some_and(Shown::is_editable)
+    }
+
+    pub(super) fn has_unsaved_pixel_edits(&self) -> bool {
+        self.unsaved_rendering().next().is_some() || !self.pending_filmstrip_edits.is_empty()
     }
 
     /// Whether the image shown can be edited: not an SVG drawing or an
     /// animation.
     fn editable(&self) -> bool {
-        #[cfg(target_os = "macos")]
-        if self.chrome.rename_target.is_some() {
-            return false;
-        }
-        self.restoring.is_none_or(|(i, _)| i != self.current)
-            && self.shown().is_some_and(Shown::is_editable)
+        self.item_editable(self.current)
     }
 
     /// Whether the current photo can be edited right now (full decode loaded,
     /// editable raster format, and not waiting behind an early preview).
     pub fn can_edit_current(&self) -> bool {
         !self.is_early_preview() && self.editable()
+    }
+
+    pub fn dismiss_overflow(&mut self) {
+        self.overflow_open = false;
+        self.chrome.context = None;
+        self.chrome.filmstrip_context = None;
+    }
+
+    pub fn is_current_svg(&self) -> bool {
+        self.is_svg()
+    }
+
+    pub fn has_multiple(&self) -> bool {
+        self.items.len() > 1
+    }
+
+    pub fn can_save_current(&self) -> bool {
+        (self.edited() && self.can_edit_current()) || self.has_unsaved_pixel_edits()
+    }
+
+    pub fn can_undo_current(&self) -> bool {
+        if let Some(markup) = self.markup() {
+            return markup.window.can_undo().0;
+        }
+        self.can_edit_current()
+            && self
+                .shown()
+                .and_then(|shown| shown.editor.as_ref())
+                .is_some_and(|editor| editor.stack.can_undo())
+    }
+
+    pub fn can_redo_current(&self) -> bool {
+        if let Some(markup) = self.markup() {
+            return markup.window.can_undo().1;
+        }
+        self.can_edit_current()
+            && self
+                .shown()
+                .and_then(|shown| shown.editor.as_ref())
+                .is_some_and(|editor| editor.stack.can_redo())
+    }
+
+    pub fn is_current_ready(&self) -> bool {
+        self.shown().is_some() || self.is_early_preview()
+    }
+
+    pub fn can_edit_without_markup(&self) -> bool {
+        self.can_edit_current() && !self.marked()
     }
 
     pub fn shortcut(&mut self, action: Action) -> Option<Task<Message>> {
@@ -2843,6 +3119,13 @@ impl ImageWindow {
             }
         }
         let task = match action {
+            Action::Copy => self.update(Message::CopyImage),
+            Action::Save => self.update(Message::Save),
+            #[cfg(target_os = "macos")]
+            Action::Rename => self.update(Message::Named(true)),
+            #[cfg(target_os = "macos")]
+            Action::RevealInFinder => self.update(Message::RevealFile),
+            Action::Tips => self.update(Message::Tips(true)),
             Action::ZoomIn => self.update(Message::ZoomIn),
             Action::ZoomOut => self.update(Message::ZoomOut),
             Action::ActualSize => self.update(Message::ActualSize),
@@ -2855,10 +3138,10 @@ impl ImageWindow {
                 self.sidebar = true;
                 Task::none()
             }
-            Action::NextPage => self.select(self.current + 1),
-            Action::PreviousPage => self.select(self.current.saturating_sub(1)),
-            Action::FirstPage => self.select(0),
-            Action::LastPage => self.select(self.items.len() - 1),
+            Action::NextPage => self.step_photo(1),
+            Action::PreviousPage => self.step_photo(-1),
+            Action::FirstPage => self.select(self.order[0]),
+            Action::LastPage => self.select(self.order[self.order.len() - 1]),
             Action::RotateLeft => self.edit(Edit::RotateLeft),
             Action::RotateRight => self.edit(Edit::RotateRight),
             Action::Crop => self.update(Message::StartCrop),
@@ -2907,13 +3190,22 @@ impl ImageWindow {
         if modifiers.control() || modifiers.alt() || modifiers.logo() {
             return None;
         }
+        if self.export_dialog_open()
+            || self.chrome.name.is_some()
+            || self.chrome.revert.is_some()
+            || self.chrome.tips
+            || self.overflow_open
+            || self.close_prompt
+        {
+            return None;
+        }
         match key.as_ref() {
             Key::Named(Named::Enter) if self.cropping => Some(self.update(Message::ApplyCrop)),
             Key::Named(Named::ArrowRight | Named::ArrowDown | Named::PageDown) => {
-                Some(self.select(self.current + 1))
+                Some(self.step_photo(1))
             }
             Key::Named(Named::ArrowLeft | Named::ArrowUp | Named::PageUp) => {
-                Some(self.select(self.current.saturating_sub(1)))
+                Some(self.step_photo(-1))
             }
             _ => None,
         }

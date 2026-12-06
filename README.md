@@ -18,7 +18,7 @@
 
 ---
 
-Cove is a standalone macOS viewer and lightweight PDF markup app built in Rust on top of [prev](https://github.com/scrambletoolsllc/prev) and [MuPDF](https://mupdf.com). It focuses on comfortable long-form reading, smooth trackpad panning and pinch-to-zoom, warm paper surfaces in light and dark themes, and safe, predictable saving for everyday reading, form filling, and grading.
+Cove is a standalone macOS viewer and lightweight PDF markup app built in Rust on top of [prev](https://github.com/scrambletoolsllc/prev) and [MuPDF](https://mupdf.com). It focuses on comfortable long-form reading, smooth trackpad panning and pinch-to-zoom, crisp neutral stone and graphite surfaces with restrained terracotta accents in light and dark modes, and safe, predictable saving for everyday reading, form filling, and grading.
 
 <p align="center">
   <img src="docs/screenshots/cove-reading-bar-hero.png" alt="Cove reading bar and page thumbnails in light mode" width="840" />
@@ -34,13 +34,24 @@ Cove is a standalone macOS viewer and lightweight PDF markup app built in Rust o
 
 ## Download & Install (macOS Apple Silicon)
 
-1. Download **`Cove-0.8.0-arm64.dmg`** from the [latest GitHub Release](https://github.com/AOE-234/cove/releases/latest).
+1. Download **`Cove-0.9.0-arm64.dmg`** from the [latest GitHub Release](https://github.com/AOE-234/cove/releases/latest).
 2. Open the disk image and drag **Cove.app** into **Applications**.
 3. **First launch:** This build is ad-hoc signed. It has no Apple notarization ticket. On first launch, macOS Gatekeeper may show a warning:
    - Open **System Settings → Privacy & Security**, scroll to the message about **Cove**, and click **Open Anyway**, or
    - Run `xattr -dr com.apple.quarantine /Applications/Cove.app` in Terminal.
 
 Cove bundles a self-contained, decode-only `libheif` for HEIC and AVIF photos (see `Contents/Resources/licenses/` inside the app bundle) and loads macOS system toolbar icons live from AppKit at runtime.
+
+## New in Cove 0.9
+
+- **Redesigned Neutral Stone & Graphite Color System.** Clean neutral-stone Light mode and macOS Sequoia graphite Dark mode with neutral active states, restrained terracotta punctuation, classic Preview-style yellow search highlights, neutral scrollbars, subtle Light-mode thumbnail borders, and WCAG AA contrast across PDF, Start, Markup, Markdown, Photos, and SVG.
+- **Full Menu Bar & Right-Click Overhaul.** Dynamic per-view Menu Bar item states, Settings-open mutation protection, `File → Save (⌘S)`, `File → Rename…`, `File → Show in Finder`, `View → Customize Toolbar…`, `Go → First/Last Page`, `Help → Cove Tips`, macOS Control-click support, and richer PDF, thumbnail, note, redaction, Markdown code-block, and photo filmstrip right-click menus.
+- **Remember Where You Stopped Reading.** PDFs reopen at the exact page, scroll position, zoom, and layout you left off on (stored cleanly outside your PDFs, and cleared alongside **Clear Menu**).
+- **Sharper Search, Links & Batch Opening.** **Back (`⌘[`)** returns to where you were before a search, **Escape** clears active search highlights, **Shift-Return** steps to the previous match, clicking a link inside selected text follows it in one click, batch-opened files stream into tabs and filmstrips without waiting on a slow file, and page commands after **Delete Page** wait for the updated page list.
+
+<p align="center">
+  <img src="docs/screenshots/markup-strip-dark.png" alt="Cove 0.9 graphite Dark mode markup bar with balanced note swatches" width="840" />
+</p>
 
 ## New in Cove 0.8
 
@@ -114,7 +125,7 @@ Cove bundles a self-contained, decode-only `libheif` for HEIC and AVIF photos (s
 
 ## Known Limitations
 
-Cove is an early open-source release. Version 0.8 has a few current limitations.
+Cove is an early open-source release. Version 0.9 has a few current limitations.
 - **Not notarized yet:** macOS requires one-time Gatekeeper approval on first launch (see installation steps above).
 - **Narrow rename race window:** Cove checks file identity both before starting a save and immediately before renaming the new file into place, leaving only the brief OS-level atomic rename window.
 - **Apple Silicon binaries only:** pre-built releases target Apple Silicon (`arm64`) Macs. Intel Macs can build from source.

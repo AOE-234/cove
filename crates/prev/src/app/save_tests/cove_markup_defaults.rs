@@ -37,6 +37,7 @@ fn gesture(driver: &mut Driver, id: window::Id, from: (f32, f32), to: (f32, f32)
             x: x0,
             y: y0,
             clicks: 1,
+            link: None,
         },
     );
     if from != to {

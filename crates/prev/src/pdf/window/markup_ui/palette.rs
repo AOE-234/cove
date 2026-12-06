@@ -95,21 +95,16 @@ pub(super) fn color_cell<'a>(
         .style(move |theme, status| {
             let mut style = bar::choice_style(theme, status, false);
             if selected {
-                let fill = paint(theme);
                 style.border = iced::border::rounded(if square { 5.0 } else { cell / 2.0 })
                     .width(ring)
-                    .color(if fill == Color::WHITE {
-                        bar::ink(theme)
-                    } else {
-                        fill
-                    });
+                    .color(bar::title(theme));
             }
             style
         });
     bar::hover(value, label)
 }
 
-const DARK_NOTES: [u32; 6] = [0xe8805f, 0xe0a84a, 0x6bc49a, 0x8aabf2, 0xb99ae2, 0xc2b9b0];
+const DARK_NOTES: [u32; 6] = [0xd67d62, 0xd6a14f, 0x5cae87, 0x6f9be8, 0xae87d6, 0x9ba1ac];
 
 pub(in crate::pdf) fn note_dot(color: Rgb, theme: &iced::Theme) -> Color {
     if !theme.extended_palette().is_dark {
@@ -121,13 +116,17 @@ pub(in crate::pdf) fn note_dot(color: Rgb, theme: &iced::Theme) -> Color {
     )
 }
 
+pub(super) fn note_button_ink(color: Rgb, theme: &iced::Theme) -> Color {
+    if theme.extended_palette().is_dark && matches!(note_index(color), Some(1..)) {
+        bar::tone(theme, 0xffffff, 0x1a1b1d)
+    } else {
+        Color::WHITE
+    }
+}
+
 pub(super) fn note_button(color: Rgb, theme: &iced::Theme, status: button::Status) -> Color {
     let Some(index @ 1..) = note_index(color) else {
-        return match status {
-            button::Status::Hovered => bar::tone(theme, 0xa94c33, 0xf0947a),
-            button::Status::Pressed => bar::tone(theme, 0x943e28, 0xd67354),
-            _ => bar::accent(theme),
-        };
+        return bar::cta_fill(theme, status);
     };
     let fill = note_dot(NOTES[index].0, theme);
     let target = if theme.extended_palette().is_dark {

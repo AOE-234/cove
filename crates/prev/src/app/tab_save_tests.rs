@@ -21,6 +21,7 @@ fn two_pdfs() -> (
     driver.send(Message::WindowFocused(window));
     let a = driver.prev.doc(window);
     driver.send(Message::External(External::OpenPaths(vec![second.clone()])));
+    assert!(driver.run_until(LIMIT, |driver| driver.prev.open_batches.is_empty()));
     let b = driver.prev.doc(window);
     assert_ne!(a, b);
     assert!(driver.run_until(LIMIT, |driver| {
@@ -42,6 +43,7 @@ fn finder_appends_in_order_and_selects_the_first_new_pdf() {
         c.clone(),
         d.clone(),
     ])));
+    assert!(driver.run_until(LIMIT, |driver| driver.prev.open_batches.is_empty()));
     let c_doc = driver.prev.tab_showing(&c).unwrap();
     let d_doc = driver.prev.tab_showing(&d).unwrap();
     assert_eq!(driver.prev.doc(window), c_doc);
@@ -66,6 +68,7 @@ fn viewer_tabs_require_their_own_window_and_a_duplicate_focuses_its_tab() {
         photo.clone(),
         another_photo.clone(),
     ])));
+    assert!(driver.run_until(LIMIT, |driver| driver.prev.open_batches.is_empty()));
     let photo_doc = driver.prev.tab_showing(&photo).unwrap();
     assert_eq!(driver.prev.tab_showing(&another_photo), Some(photo_doc));
     let (viewer, _) = driver.prev.locate(photo_doc).unwrap();
@@ -74,6 +77,7 @@ fn viewer_tabs_require_their_own_window_and_a_duplicate_focuses_its_tab() {
     let notes = dir.path().join("Field notes.md");
     std::fs::write(&notes, "# Observations").unwrap();
     driver.send(Message::External(External::OpenPaths(vec![notes])));
+    assert!(driver.run_until(LIMIT, |driver| driver.prev.open_batches.is_empty()));
     assert_eq!(driver.prev.windows[&viewer].tabs.len(), 2);
     assert_eq!(
         driver.prev.windows[&viewer].kind,
@@ -87,8 +91,10 @@ fn viewer_tabs_require_their_own_window_and_a_duplicate_focuses_its_tab() {
     let fourth = dir.path().join("Later photo.png");
     std::fs::copy(&photo, &fourth).unwrap();
     driver.send(Message::External(External::OpenPaths(vec![fourth])));
+    assert!(driver.run_until(LIMIT, |driver| driver.prev.open_batches.is_empty()));
     assert_eq!(driver.prev.windows[&viewer].tabs.len(), 3);
     driver.send(Message::External(External::OpenPaths(vec![first])));
+    assert!(driver.run_until(LIMIT, |driver| driver.prev.open_batches.is_empty()));
     assert_eq!(driver.prev.doc(reading), a);
     assert!(driver.run_until(LIMIT, |driver| driver.focused.contains(&reading)));
     assert_eq!(driver.prev.windows.len(), 2);
@@ -103,6 +109,7 @@ fn setting_and_explicit_tab_request_route_independently_of_focus() {
     std::fs::copy(&second, &d).unwrap();
     driver.send(Message::OpenInTabs(false));
     driver.send(Message::External(External::OpenPaths(vec![c])));
+    assert!(driver.run_until(LIMIT, |driver| driver.prev.open_batches.is_empty()));
     assert_eq!(driver.prev.windows.len(), 2);
     let front = driver
         .prev
@@ -117,6 +124,7 @@ fn setting_and_explicit_tab_request_route_independently_of_focus() {
         b,
         Ok(vec![d.clone()]),
     ));
+    assert!(driver.run_until(LIMIT, |driver| driver.prev.open_batches.is_empty()));
     assert_eq!(driver.prev.windows.len(), 2);
     assert_eq!(driver.prev.windows[&window].tabs.len(), 3);
     assert_eq!(driver.prev.tab_showing(&d), driver.prev.active(window));
@@ -299,6 +307,7 @@ fn a_strip_drop_accepts_a_compatible_file_but_refuses_a_page_move() {
         data: bytes.into_bytes(),
         action: prev::drag::Action::Copy,
     })));
+    assert!(driver.run_until(LIMIT, |driver| driver.prev.open_batches.is_empty()));
     assert_eq!(driver.prev.windows[&window].tabs.len(), 3);
     assert_eq!(driver.prev.active(window), driver.prev.tab_showing(&third));
     assert!(driver.prev.tab_showing(&photo).is_none());

@@ -599,9 +599,9 @@ fn assistant_open(app: &App) -> bool {
 
 fn coral_count(image: &::image::RgbaImage, region: Rectangle, dark: bool) -> usize {
     let expected = if dark {
-        [61, 42, 34, 255]
+        [54, 57, 63, 255]
     } else {
-        [244, 221, 211, 255]
+        [229, 231, 235, 255]
     };
     let mut count = 0;
     for y in (2.0 * region.y) as u32..(2.0 * region.y + 2.0 * region.height) as u32 {

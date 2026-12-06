@@ -401,7 +401,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
                         color: if dark {
                             Color::BLACK.scale_alpha(0.5)
                         } else {
-                            Color::from_rgba8(50, 34, 26, 0.18)
+                            Color::BLACK.scale_alpha(0.14)
                         },
                         blur_radius: if dark { 12. } else { 10. },
                         offset: Vector::new(0., 2.),
@@ -432,7 +432,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
         };
         // Quads draw before images within a layer, so the overlay gets its own.
         renderer.with_layer(*viewport, |renderer| {
-            let shade = Background::Color(Color::from_rgba8(20, 14, 10, 0.45));
+            let shade = Background::Color(Color::BLACK.scale_alpha(0.45));
             renderer.fill_quad(area(rect.x, rect.y, rect.width, top - rect.y), shade);
             renderer.fill_quad(
                 area(rect.x, bottom, rect.width, rect.y + rect.height - bottom),

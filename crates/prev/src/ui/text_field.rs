@@ -2,21 +2,28 @@
 //! Return: Esc, a click elsewhere, or the window losing focus. Iced's text
 //! input keeps no such callback, so this wrapper compares its focus before
 //! and after each event.
+use std::{cell::Cell, rc::Rc};
+
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Shell, Widget, overlay, renderer};
+use iced::keyboard::{Event as KeyEvent, Key, Modifiers, key::Named};
+use iced::widget::text_input::TextInput;
 use iced::{Element, Event, Length, Rectangle, Renderer, Size, Theme, Vector, mouse, window};
 
 type FieldState =
     iced::widget::text_input::State<<Renderer as iced::advanced::text::Renderer>::Paragraph>;
+type FocusBinding<Message> = (bool, fn(bool) -> Message);
 
-pub(super) struct Leaving<'a, Message> {
+#[cfg(target_os = "macos")]
+pub(crate) struct Leaving<'a, Message> {
     field: Element<'a, Message>,
     on_leave: Message,
     on_enter: Option<Message>,
 }
 
-pub(super) fn leaving<'a, Message: Clone + 'a>(
+#[cfg(target_os = "macos")]
+pub(crate) fn leaving<'a, Message: Clone + 'a>(
     field: impl Into<Element<'a, Message>>,
     on_leave: Message,
     on_enter: Option<Message>,
@@ -33,6 +40,7 @@ fn focused(tree: &mut Tree) -> Option<&mut FieldState> {
     state.is_focused().then_some(state)
 }
 
+#[cfg(target_os = "macos")]
 impl<Message: Clone> Widget<Message, Theme, Renderer> for Leaving<'_, Message> {
     fn children(&self) -> Vec<Tree> {
         vec![Tree::new(&self.field)]
@@ -180,27 +188,51 @@ impl Default for WatchState {
     }
 }
 
-pub(super) struct FocusWatch<'a, Message> {
+pub(crate) struct FocusWatch<'a, Message> {
     field: Element<'a, Message>,
     focused: bool,
-    on_change: fn(bool) -> Message,
+    on_change: Option<fn(bool) -> Message>,
+    search: Option<SearchState<Message>>,
 }
 
 /// Reports when a text input gains or loses focus, including via Esc,
 /// clicking outside, window focus loss, or widget operations.
-pub(super) fn watching<'a, Message: 'a>(
-    field: impl Into<Element<'a, Message>>,
-    focused: bool,
-    on_change: fn(bool) -> Message,
+pub(crate) struct SearchKeys<Message> {
+    pub next: Message,
+    pub previous: Message,
+    pub dismiss: Option<Message>,
+    pub enabled: bool,
+}
+
+struct SearchState<Message> {
+    keys: SearchKeys<Message>,
+    nonempty: Rc<Cell<bool>>,
+}
+
+pub(crate) fn search<'a, Message: Clone + 'a>(
+    field: TextInput<'a, Message>,
+    nonempty: bool,
+    changed: impl Fn(String) -> Message + 'a,
+    focus: Option<FocusBinding<Message>>,
+    keys: SearchKeys<Message>,
 ) -> Element<'a, Message> {
+    let nonempty = Rc::new(Cell::new(nonempty));
+    let current = Rc::clone(&nonempty);
+    let field = field
+        .on_submit_maybe(keys.enabled.then(|| keys.next.clone()))
+        .on_input(move |query| {
+            current.set(!query.is_empty());
+            changed(query)
+        });
     Element::new(FocusWatch {
         field: field.into(),
-        focused,
-        on_change,
+        focused: focus.is_some_and(|(focused, _)| focused),
+        on_change: focus.map(|(_, message)| message),
+        search: Some(SearchState { keys, nonempty }),
     })
 }
 
-impl<Message> Widget<Message, Theme, Renderer> for FocusWatch<'_, Message> {
+impl<Message: Clone> Widget<Message, Theme, Renderer> for FocusWatch<'_, Message> {
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<WatchState>()
     }
@@ -298,14 +330,60 @@ impl<Message> Widget<Message, Theme, Renderer> for FocusWatch<'_, Message> {
         }
         let active = watch.window_active;
         let operated = watch.operated.take();
+        let mut backspace = None;
+        if active
+            && !shell.is_event_captured()
+            && let Some(search) = &self.search
+            && search.keys.enabled
+            && let Some(state) = focused(field)
+            && let Event::Keyboard(KeyEvent::KeyPressed { key, modifiers, .. }) = event
+        {
+            match (key, *modifiers) {
+                (Key::Named(Named::Enter), Modifiers::SHIFT) => {
+                    shell.publish(search.keys.previous.clone());
+                    shell.capture_event();
+                    return;
+                }
+                (Key::Named(Named::Escape), modifiers)
+                    if modifiers.is_empty() && search.keys.dismiss.is_some() =>
+                {
+                    if search.nonempty.get() {
+                        // TextInput owns an editable value for the entire event
+                        // batch. Clear that value now so a following key starts
+                        // with an empty buffer even before the model is rebuilt.
+                        state.select_all();
+                        let key = Key::Named(Named::Backspace);
+                        backspace = Some(Event::Keyboard(KeyEvent::KeyPressed {
+                            key: key.clone(),
+                            modified_key: key,
+                            physical_key: iced::keyboard::key::Physical::Unidentified(
+                                iced::keyboard::key::NativeCode::Unidentified,
+                            ),
+                            location: iced::keyboard::Location::Standard,
+                            modifiers: Modifiers::empty(),
+                            text: None,
+                            repeat: false,
+                        }));
+                    } else if let Some(dismiss) = &search.keys.dismiss {
+                        state.unfocus();
+                        shell.publish(dismiss.clone());
+                        shell.capture_event();
+                    }
+                }
+                _ => {}
+            }
+        }
+        let event = backspace.as_ref().unwrap_or(event);
         self.field.as_widget_mut().update(
             field, event, layout, cursor, renderer, clipboard, shell, viewport,
         );
         let now_shown = focused(field).is_some() && active;
-        if now_shown != was_shown
-            || operated.is_some_and(|op| (op && active) == now_shown && now_shown != self.focused)
+        if let Some(on_change) = self.on_change
+            && (now_shown != was_shown
+                || operated
+                    .is_some_and(|op| (op && active) == now_shown && now_shown != self.focused))
         {
-            shell.publish((self.on_change)(now_shown));
+            shell.publish(on_change(now_shown));
         }
     }
 
@@ -345,14 +423,17 @@ impl<Message> Widget<Message, Theme, Renderer> for FocusWatch<'_, Message> {
 }
 
 /// Keep the exact text-field drawing without registering a focus target.
-pub(super) fn display<'a, Message: 'a>(
+#[cfg(target_os = "macos")]
+pub(crate) fn display<'a, Message: 'a>(
     field: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     Element::new(Display(field.into()))
 }
 
+#[cfg(target_os = "macos")]
 struct Display<'a, Message>(Element<'a, Message>);
 
+#[cfg(target_os = "macos")]
 impl<Message> Widget<Message, Theme, Renderer> for Display<'_, Message> {
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<Display<'static, ()>>()

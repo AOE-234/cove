@@ -17,8 +17,8 @@ pub(super) fn header(
                 use iced::widget::button::Status;
                 let mut style = sidebar_cards::control_style(theme, status, true);
                 style.background = match status {
-                    Status::Hovered => Some(bar::field(theme).into()),
-                    Status::Pressed => Some(bar::tone(theme, 0xe6dccf, 0x3d3835).into()),
+                    Status::Hovered => Some(bar::tone(theme, 0xe5e7ea, 0x36383e).into()),
+                    Status::Pressed => Some(bar::tone(theme, 0xdcdfe4, 0x3f4248).into()),
                     _ => None,
                 };
                 if status == Status::Disabled {

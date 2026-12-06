@@ -232,7 +232,9 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             // translation already visible to input before that redraw.
             let fits = bounds.width <= viewport.width && bounds.height <= viewport.height;
             let previous = self.viewer.view;
-            if !self.scroller_reports {
+            if self.viewer.place_to_restore.is_some() {
+                shell.publish((self.on_message)(PdfMessage::ViewChanged(view)));
+            } else if !self.scroller_reports {
                 if view != previous {
                     shell.publish((self.on_message)(PdfMessage::ViewChanged(view)));
                 }
@@ -269,21 +271,6 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 // A pinch zooms only over the page, not lists and sliders.
                 #[cfg(target_os = "macos")]
                 winit::platform::pinch::set_zooms(cursor.is_over(*viewport));
-                // A force click on a word looks it up, as in Preview. It
-                // comes as a cursor move with the place noted by winit.
-                #[cfg(target_os = "macos")]
-                if let Some(at) = winit::platform::force_click::take()
-                    && let Some(over) = cursor.position_over(*viewport)
-                {
-                    // The event has window coordinates; the cursor given to
-                    // this widget is already moved by the scroll offset.
-                    let (x, y) = (over.x - bounds.x, over.y - bounds.y);
-                    if self.viewer.link_at(x, y).is_some() {
-                        shell.publish((self.on_message)(PdfMessage::Peek { x, y }));
-                    } else {
-                        let _ = show_lookup_word(self.viewer, x, y, at);
-                    }
-                }
             }
             // Positions from before may be in another scale, or stale.
             Event::Mouse(mouse::Event::CursorLeft) | Event::Window(window::Event::Rescaled(_)) => {
@@ -292,6 +279,46 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 winit::platform::pinch::set_zooms(false);
             }
             _ => {}
+        }
+        #[cfg(target_os = "macos")]
+        let press_point = || -> Option<(iced::Point, (f64, f64))> {
+            let scroll_x = (viewport.x - bounds.x).max(0.0);
+            let scroll_y = (viewport.y - bounds.y).max(0.0);
+            if let Some(win_p) = pointer {
+                let translated = iced::Point::new(win_p.x + scroll_x, win_p.y + scroll_y);
+                return viewport
+                    .contains(translated)
+                    .then_some((translated, (f64::from(win_p.x), f64::from(win_p.y))));
+            }
+            let over = cursor.position_over(*viewport)?;
+            let window_at = crate::lookup_macos::pointer_in_key_window()
+                .unwrap_or_else(|| (f64::from(over.x - scroll_x), f64::from(over.y - scroll_y)));
+            Some((over, window_at))
+        };
+        #[cfg(target_os = "macos")]
+        if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Other(
+            winit::platform::force_click::BUTTON,
+        ))) = event
+        {
+            state.pressed = false;
+            state.last_click = None;
+            if panning {
+                state.pan_from = None;
+                state.panning = Some(false);
+                self.viewer.hand_drag.set(HandDrag::Idle);
+                shell.publish((self.on_message)(PdfMessage::Panning(false)));
+            }
+            shell.publish((self.on_message)(PdfMessage::CancelPress));
+            if let Some((over, window_at)) = press_point() {
+                let (x, y) = to_document(over);
+                if self.viewer.link_at(x, y).is_some() {
+                    shell.publish((self.on_message)(PdfMessage::Peek { x, y }));
+                } else {
+                    let _ = show_lookup_word(self.viewer, x, y, window_at);
+                }
+            }
+            shell.capture_event();
+            return;
         }
         #[cfg(target_os = "macos")]
         if let Some(open) = self.on_context
@@ -310,27 +337,9 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
         // selection, sending Command, activating Hand panning, following a
         // link preview, or starting middle-button auto-scroll.
         //
-        // Compute both the hit-test and native anchor from the press-time
-        // pointer (`state.pointer` translated by scroll offset) so a later
-        // pointer movement in the same event batch never picks an adjacent word.
-        #[cfg(target_os = "macos")]
-        let middle_point = || -> Option<(iced::Point, (f64, f64))> {
-            let scroll_x = (viewport.x - bounds.x).max(0.0);
-            let scroll_y = (viewport.y - bounds.y).max(0.0);
-            if let Some(win_p) = pointer {
-                let translated = iced::Point::new(win_p.x + scroll_x, win_p.y + scroll_y);
-                return viewport
-                    .contains(translated)
-                    .then_some((translated, (f64::from(win_p.x), f64::from(win_p.y))));
-            }
-            let over = cursor.position_over(*viewport)?;
-            let window_at = crate::lookup_macos::pointer_in_key_window()
-                .unwrap_or_else(|| (f64::from(over.x - scroll_x), f64::from(over.y - scroll_y)));
-            Some((over, window_at))
-        };
         #[cfg(target_os = "macos")]
         if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle)) = event
-            && let Some((over, window_at)) = middle_point()
+            && let Some((over, window_at)) = press_point()
         {
             if self.viewer.peek.is_some() {
                 let inside = peek_rect(self.viewer, bounds, viewport)
@@ -348,7 +357,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
         }
         #[cfg(target_os = "macos")]
         if let Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Middle)) = event
-            && middle_point().is_some()
+            && press_point().is_some()
         {
             shell.capture_event();
             return;
@@ -454,7 +463,12 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                     click::Kind::Triple => 3,
                 };
                 let (x, y) = to_document(position);
-                shell.publish((self.on_message)(PdfMessage::Press { x, y, clicks }));
+                shell.publish((self.on_message)(PdfMessage::Press {
+                    x,
+                    y,
+                    clicks,
+                    link: self.viewer.link_at(x, y),
+                }));
                 shell.capture_event();
             }
             Event::Mouse(mouse::Event::CursorMoved { .. }) if state.pressed => {
@@ -1190,6 +1204,90 @@ mod lookup_tests {
     }
 
     #[test]
+    fn mouse_down_snapshots_the_loaded_link_and_force_click_discards_the_release() {
+        use iced::advanced::renderer::Headless;
+        use prev_pdf::engine::{Link, LinkTarget};
+
+        let (_dir, mut viewer) = two_page_pdf_with_word();
+        let (x, y) = viewer.layout.to_document(0, Point::new(55., 55.)).unwrap();
+        let position = iced::Point::new(x, y);
+        let link = Link {
+            bounds: Rect::new(50., 50., 80., 70.),
+            target: LinkTarget::Page {
+                index: 1,
+                point: None,
+            },
+        };
+        let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
+            crate::ui::font::TEXT,
+            iced::Pixels(14.0),
+            Some("tiny-skia"),
+        ))
+        .unwrap();
+        let left = mouse::Button::Left;
+        let force = mouse::Button::Other(winit::platform::force_click::BUTTON);
+        let press = Event::Mouse(mouse::Event::ButtonPressed(left));
+        let release = Event::Mouse(mouse::Event::ButtonReleased(left));
+        let mut input = |viewer: &PdfViewer, events: &[Event]| {
+            let mut ui = UserInterface::build(
+                Element::new(PageCanvas::new(viewer, |message| message, false)),
+                Size::new(700., 600.),
+                Cache::default(),
+                &mut renderer,
+            );
+            let mut messages = Vec::new();
+            let _ = ui.update(
+                events,
+                Cursor::Available(position),
+                &mut renderer,
+                &mut iced::advanced::clipboard::Null,
+                &mut messages,
+            );
+            messages
+        };
+
+        let messages = input(&viewer, &[press.clone(), release.clone()]);
+        assert!(
+            messages
+                .iter()
+                .any(|message| matches!(message, PdfMessage::Press { link: None, .. }))
+        );
+        let _ = viewer.update(PdfMessage::LinksReady(0, vec![link]));
+        for message in messages {
+            let _ = viewer.update(message);
+        }
+        assert_eq!(viewer.current, 0);
+
+        let messages = input(
+            &viewer,
+            &[
+                press,
+                Event::Mouse(mouse::Event::CursorMoved { position }),
+                Event::Mouse(mouse::Event::ButtonPressed(force)),
+                Event::Mouse(mouse::Event::ButtonReleased(force)),
+                release,
+            ],
+        );
+        assert!(messages.iter().any(|message| matches!(
+            message,
+            PdfMessage::Press {
+                link: Some(LinkTarget::Page { index: 1, .. }),
+                ..
+            }
+        )));
+        assert!(
+            !messages
+                .iter()
+                .any(|message| matches!(message, PdfMessage::Release { .. }))
+        );
+        for message in messages {
+            let _ = viewer.update(message);
+        }
+        assert_eq!(viewer.current, 0);
+        assert_eq!(viewer.peek.as_ref().unwrap().page, 1);
+    }
+
+    #[test]
     fn middle_click_looks_up_word_on_scrolled_page_without_selection_command_or_panning() {
         use iced::advanced::renderer::Headless;
 
@@ -1661,3 +1759,8 @@ mod lookup_tests {
         );
     }
 }
+
+// Cargo's workspace suite also runs the native bridge's gesture-state tests.
+#[cfg(all(test, target_os = "macos"))]
+#[path = "../../../../vendor/winit/src/platform/force_click.rs"]
+mod force_click_tests;

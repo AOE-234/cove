@@ -92,24 +92,25 @@ const APRICOT: Warm = Warm {
     field: rgb(0xFF, 0xE3, 0xCC),
 };
 
-/// Calm, like Claude's own app with a little more warmth: near-white
-/// pages, barely-there bars and fills, terracotta kept for small accents.
+/// Clean Apple/Codex-grade neutral stone chrome with restrained terracotta
+/// accents: cool-neutral desk, crisp light bar, zero salmon or cream wash.
 const SAND: Warm = Warm {
-    page: rgb(0xFA, 0xF7, 0xF3),
-    bars: rgb(0xF4, 0xED, 0xE6),
-    fill: rgb(0xF0, 0xE3, 0xD9),
-    accent: rgb(0xB0, 0x65, 0x4A),
-    on_fill: rgb(0x8A, 0x4E, 0x3A),
-    field: rgb(0xFC, 0xFA, 0xF7),
+    page: rgb(0xF2, 0xF3, 0xF5),
+    bars: rgb(0xF7, 0xF8, 0xF9),
+    fill: rgb(0xE5, 0xE7, 0xEB),
+    accent: rgb(0xA6, 0x46, 0x2B),
+    on_fill: rgb(0x9E, 0x42, 0x29),
+    field: rgb(0xEC, 0xEE, 0xF0),
 };
 
+/// Clean macOS graphite dark mode with restrained warm terracotta punctuation.
 const DUSK: Warm = Warm {
-    page: rgb(0x24, 0x20, 0x1D),
-    bars: rgb(0x2A, 0x25, 0x21),
-    fill: rgb(0x3D, 0x2A, 0x22),
-    accent: rgb(0xE8, 0x80, 0x5F),
-    on_fill: rgb(0xF0, 0x94, 0x7A),
-    field: rgb(0x33, 0x2F, 0x2D),
+    page: rgb(0x1A, 0x1B, 0x1D),
+    bars: rgb(0x22, 0x23, 0x26),
+    fill: rgb(0x36, 0x39, 0x3F),
+    accent: rgb(0xE8, 0x8B, 0x6D),
+    on_fill: rgb(0xE8, 0x8B, 0x6D),
+    field: rgb(0x31, 0x33, 0x38),
 };
 
 /// The warm theme for light mode: sand and terracotta, or apricot cream
@@ -253,7 +254,7 @@ impl Scheme {
             let warm = if dark { &DUSK } else { warm() };
             this.primary = warm.accent;
             this.on_primary = if dark {
-                rgb(0x2A, 0x13, 0x08)
+                rgb(0x1A, 0x1B, 0x1D)
             } else {
                 Color::WHITE
             };
@@ -270,15 +271,19 @@ impl Scheme {
             this.chrome = warm.bars;
             this.surface_container = warm.bars;
             if dark {
-                this.surface_container_low = rgb(0x27, 0x23, 0x1F);
-                this.surface_container_high = rgb(0x30, 0x2A, 0x26);
-                this.on_surface = rgb(0xF1, 0xE7, 0xDD);
-                this.on_surface_variant = rgb(0xA9, 0x9A, 0x8D);
-                this.outline = rgb(0x8D, 0x7F, 0x73);
-                this.outline_variant = rgb(0x51, 0x46, 0x3E);
+                this.surface_container_low = rgb(0x1E, 0x1F, 0x22);
+                this.surface_container_high = rgb(0x2B, 0x2D, 0x31);
+                this.on_surface = rgb(0xF2, 0xF3, 0xF5);
+                this.on_surface_variant = rgb(0xA4, 0xA9, 0xB4);
+                this.outline = rgb(0x5B, 0x5F, 0x68);
+                this.outline_variant = rgb(0x3B, 0x3E, 0x45);
             } else {
-                this.outline = rgb(0x9A, 0x8B, 0x7E);
-                this.outline_variant = rgb(0xE4, 0xD9, 0xCE);
+                this.surface_container_low = rgb(0xFB, 0xFA, 0xF8);
+                this.surface_container_high = Color::WHITE;
+                this.on_surface = rgb(0x1C, 0x1E, 0x21);
+                this.on_surface_variant = rgb(0x5A, 0x60, 0x69);
+                this.outline = rgb(0xB8, 0xBD, 0xC5);
+                this.outline_variant = rgb(0xDF, 0xE1, 0xE5);
             }
         }
         this
@@ -428,16 +433,22 @@ mod tests {
     }
 
     #[test]
-    fn cove_palette_is_warm_in_both_modes_and_ignores_the_seed() {
+    fn cove_palette_uses_neutral_surfaces_with_terracotta_accent_and_ignores_seed() {
         let dark = Scheme::new(DEFAULT_SEED, true, true);
         assert_eq!(dark, Scheme::new(Color::BLACK, true, true));
-        assert_eq!(dark.surface_container, rgb(0x2A, 0x25, 0x21));
-        assert_eq!(dark.primary, rgb(0xE8, 0x80, 0x5F));
-        assert_eq!(dark.outline_variant, rgb(0x51, 0x46, 0x3E));
+        assert_eq!(dark.surface, rgb(0x1A, 0x1B, 0x1D));
+        assert_eq!(dark.surface_container, rgb(0x22, 0x23, 0x26));
+        assert_eq!(dark.primary, rgb(0xE8, 0x8B, 0x6D));
+        assert_eq!(dark.primary_container, rgb(0x36, 0x39, 0x3F));
+        assert_eq!(dark.outline_variant, rgb(0x3B, 0x3E, 0x45));
         assert_ne!(Scheme::new(DEFAULT_SEED, true, false).primary, dark.primary);
 
         let light = Scheme::new(DEFAULT_SEED, false, true);
-        assert_eq!(light.outline_variant, rgb(0xE4, 0xD9, 0xCE));
+        assert_eq!(light.surface, rgb(0xF2, 0xF3, 0xF5));
+        assert_eq!(light.surface_container, rgb(0xF7, 0xF8, 0xF9));
+        assert_eq!(light.primary, rgb(0xA6, 0x46, 0x2B));
+        assert_eq!(light.primary_container, rgb(0xE5, 0xE7, 0xEB));
+        assert_eq!(light.outline_variant, rgb(0xDF, 0xE1, 0xE5));
         assert_ne!(
             Scheme::new(DEFAULT_SEED, false, false).primary,
             light.primary

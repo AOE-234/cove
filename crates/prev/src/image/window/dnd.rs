@@ -123,6 +123,7 @@ impl ImageWindow {
             let Some(source) = image_source(&path) else {
                 continue;
             };
+            self.order.push(self.items.len());
             self.items.push(Item::new(path, source));
         }
         if self.items.len() == first {
@@ -203,6 +204,7 @@ impl Item {
             thumbnail_early: false,
             load: 0,
             metadata_revision: 0,
+            known_revision: None,
         }
     }
 }

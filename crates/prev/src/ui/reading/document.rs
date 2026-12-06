@@ -130,19 +130,19 @@ pub fn subtitle<'a, M: 'a>(label: String) -> Element<'a, M> {
 }
 
 pub fn menu_hint(theme: &Theme) -> Color {
-    bar::tone(theme, 0x7b6d62, 0xa39588)
+    bar::tone(theme, 0x676d76, 0x9ca2ae)
 }
 
 pub fn link(theme: &Theme) -> Color {
-    bar::tone(theme, 0x9a4027, 0xf0947a)
+    bar::active_ink(theme)
 }
 
 pub fn selected(theme: &Theme) -> Color {
-    bar::tone(theme, 0xf4ddd3, 0x3d2a22)
+    bar::tone(theme, 0xe5e7eb, 0x36393f)
 }
 
 pub fn on_accent(theme: &Theme) -> Color {
-    bar::tone(theme, 0xffffff, 0x2a1308)
+    bar::tone(theme, 0xffffff, 0x1a1b1d)
 }
 
 pub fn content_rule(theme: &Theme) -> Color {
@@ -248,6 +248,185 @@ pub fn commit_on_outside<'a, M: Clone + 'a>(
     )
 }
 
+struct ContextAnchor<'a, M> {
+    content: Element<'a, M>,
+    open: Box<dyn Fn(iced::Point) -> M + 'a>,
+    capture_right: bool,
+}
+
+impl<M> iced::advanced::Widget<M, Theme, iced::Renderer> for ContextAnchor<'_, M> {
+    fn tag(&self) -> iced::advanced::widget::tree::Tag {
+        iced::advanced::widget::tree::Tag::of::<iced::keyboard::Modifiers>()
+    }
+    fn state(&self) -> iced::advanced::widget::tree::State {
+        iced::advanced::widget::tree::State::new(iced::keyboard::Modifiers::empty())
+    }
+    fn children(&self) -> Vec<iced::advanced::widget::Tree> {
+        vec![iced::advanced::widget::Tree::new(&self.content)]
+    }
+    fn diff(&self, tree: &mut iced::advanced::widget::Tree) {
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+    fn size(&self) -> iced::Size<iced::Length> {
+        self.content.as_widget().size()
+    }
+    fn size_hint(&self) -> iced::Size<iced::Length> {
+        self.content.as_widget().size_hint()
+    }
+    fn layout(
+        &mut self,
+        tree: &mut iced::advanced::widget::Tree,
+        renderer: &iced::Renderer,
+        limits: &iced::advanced::layout::Limits,
+    ) -> iced::advanced::layout::Node {
+        self.content
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits)
+    }
+    fn draw(
+        &self,
+        tree: &iced::advanced::widget::Tree,
+        renderer: &mut iced::Renderer,
+        theme: &Theme,
+        style: &iced::advanced::renderer::Style,
+        layout: iced::advanced::Layout<'_>,
+        cursor: iced::mouse::Cursor,
+        viewport: &iced::Rectangle,
+    ) {
+        self.content.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            style,
+            layout,
+            cursor,
+            viewport,
+        );
+    }
+    fn operate(
+        &mut self,
+        tree: &mut iced::advanced::widget::Tree,
+        layout: iced::advanced::Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn iced::advanced::widget::Operation,
+    ) {
+        self.content
+            .as_widget_mut()
+            .operate(&mut tree.children[0], layout, renderer, operation);
+    }
+    fn update(
+        &mut self,
+        tree: &mut iced::advanced::widget::Tree,
+        event: &iced::Event,
+        layout: iced::advanced::Layout<'_>,
+        cursor: iced::mouse::Cursor,
+        renderer: &iced::Renderer,
+        clipboard: &mut dyn iced::advanced::Clipboard,
+        shell: &mut iced::advanced::Shell<'_, M>,
+        viewport: &iced::Rectangle,
+    ) {
+        use iced::{Event, keyboard, mouse};
+        let modifiers = tree.state.downcast_mut::<keyboard::Modifiers>();
+        match event {
+            Event::Keyboard(keyboard::Event::ModifiersChanged(next)) => *modifiers = *next,
+            Event::Window(iced::window::Event::Unfocused) => {
+                *modifiers = keyboard::Modifiers::empty();
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
+                if let Some(at) = cursor.position_over(layout.bounds()) {
+                    shell.publish((self.open)(at));
+                    if self.capture_right {
+                        shell.capture_event();
+                        return;
+                    }
+                }
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+                if cfg!(target_os = "macos") && modifiers.control() =>
+            {
+                if let Some(at) = cursor.position_over(layout.bounds()) {
+                    shell.publish((self.open)(at));
+                    shell.capture_event();
+                    return;
+                }
+            }
+            _ => {}
+        }
+        self.content.as_widget_mut().update(
+            &mut tree.children[0],
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+    }
+    fn mouse_interaction(
+        &self,
+        tree: &iced::advanced::widget::Tree,
+        layout: iced::advanced::Layout<'_>,
+        cursor: iced::mouse::Cursor,
+        viewport: &iced::Rectangle,
+        renderer: &iced::Renderer,
+    ) -> iced::mouse::Interaction {
+        self.content.as_widget().mouse_interaction(
+            &tree.children[0],
+            layout,
+            cursor,
+            viewport,
+            renderer,
+        )
+    }
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut iced::advanced::widget::Tree,
+        layout: iced::advanced::Layout<'b>,
+        renderer: &iced::Renderer,
+        viewport: &iced::Rectangle,
+        translation: iced::Vector,
+    ) -> Option<iced::advanced::overlay::Element<'b, M, Theme, iced::Renderer>> {
+        self.content.as_widget_mut().overlay(
+            &mut tree.children[0],
+            layout,
+            renderer,
+            viewport,
+            translation,
+        )
+    }
+}
+
+/// Captures right-click and macOS Control-click directly on a specific target
+/// item so its stable identity and click position are published together.
+pub fn on_context<'a, M: Clone + 'a>(
+    content: Element<'a, M>,
+    open: impl Fn(iced::Point) -> M + 'a,
+) -> Element<'a, M> {
+    Element::new(ContextAnchor {
+        content,
+        open: Box::new(open),
+        capture_right: true,
+    })
+}
+
+/// Anchors a context menu popover over `content` without intercepting clicks
+/// itself (used when individual children open the menu with `on_context`).
+pub fn context_overlay<'a, M: Clone + 'a>(
+    content: Element<'a, M>,
+    point: Option<iced::Point>,
+    menu: impl FnOnce() -> Element<'a, M>,
+    dismiss: M,
+) -> Element<'a, M> {
+    super::popover::anchored_popover(
+        content,
+        point.map(|_| menu()),
+        super::popover::Placement::Context(point.unwrap_or(iced::Point::ORIGIN)),
+        true,
+        dismiss,
+    )
+}
+
 /// Open a menu at the click's window coordinates, independently of the
 /// image or text's scroll offset. Children may refine its contents.
 pub fn with_context<'a, M: Clone + 'a>(
@@ -256,29 +435,13 @@ pub fn with_context<'a, M: Clone + 'a>(
     menu: impl FnOnce() -> Element<'a, M>,
     context: impl Fn(Option<iced::Point>) -> M + 'a,
 ) -> Element<'a, M> {
-    use iced::{Event, Point, mouse};
     let dismiss = context(None);
-    let anchor = Element::new(crate::ui::bound::Bound::new((), content).observe(
-        move |event, cursor, bounds| {
-            if matches!(
-                event,
-                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right))
-            ) {
-                cursor
-                    .position_over(bounds)
-                    .map(|at| (context(Some(at)), false))
-            } else {
-                None
-            }
-        },
-    ));
-    super::popover::anchored_popover(
-        anchor,
-        point.map(|_| menu()),
-        super::popover::Placement::Context(point.unwrap_or(Point::ORIGIN)),
-        true,
-        dismiss,
-    )
+    let anchor = Element::new(ContextAnchor {
+        content,
+        open: Box::new(move |at| context(Some(at))),
+        capture_right: false,
+    });
+    context_overlay(anchor, point, menu, dismiss)
 }
 
 pub fn sheet<'a, M: Clone + 'a>(
@@ -293,7 +456,7 @@ pub fn sheet<'a, M: Clone + 'a>(
             .padding(5)
             .on_press(close)
             .style(|t, status| bar::menu_row_style(t, status, false)),
-        crate::fl!("menu-close"),
+        crate::fl!("common-close"),
     );
     let header = row![
         text(title).size(15).font(bar::name_font()),

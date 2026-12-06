@@ -43,9 +43,9 @@ impl PdfWindow {
         let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(
             |t: &iced::Theme| {
                 container::Style::default().background(if t.extended_palette().is_dark {
-                    Color::from_rgba8(0, 0, 0, 0.45)
+                    Color::BLACK.scale_alpha(0.48)
                 } else {
-                    Color::from_rgba8(40, 28, 20, 0.28)
+                    Color::BLACK.scale_alpha(0.28)
                 })
             },
         ))
@@ -68,7 +68,11 @@ impl PdfWindow {
                         .width(1)
                         .color(surface.border.color),
                     shadow: iced::Shadow {
-                        color: Color::from_rgba8(50, 34, 26, 0.22),
+                        color: Color::BLACK.scale_alpha(if t.extended_palette().is_dark {
+                            0.48
+                        } else {
+                            0.20
+                        }),
                         offset: iced::Vector::new(0., 12.),
                         blur_radius: 32.,
                     },
@@ -92,14 +96,14 @@ fn scroll_by(y: f32) -> Task<Message> {
 }
 
 fn coral(t: &iced::Theme) -> Color {
-    bar::tone(t, 0xb8573b, 0xf0947a)
+    bar::accent(t)
 }
 
 pub(super) fn rule<'a>() -> container::Container<'a, Message> {
     container(space())
         .width(Fill)
         .height(1)
-        .style(|t| container::Style::default().background(bar::tone(t, 0xefe6dc, 0x433a33)))
+        .style(|t| container::Style::default().background(bar::hairline(t)))
 }
 
 fn header() -> Element<'static, Message> {
@@ -110,7 +114,7 @@ fn header() -> Element<'static, Message> {
     .center_y(30)
     .style(|t| {
         container::Style::default()
-            .background(bar::tone(t, 0xf4ddd3, 0x3d2a22))
+            .background(bar::document::selected(t))
             .border(iced::border::rounded(15))
     });
     container(
@@ -145,7 +149,6 @@ fn header() -> Element<'static, Message> {
 }
 
 fn footer() -> Element<'static, Message> {
-    use button::Status::*;
     container(
         button(
             container(
@@ -158,15 +161,8 @@ fn footer() -> Element<'static, Message> {
         .height(28)
         .padding([0, 18])
         .style(|t, status| button::Style {
-            background: Some(
-                match status {
-                    Hovered => bar::tone(t, 0xa64d33, 0xea8a6d),
-                    Pressed => bar::tone(t, 0x933f28, 0xc96a4e),
-                    _ => bar::tone(t, 0xb8573b, 0xe07a5c),
-                }
-                .into(),
-            ),
-            text_color: bar::tone(t, 0xfffdfa, 0x2a1f1a),
+            background: Some(bar::cta_fill(t, status).into()),
+            text_color: Color::WHITE,
             border: iced::border::rounded(8),
             ..Default::default()
         })
@@ -270,7 +266,7 @@ fn section(
     }
     let well = container(group).padding([2, 0]).style(|t| {
         container::Style::default()
-            .background(bar::tone(t, 0xf8f2eb, 0x37302b))
+            .background(bar::tone(t, 0xf7f8f9, 0x222326))
             .border(iced::border::rounded(12))
     });
     iced::widget::column![
@@ -309,7 +305,7 @@ fn tip(
             .padding([1, 6])
             .style(|t| {
                 container::Style::default()
-                    .background(bar::tone(t, 0xefe7dd, 0x3f3833))
+                    .background(bar::field(t))
                     .border(iced::border::rounded(5))
             }),
         );

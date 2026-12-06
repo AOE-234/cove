@@ -83,10 +83,18 @@ pub fn set_handler(handler: impl Fn(Event) + Send + 'static) {
 /// the moment: in the temporary folder, or one prev wrote for a drag.
 /// Call it on the main thread, where iced runs.
 pub fn note(path: &Path) {
+    if is_disposable(path) || !path.is_file() {
+        return;
+    }
+    note_probed_file(path);
+}
+
+/// Records a file already checked by a background open probe.
+pub fn note_probed_file(path: &Path) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
-    if is_disposable(path) || !path.is_file() {
+    if is_disposable(path) {
         return;
     }
     let Some(url) = file_url(path) else {

@@ -167,7 +167,12 @@ fn cove_07_markup_retina_previews() {
 
     select(&mut app, Tool::Note);
     let (x, y) = page_location(&app, 145.0, 150.0);
-    app.tell_pdf(PdfMessage::Press { x, y, clicks: 1 });
+    app.tell_pdf(PdfMessage::Press {
+        x,
+        y,
+        clicks: 1,
+        link: None,
+    });
     app.tell_pdf(PdfMessage::Release { x, y });
     send(
         &mut app,
@@ -214,6 +219,7 @@ fn cove_07_markup_retina_previews() {
         x: x0,
         y: y0,
         clicks: 1,
+        link: None,
     });
     app.tell_pdf(PdfMessage::Drag { x, y });
     finish(&mut app);

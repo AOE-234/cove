@@ -81,7 +81,12 @@ fn waits_for_grade_still_being_typed() {
     let (x, y) = viewer.layout.to_document(0, Point::new(90., 300.)).unwrap();
     d.send(Message::Pdf(
         d.prev.doc(id),
-        pdf_window::Message::Viewer(PdfMessage::Press { x, y, clicks: 1 }),
+        pdf_window::Message::Viewer(PdfMessage::Press {
+            x,
+            y,
+            clicks: 1,
+            link: None,
+        }),
     ));
     d.send(Message::Pdf(
         d.prev.doc(id),
@@ -369,7 +374,12 @@ fn revising_an_exported_photo_grade_cancels_system_quit_and_exports_the_revision
         let center = viewer.markup[&0].annotations[0].rect.center();
         viewer.layout.to_document(0, center).unwrap()
     };
-    d.send(pointer(PdfMessage::Press { x, y, clicks: 2 }));
+    d.send(pointer(PdfMessage::Press {
+        x,
+        y,
+        clicks: 2,
+        link: None,
+    }));
     d.send(pointer(PdfMessage::Release { x, y }));
     d.send(edit(EditMessage::TextAction(TextAction::Move(
         iced::widget::text_editor::Motion::DocumentEnd,
