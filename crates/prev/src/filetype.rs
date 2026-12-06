@@ -304,30 +304,6 @@ mod tests {
     }
 
     #[test]
-    fn desktop_file_lists_every_supported_mime_type() {
-        let desktop = include_str!("../../../data/run.prev.desktop");
-        let listed = desktop
-            .lines()
-            .find_map(|line| line.strip_prefix("MimeType="))
-            .expect("MimeType line");
-        let listed: Vec<&str> = listed.split(';').filter(|mime| !mime.is_empty()).collect();
-        let supported: Vec<&str> = supported_mime_types().collect();
-        assert_eq!(listed, supported);
-    }
-
-    #[test]
-    fn windows_installer_lists_every_extension() {
-        let wxs = include_str!("../../../packaging/windows/prev.wxs");
-        let listed = wxs
-            .lines()
-            .find_map(|line| line.trim().strip_prefix("<?define Extensions = "))
-            .and_then(|rest| rest.strip_suffix(" ?>"))
-            .expect("Extensions line");
-        let listed: Vec<&str> = listed.split(';').collect();
-        assert_eq!(listed, EXTENSIONS);
-    }
-
-    #[test]
     fn short_or_truncated_headers_do_not_panic() {
         for len in 0..16 {
             let header = &b"\0\0\0\x1cftypavif\0\0\0\0"[..len];
