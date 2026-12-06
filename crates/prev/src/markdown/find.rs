@@ -25,6 +25,7 @@ pub type Spans = Vec<Span<'static, Uri>>;
 /// current one, and a count of the matches drawn so far, which numbers
 /// them in document order. The count lives with the window, so it can be
 /// read once the document is drawn.
+#[derive(Clone)]
 pub struct Finder<'a> {
     query: &'a str,
     current: Option<usize>,
@@ -49,6 +50,11 @@ impl<'a> Finder<'a> {
             match_color,
             current_color,
         }
+    }
+
+    pub fn current_highlight(&self, span: &Span<'_, Uri>) -> bool {
+        span.highlight
+            .is_some_and(|highlight| highlight.background == self.current_color.into())
     }
 
     /// How many matches were drawn.
@@ -105,7 +111,7 @@ impl<'a> Finder<'a> {
                     };
                     part.highlight = Some(Highlight {
                         background: color.into(),
-                        border: border::rounded(2),
+                        border: border::rounded(3),
                     });
                 }
                 marked.push(part);

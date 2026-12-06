@@ -129,6 +129,43 @@ impl Editor {
     }
 }
 
+/// Guarded writes for a decoded image share the revision they last put on disk.
+#[derive(Debug, Clone)]
+pub(super) struct Revision(Arc<std::sync::Mutex<prev_store::atomic::FileIdentity>>);
+
+impl Revision {
+    pub fn new(identity: prev_store::atomic::FileIdentity) -> Self {
+        Self(Arc::new(std::sync::Mutex::new(identity)))
+    }
+
+    pub fn matches(&self, path: &Path) -> bool {
+        self.0
+            .try_lock()
+            .is_ok_and(|identity| identity.require_at(path).is_ok())
+    }
+
+    pub fn write(
+        &self,
+        path: &Path,
+        keep_original: bool,
+        edit: impl FnOnce(Vec<u8>) -> Result<Vec<u8>, String>,
+    ) -> Result<(), String> {
+        let mut identity = self.0.lock().map_err(|error| save_failed(path, error))?;
+        identity
+            .require_at(path)
+            .map_err(|error| save_failed(path, error))?;
+        let original = std::fs::read(path).map_err(|error| read_failed(path, error))?;
+        let bytes = edit(original)?;
+        identity
+            .require_at(path)
+            .map_err(|error| save_failed(path, error))?;
+        keep_version(path, keep_original)?;
+        *identity = prev_store::atomic::write_if_unchanged(path, &bytes, Some(&identity))
+            .map_err(|error| save_failed(path, error))?;
+        Ok(())
+    }
+}
+
 /// Writes an edited image over its file: keeps the original as a version
 /// first (once per session), carries the metadata over, writes atomically.
 pub fn save_in_place(
@@ -137,23 +174,22 @@ pub fn save_in_place(
     format: SaveFormat,
     keep_original: bool,
 ) -> Result<(), String> {
-    let original = std::fs::read(path).map_err(|error| read_failed(path, error))?;
-    keep_version(path, keep_original)?;
-    let encoded = encode::encode(frame, format).map_err(|error| error.describe())?;
-    let bytes = encode::carry_metadata(&original, encoded);
-    prev_store::atomic::write(path, &bytes).map_err(|error| save_failed(path, error))
+    let identity = prev_store::atomic::FileIdentity::of_path(path)
+        .map_err(|error| read_failed(path, error))?;
+    save_revision(&Revision::new(identity), path, frame, format, keep_original)
 }
 
-/// Rewrites a file through a metadata edit, keeping a version first.
-pub fn edit_metadata(
+pub(super) fn save_revision(
+    revision: &Revision,
     path: &Path,
+    frame: &Frame,
+    format: SaveFormat,
     keep_original: bool,
-    edit: impl FnOnce(Vec<u8>) -> Result<Vec<u8>, String>,
 ) -> Result<(), String> {
-    let original = std::fs::read(path).map_err(|error| read_failed(path, error))?;
-    keep_version(path, keep_original)?;
-    let updated = edit(original)?;
-    prev_store::atomic::write(path, &updated).map_err(|error| save_failed(path, error))
+    let encoded = encode::encode(frame, format).map_err(|error| error.describe())?;
+    revision.write(path, keep_original, |original| {
+        Ok(encode::carry_metadata(&original, encoded))
+    })
 }
 
 fn read_failed(path: &Path, error: impl std::fmt::Display) -> String {
@@ -323,13 +359,31 @@ pub fn export(
     target: &Path,
     format: SaveFormat,
 ) -> Result<(), String> {
+    export_revision(original, frame, target, format, None)
+}
+
+pub(super) fn export_revision(
+    original: &Path,
+    frame: &Frame,
+    target: &Path,
+    format: SaveFormat,
+    revision: Option<&Revision>,
+) -> Result<(), String> {
+    let same = crate::saving::same_file(target, original);
     let encoded = encode::encode(frame, format).map_err(|error| error.describe())?;
+    if same && let Some(revision) = revision {
+        return revision.write(target, true, |original| {
+            let bytes = encode::carry_metadata(&original, encoded);
+            check_picture(&bytes, format, frame)?;
+            Ok(bytes)
+        });
+    }
     let bytes = match std::fs::read(original) {
         Ok(original) => encode::carry_metadata(&original, encoded),
         Err(_) => encoded,
     };
     check_picture(&bytes, format, frame)?;
-    if crate::saving::same_file(target, original) {
+    if same {
         keep_version(target, true)?;
     }
     prev_store::atomic::write_checked(target, &bytes)

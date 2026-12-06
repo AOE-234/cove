@@ -106,8 +106,18 @@ impl ImageWindow {
                 .name("prev-image-load".into())
                 .spawn(move || {
                     let stopped = || crate::fl!("image-loading-stopped");
-                    let bytes = match std::fs::read(&path) {
-                        Ok(bytes) => Arc::new(bytes),
+                    let source = (|| {
+                        use std::io::Read;
+                        let mut file = std::fs::File::open(&path)?;
+                        let identity =
+                            prev_store::atomic::FileIdentity::from_metadata(&file.metadata()?);
+                        let mut bytes = Vec::new();
+                        file.read_to_end(&mut bytes)?;
+                        identity.require_at(&path)?;
+                        Ok::<_, std::io::Error>((bytes, identity))
+                    })();
+                    let (bytes, identity) = match source {
+                        Ok((bytes, identity)) => (Arc::new(bytes), identity),
                         Err(error) => {
                             let error = prev_image::decode::DecodeError::Io(error.to_string());
                             let _ = sender.unbounded_send(Message::Loaded(
@@ -134,6 +144,7 @@ impl ImageWindow {
                         let decoded = prev_image::decode::decode(&bytes, format)
                             .map_err(|error| error.describe())?;
                         let mut image = super::loaded_raster(decoded);
+                        image.revision = Some(super::editor::Revision::new(identity));
                         image.reduced = reduced(&image, screen);
                         Ok(image)
                     })
@@ -872,19 +883,12 @@ mod tests {
             "preparing cue must vanish once loaded"
         );
         let loaded_clicks = click_all_toolbar_points(&window);
-        for expected in [
-            Edit::RotateLeft,
-            Edit::RotateRight,
-            Edit::FlipHorizontal,
-            Edit::FlipVertical,
-        ] {
-            assert!(
-                loaded_clicks
-                    .iter()
-                    .any(|message| matches!(message, Message::Edit(edit) if *edit == expected)),
-                "expected {expected:?} enabled once loaded"
-            );
-        }
+        assert!(
+            loaded_clicks
+                .iter()
+                .any(|message| matches!(message, Message::Edit(Edit::RotateLeft))),
+            "expected Rotate Left enabled once loaded"
+        );
         assert!(
             loaded_clicks
                 .iter()

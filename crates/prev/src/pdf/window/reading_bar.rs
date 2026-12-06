@@ -1476,7 +1476,7 @@ mod layout_tests {
     fn long_names_keep_their_first_and_last_graphemes_and_pdf_extension() {
         load_fonts();
         let font = semibold();
-        let name = "David L. Nelson, Michael M. Cox, Aaron A. Hoskins - Coastal Ecology Principles of Biochemistry, Eighth Edition.pdf";
+        let name = "Field Atlas of Intertidal Ecology and Marine Botany, Eighth Edition.pdf";
         for room in [59., 84., 100., 200., 240., 320.] {
             let shown = fit_text(name, 12.5, room);
             let (start, end) = shown.split_once('…').unwrap();
@@ -1504,7 +1504,7 @@ mod layout_tests {
         }
     }
     const SHORT: &str = "Coastal survey.pdf";
-    const LONG: &str = "David L. Nelson, Michael M. Cox, Aaron A. Hoskins - Coastal Ecology Principles of Biochemistry, Eighth Edition.pdf";
+    const LONG: &str = "Field Atlas of Intertidal Ecology and Marine Botany, Eighth Edition.pdf";
     pub(super) fn arranged_tool_id(item: Item) -> Id {
         Id::from(format!("test-arranged-tool-{}", item.key()))
     }

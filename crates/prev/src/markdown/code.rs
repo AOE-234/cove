@@ -81,7 +81,7 @@ fn highlight(language: Option<&str>, code: &str, dark: bool) -> Vec<Vec<Piece>> 
                 .highlight_line(line)
                 .map(|(range, highlight)| Piece {
                     text: line[range].to_owned(),
-                    color: highlight.color(),
+                    color: highlight.color().map(|color| readable(color, dark)),
                     font: highlight.font(),
                 })
                 .collect();
@@ -89,6 +89,37 @@ fn highlight(language: Option<&str>, code: &str, dark: bool) -> Vec<Vec<Piece>> 
             pieces
         })
         .collect()
+}
+
+/// Keep the language theme's colours when they have enough contrast against
+/// Cove's code paper. Use the reading text colour for any faint token.
+fn readable(color: Color, dark: bool) -> Color {
+    let theme = if dark {
+        &iced::Theme::Dark
+    } else {
+        &iced::Theme::Light
+    };
+    if contrast(color, super::code_fill(theme)) >= 4.5 {
+        color
+    } else {
+        crate::ui::reading::field_hint(theme)
+    }
+}
+
+fn contrast(a: Color, b: Color) -> f32 {
+    let luminance = |color: Color| {
+        let linear = |value: f32| {
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+    };
+    let a = luminance(a);
+    let b = luminance(b);
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
 #[cfg(test)]
@@ -106,6 +137,32 @@ mod tests {
                 .map(|line| line.iter().map(|span| span.text.as_ref()).collect())
                 .collect();
             assert_eq!(text, code.lines().collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn token_colours_remain_legible_on_both_code_surfaces() {
+        let sample = r#"fn score(n: f32) -> f32 {
+    // Grading notes
+    println!("score");
+    n + 0.5
+}"#;
+        for dark in [false, true] {
+            let theme = if dark {
+                &iced::Theme::Dark
+            } else {
+                &iced::Theme::Light
+            };
+            let background = super::super::code_fill(theme);
+            let lines = Highlights::default().lines(Some("rust"), sample, dark);
+            for span in lines.iter().flatten() {
+                let color = span.color.unwrap_or_else(|| super::super::code_text(theme));
+                assert!(
+                    contrast(color, background) >= 4.5,
+                    "dark={dark}: {:?}",
+                    span.text
+                );
+            }
         }
     }
 

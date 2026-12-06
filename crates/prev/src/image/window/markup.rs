@@ -61,12 +61,6 @@ impl ImageWindow {
             .is_some_and(|item| item.markup.is_some() || item.markup_starting)
     }
 
-    /// The zoom in image pixels, while marking up.
-    pub(super) fn markup_zoom(&self) -> Option<f32> {
-        let markup = self.markup()?;
-        Some(zoom_to_scale(markup.window.zoom()?) / markup.scale)
-    }
-
     /// Runs `run` on the current image's markup window.
     pub(super) fn with_markup(
         &mut self,
@@ -334,13 +328,17 @@ impl ImageWindow {
         let edits = markup.window.edits() + queued;
         let marked = self.marked_frame(index, frame, crate::fl!("export-stopped"));
         let original = self.items[index].path.clone();
+        let revision = self.shown().and_then(|shown| shown.image.revision.clone());
         let PendingExport { path, format, .. } = pending;
         let export = Task::perform(
             async move {
                 let burned = marked.await?;
-                spawn(move || editor::export(&original, &burned, &path, format).map(|()| path))
-                    .await
-                    .unwrap_or_else(|_| Err(crate::fl!("export-stopped")))
+                spawn(move || {
+                    editor::export_revision(&original, &burned, &path, format, revision.as_ref())
+                        .map(|()| path)
+                })
+                .await
+                .unwrap_or_else(|_| Err(crate::fl!("export-stopped")))
             },
             move |result| Message::MarkupExported(index, edits, generation, result),
         );
@@ -482,12 +480,6 @@ impl ImageWindow {
     /// The markup canvas, bar and dialogs for the current image.
     pub(super) fn markup_parts(&self) -> Option<pdf_window::MarkupParts<'_>> {
         self.markup()?.window.markup_parts()
-    }
-
-    /// Whether a floating bar should stay for the markup's menus.
-    pub(super) fn markup_holds_bars(&self) -> bool {
-        self.markup()
-            .is_some_and(|markup| markup.window.holds_bars())
     }
 }
 

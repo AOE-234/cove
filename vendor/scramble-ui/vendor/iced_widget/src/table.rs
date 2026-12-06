@@ -183,6 +183,15 @@ where
         self
     }
 
+    /// Sets the style of the table separators.
+    pub fn style(mut self, style: impl Fn(&Theme) -> Style + 'a) -> Self
+    where
+        Theme::Class<'a>: From<StyleFn<'a, Theme>>,
+    {
+        self.class = (Box::new(style) as StyleFn<'a, Theme>).into();
+        self
+    }
+
     /// Sets the thickness of the vertical line separator between the cells of the [`Table`].
     pub fn separator_y(mut self, separator: impl Into<Pixels>) -> Self {
         self.separator_y = separator.into().0;
@@ -495,6 +504,24 @@ where
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
+        let bounds = layout.bounds();
+        let metrics = tree.state.downcast_ref::<Metrics>();
+        let table_style = theme.style(&self.class);
+        if let (Some(background), Some(first_row)) =
+            (table_style.header, metrics.rows.first())
+        {
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds: Rectangle {
+                        height: first_row + 2.0 * self.padding_y,
+                        ..bounds
+                    },
+                    border: crate::core::border::rounded(8.0),
+                    ..renderer::Quad::default()
+                },
+                background,
+            );
+        }
         for ((cell, state), layout) in
             self.cells.iter().zip(&tree.children).zip(layout.children())
         {
@@ -502,10 +529,7 @@ where
                 .draw(state, renderer, theme, style, layout, cursor, viewport);
         }
 
-        let bounds = layout.bounds();
-        let metrics = tree.state.downcast_ref::<Metrics>();
-        let style = theme.style(&self.class);
-
+        let style = table_style;
         if self.separator_x > 0.0 {
             let mut x = self.padding_x;
 
@@ -674,6 +698,8 @@ impl<'a, 'b, T, Message, Theme, Renderer>
 /// The appearance of a [`Table`].
 #[derive(Debug, Clone, Copy)]
 pub struct Style {
+    /// The background of the header row, when present.
+    pub header: Option<Background>,
     /// The background color of the horizontal line separator between cells.
     pub separator_x: Background,
     /// The background color of the vertical line separator between cells.
@@ -719,6 +745,7 @@ pub fn default(theme: &crate::Theme) -> Style {
     let separator = palette.background.strong.color.into();
 
     Style {
+        header: None,
         separator_x: separator,
         separator_y: separator,
     }

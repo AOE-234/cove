@@ -23,6 +23,7 @@ fn fonts() -> Arc<usvg::fontdb::Database> {
 #[derive(Clone)]
 pub struct Svg {
     tree: Arc<usvg::Tree>,
+    declares_size: bool,
 }
 
 impl std::fmt::Debug for Svg {
@@ -40,11 +41,37 @@ impl Svg {
             fontdb: fonts(),
             ..usvg::Options::default()
         };
-        let tree = usvg::Tree::from_data(bytes, &options)
+        let unpacked;
+        let xml = if bytes.starts_with(&[0x1f, 0x8b]) {
+            unpacked = usvg::decompress_svgz(bytes)
+                .map_err(|error| DecodeError::Invalid(error.to_string()))?;
+            unpacked.as_slice()
+        } else {
+            bytes
+        };
+        let xml =
+            std::str::from_utf8(xml).map_err(|error| DecodeError::Invalid(error.to_string()))?;
+        let parsing = usvg::roxmltree::ParsingOptions {
+            allow_dtd: true,
+            ..Default::default()
+        };
+        let document = usvg::roxmltree::Document::parse_with_options(xml, parsing)
+            .map_err(|error| DecodeError::Invalid(error.to_string()))?;
+        let root = document.root_element();
+        let declares_size = ["width", "height"].into_iter().all(|key| {
+            root.attribute(key)
+                .is_some_and(|value| !value.trim_end().ends_with('%'))
+        });
+        let tree = usvg::Tree::from_xmltree(&document, &options)
             .map_err(|error| DecodeError::Invalid(error.to_string()))?;
         Ok(Self {
             tree: Arc::new(tree),
+            declares_size,
         })
+    }
+
+    pub fn declares_size(&self) -> bool {
+        self.declares_size
     }
 
     pub fn parse_file(path: &Path) -> Result<Self, DecodeError> {

@@ -146,6 +146,9 @@ struct State {
     apps: RefCell<Vec<PathBuf>>,
     /// A service chosen for a file whose edits are being written first.
     pending: RefCell<Option<Pending>>,
+    /// While the button presents a rendered photo instead of its original.
+    photo_copy: std::cell::Cell<bool>,
+    photo_folders: RefCell<Vec<std::sync::Arc<tempfile::TempDir>>>,
 }
 
 define_class!(
@@ -278,6 +281,15 @@ impl ShareMenu {
             return;
         };
         if self.ivars().listed_url.borrow().as_ref() != Some(&url) {
+            return;
+        }
+        if self.ivars().photo_copy.get() {
+            match target {
+                ShareTarget::Service(service) => hand_over_service(&service, &url),
+                ShareTarget::App(app) => {
+                    hand_over_app(&app, &path, &url);
+                }
+            }
             return;
         }
         // The window writes what it holds first, edits the document
@@ -460,6 +472,28 @@ pub fn set_document(target: Option<(usize, &Path, ShareStatus)>) {
     });
 }
 
+/// Present the same service menu with a rendered photo as its attachment.
+pub fn present_photo_copy(surface: usize, path: &Path, folder: std::sync::Arc<tempfile::TempDir>) {
+    // Release the thread-local borrow while AppKit tracks the pop-up so its
+    // delegate can reenter during menu validation and perform the choice.
+    let Some(delegate) = DELEGATE.with_borrow(|slot| slot.clone()) else {
+        return;
+    };
+    if delegate.key_view() != Some(surface) || !path.is_file() {
+        return;
+    }
+    let state = delegate.ivars();
+    let previous = state
+        .document
+        .replace(Some((surface, path.to_owned(), ShareStatus::default())));
+    state.photo_folders.borrow_mut().push(folder);
+    state.photo_copy.set(true);
+    crate::menu_macos::present_share_menu(surface);
+    state.photo_copy.set(false);
+    state.document.replace(previous);
+    state.listed_url.replace(None);
+}
+
 pub fn set_apps(apps: &[PathBuf]) {
     DELEGATE.with_borrow(|slot| {
         if let Some(delegate) = slot {
@@ -638,6 +672,8 @@ pub fn install_menu(title: &str, export: &str) {
             listed_url: RefCell::new(None),
             apps: RefCell::new(Vec::new()),
             pending: RefCell::new(None),
+            photo_copy: std::cell::Cell::new(false),
+            photo_folders: RefCell::new(Vec::new()),
         });
         unsafe { msg_send![super(this), init] }
     };

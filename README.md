@@ -34,13 +34,24 @@ Cove is a standalone macOS viewer and lightweight PDF markup app built in Rust o
 
 ## Download & Install (macOS Apple Silicon)
 
-1. Download **`Cove-0.7.0-arm64.dmg`** from the [latest GitHub Release](https://github.com/AOE-234/cove/releases/latest).
+1. Download **`Cove-0.8.0-arm64.dmg`** from the [latest GitHub Release](https://github.com/AOE-234/cove/releases/latest).
 2. Open the disk image and drag **Cove.app** into **Applications**.
 3. **First launch:** This build is ad-hoc signed. It has no Apple notarization ticket. On first launch, macOS Gatekeeper may show a warning:
    - Open **System Settings → Privacy & Security**, scroll to the message about **Cove**, and click **Open Anyway**, or
    - Run `xattr -dr com.apple.quarantine /Applications/Cove.app` in Terminal.
 
 Cove bundles a self-contained, decode-only `libheif` for HEIC and AVIF photos (see `Contents/Resources/licenses/` inside the app bundle) and loads macOS system toolbar icons live from AppKit at runtime.
+
+## New in Cove 0.8
+
+- **Built-in Markdown Reader Overhaul.** A calm, matching reading bar for Markdown with an inline text-size stepper (`− 16 pt +`), Focused/Full reading width, Outline sidebar, live search with match counter, syntax-highlighted code blocks with one-click Copy, clickable links, and full keyboard scrolling (`Space`, `Page Up/Down`, arrows, `Home`/`End`).
+- **Upgraded Photo Viewer & Safe Editing.** Mixed-format filmstrip across HEIC, PNG, JPEG, WebP, RAW, and SVGs; two-step Crop with live dimensions and full Undo/Redo; Inspector with XMP descriptions/keywords, one-click GPS location removal, and Version Revert (always keeping a backup of your current photo first); external-replacement protection on both pixel and metadata saves; and non-destructive Share copies for marked-up photos.
+- **Dedicated SVG Backdrop Switcher.** Inspect light, dark, or transparent vector graphics cleanly with a 4-swatch Warm, Light, Dark, and Checkerboard backdrop switcher.
+
+<p align="center">
+  <img src="docs/screenshots/markdown-light.png" alt="Cove 0.8 Markdown reader with Outline, live search and inline text-size stepper" width="415" />
+  <img src="docs/screenshots/photo-filmstrip-light.png" alt="Cove 0.8 Photo viewer with mixed filmstrip and Fit/Rotate controls" width="415" />
+</p>
 
 ## New in Cove 0.7
 
@@ -103,7 +114,7 @@ Cove bundles a self-contained, decode-only `libheif` for HEIC and AVIF photos (s
 
 ## Known Limitations
 
-Cove is an early open-source release. Version 0.7 has a few current limitations.
+Cove is an early open-source release. Version 0.8 has a few current limitations.
 - **Not notarized yet:** macOS requires one-time Gatekeeper approval on first launch (see installation steps above).
 - **Narrow rename race window:** Cove checks file identity both before starting a save and immediately before renaming the new file into place, leaving only the brief OS-level atomic rename window.
 - **Apple Silicon binaries only:** pre-built releases target Apple Silicon (`arm64`) Macs. Intel Macs can build from source.

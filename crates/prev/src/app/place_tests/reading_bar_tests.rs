@@ -1,6 +1,7 @@
 //! Pictures and pointer checks in the app's real document view, with a
 //! disposable document and no OS window or native actions.
 use super::*;
+mod other_formats;
 use std::time::{Duration, Instant};
 
 fn fixture(width: f32) -> App {
@@ -467,7 +468,7 @@ fn shared_document_buttons_keep_their_mac_actions_and_photo_identity() {
             .unwrap();
     }
     fn click(app: &mut App, x: f32) -> Vec<Message> {
-        app.pointer = mouse::Cursor::Available(iced::Point::new(x, TITLE_BAR + 23.));
+        app.pointer = mouse::Cursor::Available(iced::Point::new(x, 27.));
         app.pass(&[
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
@@ -510,12 +511,12 @@ fn shared_document_buttons_keep_their_mac_actions_and_photo_identity() {
         for msg in click(&mut app, x as f32) {
             match msg {
                 Message::Image(id, command) if id == app.doc() => match command {
-                    I::OpenReadingAssistant => seen[0] = true,
-                    I::TogglePanel(image_window::Panel::Inspector) => seen[1] = true,
+                    I::Share => seen[0] = true,
+                    I::ToggleOverflow => seen[1] = true,
                     I::ToggleMarkup => seen[2] = true,
-                    I::FitToWindow => seen[3] = true,
+                    I::ActualSize => seen[3] = true,
                     I::ToggleSidebar => seen[4] = true,
-                    I::Edit(image_window::Edit::RotateRight) => rotate = Some(x as f32),
+                    I::Edit(image_window::Edit::RotateLeft) => rotate = Some(x as f32),
                     _ => {}
                 },
                 _ => {}
@@ -524,7 +525,7 @@ fn shared_document_buttons_keep_their_mac_actions_and_photo_identity() {
     }
     assert_eq!(seen, [true; 5], "Missing photo controls");
     let x = rotate.expect("Rotate was not reachable");
-    app.pointer = mouse::Cursor::Available(iced::Point::new(x, TITLE_BAR + 23.));
+    app.pointer = mouse::Cursor::Available(iced::Point::new(x, 27.));
     app.pass(&[Event::Mouse(mouse::Event::ButtonPressed(
         mouse::Button::Left,
     ))]);
@@ -547,12 +548,25 @@ fn shared_document_buttons_keep_their_mac_actions_and_photo_identity() {
         for msg in click(&mut app, x as f32) {
             match msg {
                 Message::Markdown(id, M::OpenReadingAssistant) if id == app.doc() => seen[0] = true,
-                Message::Markdown(id, M::ToggleInspector) if id == app.doc() => seen[1] = true,
+                Message::Markdown(id, M::Share) if id == app.doc() => seen[1] = true,
                 _ => {}
             }
         }
     }
     assert_eq!(seen, [true; 2], "Missing Markdown controls");
+    app.deliver(vec![Message::Markdown(app.doc(), M::More(true))]);
+    app.settle(vec![]);
+    let inspector = label_bounds(&mut app, "Inspector").expect("Inspector in More");
+    app.pointer = mouse::Cursor::Available(inspector.center());
+    let messages = app.pass(&[
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+    ]);
+    assert!(
+        messages
+            .iter()
+            .any(|message| matches!(message, Message::Markdown(_, M::ToggleInspector)))
+    );
 }
 
 #[test]
