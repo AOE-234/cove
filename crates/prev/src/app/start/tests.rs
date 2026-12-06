@@ -51,8 +51,7 @@ fn long_names_lose_their_middle_and_keep_their_extension() {
 #[test]
 fn long_folders_keep_their_last_folders() {
     load_fonts();
-    let folder =
-        "~/Documents/Research Archive/Coastal Ecology Field Notes/Course Field Packet/Survey 4";
+    let folder = "~/Desktop/Claude & Codex Projects/Coastal Ecology - Nutritional Biochemistry/Course Field Packet/Survey 4";
     let short = leading_ellipsis(folder, 260.0, Type::BodySmall);
     assert!(
         ui::font::measure(&short, Type::BodySmall) <= 260.0,
@@ -206,8 +205,7 @@ fn leading_ellipsis_one_by_one(path: &str, width: f32, style: Type) -> String {
 #[test]
 fn folder_shortening_matches_one_folder_at_a_time() {
     load_fonts();
-    let home =
-        "~/Documents/Research Archive/Coastal Ecology Field Notes/Course Field Packet/Survey 4";
+    let home = "~/Desktop/Claude & Codex Projects/Coastal Ecology - Nutritional Biochemistry/Course Field Packet/Survey 4";
     for path in [
         home,
         "/Volumes/Files/Shared/Teaching/2026/Fall/Section 3/Grades",

@@ -229,6 +229,15 @@ impl App {
         while let Some(Some(action)) = stream.next().now_or_never() {
             match action {
                 iced_runtime::Action::Widget(operation) => self.pending.push(operation),
+                iced_runtime::Action::Image(iced_runtime::image::Action::Allocate(
+                    handle,
+                    sender,
+                )) if self.held.is_some() => {
+                    use iced::advanced::Renderer as _;
+                    self.renderer.allocate_image(&handle, move |allocation| {
+                        let _ = sender.send(allocation);
+                    });
+                }
                 iced_runtime::Action::Output(message) if self.held.is_some() => {
                     self.ready.push(message);
                 }

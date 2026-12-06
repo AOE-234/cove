@@ -1,6 +1,6 @@
 //! Mac PDF reading controls. All document actions go through the window's
 //! existing messages. Only opening the existing native Share menu is new.
-mod arranging;
+pub(super) mod arranging;
 pub(crate) mod customize;
 mod fullscreen;
 mod name_popover;
@@ -1411,7 +1411,8 @@ fn ink(s: &str, px: f32, font: iced::Font) -> Option<(f32, f32)> {
     found
 }
 
-/// The file name: 15 points and semibold in windowed and full-screen views.
+/// The file name: 15 points in the PDF window and full screen (Reader asked
+/// for it smaller than the straight 1.35 scale), semibold.
 fn name_size(scale: BarScale) -> f32 {
     match scale {
         BarScale::Standard => 12.5,
@@ -1475,7 +1476,7 @@ mod layout_tests {
     fn long_names_keep_their_first_and_last_graphemes_and_pdf_extension() {
         load_fonts();
         let font = semibold();
-        let name = "Dana Reed, Morgan Lane, and Avery Brooks - Illustrated Guide to Coastal Ecology, Eighth Edition.pdf";
+        let name = "David L. Nelson, Michael M. Cox, Aaron A. Hoskins - Coastal Ecology Principles of Biochemistry, Eighth Edition.pdf";
         for room in [59., 84., 100., 200., 240., 320.] {
             let shown = fit_text(name, 12.5, room);
             let (start, end) = shown.split_once('…').unwrap();
@@ -1503,7 +1504,7 @@ mod layout_tests {
         }
     }
     const SHORT: &str = "Coastal survey.pdf";
-    const LONG: &str = "Dana Reed, Morgan Lane, and Avery Brooks - Illustrated Guide to Coastal Ecology, Eighth Edition.pdf";
+    const LONG: &str = "David L. Nelson, Michael M. Cox, Aaron A. Hoskins - Coastal Ecology Principles of Biochemistry, Eighth Edition.pdf";
     pub(super) fn arranged_tool_id(item: Item) -> Id {
         Id::from(format!("test-arranged-tool-{}", item.key()))
     }
@@ -2205,7 +2206,7 @@ mod layout_tests {
         let floor = floor(scale);
         let short = name_width(SHORT, name_size(scale)).ceil();
         assert_eq!((name_size(scale), page_size(scale)), (15., 12.5));
-        // At 889 points (with AppKit unified toolbar button reserve):
+        // the reader's 889-point window (with AppKit unified toolbar button reserve):
         // the long name has 181 points and Search 110.
         for (width, gap, short_title, short_search, long_title, long_search, hidden) in [
             (613., 23., 89., 90., 89., 90., 4),

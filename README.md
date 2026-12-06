@@ -34,13 +34,25 @@ Cove is a standalone macOS viewer and lightweight PDF markup app built in Rust o
 
 ## Download & Install (macOS Apple Silicon)
 
-1. Download **`Cove-0.6.0-arm64.dmg`** from the [latest GitHub Release](https://github.com/AOE-234/cove/releases/latest).
+1. Download **`Cove-0.7.0-arm64.dmg`** from the [latest GitHub Release](https://github.com/AOE-234/cove/releases/latest).
 2. Open the disk image and drag **Cove.app** into **Applications**.
 3. **First launch:** This build is ad-hoc signed. It has no Apple notarization ticket. On first launch, macOS Gatekeeper may show a warning:
    - Open **System Settings → Privacy & Security**, scroll to the message about **Cove**, and click **Open Anyway**, or
    - Run `xattr -dr com.apple.quarantine /Applications/Cove.app` in Terminal.
 
 Cove bundles a self-contained, decode-only `libheif` for HEIC and AVIF photos (see `Contents/Resources/licenses/` inside the app bundle) and loads macOS system toolbar icons live from AppKit at runtime.
+
+## New in Cove 0.7
+
+- **Pro Markup Overhaul & Per-Tool Popovers.** Pen, Eraser, Highlight, Text, Note, and Redact each remember their own warm color palette, stroke thickness, highlight style, and options in crisp Cream Coral popovers without shifting the toolbar.
+- **Circle Eraser with Partial Ink Splitting.** Switch between **Object** (delete whole strokes) and **Circle** (trim parts of a pen stroke like a pencil eraser) with full `⌘Z` Undo/Redo and zero impact on highlights, notes, or text boxes.
+- **Customizable Markup Toolbar & Docked Setting Capsules.** Open `⋯ → Customize Markup Toolbar…` to drag tools and live setting capsules (color dots, eraser mode, thickness, text size, redaction fill) directly onto the bar, docked beside their parent tool.
+- **Color-Coded Notes & Redaction Fill Choices.** Sticky notes write their chosen color into standard PDF `/C` and `/AP` appearances so pins match across readers, while permanent redactions support Black, Charcoal, or White fills.
+- **Warm Cream Coral Markup More Menu & Layered-PDF Safety.** Replaced legacy dropdowns with Cove's warm grouped popover and ensured hidden PDF layers (such as hidden answer keys) stay hidden when viewing worksheets with older sticky notes.
+
+<p align="center">
+  <img src="docs/screenshots/markup-strip-light.png" alt="Cove 0.7 Pro Markup bar with Pen color and thickness popover" width="840" />
+</p>
 
 ## New in Cove 0.6
 
@@ -91,7 +103,7 @@ Cove bundles a self-contained, decode-only `libheif` for HEIC and AVIF photos (s
 
 ## Known Limitations
 
-Cove is an early open-source release. Version 0.6 has a few current limitations.
+Cove is an early open-source release. Version 0.7 has a few current limitations.
 - **Not notarized yet:** macOS requires one-time Gatekeeper approval on first launch (see installation steps above).
 - **Narrow rename race window:** Cove checks file identity both before starting a save and immediately before renaming the new file into place, leaving only the brief OS-level atomic rename window.
 - **Apple Silicon binaries only:** pre-built releases target Apple Silicon (`arm64`) Macs. Intel Macs can build from source.

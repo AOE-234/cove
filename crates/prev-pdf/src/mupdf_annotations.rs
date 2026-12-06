@@ -225,7 +225,9 @@ fn read_annotation(
     let rect = space.rect(annot.rect().map_err(engine_error)?);
     let mut style = Style {
         color: rgb(annot.color().ok().flatten()),
-        fill: rgb(annot.interior_color().ok().flatten()),
+        fill: (kind != Kind::Redact)
+            .then(|| rgb(annot.interior_color().ok().flatten()))
+            .flatten(),
         line_width: annot.border_width().unwrap_or(1.0),
         dashed: annot.border_style().ok() == Some(AnnotationBorderStyle::Dashed),
         opacity: annot.opacity().unwrap_or(1.0),
@@ -244,6 +246,19 @@ fn read_annotation(
         };
     }
     let object = annot.object();
+    if kind == Kind::Redact
+        && object
+            .get_dict("RO")
+            .ok()
+            .flatten()
+            .and_then(|form| form.get_dict("CoveFill").ok().flatten())
+            .is_some()
+    {
+        style.fill = object.get_dict("IC").ok().flatten().and_then(|array| {
+            let rgb = [0, 1, 2].map(|index| array.get_array(index).ok().flatten()?.as_float().ok());
+            Some(Rgb::new(rgb[0]?, rgb[1]?, rgb[2]?))
+        });
+    }
     let contents = annot
         .contents()
         .ok()
@@ -355,8 +370,23 @@ pub(crate) fn add_annotation(
         set_stamp_appearance(document, page, &mut annot, annotation.rect, content)?;
     }
     match annotation.kind {
-        Kind::Note => set_note_appearance(document, page, &mut annot, annotation.rect)?,
-        Kind::Redact => set_redaction_appearance(document, page, &mut annot, annotation.rect)?,
+        Kind::Note => set_note_appearance(
+            document,
+            page,
+            &mut annot,
+            annotation.rect,
+            annotation.style.color,
+        )?,
+        Kind::Redact => {
+            set_redaction_appearance(document, page, &mut annot, annotation.rect)?;
+            set_redaction_fill(
+                document,
+                page,
+                &mut annot,
+                annotation.rect,
+                annotation.style.fill,
+            )?;
+        }
         _ => {}
     }
     Ok(())
@@ -373,6 +403,40 @@ pub(crate) fn update_annotation(
     let points = |points: &[Point]| -> Vec<mupdf::Point> {
         points.iter().map(|point| space.to_mupdf(*point)).collect()
     };
+    if let Kind::Ink(strokes) = &annotation.kind
+        && annot.r#type().ok() == Some(PdfAnnotationType::Ink)
+    {
+        let original = read_annotation(&annot, PdfAnnotationType::Ink, space)?;
+        if original.kind != annotation.kind
+            && original.style == annotation.style
+            && original.contents == annotation.contents
+            && original.subject == annotation.subject
+            && original.author == annotation.author
+        {
+            // Ink geometry changes regenerate the stream without rewriting
+            // the author's metadata, color, border, opacity or popup.
+            annot
+                .set_ink_list(strokes.iter().map(|stroke| points(stroke)))
+                .map_err(engine_error)?;
+            annot.update().map_err(engine_error)?;
+            let pdf = pdf_rect(page, annotation.rect, space)?;
+            let box_values = [pdf.x0, pdf.y0, pdf.x1, pdf.y1];
+            let mut object = annot.object();
+            if let Some(ap) = object.get_dict("AP").map_err(engine_error)?
+                && let Some(mut normal) = ap.get_dict("N").map_err(engine_error)?
+            {
+                // MuPDF's generated Ink form uses user space. Change both
+                // boxes together so the regenerated path stays in place.
+                normal
+                    .dict_put("BBox", number_array(document, &box_values)?)
+                    .map_err(engine_error)?;
+            }
+            object
+                .dict_put("Rect", number_array(document, &box_values)?)
+                .map_err(engine_error)?;
+            return Ok(());
+        }
+    }
     match &annotation.kind {
         Kind::Markup { quads, .. } => annot
             .set_quad_points(
@@ -433,8 +497,23 @@ pub(crate) fn update_annotation(
         set_stamp_appearance(document, page, &mut annot, annotation.rect, content)?;
     }
     match annotation.kind {
-        Kind::Note => set_note_appearance(document, page, &mut annot, annotation.rect)?,
-        Kind::Redact => set_redaction_appearance(document, page, &mut annot, annotation.rect)?,
+        Kind::Note => set_note_appearance(
+            document,
+            page,
+            &mut annot,
+            annotation.rect,
+            annotation.style.color,
+        )?,
+        Kind::Redact => {
+            set_redaction_appearance(document, page, &mut annot, annotation.rect)?;
+            set_redaction_fill(
+                document,
+                page,
+                &mut annot,
+                annotation.rect,
+                annotation.style.fill,
+            )?;
+        }
         _ => {}
     }
     Ok(())
@@ -717,6 +796,7 @@ fn set_note_appearance(
     page: &PdfPage,
     annot: &mut PdfAnnotation,
     rect: Rect,
+    color: Option<Rgb>,
 ) -> Result<()> {
     let mut opacity = document.new_dict().map_err(engine_error)?;
     opacity
@@ -730,13 +810,62 @@ fn set_note_appearance(
         .map_err(engine_error)?;
     let pin = ellipse_path(1.5, 1.5, 11.0, 11.0);
     let halo = ellipse_path(1.0, 1.0, 12.0, 12.0);
+    let color = color.unwrap_or(Rgb::CREAM_CORAL);
+    let fill = pin_fill(color);
+    let lines = if color.luminance() > 0.45 {
+        ".2392157 .2039216 .1803922 RG "
+    } else {
+        ""
+    };
     let stream = format!(
-        "q /Pin gs .7215686 .3411765 .2313725 rg {pin}f Q \
+        "{fill}{pin}f Q \
          q 1 .9921569 .9803922 RG 1 w {halo}S \
-         .9 w 4.75 7.9 m 9.25 7.9 l 5.5 6.1 m 8.5 6.1 l S Q"
+         {lines}.9 w 4.75 7.9 m 9.25 7.9 l 5.5 6.1 m 8.5 6.1 l S Q"
     );
     let rect = Rect::new(rect.x0, rect.y0, rect.x0 + NOTE_ICON, rect.y0 + NOTE_ICON);
     set_appearance(document, page, annot, rect, &stream, resources)
+}
+
+fn pin_fill(color: Rgb) -> String {
+    format!(
+        "q /Pin gs {:.7} {:.7} {:.7} rg ",
+        color.red, color.green, color.blue
+    )
+}
+
+pub(crate) fn has_legacy_note_pin(page: &PdfPage) -> bool {
+    page.annotations()
+        .any(|annot| annot.r#type().ok() == Some(PdfAnnotationType::Text) && !is_cove_pin(&annot))
+}
+
+fn is_cove_pin(annot: &PdfAnnotation) -> bool {
+    let color = rgb(annot.color().ok().flatten()).unwrap_or(Rgb::CREAM_CORAL);
+    annot
+        .object()
+        .get_dict("AP")
+        .ok()
+        .flatten()
+        .and_then(|appearance| appearance.get_dict("N").ok().flatten())
+        .and_then(|form| form.read_stream().ok())
+        .is_some_and(|stream| {
+            stream.starts_with(pin_fill(color).as_bytes())
+                || (color == Rgb::CREAM_CORAL
+                    && stream.starts_with(b"q /Pin gs .7215686 .3411765 .2313725 rg "))
+        })
+}
+
+/// Regenerates the note pins on a private display copy. No change ever
+/// reaches the original page just because it was viewed.
+pub(crate) fn refresh_legacy_note_pins(document: &mut PdfDocument, page: &PdfPage) -> Result<()> {
+    let space = Space::of(page)?;
+    for mut annot in page.annotations() {
+        if annot.r#type().ok() == Some(PdfAnnotationType::Text) && !is_cove_pin(&annot) {
+            let rect = space.rect(annot.rect().map_err(engine_error)?);
+            let color = rgb(annot.color().ok().flatten());
+            set_note_appearance(document, page, &mut annot, rect, color)?;
+        }
+    }
+    Ok(())
 }
 
 /// A redaction mark's look: a see-through dark box with no outline, which
@@ -764,6 +893,61 @@ fn set_redaction_appearance(
         .map_err(engine_error)?;
     let stream = format!("q /Shade gs 0 g 0 0 {width} {height} re f Q");
     set_appearance(document, page, annot, rect, &stream, resources)
+}
+
+/// MuPDF puts /RO operators straight into the page's content stream when
+/// applying the redaction. Keep this form in the page's own user space.
+fn set_redaction_fill(
+    document: &mut PdfDocument,
+    page: &PdfPage,
+    annot: &mut PdfAnnotation,
+    rect: Rect,
+    fill: Option<Rgb>,
+) -> Result<()> {
+    let mut object = annot.object();
+    let Some(fill) = fill else {
+        return Ok(());
+    };
+    if fill == Rgb::BLACK {
+        for key in ["IC", "RO"] {
+            if object.get_dict(key).map_err(engine_error)?.is_some() {
+                object.dict_delete(key).map_err(engine_error)?;
+            }
+        }
+        return Ok(());
+    }
+    let Rgb { red, green, blue } = fill;
+    let rect = pdf_rect(page, rect, Space::of(page)?)?;
+    let mut form = document.new_dict().map_err(engine_error)?;
+    for (key, value) in [("Type", "XObject"), ("Subtype", "Form")] {
+        form.dict_put(key, document.new_name(value).map_err(engine_error)?)
+            .map_err(engine_error)?;
+    }
+    form.dict_put("CoveFill", document.new_bool(true))
+        .map_err(engine_error)?;
+    let bbox = [rect.x0, rect.y0, rect.x1, rect.y1];
+    form.dict_put("BBox", number_array(document, &bbox)?)
+        .map_err(engine_error)?;
+    form.dict_put("Matrix", number_array(document, &[1., 0., 0., 1., 0., 0.])?)
+        .map_err(engine_error)?;
+    let stream = format!(
+        "q {red:.7} {green:.7} {blue:.7} rg {:.7} {:.7} {:.7} {:.7} re f Q",
+        rect.x0,
+        rect.y0,
+        rect.width(),
+        rect.height()
+    );
+    let overlay = document
+        .add_stream(
+            &Buffer::from_bytes(stream.as_bytes()).map_err(engine_error)?,
+            Some(&form),
+            false,
+        )
+        .map_err(engine_error)?;
+    object
+        .dict_put("IC", number_array(document, &[red, green, blue])?)
+        .map_err(engine_error)?;
+    object.dict_put("RO", overlay).map_err(engine_error)
 }
 
 /// Gives `annot` the appearance drawn by `stream`, in a box the size of

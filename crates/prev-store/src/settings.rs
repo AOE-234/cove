@@ -10,6 +10,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::{atomic, paths};
 
+mod markup;
+mod markup_bar;
+use markup::lenient_markup_tools;
+pub use markup::{
+    CREAM_CORAL, CircleSize, EraserMode, GRADING_RED, HighlightStyle, MarkupTools, RedactFill,
+    SUN_YELLOW,
+};
+use markup_bar::lenient_markup_bar;
+pub use markup_bar::{MarkupBar, MarkupItem};
+
 const LEGACY_FILE_NAME: &str = "settings.toml";
 /// The `language` and `input-language` setting that follows the system.
 pub const SYSTEM_LANGUAGE: &str = "system";
@@ -100,6 +110,18 @@ pub struct Settings {
         deserialize_with = "lenient_reading_bar"
     )]
     pub reading_bar: Option<ReadingBar>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_markup_tools"
+    )]
+    pub markup_tools: Option<MarkupTools>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_markup_bar"
+    )]
+    pub markup_bar: Option<MarkupBar>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,6 +177,8 @@ impl Default for Settings {
             reading_assistant_app: None,
             share_apps: Vec::new(),
             reading_bar: None,
+            markup_tools: None,
+            markup_bar: None,
         }
     }
 }

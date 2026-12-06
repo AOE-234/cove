@@ -16,6 +16,7 @@ pub struct Rgb {
 }
 
 impl Rgb {
+    pub const CREAM_CORAL: Rgb = Rgb::from_rgb8(184, 87, 59);
     pub const BLACK: Rgb = Rgb::new(0.0, 0.0, 0.0);
     pub const WHITE: Rgb = Rgb::new(1.0, 1.0, 1.0);
 
@@ -23,12 +24,29 @@ impl Rgb {
         Self { red, green, blue }
     }
 
-    pub fn from_rgb8(red: u8, green: u8, blue: u8) -> Self {
+    pub const fn from_rgb8(red: u8, green: u8, blue: u8) -> Self {
         Self::new(
-            f32::from(red) / 255.0,
-            f32::from(green) / 255.0,
-            f32::from(blue) / 255.0,
+            red as f32 / 255.0,
+            green as f32 / 255.0,
+            blue as f32 / 255.0,
         )
+    }
+    pub const fn from_channels([red, green, blue]: [u8; 3]) -> Self {
+        Self::from_rgb8(red, green, blue)
+    }
+
+    pub fn channels(self) -> [u8; 3] {
+        [self.red, self.green, self.blue].map(|channel| (channel * 255.0).round() as u8)
+    }
+    pub fn luminance(self) -> f32 {
+        let linear = |channel: f32| {
+            if channel <= 0.04045 {
+                channel / 12.92
+            } else {
+                ((channel + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(self.red) + 0.7152 * linear(self.green) + 0.0722 * linear(self.blue)
     }
 }
 

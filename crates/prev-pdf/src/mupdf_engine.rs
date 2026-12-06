@@ -357,7 +357,18 @@ impl Document for MupdfDocument {
     }
 
     fn display(&self, index: usize) -> Result<Arc<dyn PageDisplay>> {
-        let page = self.load_page(index)?;
+        let page = self.load_pdf_page(index)?;
+        // Keep the original display path when the document uses optional-content
+        // layers so hidden layers stay hidden instead of losing `/OCProperties`
+        // in a one-page display copy.
+        if mupdf_annotations::has_legacy_note_pin(&page)
+            && !mupdf_pages::has_layers(&self.document).unwrap_or(true)
+            && let Ok(mut copy) = mupdf_pages::page_copy(&self.document, index, &|_| true, false)
+            && let Ok(copied_page) = copy.load_pdf_page(0)
+            && mupdf_annotations::refresh_legacy_note_pins(&mut copy, &copied_page).is_ok()
+        {
+            return page_display(&copy, false);
+        }
         let bounds = page.bounds().map_err(engine_error)?;
         let list = page.to_display_list(true).map_err(engine_error)?;
         Ok(Arc::new(MupdfPage {

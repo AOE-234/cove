@@ -834,6 +834,7 @@ fn sticky_note_keeps_standard_fields_and_a_fourteen_point_vector_appearance() {
         Rect::new(70.0, 100.0, 90.0, 120.0),
     );
     note.author = Some("Reader".into());
+    note.style.color = Some(Rgb::CREAM_CORAL);
     note.contents = "First version".into();
     document.add_annotation(0, &note, None).unwrap();
     for contents in ["First version", "Second version\nwith a line break"] {
@@ -912,4 +913,38 @@ fn sticky_note_keeps_standard_fields_and_a_fourteen_point_vector_appearance() {
             assert!(is_coral(pixel), "Poppler: {pixel:?}");
         }
     }
+}
+
+#[test]
+fn legacy_note_on_layered_page_keeps_hidden_layer_hidden() {
+    let build = |off: &str| {
+        common::assemble_pdf(&[
+            format!(
+                "<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [6 0 R] /D << /BaseState /ON {off} /Order [6 0 R] >> >> >>"
+            )
+            .into_bytes(),
+            b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 160 160] /Contents 4 0 R /Resources << /Properties << /Answers 6 0 R >> >> /Annots [5 0 R] >>".to_vec(),
+            common::stream_object(
+                "",
+                b"0 0 1 rg 18 18 42 40 re f /OC /Answers BDC 1 0 0 rg 18 18 42 40 re f EMC",
+            ),
+            b"<< /Type /Annot /Subtype /Text /Rect [100 100 114 114] /NM (old) /Contents (Check this) >>".to_vec(),
+            b"<< /Type /OCG /Name (Instructor answers) >>".to_vec(),
+        ])
+    };
+    let probe = PixelRect {
+        x: 30,
+        y: 130,
+        width: 1,
+        height: 1,
+    };
+
+    let hidden = MupdfEngine.open_bytes(&build("/OFF [6 0 R]")).unwrap();
+    let hidden_pixel = hidden.display(0).unwrap().render(1., probe).unwrap();
+    assert_eq!(&hidden_pixel.pixels[..3], &[0, 0, 255]);
+
+    let shown = MupdfEngine.open_bytes(&build("")).unwrap();
+    let shown_pixel = shown.display(0).unwrap().render(1., probe).unwrap();
+    assert_eq!(&shown_pixel.pixels[..3], &[255, 0, 0]);
 }

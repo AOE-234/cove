@@ -90,7 +90,7 @@ pub enum Tool {
 
 impl Tool {
     pub fn has_markup_colors(self) -> bool {
-        !matches!(self, Tool::Note | Tool::Eraser)
+        !matches!(self, Tool::Eraser | Tool::Redact)
     }
 
     /// Whether the tool stays on after one use, as Preview's highlight and
@@ -150,7 +150,7 @@ pub fn normalized(a: Point, b: Point) -> Rect {
     Rect::new(a.x.min(b.x), a.y.min(b.y), a.x.max(b.x), a.y.max(b.y))
 }
 
-fn expand(rect: Rect, by: f32) -> Rect {
+pub(super) fn expand(rect: Rect, by: f32) -> Rect {
     Rect::new(rect.x0 - by, rect.y0 - by, rect.x1 + by, rect.y1 + by)
 }
 

@@ -86,6 +86,10 @@ pub(super) fn click_field(driver: &mut Driver, id: window::Id, name: &str) {
         driver
             .pdf(id)
             .and_then(|pdf| pdf.viewer())
+            // An earlier edit may publish a snapshot while a page rotation
+            // is still in flight. The viewer rejects presses until the page
+            // has its final geometry.
+            .filter(|viewer| !viewer.page_change_pending())
             .and_then(|viewer| viewer.markup.get(&0))
             .is_some_and(|markup| markup.fields.iter().any(|field| field.name == name))
     }));
@@ -106,6 +110,18 @@ pub(super) fn click_field(driver: &mut Driver, id: window::Id, name: &str) {
         driver.prev.doc(id),
         pdf_window::Message::Viewer(PdfMessage::Release { x, y }),
     ));
+    assert!(
+        driver
+            .pdf(id)
+            .unwrap()
+            .viewer()
+            .unwrap()
+            .edit
+            .field
+            .as_ref()
+            .is_some_and(|edit| edit.field.name == name),
+        "the form field {name} did not accept the click",
+    );
 }
 
 pub(super) fn type_text(driver: &mut Driver, id: window::Id, text: &str) {

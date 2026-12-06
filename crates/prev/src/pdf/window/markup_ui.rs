@@ -3,7 +3,14 @@
 
 use std::sync::Arc;
 #[cfg(target_os = "macos")]
+pub(super) mod arranging;
+#[cfg(target_os = "macos")]
+mod capsules;
+#[cfg(target_os = "macos")]
 mod marking_row;
+#[cfg(target_os = "macos")]
+mod options;
+pub(in crate::pdf) mod palette;
 
 use crate::ui::dir::{column, row};
 use crate::{column, row};
@@ -30,7 +37,7 @@ use crate::pdf::signature;
 use crate::pdf::signature_pad::signature_pad;
 use crate::pdf::viewer::PdfMessage;
 use crate::pdf::viewer::PdfViewer;
-use crate::pdf::viewer::editing::{EditMessage, StyleChange};
+use crate::pdf::viewer::editing::{EditMessage, StyleChange, ToolSetting};
 use crate::shortcuts::Action;
 use crate::ui::button::{self, Kind as ButtonKind};
 use crate::ui::component::{self, Backdrop};
@@ -53,6 +60,12 @@ pub enum Menu {
     BorderColor,
     FillColor,
     TextStyle,
+    PenOptions,
+    EraserOptions,
+    HighlightOptions,
+    TextOptions,
+    NoteOptions,
+    RedactOptions,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,27 +125,7 @@ pub(super) const MARKUP_BAR_HEIGHT: f32 = 48.0;
 
 const PAD: iced::Size = iced::Size::new(460.0, 170.0);
 
-/// Preview's markup colors.
-const SWATCHES: [(Rgb, &str); 10] = [
-    (Rgb::new(0.0, 0.0, 0.0), "Black"),
-    (Rgb::new(0.5, 0.5, 0.5), "Gray"),
-    (Rgb::new(1.0, 1.0, 1.0), "White"),
-    (Rgb::new(0.93, 0.16, 0.14), "Red"),
-    (Rgb::new(1.0, 0.55, 0.0), "Orange"),
-    (Rgb::new(1.0, 0.86, 0.2), "Yellow"),
-    (Rgb::new(0.2, 0.7, 0.3), "Green"),
-    (Rgb::new(0.1, 0.45, 0.95), "Blue"),
-    (Rgb::new(0.55, 0.3, 0.85), "Purple"),
-    (Rgb::new(1.0, 0.4, 0.7), "Pink"),
-];
-
-const HIGHLIGHT_COLORS: [(Rgb, &str); 5] = [
-    (Rgb::new(1.0, 0.86, 0.2), "Yellow"),
-    (Rgb::new(0.45, 0.9, 0.35), "Green"),
-    (Rgb::new(0.4, 0.75, 1.0), "Blue"),
-    (Rgb::new(1.0, 0.5, 0.75), "Pink"),
-    (Rgb::new(0.75, 0.55, 1.0), "Purple"),
-];
+use palette::{HIGHLIGHTS as HIGHLIGHT_COLORS, INK as SWATCHES};
 
 const LINE_WIDTHS: [f32; 6] = [0.5, 1.0, 2.0, 3.0, 5.0, 8.0];
 const FONT_SIZES: [f32; 7] = [9.0, 10.0, 12.0, 14.0, 18.0, 24.0, 36.0];
@@ -298,7 +291,24 @@ fn edit(message: EditMessage) -> Message {
 impl PdfWindow {
     pub(super) fn markup_update(&mut self, message: Message) -> Task<Message> {
         match message {
+            #[cfg(target_os = "macos")]
+            Message::MarkupOption(item, menu, in_more) => {
+                let toggled = self.menu == Some(menu)
+                    && self.markup_option_anchor == Some(item)
+                    && self.markup_option_in_more == in_more;
+                if !in_more {
+                    self.close_overflow();
+                }
+                self.menu = (!toggled).then_some(menu);
+                self.markup_option_anchor = (!toggled).then_some(item);
+                self.markup_option_in_more = in_more;
+                Task::none()
+            }
             Message::ToggleMarkupBar => {
+                #[cfg(target_os = "macos")]
+                {
+                    self.markup_customizing = None;
+                }
                 self.markup_bar = !self.markup_bar;
                 if !self.page_tools_pinned {
                     self.menu = None;
@@ -647,15 +657,16 @@ impl PdfWindow {
     pub(super) fn markup_toolbar<'a>(&'a self, viewer: &'a PdfViewer) -> Element<'a, Message> {
         #[cfg(target_os = "macos")]
         if !self.image_mode {
+            if self.markup_customizing.is_some() {
+                return self.arranging_markup(viewer);
+            }
             return container(iced::widget::responsive(move |size| {
                 self.markup_bar_at(viewer, size.width)
             }))
             .width(Fill)
-            .height(40)
+            .height(arranging::HEIGHT)
             .align_y(Center)
-            .style(|t| {
-                container::Style::default().background(ui::reading::tone(t, 0xf2ebe2, 0x2a2521))
-            })
+            .style(bar::paper)
             .into();
         }
         component::secondary_toolbar(
@@ -706,10 +717,17 @@ impl PdfWindow {
             Tool::Highlight(style) => Some(style),
             _ => None,
         };
+        let markup_style = highlight_tool.unwrap_or_else(|| viewer.edit.highlight_style());
+        let markup_palette = if markup_style == TextMarkup::Highlight {
+            &HIGHLIGHT_COLORS
+        } else {
+            &palette::LINES
+        };
         let mut highlight: Vec<Entry<Message>> = [
             TextMarkup::Highlight,
             TextMarkup::Underline,
             TextMarkup::StrikeOut,
+            TextMarkup::Squiggly,
         ]
         .into_iter()
         .map(|style| {
@@ -722,13 +740,16 @@ impl PdfWindow {
         highlight.push(Entry::heading(crate::fl!("markup-menu-color")));
         highlight.push(
             Entry::swatches(
-                HIGHLIGHT_COLORS
+                markup_palette
                     .iter()
                     .map(|(color, _)| {
                         swatch(
                             Some(*color),
-                            viewer.edit.markup_color == *color,
-                            edit(EditMessage::MarkupColor(*color)),
+                            viewer.edit.highlight_color(markup_style) == *color,
+                            edit(EditMessage::ToolSetting(
+                                ToolSetting::HighlightColor(markup_style, *color),
+                                false,
+                            )),
                         )
                     })
                     .collect(),
@@ -859,12 +880,24 @@ impl PdfWindow {
                 width,
                 marking_row::Menus {
                     shapes,
-                    highlight,
                     signatures,
                     line: line_style,
                     stroke: border_colors,
                     fill: fill_colors,
-                    text: text_menu,
+                    text: text_menu
+                        .into_iter()
+                        .filter(|entry| match entry {
+                            Entry::Heading(value) => {
+                                value != &crate::fl!("markup-menu-size")
+                                    && value != &crate::fl!("markup-menu-color")
+                            }
+                            Entry::Segments { segments, .. } => {
+                                segments.iter().all(|segment| segment.icon.is_some())
+                            }
+                            Entry::Swatches { .. } => false,
+                            _ => true,
+                        })
+                        .collect(),
                 },
             );
         }
@@ -1162,10 +1195,11 @@ impl PdfWindow {
                 let title_id = self.note_title_id.clone();
                 return Some(
                     responsive(move |size| {
+                        let colors_open = viewer.edit.note_colors_open;
                         let editor = text_editor(&edit.content)
                             .id(editor_id.clone())
                             .on_action(|action| Message::Edit(EditMessage::TextAction(action)))
-                            .key_binding(note_key);
+                            .key_binding(move |press| note_key(press, colors_open));
                         let beside = origin.0
                             + annotation.rect.width().min(crate::pdf::markup::NOTE_SIZE) * scale
                             + 8.0;
@@ -1174,14 +1208,15 @@ impl PdfWindow {
                         } else {
                             (origin.0 - NOTE_CARD_WIDTH - 8.0).max(0.0)
                         };
-                        let y = origin
-                            .1
-                            .clamp(0.0, (size.height - NOTE_CARD_HEIGHT).max(0.0));
+                        let card_height = NOTE_CARD_HEIGHT + if colors_open { 26.0 } else { 0.0 };
+                        let y = origin.1.clamp(0.0, (size.height - card_height).max(0.0));
                         mouse_area(placed(
                             opaque(note_card(
                                 editor,
                                 &viewer.edit.note_title_content,
                                 title_id.clone(),
+                                annotation.style.color.unwrap_or(Rgb::CREAM_CORAL),
+                                colors_open,
                             )),
                             (x, y),
                         ))
@@ -1732,14 +1767,22 @@ fn pen_controls<'a>(dialog: &SignatureDialog, width: bool) -> Element<'a, Messag
 const NOTE_CARD_WIDTH: f32 = 264.0;
 const NOTE_CARD_HEIGHT: f32 = 189.0;
 
-fn note_key(press: text_editor::KeyPress) -> Option<text_editor::Binding<Message>> {
+fn note_key(
+    press: text_editor::KeyPress,
+    colors_open: bool,
+) -> Option<text_editor::Binding<Message>> {
     use iced::keyboard::{Key, Modifiers, key::Named};
     use text_editor::{Binding, Status};
     if matches!(press.status, Status::Focused { .. })
         && (press.modifiers == Modifiers::LOGO && press.key == Key::Named(Named::Enter)
             || press.modifiers.is_empty() && press.key == Key::Named(Named::Escape))
     {
-        return Some(Binding::Custom(edit(EditMessage::CommitText)));
+        let action = if colors_open && press.key == Key::Named(Named::Escape) {
+            EditMessage::ToggleNoteColors
+        } else {
+            EditMessage::CommitText
+        };
+        return Some(Binding::Custom(edit(action)));
     }
     if matches!(press.status, Status::Focused { .. })
         && press.modifiers == Modifiers::SHIFT
@@ -1750,14 +1793,22 @@ fn note_key(press: text_editor::KeyPress) -> Option<text_editor::Binding<Message
     Binding::from_key_press(press)
 }
 
-fn note_title_key(press: text_editor::KeyPress) -> Option<text_editor::Binding<Message>> {
+fn note_title_key(
+    press: text_editor::KeyPress,
+    colors_open: bool,
+) -> Option<text_editor::Binding<Message>> {
     use iced::keyboard::{Key, Modifiers, key::Named};
     use text_editor::{Binding, Status};
     if matches!(press.status, Status::Focused { .. }) {
         if (press.modifiers == Modifiers::LOGO && press.key == Key::Named(Named::Enter))
             || (press.modifiers.is_empty() && press.key == Key::Named(Named::Escape))
         {
-            return Some(Binding::Custom(edit(EditMessage::CommitText)));
+            let action = if colors_open && press.key == Key::Named(Named::Escape) {
+                EditMessage::ToggleNoteColors
+            } else {
+                EditMessage::CommitText
+            };
+            return Some(Binding::Custom(edit(action)));
         }
         if (press.modifiers.is_empty() && press.key == Key::Named(Named::Enter))
             || (press.modifiers.is_empty() && press.key == Key::Named(Named::Tab))
@@ -1775,17 +1826,24 @@ fn note_card<'a>(
     editor: iced::widget::TextEditor<'a, iced::advanced::text::highlighter::PlainText, Message>,
     title_content: &'a text_editor::Content,
     title_id: Id,
+    color: Rgb,
+    colors_open: bool,
 ) -> Element<'a, Message> {
     use crate::ui::reading as bar;
     use iced::widget::button as action;
     let hint = |theme: &Theme| text::Style {
         color: Some(bar::paper_hint(theme)),
     };
-    let dot = container(space()).width(8).height(8).style(|theme| {
-        container::Style::default()
-            .background(bar::accent(theme))
-            .border(iced::border::rounded(4))
-    });
+    let dot = palette::color_cell(
+        move |theme| palette::note_dot(color, theme),
+        colors_open,
+        10.0,
+        22.0,
+        1.5,
+        false,
+        edit(EditMessage::ToggleNoteColors),
+        crate::fl!("markup-note-color"),
+    );
     let delete = action(container(icon::icon(Icon::Delete, 14)).center(22))
         .padding(0)
         .on_press(edit(EditMessage::Delete))
@@ -1801,15 +1859,8 @@ fn note_card<'a>(
         .height(24)
         .padding([0, 10])
         .on_press(edit(EditMessage::CommitText))
-        .style(|theme, status| action::Style {
-            background: Some(
-                match status {
-                    action::Status::Hovered => bar::tone(theme, 0xa94c33, 0xf0947a),
-                    action::Status::Pressed => bar::tone(theme, 0x943e28, 0xd67354),
-                    _ => bar::accent(theme),
-                }
-                .into(),
-            ),
+        .style(move |theme, status| action::Style {
+            background: Some(palette::note_button(color, theme, status).into()),
             text_color: bar::tone(theme, 0xfffdfa, 0x24201d),
             border: iced::border::rounded(7),
             ..Default::default()
@@ -1825,7 +1876,7 @@ fn note_card<'a>(
         .wrapping(text::Wrapping::WordOrGlyph)
         .placeholder(crate::fl!("markup-note-title-placeholder"))
         .on_action(|action| edit(EditMessage::NoteTitleAction(action)))
-        .key_binding(note_title_key)
+        .key_binding(move |press| note_title_key(press, colors_open))
         .style(|theme, _| text_editor::Style {
             background: Color::TRANSPARENT.into(),
             border: iced::Border::default(),
@@ -1835,7 +1886,7 @@ fn note_card<'a>(
         });
     let header = container(
         row![
-            container(dot).padding(iced::Padding::default().top(7)),
+            dot,
             space().width(6),
             container(title_editor)
                 .width(Fill)
@@ -1861,23 +1912,44 @@ fn note_card<'a>(
         .align_y(Center),
     )
     .padding(iced::Padding::default().top(6));
-    container(column![
-        header,
-        editor
-            .height(116)
-            .size(13)
-            .padding([4, 0])
-            .placeholder(crate::fl!("markup-note-placeholder"))
-            .style(|theme, _| text_editor::Style {
-                background: Color::TRANSPARENT.into(),
-                border: iced::Border::default(),
-                placeholder: bar::field_hint(theme),
-                value: bar::title(theme),
-                selection: bar::accent(theme).scale_alpha(0.22),
-            }),
-        divider,
-        footer,
-    ])
+    let mut content = column![header];
+    if colors_open {
+        let values = palette::NOTES.into_iter().map(|(rgb, name)| {
+            palette::color_cell(
+                move |theme| palette::note_dot(rgb, theme),
+                color == rgb,
+                18.0,
+                24.0,
+                1.5,
+                false,
+                edit(EditMessage::NoteColor(rgb)),
+                name.into(),
+            )
+        });
+        content = content.push(
+            iced::widget::container(iced::widget::Row::with_children(values).spacing(2))
+                .padding(iced::Padding::default().top(2)),
+        );
+    }
+    container(
+        content
+            .push(
+                editor
+                    .height(116)
+                    .size(13)
+                    .padding([4, 0])
+                    .placeholder(crate::fl!("markup-note-placeholder"))
+                    .style(|theme, _| text_editor::Style {
+                        background: Color::TRANSPARENT.into(),
+                        border: iced::Border::default(),
+                        placeholder: bar::field_hint(theme),
+                        value: bar::title(theme),
+                        selection: bar::accent(theme).scale_alpha(0.22),
+                    }),
+            )
+            .push(divider)
+            .push(footer),
+    )
     .padding([10, 12])
     .width(NOTE_CARD_WIDTH)
     .style(|theme: &Theme| container::Style {
@@ -1895,16 +1967,16 @@ fn note_card<'a>(
     .into()
 }
 
+fn note_pin_color(annotation: &Annotation) -> Rgb {
+    annotation.style.color.unwrap_or(Rgb::CREAM_CORAL)
+}
+
 fn note_row_tint(annotation: &Annotation, theme: &Theme) -> Color {
-    if annotation.kind == Kind::Note {
-        bar::accent(theme)
-    } else {
-        annotation
-            .style
-            .color
-            .map(to_color)
-            .unwrap_or_else(|| Scheme::of(theme).on_surface_variant)
-    }
+    annotation
+        .style
+        .color
+        .map(to_color)
+        .unwrap_or_else(|| Scheme::of(theme).on_surface_variant)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1925,9 +1997,15 @@ pub(super) fn note_entry<'a>(
     let (glyph, fallback) = note_kind(&annotation.kind);
     let title = crate::pdf::viewer::editing::note_title(annotation);
     let titled = !title.is_empty();
-    let marker = icon::icon(glyph, 16).style(move |theme| text::Style {
-        color: Some(note_row_tint(annotation, theme)),
-    });
+    let marker: Element<'a, Message> = if annotation.kind == Kind::Note {
+        crate::pdf::overlay::note_glyph(note_pin_color(annotation))
+    } else {
+        icon::icon(glyph, 16)
+            .style(move |theme| text::Style {
+                color: Some(note_row_tint(annotation, theme)),
+            })
+            .into()
+    };
     let body: Element<'_, Message> = if annotation.contents.trim().is_empty() {
         snippet_line(fallback, titled)
             .style(|theme| text::Style {
@@ -2298,7 +2376,7 @@ mod note_card_tests {
     use prev_pdf::geometry::Rect;
 
     #[test]
-    fn sticky_note_row_uses_coral_and_other_annotations_keep_their_color() {
+    fn sticky_note_row_uses_pdf_color_with_a_coral_fallback() {
         let mut note = Annotation::new("test", Kind::Note, Rect::new(0., 0., 10., 10.));
         note.style.color = Some(SWATCHES[3].0);
         let mut highlight = Annotation::new(
@@ -2310,8 +2388,10 @@ mod note_card_tests {
             note.rect,
         );
         highlight.style.color = Some(HIGHLIGHT_COLORS[0].0);
+        assert_eq!(note_pin_color(&note), SWATCHES[3].0);
+        note.style.color = None;
+        assert_eq!(note_pin_color(&note), Rgb::CREAM_CORAL);
         for theme in [Theme::Light, Theme::Dark] {
-            assert_eq!(note_row_tint(&note, &theme), bar::accent(&theme));
             assert_eq!(
                 note_row_tint(&highlight, &theme),
                 to_color(HIGHLIGHT_COLORS[0].0)

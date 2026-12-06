@@ -397,7 +397,9 @@ fn reading_menu_and_marking_strip_deliver_their_named_commands() {
     pick!(prev::fl!("reading-pen"), P::Edit(E::SetTool(Tool::Draw)));
     pick!(
         prev::fl!("markup-tool-highlight"),
-        P::Menu(Some(Menu::Highlight))
+        P::Edit(E::SetTool(Tool::Highlight(
+            prev_pdf::annotation::TextMarkup::Highlight
+        )))
     );
     pick!(
         prev::fl!("reading-text"),
@@ -770,7 +772,7 @@ fn reading_polish_pictures() {
             ))]);
         }
     }
-    let long_name = "Dana Reed, Morgan Lane, and Avery Brooks - Illustrated Guide to Coastal Ecology, Eighth Edition.pdf";
+    let long_name = "Field Atlas of Intertidal Ecology and Marine Botany, Eighth Edition.pdf";
     let mut long = named_fixture(900., long_name);
     long.shortcut(Action::Thumbnails);
     long.tell_pdf(PdfMessage::Zoom(prev::pdf::viewer::Zoom::FitWidth));
@@ -793,9 +795,9 @@ fn reading_polish_pictures() {
                 finish(&mut long);
             }
             let name = if fullscreen {
-                "long-document-fullscreen"
+                "long-book-fullscreen"
             } else {
-                "long-document"
+                "long-book"
             };
             if width >= 613. {
                 let labels = laid_out_labels(&mut long);
@@ -2002,7 +2004,7 @@ fn standard_and_overflow_menu_commands_share_the_same_row_pitch() {
     }
 }
 
-const LONG_DOCUMENT: &str = "Dana Reed, Morgan Lane, and Avery Brooks - Illustrated Guide to Coastal Ecology, Eighth Edition.pdf";
+const LONG_BOOK: &str = "Field Atlas of Intertidal Ecology and Marine Botany, Eighth Edition.pdf";
 
 fn bar_paper(dark: bool) -> [u8; 3] {
     if dark {
@@ -2141,7 +2143,7 @@ fn polished_reading_bar_measures_right_in_its_own_pixels() {
             .load_font(font);
     }
     let find = prev::shortcuts::label(Action::Find).unwrap();
-    for name in ["Coastal survey.pdf", LONG_DOCUMENT] {
+    for name in ["Coastal survey.pdf", LONG_BOOK] {
         let mut app = named_fixture(900., name);
         for width in [613., 712., 900., 1512., 1728.] {
             app.frame(TITLE_BAR, Size::new(width, 700.), false);
@@ -3376,7 +3378,7 @@ fn check_filename_hover_tooltip(pictures: Option<&Path>) {
 
     // 1. Long filename that truncates in the reading bar: tooltip appears on hover
     // while popover is closed, and disappears once the rename popover is open.
-    let long_name = "Dana Reed, Morgan Lane, and Avery Brooks - Illustrated Guide to Coastal Ecology, Eighth Edition.pdf";
+    let long_name = "Field Atlas of Intertidal Ecology and Marine Botany, Eighth Edition.pdf";
     let mut long = named_fixture(900., long_name);
     let (shown, title_bounds) = laid_out_labels(&mut long)
         .into_iter()
@@ -3471,25 +3473,28 @@ fn name_popover_pictures() {
         save_crop(&mut short, dark, "short-name");
     }
 
-    // 2. Long document name (light & dark): wraps across lines, stem selected.
-    let ecology = "Dana Reed, Morgan Lane, and Avery Brooks - Illustrated Guide to Coastal Ecology, Eighth Edition.pdf";
-    let ecology_rel = format!("Fieldwork/{ecology}");
-    let mut long = folder_fixture(900., &ecology_rel);
+    // 2. Coastal Ecology long name (light & dark): wraps across lines, stem selected.
+    let long_book = "Field Atlas of Intertidal Ecology and Marine Botany, Eighth Edition.pdf";
+    let long_book_rel = format!("FieldGuide/{long_book}");
+    let mut long = folder_fixture(900., &long_book_rel);
     let long_id = long.doc();
     let open = long
         .prev
         .pdf_mut(long_id)
         .unwrap()
-        .open_name_popover_with_text(ecology);
+        .open_name_popover_with_text(long_book);
     long.absorb(open.map(move |m| Message::Pdf(long_id, m)));
     long.settle(vec![]);
     long.pointer = mouse::Cursor::Unavailable;
     for dark in [false, true] {
-        save_crop(&mut long, dark, "long-document-name");
+        save_crop(&mut long, dark, "long-book-name");
     }
 
     // 3. "Saving…" state (light & dark): read-only field, "Saving…" on line 2.
-    let target = long.pdf().path().with_file_name("Ecology_Graded.pdf");
+    let target = long
+        .pdf()
+        .path()
+        .with_file_name("Coastal Ecology_Graded.pdf");
     let _ = long
         .prev
         .pdf_mut(long_id)
@@ -3511,8 +3516,8 @@ fn name_popover_pictures() {
         save_crop(&mut short, dark, "message-taken");
     }
 
-    // 5. Full screen long document (light): left edge aligned with full-screen name.
-    let mut fs = folder_fixture(1512., &ecology_rel);
+    // 5. Full screen Coastal Ecology (light): left edge aligned with full-screen name.
+    let mut fs = folder_fixture(1512., &long_book_rel);
     let fs_id = fs.doc();
     fs.frame(0., Size::new(1512., 700.), true);
     finish(&mut fs);
@@ -3520,11 +3525,11 @@ fn name_popover_pictures() {
         .prev
         .pdf_mut(fs_id)
         .unwrap()
-        .open_name_popover_with_text(ecology);
+        .open_name_popover_with_text(long_book);
     fs.absorb(open.map(move |m| Message::Pdf(fs_id, m)));
     fs.settle(vec![]);
     fs.pointer = mouse::Cursor::Unavailable;
-    save_crop(&mut fs, false, "fullscreen-long-document");
+    save_crop(&mut fs, false, "fullscreen-long-book");
 }
 
 fn load_toolbar_picture_fonts() {
@@ -4719,3 +4724,5 @@ mod tab_reference;
 mod cove_05_pkg_a;
 
 mod cove_05_pkg_b;
+
+mod cove_07_markup;
