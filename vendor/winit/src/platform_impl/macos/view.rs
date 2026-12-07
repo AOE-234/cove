@@ -117,6 +117,7 @@ pub struct ViewState {
     app_delegate: Retained<ApplicationDelegate>,
 
     force_click: Cell<crate::platform::force_click::Gesture>,
+    scroll_zoom_gate: Cell<crate::platform::pinch::ScrollZoomGate>,
     pacing_enabled: Cell<bool>,
     link: RefCell<Option<Retained<CADisplayLink>>>,
     expiry: RefCell<Option<Retained<objc2_foundation::NSTimer>>>,
@@ -735,7 +736,20 @@ declare_class!(
                 }
             };
 
-            self.begin_scroll(event, delta, None);
+            let touch_phase = unsafe { event.phase().0 };
+            let momentum_phase = unsafe { event.momentumPhase().0 };
+            let cmd_held = event_mods(event).state.super_key();
+            let allows_zoom = {
+                let mut gate = self.ivars().scroll_zoom_gate.get();
+                let allowed = gate.allows_command_zoom(touch_phase, momentum_phase, cmd_held);
+                self.ivars().scroll_zoom_gate.set(gate);
+                allowed
+            };
+
+            self.begin_scroll(event, delta, None, allows_zoom);
+            if self.ivars().captured.borrow().is_none() {
+                crate::platform::pinch::set_wheel_zoom_allowed(allows_zoom);
+            }
             self.motion(event, true);
 
             // The "momentum phase," if any, has higher priority than touch phase (the two should
@@ -778,7 +792,15 @@ declare_class!(
             };
 
             let magnification = unsafe { event.magnification() };
-            self.begin_scroll(event, MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 0.0)), Some(magnification));
+            self.begin_scroll(
+                event,
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 0.0)),
+                Some(magnification),
+                true,
+            );
+            if self.ivars().captured.borrow().is_none() {
+                crate::platform::pinch::set_wheel_zoom_allowed(true);
+            }
             self.motion(event, true);
             self.queue_gesture_event(WindowEvent::PinchGesture {
                 device_id: DEVICE_ID,
@@ -841,6 +863,16 @@ declare_class!(
                 self.mouse_motion(event);
                 self.force_event(ElementState::Pressed);
             }
+        }
+
+        // Three-finger tap and mouse-utility "Look Up" actions arrive via
+        // `quickLookWithEvent:` on macOS; route them through the same Look Up
+        // trigger as Force Click at the event's pointer location.
+        #[method(quickLookWithEvent:)]
+        fn quick_look_with_event(&self, event: &NSEvent) {
+            trace_scope!("quickLookWithEvent:");
+            self.mouse_motion(event);
+            self.force_event(ElementState::Pressed);
         }
 
         // Allows us to receive Ctrl-Tab and Ctrl-Esc.
@@ -915,6 +947,7 @@ impl WinitView {
         let this = mtm.alloc().set_ivars(ViewState {
             app_delegate: app_delegate.retain(),
             force_click: Cell::default(),
+            scroll_zoom_gate: Cell::default(),
             pacing_enabled: Default::default(),
             link: Default::default(),
             expiry: Default::default(),

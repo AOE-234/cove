@@ -352,12 +352,12 @@ fn markdown_stepper_edits_with_the_keyboard_and_moves_into_more() {
         |path| std::fs::write(path, NARROW).unwrap(),
         held,
     );
-    app.frame(TITLE_BAR, Size::new(600., 520.), false);
+    app.frame(TITLE_BAR, Size::new(960., 520.), false);
     finish(&mut app);
 
     // A pointer press on the inline value selects both digits. Typing
     // should replace "16", not append to it.
-    let digits = label_bounds(&mut app, "16").expect("inline size digits at 600 pt");
+    let digits = label_bounds(&mut app, "16").expect("inline size digits at 960 pt");
     press_at(&mut app, digits.center_x(), digits.center_y());
     finish(&mut app);
     type_character(&mut app, "2");
@@ -751,8 +751,8 @@ fn opening_a_new_photo_after_rename_shows_the_new_photo() {
         .shown_image()
         .expect("new scan loaded");
     assert_eq!(
-        app.prev.images_mut(active).unwrap().current_path(),
-        scan_path
+        prev_store::paths::canonical(app.prev.images_mut(active).unwrap().current_path()),
+        prev_store::paths::canonical(&scan_path)
     );
     assert_eq!((shown.width, shown.height), (35, 26));
     let _ = graded;

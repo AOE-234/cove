@@ -230,16 +230,18 @@ pub fn note_pin(frame: &mut Frame, annotation: &Annotation, mapping: &Mapping) {
 }
 
 fn paint_pin(frame: &mut Frame, center: iced::Point, scale: f32, rgb: Rgb) {
-    let paper = Color::from_rgb8(255, 253, 250);
+    let stroke_rgb = super::window::markup_ui::palette::note_page_stroke(rgb);
     let lines = if rgb.luminance() > 0.45 {
-        Color::from_rgb8(61, 52, 46)
+        Color::from_rgb8(0x1c, 0x1e, 0x21)
     } else {
-        paper
+        Color::from_rgb8(255, 253, 250)
     };
-    frame.fill(&Path::circle(center, 5.5 * scale), color(rgb, 0.92));
+    frame.fill(&Path::circle(center, 5.5 * scale), color(rgb, 0.96));
     frame.stroke(
         &Path::circle(center, 6.0 * scale),
-        Stroke::default().with_color(paper).with_width(scale),
+        Stroke::default()
+            .with_color(color(stroke_rgb, 1.0))
+            .with_width(scale.max(1.0)),
     );
     for (half, y) in [(2.25, -0.9), (1.5, 0.9)] {
         let at = |x| iced::Point::new(center.x + x * scale, center.y + y * scale);
@@ -285,24 +287,52 @@ pub fn note_focus(frame: &mut Frame, annotation: &Annotation, mapping: &Mapping,
     );
 }
 
-pub fn eraser_circle(frame: &mut Frame, center: iced::Point, radius: f32, pressed: bool) {
+pub fn eraser_circle(
+    frame: &mut Frame,
+    center: iced::Point,
+    radius: f32,
+    pressed: bool,
+    accent: Color,
+) {
     if pressed {
-        frame.fill(
-            &Path::circle(center, radius),
-            Color::from_rgba8(184, 87, 59, 0.10),
-        );
+        frame.fill(&Path::circle(center, radius), accent.scale_alpha(0.10));
     }
     frame.stroke(
-        &Path::circle(center, radius + 0.75),
+        &Path::circle(center, radius),
         Stroke::default()
             .with_width(1.0)
             .with_color(Color::WHITE.scale_alpha(0.90)),
     );
     frame.stroke(
-        &Path::circle(center, radius - 0.5),
+        &Path::circle(center, (radius - 1.0).max(1.0)),
         Stroke::default()
-            .with_width(1.5)
-            .with_color(Color::from_rgba8(61, 52, 46, 0.70)),
+            .with_width(1.0)
+            .with_color(Color::from_rgba8(0x1C, 0x1E, 0x21, 0.75)),
+    );
+}
+
+pub fn eraser_object_ring(frame: &mut Frame, center: iced::Point, pressed: bool, accent: Color) {
+    let radius = 8.0;
+    if pressed {
+        frame.fill(&Path::circle(center, radius), accent.scale_alpha(0.10));
+    }
+    frame.stroke(
+        &Path::circle(center, radius),
+        Stroke::default()
+            .with_width(1.0)
+            .with_color(Color::WHITE.scale_alpha(0.90)),
+    );
+    frame.stroke(
+        &Path::circle(center, radius - 1.0),
+        Stroke {
+            line_dash: LineDash {
+                segments: &[3.0, 2.5],
+                offset: 0,
+            },
+            ..Stroke::default()
+                .with_width(1.0)
+                .with_color(Color::from_rgba8(0x1C, 0x1E, 0x21, 0.75))
+        },
     );
 }
 
@@ -339,8 +369,13 @@ pub fn circle_ink(frame: &mut Frame, annotation: &Annotation, mapping: &Mapping)
     }
 }
 
-pub fn eraser_outline(frame: &mut Frame, annotation: &Annotation, mapping: &Mapping) {
-    let color = Color::from_rgba8(184, 87, 59, 0.6);
+pub fn eraser_outline(
+    frame: &mut Frame,
+    annotation: &Annotation,
+    mapping: &Mapping,
+    accent: Color,
+) {
+    let color = accent.scale_alpha(0.65);
     if annotation.kind == Kind::Note {
         note_focus(frame, annotation, mapping, color);
         return;

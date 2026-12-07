@@ -157,6 +157,7 @@ pub struct MacScrollSample {
     pub magnification: Option<f64>,
     pub touch_phase: usize,
     pub momentum_phase: usize,
+    pub allows_command_zoom: bool,
     pub events: Vec<WindowEvent>,
 }
 

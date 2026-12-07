@@ -16,7 +16,10 @@ impl PdfWindow {
             self.close_overflow();
             self.menu = None;
             self.cancel_name_popover_if_not_renaming();
-            self.search_dropdown(false)
+            Task::batch([
+                self.search_dropdown(false),
+                operation::snap_to("cove-tips-list", operation::RelativeOffset::START),
+            ])
         } else {
             Task::none()
         }
@@ -51,7 +54,17 @@ impl PdfWindow {
         ))
         .on_press(Message::Tips(false));
         let card = iced::widget::responsive(move |size| {
-            let height = (size.height - 48.).max(220.) - HEADER - FOOTER - 2.;
+            let card_width = (size.width - 48.).clamp(300., 560.);
+            // Keep the Tips sheet cleanly below the 54 pt top bar on normal windows
+            // so the document title and page subtitle stay unobstructed.
+            let top_pad = if size.height >= 480. {
+                crate::title_bar_macos::PDF_BAR_HEIGHT + 8.
+            } else {
+                24.
+            };
+            let bottom_pad = 24.;
+            let card_max_h = (size.height - top_pad - bottom_pad).clamp(260., 590.);
+            let height = (card_max_h - HEADER - FOOTER - 2.).max(140.);
             self.tips_body_height.set(height);
             let card = container(iced::widget::column![
                 header(),
@@ -60,7 +73,7 @@ impl PdfWindow {
                 rule(),
                 footer(),
             ])
-            .width((size.width - 48.).clamp(300., 540.))
+            .width(card_width)
             .style(|t| {
                 let surface = bar::menu_surface(t);
                 container::Style {
@@ -80,6 +93,12 @@ impl PdfWindow {
                 }
             });
             container(iced::widget::opaque(ui::enter::grow(card)))
+                .padding(iced::Padding {
+                    top: top_pad,
+                    right: 24.,
+                    bottom: bottom_pad,
+                    left: 24.,
+                })
                 .center(Fill)
                 .into()
         });
@@ -162,7 +181,7 @@ fn footer() -> Element<'static, Message> {
         .padding([0, 18])
         .style(|t, status| button::Style {
             background: Some(bar::cta_fill(t, status).into()),
-            text_color: Color::WHITE,
+            text_color: bar::cta_ink(t),
             border: iced::border::rounded(8),
             ..Default::default()
         })
@@ -185,64 +204,64 @@ fn tips_list() -> Element<'static, Message> {
         };
     }
     let key = crate::shortcuts::label;
-    let items = iced::widget::column![
-        section(
-            crate::fl!("tips-section-reading"),
-            [
-                tip!("tips-look-up", "tips-look-up-body", AutoStories),
-                tip!("tips-peek", "tips-peek-body", Link),
-                tip!(
-                    "tips-back",
-                    "tips-back-body",
-                    History,
-                    key(Action::Back),
-                    key(Action::Forward)
-                ),
-                tip!("tips-zoom", "tips-zoom-body", ZoomIn),
-            ]
-        ),
-        section(
-            crate::fl!("tips-section-moving"),
-            [
-                tip!(
-                    "tips-go-to-page",
-                    "tips-go-to-page-body",
-                    Toc,
-                    key(Action::GoToPage)
-                ),
-                tip!(
-                    "tips-bookmark",
-                    "tips-bookmark-body",
-                    Bookmark,
-                    key(Action::ToggleBookmark)
-                ),
-                tip!(
-                    "tips-sidebar",
-                    "tips-sidebar-body",
-                    LeftPanelOpen,
-                    key(Action::Thumbnails)
-                ),
-            ]
-        ),
-        section(
-            crate::fl!("tips-section-pages"),
-            [
-                tip!(
-                    "tips-delete-pages",
-                    "tips-delete-pages-body",
-                    Delete,
-                    Some("⌘⌫".into())
-                ),
-                tip!("tips-drag-pages", "tips-drag-pages-body", FileExport),
-                tip!("tips-rename", "tips-rename-body", EditDocument),
-                tip!("tips-toolbar", "tips-toolbar-body", Tune),
-                tip!("tips-replaced-file", "tips-replaced-file-body", Lock),
-            ]
-        ),
-    ]
-    .spacing(16)
-    .width(Fill);
-    let scroll = scrollable(container(items).padding([14, 22]))
+    let reading = section(
+        crate::fl!("tips-section-reading"),
+        [
+            tip!("tips-look-up", "tips-look-up-body", AutoStories),
+            tip!("tips-peek", "tips-peek-body", Link),
+            tip!(
+                "tips-back",
+                "tips-back-body",
+                History,
+                key(Action::Back),
+                key(Action::Forward)
+            ),
+            tip!("tips-zoom", "tips-zoom-body", ZoomIn),
+        ],
+    );
+    let moving = section(
+        crate::fl!("tips-section-moving"),
+        [
+            tip!(
+                "tips-go-to-page",
+                "tips-go-to-page-body",
+                Toc,
+                key(Action::GoToPage)
+            ),
+            tip!(
+                "tips-bookmark",
+                "tips-bookmark-body",
+                Bookmark,
+                key(Action::ToggleBookmark)
+            ),
+            tip!(
+                "tips-sidebar",
+                "tips-sidebar-body",
+                LeftPanelOpen,
+                key(Action::Thumbnails)
+            ),
+        ],
+    );
+    let pages = section(
+        crate::fl!("tips-section-pages"),
+        [
+            tip!(
+                "tips-delete-pages",
+                "tips-delete-pages-body",
+                Delete,
+                Some("⌘⌫".into())
+            ),
+            tip!("tips-drag-pages", "tips-drag-pages-body", FileExport),
+            tip!("tips-rename", "tips-rename-body", EditDocument),
+            tip!("tips-toolbar", "tips-toolbar-body", Tune),
+            tip!("tips-replaced-file", "tips-replaced-file-body", Lock),
+        ],
+    );
+    let items: Element<'static, Message> = iced::widget::column![reading, moving, pages]
+        .spacing(16)
+        .width(Fill)
+        .into();
+    let scroll = scrollable(container(items).padding([16, 24]))
         .id(Id::new("cove-tips-list"))
         .height(Length::Shrink)
         .style(|t, status| {
@@ -260,13 +279,13 @@ fn section(
     let mut group = iced::widget::Column::new();
     for (index, tip) in tips.into_iter().enumerate() {
         if index != 0 {
-            group = group.push(container(rule()).padding(Padding::default().left(44)));
+            group = group.push(container(rule()).padding(Padding::default().left(46)));
         }
         group = group.push(tip);
     }
     let well = container(group).padding([2, 0]).style(|t| {
         container::Style::default()
-            .background(bar::tone(t, 0xf7f8f9, 0x222326))
+            .background(crate::ui::Scheme::of(t).chrome)
             .border(iced::border::rounded(12))
     });
     iced::widget::column![
@@ -325,7 +344,7 @@ fn tip(
             .spacing(2)
             .width(Fill),
         ]
-        .spacing(10),
+        .spacing(12),
     )
     .padding([10, 14])
     .width(Fill)

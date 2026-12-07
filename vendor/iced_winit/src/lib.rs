@@ -799,6 +799,9 @@ async fn run_instance<P>(
                         }
                         gesture_groups.clear();
                         for batch in winit::platform::macos::pacing::ordered_groups(samples) {
+                            let allows_zoom = batch
+                                .first()
+                                .map_or(true, |input| input.allows_command_zoom);
                             let mut converted = Vec::with_capacity(batch.len());
                             let mut broadcast = Vec::with_capacity(batch.len());
                             for input in batch {
@@ -813,7 +816,12 @@ async fn run_instance<P>(
                                     broadcast.push(input.broadcast);
                                 }
                             }
-                            gesture_groups.push((window.state.cursor(), converted, broadcast));
+                            gesture_groups.push((
+                                window.state.cursor(),
+                                allows_zoom,
+                                converted,
+                                broadcast,
+                            ));
                         }
                         let phase = if refresh.is_some() {
                             Pass::Present
@@ -998,7 +1006,10 @@ async fn run_instance<P>(
                         let mut widgets_stale = false;
                         #[cfg(target_os = "macos")]
                         if pass != Pass::Ordinary {
-                            for (anchor, inputs, broadcast) in gesture_groups.drain(..) {
+                            for (anchor, allows_zoom, inputs, broadcast) in
+                                gesture_groups.drain(..)
+                            {
+                                winit::platform::pinch::set_wheel_zoom_allowed(allows_zoom);
                                 let (input_state, statuses) = interface.update(
                                     &inputs,
                                     anchor,
@@ -1025,6 +1036,7 @@ async fn run_instance<P>(
                                     }
                                 }
                             }
+                            winit::platform::pinch::set_wheel_zoom_allowed(true);
                         }
                         let state = loop {
                             let message_count = messages.len();

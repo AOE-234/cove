@@ -63,6 +63,25 @@ impl<'a> Finder<'a> {
         self.count.get()
     }
 
+    /// Counts matches inside an opaque rendered block (such as a Mermaid
+    /// diagram or display equation) so Find includes its source text and
+    /// scrolls to the current match.
+    pub fn count_block(&self, source: &str) -> (bool, bool) {
+        if self.query.is_empty() {
+            return (false, false);
+        }
+        let found = find_all(source, self.query);
+        if found.is_empty() {
+            return (false, false);
+        }
+        let first = self.count.get();
+        self.count.set(first + found.len());
+        let current = self
+            .current
+            .is_some_and(|current| (first..first + found.len()).contains(&current));
+        (true, current)
+    }
+
     /// `spans` with the matches highlighted, and whether the current match
     /// is among them.
     pub fn mark(&self, spans: &[Span<'static, Uri>]) -> (Spans, bool) {

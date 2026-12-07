@@ -223,6 +223,7 @@ where
             let now = Instant::now();
             let cursor_position = cursor.position_over(layout.bounds());
 
+            let is_mouse = matches!(event, Event::Mouse(_));
             match (*state, cursor_position) {
                 (_, Some(_)) if matches!(event, Event::Mouse(mouse::Event::ButtonPressed(_))) => {
                     if matches!(state, State::Open { .. }) {
@@ -231,9 +232,16 @@ where
                     }
                     *state = State::Suppressed;
                 }
+                (_, None) if matches!(event, Event::Mouse(mouse::Event::ButtonPressed(_))) => {
+                    if matches!(state, State::Open { .. }) {
+                        shell.invalidate_layout();
+                        shell.request_redraw();
+                    }
+                    *state = State::Idle;
+                }
                 (State::Suppressed, Some(_)) => {}
                 (State::Suppressed, None) => *state = State::Idle,
-                (State::Idle, Some(cursor_position)) => {
+                (State::Idle, Some(cursor_position)) if is_mouse => {
                     if self.delay == Duration::ZERO {
                         *state = State::Open { cursor_position };
                         shell.invalidate_layout();
@@ -275,7 +283,7 @@ where
                         shell.request_redraw();
                     }
                 }
-                (State::Open { .. }, Some(_)) | (State::Idle, None) => (),
+                (State::Open { .. }, Some(_)) | (State::Idle, _) => (),
             }
         }
 

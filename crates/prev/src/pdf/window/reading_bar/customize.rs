@@ -11,7 +11,7 @@ macro_rules! items {
         pub(crate) enum Item { $($item),+ }
 
         impl Item {
-            pub const ALL: [Self; 19] = [$(Self::$item),+];
+            pub const ALL: [Self; 20] = [$(Self::$item),+];
 
             pub fn key(self) -> &'static str {
                 match self { $(Self::$item => $key),+ }
@@ -52,9 +52,11 @@ items! {
     ZoomIn => ("zoom-in", ZoomIn, "toolbar-item-zoom-in"),
     OnePage => ("one-page", OneColumn, "toolbar-item-one-page"),
     TwoPages => ("two-pages", TwoPages, "toolbar-item-two-pages"),
+    Laser => ("laser", Laser, "toolbar-item-laser"),
 }
 
-pub(crate) const HIDE_ORDER: [Item; 19] = [
+pub(crate) const HIDE_ORDER: [Item; 20] = [
+    Item::Laser,
     Item::ZoomOut,
     Item::ZoomIn,
     Item::TwoPages,
@@ -583,7 +585,7 @@ pub(super) mod tests {
         assert_eq!(
             layout.tray(),
             [
-                Bookmark, Notes, Undo, Redo, RotateLeft, ZoomOut, ZoomIn, OnePage, TwoPages
+                Bookmark, Notes, Undo, Redo, RotateLeft, ZoomOut, ZoomIn, OnePage, TwoPages, Laser
             ]
         );
     }

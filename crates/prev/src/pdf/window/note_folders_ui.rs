@@ -439,6 +439,7 @@ impl PdfWindow {
         let note = self.named_note(drag.page, &drag.id)?;
         let viewer = self.viewer()?;
         let card = super::markup_ui::note_entry(
+            self,
             viewer,
             (drag.page, drag.id.clone()),
             note,
@@ -477,33 +478,54 @@ struct CardPress {
     id: String,
 }
 
+#[derive(Default)]
+struct CardPressState {
+    position: Option<iced::Point>,
+    last_click: Option<iced::advanced::mouse::click::Click>,
+}
+
 impl canvas::Program<Message> for CardPress {
-    type State = Option<iced::Point>;
+    type State = CardPressState;
 
     fn update(
         &self,
-        position: &mut Self::State,
+        state: &mut Self::State,
         event: &iced::Event,
         bounds: Rectangle,
         cursor: iced::mouse::Cursor,
     ) -> Option<canvas::Action<Message>> {
+        use iced::advanced::mouse::click::{Click, Kind};
         use iced::mouse::{Button, Event};
         let iced::Event::Mouse(event) = event else {
             return None;
         };
         match event {
             Event::CursorMoved { position: at } => {
-                *position = Some(*at);
+                state.position = Some(*at);
                 None
             }
-            Event::ButtonPressed(Button::Left) if cursor.is_over(bounds) => Some(
-                canvas::Action::publish(Message::NoteCardPressed(
-                    self.page,
-                    self.id.clone(),
-                    position.or(cursor.position())?,
-                ))
-                .and_capture(),
-            ),
+            Event::ButtonPressed(Button::Left) if cursor.is_over(bounds) => {
+                let at = state.position.or(cursor.position())?;
+                let click = Click::new(at, Button::Left, state.last_click);
+                state.last_click = Some(click);
+                if matches!(click.kind(), Kind::Double) {
+                    return Some(
+                        canvas::Action::publish(Message::EditSidebarNote(
+                            self.page,
+                            self.id.clone(),
+                        ))
+                        .and_capture(),
+                    );
+                }
+                Some(
+                    canvas::Action::publish(Message::NoteCardPressed(
+                        self.page,
+                        self.id.clone(),
+                        at,
+                    ))
+                    .and_capture(),
+                )
+            }
             Event::ButtonReleased(Button::Left) if cursor.is_over(bounds) => Some(
                 canvas::Action::publish(Message::NoteCardReleased(self.page, self.id.clone())),
             ),

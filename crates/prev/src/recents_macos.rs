@@ -89,6 +89,23 @@ pub fn note(path: &Path) {
     note_probed_file(path);
 }
 
+/// Persistent mirror of recent files inside Application Support so ad-hoc
+/// re-signed macOS updates never wipe the user's Recents list. Disabled when
+/// no live macOS `NSApplication` runloop is active (unit and binary tests) so
+/// test runs never touch the user's real Application Support data.
+fn store() -> Option<prev_store::recents::Recents> {
+    if cfg!(test) {
+        return None;
+    }
+    let mtm = MainThreadMarker::new()?;
+    if !objc2_app_kit::NSApplication::sharedApplication(mtm).isRunning() {
+        return None;
+    }
+    Some(prev_store::recents::Recents::new(
+        prev_store::recents::Recents::default_path(),
+    ))
+}
+
 /// Records a file already checked by a background open probe.
 pub fn note_probed_file(path: &Path) {
     let Some(mtm) = MainThreadMarker::new() else {
@@ -96,6 +113,9 @@ pub fn note_probed_file(path: &Path) {
     };
     if is_disposable(path) {
         return;
+    }
+    if let Some(store) = store() {
+        let _ = store.note(path);
     }
     let Some(url) = file_url(path) else {
         return;
@@ -113,6 +133,9 @@ fn kept_oldest_first<T>(
 }
 
 pub fn remove(path: &Path) {
+    if let Some(store) = store() {
+        let _ = store.remove(path);
+    }
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
@@ -137,6 +160,9 @@ pub fn reveal(path: &Path) {
 }
 
 fn clear(mtm: MainThreadMarker) {
+    if let Some(store) = store() {
+        let _ = store.clear();
+    }
     // The sender is optional for this action.
     unsafe { controller(mtm).clearRecentDocuments(None) };
 }
@@ -223,25 +249,65 @@ pub fn context_menu(surface: usize) -> Option<StartMenu> {
     PICKED.take()
 }
 
-/// The recent files as AppKit keeps them, newest first, not yet looked
-/// for on disk: see [`start_paths`]. Call it on the main thread.
+/// The recent files, newest first, combining AppKit's live list with Cove's
+/// persistent Application Support mirror so ad-hoc re-signed updates never wipe
+/// Recents. When entries are restored from disk, they are quietly re-noted into
+/// AppKit so the Dock menu and File > Open Recent populate immediately too.
 pub fn recent_paths() -> Vec<PathBuf> {
     let Some(mtm) = MainThreadMarker::new() else {
         return Vec::new();
     };
-    let urls = controller(mtm).recentDocumentURLs();
-    urls.iter().map(|url| url_path(&url)).collect()
+    let ctrl = controller(mtm);
+    let live: Vec<PathBuf> = ctrl
+        .recentDocumentURLs()
+        .iter()
+        .map(|url| url_path(&url))
+        .collect();
+    let Some(store) = store() else {
+        return live;
+    };
+    let persisted = store.list();
+    let had_live_only = live
+        .iter()
+        .any(|p| !is_disposable(p) && p.is_file() && !persisted.contains(p));
+    let (merged, restored) = prev_store::recents::Recents::merge_with_live(live, persisted);
+    // Backfill pre-upgrade AppKit live entries into recents.toml on first launch
+    // so the very next re-signed update preserves them too.
+    if had_live_only {
+        for path in merged.iter().rev() {
+            if !is_disposable(path) && path.is_file() {
+                let _ = store.note(path);
+            }
+        }
+    }
+    if !restored.is_empty() {
+        static RESEEDED: Once = Once::new();
+        RESEEDED.call_once(|| {
+            // Re-note oldest first so newest stays at the top of AppKit's list.
+            for path in merged.iter().rev() {
+                if path.is_file()
+                    && let Some(url) = file_url(path)
+                {
+                    ctrl.noteNewRecentDocumentURL(&url);
+                }
+            }
+        });
+    }
+    merged
 }
 
-/// The recent files still on disk, newest first, as AppKit keeps them,
-/// each with what the look found about it: up to `wanted` of them, and
-/// whether there may be more.
+/// Computes the existing files to show in `File > Open Recent`, newest first,
+/// skipping moved or deleted files cleanly while keeping surviving entries.
+pub fn open_recent_menu_paths(live: Vec<PathBuf>, persisted: Vec<PathBuf>) -> Vec<PathBuf> {
+    let (merged, _) = prev_store::recents::Recents::merge_with_live(live, persisted);
+    menu_entries(merged.into_iter().filter(|path| path.is_file()))
+}
+
+/// The recent files still on disk, newest first, combining AppKit and Cove's
+/// durable store, each with what the look found about it: up to `wanted` of
+/// them, and whether there may be more.
 pub fn recent_files(wanted: usize) -> (Vec<(PathBuf, Metadata)>, bool) {
-    let Some(mtm) = MainThreadMarker::new() else {
-        return (Vec::new(), false);
-    };
-    let urls = controller(mtm).recentDocumentURLs();
-    start_paths(urls.iter().map(|url| url_path(&url)), wanted)
+    start_paths(recent_paths().into_iter(), wanted)
 }
 
 /// The first `wanted` of `paths` that are files, up to [`KEPT`], with
@@ -375,11 +441,15 @@ impl RecentMenu {
     fn fill(&self, menu: &NSMenu) {
         let mtm = self.mtm();
         menu.removeAllItems();
-        let urls = controller(mtm).recentDocumentURLs();
-        let paths: Vec<(Retained<NSURL>, PathBuf)> = menu_entries(urls.iter().map(|url| {
-            let path = url_path(&url);
-            (url, path)
-        }));
+        // Ensure persisted recents are re-seeded into AppKit after an update,
+        // and omit moved or deleted files so File > Open Recent never shows dead entries.
+        let merged = recent_paths();
+        let paths: Vec<(Retained<NSURL>, PathBuf)> = menu_entries(
+            merged
+                .into_iter()
+                .filter(|path| path.is_file())
+                .filter_map(|path| file_url(&path).map(|url| (url, path))),
+        );
         let titles = titles(
             &paths
                 .iter()

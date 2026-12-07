@@ -7,6 +7,7 @@ use iced::keyboard::{Key, Modifiers, key::Named};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Open,
+    CombineFiles,
     NewWindow,
     NewTab,
     CloseWholeWindow,
@@ -25,8 +26,11 @@ pub enum Action {
     ToggleFullscreen,
     Escape,
     Slideshow,
+    LaserPointer,
     Copy,
     Paste,
+    InsertPagesFromFile,
+    InsertBlankPage,
     SelectAll,
     Find,
     FindNext,
@@ -46,6 +50,7 @@ pub enum Action {
     RotateLeft,
     RotateRight,
     Crop,
+    RecognizeText,
     Undo,
     Redo,
     AdjustColor,
@@ -58,6 +63,7 @@ pub enum Action {
     /// Back to where the view was before a jump, as in Preview.
     Back,
     Forward,
+    EditMarkdown,
 }
 
 #[derive(Clone, Copy)]
@@ -76,6 +82,11 @@ const MAC_CONTROL: u8 = 8;
 /// exactly. The first for each action is the one menus and hints show.
 const TABLE: &[(u8, Chord, Action)] = &[
     (CTRL, Chord::Character("o"), Action::Open),
+    (
+        CTRL | ALT,
+        Chord::Character("i"),
+        Action::InsertPagesFromFile,
+    ),
     (CTRL, Chord::Character("n"), Action::NewWindow),
     (CTRL, Chord::Character("t"), Action::NewTab),
     (
@@ -139,6 +150,7 @@ const TABLE: &[(u8, Chord, Action)] = &[
     (CTRL, Chord::Character("k"), Action::Crop),
     (CTRL, Chord::Character("z"), Action::Undo),
     (CTRL | SHIFT, Chord::Character("z"), Action::Redo),
+    (CTRL, Chord::Character("y"), Action::Redo),
     (CTRL | SHIFT, Chord::Character("c"), Action::AdjustColor),
     (CTRL, Chord::Character("i"), Action::Inspector),
     (CTRL | SHIFT, Chord::Character("s"), Action::Export),
@@ -148,12 +160,14 @@ const TABLE: &[(u8, Chord, Action)] = &[
     (NONE, Chord::Named(Named::End), Action::LastPage),
     (CTRL, Chord::Character("["), Action::Back),
     (CTRL, Chord::Character("]"), Action::Forward),
+    (CTRL | ALT, Chord::Character("e"), Action::EditMarkdown),
 ];
 
 /// Each action's name in the `[keys]` table of the settings file. Escape
 /// closes and cancels, so it stays on Escape.
 pub const NAMES: &[(Action, &str)] = &[
     (Action::Open, "open"),
+    (Action::CombineFiles, "combine-files"),
     (Action::NewWindow, "new-window"),
     (Action::NewTab, "new-tab"),
     (Action::CloseWholeWindow, "close-whole-window"),
@@ -178,8 +192,11 @@ pub const NAMES: &[(Action, &str)] = &[
     (Action::Print, "print"),
     (Action::ToggleFullscreen, "full-screen"),
     (Action::Slideshow, "slideshow"),
+    (Action::LaserPointer, "laser-pointer"),
     (Action::Copy, "copy"),
     (Action::Paste, "paste"),
+    (Action::InsertPagesFromFile, "insert-file"),
+    (Action::InsertBlankPage, "insert-blank-page"),
     (Action::SelectAll, "select-all"),
     (Action::Find, "find"),
     (Action::FindNext, "find-next"),
@@ -199,6 +216,7 @@ pub const NAMES: &[(Action, &str)] = &[
     (Action::RotateLeft, "rotate-left"),
     (Action::RotateRight, "rotate-right"),
     (Action::Crop, "crop"),
+    (Action::RecognizeText, "recognize-text"),
     (Action::Undo, "undo"),
     (Action::Redo, "redo"),
     (Action::AdjustColor, "adjust-color"),
@@ -208,6 +226,7 @@ pub const NAMES: &[(Action, &str)] = &[
     (Action::PreviousPage, "previous-page"),
     (Action::Back, "back"),
     (Action::Forward, "forward"),
+    (Action::EditMarkdown, "edit-markdown"),
     (Action::FirstPage, "first-page"),
     (Action::LastPage, "last-page"),
 ];
@@ -761,5 +780,19 @@ mod tests {
         // Nothing readable, so the defaults stay.
         assert_eq!(bound(&map, Action::Export), ["Ctrl+Shift+S"]);
         assert_eq!(bound(&map, Action::Print), ["Ctrl+P"]);
+    }
+
+    #[test]
+    fn redo_supports_both_shift_z_and_y() {
+        let cmd = if cfg!(target_os = "macos") {
+            Modifiers::LOGO
+        } else {
+            Modifiers::CTRL
+        };
+        assert_eq!(
+            lookup(&Key::Character("z".into()), cmd | Modifiers::SHIFT),
+            Some(Action::Redo)
+        );
+        assert_eq!(lookup(&Key::Character("y".into()), cmd), Some(Action::Redo));
     }
 }

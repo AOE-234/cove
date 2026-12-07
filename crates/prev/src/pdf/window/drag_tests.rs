@@ -341,6 +341,93 @@ fn drop_anywhere_thumbnail_sidebar_and_control_still_insert_pages() {
 }
 
 #[test]
+fn two_card_drop_overlay_targets_new_tab_by_default_and_single_undo_adds_multiple_files() {
+    let (_dir, mut window) = crate::pdf::window::tests::open_test_pdf();
+    let extra_dir = tempfile::tempdir().unwrap();
+    let pdf_a = extra_dir.path().join("part-a.pdf");
+    let png_b = extra_dir.path().join("photo-b.png");
+    let bmp = prev_pdf::engine::Bitmap {
+        width: 16,
+        height: 16,
+        pixels: vec![200; 16 * 16 * 4],
+    };
+    let one =
+        prev_pdf::image_page_document(&bmp, prev_pdf::geometry::Size::new(612.0, 792.0)).unwrap();
+    let mut doc = MupdfEngine.open_bytes(&one).unwrap();
+    doc.insert_blank_page(1, prev_pdf::geometry::Size::new(612.0, 792.0))
+        .unwrap();
+    std::fs::write(&pdf_a, doc.copy_whole().unwrap()).unwrap();
+    ::image::RgbaImage::from_pixel(32, 32, ::image::Rgba([80, 120, 180, 255]))
+        .save(&png_b)
+        .unwrap();
+
+    window.sidebar = None;
+    let canvas = iced::Rectangle::new(iced::Point::ORIGIN, iced::Size::new(900.0, 640.0));
+    window.canvas_bounds.set(canvas);
+    let (left_card, right_card) = super::drop_card_bounds(canvas);
+
+    // 1. Hovering the Left card (or anywhere outside the Right card) defaults to Open in New Tab.
+    window.set_canvas_drop_preview(Some((left_card.center_x(), left_card.center_y())), 2);
+    assert_eq!(
+        window.canvas_drop_hover,
+        Some(super::CanvasDropHover {
+            card: super::CanvasDropCard::OpenInNewTab,
+            file_count: 2,
+        })
+    );
+    let (_task, opened_files, accepted) = window.drop_in_checked(
+        left_card.center_x(),
+        left_card.center_y(),
+        Dropped::Files(vec![pdf_a.clone(), png_b.clone()]),
+        Action::Copy,
+        false,
+    );
+    assert!(accepted);
+    assert_eq!(opened_files, vec![pdf_a.clone(), png_b.clone()]);
+    assert_eq!(window.viewer().unwrap().page_count(), 1);
+
+    // 2. Hovering the Right card ("Add to This PDF") combines all dropped files into ONE single-undo edit!
+    window.set_canvas_drop_preview(Some((right_card.center_x(), right_card.center_y())), 2);
+    assert_eq!(
+        window.canvas_drop_hover,
+        Some(super::CanvasDropHover {
+            card: super::CanvasDropCard::AddToThisPdf,
+            file_count: 2,
+        })
+    );
+    let (task, others, accepted) = window.drop_in_checked(
+        right_card.center_x(),
+        right_card.center_y(),
+        Dropped::Files(vec![pdf_a, png_b]),
+        Action::Copy,
+        false,
+    );
+    assert!(accepted && others.is_empty());
+    let read = test_output(task);
+    assert!(matches!(read, Message::InsertRead(_, Ok(ref docs)) if docs.len() == 1));
+    let insert = window.update(read);
+    let mut stream = iced_runtime::task::into_stream(insert).expect("insert task");
+    while let Some(action) = block_on(stream.next()) {
+        if let iced_runtime::Action::Output(message) = action {
+            let _ = window.update(message);
+        }
+    }
+    assert_eq!(window.viewer().unwrap().page_count(), 4);
+
+    // ONE single ⌘Z Undo removes all 3 newly added pages (2 PDF + 1 PNG)!
+    let undo = window
+        .shortcut(crate::shortcuts::Action::Undo)
+        .expect("undo");
+    let mut stream = iced_runtime::task::into_stream(undo).expect("undo task");
+    while let Some(action) = block_on(stream.next()) {
+        if let iced_runtime::Action::Output(message) = action {
+            let _ = window.update(message);
+        }
+    }
+    assert_eq!(window.viewer().unwrap().page_count(), 1);
+}
+
+#[test]
 fn drop_anywhere_photo_is_an_edit_only_with_markup_open() {
     let (dir, mut window) = crate::pdf::window::tests::open_test_pdf();
     let path = dir.path().join("photo.png");
@@ -453,12 +540,14 @@ fn thumbnail_pdf_drop_commits_open_note_before_inserting_pages() {
         false,
     );
     assert!(accepted && others.is_empty());
-    let read = test_output(task);
-    let insert = window.update(read);
-    let mut stream = iced_runtime::task::into_stream(insert).expect("insert task");
-    while let Some(action) = block_on(stream.next()) {
-        if let iced_runtime::Action::Output(message) = action {
-            let _ = window.update(message);
+    let mut queue = vec![task];
+    while let Some(next) = queue.pop() {
+        if let Some(mut stream) = iced_runtime::task::into_stream(next) {
+            while let Some(action) = block_on(stream.next()) {
+                if let iced_runtime::Action::Output(message) = action {
+                    queue.push(window.update(message));
+                }
+            }
         }
     }
     let viewer = window.viewer().unwrap();
@@ -664,4 +753,250 @@ fn slow_thumbnail_drop_overlapping_insert_from_file_preserves_f_o_b_order() {
             "reverse={reverse}: Insert from File must stay after O while drop lands before O"
         );
     }
+}
+
+#[test]
+fn left_edge_drag_auto_opens_pages_sidebar_inserts_between_specific_pages_and_markup_allows_pdf_overlay()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let make_pdf = |name: &str, widths: &[f32]| {
+        let path = dir.path().join(name);
+        let bmp = prev_pdf::engine::Bitmap {
+            width: 4,
+            height: 4,
+            pixels: vec![180; 64],
+        };
+        let first =
+            prev_pdf::image_page_document(&bmp, prev_pdf::geometry::Size::new(widths[0], 160.0))
+                .unwrap();
+        let mut doc = MupdfEngine.open_bytes(&first).unwrap();
+        for (i, &w) in widths.iter().enumerate().skip(1) {
+            doc.insert_blank_page(i, prev_pdf::geometry::Size::new(w, 160.0))
+                .unwrap();
+        }
+        std::fs::write(&path, doc.copy_whole().unwrap()).unwrap();
+        path
+    };
+    let drain = |window: &mut PdfWindow, task: Task<Message>| {
+        if let Some(mut stream) = iced_runtime::task::into_stream(task) {
+            while let Some(action) = block_on(stream.next()) {
+                if let iced_runtime::Action::Output(message) = action {
+                    let _ = window.update(message);
+                }
+            }
+        }
+    };
+
+    // Host PDF has 4 distinct page widths: [200, 220, 240, 260].
+    let host_path = make_pdf("host.pdf", &[200.0, 220.0, 240.0, 260.0]);
+    let insert_path = make_pdf("inserted.pdf", &[333.0]);
+    let (mut window, open) = PdfWindow::open(host_path);
+    let _ = window.update(test_output(open));
+    window.sidebar = None;
+    window.canvas_bounds.set(iced::Rectangle::new(
+        iced::Point::new(0.0, 54.0),
+        iced::Size::new(960.0, 646.0),
+    ));
+
+    let pdf_drag = crate::dnd::DragPayloadInfo {
+        file_count: 1,
+        is_single_image: false,
+    };
+
+    // 1. Even with Markup bar open, a dragged PDF shows the Two-Card Drop Overlay!
+    window.markup_bar = true;
+    let (_, right_card) = super::drop_card_bounds(window.canvas_bounds.get());
+    let _ = window.drag_over_with_info(
+        Some((right_card.center_x(), right_card.center_y())),
+        pdf_drag,
+    );
+    assert_eq!(
+        window.canvas_drop_hover,
+        Some(super::CanvasDropHover {
+            card: super::CanvasDropCard::AddToThisPdf,
+            file_count: 1,
+        }),
+        "PDF drag must show the Two-Card Drop Overlay even when Markup bar is open"
+    );
+
+    // 2. Dragging near the left edge auto-opens the Pages thumbnail sidebar; leaving restores it!
+    let _ = window.drag_over_with_info(Some((24.0, 140.0)), pdf_drag);
+    assert_eq!(
+        window.sidebar,
+        Some(Sidebar::Thumbnails),
+        "dragging a PDF onto the left edge must auto-reveal the Pages thumbnail sidebar"
+    );
+    let _ = window.drag_over_with_info(None, pdf_drag);
+    assert_eq!(
+        window.sidebar, None,
+        "cancelling/leaving a drag after auto-opening the sidebar must restore the closed sidebar"
+    );
+
+    // 3. Re-enter left edge, position cursor between Page 2 and Page 3, snapshot target, and drop!
+    let _ = window.drag_over_with_info(Some((24.0, 140.0)), pdf_drag);
+    assert_eq!(window.sidebar, Some(Sidebar::Thumbnails));
+    let thumbs = window.effective_thumbnails_bounds();
+    window.thumbnails_bounds.set(thumbs);
+    let w = window.thumbnail_width();
+    let p0_h =
+        crate::pdf::window::thumbnail_height(&window.viewer().unwrap().info.page_sizes[0], w)
+            + crate::pdf::window::THUMBNAIL_SPACING;
+    let p1_h =
+        crate::pdf::window::thumbnail_height(&window.viewer().unwrap().info.page_sizes[1], w)
+            + crate::pdf::window::THUMBNAIL_SPACING;
+    let between_p2_and_p3_y = thumbs.y + p0_h + p1_h;
+    let _ = window.drag_over_with_info(Some((40.0, between_p2_and_p3_y)), pdf_drag);
+    assert_eq!(
+        window.dragging_gap(),
+        Some(2),
+        "hovering between Page 2 and Page 3 must target gap 2"
+    );
+    let target = window.take_drop_target(40.0, between_p2_and_p3_y, false);
+    assert_eq!(target, super::DropTarget::PagesGap(2));
+    assert_eq!(
+        window.sidebar,
+        Some(Sidebar::Thumbnails),
+        "dropping into a gap must keep the Pages sidebar visible so the inserted page is shown"
+    );
+    let (task, others, accepted) = window.drop_in_with_target(
+        40.0,
+        between_p2_and_p3_y,
+        Dropped::Files(vec![insert_path]),
+        Action::Copy,
+        false,
+        target,
+    );
+    assert!(accepted && others.is_empty());
+    let read = test_output(task);
+    let next = window.update(read);
+    drain(&mut window, next);
+
+    let widths: Vec<u32> = window
+        .viewer()
+        .unwrap()
+        .info
+        .page_sizes
+        .iter()
+        .map(|s| s.width as u32)
+        .collect();
+    assert_eq!(
+        widths,
+        [200, 220, 333, 240, 260],
+        "dropped PDF must land directly between Page 2 and Page 3"
+    );
+
+    // Single ⌘Z Undo removes the inserted page cleanly.
+    let undo = window
+        .shortcut(crate::shortcuts::Action::Undo)
+        .expect("undo");
+    drain(&mut window, undo);
+    let restored: Vec<u32> = window
+        .viewer()
+        .unwrap()
+        .info
+        .page_sizes
+        .iter()
+        .map(|s| s.width as u32)
+        .collect();
+    assert_eq!(restored, [200, 220, 240, 260]);
+}
+
+#[test]
+fn edge_scroll_hover_and_release_at_same_point_inserts_into_displayed_gap() {
+    use iced::futures::{StreamExt, executor::block_on};
+    use prev_pdf::geometry::Size;
+
+    fn drain(window: &mut PdfWindow, task: iced::Task<Message>) {
+        let mut queue = vec![task];
+        while let Some(next) = queue.pop() {
+            if let Some(mut stream) = iced_runtime::task::into_stream(next) {
+                while let Some(action) = block_on(stream.next()) {
+                    if let iced_runtime::Action::Output(message) = action {
+                        queue.push(window.update(message));
+                    }
+                }
+            }
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let host = dir.path().join("twelve.pdf");
+    let donor = dir.path().join("incoming.pdf");
+    let make_pdf = |path: &std::path::Path, sizes: &[(f32, f32)]| {
+        let bitmap = Bitmap {
+            width: 1,
+            height: 1,
+            pixels: vec![80, 120, 160, 255],
+        };
+        let first =
+            prev_pdf::image_page_document(&bitmap, Size::new(sizes[0].0, sizes[0].1)).unwrap();
+        let mut doc = MupdfEngine.open_bytes(&first).unwrap();
+        for (i, &(w, h)) in sizes.iter().enumerate().skip(1) {
+            doc.insert_blank_page(i, Size::new(w, h)).unwrap();
+        }
+        std::fs::write(path, doc.copy_whole().unwrap()).unwrap();
+    };
+    make_pdf(&host, &[(612.0, 792.0); 12]);
+    make_pdf(&donor, &[(288.0, 355.0)]);
+
+    let (mut window, open_task) = PdfWindow::open(host);
+    let opened = test_output(open_task);
+    let ready = window.update(opened);
+    drain(&mut window, ready);
+
+    window.sidebar = Some(Sidebar::Thumbnails);
+    window.thumbnails_bounds.set(iced::Rectangle {
+        x: 0.0,
+        y: 92.0,
+        width: 240.0,
+        height: 608.0,
+    });
+    window.canvas_bounds.set(iced::Rectangle {
+        x: 240.0,
+        y: 54.0,
+        width: 760.0,
+        height: 646.0,
+    });
+    window.thumbnails_view = (0.0, 608.0);
+
+    let pdf_drag = crate::dnd::DragPayloadInfo {
+        file_count: 1,
+        is_single_image: false,
+    };
+    // Hover inside the bottom edge-scroll band (y = 688 pt, within 44 pt of bottom 700 pt).
+    let scroll_task = window.drag_over_with_info(Some((132.0, 688.0)), pdf_drag);
+    let displayed_gap = window
+        .dragging_gap()
+        .expect("hovering over thumbnails must display an insertion gap");
+    // Even though an edge-scroll task was queued, `thumbnails_view.0` has not
+    // jumped ahead of the rendered scrollable, and releasing at the same point
+    // MUST insert into the exact displayed gap.
+    let _ = scroll_task;
+    let target = window.take_drop_target(132.0, 688.0, false);
+    assert_eq!(
+        target,
+        super::DropTarget::PagesGap(displayed_gap),
+        "releasing at the same edge-scroll coordinates must match the displayed gap"
+    );
+
+    let (task, others, accepted) = window.drop_in_with_target(
+        132.0,
+        688.0,
+        Dropped::Files(vec![donor]),
+        Action::Copy,
+        false,
+        target,
+    );
+    assert!(accepted && others.is_empty());
+    let read = test_output(task);
+    let next = window.update(read);
+    drain(&mut window, next);
+
+    let sizes = &window.viewer().unwrap().info.page_sizes;
+    assert_eq!(sizes.len(), 13);
+    assert_eq!(
+        sizes[displayed_gap].width.round() as u32,
+        288,
+        "incoming page must land at displayed gap {displayed_gap}"
+    );
 }

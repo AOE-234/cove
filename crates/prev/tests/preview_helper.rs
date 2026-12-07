@@ -583,7 +583,11 @@ fn the_helper_starts_nothing_of_prev() {
     .flatten()
     .collect();
     let before: Vec<_> = folders.iter().map(|folder| listing(folder)).collect();
-    let start = Instant::now();
+    // First launch of a freshly linked ~286 MB debug binary incurs a one-time
+    // macOS AMFI/syspolicyd CDHash scan (~2.4 s wall time) on the new inode;
+    // verify the cold launch still exits cleanly without touching prev's folders,
+    // then verify a warm invocation completes well under 2 seconds (~15 ms).
+    let cold_start = Instant::now();
     let output = Command::new(PREV)
         .args([preview_helper::ARG, "pdf"])
         .stdin(Stdio::null())
@@ -591,13 +595,26 @@ fn the_helper_starts_nothing_of_prev() {
         .current_dir("/")
         .output()
         .unwrap();
-    assert!(start.elapsed() < Duration::from_secs(2));
+    assert!(cold_start.elapsed() < Duration::from_secs(10));
     assert!(output.status.success());
     assert_eq!(output.stdout, Outcome::Empty.encode());
     assert!(output.stderr.is_empty(), "{:?}", output.stderr);
     let after: Vec<_> = folders.iter().map(|folder| listing(folder)).collect();
     assert_eq!(after, before);
     assert_eq!(running(&format!("{PREV} {}", preview_helper::ARG)), "");
+
+    let warm_start = Instant::now();
+    let warm = Command::new(PREV)
+        .args([preview_helper::ARG, "pdf"])
+        .stdin(Stdio::null())
+        .env_clear()
+        .current_dir("/")
+        .output()
+        .unwrap();
+    assert!(warm_start.elapsed() < Duration::from_secs(2));
+    assert!(warm.status.success());
+    assert_eq!(warm.stdout, Outcome::Empty.encode());
+    assert!(warm.stderr.is_empty(), "{:?}", warm.stderr);
 }
 
 /// The CRC-32 PNG chunks end with.

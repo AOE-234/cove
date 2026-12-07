@@ -34,9 +34,11 @@ pub(crate) fn bar<'a, M: Clone + 'a>(
         .padding(iced::Padding::default().top(5).left(5).right(5))
         .width(Fill)
         .height(Fill);
-    let mut bar = stack![surface, controls.push(space().width(END)).align_y(Center)]
+    let controls = container(controls.push(space().width(END)).align_y(Center))
         .width(Fill)
-        .height(HEIGHT);
+        .height(Fill)
+        .align_y(Center);
+    let mut bar = stack![surface, controls].width(Fill).height(HEIGHT);
     if scrolled {
         let hairline = container(space().width(Fill).height(1.))
             .style(|theme| container::Style::default().background(bar::scrolled_edge(theme, 1.)));
@@ -130,7 +132,7 @@ pub fn subtitle<'a, M: 'a>(label: String) -> Element<'a, M> {
 }
 
 pub fn menu_hint(theme: &Theme) -> Color {
-    bar::tone(theme, 0x676d76, 0x9ca2ae)
+    bar::paper_hint(theme)
 }
 
 pub fn link(theme: &Theme) -> Color {
@@ -138,11 +140,11 @@ pub fn link(theme: &Theme) -> Color {
 }
 
 pub fn selected(theme: &Theme) -> Color {
-    bar::tone(theme, 0xe5e7eb, 0x36393f)
+    bar::tool_sel_fill(theme)
 }
 
 pub fn on_accent(theme: &Theme) -> Color {
-    bar::tone(theme, 0xffffff, 0x1a1b1d)
+    bar::cta_ink(theme)
 }
 
 pub fn content_rule(theme: &Theme) -> Color {
@@ -181,16 +183,18 @@ pub fn menu_row<'a, M: Clone + 'a>(
     hint: &str,
     message: Option<M>,
 ) -> Element<'a, M> {
+    let icon = container(crate::ui::icon(icon, 15.)).width(15).center_x(15);
     button(
         row![
-            crate::ui::icon(icon, 15.),
-            text(label.into()).size(12),
+            icon,
+            text(label.into()).size(12).wrapping(text::Wrapping::None),
             space().width(Fill),
             text(hint.to_owned()).size(10.5).style(|t| text::Style {
                 color: Some(menu_hint(t))
             }),
         ]
         .spacing(7)
+        .height(Fill)
         .align_y(Center),
     )
     .height(26)
@@ -199,6 +203,92 @@ pub fn menu_row<'a, M: Clone + 'a>(
     .on_press_maybe(message)
     .style(|t, status| bar::menu_row_style(t, status, false))
     .into()
+}
+
+/// Clean Enter-to-save Cove filename popover shared by Markdown, Photo and SVG
+/// (matching PDF's popover: Cove-styled field that submits on Return, plus
+/// folder name and subtle Show in Finder pill underneath — no redundant Rename row).
+pub fn name_popover_card<'a, M: Clone + 'a>(
+    path: &std::path::Path,
+    input_id: iced::widget::Id,
+    draft: &str,
+    saving: bool,
+    on_input: impl Fn(String) -> M + 'a,
+    on_submit: M,
+    on_reveal: M,
+) -> Element<'a, M> {
+    use iced::widget::text_input;
+    let (short_folder, full_folder) = crate::rename::folder_labels(path);
+    let mut input = text_input(&crate::fl!("reading-rename-file"), draft)
+        .id(input_id)
+        .size(13)
+        .padding([5, 7])
+        .width(Fill)
+        .style(move |t: &Theme, status| {
+            let mut s = bar::search_input_style(t, status);
+            let dark = t.extended_palette().is_dark;
+            s.background = bar::field(t).into();
+            s.selection = Color {
+                a: if dark { 0.34 } else { 0.24 },
+                ..bar::accent(t)
+            };
+            s.border = iced::border::rounded(6).width(1).color(if saving {
+                bar::search_outline(t)
+            } else {
+                Color {
+                    a: 0.55,
+                    ..bar::accent(t)
+                }
+            });
+            if saving {
+                s.value = Color {
+                    a: 0.65,
+                    ..bar::title(t)
+                };
+            }
+            s
+        });
+    if !saving {
+        input = input.on_input(on_input).on_submit(on_submit);
+    }
+    let folder_label = text(short_folder)
+        .size(11)
+        .wrapping(text::Wrapping::None)
+        .style(|t| text::Style {
+            color: Some(bar::paper_hint(t)),
+        });
+    let folder: Element<'a, M> = if full_folder.is_empty() {
+        folder_label.into()
+    } else {
+        bar::hover(folder_label, full_folder)
+    };
+    let footer: Element<'a, M> = if saving {
+        text(crate::fl!("rename-renaming"))
+            .size(11)
+            .style(|t| text::Style {
+                color: Some(bar::paper_hint(t)),
+            })
+            .into()
+    } else {
+        let reveal = button(
+            container(text(crate::fl!("reading-reveal-file")).size(11))
+                .height(Fill)
+                .align_y(Center),
+        )
+        .height(24)
+        .padding([0, 7])
+        .on_press(on_reveal)
+        .style(|t, status| bar::menu_row_style(t, status, false));
+        row![folder, space().width(Fill), reveal]
+            .align_y(Center)
+            .spacing(8)
+            .into()
+    };
+    container(column![input, footer].spacing(8).width(Fill))
+        .padding(12)
+        .width(Fill)
+        .style(bar::menu_surface)
+        .into()
 }
 
 pub fn divider<'a, M: 'a>() -> Element<'a, M> {

@@ -93,19 +93,10 @@ impl Tool {
         !matches!(self, Tool::Eraser | Tool::Redact)
     }
 
-    /// Whether the tool stays on after one use, as Preview's highlight and
-    /// drawing tools do.
+    /// Whether the tool stays on after one use, so repeated grading or
+    /// annotation stays fluid until Esc or Select is chosen.
     pub fn is_sticky(self) -> bool {
-        matches!(
-            self,
-            Tool::Highlight(_)
-                | Tool::Draw
-                | Tool::Eraser
-                | Tool::Sketch
-                | Tool::Area
-                | Tool::Note
-                | Tool::Redact
-        )
+        !matches!(self, Tool::Select)
     }
 }
 

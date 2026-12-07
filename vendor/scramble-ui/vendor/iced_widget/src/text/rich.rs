@@ -48,6 +48,7 @@ pub struct Rich<
     on_link_hover: Option<OnLinkHover<'a, Link, Message>>,
     reported_hover: bool,
     on_text_hit: Option<OnTextHit<'a, Message>>,
+    on_right_text_hit: Option<Box<dyn Fn(usize) -> Message + 'a>>,
 }
 
 impl<'a, Link, Message, Theme, Renderer>
@@ -78,6 +79,7 @@ where
             on_link_hover: None,
             reported_hover: false,
             on_text_hit: None,
+            on_right_text_hit: None,
         }
     }
 
@@ -199,6 +201,16 @@ where
         on_text_hit: impl Fn(usize) -> Message + 'a,
     ) -> Self {
         self.on_text_hit = Some((Box::new(event), Box::new(on_text_hit)));
+        self
+    }
+
+    /// Reports the text offset on a right-click without capturing the event,
+    /// so the enclosing context menu still opens after the word is selected.
+    pub fn on_right_text_hit(
+        mut self,
+        on_right_text_hit: impl Fn(usize) -> Message + 'a,
+    ) -> Self {
+        self.on_right_text_hit = Some(Box::new(on_right_text_hit));
         self
     }
 
@@ -506,6 +518,17 @@ where
                 {
                     shell.publish(handler(link.clone()));
                     shell.capture_event();
+                } else if let Some(on_right) = &self.on_right_text_hit
+                    && let Some(at) = cursor.position_in(layout.bounds())
+                {
+                    let state = tree
+                        .state
+                        .downcast_ref::<State<Link, Renderer::Paragraph>>();
+                    if let Some(core::text::Hit::CharOffset(offset)) =
+                        state.paragraph.hit_test(at)
+                    {
+                        shell.publish(on_right(offset));
+                    }
                 }
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {

@@ -11,8 +11,6 @@ use ui::font::TEXT;
 
 use super::*;
 
-const TOOLBAR_Y: f32 = 40.0;
-const TOOLBAR_HEIGHT: f32 = 36.0;
 const RING_INSET: f32 = 5.0;
 
 #[derive(Clone, Copy)]
@@ -64,14 +62,13 @@ impl Palette {
         }
     }
 
-    fn stage(self, hover: bool) -> Background {
-        let fill = match (self.dark, hover) {
-            (false, false) => 0xeceef0,
-            (false, true) => 0xe5e7ea,
-            (true, false) => 0x313338,
-            (true, true) => 0x36383e,
-        };
-        rgb(fill).into()
+    fn stage(self, theme: &Theme, hover: bool) -> Background {
+        let s = ui::Scheme::of(theme);
+        if hover {
+            s.hover.into()
+        } else {
+            s.surface_container_highest.into()
+        }
     }
 
     fn lift(self) -> Color {
@@ -139,18 +136,15 @@ fn action_tip(action: Action) -> String {
 }
 
 fn chrome_button(theme: &Theme, status: button::Status, radius: f32, clear: bool) -> button::Style {
-    let color = if clear {
-        bar::field_hint(theme)
-    } else {
-        bar::ink(theme)
-    };
+    let s = ui::Scheme::of(theme);
+    let color = if clear { s.hint } else { s.on_surface_variant };
     let background = match status {
-        button::Status::Pressed if !clear => Some(bar::tone(theme, 0xdcdfe4, 0x3f4248).into()),
+        button::Status::Pressed if !clear => Some(s.pressed.into()),
         button::Status::Hovered | button::Status::Pressed => Some(
             if clear {
-                bar::ink(theme).scale_alpha(0.10)
+                s.on_surface_variant.scale_alpha(0.10)
             } else {
-                bar::tone(theme, 0xe5e7ea, 0x36383e)
+                s.hover
             }
             .into(),
         ),
@@ -164,51 +158,37 @@ fn chrome_button(theme: &Theme, status: button::Status, radius: f32, clear: bool
     }
 }
 
-fn capsule(id: window::Id, large: bool) -> Element<'static, Message> {
-    let (height, left, right, symbol, gap, font_size, key) = if large {
-        (
-            40.0,
-            16.0,
-            20.0,
-            19.0,
-            8.0,
-            15.0,
-            prev::fl!("app-start-open-file"),
-        )
-    } else {
-        (
-            34.0,
-            12.0,
-            15.0,
-            17.0,
-            6.0,
-            13.5,
-            prev::fl!("app-start-open"),
-        )
-    };
+fn bottom_open_capsule(id: window::Id) -> Element<'static, Message> {
+    let height = 40.0;
     let control = button(
-        row![
-            icon::icon(Icon::FolderOpen, symbol),
-            label(key, font_size, Weight::Semibold)
-        ]
-        .spacing(gap)
-        .align_y(Center)
-        .height(height),
+        container(
+            row![
+                icon::icon(Icon::FolderOpen, 17.0),
+                label(prev::fl!("app-start-open"), 15.0, Weight::Semibold),
+            ]
+            .spacing(8.0)
+            .align_y(Center),
+        )
+        .center_x(Fill)
+        .center_y(height),
     )
+    .width(iced::Length::Fixed(164.0))
+    .height(height)
     .padding(Padding {
-        left,
-        right,
+        left: 16.0,
+        right: 20.0,
         ..Padding::ZERO
     })
     .on_press(Message::Perform(id, Action::Open))
     .style(move |theme, status| {
+        let s = ui::Scheme::of(theme);
         let fill = bar::cta_fill(theme, status);
         button::Style {
             background: Some(fill.into()),
-            text_color: Color::WHITE,
+            text_color: bar::cta_ink(theme),
             border: border::rounded(height / 2.0),
             shadow: shadow(
-                Color::BLACK.scale_alpha(if Palette::new(theme).dark { 0.30 } else { 0.16 }),
+                Color::BLACK.scale_alpha(if s.dark { 0.30 } else { 0.16 }),
                 1.0,
                 2.0,
             ),
@@ -216,18 +196,14 @@ fn capsule(id: window::Id, large: bool) -> Element<'static, Message> {
         }
     });
     let wrapped = container(control).style(move |theme| {
-        let p = Palette::new(theme);
+        let s = ui::Scheme::of(theme);
         container::Style::default()
             .border(border::rounded(height / 2.0))
-            .shadow(if large {
-                shadow(
-                    p.accent.scale_alpha(if p.dark { 0.22 } else { 0.28 }),
-                    6.0,
-                    16.0,
-                )
-            } else {
-                Shadow::default()
-            })
+            .shadow(shadow(
+                s.filled.scale_alpha(if s.dark { 0.22 } else { 0.28 }),
+                6.0,
+                16.0,
+            ))
     });
     component::tip(wrapped, action_tip(Action::Open))
 }
@@ -240,56 +216,98 @@ fn toolbar<'a>(
     view: StartView,
     width: f32,
 ) -> Element<'a, Message> {
-    let brand = container(
-        row![
-            brand_image(),
-            label("Cove", 17.0, Weight::Semibold).style(tint(|p| p.title)),
-        ]
-        .spacing(8)
-        .align_y(Center),
-    )
-    .padding(Padding {
-        left: -2.0,
-        ..Padding::ZERO
-    });
+    let left_pad = if cfg!(target_os = "macos") {
+        90.0
+    } else {
+        SIDE
+    };
+    let brand = row![
+        brand_image(20.0),
+        label("Cove", 15.0, Weight::Semibold).style(tint(|p| p.title)),
+    ]
+    .spacing(7)
+    .align_y(Center);
     let settings = component::tip(
         button(
-            container(icon::icon(Icon::Settings, 20))
-                .center_x(34)
-                .center_y(34),
+            container(icon::icon(Icon::Settings, 16))
+                .center_x(30)
+                .center_y(30),
         )
         .padding(0)
         .on_press(Message::Perform(id, Action::Settings))
-        .style(|theme, status| chrome_button(theme, status, 17.0, false)),
+        .style(|theme, status| chrome_button(theme, status, 8.0, false)),
         action_tip(Action::Settings),
     );
-    let mut controls = row![].align_y(Center).spacing(6);
+    let mut right = row![].align_y(Center).spacing(8);
     if show_recents {
-        controls = controls.push(
-            row![
-                search(
-                    id,
-                    start,
-                    selected,
-                    if width < 720.0 { 170.0 } else { 240.0 }
-                ),
-                view_switch(id, view),
-            ]
-            .spacing(10)
+        right = right.push(view_switch(id, view));
+    }
+    right = right.push(settings);
+
+    let drag_layer: Element<'a, Message> = {
+        #[cfg(target_os = "macos")]
+        {
+            container(
+                mouse_area(space().width(Fill).height(Fill)).on_press(Message::StartBarPressed(id)),
+            )
+            .padding(Padding {
+                top: 2.0,
+                ..Padding::ZERO
+            })
+            .width(Fill)
+            .height(Fill)
+            .into()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            space().width(Fill).height(Fill).into()
+        }
+    };
+
+    let sides = container(
+        row![brand, space().width(Fill), iced::widget::opaque(right)]
+            .width(Fill)
             .align_y(Center),
-        );
+    )
+    .padding(Padding {
+        left: left_pad,
+        right: 10.0,
+        ..Padding::ZERO
+    })
+    .width(Fill)
+    .height(Fill)
+    .align_y(Center);
+
+    let search_width = (width * 0.36)
+        .clamp(220.0, 340.0)
+        .min((width - 340.0).max(180.0));
+    let mut layers = stack![drag_layer, sides];
+    if show_recents && width >= 560.0 {
+        let centered_search = container(iced::widget::opaque(search(
+            id,
+            start,
+            selected,
+            search_width,
+        )))
+        .width(Fill)
+        .height(Fill)
+        .center_x(Fill)
+        .center_y(Fill);
+        layers = layers.push(centered_search);
     }
-    controls = controls.push(settings);
-    if show_recents {
-        controls = controls.push(capsule(id, false));
-    }
-    row![brand, space().width(Fill), controls]
-        .height(TOOLBAR_HEIGHT)
-        .align_y(Center)
-        .into()
+
+    let scrolled = if start.scrolled > 0.5 { 1.0 } else { 0.0 };
+    column![
+        container(layers).width(Fill).height(54.0).style(bar::paper),
+        container(space().width(Fill).height(1)).style(move |theme| {
+            container::Style::default().background(bar::scrolled_edge(theme, scrolled))
+        }),
+    ]
+    .width(Fill)
+    .into()
 }
 
-fn brand_image<'a>() -> Element<'a, Message> {
+fn brand_image<'a>(size: f32) -> Element<'a, Message> {
     static LIGHT: OnceLock<image::Handle> = OnceLock::new();
     static DARK: OnceLock<image::Handle> = OnceLock::new();
     let decode = |bytes: &[u8]| {
@@ -303,6 +321,7 @@ fn brand_image<'a>() -> Element<'a, Message> {
     Element::new(themed_image::ThemedIcon {
         light: light.clone(),
         dark: dark.clone(),
+        size,
     })
 }
 
@@ -318,11 +337,12 @@ mod themed_image {
     pub(super) struct ThemedIcon {
         pub light: image::Handle,
         pub dark: image::Handle,
+        pub size: f32,
     }
 
     impl Widget<Message, Theme, iced::Renderer> for ThemedIcon {
         fn size(&self) -> Size<iced::Length> {
-            Size::new(30.0.into(), 30.0.into())
+            Size::new(self.size.into(), self.size.into())
         }
 
         fn layout(
@@ -331,7 +351,7 @@ mod themed_image {
             _: &iced::Renderer,
             limits: &layout::Limits,
         ) -> layout::Node {
-            layout::Node::new(limits.resolve(30.0, 30.0, Size::new(30.0, 30.0)))
+            layout::Node::new(limits.resolve(self.size, self.size, Size::new(self.size, self.size)))
         }
 
         fn draw(
@@ -404,7 +424,7 @@ fn search<'a>(
     }
     container(contents)
         .width(width)
-        .height(32)
+        .height(30)
         .align_y(Center)
         .padding(Padding {
             left: 10.0,
@@ -413,14 +433,14 @@ fn search<'a>(
         })
         .style(move |theme| {
             let (width, color) = if typed {
-                (1.5, bar::search_focus_ring(theme))
+                (2.0, bar::search_focus_ring(theme))
             } else {
                 (1.0, bar::search_outline(theme))
             };
             container::Style::default()
                 .background(bar::field(theme))
                 .color(bar::field_hint(theme))
-                .border(edge(8.0, width, color))
+                .border(edge(15.0, width, color))
         })
         .into()
 }
@@ -429,29 +449,21 @@ fn view_switch(id: window::Id, view: StartView) -> Element<'static, Message> {
     let segment = |choice, glyph, title| {
         let selected = choice == view;
         component::tip(
-            button(container(icon::icon(glyph, 17)).center_x(28).center_y(24))
+            button(container(icon::icon(glyph, 14)).center_x(28).center_y(24))
                 .padding(0)
                 .on_press(Message::StartView(id, choice))
                 .style(move |theme, status| {
-                    let p = Palette::new(theme);
+                    let s = ui::Scheme::of(theme);
                     if selected {
                         button::Style {
-                            background: Some(bar::tone(theme, 0xffffff, 0x3b3e45).into()),
-                            border: edge(
-                                5.0,
-                                if p.dark { 1.0 } else { 0.0 },
-                                p.title.scale_alpha(0.10),
-                            ),
-                            shadow: shadow(p.chip_shadow, 1.0, 2.0),
-                            text_color: p.title,
+                            background: Some(s.menu.into()),
+                            border: edge(6.0, 0.0, Color::TRANSPARENT),
+                            shadow: shadow(Palette::new(theme).chip_shadow, 1.0, 2.0),
+                            text_color: s.primary,
                             ..Default::default()
                         }
                     } else {
-                        let mut style = chrome_button(theme, status, 5.0, false);
-                        if status == button::Status::Hovered {
-                            style.background = Some(bar::tone(theme, 0xe5e7ea, 0x36383e).into());
-                        }
-                        style
+                        chrome_button(theme, status, 6.0, false)
                     }
                 }),
             title,
@@ -473,12 +485,12 @@ fn view_switch(id: window::Id, view: StartView) -> Element<'static, Message> {
         .spacing(2)
         .align_y(Center),
     )
-    .center_x(64)
-    .center_y(32)
+    .center_x(60)
+    .center_y(28)
     .style(|theme| {
         container::Style::default()
-            .background(bar::field(theme))
-            .border(edge(8.0, 1.0, bar::search_outline(theme)))
+            .background(bar::tab_well(theme))
+            .border(edge(8.0, 1.0, bar::hairline(theme)))
     })
     .into()
 }
@@ -653,13 +665,18 @@ pub(super) fn page<'a>(
             && shown_files(recent, &rows)
                 .iter()
                 .any(|f| pictures.previews.tile_revealed(&f.path));
+        let _ = title_bar;
         container(
             column![
-                space().height((TOOLBAR_Y - title_bar).max(0.0)),
-                container(top).padding([0.0, SIDE]),
+                top,
                 body,
-                container(footer(id, recent.is_empty(), stale)).padding([0.0, SIDE]),
-                space().height(16),
+                bottom_open_bar(
+                    id,
+                    recent.is_empty(),
+                    stale,
+                    size.width,
+                    start.scrolled > 0.5
+                ),
             ]
             .width(Fill)
             .height(Fill),
@@ -708,43 +725,59 @@ fn footer_button(label_text: String, message: Message, accent: bool) -> Element<
         .into()
 }
 
-fn footer(id: window::Id, empty: bool, stale: bool) -> Element<'static, Message> {
+fn bottom_open_bar(
+    id: window::Id,
+    empty: bool,
+    stale: bool,
+    width: f32,
+    scrolled: bool,
+) -> Element<'static, Message> {
     let cue = if stale {
         prev::fl!("app-preview-stale")
     } else {
         prev::fl!("app-start-drop-cue")
     };
-    let lead = row![
-        icon::icon(Icon::FileOpen, 16).style(tint(|p| p.hint)),
-        label(cue, 12.0, Weight::Normal).style(tint(|p| p.hint)),
-    ]
-    .spacing(6)
-    .align_y(Center);
-    let end: Element<'_, Message> = if empty {
-        let mut keys = row![].spacing(20).align_y(Center);
-        for (action, name) in [
-            (Action::Open, prev::fl!("app-start-key-open")),
-            (Action::Settings, prev::fl!("app-start-key-settings")),
-        ] {
-            if let Some(keys_text) = shortcuts::label(action) {
-                keys = keys.push(
-                    row![
-                        keycap(keys_text, false),
-                        label(name, 12.0, Weight::Normal).style(tint(|p| p.hint))
-                    ]
-                    .spacing(6)
-                    .align_y(Center),
-                );
-            }
-        }
-        keys.into()
+    let left: Element<'_, Message> = if empty {
+        space().into()
     } else {
         footer_button(prev::fl!("app-start-clear"), Message::StartClear(id), false)
     };
-    row![lead, space().width(Fill), end]
-        .height(22)
-        .align_y(Center)
-        .into()
+    let right: Element<'_, Message> = if width >= 720.0 {
+        label(cue, 12.0, Weight::Normal)
+            .style(tint(|p| p.hint))
+            .into()
+    } else {
+        space().into()
+    };
+    // `footer_button` adds 6 pt horizontal padding inside its hover pill, so
+    // inset the left edge by `SIDE - 6` to keep left and right text margins symmetric.
+    let sides = container(row![left, space().width(Fill), right].align_y(Center))
+        .padding(Padding {
+            top: 0.0,
+            right: SIDE,
+            bottom: 0.0,
+            left: if empty { SIDE } else { SIDE - 6.0 },
+        })
+        .width(Fill)
+        .height(Fill)
+        .align_y(Center);
+    let centered = container(bottom_open_capsule(id))
+        .width(Fill)
+        .height(Fill)
+        .center_x(Fill)
+        .center_y(Fill);
+    let edge_alpha = if scrolled { 1.0 } else { 0.0 };
+    column![
+        container(space().width(Fill).height(1)).style(move |theme| {
+            container::Style::default().background(bar::scrolled_edge(theme, edge_alpha))
+        }),
+        container(stack![sides, centered])
+            .width(Fill)
+            .height(72.0)
+            .style(bar::canvas),
+    ]
+    .width(Fill)
+    .into()
 }
 
 fn keycap<'a>(value: String, selected: bool) -> Element<'a, Message> {
@@ -913,9 +946,9 @@ fn cover_tile<'a>(
         let p = Palette::new(theme);
         box_style(
             if pressed {
-                bar::tone(theme, 0xdcdfe4, 0x3f4248).into()
+                bar::pressed_fill(theme).into()
             } else {
-                p.stage(hover)
+                p.stage(theme, hover)
             },
             edge(14.0, 1.0, p.stage_edge),
             if hover {
@@ -1078,9 +1111,9 @@ fn list_row<'a>(
             let pressed = status == button::Status::Pressed;
             let hovered = status == button::Status::Hovered && !selected;
             let fill = if pressed {
-                Some(bar::tone(theme, 0xdcdfe4, 0x3f4248).into())
+                Some(bar::pressed_fill(theme).into())
             } else if selected {
-                Some(bar::tone(theme, 0xe5e7eb, 0x36393f).into())
+                Some(bar::tool_sel_fill(theme).into())
             } else {
                 hovered.then_some(p.card.into())
             };
@@ -1397,7 +1430,7 @@ fn welcome<'a>(id: window::Id, cleared: bool, height: f32, width: f32) -> Elemen
         .style(|theme| {
             let p = Palette::new(theme);
             box_style(
-                p.stage(false),
+                p.stage(theme, false),
                 edge(20.0, 1.0, p.stage_edge),
                 shadow(
                     Color::BLACK.scale_alpha(if p.dark { 0.25 } else { 0.06 }),
@@ -1411,22 +1444,21 @@ fn welcome<'a>(id: window::Id, cleared: bool, height: f32, width: f32) -> Elemen
     } else {
         prev::fl!("app-start-welcome")
     };
-    column![
-        space().height(top),
-        desk,
-        space().height(24),
-        container(label(heading, 28.0, Weight::Semibold).style(tint(|p| p.title))).center_y(36),
-        space().height(6),
-        container(
-            label(prev::fl!("app-start-subtitle"), 14.0, Weight::Normal).style(tint(|p| p.ink))
-        )
-        .center_y(20),
-        space().height(22),
-        capsule(id, true),
-    ]
-    .width(Fill)
-    .height(Fill)
-    .align_x(Center)
+    let _ = (id, top);
+    container(
+        column![
+            desk,
+            space().height(24),
+            container(label(heading, 24.0, Weight::Semibold).style(tint(|p| p.title))).center_y(32),
+            space().height(6),
+            container(
+                label(prev::fl!("app-start-subtitle"), 14.0, Weight::Normal).style(tint(|p| p.ink))
+            )
+            .center_y(20),
+        ]
+        .align_x(Center),
+    )
+    .center(Fill)
     .into()
 }
 

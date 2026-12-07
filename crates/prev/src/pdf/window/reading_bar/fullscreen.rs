@@ -170,7 +170,7 @@ impl PdfWindow {
             space().width(gap / 2.),
             buttons(&middle),
             space().width(side),
-            iced::widget::opaque(self.reading_search(viewer, search_width, false, false)),
+            iced::widget::opaque(self.reading_search(viewer, search_width, true, false)),
             space().width(side),
             buttons(&RIGHT_BEFORE_MORE),
             self.more_button(viewer, Vec::new(), gap, 0., true)

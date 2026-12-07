@@ -380,7 +380,26 @@ impl PdfViewer {
         let slots = slots(&sent.edit, &restructured.outcome, count);
         let changed: HashSet<usize> = changed(&sent.edit, count).into_iter().collect();
         let pending_field = self.edit.field.take();
+        let rotated_standins: Vec<(usize, iced::widget::image::Handle)> = match &sent.edit {
+            PageEdit::Rotate {
+                pages,
+                quarter_turns,
+            } => pages
+                .iter()
+                .filter_map(|&page| {
+                    let handle = self.previews.get(&page)?;
+                    rotate_preview_handle(handle, *quarter_turns).map(|rotated| (page, rotated))
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
         let new_of = self.remap(&slots, &changed);
+        for (old_page, rotated) in rotated_standins {
+            if let Some(&new_page) = new_of.get(&old_page) {
+                self.previews.insert(new_page, rotated);
+                self.previews_stale.insert(new_page);
+            }
+        }
         let field_commit = pending_field
             .and_then(|edit| new_of.get(&edit.page).map(|&page| (page, edit)))
             .map_or_else(Task::none, |(page, edit)| {
@@ -527,7 +546,20 @@ impl PdfViewer {
         moved(&mut self.displays, keep);
         moved(&mut self.previews, keep);
         moved(&mut self.texts, keep);
+        moved(&mut self.native_texts, keep);
         moved(&mut self.links, keep);
+        self.ocr_pages = std::mem::take(&mut self.ocr_pages)
+            .into_iter()
+            .filter_map(|old| keep(&old))
+            .collect();
+        self.ocr_attempted = std::mem::take(&mut self.ocr_attempted)
+            .into_iter()
+            .filter_map(|old| keep(&old))
+            .collect();
+        self.ocr_forced_native = std::mem::take(&mut self.ocr_forced_native)
+            .into_iter()
+            .filter_map(|old| keep(&old))
+            .collect();
         // How slow a page is to draw goes with the page.
         moved(&mut self.tile_costs, |old| new_of.get(old).copied());
         moved(&mut self.edits_shown, |old| new_of.get(old).copied());
@@ -556,8 +588,11 @@ impl PdfViewer {
         self.ahead_in_flight.clear();
         self.displays_requested.clear();
         self.previews_requested.clear();
+        self.previews_stale.clear();
         self.thumbnails_waiting.clear();
         self.texts_requested.clear();
+        self.ocr_in_flight.clear();
+        self.ocr_manual_waiting.clear();
         self.links_requested.clear();
         self.markup_requested.clear();
         self.pending_copy = None;
@@ -577,6 +612,53 @@ impl PdfViewer {
             .collect::<BTreeSet<usize>>();
         new_of
     }
+}
+
+/// Rotates an in-memory RGBA thumbnail preview by `quarter_turns` (clockwise)
+/// so the sidebar shows the rotated page immediately with no white blank flash
+/// while MuPDF renders the fresh high-res preview.
+fn rotate_preview_handle(
+    handle: &iced::widget::image::Handle,
+    quarter_turns: i32,
+) -> Option<iced::widget::image::Handle> {
+    let turns = quarter_turns.rem_euclid(4);
+    if turns == 0 {
+        return Some(handle.clone());
+    }
+    let iced::widget::image::Handle::Rgba {
+        width,
+        height,
+        pixels,
+        ..
+    } = handle
+    else {
+        return None;
+    };
+    let (w, h) = (*width as usize, *height as usize);
+    if w == 0 || h == 0 || pixels.len() < w * h * 4 {
+        return None;
+    }
+    let src = pixels.as_ref();
+    let (out_w, out_h) = if turns % 2 == 1 { (h, w) } else { (w, h) };
+    let mut dst = vec![0u8; out_w * out_h * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let (nx, ny) = match turns {
+                1 => (h - 1 - y, x),
+                2 => (w - 1 - x, h - 1 - y),
+                3 => (y, w - 1 - x),
+                _ => unreachable!(),
+            };
+            let s = (y * w + x) * 4;
+            let d = (ny * out_w + nx) * 4;
+            dst[d..d + 4].copy_from_slice(&src[s..s + 4]);
+        }
+    }
+    Some(iced::widget::image::Handle::from_rgba(
+        out_w as u32,
+        out_h as u32,
+        dst,
+    ))
 }
 
 #[cfg(test)]
@@ -599,5 +681,26 @@ mod tests {
         let order = pages::moved_order(3, &[2], 0);
         let reordered = slots(&PageEdit::Reorder(order), &PageOutcome::Done, 3);
         assert_eq!(reordered, [Some(2), Some(0), Some(1)]);
+    }
+
+    #[test]
+    fn rotate_preview_handle_rotates_dimensions_and_pixels() {
+        // 2x1 RGBA: left red, right blue.
+        let handle =
+            iced::widget::image::Handle::from_rgba(2, 1, vec![255, 0, 0, 255, 0, 0, 255, 255]);
+        let cw = rotate_preview_handle(&handle, 1).expect("90 deg CW");
+        let iced::widget::image::Handle::Rgba {
+            width,
+            height,
+            pixels,
+            ..
+        } = cw
+        else {
+            panic!("expected RGBA handle");
+        };
+        assert_eq!((width, height), (1, 2));
+        // (0,0) -> (0,0) red, (1,0) -> (0,1) blue
+        assert_eq!(&pixels[0..4], &[255, 0, 0, 255]);
+        assert_eq!(&pixels[4..8], &[0, 0, 255, 255]);
     }
 }

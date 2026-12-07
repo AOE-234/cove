@@ -24,7 +24,7 @@ use prev_image::metadata::{self, Details};
 use prev_image::svg::Svg;
 use prev_store::versions::{self, Version, VersionStore};
 
-use super::canvas::{CanvasEvent, ImageCanvas, Selection};
+use super::canvas::{CanvasEvent, ImageCanvas, Selection, SvgTileDraw};
 use super::editor::{self, Editor, spawn};
 use super::view::{self, Fit, Placement, ZOOM_STEP};
 use crate::dialog;
@@ -42,12 +42,18 @@ use crate::ui::{self, Icon, Type, icon, style};
 mod chrome;
 mod dnd;
 mod early;
+mod folder;
 mod markup;
 
 const THUMBNAIL_SIZE: u32 = 480;
 const SIDEBAR_WIDTH: Width = Width::new(132., 132., 132.);
 /// Space around a sidebar thumbnail: list padding and the frame.
 const KEEP_AROUND: usize = 1;
+/// Neighbors kept ready as screen-fitted GPU textures in the travel direction
+/// (`3 ahead, 1 behind`) for single-frame, zero-blur arrow-key switching.
+const FITTED_AHEAD: usize = 3;
+const FITTED_BEHIND: usize = 1;
+const MAX_CONCURRENT_FITTED: usize = 2;
 /// Animation frames kept on the GPU ahead of the one showing. iced draws
 /// nothing the first time it meets an image, so a frame shows only once it
 /// is uploaded; uploading every frame of a long animation would take too
@@ -148,6 +154,12 @@ pub struct LoadedImage {
     /// First frame pixels, for editing and making downscaled copies.
     full: Option<Bytes>,
     svg: Option<Svg>,
+    /// Exact UTF-8 source captured at load time for `Copy SVG Source`, so
+    /// copying never reads a later on-disk replacement.
+    svg_source: Option<Arc<String>>,
+    /// Perceived brightness (`0.0..=1.0`) of an SVG's ink for automatic
+    /// backdrop contrast and JPEG matte choice.
+    svg_ink_luminance: Option<f32>,
     thumbnail: Handle,
     /// A downscaled copy made from `full` with the decode, and its level.
     reduced: Option<(u32, Handle)>,
@@ -162,14 +174,28 @@ enum ItemState {
     Failed(String),
 }
 
+/// A viewport-cropped Retina SVG tile held on the GPU.
+struct SvgTile {
+    scale: f32,
+    origin_px: (i32, i32),
+    size_px: (u32, u32),
+    allocation: Allocation,
+}
+
 struct Shown {
     image: LoadedImage,
     /// Downscaled copies by divisor, held on the GPU.
     levels: HashMap<u32, Allocation>,
     levels_pending: HashSet<u32>,
-    /// SVG render and the scale it was made at.
+    /// Tier-1 whole-artboard SVG render and the scale it was made at.
     render: Option<(f32, Allocation)>,
     render_pending: Option<f32>,
+    /// Monotonic request counter so stale SVG base renders never overwrite newer ones.
+    svg_req: u64,
+    /// Tier-2 viewport-cropped Retina SVG tile for crisp deep zoom.
+    svg_tile: Option<SvgTile>,
+    svg_tile_req: u64,
+    svg_tile_pending: bool,
     editor: Option<Editor>,
     /// Latest quick preview of the edits and its generation.
     preview: Option<(u64, Allocation)>,
@@ -204,6 +230,10 @@ impl Shown {
             levels_pending: HashSet::new(),
             render: None,
             render_pending: None,
+            svg_req: 0,
+            svg_tile: None,
+            svg_tile_req: 0,
+            svg_tile_pending: false,
             editor: None,
             preview: None,
             full_allocation: None,
@@ -269,6 +299,25 @@ impl LatestFrame {
     }
 }
 
+/// A screen-sized copy of a neighbor photo, pre-decoded and uploaded to the
+/// GPU ahead of arrow-key navigation so swapping takes a single frame with
+/// zero blurry redraw delay.
+struct Fitted {
+    handle: Handle,
+    allocation: Option<Allocation>,
+    target_px: u32,
+    revision: Option<editor::Revision>,
+}
+
+/// Decoded fitted-neighbor payload returned from a background worker.
+#[derive(Debug, Clone)]
+pub struct FittedPayload {
+    handle: Handle,
+    thumbnail: Option<Handle>,
+    size: (u32, u32),
+    revision: Option<editor::Revision>,
+}
+
 struct Item {
     path: PathBuf,
     source: Source,
@@ -282,6 +331,12 @@ struct Item {
     on_open: Option<dnd::OnOpen>,
     /// The Mac photo engine's copy, shown while the image decodes.
     early: Option<early::Early>,
+    /// Screen-fitted pre-decoded copy and GPU allocation for instant flipping.
+    fitted: Option<Fitted>,
+    /// Load id and file identity for which fitted neighbor prefetch failed, so
+    /// corrupt neighbors are not retried in a tight loop while replaced files
+    /// recover automatically.
+    fitted_failed: Option<(u64, Option<prev_store::atomic::FileIdentity>)>,
     /// The photo engine was asked for this image's thumbnail.
     early_tried: bool,
     /// The thumbnail is the photo engine's, not yet prev's own.
@@ -293,6 +348,9 @@ struct Item {
     /// Last verified disk revision for this item, used when reloading an
     /// unloaded thumbnail for a bound filmstrip edit.
     known_revision: Option<editor::Revision>,
+    /// Explicitly opened or visited by the user (unvisited folder siblings
+    /// stay out of already-open lookups and session restore).
+    visited: bool,
 }
 
 /// A number for a new load of an image, never used before.
@@ -390,13 +448,35 @@ pub enum Message {
     /// The Mac photo engine's copy of an image, for its load: its
     /// thumbnail alone, or a screen-sized copy to show while it decodes.
     Early(usize, u64, bool, Option<early::EarlyImage>),
+    /// Sibling images discovered asynchronously in a single photo's folder.
+    FolderDiscovered(u64, Option<Vec<(PathBuf, Source)>>),
+    /// A neighbor's screen-fitted copy finished decoding off-thread.
+    FittedReady(usize, u64, u32, Option<FittedPayload>),
+    /// A neighbor's screen-fitted copy finished uploading to the GPU.
+    FittedAllocated(usize, u64, u32, Option<Allocation>),
     /// A downscaled copy, for its load and edit generation, and its level.
     LevelReady(usize, u64, u64, u32, Option<Handle>),
     LevelAllocated(usize, u64, u64, u32, Option<Allocation>),
     /// A downscaled copy the GPU had no room for, kept to draw as it is.
     LevelRefused(usize, u64, u64, u32, Handle),
-    SvgRendered(usize, f32, Option<Handle>),
-    SvgAllocated(usize, f32, Option<Allocation>),
+    SvgRendered(usize, u64, u64, f32, Option<Handle>),
+    SvgAllocated(usize, u64, u64, f32, Option<Allocation>),
+    SvgTileRendered(usize, u64, u64, f32, (i32, i32), (u32, u32), Option<Handle>),
+    SvgTileAllocated(
+        usize,
+        u64,
+        u64,
+        f32,
+        (i32, i32),
+        (u32, u32),
+        Option<Allocation>,
+    ),
+    TogglePixelGrid,
+    QuickExportSvg2x,
+    ExportCustomWidth(String),
+    ExportCustomHeight(String),
+    ExportToggleLock,
+    ExportBackground(&'static str),
     Canvas(CanvasEvent),
     Select(usize),
     ToggleSidebar,
@@ -516,6 +596,11 @@ struct ExportChoice {
     format: String,
     quality: String,
     size: String,
+    custom_width: String,
+    custom_height: String,
+    lock_aspect: bool,
+    background: editor::SvgBackground,
+    auto_black: bool,
     open: bool,
 }
 
@@ -525,6 +610,10 @@ struct PendingExport {
     format_choice: String,
     /// For SVG drawings: how many pixels per point of the drawing.
     scale: Option<f32>,
+    /// For SVG Custom exports: exact target pixel dimensions.
+    exact_size: Option<(u32, u32)>,
+    /// For SVG exports: explicit background fill (or Transparent).
+    svg_background: Option<editor::SvgBackground>,
 }
 
 /// Inspector contents for the current image.
@@ -602,6 +691,27 @@ pub struct ImageWindow {
     /// Whether the pointer is over the sidebar, where an image annotation
     /// moved on the markup can be let go to join the images.
     pointer_over_sidebar: bool,
+    /// Whether this window populated siblings by single-photo folder discovery.
+    folder_browsing: bool,
+    /// Generation counter for cancelling stale folder discovery replies.
+    folder_discovery: u64,
+    /// Last navigation direction (`1` forward, `-1` backward) for prefetch bias.
+    travel_dir: isize,
+    /// Neighbor indices currently decoding a screen-fitted copy off-thread.
+    fitted_loading: HashSet<usize>,
+    /// Last sharp frame drawn, held briefly across a cold arrow step so the
+    /// canvas never flashes blank while a skipped-to photo decodes.
+    last_shown: Option<(Handle, (u32, u32))>,
+    /// Shared markup color picker preferences synced from app settings.
+    color_prefs: pdf_window::ColorPrefs,
+    /// Shared markup tool preferences synced from app settings.
+    markup_tools: prev_store::settings::MarkupTools,
+    /// Pending programmatic `scroll_to` from a zoom step `(from, to)` so stale
+    /// pre-scroll viewport reports never rewind `self.view` during rapid ticks.
+    pending_scroll_to: Option<((f32, f32), (f32, f32))>,
+    /// Locked image fraction under the pointer `(screen_anchor, fraction)` so
+    /// multi-tick zooming across fit bounds never drifts away from the cursor.
+    zoom_anchor: Option<((f32, f32), (f32, f32))>,
 }
 
 /// Uploads `handle` to the GPU, then yields the allocation that keeps it
@@ -621,18 +731,87 @@ fn frame_handle(frame: &Frame) -> Handle {
     rgba_handle(frame.width, frame.height, Bytes::from(frame.pixels.clone()))
 }
 
+fn decode_fitted_neighbor(
+    path: &Path,
+    format: ImageFormat,
+    target_px: u32,
+) -> Option<FittedPayload> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).ok()?;
+    let identity = prev_store::atomic::FileIdentity::from_metadata(&file.metadata().ok()?);
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    identity.require_at(path).ok()?;
+    let revision = Some(editor::Revision::new(identity));
+
+    #[cfg(target_os = "macos")]
+    if prev_image::apple::handles(format) {
+        let bytes = Arc::new(bytes);
+        let copy = prev_image::apple::copy(&bytes, |(w, h)| w.max(h).min(target_px))?;
+        let thumb = thumbnail_of(&copy.frame);
+        let handle = frame_handle(&copy.frame);
+        return Some(FittedPayload {
+            handle,
+            thumbnail: Some(thumb),
+            size: copy.size,
+            revision,
+        });
+    }
+
+    let decoded = prev_image::decode::decode(&bytes, format).ok()?;
+    if decoded.frames.len() != 1 {
+        return None;
+    }
+    let frame = &decoded.frames[0];
+    let size = (frame.width, frame.height);
+    let thumb = thumbnail_of(frame);
+    let max_side = frame.width.max(frame.height).max(1);
+    let handle = if max_side > target_px {
+        let scale = target_px as f32 / max_side as f32;
+        let w = ((frame.width as f32 * scale).round() as u32).max(1);
+        let h = ((frame.height as f32 * scale).round() as u32).max(1);
+        let buf = ::image::ImageBuffer::<::image::Rgba<u8>, &[u8]>::from_raw(
+            frame.width,
+            frame.height,
+            frame.pixels.as_slice(),
+        )?;
+        let resized =
+            ::image::imageops::resize(&buf, w, h, ::image::imageops::FilterType::Triangle);
+        rgba_handle(resized.width(), resized.height(), resized.into_raw().into())
+    } else {
+        frame_handle(frame)
+    };
+    Some(FittedPayload {
+        handle,
+        thumbnail: Some(thumb),
+        size,
+        revision,
+    })
+}
+
 fn load(path: &Path, source: Source) -> Result<LoadedImage, String> {
     match source {
         Source::Svg => {
-            let identity = prev_store::atomic::FileIdentity::of_path(path)
+            use std::io::Read;
+            let mut file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+            let identity = prev_store::atomic::FileIdentity::from_metadata(
+                &file.metadata().map_err(|error| error.to_string())?,
+            );
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes)
                 .map_err(|error| error.to_string())?;
-            let svg = Svg::parse_file(path).map_err(|error| error.describe())?;
             identity
                 .require_at(path)
                 .map_err(|error| error.to_string())?;
+            let svg = Svg::parse(&bytes, path.parent()).map_err(|error| error.describe())?;
+            let svg_source = (bytes.len() <= 8 * 1024 * 1024)
+                .then(|| String::from_utf8(bytes).ok())
+                .flatten()
+                .map(Arc::new);
             let (width, height) = svg.size();
             let scale = THUMBNAIL_SIZE as f32 / width.max(height).max(1.0);
             let thumbnail = svg.render(scale).map_err(|error| error.describe())?;
+            let svg_ink_luminance = svg.average_ink_luminance();
             Ok(LoadedImage {
                 width: width.round().max(1.0) as u32,
                 height: height.round().max(1.0) as u32,
@@ -640,6 +819,8 @@ fn load(path: &Path, source: Source) -> Result<LoadedImage, String> {
                 full: None,
                 thumbnail: rgba_handle(thumbnail.width, thumbnail.height, thumbnail.pixels.into()),
                 svg: Some(svg),
+                svg_source,
+                svg_ink_luminance,
                 reduced: None,
                 transparent: true,
                 revision: Some(editor::Revision::new(identity)),
@@ -685,6 +866,8 @@ fn loaded_raster(decoded: prev_image::decode::Decoded) -> LoadedImage {
         frames,
         full,
         svg: None,
+        svg_source: None,
+        svg_ink_luminance: None,
         thumbnail,
         reduced: None,
         transparent,
@@ -818,9 +1001,49 @@ impl ImageWindow {
             sidebar_press: None,
             drag_started: false,
             pointer_over_sidebar: false,
+            folder_browsing: false,
+            folder_discovery: 0,
+            travel_dir: 1,
+            fitted_loading: HashSet::new(),
+            last_shown: None,
+            color_prefs: pdf_window::ColorPrefs::default(),
+            markup_tools: prev_store::settings::MarkupTools::default(),
+            pending_scroll_to: None,
+            zoom_anchor: None,
         };
         let task = window.load_next();
         (window, task)
+    }
+
+    /// Asynchronously discovers sibling images in the opened photo's folder
+    /// without delaying first paint. Only called for single-photo opens.
+    pub fn discover_folder(&mut self) -> Task<Message> {
+        if self.items.len() != 1 {
+            return Task::none();
+        }
+        self.folder_discovery = self.folder_discovery.wrapping_add(1).max(1);
+        let generation = self.folder_discovery;
+        let path = self.items[0].path.clone();
+        let source = self.items[0].source;
+        Task::perform(
+            spawn(move || folder::discover_siblings(&path, source)),
+            move |result| Message::FolderDiscovered(generation, result.ok().flatten()),
+        )
+    }
+
+    /// Whether this window is browsing a folder discovered from a single open.
+    pub fn folder_browsing(&self) -> bool {
+        self.folder_browsing
+    }
+
+    /// Paths explicitly opened or visited by the user, excluding unvisited
+    /// folder-discovered siblings so speculative neighbors stay out of
+    /// already-open lookups and session restore.
+    pub fn opened_paths(&self) -> impl Iterator<Item = &Path> {
+        self.items
+            .iter()
+            .filter(|item| item.visited)
+            .map(|item| item.path.as_path())
     }
 
     /// Adds another file from the same open request without moving any index
@@ -843,6 +1066,9 @@ impl ImageWindow {
     }
 
     fn step_photo(&mut self, step: isize) -> Task<Message> {
+        if step != 0 {
+            self.travel_dir = step.signum();
+        }
         let position = self
             .photo_position()
             .saturating_add_signed(step)
@@ -940,6 +1166,8 @@ impl ImageWindow {
             format,
             format_choice: choice.to_owned(),
             scale,
+            exact_size: None,
+            svg_background: None,
         })
     }
 
@@ -1160,8 +1388,11 @@ impl ImageWindow {
         }
     }
 
-    fn placement(&self) -> Option<Placement> {
-        let (width, height) = self.items.get(self.current)?.size?;
+    pub fn placement(&self) -> Option<Placement> {
+        let item = self.items.get(self.current)?;
+        let (width, height) = item
+            .size
+            .or_else(|| self.last_shown.as_ref().map(|(_, size)| *size))?;
         let image = (width as f32, height as f32);
         let viewport = (self.view.2, self.view.3);
         let zoom_view = if self.fit == Fit::Fit {
@@ -1169,31 +1400,160 @@ impl ImageWindow {
         } else {
             viewport
         };
-        let zoom = view::resolve_zoom(self.fit, image, zoom_view);
+        let zoom = if matches!(item.source, Source::Svg) && self.fit == Fit::Fit {
+            let window_fit = (zoom_view.0 / image.0.max(1.0)).min(zoom_view.1 / image.1.max(1.0));
+            let long_side = image.0.max(image.1);
+            let target = if long_side <= 128.0 {
+                let integer_fit = window_fit.floor().max(1.0);
+                (256.0 / long_side).floor().min(integer_fit).max(1.0)
+            } else {
+                window_fit
+            };
+            target.clamp(view::MIN_ZOOM, view::MAX_ZOOM)
+        } else {
+            view::resolve_zoom(self.fit, image, zoom_view)
+        };
         Some(view::place(image, zoom, viewport))
     }
 
-    /// Loads the current image first, then the others one at a time for
-    /// their thumbnails, and drops full images far from the current one
-    /// unless they are being edited.
+    /// Screen-fitted pixel target for neighbor prefetching.
+    fn fitted_target_px(&self) -> u32 {
+        let view_max = self.view.2.max(self.view.3) * self.device_scale;
+        #[cfg(target_os = "macos")]
+        let target = {
+            let display_max = prev_image::apple::main_display_pixels()
+                .map_or(0.0, |(w, h)| (w.max(h) as f32).min(3840.0));
+            if view_max >= 200.0 {
+                view_max
+            } else {
+                display_max.max(1600.0)
+            }
+        };
+        #[cfg(not(target_os = "macos"))]
+        let target = if view_max >= 200.0 { view_max } else { 1600.0 };
+        target.round().clamp(512.0, 3840.0) as u32
+    }
+
+    /// Neighbor positions in direction-biased priority order: 3 ahead, 1 behind.
+    fn fitted_neighbors(&self) -> Vec<usize> {
+        let len = self.order.len();
+        if len <= 1 {
+            return Vec::new();
+        }
+        let current = self.photo_position();
+        let dir = if self.travel_dir < 0 { -1isize } else { 1isize };
+        let mut offsets = Vec::with_capacity(FITTED_AHEAD + FITTED_BEHIND);
+        offsets.push(dir);
+        offsets.push(-dir);
+        for step in 2..=(FITTED_AHEAD as isize) {
+            offsets.push(dir * step);
+        }
+        let mut result = Vec::new();
+        for offset in offsets {
+            let pos = current as isize + offset;
+            if pos >= 0 && (pos as usize) < len {
+                let index = self.order[pos as usize];
+                if !result.contains(&index) {
+                    result.push(index);
+                }
+            }
+        }
+        result
+    }
+
+    /// Pre-decodes and uploads screen-fitted GPU textures for neighbors ahead
+    /// and behind in the direction of travel so arrow-key switches draw crisp
+    /// on the very first frame.
+    fn prefetch_fitted(&mut self) -> Task<Message> {
+        if self.items.len() <= 1 {
+            return Task::none();
+        }
+        let neighbors = self.fitted_neighbors();
+        let target_px = self.fitted_target_px();
+        let current = self.current;
+        for (index, item) in self.items.iter_mut().enumerate() {
+            if index != current && !neighbors.contains(&index) {
+                item.fitted = None;
+            }
+        }
+        let mut tasks = Vec::new();
+        for index in neighbors {
+            if self.fitted_loading.len() >= MAX_CONCURRENT_FITTED {
+                break;
+            }
+            if self.fitted_loading.contains(&index) {
+                continue;
+            }
+            let item = &self.items[index];
+            let Source::Raster(format) = item.source else {
+                continue;
+            };
+            // Don't clobber edited or already-loaded items, and don't spin on
+            // a neighbor whose fitted decode already failed for this exact file.
+            let unchanged_failure =
+                item.fitted_failed
+                    .as_ref()
+                    .is_some_and(|(failed_load, failed_id)| {
+                        *failed_load == item.load
+                            && *failed_id
+                                == prev_store::atomic::FileIdentity::of_path(&item.path).ok()
+                    });
+            if matches!(item.state, ItemState::Loaded(_) | ItemState::Failed(_))
+                || unchanged_failure
+                || markup::keeps(item)
+            {
+                continue;
+            }
+            let fresh = item
+                .fitted
+                .as_ref()
+                .is_some_and(|fitted| fitted.target_px.abs_diff(target_px) <= 128);
+            if fresh {
+                continue;
+            }
+            self.fitted_loading.insert(index);
+            let load = item.load;
+            let path = item.path.clone();
+            tasks.push(Task::perform(
+                spawn(move || decode_fitted_neighbor(&path, format, target_px)),
+                move |result| Message::FittedReady(index, load, target_px, result.ok().flatten()),
+            ));
+        }
+        Task::batch(tasks)
+    }
+
+    /// Loads the current image first, then nearby photos and (when the
+    /// filmstrip is open) sidebar thumbnails, dropping full images far from
+    /// the current one unless they are being edited.
     fn load_next(&mut self) -> Task<Message> {
+        let prefetch = self.prefetch_fitted();
         if self
             .items
             .iter()
             .any(|item| matches!(item.state, ItemState::Loading))
         {
-            return Task::none();
+            return prefetch;
         }
         let current = self.photo_position();
+        let dir = if self.travel_dir < 0 { -1isize } else { 1isize };
+        let show_filmstrip = !self.folder_browsing || self.sidebar || self.chrome.filmstrip_overlay;
         let next = std::iter::once(current)
-            .chain((1..=KEEP_AROUND).flat_map(|step| [current + step, current.wrapping_sub(step)]))
+            .chain((1..=KEEP_AROUND).flat_map(|step| {
+                let s = step as isize;
+                [(current as isize + dir * s), (current as isize - dir * s)]
+                    .into_iter()
+                    .filter(|&p| p >= 0)
+                    .map(|p| p as usize)
+            }))
             .filter_map(|position| self.order.get(position).map(|&index| (position, index)))
             .find(|&(_, index)| matches!(self.items[index].state, ItemState::Waiting))
             .or_else(|| {
-                self.order.iter().copied().enumerate().find(|&(_, index)| {
-                    let item = &self.items[index];
-                    item.thumbnail.is_none() && matches!(item.state, ItemState::Waiting)
-                })
+                show_filmstrip.then(|| {
+                    self.order.iter().copied().enumerate().find(|&(_, index)| {
+                        let item = &self.items[index];
+                        item.thumbnail.is_none() && matches!(item.state, ItemState::Waiting)
+                    })
+                })?
             });
         for (position, &index) in self.order.iter().enumerate() {
             let item = &mut self.items[index];
@@ -1215,7 +1575,7 @@ impl ImageWindow {
             }
         }
         let Some((position, index)) = next else {
-            return Task::none();
+            return prefetch;
         };
         // Photos away from the one shown are only wanted for their
         // thumbnails, which the Mac's photo engine makes without a full
@@ -1223,7 +1583,7 @@ impl ImageWindow {
         if position.abs_diff(current) > KEEP_AROUND
             && let Some(task) = self.start_early(index, true)
         {
-            return task;
+            return Task::batch([prefetch, task]);
         }
         let item = &mut self.items[index];
         item.state = ItemState::Loading;
@@ -1238,17 +1598,18 @@ impl ImageWindow {
         if index == self.current
             && let Some(task) = self.start_current(index, this_load)
         {
-            return task;
+            return Task::batch([prefetch, task]);
         }
         let item = &self.items[index];
         let (path, source) = (item.path.clone(), item.source);
-        Task::perform(spawn(move || load(&path, source)), move |result| {
+        let decode = Task::perform(spawn(move || load(&path, source)), move |result| {
             Message::Loaded(
                 index,
                 this_load,
                 result.unwrap_or_else(|_| Err(crate::fl!("image-loading-stopped"))),
             )
-        })
+        });
+        Task::batch([prefetch, decode])
     }
 
     pub(super) fn load_item_now(&mut self, index: usize) -> Task<Message> {
@@ -1372,6 +1733,7 @@ impl ImageWindow {
                     }
                 }
                 let frames = if index == self.current {
+                    self.last_shown = None;
                     self.restart_animation()
                 } else {
                     Task::none()
@@ -1384,6 +1746,96 @@ impl ImageWindow {
             }
             Message::Early(index, load, only_thumbnail, image) => {
                 self.early_arrived(index, load, only_thumbnail, image)
+            }
+            Message::FolderDiscovered(generation, siblings) => {
+                if generation != self.folder_discovery || self.items.len() != 1 {
+                    return Task::none();
+                }
+                let Some(siblings) = siblings else {
+                    return Task::none();
+                };
+                let current_path = self.items[self.current].path.clone();
+                let current_pos = siblings
+                    .iter()
+                    .position(|(p, _)| *p == current_path)
+                    .or_else(|| {
+                        let canon = std::fs::canonicalize(&current_path).ok()?;
+                        siblings.iter().position(|(p, _)| {
+                            std::fs::canonicalize(p).ok().as_ref() == Some(&canon)
+                        })
+                    });
+                let Some(current_pos) = current_pos else {
+                    return Task::none();
+                };
+                let mut new_order = Vec::with_capacity(siblings.len());
+                for (pos, (path, source)) in siblings.into_iter().enumerate() {
+                    if pos == current_pos {
+                        new_order.push(self.current);
+                    } else {
+                        let idx = self.items.len();
+                        self.items.push(Item::discovered(path, source));
+                        new_order.push(idx);
+                    }
+                }
+                self.order = new_order;
+                self.folder_browsing = true;
+                self.load_next()
+            }
+            Message::FittedReady(index, load, target_px, payload) => {
+                self.fitted_loading.remove(&index);
+                let Some(payload) = payload else {
+                    if let Some(item) = self.items.get_mut(index)
+                        && item.load == load
+                    {
+                        item.fitted_failed = Some((
+                            load,
+                            prev_store::atomic::FileIdentity::of_path(&item.path).ok(),
+                        ));
+                    }
+                    return self.prefetch_fitted();
+                };
+                let still_near = index == self.current || self.fitted_neighbors().contains(&index);
+                let Some(item) = self.items.get_mut(index) else {
+                    return self.prefetch_fitted();
+                };
+                if !still_near
+                    || item.load != load
+                    || matches!(item.state, ItemState::Loaded(ref s) if s.editor.is_some())
+                    || markup::keeps(item)
+                {
+                    return self.prefetch_fitted();
+                }
+                if item.size.is_none() {
+                    item.size = Some(payload.size);
+                }
+                if item.thumbnail.is_none()
+                    && let Some(thumb) = payload.thumbnail
+                {
+                    item.thumbnail = Some(thumb);
+                    item.thumbnail_early = true;
+                    item.early_tried = true;
+                }
+                let handle = payload.handle;
+                item.fitted = Some(Fitted {
+                    handle: handle.clone(),
+                    allocation: None,
+                    target_px,
+                    revision: payload.revision,
+                });
+                let upload = allocate(handle, move |allocation| {
+                    Message::FittedAllocated(index, load, target_px, allocation)
+                });
+                Task::batch([upload, self.prefetch_fitted()])
+            }
+            Message::FittedAllocated(index, load, target_px, allocation) => {
+                if let Some(item) = self.items.get_mut(index)
+                    && item.load == load
+                    && let Some(fitted) = item.fitted.as_mut()
+                    && fitted.target_px == target_px
+                {
+                    fitted.allocation = allocation;
+                }
+                Task::none()
             }
             Message::LevelReady(index, load, generation, level, handle) => {
                 if !self.is_current_version(index, load, generation) {
@@ -1436,20 +1888,143 @@ impl ImageWindow {
                 }
                 Task::none()
             }
-            Message::SvgRendered(index, scale, handle) => match handle {
-                Some(handle) => allocate(handle, move |allocation| {
-                    Message::SvgAllocated(index, scale, allocation)
-                }),
-                None => self.update(Message::SvgAllocated(index, scale, None)),
-            },
-            Message::SvgAllocated(index, scale, allocation) => {
-                if let Some(shown) = self.shown_mut(index) {
+            Message::SvgRendered(index, load, req, scale, handle) => {
+                if self.items.get(index).is_none_or(|i| i.load != load)
+                    || self.shown_mut(index).is_none_or(|s| s.svg_req != req)
+                {
+                    return Task::none();
+                }
+                match handle {
+                    Some(handle) => allocate(handle, move |allocation| {
+                        Message::SvgAllocated(index, load, req, scale, allocation)
+                    }),
+                    None => self.update(Message::SvgAllocated(index, load, req, scale, None)),
+                }
+            }
+            Message::SvgAllocated(index, load, req, scale, allocation) => {
+                if self.items.get(index).is_none_or(|i| i.load != load) {
+                    return Task::none();
+                }
+                if let Some(shown) = self.shown_mut(index)
+                    && shown.svg_req == req
+                {
                     shown.render_pending = None;
                     if let Some(allocation) = allocation {
                         shown.render = Some((scale, allocation));
                     }
                 }
                 self.schedule()
+            }
+            Message::SvgTileRendered(index, load, req, scale, origin_px, size_px, handle) => {
+                if self.items.get(index).is_none_or(|i| i.load != load)
+                    || self.shown_mut(index).is_none_or(|s| s.svg_tile_req != req)
+                {
+                    return Task::none();
+                }
+                match handle {
+                    Some(handle) => allocate(handle, move |allocation| {
+                        Message::SvgTileAllocated(
+                            index, load, req, scale, origin_px, size_px, allocation,
+                        )
+                    }),
+                    None => self.update(Message::SvgTileAllocated(
+                        index, load, req, scale, origin_px, size_px, None,
+                    )),
+                }
+            }
+            Message::SvgTileAllocated(index, load, req, scale, origin_px, size_px, allocation) => {
+                if self.items.get(index).is_none_or(|i| i.load != load) {
+                    return Task::none();
+                }
+                if let Some(shown) = self.shown_mut(index)
+                    && shown.svg_tile_req == req
+                {
+                    shown.svg_tile_pending = false;
+                    if let Some(allocation) = allocation {
+                        shown.svg_tile = Some(SvgTile {
+                            scale,
+                            origin_px,
+                            size_px,
+                            allocation,
+                        });
+                    }
+                }
+                self.schedule()
+            }
+            Message::TogglePixelGrid => {
+                self.chrome.pixel_grid = !self.chrome.pixel_grid;
+                Task::none()
+            }
+            Message::QuickExportSvg2x => {
+                self.chrome.context = None;
+                self.overflow_open = false;
+                if !self.is_svg() || self.shown().is_none() {
+                    return Task::none();
+                }
+                let choice = self.export_choice.get_or_insert_with(|| ExportChoice {
+                    format: "png".to_owned(),
+                    quality: editor::DEFAULT_QUALITY_CHOICE.to_owned(),
+                    size: "2".to_owned(),
+                    custom_width: String::new(),
+                    custom_height: String::new(),
+                    lock_aspect: true,
+                    background: editor::SvgBackground::Transparent,
+                    auto_black: false,
+                    open: false,
+                });
+                choice.format = "png".to_owned();
+                choice.size = "2".to_owned();
+                choice.background = editor::SvgBackground::Transparent;
+                choice.auto_black = false;
+                choice.open = false;
+                self.open_export_dialog(None, None)
+            }
+            Message::ExportCustomWidth(raw) => {
+                let clean: String = raw.chars().filter(|c| c.is_ascii_digit()).take(5).collect();
+                let ratio = self.shown().and_then(|s| s.image.svg.as_ref()).map(|svg| {
+                    let (w, h) = svg.size();
+                    if w > 0.0 { h / w } else { 1.0 }
+                });
+                if let Some(choice) = &mut self.export_choice {
+                    choice.custom_width = clean.clone();
+                    if choice.lock_aspect
+                        && let (Ok(w), Some(r)) = (clean.parse::<u32>(), ratio)
+                        && w > 0
+                    {
+                        choice.custom_height = ((w as f32 * r).round().max(1.0) as u32).to_string();
+                    }
+                }
+                Task::none()
+            }
+            Message::ExportCustomHeight(raw) => {
+                let clean: String = raw.chars().filter(|c| c.is_ascii_digit()).take(5).collect();
+                let ratio = self.shown().and_then(|s| s.image.svg.as_ref()).map(|svg| {
+                    let (w, h) = svg.size();
+                    if h > 0.0 { w / h } else { 1.0 }
+                });
+                if let Some(choice) = &mut self.export_choice {
+                    choice.custom_height = clean.clone();
+                    if choice.lock_aspect
+                        && let (Ok(h), Some(r)) = (clean.parse::<u32>(), ratio)
+                        && h > 0
+                    {
+                        choice.custom_width = ((h as f32 * r).round().max(1.0) as u32).to_string();
+                    }
+                }
+                Task::none()
+            }
+            Message::ExportToggleLock => {
+                if let Some(choice) = &mut self.export_choice {
+                    choice.lock_aspect = !choice.lock_aspect;
+                }
+                Task::none()
+            }
+            Message::ExportBackground(bg) => {
+                if let Some(choice) = &mut self.export_choice {
+                    choice.background = editor::SvgBackground::from_id(bg);
+                    choice.auto_black = false;
+                }
+                Task::none()
             }
             Message::Canvas(event) => self.canvas_event(event),
             Message::Select(index) => self.select(index),
@@ -1459,7 +2034,7 @@ impl ImageWindow {
                 } else {
                     self.sidebar = !self.sidebar;
                 }
-                Task::none()
+                self.load_next()
             }
             Message::ZoomIn | Message::ZoomOut | Message::FitToWindow | Message::FitWidth
                 if self.marked() =>
@@ -1503,6 +2078,8 @@ impl ImageWindow {
             Message::FitToWindow => {
                 self.chrome.context = None;
                 self.fit = Fit::Fit;
+                self.pending_scroll_to = None;
+                self.zoom_anchor = None;
                 self.schedule()
             }
             Message::ToggleMarkup => {
@@ -1920,12 +2497,48 @@ impl ImageWindow {
                     return Task::none();
                 };
                 let svg = matches!(self.items[self.current].source, Source::Svg);
-                let scale = svg.then(|| editor::svg_scale_for_choice(&choice.size));
+                if svg {
+                    let original = &self.items[self.current].path;
+                    if prev_store::paths::canonical(&chosen)
+                        == prev_store::paths::canonical(original)
+                        || crate::saving::same_file(&chosen, original)
+                    {
+                        self.notice = Some(
+                            "Choose a different file name so your SVG file is not replaced by an image."
+                                .to_owned(),
+                        );
+                        return Task::none();
+                    }
+                }
+                let (scale, exact_size, svg_background) = if svg {
+                    let bg = if format_choice == "jpeg"
+                        && choice.background == editor::SvgBackground::Transparent
+                    {
+                        editor::SvgBackground::White
+                    } else {
+                        choice.background
+                    };
+                    if choice.size == "custom" {
+                        let w = choice.custom_width.parse::<u32>().ok().unwrap_or(0);
+                        let h = choice.custom_height.parse::<u32>().ok().unwrap_or(0);
+                        (None, Some((w, h)), Some(bg))
+                    } else {
+                        (
+                            Some(editor::svg_scale_for_choice(&choice.size)),
+                            None,
+                            Some(bg),
+                        )
+                    }
+                } else {
+                    (None, None, None)
+                };
                 let pending = PendingExport {
                     path: chosen,
                     format,
                     format_choice,
                     scale,
+                    exact_size,
+                    svg_background,
                 };
                 if editor::extension_matches(&pending.path, format) {
                     return self.run_export(pending);
@@ -1935,8 +2548,29 @@ impl ImageWindow {
                 Task::none()
             }
             Message::ExportFormat(format) => {
+                let is_svg = self.is_svg();
+                let light_svg = self
+                    .shown()
+                    .and_then(|s| s.image.svg_ink_luminance)
+                    .is_some_and(|lum| lum > 0.80);
                 if let Some(choice) = &mut self.export_choice {
                     choice.format = format.to_owned();
+                    if is_svg {
+                        if format == "jpeg"
+                            && choice.background == editor::SvgBackground::Transparent
+                        {
+                            if light_svg {
+                                choice.background = editor::SvgBackground::Black;
+                                choice.auto_black = true;
+                            } else {
+                                choice.background = editor::SvgBackground::White;
+                                choice.auto_black = false;
+                            }
+                        } else if format != "jpeg" && choice.auto_black {
+                            choice.background = editor::SvgBackground::Transparent;
+                            choice.auto_black = false;
+                        }
+                    }
                 }
                 Task::none()
             }
@@ -1993,7 +2627,11 @@ impl ImageWindow {
         }
     }
 
-    fn zoom(&self) -> f32 {
+    pub fn view_rect(&self) -> (f32, f32, f32, f32) {
+        self.view
+    }
+
+    pub fn zoom(&self) -> f32 {
         self.placement().map_or(1.0, |placement| placement.zoom)
     }
 
@@ -2004,6 +2642,13 @@ impl ImageWindow {
         }
         if index >= self.items.len() || index == self.current {
             return Task::none();
+        }
+        // Hold the outgoing sharp frame across a cold step so rapid flipping
+        // never flashes blank before the new photo's first frame arrives.
+        if let Some(handle) = self.display_handle().cloned()
+            && let Some(size) = self.items[self.current].size
+        {
+            self.last_shown = Some((handle, size));
         }
         let commit = self.settle_tab();
         self.chrome.revert = None;
@@ -2016,7 +2661,22 @@ impl ImageWindow {
             self.panel = None;
         }
         self.current = index;
+        self.items[index].visited = true;
+        // Revalidate prefetched copy against disk in case another app replaced it.
+        if let Some(fitted) = &self.items[index].fitted
+            && fitted
+                .revision
+                .as_ref()
+                .is_some_and(|rev| !rev.matches(&self.items[index].path))
+        {
+            self.items[index].fitted = None;
+            if matches!(self.items[index].state, ItemState::Waiting) {
+                self.items[index].size = None;
+            }
+        }
         self.fit = Fit::Fit;
+        self.pending_scroll_to = None;
+        self.zoom_anchor = None;
         let frames = self.restart_animation();
         // Sidebar entries share one height, so scrolling proportionally keeps
         // the current one fully in view.
@@ -2089,16 +2749,45 @@ impl ImageWindow {
                 width,
                 height,
             } => {
+                if let Some((from, to)) = self.pending_scroll_to {
+                    let resized = (width, height) != (self.view.2, self.view.3);
+                    if !resized {
+                        let at_target = (x - to.0).abs() <= 1.5 && (y - to.1).abs() <= 1.5;
+                        let at_old = (x - from.0).abs() <= 1.5 && (y - from.1).abs() <= 1.5;
+                        if at_target {
+                            self.pending_scroll_to = None;
+                        } else if at_old
+                            && ((from.0 - to.0).abs() > 1.5 || (from.1 - to.1).abs() > 1.5)
+                        {
+                            return Task::none();
+                        } else {
+                            self.pending_scroll_to = None;
+                            self.zoom_anchor = None;
+                        }
+                    } else {
+                        self.pending_scroll_to = None;
+                        self.zoom_anchor = None;
+                    }
+                } else if (x - self.view.0).abs() > 0.5
+                    || (y - self.view.1).abs() > 0.5
+                    || (width, height) != (self.view.2, self.view.3)
+                {
+                    self.zoom_anchor = None;
+                }
                 self.view = (x, y, width, height);
                 self.schedule()
             }
             CanvasEvent::ZoomBy { factor, anchor } => {
                 self.zoom_to(self.zoom() * factor, Some(anchor))
             }
-            CanvasEvent::Pan { dx, dy } => operation::scroll_by(
-                self.canvas_id.clone(),
-                scrollable::AbsoluteOffset { x: dx, y: dy },
-            ),
+            CanvasEvent::Pan { dx, dy } => {
+                self.pending_scroll_to = None;
+                self.zoom_anchor = None;
+                operation::scroll_by(
+                    self.canvas_id.clone(),
+                    scrollable::AbsoluteOffset { x: dx, y: dy },
+                )
+            }
             CanvasEvent::Selection(selection) => {
                 self.selection = selection;
                 Task::none()
@@ -2141,17 +2830,53 @@ impl ImageWindow {
         let Some(before) = self.placement() else {
             return Task::none();
         };
-        let anchor = anchor.unwrap_or((self.view.2 / 2.0, self.view.3 / 2.0));
-        let fraction =
-            view::image_fraction(&before, self.view.0 + anchor.0, self.view.1 + anchor.1);
+        let pointer_zoom = anchor.is_some();
+        let anchor_pt = anchor.unwrap_or((self.view.2 / 2.0, self.view.3 / 2.0));
+        let fraction = if pointer_zoom {
+            match self.zoom_anchor {
+                Some((prev_anchor, locked))
+                    if (prev_anchor.0 - anchor_pt.0).hypot(prev_anchor.1 - anchor_pt.1) <= 2.5 =>
+                {
+                    locked
+                }
+                _ => {
+                    let sampled = view::image_fraction_unclamped(
+                        &before,
+                        self.view.0 + anchor_pt.0,
+                        self.view.1 + anchor_pt.1,
+                    );
+                    self.zoom_anchor = Some((anchor_pt, sampled));
+                    sampled
+                }
+            }
+        } else {
+            self.zoom_anchor = None;
+            view::image_fraction_unclamped(
+                &before,
+                self.view.0 + anchor_pt.0,
+                self.view.1 + anchor_pt.1,
+            )
+        };
+        let from_origin = self
+            .pending_scroll_to
+            .map_or((self.view.0, self.view.1), |(from, _)| from);
         self.fit = fit;
         let Some(after) = self.placement() else {
             return Task::none();
         };
         let (x, y) = view::fraction_to_content(&after, fraction);
+        let target_x = (x - anchor_pt.0).clamp(0.0, (after.content.0 - self.view.2).max(0.0));
+        let target_y = (y - anchor_pt.1).clamp(0.0, (after.content.1 - self.view.3).max(0.0));
+        self.view.0 = target_x;
+        self.view.1 = target_y;
+        if pointer_zoom {
+            self.pending_scroll_to = Some((from_origin, (target_x, target_y)));
+        } else {
+            self.pending_scroll_to = None;
+        }
         let offset = scrollable::AbsoluteOffset {
-            x: Some((x - anchor.0).clamp(0.0, (after.content.0 - self.view.2).max(0.0))),
-            y: Some((y - anchor.1).clamp(0.0, (after.content.1 - self.view.3).max(0.0))),
+            x: Some(target_x),
+            y: Some(target_y),
         };
         Task::batch([
             operation::scroll_to(self.canvas_id.clone(), offset),
@@ -2179,6 +2904,8 @@ impl ImageWindow {
     fn show_centered(&mut self, center: Option<(f32, (f32, f32))>) -> Task<Message> {
         let Some((zoom, fraction)) = center else {
             self.fit = Fit::Fit;
+            self.pending_scroll_to = None;
+            self.zoom_anchor = None;
             return self.schedule();
         };
         self.fit = Fit::Zoom(zoom.clamp(view::MIN_ZOOM, view::MAX_ZOOM));
@@ -2206,30 +2933,108 @@ impl ImageWindow {
             return Task::none();
         };
         let index = self.current;
+        let load = self.items[index].load;
         let device_scale = self.device_scale;
+        let view = self.view;
         let Some(shown) = self.shown_mut(index) else {
             return Task::none();
         };
         if let Some(svg) = &shown.image.svg {
-            let wanted = svg.effective_scale(placement.zoom * device_scale);
-            let current = shown
+            let wanted = placement.zoom * device_scale;
+            let (svg_w, svg_h) = svg.size();
+            // Tier-1 whole-artboard base texture capped at 4 MP / 2048 px a side.
+            let max_base_px: f64 = 4.0 * 1024.0 * 1024.0;
+            let base_cap_area = (max_base_px
+                / (f64::from(svg_w.max(1.0)) * f64::from(svg_h.max(1.0))))
+            .sqrt() as f32;
+            let base_cap_side = 2048.0 / svg_w.max(svg_h).max(1.0);
+            let base_wanted = svg.effective_scale(wanted.min(base_cap_area).min(base_cap_side));
+            let base_current = shown
                 .render
                 .as_ref()
                 .map(|(scale, _)| *scale)
                 .or(shown.render_pending);
-            let stale = current.is_none_or(|scale| (scale - wanted).abs() / wanted > 0.05);
-            if !stale {
-                return Task::none();
+            let mut tasks = Vec::new();
+            if base_current
+                .is_none_or(|scale| (scale - base_wanted).abs() / base_wanted.max(0.001) > 0.05)
+            {
+                shown.svg_req = shown.svg_req.wrapping_add(1).max(1);
+                let req = shown.svg_req;
+                shown.render_pending = Some(base_wanted);
+                let svg = svg.clone();
+                tasks.push(Task::perform(
+                    spawn(move || svg.render(base_wanted)),
+                    move |result| {
+                        let handle = result
+                            .ok()
+                            .and_then(Result::ok)
+                            .map(|frame| frame_handle(&frame));
+                        Message::SvgRendered(index, load, req, base_wanted, handle)
+                    },
+                ));
             }
-            shown.render_pending = Some(wanted);
-            let svg = svg.clone();
-            return Task::perform(spawn(move || svg.render(wanted)), move |result| {
-                let handle = result
-                    .ok()
-                    .and_then(Result::ok)
-                    .map(|frame| frame_handle(&frame));
-                Message::SvgRendered(index, wanted, handle)
-            });
+            // Tier-2 viewport-cropped Retina tile whenever zoomed deeper than Tier-1.
+            if wanted > base_wanted * 1.05 {
+                let img = placement.image;
+                let vis_x0 = view.0.max(img.x);
+                let vis_y0 = view.1.max(img.y);
+                let vis_x1 = (view.0 + view.2).min(img.x + img.width);
+                let vis_y1 = (view.1 + view.3).min(img.y + img.height);
+                if vis_x1 > vis_x0 && vis_y1 > vis_y0 {
+                    let art_w = (svg_w * wanted).ceil().max(1.0) as i32;
+                    let art_h = (svg_h * wanted).ceil().max(1.0) as i32;
+                    let raw_x0 = ((vis_x0 - img.x) * device_scale).floor() as i32;
+                    let raw_y0 = ((vis_y0 - img.y) * device_scale).floor() as i32;
+                    let raw_x1 = ((vis_x1 - img.x) * device_scale).ceil() as i32;
+                    let raw_y1 = ((vis_y1 - img.y) * device_scale).ceil() as i32;
+                    let pad_x = ((raw_x1 - raw_x0) as f32 * 0.125).ceil() as i32;
+                    let pad_y = ((raw_y1 - raw_y0) as f32 * 0.125).ceil() as i32;
+                    let ox = (raw_x0 - pad_x).clamp(0, art_w.saturating_sub(1));
+                    let oy = (raw_y0 - pad_y).clamp(0, art_h.saturating_sub(1));
+                    let ex = (raw_x1 + pad_x).clamp(ox + 1, art_w);
+                    let ey = (raw_y1 + pad_y).clamp(oy + 1, art_h);
+                    let tw = (ex - ox) as u32;
+                    let th = (ey - oy) as u32;
+                    let covers = shown.svg_tile.as_ref().is_some_and(|t| {
+                        (t.scale - wanted).abs() / wanted.max(0.001) <= 0.05
+                            && t.origin_px.0 <= raw_x0
+                            && t.origin_px.1 <= raw_y0
+                            && t.origin_px.0 + t.size_px.0 as i32 >= raw_x1
+                            && t.origin_px.1 + t.size_px.1 as i32 >= raw_y1
+                    });
+                    if !covers
+                        && !shown.svg_tile_pending
+                        && u64::from(tw) * u64::from(th) <= prev_image::svg::MAX_REGION_PIXELS
+                    {
+                        shown.svg_tile_req = shown.svg_tile_req.wrapping_add(1).max(1);
+                        let req = shown.svg_tile_req;
+                        shown.svg_tile_pending = true;
+                        let svg = svg.clone();
+                        tasks.push(Task::perform(
+                            spawn(move || svg.render_region(wanted, ox, oy, tw, th)),
+                            move |result| {
+                                let handle = result
+                                    .ok()
+                                    .and_then(Result::ok)
+                                    .map(|frame| frame_handle(&frame));
+                                Message::SvgTileRendered(
+                                    index,
+                                    load,
+                                    req,
+                                    wanted,
+                                    (ox, oy),
+                                    (tw, th),
+                                    handle,
+                                )
+                            },
+                        ));
+                    }
+                }
+            } else {
+                shown.svg_tile = None;
+                shown.svg_tile_pending = false;
+            }
+            return Task::batch(tasks);
         }
         if shown.image.frames.len() != 1 {
             return Task::none();
@@ -2267,8 +3072,19 @@ impl ImageWindow {
     /// The handle to draw: a newer edit preview, the animation frame, the
     /// best downscaled copy, the SVG render, or the full image.
     fn display_handle(&self) -> Option<&Handle> {
+        let item = &self.items[self.current];
         let Some(shown) = self.shown() else {
-            return self.early_handle();
+            return item
+                .fitted
+                .as_ref()
+                .map(|fitted| {
+                    fitted
+                        .allocation
+                        .as_ref()
+                        .map_or(&fitted.handle, Allocation::handle)
+                })
+                .or_else(|| self.early_handle())
+                .or_else(|| self.last_shown.as_ref().map(|(handle, _)| handle));
         };
         if let Some((generation, allocation)) = &shown.preview
             && *generation > shown.shown_generation
@@ -2293,19 +3109,21 @@ impl ImageWindow {
             .get(&level)
             .map(Allocation::handle)
             .or_else(|| {
-                // Until the copy for this level is on the GPU: the copy made
-                // with the decode, from its own pixels, if it has the
-                // detail; else, for a photo the Mac's photo engine showed
-                // first, rather than sending the whole photo to the GPU for
-                // a reduced view, its thumbnail.
+                // Prefer a pre-uploaded screen-fitted GPU allocation over a
+                // blurry 480 px thumbnail when the item hasn't been edited.
+                let unedited = shown.editor.is_none() && shown.shown_generation == 0;
+                let fitted_gpu = unedited
+                    .then_some(item.fitted.as_ref())
+                    .flatten()
+                    .and_then(|fitted| fitted.allocation.as_ref())
+                    .map(Allocation::handle);
                 let reduced = shown
                     .reduced
                     .as_ref()
                     .filter(|(reduced, _)| *reduced <= level)
                     .map(|(_, handle)| handle);
-                let item = &self.items[self.current];
                 let full_on_gpu = shown.full_allocation.is_some();
-                reduced.or_else(|| {
+                reduced.or(fitted_gpu).or_else(|| {
                     (early::in_play(item.source) && level > 1 && !full_on_gpu)
                         .then_some(item.thumbnail.as_ref())
                         .flatten()
@@ -2351,6 +3169,11 @@ impl ImageWindow {
                 self.cancel_crop();
             }
             return Task::none();
+        }
+        // Drop any pre-edit fitted neighbor copy so edited pixels always win.
+        self.items[index].fitted = None;
+        if is_current {
+            self.last_shown = None;
         }
         let selection = if is_current { self.selection } else { None };
         let size_input = self.size_input.clone();
@@ -2768,12 +3591,33 @@ impl ImageWindow {
             }
             Source::Raster(format) => editor::default_format_choice(format, false),
         };
+        let (has_svg, default_size, custom_w, custom_h) =
+            if let Some(svg) = shown.image.svg.as_ref() {
+                let (w, h) = svg.size();
+                (
+                    true,
+                    "2",
+                    ((w * 2.0).ceil().max(1.0) as u32).to_string(),
+                    ((h * 2.0).ceil().max(1.0) as u32).to_string(),
+                )
+            } else {
+                (false, editor::SVG_SIZES[0].0, String::new(), String::new())
+            };
         let choice = self.export_choice.get_or_insert_with(|| ExportChoice {
             format: format.to_owned(),
             quality: editor::DEFAULT_QUALITY_CHOICE.to_owned(),
-            size: editor::SVG_SIZES[0].0.to_owned(),
+            size: default_size.to_owned(),
+            custom_width: custom_w.clone(),
+            custom_height: custom_h.clone(),
+            lock_aspect: true,
+            background: editor::SvgBackground::Transparent,
+            auto_black: false,
             open: false,
         });
+        if has_svg && (choice.custom_width.is_empty() || choice.custom_height.is_empty()) {
+            choice.custom_width = custom_w;
+            choice.custom_height = custom_h;
+        }
         choice.open = true;
         Task::none()
     }
@@ -2789,8 +3633,29 @@ impl ImageWindow {
             .export_choice
             .as_ref()
             .map_or("png", |choice| choice.format.as_str());
-        let name =
-            name.unwrap_or_else(|| editor::export_name(&self.items[self.current].path, format));
+        let name = name.unwrap_or_else(|| {
+            if self.is_svg()
+                && let Some(choice) = &self.export_choice
+            {
+                let custom = if choice.size == "custom" {
+                    choice
+                        .custom_width
+                        .parse::<u32>()
+                        .ok()
+                        .zip(choice.custom_height.parse::<u32>().ok())
+                } else {
+                    None
+                };
+                editor::svg_export_name(
+                    &self.items[self.current].path,
+                    format,
+                    &choice.size,
+                    custom,
+                )
+            } else {
+                editor::export_name(&self.items[self.current].path, format)
+            }
+        });
         let index = self.current;
         let load = self.items[index].load;
         Task::perform(
@@ -2807,13 +3672,40 @@ impl ImageWindow {
                 path,
                 format,
                 scale,
+                exact_size,
+                svg_background,
                 ..
             } = pending;
-            let scale = scale.unwrap_or(1.0);
+            if prev_store::paths::canonical(&path) == prev_store::paths::canonical(&original)
+                || crate::saving::same_file(&path, &original)
+            {
+                let err =
+                    "Choose a different file name so your SVG file is not replaced by an image."
+                        .to_owned();
+                self.notice = Some(err.clone());
+                return Task::done(Message::Exported(index, None, Err(err)));
+            }
+            let bg = svg_background.unwrap_or(editor::SvgBackground::Transparent);
             return Task::perform(
                 spawn(move || {
-                    let frame = svg.render(scale).map_err(|error| error.describe())?;
-                    editor::export(&original, &frame, &path, format).map(|()| path)
+                    let (w, h) = match exact_size {
+                        Some((w, h)) => (w, h),
+                        None => {
+                            let s = svg.effective_scale(scale.unwrap_or(1.0));
+                            let (sw, sh) = svg.size();
+                            (
+                                (sw * s).ceil().max(1.0) as u32,
+                                (sh * s).ceil().max(1.0) as u32,
+                            )
+                        }
+                    };
+                    let bg_rgb = bg.rgb();
+                    let frame = svg
+                        .render_exact(w, h, bg_rgb)
+                        .map_err(|error| error.describe())?;
+                    let matte = bg_rgb.unwrap_or([255, 255, 255]);
+                    editor::export_with_matte(&original, &frame, &path, format, matte)
+                        .map(|()| path)
                 }),
                 move |result| {
                     Message::Exported(
@@ -3136,7 +4028,7 @@ impl ImageWindow {
             }
             Action::Thumbnails => {
                 self.sidebar = true;
-                Task::none()
+                self.load_next()
             }
             Action::NextPage => self.step_photo(1),
             Action::PreviousPage => self.step_photo(-1),
@@ -3201,11 +4093,51 @@ impl ImageWindow {
         }
         match key.as_ref() {
             Key::Named(Named::Enter) if self.cropping => Some(self.update(Message::ApplyCrop)),
-            Key::Named(Named::ArrowRight | Named::ArrowDown | Named::PageDown) => {
-                Some(self.step_photo(1))
+            Key::Character(ch)
+                if self.is_svg() && ch.eq_ignore_ascii_case("b") && !self.cropping =>
+            {
+                self.cycle_backdrop(modifiers.shift());
+                Some(Task::none())
             }
-            Key::Named(Named::ArrowLeft | Named::ArrowUp | Named::PageUp) => {
-                Some(self.step_photo(-1))
+            Key::Character(ch)
+                if self.is_svg()
+                    && ch.eq_ignore_ascii_case("g")
+                    && !modifiers.shift()
+                    && !self.cropping =>
+            {
+                Some(self.update(Message::TogglePixelGrid))
+            }
+            Key::Named(Named::ArrowRight | Named::PageDown) => Some(self.step_photo(1)),
+            Key::Named(Named::ArrowLeft | Named::PageUp) => Some(self.step_photo(-1)),
+            Key::Named(Named::ArrowDown) => {
+                if self
+                    .placement()
+                    .is_some_and(|p| p.content.1 > self.view.3 + 1.0)
+                {
+                    Some(operation::scroll_by(
+                        self.canvas_id.clone(),
+                        scrollable::AbsoluteOffset { x: 0.0, y: 64.0 },
+                    ))
+                } else {
+                    Some(self.step_photo(1))
+                }
+            }
+            Key::Named(Named::ArrowUp) => {
+                if self
+                    .placement()
+                    .is_some_and(|p| p.content.1 > self.view.3 + 1.0)
+                {
+                    Some(operation::scroll_by(
+                        self.canvas_id.clone(),
+                        scrollable::AbsoluteOffset { x: 0.0, y: -64.0 },
+                    ))
+                } else {
+                    Some(self.step_photo(-1))
+                }
+            }
+            Key::Named(Named::Home) if self.order.len() > 1 => Some(self.select(self.order[0])),
+            Key::Named(Named::End) if self.order.len() > 1 => {
+                Some(self.select(*self.order.last().unwrap()))
             }
             _ => None,
         }
@@ -3230,6 +4162,22 @@ impl ImageWindow {
         strip: Option<Element<'a, Message>>,
         width: f32,
     ) -> Element<'a, Message> {
+        let overlay_open = self.overflow_open
+            || self.chrome.name.is_some()
+            || self.chrome.context.is_some()
+            || self.chrome.filmstrip_context.is_some()
+            || self.chrome.tips;
+        component::with_tooltips_suppressed(overlay_open, || {
+            self.view_with_inner(side, strip, width)
+        })
+    }
+
+    fn view_with_inner<'a>(
+        &'a self,
+        side: Option<Element<'a, Message>>,
+        strip: Option<Element<'a, Message>>,
+        width: f32,
+    ) -> Element<'a, Message> {
         self.chrome.narrow.set(width < 640.);
         let index = self.current;
         if let Some(parts) = self.markup_parts() {
@@ -3243,40 +4191,51 @@ impl ImageWindow {
                 strip,
             );
         }
-        let canvas: Element<'_, Message> = match &self.items[self.current].state {
-            ItemState::Failed(error) => component::empty_state(
-                Icon::BrokenImage,
-                crate::fl!("image-open-failed"),
-                error.as_str(),
-            ),
-            _ => match self.placement() {
-                Some(placement) => scroll(
-                    ImageCanvas::new(
-                        self.display_handle(),
-                        placement,
-                        self.next_frame,
-                        Message::Canvas,
+        let canvas: Element<'_, Message> =
+            match &self.items[self.current].state {
+                ItemState::Failed(error) => component::empty_state(
+                    Icon::BrokenImage,
+                    crate::fl!("image-open-failed"),
+                    error.as_str(),
+                ),
+                _ => match self.placement() {
+                    Some(placement) => scroll(
+                        ImageCanvas::new(
+                            self.display_handle(),
+                            placement,
+                            self.next_frame,
+                            Message::Canvas,
+                        )
+                        .svg(self.is_svg())
+                        .svg_tile(self.shown().and_then(|s| s.svg_tile.as_ref()).map(|t| {
+                            SvgTileDraw {
+                                handle: t.allocation.handle(),
+                                origin_px: t.origin_px,
+                                size_px: t.size_px,
+                                tile_scale: t.scale,
+                            }
+                        }))
+                        .pixel_grid(self.chrome.pixel_grid)
+                        .selection(
+                            self.selecting && self.editable(),
+                            self.selection.filter(|_| self.editable()),
+                        )
+                        .shadow(!self.transparent() && self.backdrop() != chrome::Backdrop::Check)
+                        .cropping(self.cropping)
+                        .device_scale(self.device_scale),
                     )
-                    .selection(
-                        self.selecting && self.editable(),
-                        self.selection.filter(|_| self.editable()),
-                    )
-                    .shadow(!self.transparent() && self.backdrop() != chrome::Backdrop::Check)
-                    .cropping(self.cropping)
-                    .device_scale(self.device_scale),
-                )
-                .id(self.canvas_id.clone())
-                .direction(Direction::Both {
-                    vertical: component::thin_scrollbar(),
-                    horizontal: component::thin_scrollbar(),
-                })
-                .style(style::scrollbar)
-                .width(Fill)
-                .height(Fill)
-                .into(),
-                None => component::empty_state(Icon::Image, crate::fl!("image-opening"), ""),
-            },
-        };
+                    .id(self.canvas_id.clone())
+                    .direction(Direction::Both {
+                        vertical: component::thin_scrollbar(),
+                        horizontal: component::thin_scrollbar(),
+                    })
+                    .style(style::scrollbar)
+                    .width(Fill)
+                    .height(Fill)
+                    .into(),
+                    None => component::empty_state(Icon::Image, crate::fl!("image-opening"), ""),
+                },
+            };
         self.frame_view(canvas, None, space().into(), side, strip)
     }
 
@@ -3378,28 +4337,71 @@ impl ImageWindow {
         page: Element<'a, Message>,
         choice: &'a ExportChoice,
     ) -> Element<'a, Message> {
-        let sizes = self
-            .shown()
-            .and_then(|shown| shown.image.svg.as_ref())
-            .map(|svg| {
-                let scale = svg.effective_scale(editor::svg_scale_for_choice(&choice.size));
-                let (width, height) = svg.size();
-                ui::export::Sizes {
-                    options: editor::SVG_SIZES,
-                    chosen: &choice.size,
-                    note: crate::fl!(
-                        "export-size-pixels",
-                        width = ((width * scale).round() as u32),
-                        height = ((height * scale).round() as u32)
-                    ),
+        let svg_ref = self.shown().and_then(|shown| shown.image.svg.as_ref());
+        let mut limit_warning: Option<&'static str> = None;
+        let mut can_choose = true;
+        let sizes = svg_ref.map(|svg| {
+            let (width, height) = svg.size();
+            let note = if choice.size == "custom" {
+                let w = choice.custom_width.parse::<u32>().ok().unwrap_or(0);
+                let h = choice.custom_height.parse::<u32>().ok().unwrap_or(0);
+                if w == 0 || h == 0 {
+                    can_choose = false;
+                    "Enter width and height in pixels.".to_owned()
+                } else if w > prev_image::svg::MAX_EXPORT_SIDE
+                    || h > prev_image::svg::MAX_EXPORT_SIDE
+                {
+                    can_choose = false;
+                    limit_warning = Some("Up to 8192 px per side.");
+                    format!("{w} × {h} px")
+                } else if u64::from(w) * u64::from(h) > 64 * 1024 * 1024 {
+                    can_choose = false;
+                    limit_warning = Some("Up to 64 megapixels total.");
+                    format!("{w} × {h} px")
+                } else if !choice.lock_aspect {
+                    let s = (w as f32 / width.max(1.0)).min(h as f32 / height.max(1.0));
+                    let dw = (width * s).round().max(1.0) as u32;
+                    let dh = (height * s).round().max(1.0) as u32;
+                    format!("Drawing {dw} × {dh} px, centred in {w} × {h} px")
+                } else {
+                    format!("{w} × {h} px")
                 }
-            });
+            } else {
+                let scale = svg.effective_scale(editor::svg_scale_for_choice(&choice.size));
+                let pw = (width * scale).ceil().max(1.0) as u32;
+                let ph = (height * scale).ceil().max(1.0) as u32;
+                if pw > prev_image::svg::MAX_EXPORT_SIDE || ph > prev_image::svg::MAX_EXPORT_SIDE {
+                    can_choose = false;
+                    limit_warning = Some("Up to 8192 px per side.");
+                }
+                crate::fl!("export-size-pixels", width = pw, height = ph)
+            };
+            ui::export::Sizes {
+                options: editor::SVG_SIZES,
+                chosen: &choice.size,
+                note,
+            }
+        });
+        let svg_opts = svg_ref.map(|_| ui::export::SvgOptions {
+            custom_width: &choice.custom_width,
+            custom_height: &choice.custom_height,
+            lock_aspect: choice.lock_aspect,
+            background: choice.background,
+            auto_black_note: choice.auto_black,
+            limit_warning,
+            can_choose,
+            on_custom_width: Message::ExportCustomWidth,
+            on_custom_height: Message::ExportCustomHeight,
+            on_toggle_lock: Message::ExportToggleLock,
+            on_background: Message::ExportBackground,
+        });
         ui::export::dialog(
             page,
             ui::export::Dialog {
                 format: &choice.format,
                 quality: &choice.quality,
                 sizes,
+                svg: svg_opts,
                 on_format: Message::ExportFormat,
                 on_quality: Message::ExportQuality,
                 on_size: Message::ExportSize,

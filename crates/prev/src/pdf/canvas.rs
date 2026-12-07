@@ -32,6 +32,8 @@ pub struct PageCanvas<'a, Message> {
     pub(super) on_context: Option<fn(f32, f32) -> Message>,
     /// Page background, black in slideshow.
     backdrop: Option<Color>,
+    /// True while the reading-side laser pointer overlay is active.
+    laser_active: bool,
 }
 
 impl<'a, Message> PageCanvas<'a, Message> {
@@ -45,6 +47,7 @@ impl<'a, Message> PageCanvas<'a, Message> {
             scroller_reports,
             on_message: Box::new(on_message),
             backdrop: None,
+            laser_active: false,
             #[cfg(target_os = "macos")]
             on_context: None,
         }
@@ -52,6 +55,11 @@ impl<'a, Message> PageCanvas<'a, Message> {
 
     pub fn backdrop(mut self, color: Color) -> Self {
         self.backdrop = Some(color);
+        self
+    }
+
+    pub fn laser_active(mut self, active: bool) -> Self {
+        self.laser_active = active;
         self
     }
 }
@@ -107,6 +115,41 @@ pub fn wheel_steps(delta: &ScrollDelta) -> f32 {
     }
 }
 
+/// Whether the current wheel event is allowed to trigger Command-scroll zoom.
+/// On macOS this returns `false` during trackpad scroll momentum and for
+/// trackpad scroll gestures that began without Command held.
+pub(crate) fn wheel_allows_command_zoom() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        winit::platform::pinch::wheel_zoom_allowed()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
+    }
+}
+
+/// Checks macOS hardware mouse button state so a missed release can never
+/// leave an eraser stroke stuck active while hovering. In headless/unit/bin
+/// tests no `NSApplication` event loop is running, so we return true to let
+/// synthetic press/drag sequences run cleanly.
+fn left_mouse_button_down() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(mtm) = objc2::MainThreadMarker::new() {
+            let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+            if app.isRunning() {
+                return (objc2_app_kit::NSEvent::pressedMouseButtons() & 1) != 0;
+            }
+        }
+        true
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
+    }
+}
+
 impl<Message> PageCanvas<'_, Message> {
     /// The cursor for markup tools, annotations and form fields.
     fn editing_interaction(&self, x: f32, y: f32) -> Option<mouse::Interaction> {
@@ -118,14 +161,10 @@ impl<Message> PageCanvas<'_, Message> {
             Tool::Select => {}
             Tool::Highlight(_) => return Some(mouse::Interaction::Text),
             Tool::Eraser => {
-                if viewer.circle_eraser_radius().is_some() && viewer.layout.hit(x, y).is_some() {
+                if viewer.layout.hit(x, y).is_some() {
                     return Some(mouse::Interaction::Hidden);
                 }
-                return Some(if viewer.eraser_at(x, y).is_some() {
-                    mouse::Interaction::Pointer
-                } else {
-                    mouse::Interaction::Crosshair
-                });
+                return Some(mouse::Interaction::Idle);
             }
             Tool::Area => {
                 let handle = viewer
@@ -240,6 +279,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 }
             } else if (fits || (view.width, view.height) == (previous.width, previous.height))
                 && view != previous.drawn()
+                && !self.viewer.has_stale_canvas_view(&view)
             {
                 shell.publish((self.on_message)(PdfMessage::CanvasView(view)));
             }
@@ -333,6 +373,32 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             shell.capture_event();
             return;
         }
+        // Control + Command + D (macOS universal Look Up shortcut) looks up
+        // the word under the pointer (or the selected text) without engaging
+        // Command pan hand or triggering Cmd+D Bookmark.
+        #[cfg(target_os = "macos")]
+        if let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event
+            && modifiers.control()
+            && modifiers.logo()
+            && matches!(key.as_ref(), iced::keyboard::Key::Character("d" | "D"))
+        {
+            let mut shown = false;
+            if let Some((over, window_at)) = press_point() {
+                let (x, y) = to_document(over);
+                shown = show_lookup_word(self.viewer, x, y, window_at);
+            }
+            if !shown && let Some((text, origin, height)) = self.viewer.selection_lookup_anchor() {
+                let scroll_x = (viewport.x - bounds.x).max(0.0);
+                let scroll_y = (viewport.y - bounds.y).max(0.0);
+                let view_pt = (
+                    f64::from(bounds.x + origin.0 - scroll_x),
+                    f64::from(bounds.y + origin.1 - scroll_y),
+                );
+                crate::lookup_macos::show(&text, view_pt, f64::from(height / 1.2));
+            }
+            shell.capture_event();
+            return;
+        }
         // Middle click over a PDF word opens macOS Look Up without modifying
         // selection, sending Command, activating Hand panning, following a
         // link preview, or starting middle-button auto-scroll.
@@ -400,13 +466,14 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 if modifiers.shift() != state.shift.unwrap_or(self.viewer.shift()) {
                     shell.publish((self.on_message)(PdfMessage::Shift(modifiers.shift())));
                 }
-                // With the command key, a drag pans and the pointer stays
-                // the plain arrow over text.
-                if modifiers.command() != state.command.unwrap_or(self.viewer.command()) {
-                    shell.publish((self.on_message)(PdfMessage::Command(modifiers.command())));
+                // With bare Command (not Control+Command for Look Up or Option+Command),
+                // a drag pans and the pointer shows the grab hand over the page.
+                let pan_command = modifiers.command() && !modifiers.control() && !modifiers.alt();
+                if pan_command != state.command.unwrap_or(self.viewer.command()) {
+                    shell.publish((self.on_message)(PdfMessage::Command(pan_command)));
                 }
                 state.shift = Some(modifiers.shift());
-                state.command = Some(modifiers.command());
+                state.command = Some(pan_command);
                 state.modifiers = *modifiers
             }
             // With the command key (Ctrl, ⌘ on macOS), dragging moves the
@@ -472,6 +539,11 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 shell.capture_event();
             }
             Event::Mouse(mouse::Event::CursorMoved { .. }) if state.pressed => {
+                if self.viewer.edit.tool == Tool::Eraser && !left_mouse_button_down() {
+                    state.pressed = false;
+                    shell.publish((self.on_message)(PdfMessage::CancelPress));
+                    return;
+                }
                 // The event has window coordinates; the cursor given to this
                 // widget is already moved by the scroll offset. Past the
                 // view's edge the scrollable hands it on as levitating; a
@@ -482,26 +554,51 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 let (x, y) = to_document(position);
                 shell.publish((self.on_message)(PdfMessage::Drag { x, y }));
             }
-            // A drag out of the window took the pointer, and with it the
-            // release; the press is over.
-            Event::Mouse(mouse::Event::CursorLeft) if state.pressed => {
+            Event::Mouse(mouse::Event::CursorMoved { .. })
+                if self.viewer.eraser_active() && !left_mouse_button_down() =>
+            {
                 state.pressed = false;
+                shell.publish((self.on_message)(PdfMessage::CancelPress));
             }
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
+            // A drag out of the window took the pointer, and with it the
+            // release; the press is over. Finish any active erase cleanly so
+            // the eraser can never remain stuck after leaving the window.
+            Event::Mouse(mouse::Event::CursorLeft)
+                if state.pressed || self.viewer.eraser_active() =>
+            {
+                let was_eraser =
+                    self.viewer.edit.tool == Tool::Eraser || self.viewer.eraser_active();
                 state.pressed = false;
-                let position = cursor.land().position();
-                if position.is_none() && self.viewer.edit.tool == Tool::Eraser {
-                    return;
+                if was_eraser {
+                    shell.publish((self.on_message)(PdfMessage::CancelPress));
                 }
-                let (x, y) = position.map_or((0.0, 0.0), to_document);
-                shell.publish((self.on_message)(PdfMessage::Release { x, y }));
+            }
+            Event::Window(window::Event::Unfocused) => {
+                state.pointer = None;
+                if state.pressed || self.viewer.eraser_active() {
+                    state.pressed = false;
+                    shell.publish((self.on_message)(PdfMessage::CancelPress));
+                }
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+                if state.pressed || self.viewer.eraser_active() =>
+            {
+                state.pressed = false;
+                if let Some(position) = cursor.land().position() {
+                    let (x, y) = to_document(position);
+                    shell.publish((self.on_message)(PdfMessage::Release { x, y }));
+                } else {
+                    shell.publish((self.on_message)(PdfMessage::CancelPress));
+                }
             }
             // A wheel or touchpad brushed during a pan would zoom about the
             // pointer and throw the view; the drag keeps it.
             Event::Mouse(mouse::Event::WheelScrolled { .. }) if panning => {
                 shell.capture_event();
             }
-            Event::Mouse(mouse::Event::WheelScrolled { delta }) if state.modifiers.command() => {
+            Event::Mouse(mouse::Event::WheelScrolled { delta })
+                if state.modifiers.command() && wheel_allows_command_zoom() =>
+            {
                 let Some(position) = cursor.position_over(*viewport) else {
                     return;
                 };
@@ -555,6 +652,9 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
         _renderer: &iced::Renderer,
     ) -> mouse::Interaction {
         let state = tree.state.downcast_ref::<State>();
+        if self.laser_active && cursor.is_over(*viewport) {
+            return mouse::Interaction::Hidden;
+        }
         // A closed hand while panning, an open one with the command key
         // held, as a drag will pan.
         if state.panning.unwrap_or(self.viewer.panning()) {
@@ -949,19 +1049,29 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             let (x, y) = (position.x - bounds.x, position.y - bounds.y);
             match viewer.edit.tool {
                 Tool::Eraser => {
+                    let center = iced::Point::new(position.x - viewport.x, position.y - viewport.y);
                     if let Some(radius) = viewer.circle_eraser_radius() {
                         if viewer.layout.hit(x, y).is_some() {
                             overlay::eraser_circle(
                                 &mut frame,
-                                iced::Point::new(position.x - viewport.x, position.y - viewport.y),
+                                center,
                                 radius,
                                 viewer.circle_erasing(),
+                                accent,
                             );
                         }
-                    } else if let Some((page, annotation)) = viewer.eraser_at(x, y)
-                        && let Some(mapping) = mapping_for(page)
-                    {
-                        overlay::eraser_outline(&mut frame, annotation, &mapping);
+                    } else if viewer.layout.hit(x, y).is_some() {
+                        if let Some((page, annotation)) = viewer.eraser_at(x, y)
+                            && let Some(mapping) = mapping_for(page)
+                        {
+                            overlay::eraser_outline(&mut frame, annotation, &mapping, accent);
+                        }
+                        overlay::eraser_object_ring(
+                            &mut frame,
+                            center,
+                            viewer.object_erasing(),
+                            accent,
+                        );
                     }
                 }
                 Tool::Select | Tool::Note => {
@@ -973,11 +1083,62 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                             markup::HIT_SLOP / points_to_pixels,
                         )
                         && note.kind == Kind::Note
-                        && !selected
-                            .is_some_and(|(at, annotation)| at == page && annotation.id == note.id)
                         && let Some(mapping) = mapping_for(page)
                     {
-                        overlay::note_focus(&mut frame, note, &mapping, pin_color(note));
+                        if !selected
+                            .is_some_and(|(at, annotation)| at == page && annotation.id == note.id)
+                        {
+                            overlay::note_focus(&mut frame, note, &mapping, pin_color(note));
+                        }
+                        if open_note.is_none() && !note.contents.trim().is_empty() {
+                            let scheme = crate::ui::Scheme::of(theme);
+                            let raw = note.contents.trim();
+                            let snippet: String = if raw.chars().count() > 120 {
+                                format!("{}…", raw.chars().take(120).collect::<String>())
+                            } else {
+                                raw.to_owned()
+                            };
+                            let pin_center = mapping.point(markup::frame(note).center());
+                            let max_w = 240.0_f32.min((viewport.width - 16.0).max(80.0));
+                            let char_w = 6.3_f32;
+                            let est_w = (snippet.chars().count() as f32 * char_w + 16.0).min(max_w);
+                            let lines = ((snippet.chars().count() as f32 * char_w)
+                                / (est_w - 16.0).max(40.0))
+                            .ceil()
+                            .clamp(1.0, 4.0);
+                            let pill_h = lines * 15.0 + 12.0;
+                            let pill_x = (pin_center.x - est_w * 0.5)
+                                .clamp(8.0, (viewport.width - est_w - 8.0).max(8.0));
+                            let pill_y = if pin_center.y - pill_h - 14.0 >= 8.0 {
+                                pin_center.y - pill_h - 14.0
+                            } else {
+                                (pin_center.y + 14.0).min((viewport.height - pill_h - 8.0).max(8.0))
+                            };
+                            let pill_path = iced::widget::canvas::Path::rounded_rectangle(
+                                iced::Point::new(pill_x, pill_y),
+                                Size::new(est_w, pill_h),
+                                7.0.into(),
+                            );
+                            frame.fill(&pill_path, scheme.menu);
+                            frame.stroke(
+                                &pill_path,
+                                iced::widget::canvas::Stroke::default()
+                                    .with_color(scheme.outline_variant)
+                                    .with_width(1.0),
+                            );
+                            frame.fill_text(iced::widget::canvas::Text {
+                                content: snippet,
+                                position: iced::Point::new(pill_x + 8.0, pill_y + 6.0),
+                                max_width: (est_w - 16.0).max(40.0),
+                                color: scheme.on_surface,
+                                size: iced::Pixels(11.5),
+                                line_height: iced::widget::text::LineHeight::Absolute(
+                                    iced::Pixels(15.0),
+                                ),
+                                font: crate::ui::font::TEXT,
+                                ..Default::default()
+                            });
+                        }
                     }
                 }
                 _ => {}
@@ -1757,6 +1918,197 @@ mod lookup_tests {
                 .iter()
                 .any(|m| matches!(m, TestMsg::Pdf(PdfMessage::OpenPeek)))
         );
+    }
+
+    #[test]
+    fn ctrl_cmd_d_looks_up_word_without_activating_pan_hand_and_selection_anchor_matches_word() {
+        use iced::advanced::renderer::Headless;
+
+        let (_dir, mut viewer) = two_page_pdf_with_word();
+        let scroll_id = iced::widget::Id::unique();
+        let sidebar = 143.0_f32;
+        let top_bar = 61.0_f32;
+        let window_size = Size::new(sidebar + 700.0, top_bar + 600.0);
+        let scroll_y = 950.0_f32;
+
+        let (doc_x, doc_y) = viewer
+            .layout
+            .to_document(1, Point::new(110.0, 127.0))
+            .unwrap();
+        let win_pt = iced::Point::new(sidebar + doc_x, top_bar + doc_y - scroll_y);
+
+        fn build<'a>(
+            viewer: &'a PdfViewer,
+            scroll_id: &iced::widget::Id,
+            top_bar: f32,
+            sidebar: f32,
+        ) -> Element<'a, TestMsg> {
+            let canvas = PageCanvas::new(viewer, TestMsg::Pdf, true);
+            let scroller = scrollable(canvas)
+                .id(scroll_id.clone())
+                .width(iced::Length::Fill)
+                .height(iced::Length::Fill);
+            container(scroller)
+                .padding(iced::Padding {
+                    top: top_bar,
+                    right: 0.0,
+                    bottom: 0.0,
+                    left: sidebar,
+                })
+                .width(iced::Length::Fill)
+                .height(iced::Length::Fill)
+                .into()
+        }
+
+        let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
+            crate::ui::font::TEXT,
+            iced::Pixels(14.0),
+            Some("tiny-skia"),
+        ))
+        .unwrap();
+        let mut cache = Cache::default();
+        let mut ui = UserInterface::build(
+            build(&viewer, &scroll_id, top_bar, sidebar),
+            window_size,
+            cache,
+            &mut renderer,
+        );
+        let mut op = operation::scrollable::scroll_to(
+            scroll_id.clone(),
+            scrollable::AbsoluteOffset {
+                x: Some(0.0),
+                y: Some(scroll_y),
+            },
+        );
+        ui.operate(&renderer, &mut op);
+        cache = ui.into_cache();
+
+        // 1. Holding Control + Command + D (macOS Look Up) must NOT activate Command pan hand,
+        // and must open Look Up cleanly on the word under the cursor.
+        let _ = crate::lookup_macos::take_recorded();
+        let ctrl_cmd = keyboard::Modifiers::CTRL | keyboard::Modifiers::LOGO;
+        let mut ui = UserInterface::build(
+            build(&viewer, &scroll_id, top_bar, sidebar),
+            window_size,
+            cache,
+            &mut renderer,
+        );
+        let mut messages = Vec::new();
+        let (_, statuses) = ui.update(
+            &[
+                Event::Mouse(mouse::Event::CursorMoved { position: win_pt }),
+                Event::Keyboard(keyboard::Event::ModifiersChanged(ctrl_cmd)),
+                Event::Keyboard(keyboard::Event::KeyPressed {
+                    key: keyboard::Key::Character("d".into()),
+                    modified_key: keyboard::Key::Character("d".into()),
+                    physical_key: keyboard::key::Physical::Code(keyboard::key::Code::KeyD),
+                    location: keyboard::Location::Standard,
+                    modifiers: ctrl_cmd,
+                    text: None,
+                    repeat: false,
+                }),
+            ],
+            Cursor::Available(win_pt),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        let _ = ui.into_cache();
+        assert_eq!(statuses[2], iced::event::Status::Captured);
+        assert!(
+            !messages.iter().any(|m| matches!(
+                m,
+                TestMsg::Pdf(PdfMessage::Command(true) | PdfMessage::Panning(true))
+            )),
+            "Control+Command+D must never activate Command pan hand: {messages:?}"
+        );
+        let calls = crate::lookup_macos::take_recorded();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "Aldosterone");
+
+        // 2. Right-click single-word selection highlights the exact word and computes its anchor.
+        assert_eq!(
+            viewer.select_word_at(doc_x, doc_y).as_deref(),
+            Some("Aldosterone")
+        );
+        assert!(viewer.selection_contains(doc_x, doc_y));
+        assert_eq!(viewer.selected_text().as_deref(), Some("Aldosterone"));
+        let (sel_word, sel_origin, sel_h) = viewer
+            .selection_lookup_anchor()
+            .expect("selected word must have a document-space lookup anchor");
+        assert_eq!(sel_word, "Aldosterone");
+        assert!(sel_h > 8.0);
+        let (_, word_origin, _) = viewer.word_at(doc_x, doc_y).unwrap();
+        assert!((sel_origin.0 - word_origin.0).abs() <= 2.0);
+        assert!((sel_origin.1 - word_origin.1).abs() <= 2.0);
+
+        // 3. On quarter-rotated (90° and 270°) vertical text lines, gesture-based `word_at`
+        // MUST agree with `selection_lookup_anchor` on the word, midpoint, and cross-axis font size.
+        for deg in [0i32, 90, 180, 270] {
+            let rotate = |p: Point| -> Point {
+                let (dx, dy) = (p.x - 250.0, p.y - 250.0);
+                match deg {
+                    90 => Point::new(250.0 - dy, 250.0 + dx),
+                    180 => Point::new(250.0 - dx, 250.0 - dy),
+                    270 => Point::new(250.0 + dy, 250.0 - dx),
+                    _ => p,
+                }
+            };
+            let mut min_x = f32::INFINITY;
+            let mut min_y = f32::INFINITY;
+            let mut max_x = f32::NEG_INFINITY;
+            let mut max_y = f32::NEG_INFINITY;
+            let chars: Vec<TextChar> = "Source page 1"
+                .chars()
+                .enumerate()
+                .map(|(i, character)| {
+                    let x0 = 120.0 + i as f32 * 16.0;
+                    let x1 = x0 + 16.0;
+                    let y0 = 234.0;
+                    let y1 = 266.0; // 32 pt line height -> 26.67 pt Dictionary font size at 100%
+                    let quad = prev_pdf::geometry::Quad {
+                        ul: rotate(Point::new(x0, y0)),
+                        ur: rotate(Point::new(x1, y0)),
+                        ll: rotate(Point::new(x0, y1)),
+                        lr: rotate(Point::new(x1, y1)),
+                    };
+                    let b = quad.bounds();
+                    min_x = min_x.min(b.x0);
+                    min_y = min_y.min(b.y0);
+                    max_x = max_x.max(b.x1);
+                    max_y = max_y.max(b.y1);
+                    TextChar { character, quad }
+                })
+                .collect();
+            let u_pt = chars[2].quad.bounds().center();
+            viewer.texts.insert(
+                0,
+                std::sync::Arc::new(TextLayout {
+                    lines: vec![TextLine {
+                        bounds: Rect::new(min_x, min_y, max_x, max_y),
+                        chars,
+                    }],
+                }),
+            );
+            let (ux, uy) = viewer.layout.to_document(0, u_pt).unwrap();
+            let (w_word, w_origin, w_h) = viewer
+                .word_at(ux, uy)
+                .unwrap_or_else(|| panic!("deg {deg}: word_at failed"));
+            assert_eq!(w_word, "Source", "deg {deg}: gesture word_at mismatch");
+            assert_eq!(viewer.select_word_at(ux, uy).as_deref(), Some("Source"));
+            let (s_word, s_origin, s_h) = viewer
+                .selection_lookup_anchor()
+                .unwrap_or_else(|| panic!("deg {deg}: selection_lookup_anchor failed"));
+            assert_eq!(s_word, "Source");
+            assert!(
+                (w_origin.0 - s_origin.0).abs() <= 0.5 && (w_origin.1 - s_origin.1).abs() <= 0.5,
+                "deg {deg}: gesture origin {w_origin:?} must match selection anchor {s_origin:?}"
+            );
+            assert!(
+                (w_h - s_h).abs() <= 0.5,
+                "deg {deg}: gesture height {w_h} must match selection height {s_h}"
+            );
+        }
     }
 }
 

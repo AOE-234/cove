@@ -11,7 +11,8 @@ use crate::ui::{self, Icon};
 
 const OUTLINE_WIDTH: f32 = 232.;
 const OUTLINE_MIN: f32 = 640.;
-const STEPPER: f32 = 88.;
+const STEPPER: f32 = 96.;
+const POINTER_SLOT: f32 = 76.;
 
 #[derive(Debug, Clone)]
 pub struct Name {
@@ -84,8 +85,23 @@ pub struct State {
     pub context: Option<iced::Point>,
     context_link: Option<String>,
     context_code: Option<String>,
+    pub context_rich: Option<(String, super::rich::RichKind, Option<usize>)>,
+    pub context_word: bool,
+    pending_word_context: bool,
     pub selection: Option<Selection>,
     pub hovered_link: Option<(usize, String)>,
+    pub pan_mode: bool,
+    pub command_held: bool,
+    pub history_menu: Option<bool>,
+    pub pill_dismissed: bool,
+    pub pill_copied: bool,
+    pub pill_copy_ticket: u64,
+    pub pill_pointer: std::cell::Cell<Option<iced::Point>>,
+    /// Window-space anchor recorded when a selection completes or a word is
+    /// right-clicked, so Look Up from the floating margin pill stays on the word.
+    pub lookup_window_point: std::cell::Cell<Option<(f64, f64)>>,
+    pub selecting: std::cell::Cell<bool>,
+    pub shift_held: bool,
     pub tips: bool,
 }
 
@@ -107,8 +123,21 @@ impl Default for State {
             context: None,
             context_link: None,
             context_code: None,
+            context_rich: None,
+            context_word: false,
+            pending_word_context: false,
             selection: None,
             hovered_link: None,
+            pan_mode: false,
+            command_held: false,
+            history_menu: None,
+            pill_dismissed: false,
+            pill_copied: false,
+            pill_copy_ticket: 0,
+            pill_pointer: std::cell::Cell::new(None),
+            lookup_window_point: std::cell::Cell::new(None),
+            selecting: std::cell::Cell::new(false),
+            shift_held: false,
             tips: false,
         }
     }
@@ -123,36 +152,62 @@ impl State {
     }
 }
 
+const BACK_BTN: f32 = 32.;
+
 #[derive(Debug, PartialEq)]
 struct Layout {
     search_width: f32,
     stepper: bool,
+    pan_inline: bool,
+    assistant_inline: bool,
+    forward_inline: bool,
+    share_inline: bool,
     name_width: f32,
 }
 
 fn layout(width: f32, outline: bool, active_search: bool) -> Layout {
+    // Follows Opus Spec §4.1 exact responsive collapse breakpoints (down to 420 pt).
+    let stepper = width >= 860.;
+    let pan_inline = width >= 700.;
+    let assistant_inline = width >= 660.;
+    let forward_inline = width >= 560.;
+    let share_inline = width >= 480.;
+
     let lead = if outline { doc::LEADING } else { 0. };
-    let available = width - (doc::TRAFFIC_LIGHT_ROOM + lead + 8. + 3. * doc::PITCH + doc::END);
-    let mut room = available - doc::NAME_FIRST - doc::NAME_GAP - STEPPER - 10. - 8.;
-    let stepper = room >= doc::PITCH;
-    if !stepper {
-        room += STEPPER + 18.;
-    }
-    let search_width = if active_search && room >= 262. {
+    let history_w = BACK_BTN + if forward_inline { BACK_BTN } else { 0. } + 6.;
+    let right_tools = (if pan_inline { POINTER_SLOT } else { 0. })
+        + doc::PITCH // Pen always stays on the bar
+        + (if assistant_inline { doc::PITCH } else { 0. })
+        + (if share_inline { doc::PITCH } else { 0. })
+        + doc::PITCH; // More always stays on the bar
+    let stepper_w = if stepper { STEPPER + 12. } else { 0. };
+    let fixed =
+        doc::TRAFFIC_LIGHT_ROOM + lead + history_w + right_tools + stepper_w + doc::END + 8.;
+    let room = (width - fixed - doc::NAME_FIRST - doc::NAME_GAP).max(0.);
+
+    let search_width = if width < 760. {
+        doc::PITCH
+    } else if active_search && width >= 1000. && room >= 262. {
         262.
-    } else if room >= 216. {
+    } else if width >= 1120. && room >= 216. {
         216.
+    } else if width >= 1000. && room >= 184. {
+        184.
     } else if room >= 122. {
-        room.min(215.)
+        room.min(184.)
     } else {
         doc::PITCH
     };
-    let after_name = (available - search_width - if stepper { STEPPER + 18. } else { 0. }).max(0.);
+    let after_name = (width - fixed - search_width).max(0.);
     let name_width =
-        (after_name - doc::NAME_GAP.min((after_name - doc::NAME_FIRST).max(0.))).max(0.);
+        (after_name - doc::NAME_GAP.min((after_name - doc::NAME_FIRST).max(0.))).max(80.);
     Layout {
         search_width,
         stepper,
+        pan_inline,
+        assistant_inline,
+        forward_inline,
+        share_inline,
         name_width,
     }
 }
@@ -169,6 +224,9 @@ impl MarkdownWindow {
         }
         if modifiers.intersects(Modifiers::COMMAND | Modifiers::CTRL | Modifiers::ALT)
             || self.export_open()
+            || self.edit.active
+            || self.edit.conflict_sheet
+            || self.edit.pending_leave.is_some()
             || self.chrome.name.is_some()
             || self.chrome.tips
         {
@@ -325,14 +383,15 @@ impl MarkdownWindow {
             }
             Message::JumpTo(i) => {
                 self.chrome.outline_overlay = false;
-                self.geometry
-                    .blocks
-                    .get(i)
-                    .copied()
-                    .flatten()
-                    .map_or_else(Task::none, |(y, _)| self.to_y((y - 24.).max(0.)))
+                if let Some((y, _)) = self.geometry.blocks.get(i).copied().flatten() {
+                    self.push_history();
+                    self.to_y((y - 24.).max(0.))
+                } else {
+                    Task::none()
+                }
             }
             Message::Scrolled(viewport) => {
+                self.chrome.pill_dismissed = true;
                 self.geometry.y = viewport.absolute_offset().y;
                 self.geometry.viewport = viewport.bounds().height;
                 self.geometry.extent =
@@ -374,11 +433,20 @@ impl MarkdownWindow {
                     #[cfg(target_os = "macos")]
                     saving: false,
                 });
-                Task::none()
+                if open {
+                    operation::focus(self.chrome.name_id.clone())
+                } else {
+                    Task::none()
+                }
             }
             Message::CopySource => {
                 self.chrome.context = None;
-                iced::clipboard::write(self.source.clone())
+                let text = if self.edit.is_dirty() || self.edit.active {
+                    self.edit.current_text()
+                } else {
+                    self.source.clone()
+                };
+                iced::clipboard::write(text)
             }
             Message::HoverCode(index) => {
                 if self.chrome.hover_code != index {
@@ -410,9 +478,89 @@ impl MarkdownWindow {
                 Task::none()
             }
             Message::Context(point) => {
+                if point.is_some() {
+                    self.chrome.pill_dismissed = true;
+                    if self.chrome.pending_word_context {
+                        self.chrome.pending_word_context = false;
+                        self.chrome.context_word = true;
+                    } else {
+                        self.chrome.context_word = false;
+                        self.chrome.selection = None;
+                    }
+                } else {
+                    self.chrome.context_word = false;
+                    self.chrome.pending_word_context = false;
+                }
                 self.chrome.context = point;
                 self.chrome.context_link = None;
+                self.chrome.context_rich = None;
                 self.chrome.context_code = point.and_then(|_| self.hovered_code_source());
+                Task::none()
+            }
+            Message::RightClickWord {
+                block,
+                offset,
+                plain,
+            } => {
+                if let Some(existing) = &self.chrome.selection
+                    && existing.block == block
+                    && existing.range.contains(&offset)
+                {
+                    self.chrome.pending_word_context = true;
+                    return Task::none();
+                }
+                if let Some(range) = word_range_at(&plain, offset)
+                    && let Some(word) = plain.get(range.clone())
+                    && !word.trim().is_empty()
+                {
+                    self.chrome.selection = Some(Selection {
+                        block,
+                        range,
+                        text: word.to_owned(),
+                    });
+                    self.chrome.pending_word_context = true;
+                }
+                Task::none()
+            }
+            Message::SearchSelected => {
+                self.chrome.context = None;
+                if let Some(sel) = self.chrome.selection.as_ref() {
+                    let query = sel.text.trim().to_owned();
+                    if !query.is_empty() {
+                        self.chrome.search = true;
+                        self.query = query;
+                        self.current = Some(0);
+                        return self.reveal();
+                    }
+                }
+                Task::none()
+            }
+            Message::TogglePan => {
+                self.chrome.pan_mode = !self.chrome.pan_mode;
+                self.chrome.more = false;
+                if self.chrome.pan_mode {
+                    self.chrome.selection = None;
+                }
+                Task::none()
+            }
+            Message::SetPanMode(pan) => {
+                self.chrome.pan_mode = pan;
+                self.chrome.more = false;
+                if pan {
+                    self.chrome.selection = None;
+                }
+                Task::none()
+            }
+            Message::CommandHeld(held) => {
+                self.chrome.command_held = held;
+                Task::none()
+            }
+            Message::PanBy(dx, dy) => operation::scroll_by(
+                self.scroll_id.clone(),
+                scrollable::AbsoluteOffset { x: dx, y: dy },
+            ),
+            Message::HistoryMenu(menu) => {
+                self.chrome.history_menu = menu;
                 Task::none()
             }
             Message::LinkHovered(block, link) => {
@@ -434,10 +582,51 @@ impl MarkdownWindow {
             }
             Message::CodeContext(code) => {
                 self.chrome.context_code = Some(code);
+                self.chrome.context_rich = None;
+                Task::none()
+            }
+            Message::RichContext {
+                source,
+                kind,
+                code_index,
+            } => {
+                self.chrome.context_rich = Some((source, kind, code_index));
+                self.chrome.context_code = None;
                 Task::none()
             }
             Message::TextSelected(selection) => {
                 self.chrome.selection = selection;
+                self.chrome.pill_dismissed = false;
+                self.chrome.pill_copied = false;
+                Task::none()
+            }
+            Message::PillCopy => {
+                let Some(sel) = self.chrome.selection.as_ref() else {
+                    return Task::none();
+                };
+                self.chrome.pill_copied = true;
+                self.chrome.pill_copy_ticket = self.chrome.pill_copy_ticket.wrapping_add(1);
+                let ticket = self.chrome.pill_copy_ticket;
+                let text = sel.text.clone();
+                Task::batch([
+                    iced::clipboard::write(text),
+                    Task::perform(
+                        crate::image::editor::spawn(|| {
+                            std::thread::sleep(std::time::Duration::from_millis(600))
+                        }),
+                        move |_| Message::PillCopiedDone(ticket),
+                    ),
+                ])
+            }
+            Message::PillCopiedDone(ticket) => {
+                if self.chrome.pill_copy_ticket == ticket {
+                    self.chrome.pill_copied = false;
+                    self.chrome.pill_dismissed = true;
+                }
+                Task::none()
+            }
+            Message::ShiftHeld(shift) => {
+                self.chrome.shift_held = shift;
                 Task::none()
             }
             Message::CopySelected => {
@@ -534,43 +723,37 @@ impl MarkdownWindow {
     }
 
     fn name_panel(&self) -> Option<Element<'_, Message>> {
-        let _name = self.chrome.name.as_ref()?;
-        let (folder, _) = crate::rename::folder_labels(&self.path);
-        let mut content = column![
-            text(self.filename()).size(15).font(bar::name_font()),
-            text(folder).size(11)
-        ]
-        .spacing(6);
+        let name = self.chrome.name.as_ref()?;
         #[cfg(target_os = "macos")]
         {
-            content = content
-                .push(
-                    text_input(&crate::fl!("reading-rename-file"), &_name.draft)
-                        .id(self.chrome.name_id.clone())
-                        .size(13)
-                        .on_input_maybe((!_name.saving).then_some(Message::RenameInput))
-                        .on_submit_maybe((!_name.saving).then_some(Message::Rename)),
-                )
-                .push(doc::menu_row(
-                    Icon::Edit,
-                    crate::fl!("reading-rename-confirm"),
-                    "",
-                    (!_name.saving).then_some(Message::Rename),
-                ))
-                .push(doc::menu_row(
-                    Icon::FolderOpen,
-                    crate::fl!("reading-reveal-file"),
-                    "",
-                    Some(Message::RevealFile),
-                ));
+            Some(doc::name_popover_card(
+                &self.path,
+                self.chrome.name_id.clone(),
+                &name.draft,
+                name.saving,
+                Message::RenameInput,
+                Message::Rename,
+                Message::RevealFile,
+            ))
         }
-        Some(
-            container(content)
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = name;
+            let (folder, _) = crate::rename::folder_labels(&self.path);
+            Some(
+                container(
+                    column![
+                        text(self.filename()).size(15).font(bar::name_font()),
+                        text(folder).size(11),
+                    ]
+                    .spacing(6),
+                )
                 .padding(12)
                 .width(Fill)
                 .style(bar::menu_surface)
                 .into(),
-        )
+            )
+        }
     }
 
     pub(super) fn toolbar(&self, width: f32, tabs: bool) -> Element<'_, Message> {
@@ -593,13 +776,28 @@ impl MarkdownWindow {
         });
         let label_width = doc::measure(self.filename(), 15., bar::name_font());
         let room = layout.name_width.min(label_width.max(doc::NAME_FIRST) + 2.);
+        let subtitle_text = if self.edit.is_dirty() {
+            crate::fl!("markdown-edited")
+        } else {
+            word_count(self.counts.0)
+        };
         let name = doc::heading(
             self.filename(),
-            doc::subtitle(word_count(self.counts.0)),
+            doc::subtitle(subtitle_text),
             room,
             Message::Name(self.chrome.name.is_none()),
             self.chrome.name.is_some(),
         );
+        let name: Element<'_, Message> = if self.edit.is_dirty() {
+            let dot = container(space()).width(6).height(6).style(|theme| {
+                container::Style::default()
+                    .background(ui::Scheme::of(theme).primary)
+                    .border(iced::border::rounded(3))
+            });
+            row![dot, name].spacing(6).align_y(Center).into()
+        } else {
+            name
+        };
         let name = popover::anchored_popover(
             name,
             self.name_panel(),
@@ -609,6 +807,77 @@ impl MarkdownWindow {
             true,
             Message::Name(false),
         );
+        let can_back = !self.back.is_empty();
+        let can_forward = !self.forward.is_empty();
+        let back_tip = format!(
+            "{}  {}",
+            crate::fl!("reading-back"),
+            crate::shortcuts::label(Action::Back).unwrap_or_else(|| "⌘[".to_owned())
+        );
+        let forward_tip = format!(
+            "{}  {}",
+            crate::fl!("reading-forward"),
+            crate::shortcuts::label(Action::Forward).unwrap_or_else(|| "⌘]".to_owned())
+        );
+        let history_btn = |sf: &'static str,
+                           fallback: Icon,
+                           enabled: bool,
+                           tip: String,
+                           on_click: Message,
+                           is_back: bool| {
+            let tint = if enabled {
+                bar::SymbolTint::Ink
+            } else {
+                bar::SymbolTint::Disabled
+            };
+            let glyph = bar::sf_symbol(sf, fallback, 13.5, 16, true, tint);
+            let btn = button(container(glyph).center_x(BACK_BTN).center_y(30))
+                .width(BACK_BTN)
+                .height(30)
+                .padding(0)
+                .on_press_maybe(enabled.then_some(on_click))
+                .style(move |theme, status| {
+                    if enabled {
+                        bar::choice_style(theme, status, false)
+                    } else {
+                        button::Style::default()
+                    }
+                });
+            let btn: Element<'_, Message> = if enabled {
+                mouse_area(bar::hover(btn, tip))
+                    .on_right_press(Message::HistoryMenu(Some(is_back)))
+                    .into()
+            } else {
+                btn.into()
+            };
+            popover::anchored_popover(
+                btn,
+                (self.chrome.history_menu == Some(is_back)).then(|| self.history_popover(is_back)),
+                popover::Placement::Name {
+                    bar_bottom: doc::HEIGHT,
+                },
+                true,
+                Message::HistoryMenu(None),
+            )
+        };
+        let back_btn = history_btn(
+            "chevron.left",
+            Icon::ChevronLeft,
+            can_back,
+            back_tip,
+            Message::Back,
+            true,
+        );
+        let forward_btn = layout.forward_inline.then(|| {
+            history_btn(
+                "chevron.right",
+                Icon::ChevronRight,
+                can_forward,
+                forward_tip,
+                Message::Forward,
+                false,
+            )
+        });
         let compact = layout.search_width == doc::PITCH;
         let search = if compact {
             let tool = doc::tool(
@@ -646,24 +915,27 @@ impl MarkdownWindow {
         );
         let more = popover::anchored_popover(
             more,
-            self.chrome.more.then(|| self.more(layout.stepper)),
+            self.chrome.more.then(|| self.more(&layout)),
             popover::Placement::DocumentMore,
             true,
             Message::More(false),
         );
-        let controls = doc::leading(leading)
+        let mut controls = doc::leading(leading).push(back_btn);
+        if let Some(fwd) = forward_btn {
+            controls = controls.push(fwd);
+        }
+        controls = controls
+            .push(space().width(6))
             .push(name)
             .push(space().width(Fill))
             .push(search)
             .push(space().width(Fill));
-        let controls = if layout.stepper {
-            controls
-                .push(space().width(8))
+        if layout.stepper {
+            controls = controls
+                .push(space().width(6))
                 .push(self.stepper(false))
-                .push(space().width(10))
-        } else {
-            controls
-        };
+                .push(space().width(6));
+        }
         #[cfg(target_os = "macos")]
         let (assistant, share, drag) = (
             Message::OpenReadingAssistant,
@@ -672,23 +944,105 @@ impl MarkdownWindow {
         );
         #[cfg(not(target_os = "macos"))]
         let (assistant, share, drag) = (Message::ToggleAssistant, None, None);
-        let controls = controls
-            .push(doc::tool(
+        if layout.pan_inline {
+            let seg_btn = |glyph: Glyph, tip: String, chosen: bool, target: bool| {
+                let face = container(glyph.image_at(doc::SCALE))
+                    .center_x(34)
+                    .center_y(26);
+                bar::hover(
+                    button(face)
+                        .width(34)
+                        .height(26)
+                        .padding(0)
+                        .on_press(Message::SetPanMode(target))
+                        .style(move |t, status| {
+                            let mut s = bar::segment_style(t, status, chosen);
+                            s.border.radius = 7.0.into();
+                            s
+                        }),
+                    tip,
+                )
+            };
+            let pointer_pill = container(
+                row![
+                    seg_btn(
+                        Glyph::Select,
+                        crate::fl!("markup-tool-select"),
+                        !self.chrome.pan_mode,
+                        false
+                    ),
+                    seg_btn(
+                        Glyph::Hand,
+                        crate::fl!("reading-move-page"),
+                        self.chrome.pan_mode,
+                        true
+                    ),
+                ]
+                .align_y(Center),
+            )
+            .padding(1)
+            .height(28)
+            .align_y(Center)
+            .style(|t| {
+                doc::field(t).border(
+                    iced::border::rounded(8.)
+                        .width(1.)
+                        .color(bar::search_outline(t)),
+                )
+            });
+            controls = controls
+                .push(space().width(3))
+                .push(pointer_pill)
+                .push(space().width(3));
+        }
+        let edit_key =
+            crate::shortcuts::label(Action::EditMarkdown).unwrap_or_else(|| "⌥⌘E".to_owned());
+        controls = controls.push(doc::tool(
+            Glyph::Pen,
+            format!("{}  {}", crate::fl!("markdown-edit"), edit_key),
+            Some(Message::ToggleEdit),
+            self.edit.active,
+            doc::PITCH,
+        ));
+        if layout.assistant_inline {
+            controls = controls.push(doc::tool(
                 Glyph::Assistant,
                 crate::fl!("assistant-title"),
                 Some(assistant),
                 self.assistant_shown,
                 doc::PITCH,
-            ))
-            .push(doc::tool(
+            ));
+        }
+        if layout.share_inline {
+            controls = controls.push(doc::tool(
                 Glyph::Share,
                 crate::fl!("menu-share"),
                 share,
                 false,
                 doc::PITCH,
-            ))
-            .push(more);
+            ));
+        }
+        controls = controls.push(more);
         doc::bar(controls, drag, self.geometry.y > 0. && !tabs)
+    }
+
+    fn history_popover(&self, is_back: bool) -> Element<'_, Message> {
+        let stack = if is_back { &self.back } else { &self.forward };
+        let mut items = column![];
+        for (idx, entry) in stack.iter().rev().take(10).enumerate() {
+            let actual_index = stack.len() - 1 - idx;
+            items = items.push(doc::menu_row(
+                if is_back {
+                    Icon::ChevronLeft
+                } else {
+                    Icon::ChevronRight
+                },
+                entry.label.clone(),
+                "",
+                Some(Message::JumpHistory(is_back, actual_index)),
+            ));
+        }
+        doc::menu(items)
     }
 
     pub(super) fn search_accepts_return(&self) -> bool {
@@ -805,7 +1159,7 @@ impl MarkdownWindow {
         let edit: Element<'_, Message> = if let Some(draft) = &self.chrome.font_draft {
             text_input("", draft)
                 .id(self.chrome.font_id.clone())
-                .width(21)
+                .width(22)
                 .align_x(Center)
                 .size(size)
                 .font(digit_font)
@@ -831,15 +1185,19 @@ impl MarkdownWindow {
             container(
                 row![
                     edit,
-                    text(crate::fl!("reading-point-unit"))
-                        .size(if menu { 11. } else { 10.5 })
-                        .style(|t| text::Style {
-                            color: Some(bar::field_hint(t))
-                        })
+                    container(
+                        text(crate::fl!("reading-point-unit"))
+                            .size(if menu { 11. } else { 10.5 })
+                            .style(|t| text::Style {
+                                color: Some(bar::field_hint(t))
+                            })
+                    )
+                    .padding(iced::Padding::default().top(1.))
                 ]
+                .spacing(3)
                 .align_y(Center),
             )
-            .center_x(34),
+            .center_x(42),
             crate::fl!("reading-text-size-tip"),
         );
         let step = |higher| {
@@ -914,13 +1272,87 @@ impl MarkdownWindow {
         }
     }
 
-    fn more(&self, inline_stepper: bool) -> Element<'_, Message> {
+    fn more(&self, layout: &Layout) -> Element<'_, Message> {
         let mut items = column![];
-        if !inline_stepper {
+        if !layout.stepper {
             items = items
                 .push(doc::menu_label(crate::fl!("reading-text-size")))
                 .push(self.stepper(true))
                 .push(space().height(6));
+        }
+        if !layout.pan_inline || !layout.assistant_inline || !layout.share_inline {
+            if !layout.pan_inline {
+                let cursor_tint = if !self.chrome.pan_mode {
+                    bar::SymbolTint::Active
+                } else {
+                    bar::SymbolTint::Ink
+                };
+                let hand_tint = if self.chrome.pan_mode {
+                    bar::SymbolTint::Active
+                } else {
+                    bar::SymbolTint::Ink
+                };
+                let pointer_seg = container(row![
+                    doc::segment(
+                        row![
+                            bar::sf_symbol(
+                                "cursorarrow",
+                                Icon::ArrowSelector,
+                                12.0,
+                                14,
+                                false,
+                                cursor_tint
+                            ),
+                            text(crate::fl!("reading-pointer-cursor")).size(11.5)
+                        ]
+                        .spacing(5)
+                        .align_y(Center),
+                        !self.chrome.pan_mode,
+                        Message::SetPanMode(false),
+                    ),
+                    doc::segment(
+                        row![
+                            bar::sf_symbol("hand.raised", Icon::Resize, 12.0, 14, false, hand_tint),
+                            text(crate::fl!("reading-pointer-hand")).size(11.5)
+                        ]
+                        .spacing(5)
+                        .align_y(Center),
+                        self.chrome.pan_mode,
+                        Message::SetPanMode(true),
+                    ),
+                ])
+                .padding(2)
+                .style(doc::field);
+                items = items
+                    .push(doc::menu_label(crate::fl!("reading-pointer")))
+                    .push(pointer_seg)
+                    .push(space().height(6));
+            }
+            if !layout.assistant_inline {
+                #[cfg(target_os = "macos")]
+                let assistant_msg = Message::OpenReadingAssistant;
+                #[cfg(not(target_os = "macos"))]
+                let assistant_msg = Message::ToggleAssistant;
+                items = items.push(doc::menu_row(
+                    Icon::ChatBubble,
+                    crate::fl!("assistant-title"),
+                    "",
+                    Some(assistant_msg),
+                ));
+            }
+            if !layout.share_inline {
+                #[cfg(target_os = "macos")]
+                let share_msg = Some(Message::Share);
+                #[cfg(not(target_os = "macos"))]
+                let share_msg = None;
+                items = items.push(doc::menu_row(
+                    Icon::Upload,
+                    crate::fl!("reading-share"),
+                    "",
+                    share_msg,
+                ));
+            }
+            items = items.push(doc::divider());
         }
         let width = container(row![
             doc::segment(
@@ -944,10 +1376,11 @@ impl MarkdownWindow {
         ])
         .padding(2)
         .style(doc::field);
-        let has_text = !self.items.is_empty();
+        let has_text = self.has_content();
         let inspector_key = crate::shortcuts::label(Action::Inspector).unwrap_or_default();
         let export_key = crate::shortcuts::label(Action::Export).unwrap_or_default();
         let print_key = crate::shortcuts::label(Action::Print).unwrap_or_default();
+        let settings_key = crate::shortcuts::label(Action::Settings).unwrap_or_default();
         doc::menu(
             items
                 .push(doc::menu_label(crate::fl!("reading-width-label")))
@@ -978,12 +1411,18 @@ impl MarkdownWindow {
                     &print_key,
                     has_text.then_some(Message::Print),
                 ))
-                .push(doc::divider())
                 .push(doc::menu_row(
                     Icon::Lightbulb,
                     crate::fl!("reading-cove-tips"),
                     "",
                     Some(Message::Tips(true)),
+                ))
+                .push(doc::divider())
+                .push(doc::menu_row(
+                    Icon::Settings,
+                    crate::fl!("menu-settings"),
+                    &settings_key,
+                    Some(Message::OpenSettings),
                 )),
         )
     }
@@ -1034,10 +1473,14 @@ impl MarkdownWindow {
             };
             let label = bar::fit_name(&label, |s| doc::measure(s, 13., font) <= 192. - indent);
             button(
-                text(label)
-                    .size(13)
-                    .font(font)
-                    .wrapping(text::Wrapping::None),
+                container(
+                    text(label)
+                        .size(13)
+                        .font(font)
+                        .wrapping(text::Wrapping::None),
+                )
+                .height(Fill)
+                .align_y(Center),
             )
             .on_press(Message::JumpTo(i))
             .width(Fill)
@@ -1070,53 +1513,198 @@ impl MarkdownWindow {
         }
     }
 
+    pub(super) fn selection_pill_visible(&self) -> bool {
+        self.selection_pill_enabled
+            && !self.chrome.selecting.get()
+            && !self.chrome.pill_dismissed
+            && self.chrome.context.is_none()
+            && self.chrome.name.is_none()
+            && !self.chrome.more
+            && !self.chrome.tips
+            && !self.export_open()
+            && self
+                .chrome
+                .selection
+                .as_ref()
+                .is_some_and(|s| !s.text.trim().is_empty())
+    }
+
+    pub(super) fn markdown_pill_overlay<'a>(
+        &'a self,
+        viewport_width: f32,
+        side_pad: f32,
+        column_width: f32,
+    ) -> Option<Element<'a, Message>> {
+        use crate::ui::selection_pill::{self, PillAction, PillGlyph, PlacementInput};
+        if !self.selection_pill_visible() {
+            return None;
+        }
+        let sel = self.chrome.selection.as_ref()?;
+        let mut actions = vec![PillAction {
+            glyph: if self.chrome.pill_copied {
+                PillGlyph::CopiedCheck
+            } else {
+                PillGlyph::Icon(Icon::ContentCopy)
+            },
+            tip: "Copy ⌘C".to_owned(),
+            on_press: Message::PillCopy,
+        }];
+        #[cfg(target_os = "macos")]
+        actions.push(PillAction {
+            glyph: PillGlyph::Icon(Icon::Search),
+            tip: "Look Up ⌃⌘D".to_owned(),
+            on_press: Message::LookUpSelected,
+        });
+        if let Some(url) = selection_pill::single_bare_url(&sel.text) {
+            actions.push(PillAction {
+                glyph: PillGlyph::Icon(Icon::OpenInNew),
+                tip: "Open Link".to_owned(),
+                on_press: Message::LinkClicked(url),
+            });
+        }
+        let vp_h = self.geometry.viewport.max(320.0);
+        let pointer = self.chrome.pill_pointer.get();
+        // Markdown lays out `container(document).max_width(width).width(Fill)` inside
+        // `page` padded by `side_pad`, so the text column starts at `side_pad` and
+        // ends at `side_pad + column_width` (leaving real right-margin room whenever
+        // `viewport_width > side_pad + column_width + 40`).
+        let col_left = side_pad.max(16.0);
+        let col_right = (col_left + column_width).min(viewport_width - 16.0);
+        let anchor_y = pointer
+            .map(|p| p.y.clamp(24.0, (vp_h - 48.0).max(24.0)))
+            .unwrap_or(120.0);
+        let anchor_x = pointer
+            .map(|p| p.x.clamp(col_left, col_right))
+            .unwrap_or((col_left + col_right) * 0.5);
+        let line = iced::Rectangle::new(
+            iced::Point::new(col_left, (anchor_y - 10.0).max(8.0)),
+            iced::Size::new((anchor_x - col_left).clamp(40.0, column_width), 20.0),
+        );
+        let placement = selection_pill::place(PlacementInput {
+            first_line: line,
+            last_line: line,
+            viewport: iced::Rectangle::new(
+                iced::Point::ORIGIN,
+                iced::Size::new(viewport_width, vp_h),
+            ),
+            column_right: col_right,
+            margin_edge: viewport_width,
+            button_count: actions.len(),
+            pointer,
+        });
+        let right_at = pointer.unwrap_or(iced::Point::new(placement.bounds.x, placement.bounds.y));
+        Some(selection_pill::overlay(
+            placement,
+            actions,
+            self.chrome.shift_held,
+            Some(Message::Context(Some(right_at))),
+        ))
+    }
+
     pub(super) fn with_context<'a>(&'a self, page: Element<'a, Message>) -> Element<'a, Message> {
-        let page = Element::new(ui::bound::Bound::new((), page).observe(move |event, _, _| {
-            if matches!(
-                event,
-                iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left))
-            ) && self.chrome.selection.is_some()
-            {
-                return Some((Message::TextSelected(None), false));
-            }
-            #[cfg(target_os = "macos")]
-            if matches!(
-                event,
-                iced::Event::Mouse(iced::mouse::Event::ButtonPressed(
-                    iced::mouse::Button::Other(winit::platform::force_click::BUTTON)
-                ))
-            ) && self.chrome.selection.is_some()
-            {
-                return Some((Message::LookUpSelected, true));
-            }
-            None
-        }));
+        let page = Element::new(ui::bound::Bound::new((), page).observe(
+            move |event, cursor, bounds| {
+                if matches!(
+                    event,
+                    iced::Event::Mouse(iced::mouse::Event::ButtonPressed(
+                        iced::mouse::Button::Left
+                    ))
+                ) && cursor.is_over(bounds)
+                {
+                    self.chrome.selecting.set(true);
+                }
+                if let Some(pos) = cursor.position_in(bounds)
+                    && matches!(
+                        event,
+                        iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                            iced::mouse::Button::Left
+                        ))
+                    )
+                {
+                    self.chrome.selecting.set(false);
+                    self.chrome.pill_pointer.set(Some(pos));
+                    self.chrome.lookup_window_point.set(Some((
+                        f64::from(bounds.x + pos.x),
+                        f64::from(bounds.y + pos.y),
+                    )));
+                } else if matches!(
+                    event,
+                    iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                        iced::mouse::Button::Left
+                    ))
+                ) {
+                    self.chrome.selecting.set(false);
+                }
+                if let iced::Event::Keyboard(iced::keyboard::Event::ModifiersChanged(mods)) = event
+                {
+                    let shift = mods.shift();
+                    if shift != self.chrome.shift_held {
+                        return Some((Message::ShiftHeld(shift), false));
+                    }
+                    // Bare Command pans; Control+Command (Look Up ⌃⌘D) or Option+Command must not.
+                    let cmd = mods.command() && !mods.control() && !mods.alt();
+                    if cmd != self.chrome.command_held {
+                        return Some((Message::CommandHeld(cmd), false));
+                    }
+                }
+                if matches!(
+                    event,
+                    iced::Event::Mouse(iced::mouse::Event::ButtonPressed(
+                        iced::mouse::Button::Left
+                    ))
+                ) && self.chrome.selection.is_some()
+                {
+                    return Some((Message::TextSelected(None), false));
+                }
+                #[cfg(target_os = "macos")]
+                if matches!(
+                    event,
+                    iced::Event::Mouse(iced::mouse::Event::ButtonPressed(
+                        iced::mouse::Button::Other(winit::platform::force_click::BUTTON)
+                    ))
+                ) && self.chrome.selection.is_some()
+                {
+                    return Some((Message::LookUpSelected, true));
+                }
+                None
+            },
+        ));
         doc::with_context(
             page,
             self.chrome.context,
             || {
                 let mut items = column![];
                 if let Some(selection) = &self.chrome.selection {
+                    let excerpt: String = selection.text.chars().take(20).collect();
+                    let excerpt = if selection.text.chars().count() > 20 {
+                        format!("{excerpt}…")
+                    } else {
+                        excerpt
+                    };
                     items = items.push(doc::menu_row(
                         Icon::ContentCopy,
                         crate::fl!("reading-copy"),
-                        "",
+                        "⌘C",
                         Some(Message::CopySelected),
                     ));
                     #[cfg(target_os = "macos")]
                     {
-                        let excerpt: String = selection.text.chars().take(20).collect();
-                        let excerpt = if selection.text.chars().count() > 20 {
-                            format!("{excerpt}…")
-                        } else {
-                            excerpt
-                        };
                         items = items.push(doc::menu_row(
                             Icon::Search,
-                            crate::fl!("pdf-look-up", text = excerpt),
-                            "",
+                            crate::fl!("pdf-look-up", text = excerpt.clone()),
+                            "⌃⌘D",
                             Some(Message::LookUpSelected),
                         ));
+                    }
+                    items = items.push(doc::menu_row(
+                        Icon::Search,
+                        format!("Search “{excerpt}”"),
+                        "",
+                        Some(Message::SearchSelected),
+                    ));
+                    // Right-clicking directly on a word shows the focused word menu only.
+                    if self.chrome.context_word && self.chrome.context_link.is_none() {
+                        return doc::menu(items);
                     }
                 }
                 if let Some(link) = &self.chrome.context_link {
@@ -1135,7 +1723,39 @@ impl MarkdownWindow {
                         ))
                         .push(doc::divider());
                 }
-                if let Some(code) = &self.chrome.context_code {
+                if let Some((source, kind, code_index)) = &self.chrome.context_rich {
+                    match kind {
+                        super::rich::RichKind::Mermaid => {
+                            items = items.push(doc::menu_row(
+                                Icon::ContentCopy,
+                                "Copy Diagram Source",
+                                "",
+                                Some(Message::CopyBlock(source.clone())),
+                            ));
+                            if let Some(index) = *code_index {
+                                let label = if self.rich_show_source.contains(&index) {
+                                    "Show Diagram"
+                                } else {
+                                    "Show Source"
+                                };
+                                items = items.push(doc::menu_row(
+                                    Icon::Edit,
+                                    label,
+                                    "",
+                                    Some(Message::ToggleMermaidSource(index)),
+                                ));
+                            }
+                        }
+                        super::rich::RichKind::Math => {
+                            items = items.push(doc::menu_row(
+                                Icon::ContentCopy,
+                                "Copy LaTeX",
+                                "",
+                                Some(Message::CopyBlock(source.clone())),
+                            ));
+                        }
+                    }
+                } else if let Some(code) = &self.chrome.context_code {
                     items = items.push(doc::menu_row(
                         Icon::ContentCopy,
                         crate::fl!("reading-copy-code"),
@@ -1147,7 +1767,7 @@ impl MarkdownWindow {
                 let share = Some(Message::Share);
                 #[cfg(not(target_os = "macos"))]
                 let share = None;
-                let has_text = !self.items.is_empty();
+                let has_text = self.has_content();
                 if self.chrome.selection.is_none() {
                     items = items.push(doc::menu_row(
                         Icon::ContentCopy,
@@ -1179,7 +1799,7 @@ impl MarkdownWindow {
                         ))
                         .push(doc::divider())
                         .push(doc::menu_row(
-                            Icon::FileExport,
+                            Icon::Upload,
                             crate::fl!("reading-share"),
                             "",
                             share,
@@ -1198,11 +1818,13 @@ impl MarkdownWindow {
 
     #[cfg(target_os = "macos")]
     pub(super) fn look_up_selected(&mut self) -> Task<Message> {
+        self.chrome.pill_dismissed = true;
         let position = self
             .chrome
             .context
             .take()
             .map(|point| (f64::from(point.x), f64::from(point.y)))
+            .or_else(|| self.chrome.lookup_window_point.get())
             .or_else(crate::lookup_macos::pointer_in_key_window);
         if let Some((text, position)) = self.chrome.selection.as_ref().zip(position) {
             crate::lookup_macos::show(&text.text, position, f64::from(self.font_size));
@@ -1218,27 +1840,533 @@ impl MarkdownWindow {
         Task::none()
     }
 
-    pub(super) fn with_tips<'a>(&self, base: Element<'a, Message>) -> Element<'a, Message> {
-        if self.chrome.tips {
-            let content = container(
+    pub(super) fn edit_strip(&self, width: f32) -> Element<'_, Message> {
+        use super::edit::EditPane;
+        let dirty = self.edit.is_dirty();
+        let status_label = if self.edit.saving {
+            crate::fl!("markdown-saving")
+        } else if dirty {
+            crate::fl!("markdown-edited")
+        } else {
+            crate::fl!("markdown-saved")
+        };
+        let left = row![
+            text(crate::fl!("markdown-editing"))
+                .size(12)
+                .font(iced::Font {
+                    weight: iced::font::Weight::Semibold,
+                    ..ui::font::TEXT
+                })
+                .style(|t| text::Style {
+                    color: Some(bar::ink(t)),
+                }),
+            text(status_label).size(12).style(|t| text::Style {
+                color: Some(bar::paper_hint(t)),
+            }),
+        ]
+        .spacing(8)
+        .align_y(Center);
+
+        let allow_split = width >= 900.0;
+        let effective_pane = if !allow_split && self.edit.pane == EditPane::Split {
+            EditPane::Source
+        } else {
+            self.edit.pane
+        };
+        let mut segs = row![].spacing(2).align_y(Center);
+        let seg = |label: String, pane: EditPane| {
+            let active = effective_pane == pane;
+            button(container(text(label).size(11.5)).center_x(64).center_y(24))
+                .width(64)
+                .height(24)
+                .padding(0)
+                .on_press(Message::SetEditPane(pane))
+                .style(move |t, status| bar::segment_style(t, status, active))
+        };
+        segs = segs.push(seg(crate::fl!("markdown-source"), EditPane::Source));
+        if allow_split {
+            segs = segs.push(seg(crate::fl!("markdown-split"), EditPane::Split));
+        }
+        segs = segs.push(seg(crate::fl!("markdown-preview"), EditPane::Preview));
+        let switcher = container(segs).padding(2).style(|t| {
+            let s = ui::Scheme::of(t);
+            container::Style::default()
+                .background(s.tab_well)
+                .border(iced::border::rounded(8))
+        });
+
+        let done_btn = button(container(text(crate::fl!("reading-done")).size(12)).center_y(24))
+            .height(24)
+            .padding([0, 10])
+            .on_press(Message::ToggleEdit)
+            .style(|t, status| bar::menu_row_style(t, status, false));
+
+        let can_save = dirty && !self.edit.saving;
+        let save_btn = bar::hover(
+            button(
+                container(text(crate::fl!("menu-save")).size(12).font(iced::Font {
+                    weight: iced::font::Weight::Semibold,
+                    ..ui::font::TEXT
+                }))
+                .center_y(24),
+            )
+            .height(24)
+            .padding([0, 12])
+            .on_press_maybe(can_save.then_some(Message::SaveEdit))
+            .style(move |t, status| {
+                let s = ui::Scheme::of(t);
+                let (bg, fg) = if !can_save {
+                    (s.tool_sel, s.disabled)
+                } else {
+                    match status {
+                        button::Status::Hovered => (s.filled_hover, s.on_filled),
+                        button::Status::Pressed => (s.filled_pressed, s.on_filled),
+                        _ => (s.filled, s.on_filled),
+                    }
+                };
+                button::Style {
+                    background: Some(bg.into()),
+                    text_color: fg,
+                    border: iced::border::rounded(7),
+                    ..button::Style::default()
+                }
+            }),
+            format!(
+                "{}  {}",
+                crate::fl!("menu-save"),
+                crate::shortcuts::label(Action::Save).unwrap_or_else(|| "⌘S".to_owned())
+            ),
+        );
+
+        let right = row![done_btn, save_btn].spacing(6).align_y(Center);
+        let strip = container(
+            row![
+                left,
+                space().width(Fill),
+                switcher,
+                space().width(Fill),
+                right
+            ]
+            .align_y(Center),
+        )
+        .width(Fill)
+        .height(36)
+        .padding([0, 14])
+        .align_y(Center)
+        .style(|t| {
+            let s = ui::Scheme::of(t);
+            container::Style::default()
+                .background(s.chrome)
+                .border(iced::Border {
+                    color: s.outline_variant,
+                    width: 0.0,
+                    radius: 0.0.into(),
+                })
+        });
+        column![
+            strip,
+            container(space()).width(Fill).height(1).style(
+                |t| container::Style::default().background(ui::Scheme::of(t).outline_variant)
+            )
+        ]
+        .into()
+    }
+
+    pub(super) fn external_change_banner(&self) -> Element<'_, Message> {
+        let banner_text = crate::fl!("file-changed-banner", file = self.filename());
+        let show_theirs =
+            button(container(text(crate::fl!("file-show-theirs")).size(12)).center_y(24))
+                .height(24)
+                .padding([0, 10])
+                .on_press(Message::ShowTheirVersion(false))
+                .style(|t, status| bar::choice_style(t, status, false));
+        let keep = button(container(text(crate::fl!("file-keep-editing")).size(12)).center_y(24))
+            .height(24)
+            .padding([0, 10])
+            .on_press(Message::KeepEditing)
+            .style(|t, status| bar::choice_style(t, status, false));
+        container(
+            row![
+                text(banner_text).size(12.5).style(|t| text::Style {
+                    color: Some(ui::Scheme::of(t).on_surface),
+                }),
+                space().width(Fill),
+                show_theirs,
+                keep,
+            ]
+            .spacing(8)
+            .align_y(Center),
+        )
+        .width(Fill)
+        .height(38)
+        .padding([0, 14])
+        .align_y(Center)
+        .style(|t| {
+            let s = ui::Scheme::of(t);
+            container::Style::default()
+                .background(s.secondary_container)
+                .border(iced::Border {
+                    color: s.outline_variant,
+                    width: 1.0,
+                    radius: 0.0.into(),
+                })
+        })
+        .into()
+    }
+
+    pub(super) fn edit_body<'a>(&'a self, theme: &Theme, width: f32) -> Element<'a, Message> {
+        use super::edit::{EditPane, HighlightSettings, MarkdownHighlighter, format_token};
+        let pane = if width < 900.0 && self.edit.pane == EditPane::Split {
+            EditPane::Source
+        } else {
+            self.edit.pane
+        };
+        if pane == EditPane::Preview {
+            return self.document(theme, width);
+        }
+        let editor_font_size = (f32::from(self.font_size) * 0.875).clamp(11.0, 28.0);
+        let hl_settings = HighlightSettings::from_theme(theme);
+        let editor = iced::widget::text_editor(&self.edit.content)
+            .id(self.edit.editor_id.clone())
+            .font(iced::Font::MONOSPACE)
+            .size(editor_font_size)
+            .line_height(iced::widget::text::LineHeight::Relative(1.55))
+            .height(Fill)
+            .padding(iced::Padding {
+                top: 24.0,
+                right: 32.0,
+                bottom: 32.0,
+                left: 32.0,
+            })
+            .on_action(Message::EditAction)
+            .highlight_with::<MarkdownHighlighter>(hl_settings, format_token)
+            .style(|t, _| {
+                let s = ui::Scheme::of(t);
+                iced::widget::text_editor::Style {
+                    background: s.surface_container_low.into(),
+                    border: iced::Border::default(),
+                    placeholder: s.hint,
+                    value: s.on_surface,
+                    selection: s.selection,
+                }
+            });
+        let source_col = if self.full_width || pane == EditPane::Split {
+            container(editor).width(Fill).height(Fill).style(|t| {
+                container::Style::default().background(ui::Scheme::of(t).surface_container_low)
+            })
+        } else {
+            let max_w = (super::MAX_WIDTH * self.zoom() + 64.0).min(width);
+            container(container(editor).max_width(max_w).width(Fill).height(Fill))
+                .width(Fill)
+                .height(Fill)
+                .center_x(Fill)
+                .style(|t| {
+                    container::Style::default().background(ui::Scheme::of(t).surface_container_low)
+                })
+        };
+        if pane == EditPane::Split {
+            let half = ((width - 1.0) * 0.5).max(240.0);
+            let divider = container(space()).width(1).height(Fill).style(|t| {
+                container::Style::default().background(ui::Scheme::of(t).outline_variant)
+            });
+            row![
+                container(source_col)
+                    .width(iced::Length::FillPortion(1))
+                    .height(Fill),
+                divider,
+                container(self.document(theme, half))
+                    .width(iced::Length::FillPortion(1))
+                    .height(Fill),
+            ]
+            .height(Fill)
+            .into()
+        } else {
+            source_col.into()
+        }
+    }
+
+    pub(super) fn with_edit_sheets<'a>(
+        &'a self,
+        base: Element<'a, Message>,
+    ) -> Element<'a, Message> {
+        let sheet_card = |title: String, detail: String, actions: Element<'a, Message>| {
+            let card = container(
                 column![
-                    text(crate::fl!("reading-cove-tips"))
-                        .size(18)
-                        .font(bar::name_font()),
-                    text(crate::fl!("reading-markdown-tips")).size(13),
-                    doc::menu_row(
-                        Icon::Close,
-                        crate::fl!("reading-done"),
-                        "",
-                        Some(Message::Tips(false))
-                    ),
+                    text(title)
+                        .size(16)
+                        .font(iced::Font {
+                            weight: iced::font::Weight::Semibold,
+                            ..ui::font::TEXT
+                        })
+                        .style(|t| text::Style {
+                            color: Some(ui::Scheme::of(t).on_surface),
+                        }),
+                    text(detail).size(13).style(|t| text::Style {
+                        color: Some(ui::Scheme::of(t).on_surface_variant),
+                    }),
+                    space().height(8),
+                    actions,
                 ]
                 .spacing(8),
             )
-            .width(310)
-            .padding(12)
-            .style(bar::menu_surface);
-            stack![base, container(content).center_x(Fill).center_y(Fill)].into()
+            .width(420)
+            .padding(20)
+            .style(|t| {
+                let s = ui::Scheme::of(t);
+                container::Style::default()
+                    .background(s.menu)
+                    .border(iced::border::rounded(14).width(1).color(s.outline_variant))
+                    .shadow(iced::Shadow {
+                        color: iced::Color::from_rgba8(0, 0, 0, if s.dark { 0.45 } else { 0.22 }),
+                        offset: iced::Vector::new(0.0, 12.0),
+                        blur_radius: 32.0,
+                    })
+            });
+            container(iced::widget::opaque(card))
+                .width(Fill)
+                .height(Fill)
+                .center_x(Fill)
+                .center_y(Fill)
+                .style(|t| {
+                    let dark = ui::Scheme::of(t).dark;
+                    container::Style::default().background(iced::Color::from_rgba8(
+                        0,
+                        0,
+                        0,
+                        if dark { 0.45 } else { 0.25 },
+                    ))
+                })
+        };
+
+        let filled_btn = |label: String, msg: Message| {
+            button(
+                container(text(label).size(13).font(iced::Font {
+                    weight: iced::font::Weight::Semibold,
+                    ..ui::font::TEXT
+                }))
+                .center_y(30),
+            )
+            .height(30)
+            .padding([0, 14])
+            .on_press(msg)
+            .style(|t, status| {
+                let s = ui::Scheme::of(t);
+                let bg = match status {
+                    button::Status::Hovered => s.filled_hover,
+                    button::Status::Pressed => s.filled_pressed,
+                    _ => s.filled,
+                };
+                button::Style {
+                    background: Some(bg.into()),
+                    text_color: s.on_filled,
+                    border: iced::border::rounded(8),
+                    ..button::Style::default()
+                }
+            })
+        };
+
+        let plain_btn = |label: String, msg: Message| {
+            button(container(text(label).size(13)).center_y(30))
+                .height(30)
+                .padding([0, 12])
+                .on_press(msg)
+                .style(|t, status| {
+                    let s = ui::Scheme::of(t);
+                    let bg = match status {
+                        button::Status::Hovered => s.hover,
+                        button::Status::Pressed => s.pressed,
+                        _ => iced::Color::TRANSPARENT,
+                    };
+                    button::Style {
+                        background: Some(bg.into()),
+                        text_color: s.on_surface,
+                        border: iced::border::rounded(8).width(1).color(s.outline),
+                        ..button::Style::default()
+                    }
+                })
+        };
+
+        if self.edit.confirm_show_theirs {
+            let sheet = sheet_card(
+                format!("Discard your changes to “{}”?", self.filename()),
+                "Loading the version from disk will discard the edits you haven’t saved yet."
+                    .to_owned(),
+                row![
+                    space().width(Fill),
+                    plain_btn(crate::fl!("common-cancel"), Message::DismissConflict),
+                    filled_btn(
+                        crate::fl!("file-show-theirs"),
+                        Message::ShowTheirVersion(true),
+                    ),
+                ]
+                .spacing(8)
+                .align_y(Center)
+                .into(),
+            );
+            return stack![base, sheet].into();
+        }
+        if self.edit.conflict_sheet {
+            let sheet = sheet_card(
+                crate::fl!("file-changed-elsewhere", file = self.filename()),
+                "Cove kept that file untouched so nothing is lost. You can save your version as a copy or view their version."
+                    .to_owned(),
+                row![
+                    plain_btn(crate::fl!("common-cancel"), Message::DismissConflict),
+                    space().width(Fill),
+                    plain_btn(
+                        crate::fl!("file-show-theirs"),
+                        Message::ShowTheirVersion(false),
+                    ),
+                    filled_btn(crate::fl!("file-save-copy"), Message::SaveAsCopy),
+                ]
+                .spacing(8)
+                .align_y(Center)
+                .into(),
+            );
+            return stack![base, sheet].into();
+        }
+        if self.edit.pending_leave.is_some() {
+            let sheet = sheet_card(
+                format!(
+                    "Do you want to save the changes you made to “{}”?",
+                    self.filename()
+                ),
+                "Your changes will be lost if you don’t save them.".to_owned(),
+                row![
+                    plain_btn(
+                        "Don’t Save".to_owned(),
+                        Message::LeaveDecision(super::LeaveChoice::DontSave),
+                    ),
+                    space().width(Fill),
+                    plain_btn(
+                        crate::fl!("common-cancel"),
+                        Message::LeaveDecision(super::LeaveChoice::Cancel),
+                    ),
+                    filled_btn(
+                        crate::fl!("menu-save"),
+                        Message::LeaveDecision(super::LeaveChoice::Save),
+                    ),
+                ]
+                .spacing(8)
+                .align_y(Center)
+                .into(),
+            );
+            return stack![base, sheet].into();
+        }
+        base
+    }
+
+    pub(super) fn with_tips<'a>(&self, base: Element<'a, Message>) -> Element<'a, Message> {
+        if self.chrome.tips {
+            let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(
+                |t: &iced::Theme| {
+                    container::Style::default().background(if t.extended_palette().is_dark {
+                        iced::Color::BLACK.scale_alpha(0.48)
+                    } else {
+                        iced::Color::BLACK.scale_alpha(0.28)
+                    })
+                },
+            ))
+            .on_press(Message::Tips(false));
+            let badge = container(ui::icon(Icon::Lightbulb, 18).style(|t| text::Style {
+                color: Some(bar::accent(t)),
+            }))
+            .center_x(30)
+            .center_y(30)
+            .style(|t| {
+                container::Style::default()
+                    .background(bar::document::selected(t))
+                    .border(iced::border::rounded(15))
+            });
+            let done = button(
+                container(
+                    text(crate::fl!("reading-done"))
+                        .size(13)
+                        .font(bar::name_font()),
+                )
+                .center_y(28.),
+            )
+            .height(28)
+            .padding([0, 18])
+            .style(|t, status| button::Style {
+                background: Some(bar::cta_fill(t, status).into()),
+                text_color: bar::cta_ink(t),
+                border: iced::border::rounded(8),
+                ..Default::default()
+            })
+            .on_press(Message::Tips(false));
+            let card = container(
+                column![
+                    row![
+                        badge,
+                        column![
+                            text(crate::fl!("reading-cove-tips"))
+                                .size(17)
+                                .font(bar::name_font())
+                                .style(|t| text::Style {
+                                    color: Some(bar::title(t)),
+                                }),
+                            text(crate::fl!("tips-subtitle"))
+                                .size(12)
+                                .style(|t| text::Style {
+                                    color: Some(bar::paper_hint(t)),
+                                }),
+                        ]
+                        .spacing(1),
+                    ]
+                    .spacing(12)
+                    .align_y(Center),
+                    scrollable(
+                        container(
+                            text(crate::fl!("reading-markdown-tips"))
+                                .size(13)
+                                .line_height(1.55)
+                                .style(|t| text::Style {
+                                    color: Some(bar::ink(t)),
+                                }),
+                        )
+                        .width(Fill)
+                        .padding([12, 14])
+                        .style(|t| {
+                            container::Style::default()
+                                .background(ui::Scheme::of(t).chrome)
+                                .border(iced::border::rounded(10))
+                        }),
+                    )
+                    .height(iced::Length::Shrink),
+                    container(done).align_right(Fill),
+                ]
+                .spacing(14),
+            )
+            .width(560)
+            .max_height(640)
+            .padding([18, 22])
+            .style(|t| {
+                let surface = bar::menu_surface(t);
+                container::Style {
+                    border: iced::border::rounded(14)
+                        .width(1)
+                        .color(surface.border.color),
+                    shadow: iced::Shadow {
+                        color: iced::Color::BLACK.scale_alpha(if t.extended_palette().is_dark {
+                            0.48
+                        } else {
+                            0.20
+                        }),
+                        offset: iced::Vector::new(0., 12.),
+                        blur_radius: 32.,
+                    },
+                    ..surface
+                }
+            });
+            stack![
+                base,
+                iced::widget::opaque(stack![
+                    scrim,
+                    container(iced::widget::opaque(ui::enter::grow(card))).center(Fill)
+                ])
+            ]
+            .into()
         } else {
             base
         }
@@ -1265,24 +2393,27 @@ pub(super) fn lookup_event(event: &iced::Event) -> bool {
                 && modifiers.logo()
                 && matches!(key.as_ref(), Key::Character("d" | "D"))
         }
-        iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Other(
-            winit::platform::force_click::BUTTON,
-        ))) => true,
+        iced::Event::Mouse(iced::mouse::Event::ButtonPressed(
+            iced::mouse::Button::Middle
+            | iced::mouse::Button::Other(winit::platform::force_click::BUTTON),
+        )) => true,
         _ => false,
     }
 }
 
-#[cfg(target_os = "macos")]
-pub(super) fn word_at(text: &str, offset: usize) -> &str {
-    let boundary = |c: char| !c.is_alphanumeric() && c != '’' && c != '-';
-    let Some((before, after)) = text.split_at_checked(offset) else {
-        return "";
-    };
+pub(super) fn word_range_at(text: &str, offset: usize) -> Option<std::ops::Range<usize>> {
+    let boundary = |c: char| !c.is_alphanumeric() && c != '’' && c != '\'' && c != '-';
+    let (before, after) = text.split_at_checked(offset)?;
     let start = before
         .char_indices()
         .rev()
         .find(|(_, c)| boundary(*c))
         .map_or(0, |(i, c)| i + c.len_utf8());
     let end = offset + after.find(boundary).unwrap_or(after.len());
-    &text[start..end]
+    (start < end).then_some(start..end)
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn word_at(text: &str, offset: usize) -> &str {
+    word_range_at(text, offset).map_or("", |r| &text[r])
 }

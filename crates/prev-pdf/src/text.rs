@@ -44,6 +44,88 @@ impl TextLayout {
         self.lines.iter().all(|line| line.chars.is_empty())
     }
 
+    /// Number of non-whitespace characters on the page.
+    pub fn non_whitespace_char_count(&self) -> usize {
+        self.lines
+            .iter()
+            .flat_map(|line| line.chars.iter())
+            .filter(|ch| !ch.character.is_whitespace())
+            .count()
+    }
+
+    /// Case-insensitive substring search across the layout's reading order,
+    /// returning one bounding quad per line spanned by each match.
+    pub fn search(&self, needle: &str) -> Vec<Quad> {
+        let needle = needle.trim();
+        if needle.is_empty() || self.is_empty() {
+            return Vec::new();
+        }
+        let needle_lower = needle.to_lowercase();
+        if needle_lower.is_empty() {
+            return Vec::new();
+        }
+
+        // Flatten characters across lines while recording each byte offset's
+        // originating `(line, char_index)` slot (None for synthetic spaces
+        // inserted between consecutive lines).
+        let mut flat = String::new();
+        let mut slots: Vec<Option<(usize, usize)>> = Vec::new();
+        for (line_idx, line) in self.lines.iter().enumerate() {
+            if line.chars.is_empty() {
+                continue;
+            }
+            if !flat.is_empty()
+                && !flat.ends_with(char::is_whitespace)
+                && !line.chars[0].character.is_whitespace()
+            {
+                flat.push(' ');
+                slots.push(None);
+            }
+            for (char_idx, ch) in line.chars.iter().enumerate() {
+                for lower in ch.character.to_lowercase() {
+                    let start = flat.len();
+                    flat.push(lower);
+                    for _ in start..flat.len() {
+                        slots.push(Some((line_idx, char_idx)));
+                    }
+                }
+            }
+        }
+
+        let mut quads = Vec::new();
+        let mut search_from = 0;
+        while let Some(rel) = flat[search_from..].find(&needle_lower) {
+            let start = search_from + rel;
+            let end = start + needle_lower.len();
+            search_from = end;
+
+            let mut current_line: Option<usize> = None;
+            let mut current_rect: Option<Rect> = None;
+            for slot in &slots[start..end] {
+                let Some((line_idx, char_idx)) = *slot else {
+                    continue;
+                };
+                let bounds = self.lines[line_idx].chars[char_idx].quad.bounds();
+                if current_line == Some(line_idx) {
+                    current_rect = Some(match current_rect {
+                        Some(rect) => rect.union(&bounds),
+                        None => bounds,
+                    });
+                } else {
+                    if let Some(rect) = current_rect.take() {
+                        quads.push(rect.into());
+                    }
+                    current_line = Some(line_idx);
+                    current_rect = Some(bounds);
+                }
+            }
+            if let Some(rect) = current_rect {
+                quads.push(rect.into());
+            }
+        }
+        quads
+    }
+
     /// Reconciles raw PDF content-stream order with visual reading order:
     /// 1. Folds floating inline fragments (such as superscripts, badges, or
     ///    overlay symbols emitted in a later layer) into their visual line.
@@ -302,14 +384,57 @@ impl TextLayout {
             })
     }
 
+    fn line_direction(chars: &[TextChar]) -> (f32, f32) {
+        let first = chars[0].quad.bounds().center();
+        let last = chars[chars.len() - 1].quad.bounds().center();
+        let (vx, vy) = (last.x - first.x, last.y - first.y);
+        let len = vx.hypot(vy);
+        if len > 0.5 {
+            (vx / len, vy / len)
+        } else {
+            let q = chars[0].quad;
+            let (qx, qy) = (q.ur.x - q.ul.x, q.ur.y - q.ul.y);
+            let qlen = qx.hypot(qy);
+            if qlen > 0.5 {
+                (qx / qlen, qy / qlen)
+            } else {
+                (1.0, 0.0)
+            }
+        }
+    }
+
     /// The caret nearest to `point`: on the closest line, before the first
-    /// character whose center is right of the point.
+    /// character whose center lies ahead of `point` along that line's reading
+    /// direction (supporting upright 0°, upside-down 180°, and rotated 90°/270°
+    /// vertical lines equally).
     pub fn caret_at(&self, point: Point) -> Option<Caret> {
-        let line = self.nearest_line(point)?;
+        // When `point` sits directly inside a character box, prefer that line
+        // so overlapping rotated line bounds cannot hijack the hit.
+        let line = self
+            .lines
+            .iter()
+            .enumerate()
+            .find(|(_, line)| {
+                !line.chars.is_empty()
+                    && line.bounds.contains(point)
+                    && line
+                        .chars
+                        .iter()
+                        .any(|char| char.quad.bounds().contains(point))
+            })
+            .map(|(index, _)| index)
+            .or_else(|| self.nearest_line(point))?;
         let chars = &self.lines[line].chars;
+        if chars.is_empty() {
+            return Some(Caret { line, offset: 0 });
+        }
+        let first = chars[0].quad.bounds().center();
+        let (ux, uy) = Self::line_direction(chars);
+        let proj = |p: Point| (p.x - first.x) * ux + (p.y - first.y) * uy;
+        let target = proj(point);
         let offset = chars
             .iter()
-            .position(|char| char.quad.bounds().center().x > point.x)
+            .position(|char| proj(char.quad.bounds().center()) > target)
             .unwrap_or(chars.len());
         Some(Caret { line, offset })
     }
@@ -405,6 +530,28 @@ impl TextLayout {
         Some((word, chars[selection.start.offset].quad))
     }
 
+    /// The word right under `point`, its full bounding box across all of its
+    /// characters, and whether its line runs vertically (90°/270° rotated text).
+    pub fn word_rect_at(&self, point: Point) -> Option<(String, Rect, bool)> {
+        if !self.is_over_text(point) {
+            return None;
+        }
+        let selection = self.select_word(point)?;
+        let chars = &self.lines[selection.start.line].chars;
+        let slice = &chars[selection.start.offset..selection.end.offset];
+        let mut rect = slice.first()?.quad.bounds();
+        for ch in &slice[1..] {
+            let b = ch.quad.bounds();
+            rect.x0 = rect.x0.min(b.x0);
+            rect.y0 = rect.y0.min(b.y0);
+            rect.x1 = rect.x1.max(b.x1);
+            rect.y1 = rect.y1.max(b.y1);
+        }
+        let (ux, uy) = Self::line_direction(chars);
+        let word = slice.iter().map(|char| char.character).collect();
+        Some((word, rect, uy.abs() > ux.abs()))
+    }
+
     /// The whole line under `point`, for triple-click.
     pub fn select_line(&self, point: Point) -> Option<Selection> {
         let line = self.nearest_line(point)?;
@@ -460,6 +607,39 @@ impl TextLayout {
                     .iter()
                     .map(|char| char.quad.bounds())
                     .reduce(|a, b| a.union(&b))
+            })
+            .collect()
+    }
+
+    /// One oriented highlight quad per selected line, preserving rotated text
+    /// baselines (such as 90° and 270° scanned pages) so PDF highlight endcaps
+    /// follow the text direction instead of flaring across the line's height.
+    pub fn highlight_quads(&self, selection: Selection) -> Vec<Quad> {
+        self.line_ranges(selection)
+            .filter(|(_, start, end)| start < end)
+            .filter_map(|(line, start, end)| {
+                let slice = &self.lines[line].chars[start..end];
+                let first = slice.first()?.quad;
+                let last = slice.last()?.quad;
+                let rect = slice
+                    .iter()
+                    .map(|ch| ch.quad.bounds())
+                    .reduce(|a, b| a.union(&b))?;
+                // Check whether the line runs primarily vertically rather than horizontally.
+                let dx = (first.ur.x - first.ul.x).abs() + (last.ur.x - last.ul.x).abs();
+                let dy = (first.ur.y - first.ul.y).abs() + (last.ur.y - last.ul.y).abs();
+                if dy > dx {
+                    // Oriented vertical baseline: span from first char's leading edge
+                    // (`ul`, `ll`) to last char's trailing edge (`ur`, `lr`).
+                    Some(Quad {
+                        ul: first.ul,
+                        ll: first.ll,
+                        ur: last.ur,
+                        lr: last.lr,
+                    })
+                } else {
+                    Some(Quad::from(rect))
+                }
             })
             .collect()
     }
@@ -783,5 +963,99 @@ mod tests {
         assert_eq!(rotated.text(word), "Score");
         let line = rotated.select_line(Point::new(105.0, 204.0)).unwrap();
         assert_eq!(rotated.text(line), "Score");
+    }
+
+    #[test]
+    fn search_finds_case_insensitive_and_cross_line_matches() {
+        let text = layout(&["Renal physiology", "exam notes for", "renal cortex"]);
+        let hits = text.search("RENAL");
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].bounds(), Rect::new(0.0, 0.0, 50.0, 12.0));
+        assert_eq!(hits[1].bounds(), Rect::new(0.0, 40.0, 50.0, 52.0));
+
+        // Cross-line phrase splits cleanly into one quad per spanned line.
+        let cross = text.search("physiology exam");
+        assert_eq!(cross.len(), 2);
+        assert_eq!(cross[0].bounds(), Rect::new(60.0, 0.0, 160.0, 12.0));
+        assert_eq!(cross[1].bounds(), Rect::new(0.0, 20.0, 40.0, 32.0));
+
+        assert!(text.search("   ").is_empty());
+        assert_eq!(text.non_whitespace_char_count(), 38);
+    }
+
+    #[test]
+    fn word_hit_and_selection_work_at_all_four_page_rotations() {
+        let base_line = "Source page 1";
+        // Build "Source page 1" rotated by 0, 90, 180, and 270 degrees around (200, 200).
+        let rotate = |p: Point, deg: i32| -> Point {
+            let (dx, dy) = (p.x - 200.0, p.y - 200.0);
+            match deg {
+                90 => Point::new(200.0 - dy, 200.0 + dx),
+                180 => Point::new(200.0 - dx, 200.0 - dy),
+                270 => Point::new(200.0 + dy, 200.0 - dx),
+                _ => p,
+            }
+        };
+        for deg in [0, 90, 180, 270] {
+            let mut min_x = f32::INFINITY;
+            let mut min_y = f32::INFINITY;
+            let mut max_x = f32::NEG_INFINITY;
+            let mut max_y = f32::NEG_INFINITY;
+            let chars: Vec<TextChar> = base_line
+                .chars()
+                .enumerate()
+                .map(|(i, character)| {
+                    let x0 = 100.0 + i as f32 * 10.0;
+                    let x1 = x0 + 10.0;
+                    let y0 = 190.0;
+                    let y1 = 204.0;
+                    let quad = Quad {
+                        ul: rotate(Point::new(x0, y0), deg),
+                        ur: rotate(Point::new(x1, y0), deg),
+                        ll: rotate(Point::new(x0, y1), deg),
+                        lr: rotate(Point::new(x1, y1), deg),
+                    };
+                    let b = quad.bounds();
+                    min_x = min_x.min(b.x0);
+                    min_y = min_y.min(b.y0);
+                    max_x = max_x.max(b.x1);
+                    max_y = max_y.max(b.y1);
+                    TextChar { character, quad }
+                })
+                .collect();
+            let u_center = chars[2].quad.bounds().center();
+            assert_eq!(chars[2].character, 'u');
+            let text = TextLayout {
+                lines: vec![TextLine {
+                    bounds: Rect::new(min_x, min_y, max_x, max_y),
+                    chars,
+                }],
+            };
+            let (word, _) = text
+                .word_at(u_center)
+                .unwrap_or_else(|| panic!("deg {deg}: expected word under 'u'"));
+            assert_eq!(
+                word, "Source",
+                "deg {deg}: clicking 'u' must select 'Source'"
+            );
+            let (rect_word, word_rect, vertical) = text.word_rect_at(u_center).unwrap();
+            assert_eq!(rect_word, "Source");
+            assert_eq!(vertical, deg == 90 || deg == 270);
+            let font_h = if vertical {
+                word_rect.x1 - word_rect.x0
+            } else {
+                word_rect.y1 - word_rect.y0
+            };
+            assert!(
+                (font_h - 14.0).abs() < 0.01,
+                "deg {deg}: cross-axis font height must be 14.0 pt, got {font_h}"
+            );
+            let sel = text.select_word(u_center).unwrap();
+            assert_eq!(
+                text.text(sel),
+                "Source",
+                "deg {deg}: select_word on 'u' must select 'Source'"
+            );
+        }
     }
 }

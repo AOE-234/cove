@@ -11,7 +11,6 @@ pub enum MarkupItem {
     Note,
     Sign,
     Redact,
-    QuickColors,
     PenColor,
     PenThickness,
     EraserMode,
@@ -67,10 +66,7 @@ pub struct MarkupBar {
 impl Default for MarkupBar {
     fn default() -> Self {
         Self {
-            items: MarkupItem::TOOLS
-                .into_iter()
-                .chain([MarkupItem::QuickColors])
-                .collect(),
+            items: MarkupItem::TOOLS.into_iter().collect(),
         }
     }
 }

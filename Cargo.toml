@@ -6,7 +6,7 @@ exclude = ["vendor"]
 [workspace.package]
 version = "2.4.2"
 edition = "2024"
-rust-version = "1.95"
+rust-version = "1.99"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/AOE-234/cove"
 

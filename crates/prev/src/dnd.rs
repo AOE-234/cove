@@ -17,6 +17,29 @@ pub fn control_held() -> bool {
     false
 }
 
+/// Summary of an active OS drag's file payload over a window surface.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DragPayloadInfo {
+    /// Number of local files carried by the drag (0 for non-file drags).
+    pub file_count: usize,
+    /// True only when the drag carries a single local raster image file
+    /// (so Markup mode can still stamp a dropped photo onto the page).
+    pub is_single_image: bool,
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn dragging_file_count() -> usize {
+    0
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn dragging_info_for(_surface: usize) -> DragPayloadInfo {
+    DragPayloadInfo::default()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn clear_surface_drag(_surface: usize) {}
+
 /// Stops the clipboard worker, which outlives windows, while the Wayland
 /// connection is still open; call it just before the app exits.
 pub fn shutdown_clipboard() {
@@ -106,8 +129,9 @@ mod other {
 
     #[cfg(target_os = "macos")]
     pub use crate::dnd_macos::{
-        control_held, is_surface_blocked, register, set_accepted_mimes, set_drag_handler,
-        set_prefer_move, set_surface_blocked, start_drag,
+        clear_surface_drag, control_held, dragging_file_count, dragging_info_for,
+        is_surface_blocked, register, set_accepted_mimes, set_drag_handler, set_prefer_move,
+        set_surface_blocked, start_drag,
     };
 
     /// Parses a `text/uri-list` body: one URI per line, `#` lines are

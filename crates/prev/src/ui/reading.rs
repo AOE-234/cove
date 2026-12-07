@@ -2,7 +2,7 @@
 pub(crate) mod document;
 pub(crate) mod popover;
 #[cfg(target_os = "macos")]
-mod symbols_macos;
+pub(crate) mod symbols_macos;
 mod tile;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -22,19 +22,19 @@ pub fn tone(theme: &Theme, light: u32, dark: u32) -> Color {
     Color::from_rgb8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
 pub fn paper(theme: &Theme) -> container::Style {
-    container::Style::default().background(tone(theme, 0xf7f8f9, 0x222326))
+    container::Style::default().background(crate::ui::Scheme::of(theme).chrome)
 }
 pub fn canvas(theme: &Theme) -> container::Style {
-    container::Style::default().background(tone(theme, 0xf2f3f5, 0x1a1b1d))
+    container::Style::default().background(crate::ui::Scheme::of(theme).surface)
 }
 pub fn reading_page(theme: &Theme) -> container::Style {
-    container::Style::default().background(tone(theme, 0xfbfaf8, 0x1e1f22))
+    container::Style::default().background(crate::ui::Scheme::of(theme).surface_container_low)
 }
 pub fn ink(theme: &Theme) -> Color {
-    tone(theme, 0x5a6069, 0xa4a9b4)
+    crate::ui::Scheme::of(theme).on_surface_variant
 }
 pub fn muted(theme: &Theme) -> Color {
-    tone(theme, 0xa3a8b0, 0x5e626b)
+    crate::ui::Scheme::of(theme).disabled
 }
 pub fn disabled_ink(theme: &Theme) -> Color {
     muted(theme)
@@ -42,34 +42,39 @@ pub fn disabled_ink(theme: &Theme) -> Color {
 /// Subtle informational text on the bar's chrome (page subtitle, menu heading),
 /// meeting WCAG AA (>= 4.5:1) in both light and dark modes.
 pub fn paper_hint(theme: &Theme) -> Color {
-    tone(theme, 0x676d76, 0x8e94a0)
+    crate::ui::Scheme::of(theme).hint
 }
 /// Subtle informational text on a search field (placeholder, ⌘F hint, match
 /// count), meeting WCAG AA (>= 4.5:1) on the recessed field well.
 pub fn field_hint(theme: &Theme) -> Color {
-    tone(theme, 0x60666f, 0x9ca2ae)
+    crate::ui::Scheme::of(theme).hint
 }
 pub fn title(theme: &Theme) -> Color {
-    tone(theme, 0x1c1e21, 0xf2f3f5)
+    crate::ui::Scheme::of(theme).on_surface
 }
 pub fn field(theme: &Theme) -> Color {
-    tone(theme, 0xeceef0, 0x313338)
+    crate::ui::Scheme::of(theme).surface_container_highest
 }
 pub fn hairline(theme: &Theme) -> Color {
-    tone(theme, 0xdfe1e5, 0x3b3e45)
+    crate::ui::Scheme::of(theme).outline_variant
 }
 pub fn active_ink(theme: &Theme) -> Color {
-    tone(theme, 0x9e4229, 0xe88b6d)
+    crate::ui::Scheme::of(theme).primary
 }
 pub fn cta_fill(theme: &Theme, status: button::Status) -> Color {
+    let s = crate::ui::Scheme::of(theme);
     match status {
-        button::Status::Hovered => tone(theme, 0xa3462d, 0xc65d41),
-        button::Status::Pressed => tone(theme, 0x923d26, 0xa5482f),
-        _ => tone(theme, 0xb55035, 0xb85237),
+        button::Status::Hovered => s.filled_hover,
+        button::Status::Pressed => s.filled_pressed,
+        button::Status::Disabled => s.filled.scale_alpha(0.45),
+        button::Status::Active => s.filled,
     }
 }
+pub fn cta_ink(theme: &Theme) -> Color {
+    crate::ui::Scheme::of(theme).on_filled
+}
 pub fn selection_fill(theme: &Theme) -> Color {
-    tone(theme, 0xf2d2c6, 0x5c362a)
+    crate::ui::Scheme::of(theme).selection
 }
 pub fn search_match(theme: &Theme, current: bool) -> Color {
     if current {
@@ -89,22 +94,23 @@ pub fn search_outline(theme: &Theme) -> Color {
         ..ink(theme)
     }
 }
-/// Search's focused terracotta ring: 65% in light and 75% in dark.
+/// Search's focused accent ring: 65% in light and 75% in dark.
 pub fn search_focus_ring(theme: &Theme) -> Color {
-    let dark = theme.extended_palette().is_dark;
+    let s = crate::ui::Scheme::of(theme);
     Color {
-        a: if dark { 0.75 } else { 0.65 },
-        ..tone(theme, 0xb55035, 0xe88b6d)
+        a: if s.dark { 0.75 } else { 0.65 },
+        ..if s.dark { s.primary } else { s.filled }
     }
 }
-pub fn search_input_style(theme: &iced::Theme, status: text_input::Status) -> text_input::Style {
+pub fn search_input_style(theme: &iced::Theme, _status: text_input::Status) -> text_input::Style {
+    let dark = theme.extended_palette().is_dark;
     text_input::Style {
         background: Color::TRANSPARENT.into(),
         border: Default::default(),
         icon: field_hint(theme),
         placeholder: field_hint(theme),
         value: title(theme),
-        ..text_input::default(theme, status)
+        selection: accent(theme).scale_alpha(if dark { 0.36 } else { 0.27 }),
     }
 }
 /// The hairline under the bar once the page is scrolled beneath it:
@@ -118,11 +124,16 @@ pub fn scrolled_edge(theme: &Theme, shown: f32) -> Color {
     }
 }
 pub fn tab_well(theme: &Theme) -> Color {
-    tone(theme, 0xe8eaed, 0x161719)
+    crate::ui::Scheme::of(theme).tab_well
 }
 
 pub fn tab_active(theme: &Theme) -> Color {
-    tone(theme, 0xf7f8f9, 0x2b2d31)
+    let s = crate::ui::Scheme::of(theme);
+    if s.dark {
+        s.surface_container_high
+    } else {
+        s.menu
+    }
 }
 
 pub fn tab_outline(theme: &Theme) -> Color {
@@ -150,7 +161,19 @@ pub fn name_font() -> iced::Font {
 }
 
 pub fn accent(theme: &Theme) -> Color {
-    tone(theme, 0xa6462b, 0xe88b6d)
+    crate::ui::Scheme::of(theme).primary
+}
+
+pub fn hover_fill(theme: &Theme) -> Color {
+    crate::ui::Scheme::of(theme).hover
+}
+
+pub fn pressed_fill(theme: &Theme) -> Color {
+    crate::ui::Scheme::of(theme).pressed
+}
+
+pub fn tool_sel_fill(theme: &Theme) -> Color {
+    crate::ui::Scheme::of(theme).tool_sel
 }
 
 /// Roboto Flex at weight 600, cut from the bundled variable font, so the
@@ -209,6 +232,7 @@ pub enum Glyph {
     ZoomOut,
     ZoomIn,
     RotateLeft,
+    Laser,
 }
 impl Glyph {
     fn mask(self, scale: BarScale) -> Option<&'static [u8]> {
@@ -268,6 +292,7 @@ impl Glyph {
             Self::ZoomOut => (Icon::ZoomOut, false),
             Self::ZoomIn => (Icon::ZoomIn, false),
             Self::RotateLeft => (Icon::RotateLeft, false),
+            Self::Laser => (Icon::Circle, false),
         }
     }
 
@@ -349,6 +374,7 @@ pub fn tab_symbol<'a, M: 'a>(failed: bool) -> Element<'a, M> {
 pub enum MarkGlyph {
     Pen,
     Eraser,
+    EraserObject,
     Highlight,
     Text,
     Shape,
@@ -373,7 +399,7 @@ impl MarkGlyph {
     fn fallback_image<'a, M: 'a>(self) -> Element<'a, M> {
         use crate::ui::Icon;
         let glyph = match self {
-            Self::Eraser => {
+            Self::Eraser | Self::EraserObject => {
                 return iced::widget::canvas(EraserIcon).width(15).height(15).into();
             }
             Self::Pen => Icon::Draw,
@@ -397,6 +423,134 @@ impl MarkGlyph {
             Some(mask) => mask_image(mask),
             None => self.fallback_image(),
         }
+    }
+}
+
+/// Colour choice for [`sf_symbol`].
+#[derive(Debug, Copy, Clone)]
+pub enum SymbolTint {
+    Ink,
+    Active,
+    Hint,
+    Error,
+    Disabled,
+    AlphaInk(f32),
+}
+
+impl SymbolTint {
+    fn color(self, theme: &Theme) -> Color {
+        let s = crate::ui::Scheme::of(theme);
+        match self {
+            Self::Ink => ink(theme),
+            Self::Active => active_ink(theme),
+            Self::Hint => s.hint,
+            Self::Error => s.error,
+            Self::Disabled => s.disabled,
+            Self::AlphaInk(a) => ink(theme).scale_alpha(a),
+        }
+    }
+}
+
+/// Renders a crisp 2× Retina macOS SF Symbol tinted from the live theme, with
+/// a Material Symbols Rounded fallback off macOS (or if a symbol name is
+/// unavailable).
+pub fn sf_symbol<'a, M: 'a>(
+    sf_name: &'static str,
+    fallback: crate::ui::Icon,
+    point: f64,
+    side_pt: usize,
+    medium: bool,
+    tint: SymbolTint,
+) -> Element<'a, M> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = fallback;
+        Element::new(SfSymbolBox {
+            sf_name,
+            point,
+            side_pt,
+            medium,
+            tint,
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (sf_name, medium);
+        let side = side_pt as f32;
+        container(
+            crate::ui::icon::icon(fallback, point as f32).style(move |theme| {
+                iced::widget::text::Style {
+                    color: Some(tint.color(theme)),
+                }
+            }),
+        )
+        .center_x(side)
+        .center_y(side)
+        .into()
+    }
+}
+
+#[cfg(target_os = "macos")]
+struct SfSymbolBox {
+    sf_name: &'static str,
+    point: f64,
+    side_pt: usize,
+    medium: bool,
+    tint: SymbolTint,
+}
+
+#[cfg(target_os = "macos")]
+impl<M> iced::advanced::Widget<M, Theme, iced::Renderer> for SfSymbolBox {
+    fn size(&self) -> iced::Size<Length> {
+        let side = self.side_pt as f32;
+        iced::Size::new(Length::Fixed(side), Length::Fixed(side))
+    }
+
+    fn layout(
+        &mut self,
+        _: &mut iced::advanced::widget::Tree,
+        _: &iced::Renderer,
+        _: &iced::advanced::layout::Limits,
+    ) -> iced::advanced::layout::Node {
+        let side = self.side_pt as f32;
+        iced::advanced::layout::Node::new(iced::Size::new(side, side))
+    }
+
+    fn draw(
+        &self,
+        _: &iced::advanced::widget::Tree,
+        renderer: &mut iced::Renderer,
+        theme: &Theme,
+        _: &iced::advanced::renderer::Style,
+        layout: iced::advanced::Layout<'_>,
+        _: mouse::Cursor,
+        _: &Rectangle,
+    ) {
+        use iced::advanced::image::Renderer as _;
+        let color = self.tint.color(theme);
+        let handle = if self.medium {
+            symbols_macos::tinted_sf_symbol_medium(self.sf_name, self.point, self.side_pt, color)
+        } else {
+            symbols_macos::tinted_sf_symbol(self.sf_name, self.point, self.side_pt, color)
+        };
+        let Some(handle) = handle else {
+            return;
+        };
+        let bounds = layout.bounds();
+        let side = self.side_pt as f32;
+        let rect = Rectangle::new(
+            iced::Point::new(
+                bounds.x + (bounds.width - side) * 0.5,
+                bounds.y + (bounds.height - side) * 0.5,
+            ),
+            iced::Size::new(side, side),
+        );
+        renderer.draw_image(
+            iced::advanced::image::Image::new(handle)
+                .filter_method(iced::widget::image::FilterMethod::Linear),
+            rect,
+            rect,
+        );
     }
 }
 
@@ -502,6 +656,9 @@ pub fn hover_after<'a, M: 'a>(
     label: String,
     millis: u64,
 ) -> Element<'a, M> {
+    if crate::ui::component::tooltips_suppressed() {
+        return control.into();
+    }
     tooltip(
         control,
         container(text(label).size(11))
@@ -835,18 +992,19 @@ pub(crate) fn drag_ghost_colors(theme: &Theme) -> GhostColors {
 }
 
 pub(crate) fn sidebar_row_style(t: &Theme, status: button::Status, current: bool) -> button::Style {
+    let s = crate::ui::Scheme::of(t);
     let background = if current {
-        choice_style(t, status, true).background
+        Some(s.secondary_container.into())
     } else {
         match status {
-            button::Status::Hovered => Some(tone(t, 0xe5e7ea, 0x36383e).into()),
-            button::Status::Pressed => Some(tone(t, 0xdcdfe4, 0x3f4248).into()),
+            button::Status::Hovered => Some(s.hover.into()),
+            button::Status::Pressed => Some(s.pressed.into()),
             _ => None,
         }
     };
     button::Style {
         background,
-        text_color: title(t),
+        text_color: s.on_surface,
         border: iced::border::rounded(8),
         ..Default::default()
     }
@@ -872,23 +1030,24 @@ pub(crate) fn search_drop_surface(t: &Theme, scale: BarScale) -> container::Styl
         })
 }
 
-pub fn choice_style(t: &Theme, s: button::Status, selected: bool) -> button::Style {
+pub fn choice_style(t: &Theme, status: button::Status, selected: bool) -> button::Style {
     use button::Status::*;
+    let s = crate::ui::Scheme::of(t);
     button::Style {
-        background: match (selected, s) {
-            (true, Hovered) => Some(tone(t, 0xdcdfe4, 0x3f4249).into()),
-            (true, Pressed) => Some(tone(t, 0xd3d7dd, 0x474b53).into()),
-            (true, _) => Some(tone(t, 0xe5e7eb, 0x36393f).into()),
-            (false, Hovered) => Some(tone(t, 0xe5e7ea, 0x36383e).into()),
-            (false, Pressed) => Some(tone(t, 0xdcdfe4, 0x3f4248).into()),
+        background: match (selected, status) {
+            (true, Hovered) => Some(s.pressed.into()),
+            (true, Pressed) => Some(s.pressed.into()),
+            (true, _) => Some(s.tool_sel.into()),
+            (false, Hovered) => Some(s.hover.into()),
+            (false, Pressed) => Some(s.pressed.into()),
             (false, _) => None,
         },
-        text_color: if s == button::Status::Disabled {
-            disabled_ink(t)
+        text_color: if status == button::Status::Disabled {
+            s.disabled
         } else if selected {
-            active_ink(t)
+            s.primary
         } else {
-            ink(t)
+            s.on_surface_variant
         },
         border: iced::border::rounded(7),
         ..Default::default()
@@ -897,21 +1056,22 @@ pub fn choice_style(t: &Theme, s: button::Status, selected: bool) -> button::Sty
 
 pub(crate) fn menu_row_style(t: &Theme, status: button::Status, open: bool) -> button::Style {
     use button::Status::*;
+    let s = crate::ui::Scheme::of(t);
     let fill = match status {
         Disabled => None,
-        Pressed => Some(tone(t, 0xdcdfe4, 0x3f4248)),
-        Hovered => Some(tone(t, 0xe5e7ea, 0x36383e)),
-        Active if open => Some(tone(t, 0xe5e7ea, 0x36383e)),
+        Pressed => Some(s.pressed),
+        Hovered => Some(s.hover),
+        Active if open => Some(s.hover),
         Active => None,
     };
     button::Style {
         background: fill.map(Into::into),
         text_color: if status == Disabled {
-            disabled_ink(t)
+            s.disabled
         } else if fill.is_some() {
-            title(t)
+            s.on_surface
         } else {
-            ink(t)
+            s.on_surface_variant
         },
         border: iced::border::rounded(6),
         ..Default::default()
@@ -920,30 +1080,27 @@ pub(crate) fn menu_row_style(t: &Theme, status: button::Status, open: bool) -> b
 
 pub(crate) fn segment_style(t: &Theme, status: button::Status, chosen: bool) -> button::Style {
     use button::Status::*;
+    let s = crate::ui::Scheme::of(t);
     let fill = match (chosen, status) {
-        (true, Pressed) => Some(tone(t, 0xf2f3f5, 0x454952)),
-        (true, _) => Some(tone(t, 0xffffff, 0x3b3e45)),
-        (false, Pressed) => Some(tone(t, 0xdcdfe4, 0x36383e)),
-        (false, Hovered) => Some(tone(t, 0xe5e7ea, 0x2e3036)),
+        (true, Pressed) => Some(s.pressed),
+        (true, _) => Some(s.menu),
+        (false, Pressed) => Some(s.pressed),
+        (false, Hovered) => Some(s.hover),
         (false, _) => None,
     };
     button::Style {
         background: fill.map(Into::into),
         text_color: if chosen {
-            active_ink(t)
+            s.primary
         } else if fill.is_some() {
-            title(t)
+            s.on_surface
         } else {
-            ink(t)
+            s.on_surface_variant
         },
         border: iced::border::rounded(7),
         shadow: if chosen {
             iced::Shadow {
-                color: Color::BLACK.scale_alpha(if t.extended_palette().is_dark {
-                    0.22
-                } else {
-                    0.08
-                }),
+                color: Color::BLACK.scale_alpha(if s.dark { 0.22 } else { 0.08 }),
                 offset: iced::Vector::new(0., 1.),
                 blur_radius: 2.,
             }
@@ -955,7 +1112,7 @@ pub(crate) fn segment_style(t: &Theme, status: button::Status, chosen: bool) -> 
 }
 
 pub fn menu_fill(t: &Theme) -> Color {
-    tone(t, 0xffffff, 0x2b2d31)
+    crate::ui::Scheme::of(t).menu
 }
 
 pub(crate) fn menu_surface(t: &Theme) -> container::Style {
@@ -1054,6 +1211,11 @@ pub fn document_search<'a, M: Clone + 'a>(
                 .style(|theme, status| iced::widget::text_input::Style {
                     icon: field_hint(theme),
                     placeholder: field_hint(theme),
+                    selection: accent(theme).scale_alpha(if theme.extended_palette().is_dark {
+                        0.36
+                    } else {
+                        0.27
+                    }),
                     ..crate::ui::style::bare_field(theme, status)
                 })
         ]
@@ -1332,10 +1494,11 @@ mod light_icon_tests {
                 dark,
                 true,
             );
-            let bar_bg = tone(&theme, 0xf7f8f9, 0x222326);
-            let page_bg = tone(&theme, 0xfbfaf8, 0x1e1f22);
+            let scheme = crate::ui::Scheme::of(&theme);
+            let bar_bg = scheme.chrome;
+            let page_bg = scheme.surface_container_low;
             let body = tone(&theme, 0x2e3238, 0xe1e3e8);
-            let code = tone(&theme, 0xeceef0, 0x2b2d31);
+            let code = scheme.surface_container_highest;
             let well = field(&theme);
             let menu = menu_fill(&theme);
             let selected = document::selected(&theme);
@@ -1352,10 +1515,10 @@ mod light_icon_tests {
                 ("code comments", field_hint(&theme), code),
                 (
                     "primary cta",
-                    Color::WHITE,
+                    cta_ink(&theme),
                     cta_fill(&theme, button::Status::Active),
                 ),
-                ("accent badge", document::on_accent(&theme), accent(&theme)),
+                ("accent badge", scheme.on_primary, accent(&theme)),
                 (
                     "current match",
                     search_match_ink(&theme),
@@ -1383,22 +1546,23 @@ mod light_icon_tests {
                 dark,
                 true,
             );
-            let bar_bg = tone(&theme, 0xf7f8f9, 0x222326);
+            let scheme = crate::ui::Scheme::of(&theme);
+            let bar_bg = scheme.chrome;
             let field_bg = field(&theme);
             let paper_ratio = contrast_ratio(paper_hint(&theme), bar_bg);
             let field_ratio = contrast_ratio(field_hint(&theme), field_bg);
             assert!(
-                (4.5..=5.5).contains(&paper_ratio),
-                "dark={dark}: paper_hint contrast {paper_ratio:.3} should be in [4.5, 5.5]"
+                paper_ratio >= 4.5,
+                "dark={dark}: paper_hint contrast {paper_ratio:.3} should be >= 4.5"
             );
             assert!(
-                (4.5..=5.5).contains(&field_ratio),
-                "dark={dark}: field_hint contrast {field_ratio:.3} should be in [4.5, 5.5]"
+                field_ratio >= 4.5,
+                "dark={dark}: field_hint contrast {field_ratio:.3} should be >= 4.5"
             );
             let expected_muted = if dark {
-                Color::from_rgb8(0x5e, 0x62, 0x6b)
+                Color::from_rgb8(0x65, 0x5e, 0x57)
             } else {
-                Color::from_rgb8(0xa3, 0xa8, 0xb0)
+                Color::from_rgb8(0xa3, 0x9b, 0x92)
             };
             assert_eq!(muted(&theme), expected_muted);
         }

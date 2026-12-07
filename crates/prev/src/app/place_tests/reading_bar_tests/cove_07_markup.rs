@@ -279,7 +279,6 @@ fn cove_07_markup_retina_previews() {
         Item::Highlight,
         Item::HighlightColor,
         Item::Text,
-        Item::QuickColors,
         Item::Note,
     ];
     app.prev

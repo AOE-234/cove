@@ -61,6 +61,15 @@ impl Mark {
             Redact => crate::fl!("markup-tool-redact"),
         }
     }
+    pub(super) fn glyph_for(self, viewer: &PdfViewer) -> bar::MarkGlyph {
+        match self {
+            Eraser if viewer.edit.tools.eraser_mode == prev_store::settings::EraserMode::Object => {
+                bar::MarkGlyph::EraserObject
+            }
+            _ => self.glyph(),
+        }
+    }
+
     pub(super) fn glyph(self) -> bar::MarkGlyph {
         match self {
             Pen => bar::MarkGlyph::Pen,
@@ -120,9 +129,7 @@ impl PdfWindow {
         let mut slots = fit.slots.iter().peekable();
         while let Some(slot) = slots.next() {
             let item = slot.item;
-            if item == Item::QuickColors {
-                row = row.push(quick_colors(viewer));
-            } else if item.parent().is_some() {
+            if item.parent().is_some() {
                 row = row.push(capsules::capsule(
                     self,
                     viewer,
@@ -157,47 +164,7 @@ impl PdfWindow {
                 }
             }
         }
-        let mut extra = Column::new()
-            .width(224)
-            .spacing(2)
-            .push(options::heading(crate::fl!("markup-more-tools"), 10.0));
-        let mut tools = Row::new().align_y(Center).spacing(4);
-        for (glyph, name, tool) in [
-            (
-                Icon::ArrowSelector,
-                crate::fl!("markup-tool-select"),
-                Tool::Select,
-            ),
-            (
-                Icon::HighlightAlt,
-                crate::fl!("markup-tool-area"),
-                Tool::Area,
-            ),
-            (
-                Icon::Gesture,
-                crate::fl!("markup-tool-sketch"),
-                Tool::Sketch,
-            ),
-        ] {
-            let label = text(name.clone()).size(10).align_x(Center).width(Fill);
-            let face = iced::widget::column![
-                icon::icon(glyph, 16),
-                container(label).width(Fill).height(24.0)
-            ]
-            .spacing(3)
-            .align_x(Center);
-            tools = tools.push(bar::hover(
-                options::choice(
-                    face,
-                    72.0,
-                    48.0,
-                    viewer.edit.tool == tool,
-                    edit(EditMessage::SetTool(tool)),
-                ),
-                name,
-            ));
-        }
-        extra = extra.push(tools).push(super::super::tips::rule());
+        let mut extra = Column::new().width(260).spacing(2);
         let hidden: Vec<_> = fit
             .hidden
             .iter()
@@ -209,83 +176,288 @@ impl PdfWindow {
             )
             .collect();
         if !hidden.is_empty() {
-            extra = extra.push(options::heading(crate::fl!("markup-more-hidden"), 10.0));
+            extra = extra.push(
+                container(options::heading(crate::fl!("markup-more-hidden"), 11.0)).padding(
+                    iced::Padding {
+                        top: 4.0,
+                        right: 8.0,
+                        bottom: 4.0,
+                        left: 8.0,
+                    },
+                ),
+            );
             for item in hidden {
-                if item == Item::QuickColors {
-                    extra = extra
-                        .push(options::heading(capsules::label(item), 10.0))
-                        .push(quick_colors(viewer));
-                } else if item.parent().is_some() {
+                if item.parent().is_some() {
                     extra = extra.push(
-                        Row::new()
-                            .align_y(Center)
-                            .spacing(4)
-                            .push(capsules::capsule(self, viewer, item, false, false, true))
-                            .push(text(capsules::label(item)).size(10)),
+                        container(
+                            Row::new()
+                                .align_y(Center)
+                                .spacing(8)
+                                .push(capsules::capsule(self, viewer, item, false, false, true))
+                                .push(text(capsules::label(item)).size(12.5)),
+                        )
+                        .height(30)
+                        .align_y(Center)
+                        .padding([0, 6]),
                     );
                 } else {
-                    extra = extra.push(mark(item, true, true, 197.0));
+                    extra = extra.push(mark(item, true, true, 232.0));
                 }
             }
             extra = extra.push(super::super::tips::rule());
         }
-        extra = extra.push(options::heading(crate::fl!("markup-more-extras"), 10.0));
-        for (name, menu, items) in [
+        // Quick selection & sketch tools in compact centered rows
+        extra = extra.push(
+            container(options::heading(crate::fl!("markup-more-tools"), 11.0)).padding(
+                iced::Padding {
+                    top: 6.0,
+                    right: 8.0,
+                    bottom: 4.0,
+                    left: 8.0,
+                },
+            ),
+        );
+        for (sf, fallback, name, shortcut, tool) in [
             (
-                crate::fl!("markup-shape-style"),
-                Menu::LineStyle,
-                menus.line,
+                "cursorarrow",
+                Icon::ArrowSelector,
+                crate::fl!("markup-tool-select"),
+                "V",
+                Tool::Select,
             ),
             (
-                crate::fl!("markup-border-color"),
-                Menu::BorderColor,
-                menus.stroke,
+                "rectangle.dashed",
+                Icon::HighlightAlt,
+                crate::fl!("markup-tool-area"),
+                "",
+                Tool::Area,
             ),
-            (crate::fl!("markup-fill-color"), Menu::FillColor, menus.fill),
-            (crate::fl!("markup-text-style"), Menu::TextStyle, menus.text),
+            (
+                "scribble.variable",
+                Icon::Gesture,
+                crate::fl!("markup-tool-sketch"),
+                "",
+                Tool::Sketch,
+            ),
         ] {
-            let open = self.menu == Some(menu);
-            let control = action(
-                Row::new()
-                    .align_y(Center)
-                    .spacing(6)
-                    .push(text(name).size(11))
-                    .push(iced::widget::space::horizontal())
-                    .push(options::Glyph::Caret.view(open, 12.0, 16.0)),
-            )
-            .height(24)
-            .padding([0, 6])
-            .width(Fill)
-            .style(move |theme, status| bar::menu_row_style(theme, status, open))
-            .on_press(Message::Menu((!open).then_some(menu)));
-            extra = extra.push(control);
-            if open {
-                extra = extra.push(extras(items));
+            extra = extra.push(menu_sf_row(
+                sf,
+                fallback,
+                name,
+                shortcut,
+                viewer.edit.tool == tool,
+                false,
+                Some(edit(EditMessage::SetTool(tool))),
+            ));
+        }
+        extra = extra.push(super::super::tips::rule());
+
+        // Progressive disclosure: "More Shapes & Text"
+        let chevron = if self.markup_more_shapes_open {
+            "chevron.down"
+        } else {
+            "chevron.right"
+        };
+        let disclosure_row = action(
+            Row::new()
+                .align_y(Center)
+                .spacing(10)
+                .push(
+                    container(bar::sf_symbol(
+                        "square.on.circle",
+                        Icon::Shapes,
+                        14.5,
+                        20,
+                        false,
+                        bar::SymbolTint::Ink,
+                    ))
+                    .center_x(20)
+                    .center_y(20),
+                )
+                .push(text(crate::fl!("markup-more-extras")).size(13))
+                .push(iced::widget::space::horizontal())
+                .push(bar::sf_symbol(
+                    chevron,
+                    Icon::ChevronRight,
+                    11.0,
+                    14,
+                    true,
+                    bar::SymbolTint::Hint,
+                )),
+        )
+        .height(30)
+        .padding([0, 8])
+        .width(Fill)
+        .style(|theme, status| bar::menu_row_style(theme, status, false))
+        .on_press(Message::ToggleMoreShapes);
+        extra = extra.push(disclosure_row);
+
+        if self.markup_more_shapes_open {
+            use crate::pdf::markup::Shape as DrawShape;
+            for (sf, fallback, title, subtitle, shape) in [
+                (
+                    "star",
+                    Icon::Star,
+                    crate::fl!("markup-shape-star"),
+                    crate::fl!("markup-extra-star"),
+                    DrawShape::Star,
+                ),
+                (
+                    "pentagon",
+                    Icon::Hexagon,
+                    crate::fl!("markup-shape-polygon"),
+                    crate::fl!("markup-extra-polygon"),
+                    DrawShape::Polygon,
+                ),
+                (
+                    "bubble.left",
+                    Icon::ChatBubble,
+                    crate::fl!("markup-shape-speech-bubble"),
+                    crate::fl!("markup-extra-bubble"),
+                    DrawShape::SpeechBubble,
+                ),
+                (
+                    "magnifyingglass.circle",
+                    Icon::Loupe,
+                    crate::fl!("markup-shape-loupe"),
+                    crate::fl!("markup-extra-loupe"),
+                    DrawShape::Loupe,
+                ),
+                (
+                    "circle.lefthalf.filled",
+                    Icon::Vignette,
+                    crate::fl!("markup-shape-mask"),
+                    crate::fl!("markup-extra-mask"),
+                    DrawShape::Mask,
+                ),
+            ] {
+                extra = extra.push(menu_extra_row(
+                    sf,
+                    fallback,
+                    title,
+                    subtitle,
+                    viewer.edit.tool == Tool::Shape(shape),
+                    edit(EditMessage::SetTool(Tool::Shape(shape))),
+                ));
+            }
+            let shape_style_open = matches!(
+                self.menu,
+                Some(Menu::LineStyle | Menu::BorderColor | Menu::FillColor)
+            );
+            extra = extra.push(menu_extra_row(
+                "paintpalette",
+                Icon::Tune,
+                format!("{}…", crate::fl!("markup-shape-style")),
+                crate::fl!("markup-extra-shape-style"),
+                shape_style_open,
+                Message::Menu((!shape_style_open).then_some(Menu::LineStyle)),
+            ));
+            if shape_style_open {
+                extra = extra
+                    .push(extras(menus.line))
+                    .push(extras(menus.stroke))
+                    .push(extras(menus.fill));
+            }
+            let text_style_open = self.menu == Some(Menu::TextStyle);
+            extra = extra.push(menu_extra_row(
+                "textformat",
+                Icon::TextFields,
+                format!("{}…", crate::fl!("markup-text-style")),
+                crate::fl!("markup-extra-text-style"),
+                text_style_open,
+                Message::Menu((!text_style_open).then_some(Menu::TextStyle)),
+            ));
+            if text_style_open {
+                extra = extra.push(extras(menus.text));
             }
         }
-        extra = extra
-            .push(super::super::tips::rule())
-            .push(options::heading(crate::fl!("markup-more-actions"), 10.0));
-        extra = extra.push(menu_action(
-            Icon::Delete,
-            crate::fl!("markup-delete"),
-            viewer
-                .edit
-                .selected
-                .is_some()
-                .then(|| edit(EditMessage::Delete)),
+
+        extra = extra.push(super::super::tips::rule()).push(
+            container(options::heading(crate::fl!("markup-more-actions"), 11.0)).padding(
+                iced::Padding {
+                    top: 6.0,
+                    right: 8.0,
+                    bottom: 4.0,
+                    left: 8.0,
+                },
+            ),
+        );
+        let history = &viewer.edit.history;
+        extra = extra.push(menu_sf_row(
+            "arrow.uturn.backward",
+            Icon::Undo,
+            crate::fl!("markup-undo"),
+            "⌘Z",
+            false,
+            false,
+            history
+                .can_undo()
+                .then_some(Message::ReadingShortcut(Action::Undo)),
         ));
+        extra = extra.push(menu_sf_row(
+            "arrow.uturn.forward",
+            Icon::Redo,
+            crate::fl!("markup-redo"),
+            "⇧⌘Z",
+            false,
+            false,
+            history
+                .can_redo()
+                .then_some(Message::ReadingShortcut(Action::Redo)),
+        ));
+        if viewer.edit.selected.is_some() {
+            extra = extra.push(menu_sf_row(
+                "delete.left",
+                Icon::Delete,
+                crate::fl!("markup-delete"),
+                "⌫",
+                false,
+                false,
+                Some(edit(EditMessage::Delete)),
+            ));
+        }
         if self.redaction_count() > 0 {
-            extra = extra.push(menu_action(
+            extra = extra.push(menu_sf_row(
+                "rectangle.fill",
                 Icon::RemoveSelection,
                 crate::fl!("markup-apply-redactions"),
+                "",
+                false,
+                false,
                 Some(Message::ConfirmRedactions(true)),
             ));
         }
-        extra = extra.push(super::super::tips::rule()).push(menu_action(
+        extra = extra.push(menu_sf_row(
+            "slider.horizontal.3",
             Icon::Tune,
             crate::fl!("markup-customize-menu"),
+            "",
+            false,
+            false,
             Some(Message::ArrangeMarkup(arranging::Change::Open)),
+        ));
+        let has_markups = !self.image_mode
+            && self
+                .notes
+                .iter()
+                .any(|(_, notes)| notes.iter().any(Self::note_in_sidebar));
+        extra = extra.push(menu_sf_row(
+            "trash",
+            Icon::Delete,
+            crate::fl!("markup-clear-all"),
+            "",
+            false,
+            true,
+            has_markups.then_some(Message::ClearNotes),
+        ));
+        extra = extra.push(super::super::tips::rule()).push(menu_sf_row(
+            "gearshape",
+            Icon::Settings,
+            crate::fl!("menu-settings"),
+            "⌘,",
+            false,
+            false,
+            Some(Message::OpenSettings),
         ));
         let open = self.overflow == Some(super::super::Bar::Markup);
         let more = bar::glyph_button(
@@ -303,8 +475,8 @@ impl PdfWindow {
                 more,
                 open.then(|| {
                     let panel = container(iced::widget::scrollable(extra).height(Length::Shrink))
-                        .width(236.0)
-                        .max_height(480)
+                        .width(272.0)
+                        .max_height(520)
                         .padding(6)
                         .style(bar::menu_surface);
                     container(panel).padding([0, 8]).into()
@@ -334,7 +506,7 @@ impl PdfWindow {
         let mut face = Row::new()
             .align_y(Center)
             .spacing(5)
-            .push(mark.glyph().image());
+            .push(mark.glyph_for(viewer).image());
         if named {
             face = face.push(text(label.clone()).size(11).wrapping(text::Wrapping::None));
         }
@@ -345,36 +517,68 @@ impl PdfWindow {
         } else {
             edit(EditMessage::SetTool(mark.tool(viewer).unwrap()))
         };
-        let control = action(container(face).height(28).align_y(Center))
-            .width(width)
-            .height(28)
-            .padding([0, 7])
-            .on_press(message)
-            .style(move |theme, status| {
-                if in_more {
-                    bar::menu_row_style(theme, status, selected)
-                } else {
-                    bar::choice_style(theme, status, selected)
-                }
-            });
-        let control = if let Some(menu) = options.filter(|_| !in_more) {
-            options::corner_caret(
-                control.into(),
-                selected,
-                width,
-                Message::MarkupOption(item, menu, false),
-            )
-        } else {
-            control.into()
-        };
-        let control = bar::hover(
-            ui::bound::Bound::new(mark, control),
-            if selected && options.is_some() {
-                crate::fl!("markup-options", tool = label)
+        let options_open = options.is_some_and(|menu| {
+            self.menu == Some(menu)
+                && self.markup_option_anchor == Some(item)
+                && self.markup_option_in_more == in_more
+        }) || legacy
+            .as_ref()
+            .is_some_and(|(menu, _)| self.menu == Some(*menu));
+        let control: Element<'a, Message> = if let Some(menu) = options.filter(|_| !in_more) {
+            let main_tip = if selected {
+                crate::fl!("markup-options-tip", tool = label.clone())
             } else {
-                label
-            },
-        );
+                label.clone()
+            };
+            let options_tip = crate::fl!("markup-options-tip", tool = label.clone());
+            ui::bound::Bound::new(
+                mark,
+                options::split_button(
+                    face.into(),
+                    selected,
+                    options_open,
+                    width,
+                    main_tip,
+                    options_tip,
+                    message,
+                    Message::MarkupOption(item, menu, false),
+                ),
+            )
+            .into()
+        } else if !in_more
+            && let Some((menu, _)) = &legacy
+            && mark == Shape
+        {
+            let options_tip = crate::fl!("markup-options-tip", tool = label.clone());
+            ui::bound::Bound::new(
+                mark,
+                options::split_button(
+                    face.into(),
+                    selected,
+                    options_open,
+                    width,
+                    label.clone(),
+                    options_tip,
+                    message,
+                    Message::Menu((self.menu != Some(*menu)).then_some(*menu)),
+                ),
+            )
+            .into()
+        } else {
+            let btn = action(container(face).height(30).align_y(Center))
+                .width(width)
+                .height(30)
+                .padding([0, 7])
+                .on_press(message)
+                .style(move |theme, status| {
+                    if in_more {
+                        bar::menu_row_style(theme, status, selected)
+                    } else {
+                        bar::choice_style(theme, status, selected)
+                    }
+                });
+            bar::hover(ui::bound::Bound::new(mark, btn), label)
+        };
         if let Some((menu, items)) = legacy {
             return ui::popover::popover(
                 control,
@@ -396,7 +600,7 @@ impl PdfWindow {
         let open = self.menu == Some(menu)
             && self.markup_option_anchor == Some(item)
             && self.markup_option_in_more == in_more;
-        let content = || open.then(|| options::popover(menu, &viewer.edit));
+        let content = || open.then(|| options::popover(self, menu, &viewer.edit));
         if in_more {
             let caret = options::choice(
                 options::Glyph::Caret.view(open, 12.0, 16.0),
@@ -413,75 +617,103 @@ impl PdfWindow {
     }
 }
 
-fn quick_colors<'a>(viewer: &PdfViewer) -> Element<'a, Message> {
-    let tool = viewer.edit.tool;
-    if !tool.has_markup_colors() {
-        return iced::widget::space().width(67.0).height(28.0).into();
-    }
-    let selected = viewer
-        .selected_annotation()
-        .map(|(_, annotation)| annotation);
-    let current = match tool {
-        Tool::Highlight(style) => Some(viewer.edit.highlight_color(style)),
-        Tool::Draw | Tool::Sketch => viewer.edit.pen_style().color,
-        Tool::Note => Some(viewer.edit.note_color()),
-        Tool::TextBox => Some(viewer.edit.text_style.text_color),
-        _ => {
-            selected
-                .map_or(viewer.edit.style, |annotation| annotation.style)
-                .color
-        }
+fn menu_sf_row<'a>(
+    sf_name: &'static str,
+    fallback: Icon,
+    label: String,
+    shortcut: &'static str,
+    selected: bool,
+    destructive: bool,
+    message: Option<Message>,
+) -> Element<'a, Message> {
+    let enabled = message.is_some();
+    let tint = if !enabled {
+        bar::SymbolTint::Disabled
+    } else if destructive {
+        bar::SymbolTint::Error
+    } else if selected {
+        bar::SymbolTint::Active
+    } else {
+        bar::SymbolTint::Ink
     };
-    let swatches = match tool {
-        Tool::Highlight(TextMarkup::Highlight) => [
-            HIGHLIGHT_COLORS[0],
-            HIGHLIGHT_COLORS[1],
-            HIGHLIGHT_COLORS[3],
-        ],
-        Tool::TextBox => [SWATCHES[8], SWATCHES[0], SWATCHES[4]],
-        Tool::Note => [palette::NOTES[0], palette::NOTES[3], palette::NOTES[2]],
-        _ => [SWATCHES[0], SWATCHES[4], SWATCHES[8]],
-    };
-    Row::with_children(swatches.into_iter().map(|(color, label)| {
-        let setting = match tool {
-            Tool::Draw | Tool::Sketch => Some(ToolSetting::PenColor(color)),
-            Tool::Highlight(style) => Some(ToolSetting::HighlightColor(style, color)),
-            Tool::TextBox => Some(ToolSetting::TextColor(color)),
-            Tool::Note => Some(ToolSetting::NoteColor(color)),
-            _ => None,
-        };
-        let msg = setting.map_or(
-            EditMessage::Style(StyleChange::Color(Some(color))),
-            |setting| EditMessage::ToolSetting(setting, false),
-        );
-        palette::dot(
-            color,
-            current == Some(color),
-            13.0,
-            19.0,
-            1.5,
-            edit(msg),
-            label.into(),
+    let mut content = Row::new()
+        .align_y(Center)
+        .spacing(10)
+        .push(
+            container(bar::sf_symbol(sf_name, fallback, 14.5, 20, false, tint))
+                .center_x(20)
+                .center_y(20),
         )
-    }))
-    .align_y(Center)
-    .spacing(5)
-    .width(67.0)
-    .into()
+        .push(text(label).size(13).style(move |theme| {
+            let s = Scheme::of(theme);
+            text::Style {
+                color: Some(if !enabled {
+                    s.disabled
+                } else if destructive {
+                    s.error
+                } else if selected {
+                    bar::active_ink(theme)
+                } else {
+                    s.on_surface
+                }),
+            }
+        }));
+    if !shortcut.is_empty() {
+        content =
+            content
+                .push(iced::widget::space::horizontal())
+                .push(text(shortcut).size(12).style(move |theme| {
+                    let s = Scheme::of(theme);
+                    text::Style {
+                        color: Some(if enabled { s.hint } else { s.disabled }),
+                    }
+                }));
+    }
+    action(container(content).width(Fill).height(30).align_y(Center))
+        .height(30)
+        .padding([0, 8])
+        .width(Fill)
+        .style(move |theme, status| bar::menu_row_style(theme, status, selected))
+        .on_press_maybe(message)
+        .into()
 }
 
-fn menu_action<'a>(glyph: Icon, label: String, message: Option<Message>) -> Element<'a, Message> {
-    action(
-        iced::widget::row![icon::icon(glyph, 14), text(label).size(11)]
-            .spacing(6)
-            .align_y(Center),
-    )
-    .height(27)
-    .padding([0, 6])
-    .width(Fill)
-    .style(|theme, status| bar::menu_row_style(theme, status, false))
-    .on_press_maybe(message)
-    .into()
+fn menu_extra_row<'a>(
+    sf_name: &'static str,
+    fallback: Icon,
+    title: String,
+    subtitle: String,
+    selected: bool,
+    message: Message,
+) -> Element<'a, Message> {
+    let tint = if selected {
+        bar::SymbolTint::Active
+    } else {
+        bar::SymbolTint::Ink
+    };
+    let labels =
+        Column::new()
+            .spacing(1)
+            .push(text(title).size(13))
+            .push(text(subtitle).size(11).style(|theme| text::Style {
+                color: Some(bar::paper_hint(theme)),
+            }));
+    let content = Row::new()
+        .align_y(Center)
+        .spacing(10)
+        .push(
+            container(bar::sf_symbol(sf_name, fallback, 15.0, 20, false, tint))
+                .center_x(20)
+                .center_y(20),
+        )
+        .push(labels);
+    action(container(content).width(Fill).height(44).align_y(Center))
+        .height(44)
+        .padding([0, 8])
+        .width(Fill)
+        .style(move |theme, status| bar::menu_row_style(theme, status, selected))
+        .on_press(message)
+        .into()
 }
 
 fn extras<'a>(items: Vec<Entry<Message>>) -> Element<'a, Message> {

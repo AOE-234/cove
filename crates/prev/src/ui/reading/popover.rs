@@ -247,18 +247,24 @@ impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay
                 bar_bottom + POPOVER_BAR_GAP,
             ),
             Placement::More { page_tools } => {
+                let inset = if bounds.width >= size.width + 16. {
+                    8.
+                } else {
+                    0.
+                };
+                let right_limit = (max_x - inset).max(inset);
                 let x = if page_tools && bounds.width < 480. {
                     0.
                 } else if crate::ui::dir::rtl() {
-                    (self.anchor.x + self.anchor.width - size.width).clamp(0., max_x)
+                    (self.anchor.x + self.anchor.width - size.width).clamp(inset, right_limit)
                 } else {
-                    self.anchor.x.clamp(0., max_x)
+                    self.anchor.x.clamp(inset, right_limit)
                 };
-                let below = self.anchor.y + self.anchor.height + 4.;
+                let below = self.anchor.y + self.anchor.height + POPOVER_BAR_GAP;
                 let y = if below <= max_y {
                     below
                 } else {
-                    (self.anchor.y - size.height - 4.).max(0.)
+                    (self.anchor.y - size.height - POPOVER_BAR_GAP).max(0.)
                 };
                 Point::new(x, y)
             }

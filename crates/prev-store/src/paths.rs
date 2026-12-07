@@ -5,12 +5,12 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
-/// Set by `PREV_PRODUCTION=1` when packaging a release. Every other build is a
+/// Set when built by `scripts/install.sh`. Every other build is a
 /// development build, which keeps its own settings, data and instance
 /// socket so it never disturbs the installed copy.
 pub const PRODUCTION: bool = option_env!("PREV_PRODUCTION").is_some();
 
-const APP_DIR: &str = if PRODUCTION { "Cove" } else { "Cove-dev" };
+const APP_DIR: &str = if PRODUCTION { "prev" } else { "prev-dev" };
 
 #[cfg(not(any(windows, target_os = "macos")))]
 fn xdg_dir(variable: &str, fallback_under_home: &str) -> Option<PathBuf> {
@@ -34,27 +34,27 @@ pub fn home() -> Option<PathBuf> {
     env::var_os(variable).map(PathBuf::from)
 }
 
-/// `$XDG_CONFIG_HOME/Cove`, where settings were kept before they moved
+/// `$XDG_CONFIG_HOME/prev`, where settings were kept before they moved
 /// to `config_file`.
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn config_dir() -> Option<PathBuf> {
     xdg_dir("XDG_CONFIG_HOME", ".config").map(|dir| dir.join(APP_DIR))
 }
 
-/// `%APPDATA%\Cove`, which also holds the settings file.
+/// `%APPDATA%\prev`, which also holds the settings file.
 #[cfg(windows)]
 pub fn config_dir() -> Option<PathBuf> {
     known_dir("APPDATA").map(|dir| dir.join(APP_DIR))
 }
 
-/// `$XDG_CONFIG_HOME/Cove.toml`, the settings file (`Cove-dev.toml` for
+/// `$XDG_CONFIG_HOME/prev.toml`, the settings file (`prev-dev.toml` for
 /// development builds).
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn config_file() -> Option<PathBuf> {
     xdg_dir("XDG_CONFIG_HOME", ".config").map(|dir| dir.join(format!("{APP_DIR}.toml")))
 }
 
-/// `%APPDATA%\Cove\Cove.toml` (`Cove-dev` for development builds).
+/// `%APPDATA%\prev\prev.toml` (`prev-dev` for development builds).
 #[cfg(windows)]
 pub fn config_file() -> Option<PathBuf> {
     config_dir().map(|dir| dir.join(format!("{APP_DIR}.toml")))
@@ -70,7 +70,7 @@ pub struct Locations {
 }
 
 impl Locations {
-    /// Under `$XDG_DATA_HOME/Cove`: `signatures/`, `versions/` and
+    /// Under `$XDG_DATA_HOME/prev`: `signatures/`, `versions/` and
     /// `bookmarks.toml`.
     pub fn defaults() -> Option<Self> {
         let data = data_dir()?;
@@ -119,45 +119,45 @@ pub fn abbreviate_home(path: &Path) -> PathBuf {
     }
 }
 
-/// `$XDG_DATA_HOME/Cove`, for version history and signatures.
+/// `$XDG_DATA_HOME/prev`, for version history and signatures.
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn data_dir() -> Option<PathBuf> {
     xdg_dir("XDG_DATA_HOME", ".local/share").map(|dir| dir.join(APP_DIR))
 }
 
-/// `$XDG_STATE_HOME/Cove`, for recent files and window state.
+/// `$XDG_STATE_HOME/prev`, for recent files and window state.
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn state_dir() -> Option<PathBuf> {
     xdg_dir("XDG_STATE_HOME", ".local/state").map(|dir| dir.join(APP_DIR))
 }
 
-/// `$XDG_CACHE_HOME/Cove`, for files made for other apps, such as pages
+/// `$XDG_CACHE_HOME/prev`, for files made for other apps, such as pages
 /// dragged out as a PDF.
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn cache_dir() -> Option<PathBuf> {
     xdg_dir("XDG_CACHE_HOME", ".cache").map(|dir| dir.join(APP_DIR))
 }
 
-/// `%APPDATA%\Cove`, roaming with the user, for version history and
+/// `%APPDATA%\prev`, roaming with the user, for version history and
 /// signatures.
 #[cfg(windows)]
 pub fn data_dir() -> Option<PathBuf> {
     config_dir()
 }
 
-/// `%LOCALAPPDATA%\Cove`, kept on this computer.
+/// `%LOCALAPPDATA%\prev`, kept on this computer.
 #[cfg(windows)]
 pub fn state_dir() -> Option<PathBuf> {
     known_dir("LOCALAPPDATA").map(|dir| dir.join(APP_DIR))
 }
 
-/// `%LOCALAPPDATA%\Cove\cache`.
+/// `%LOCALAPPDATA%\prev\cache`.
 #[cfg(windows)]
 pub fn cache_dir() -> Option<PathBuf> {
     state_dir().map(|dir| dir.join("cache"))
 }
 
-/// `$XDG_RUNTIME_DIR/Cove`, for the single instance socket. macOS has
+/// `$XDG_RUNTIME_DIR/prev`, for the single instance socket. macOS has
 /// no runtime folder; there it is under `$TMPDIR`, which macOS gives each
 /// user.
 pub fn runtime_dir() -> Option<PathBuf> {
@@ -172,7 +172,7 @@ pub fn runtime_dir() -> Option<PathBuf> {
         .map(|dir| dir.join(APP_DIR))
 }
 
-/// `~/Library/Application Support/Cove`, which holds the settings file,
+/// `~/Library/Application Support/prev`, which holds the settings file,
 /// data and state, as Mac apps keep theirs.
 #[cfg(target_os = "macos")]
 fn application_support() -> Option<PathBuf> {
@@ -185,27 +185,27 @@ pub fn config_dir() -> Option<PathBuf> {
     application_support()
 }
 
-/// `~/Library/Application Support/Cove/Cove.toml`.
+/// `~/Library/Application Support/prev/prev.toml`.
 #[cfg(target_os = "macos")]
 pub fn config_file() -> Option<PathBuf> {
     application_support().map(|dir| dir.join(format!("{APP_DIR}.toml")))
 }
 
-/// `~/Library/Application Support/Cove`, for version history and
+/// `~/Library/Application Support/prev`, for version history and
 /// signatures.
 #[cfg(target_os = "macos")]
 pub fn data_dir() -> Option<PathBuf> {
     application_support()
 }
 
-/// `~/Library/Application Support/Cove`, for recent files and window
+/// `~/Library/Application Support/prev`, for recent files and window
 /// state.
 #[cfg(target_os = "macos")]
 pub fn state_dir() -> Option<PathBuf> {
     application_support()
 }
 
-/// `~/Library/Caches/Cove`.
+/// `~/Library/Caches/prev`.
 #[cfg(target_os = "macos")]
 pub fn cache_dir() -> Option<PathBuf> {
     home().map(|home| home.join("Library/Caches").join(APP_DIR))
@@ -247,8 +247,8 @@ mod tests {
             PathBuf::from(r"\\server\share\a.pdf")
         );
         assert_eq!(
-            simplify(PathBuf::from(r"\\?\C:\Profiles\reader\a.pdf")),
-            PathBuf::from(r"C:\Profiles\reader\a.pdf")
+            simplify(PathBuf::from(r"\\?\C:\Users\me\a.pdf")),
+            PathBuf::from(r"C:\Users\me\a.pdf")
         );
         assert_eq!(
             simplify(PathBuf::from(r"C:\a.pdf")),

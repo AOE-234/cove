@@ -190,7 +190,7 @@ pub fn run(dir: &Path, steps: usize, documents: usize) {
     for d in 0..documents {
         let mut w = open_with_renderer(
             &dir.join(if overlap && d == 2 {
-                "large-document.pdf"
+                "textbook.pdf"
             } else if d % 2 == 0 {
                 "packet-300.pdf"
             } else {

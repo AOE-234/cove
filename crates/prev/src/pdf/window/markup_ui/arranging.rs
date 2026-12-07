@@ -1,24 +1,51 @@
-//! The markup strip has a single ordered row. Layout coordinates serve both
-//! the visible buttons and arranging, so pointer drops agree with the strip.
+//! The markup strip has a single ordered row. One shared geometry calculation
+//! (`Fit` + `SheetLayout`) serves both visible layout and pointer hit-testing,
+//! so drops always land exactly where the strip and sheet say they will.
 use iced::keyboard::{Key, key::Named};
 use iced::widget::canvas::{self, Frame, Geometry, Path, Stroke};
-use iced::widget::{Column, Row, button, container, responsive, space, stack, text};
-use iced::{Point, Rectangle, Renderer, Size, Vector, mouse};
+use iced::widget::{Column, Row, button, container, responsive, scrollable, space, stack, text};
+use iced::{Alignment, Point, Rectangle, Renderer, Shadow, Size, Vector, mouse};
 use prev_store::settings::{MarkupBar, MarkupItem as Item};
 
-use super::{capsules, options, *};
-use crate::pdf::window::reading_bar::arranging::tray_tile;
+use super::marking_row::Mark;
+use super::{capsules, *};
 
 pub(super) const HEIGHT: f32 = 40.0;
 const START: f32 = 8.0;
 const MORE_WIDTH: f32 = 35.0;
-const SIDE: f32 = 20.0;
-const HEADER: f32 = 40.0;
-const TILE_WIDTH: f32 = 76.0;
-const TILE_HEIGHT: f32 = 62.0;
-const GAP: f32 = 6.0;
-const BOTTOM: f32 = 12.0;
-const LABEL_HEIGHT: f32 = 19.0;
+const SHEET_MAX_WIDTH: f32 = 920.0;
+const SHEET_MARGIN_X: f32 = 12.0;
+const PAD_X: f32 = 20.0;
+const HEADER_H: f32 = 58.0;
+const FOOTER_H: f32 = 50.0;
+const SECTION_TOP: f32 = 12.0;
+const SECTION_HEADING_H: f32 = 18.0;
+const SECTION_GAP: f32 = 8.0;
+const TOOL_CARD_H: f32 = 54.0;
+const SETTING_CARD_H: f32 = 68.0;
+const CARD_GAP: f32 = 8.0;
+const GROUP_CAPTION_H: f32 = 16.0;
+const GROUP_CAPTION_GAP: f32 = 5.0;
+const GROUP_GAP_X: f32 = 18.0;
+const GROUP_GAP_Y: f32 = 12.0;
+const DEFAULT_RULE_TOP: f32 = 14.0;
+const DEFAULT_CAPTION_TOP: f32 = 10.0;
+const DEFAULT_CAPTION_H: f32 = 16.0;
+const DEFAULT_WELL_GAP: f32 = 6.0;
+const DEFAULT_WELL_H: f32 = 42.0;
+const BODY_BOTTOM_PAD: f32 = 14.0;
+
+const SETTING_GROUPS: [(Item, &[Item]); 6] = [
+    (Item::Pen, &[Item::PenColor, Item::PenThickness]),
+    (Item::Eraser, &[Item::EraserMode]),
+    (
+        Item::Highlight,
+        &[Item::HighlightColor, Item::HighlightStyle],
+    ),
+    (Item::Text, &[Item::TextColor, Item::TextSize]),
+    (Item::Note, &[Item::NoteColor]),
+    (Item::Redact, &[Item::RedactFill]),
+];
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Slot {
@@ -53,15 +80,15 @@ impl Fit {
                 docked: false,
             })
             .collect();
-        // Measure each label once. The contextual dots always have the
-        // same slot, even for tools that have no quick colors.
         let labeled: Vec<_> = layout
             .items
             .iter()
-            .map(|&item| match item {
-                Item::QuickColors => 67.0,
-                _ if item.parent().is_some() => capsules::width(item, false),
-                _ => (34.0 + ui::font::measure(&capsules::label(item), Type::LabelSmall)).ceil(),
+            .map(|&item| {
+                if item.parent().is_some() {
+                    capsules::width(item, false)
+                } else {
+                    capsules::tool_pill_width(item, true)
+                }
             })
             .collect();
         let measure = |slots: &mut [Slot], named: bool| {
@@ -78,10 +105,10 @@ impl Fit {
                 }
                 slot.width = if slot.compact {
                     65.0
-                } else if named || parent.is_some() || slot.item == Item::QuickColors {
+                } else if named || parent.is_some() {
                     labeled[slot.index]
                 } else {
-                    29.0
+                    capsules::tool_pill_width(slot.item, false)
                 };
                 slot.x = x;
                 x += slot.width;
@@ -106,7 +133,6 @@ impl Fit {
                 let index = slots
                     .iter()
                     .rposition(|slot| slot.item.parent().is_some())
-                    .or_else(|| slots.iter().position(|slot| slot.item == Item::QuickColors))
                     .unwrap_or(slots.len() - 1);
                 hidden.push(slots.remove(index).item);
                 fits = measure(&mut slots, named);
@@ -127,9 +153,10 @@ pub enum Change {
     Open,
     Done,
     Reset,
-    Press { pos: Point, width: f32 },
-    Move { pos: Point, width: f32 },
-    Release { pos: Point, width: f32 },
+    Scroll(f32),
+    Press { pos: Point, size: Size },
+    Move { pos: Point, size: Size },
+    Release { pos: Point, size: Size },
     Cancel,
 }
 
@@ -137,105 +164,299 @@ pub enum Change {
 pub struct Arranging {
     drag: Option<Drag>,
     selected: Option<Item>,
+    scroll_y: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DragSource {
+    Item { item: Item, from_bar: bool },
+    DefaultSet,
 }
 
 #[derive(Debug, Clone, Copy)]
 struct Drag {
-    item: Item,
+    source: DragSource,
     start: Point,
     position: Point,
     started: bool,
+    ghost_width: f32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Target {
     Gap(usize),
-    Tray,
+    Sheet,
 }
 
-struct Tray {
-    groups: [Vec<Item>; 2],
-    columns: usize,
+/// Pure single-source-of-truth geometry for one card in the catalog body.
+#[derive(Clone, Copy, Debug)]
+struct CardBox {
+    item: Item,
+    /// Coordinates relative to the sheet's scrollable body origin `(sheet_x + PAD_X, body_top)`.
+    rect: Rectangle,
 }
 
-impl Tray {
-    fn new(layout: &MarkupBar, width: f32) -> Self {
-        let tools = Item::TOOLS.into_iter().chain([Item::QuickColors]);
-        let groups = [
-            tools.filter(|item| !layout.items.contains(item)).collect(),
-            Item::SETTINGS
-                .into_iter()
-                .filter(|item| !layout.items.contains(item))
-                .collect(),
-        ];
-        let columns = (((width - 2.0 * SIDE + GAP) / (TILE_WIDTH + GAP)).floor() as usize).max(1);
-        Self { groups, columns }
-    }
+/// Pure geometry for one parent-tool group in the Tool Settings section.
+#[derive(Clone, Debug)]
+struct GroupBox {
+    tool: Item,
+    rows: Vec<Vec<CardBox>>,
+    width: f32,
+}
 
-    fn height(&self) -> f32 {
-        1.0 + HEADER + LABEL_HEIGHT * 2.0 + BOTTOM + self.rows_height(0) + self.rows_height(1)
-    }
+/// Single geometry model shared by rendering AND hit-testing of the attached sheet.
+#[derive(Debug)]
+struct SheetLayout {
+    sheet_rect: Rectangle,
+    body_rect: Rectangle,
+    footer_top: f32,
+    inner_width: f32,
+    tool_rows: Vec<Vec<CardBox>>,
+    setting_rows: Vec<Vec<GroupBox>>,
+    cards: Vec<CardBox>,
+    default_well_local: Rectangle,
+    body_content_height: f32,
+    scroll_y: f32,
+}
 
-    fn rows_height(&self, group: usize) -> f32 {
-        let rows = self.groups[group].len().div_ceil(self.columns);
-        if rows == 0 {
-            0.0
-        } else {
-            rows as f32 * (TILE_HEIGHT + GAP) - GAP
+/// Flows fixed-height items left-to-right into wrapped rows. Used for BOTH rendering
+/// and hit-testing so cards and drop targets can never disagree.
+fn flow_items(
+    items: &[(Item, f32)],
+    available: f32,
+    origin_x: f32,
+    origin_y: f32,
+    card_height: f32,
+    gap_x: f32,
+    gap_y: f32,
+) -> (Vec<Vec<CardBox>>, f32, f32) {
+    let mut rows: Vec<Vec<CardBox>> = Vec::new();
+    let mut current: Vec<CardBox> = Vec::new();
+    let mut x = 0.0f32;
+    let mut y = origin_y;
+    let mut max_row_w = 0.0f32;
+    for &(item, raw_w) in items {
+        let w = raw_w.min(available);
+        if !current.is_empty() && x + gap_x + w > available + 0.5 {
+            max_row_w = max_row_w.max(x);
+            rows.push(std::mem::take(&mut current));
+            x = 0.0;
+            y += card_height + gap_y;
+        }
+        let card_x = if current.is_empty() { 0.0 } else { x + gap_x };
+        current.push(CardBox {
+            item,
+            rect: Rectangle::new(Point::new(origin_x + card_x, y), Size::new(w, card_height)),
+        });
+        x = card_x + w;
+    }
+    if !current.is_empty() {
+        max_row_w = max_row_w.max(x);
+        rows.push(current);
+    }
+    let total_h = if rows.is_empty() {
+        0.0
+    } else {
+        rows.len() as f32 * card_height + (rows.len() - 1) as f32 * gap_y
+    };
+    (rows, max_row_w, total_h)
+}
+
+impl SheetLayout {
+    fn compute(size: Size, scroll_y: f32) -> Self {
+        let sheet_w = (size.width - 2.0 * SHEET_MARGIN_X).clamp(260.0, SHEET_MAX_WIDTH);
+        let sheet_x = ((size.width - sheet_w) / 2.0).max(0.0).floor();
+        let inner_width = (sheet_w - 2.0 * PAD_X).max(200.0);
+
+        let tool_specs: Vec<(Item, f32)> = Item::TOOLS
+            .into_iter()
+            .map(|item| (item, capsules::tool_pill_width(item, true) + 26.0))
+            .collect();
+        let tools_cards_y = SECTION_TOP + SECTION_HEADING_H + SECTION_GAP;
+        let (tool_rows, _, tools_h) = flow_items(
+            &tool_specs,
+            inner_width,
+            0.0,
+            tools_cards_y,
+            TOOL_CARD_H,
+            CARD_GAP,
+            CARD_GAP,
+        );
+
+        let mut cards = Vec::with_capacity(Item::TOOLS.len() + Item::SETTINGS.len());
+        for row in &tool_rows {
+            cards.extend(row.iter().copied());
+        }
+
+        let settings_top = tools_cards_y + tools_h + 14.0;
+        let groups_y_start = settings_top + SECTION_HEADING_H + SECTION_GAP;
+
+        // First measure each tool's setting group so groups flow and wrap as whole units.
+        type MeasuredGroup = (Item, Vec<(Item, f32)>, f32, f32);
+        let mut measured_groups: Vec<MeasuredGroup> = Vec::new();
+        for &(tool, settings) in &SETTING_GROUPS {
+            let specs: Vec<(Item, f32)> = settings
+                .iter()
+                .map(|&item| (item, (capsules::width(item, false) + 20.0).max(106.0)))
+                .collect();
+            let (_, gw, gh) = flow_items(
+                &specs,
+                inner_width,
+                0.0,
+                0.0,
+                SETTING_CARD_H,
+                CARD_GAP,
+                CARD_GAP,
+            );
+            measured_groups.push((
+                tool,
+                specs,
+                gw.max(106.0),
+                GROUP_CAPTION_H + GROUP_CAPTION_GAP + gh,
+            ));
+        }
+
+        let mut setting_rows: Vec<Vec<GroupBox>> = Vec::new();
+        let mut cur_row: Vec<GroupBox> = Vec::new();
+        let mut gx = 0.0f32;
+        let mut gy = groups_y_start;
+        let mut cur_row_h = 0.0f32;
+
+        for (tool, specs, gw, gh) in measured_groups {
+            if !cur_row.is_empty() && gx + GROUP_GAP_X + gw > inner_width + 0.5 {
+                setting_rows.push(std::mem::take(&mut cur_row));
+                gx = 0.0;
+                gy += cur_row_h + GROUP_GAP_Y;
+                cur_row_h = 0.0;
+            }
+            let origin_x = if cur_row.is_empty() {
+                0.0
+            } else {
+                gx + GROUP_GAP_X
+            };
+            let (rows, _, _) = flow_items(
+                &specs,
+                inner_width,
+                origin_x,
+                gy + GROUP_CAPTION_H + GROUP_CAPTION_GAP,
+                SETTING_CARD_H,
+                CARD_GAP,
+                CARD_GAP,
+            );
+            for row in &rows {
+                cards.extend(row.iter().copied());
+            }
+            cur_row.push(GroupBox {
+                tool,
+                rows,
+                width: gw,
+            });
+            gx = origin_x + gw;
+            cur_row_h = cur_row_h.max(gh);
+        }
+        if !cur_row.is_empty() {
+            setting_rows.push(cur_row);
+            gy += cur_row_h;
+        }
+
+        let default_well_y = gy
+            + DEFAULT_RULE_TOP
+            + 1.0
+            + DEFAULT_CAPTION_TOP
+            + DEFAULT_CAPTION_H
+            + DEFAULT_WELL_GAP;
+        let default_well_local = Rectangle::new(
+            Point::new(0.0, default_well_y),
+            Size::new(inner_width, DEFAULT_WELL_H),
+        );
+        let body_content_height = default_well_y + DEFAULT_WELL_H + BODY_BOTTOM_PAD;
+
+        let max_sheet_h = (size.height - HEIGHT - 20.0).clamp(HEADER_H + FOOTER_H + 102.0, 610.0);
+        let sheet_h = (HEADER_H + 2.0 + body_content_height + FOOTER_H).min(max_sheet_h);
+        let body_view_h = (sheet_h - HEADER_H - FOOTER_H - 2.0).max(60.0);
+        let max_scroll = (body_content_height - body_view_h).max(0.0);
+        let scroll_y = scroll_y.clamp(0.0, max_scroll);
+
+        let sheet_rect = Rectangle::new(Point::new(sheet_x, HEIGHT), Size::new(sheet_w, sheet_h));
+        let body_rect = Rectangle::new(
+            Point::new(sheet_x, HEIGHT + HEADER_H + 1.0),
+            Size::new(sheet_w, body_view_h),
+        );
+        let footer_top = HEIGHT + sheet_h - FOOTER_H;
+
+        Self {
+            sheet_rect,
+            body_rect,
+            footer_top,
+            inner_width,
+            tool_rows,
+            setting_rows,
+            cards,
+            default_well_local,
+            body_content_height,
+            scroll_y,
         }
     }
 
-    fn hit(&self, pos: Point) -> Option<Item> {
-        for (group, items) in self.groups.iter().enumerate() {
-            let top = HEIGHT
-                + 1.0
-                + HEADER
-                + LABEL_HEIGHT
-                + if group == 0 {
-                    0.0
-                } else {
-                    LABEL_HEIGHT + self.rows_height(0)
-                };
-            for (index, item) in items.iter().enumerate() {
-                let rect = Rectangle::new(
-                    Point::new(
-                        SIDE + (index % self.columns) as f32 * (TILE_WIDTH + GAP),
-                        top + (index / self.columns) as f32 * (TILE_HEIGHT + GAP),
-                    ),
-                    Size::new(TILE_WIDTH, TILE_HEIGHT),
-                );
-                if rect.contains(pos) {
-                    return Some(*item);
-                }
+    fn screen_rect(&self, local: Rectangle) -> Rectangle {
+        Rectangle::new(
+            Point::new(
+                self.sheet_rect.x + PAD_X + local.x,
+                self.body_rect.y + local.y - self.scroll_y,
+            ),
+            local.size(),
+        )
+    }
+
+    fn hit_card(&self, pos: Point) -> Option<(Item, Rectangle)> {
+        if !self.body_rect.contains(pos) {
+            return None;
+        }
+        for card in &self.cards {
+            let r = self.screen_rect(card.rect);
+            if r.contains(pos) {
+                return Some((card.item, r));
             }
         }
         None
     }
+
+    fn hit_default_well(&self, pos: Point) -> Option<Rectangle> {
+        if !self.body_rect.contains(pos) {
+            return None;
+        }
+        let r = self.screen_rect(self.default_well_local);
+        r.contains(pos).then_some(r)
+    }
+
+    fn in_footer(&self, pos: Point) -> bool {
+        self.sheet_rect.contains(pos) && pos.y >= self.footer_top
+    }
 }
 
-fn bar_hit(fit: &Fit, pos: Point) -> Option<Item> {
+fn bar_hit(fit: &Fit, pos: Point) -> Option<Slot> {
     if !(0.0..HEIGHT).contains(&pos.y) {
         return None;
     }
     fit.slots
         .iter()
+        .copied()
         .find(|slot| (slot.x..slot.x + slot.width).contains(&pos.x))
-        .map(|slot| slot.item)
 }
 
-fn target(fit: &Fit, tray: &Tray, width: f32, pos: Point, count: usize) -> Option<Target> {
-    if !(0.0..width).contains(&pos.x) || !(0.0..HEIGHT + tray.height()).contains(&pos.y) {
-        return None;
+fn target(fit: &Fit, sheet: &SheetLayout, width: f32, pos: Point, count: usize) -> Option<Target> {
+    if (0.0..width).contains(&pos.x) && (0.0..HEIGHT + 6.0).contains(&pos.y) {
+        return Some(Target::Gap(
+            fit.slots
+                .iter()
+                .find(|slot| pos.x < slot.x + slot.width / 2.0)
+                .map_or(count, |slot| slot.index),
+        ));
     }
-    if pos.y >= HEIGHT {
-        return Some(Target::Tray);
+    if sheet.sheet_rect.contains(pos) {
+        return Some(Target::Sheet);
     }
-    Some(Target::Gap(
-        fit.slots
-            .iter()
-            .find(|slot| pos.x < slot.x + slot.width / 2.0)
-            .map_or(count, |slot| slot.index),
-    ))
+    None
 }
 
 fn dropped(layout: &MarkupBar, item: Item, target: Target) -> MarkupBar {
@@ -271,6 +492,8 @@ impl PdfWindow {
             self.close_overflow();
             self.menu = None;
             self.customizing = None;
+            self.laser.deactivate();
+            self.markup_bar = true;
             self.markup_customizing = Some(Arranging::default());
             return self.commit_typing();
         }
@@ -288,22 +511,54 @@ impl PdfWindow {
                 *state = Arranging::default();
                 changed = Some(MarkupBar::default());
             }
+            Change::Scroll(y) => {
+                state.scroll_y = y.max(0.0);
+            }
             Change::Cancel => {
                 if !state.drag.take().is_some_and(|drag| drag.started) {
                     self.markup_customizing = None;
                 }
             }
-            Change::Press { pos, width } => {
-                let fit = Fit::new(layout, width);
-                let tray = Tray::new(layout, width);
-                state.drag = bar_hit(&fit, pos)
-                    .or_else(|| tray.hit(pos))
-                    .map(|item| Drag {
-                        item,
+            Change::Press { pos, size } => {
+                let fit = Fit::new(layout, size.width);
+                let sheet = SheetLayout::compute(size, state.scroll_y);
+                if let Some(slot) = bar_hit(&fit, pos) {
+                    state.drag = Some(Drag {
+                        source: DragSource::Item {
+                            item: slot.item,
+                            from_bar: true,
+                        },
                         start: pos,
                         position: pos,
                         started: false,
+                        ghost_width: slot.width,
                     });
+                } else if let Some((item, rect)) = sheet.hit_card(pos) {
+                    let ghost_w = if item.parent().is_some() {
+                        capsules::width(item, false)
+                    } else {
+                        capsules::tool_pill_width(item, true)
+                    };
+                    let _ = rect;
+                    state.drag = Some(Drag {
+                        source: DragSource::Item {
+                            item,
+                            from_bar: false,
+                        },
+                        start: pos,
+                        position: pos,
+                        started: false,
+                        ghost_width: ghost_w,
+                    });
+                } else if let Some(well) = sheet.hit_default_well(pos) {
+                    state.drag = Some(Drag {
+                        source: DragSource::DefaultSet,
+                        start: pos,
+                        position: pos,
+                        started: false,
+                        ghost_width: well.width.min(220.0),
+                    });
+                }
             }
             Change::Move { pos, .. } => {
                 if let Some(drag) = &mut state.drag {
@@ -311,23 +566,50 @@ impl PdfWindow {
                     drag.started |= drag.start.distance(pos) > 4.0;
                 }
             }
-            Change::Release { pos, width } => {
+            Change::Release { pos, size } => {
                 if let Some(drag) = state.drag.take() {
-                    let fit = Fit::new(layout, width);
-                    let tray = Tray::new(layout, width);
-                    if drag.started || pos.distance(drag.start) > 4.0 {
-                        if let Some(to) = target(&fit, &tray, width, pos, layout.items.len()) {
-                            state.selected = (!matches!(to, Target::Tray)).then_some(drag.item);
-                            changed = Some(dropped(layout, drag.item, to));
+                    let fit = Fit::new(layout, size.width);
+                    let sheet = SheetLayout::compute(size, state.scroll_y);
+                    let moved = drag.started || pos.distance(drag.start) > 4.0;
+                    match drag.source {
+                        DragSource::DefaultSet => {
+                            if moved
+                                && matches!(
+                                    target(&fit, &sheet, size.width, pos, layout.items.len()),
+                                    Some(Target::Gap(_))
+                                )
+                            {
+                                state.selected = None;
+                                changed = Some(MarkupBar::default());
+                            }
                         }
-                    } else {
-                        state.selected = Some(drag.item);
-                        if !layout.items.contains(&drag.item) {
-                            changed = Some(dropped(
-                                layout,
-                                drag.item,
-                                Target::Gap(click_destination(layout, drag.item)),
-                            ));
+                        DragSource::Item { item, from_bar } => {
+                            if moved {
+                                if let Some(to) =
+                                    target(&fit, &sheet, size.width, pos, layout.items.len())
+                                {
+                                    match to {
+                                        Target::Gap(_) => {
+                                            state.selected = Some(item);
+                                            changed = Some(dropped(layout, item, to));
+                                        }
+                                        Target::Sheet if from_bar => {
+                                            state.selected = None;
+                                            changed = Some(dropped(layout, item, Target::Sheet));
+                                        }
+                                        Target::Sheet => {}
+                                    }
+                                }
+                            } else if !layout.items.contains(&item) {
+                                state.selected = Some(item);
+                                changed = Some(dropped(
+                                    layout,
+                                    item,
+                                    Target::Gap(click_destination(layout, item)),
+                                ));
+                            } else {
+                                state.selected = Some(item);
+                            }
                         }
                     }
                 }
@@ -345,6 +627,9 @@ impl PdfWindow {
         if key.as_ref() == Key::Named(Named::Escape) {
             return Some(self.arrange_markup(Change::Cancel));
         }
+        if key.as_ref() == Key::Named(Named::Enter) {
+            return Some(self.arrange_markup(Change::Done));
+        }
         let item = state.selected?;
         let index = self
             .markup_layout
@@ -358,7 +643,7 @@ impl PdfWindow {
             }
             Key::Named(Named::Backspace | Named::Delete) => {
                 state.selected = None;
-                Target::Tray
+                Target::Sheet
             }
             _ => return None,
         };
@@ -386,113 +671,462 @@ impl PdfWindow {
         let state = self.markup_customizing.as_ref().unwrap();
         responsive(move |size| {
             let fit = Fit::new(&self.markup_layout, size.width);
-            let tray = Tray::new(&self.markup_layout, size.width);
+            let sheet = SheetLayout::compute(size, state.scroll_y);
+            let active_drag = state.drag.filter(|drag| drag.started);
+            let drag_target = active_drag.and_then(|drag| {
+                target(
+                    &fit,
+                    &sheet,
+                    size.width,
+                    drag.position,
+                    self.markup_layout.items.len(),
+                )
+            });
+            let over_strip = matches!(drag_target, Some(Target::Gap(_)));
+            let removing_item = active_drag.and_then(|drag| match (drag.source, drag_target) {
+                (
+                    DragSource::Item {
+                        item,
+                        from_bar: true,
+                    },
+                    Some(Target::Sheet),
+                ) => Some(item),
+                _ => None,
+            });
+            let dragging_item = active_drag.and_then(|drag| match drag.source {
+                DragSource::Item { item, .. } => Some(item),
+                DragSource::DefaultSet => None,
+            });
+
+            // 1. Live 40 pt markup strip at the top (y = 0..40)
             let mut strip = Row::new().align_y(Center);
             for (index, &slot) in fit.slots.iter().enumerate() {
                 if index > 0 {
                     strip = strip.push(space().width(if slot.docked { 1.0 } else { 2.0 }));
                 }
-                let preview = capsules::preview(slot.item, viewer);
-                let block = container(preview)
-                    .center_x(slot.width)
-                    .center_y(28.0)
-                    .style(|theme| {
-                        container::Style::default()
-                            .background(bar::field(theme))
-                            .border(iced::border::rounded(8.0))
-                    });
-                strip = strip.push(container(block).style(move |theme| {
-                    capsules::outline(theme, 8.0, state.selected == Some(slot.item))
-                }));
+                let face = capsules::strip_preview(
+                    self,
+                    slot.item,
+                    viewer,
+                    fit.named,
+                    slot.compact,
+                    slot.width,
+                );
+                let selected = state.selected == Some(slot.item);
+                let pill = iced::widget::mouse_area(container(face).style(move |theme| {
+                    container::Style::default().border(
+                        iced::border::rounded(8.5)
+                            .width(if selected { 1.75 } else { 0.0 })
+                            .color(bar::accent(theme)),
+                    )
+                }))
+                .interaction(mouse::Interaction::Grab);
+                strip = strip.push(pill);
             }
             let top = container(strip)
                 .width(Fill)
                 .height(HEIGHT)
                 .padding([0, 8])
                 .align_y(Center)
-                .style(bar::paper);
-            let mut groups = Column::new()
-                .push(super::super::tips::rule())
-                .push(tray_header(
-                    self.markup_layout != MarkupBar::default(),
-                    state.drag.filter(|drag| drag.started).is_some_and(|drag| {
-                        matches!(
-                            target(
-                                &fit,
-                                &tray,
-                                size.width,
-                                drag.position,
-                                self.markup_layout.items.len()
-                            ),
-                            Some(Target::Tray)
-                        )
-                    }),
-                    !fit.hidden.is_empty(),
-                    size.width,
-                ));
-            for (label, items) in [
-                (crate::fl!("markup-more-tools"), &tray.groups[0]),
-                (crate::fl!("markup-setting-tiles"), &tray.groups[1]),
-            ] {
-                let mut group = Column::new().push(
-                    container(options::heading(label, 10.5))
-                        .height(LABEL_HEIGHT)
-                        .align_y(Center),
-                );
-                let mut tiles = Column::new().spacing(GAP);
-                for items in items.chunks(tray.columns) {
-                    let row = Row::with_children(items.iter().map(|&item| {
-                        let face = container(iced::widget::column![
-                            container(capsules::preview(item, viewer))
-                                .center_x(Fill)
-                                .center_y(38.0),
-                            container(text(capsules::label(item)).size(10.5))
-                                .center_x(Fill)
-                                .center_y(20.0),
-                        ])
-                        .width(TILE_WIDTH)
-                        .height(TILE_HEIGHT)
-                        .style(|theme| container::Style::default().color(bar::ink(theme)));
-                        tray_tile(face.into(), state.drag.is_some_and(|drag| drag.started))
-                    }))
-                    .spacing(GAP);
-                    tiles = tiles.push(row);
+                .style(move |theme| {
+                    let mut st = bar::paper(theme);
+                    if over_strip {
+                        st.background = Some(
+                            bar::paper(theme)
+                                .background
+                                .map_or(bar::accent(theme).scale_alpha(0.08), |_| {
+                                    let base = Scheme::of(theme).chrome;
+                                    let acc = bar::accent(theme);
+                                    Color::from_rgb(
+                                        base.r * 0.92 + acc.r * 0.08,
+                                        base.g * 0.92 + acc.g * 0.08,
+                                        base.b * 0.92 + acc.b * 0.08,
+                                    )
+                                })
+                                .into(),
+                        );
+                    }
+                    st
+                });
+
+            // 2. Attached floating sheet body (Tools, Tool settings, Default set well)
+            let mut body = Column::new().width(sheet.inner_width);
+            body = body.push(space().height(SECTION_TOP));
+            body = body.push(section_heading(crate::fl!("markup-section-tools")));
+            body = body.push(space().height(SECTION_GAP));
+
+            let mut tools_col = Column::new().spacing(CARD_GAP);
+            for row_cards in &sheet.tool_rows {
+                let mut row = Row::new().spacing(CARD_GAP).align_y(Center);
+                for card in row_cards {
+                    let on_bar = self.markup_layout.items.contains(&card.item);
+                    let lifted = dragging_item == Some(card.item);
+                    row = row.push(tool_card(
+                        self,
+                        viewer,
+                        card.item,
+                        card.rect.width,
+                        on_bar,
+                        lifted,
+                    ));
                 }
-                group = group.push(tiles);
-                groups = groups.push(container(group).padding([0.0, SIDE]));
+                tools_col = tools_col.push(row);
             }
-            let tray_view = container(groups)
+            body = body.push(tools_col);
+
+            body = body.push(space().height(14.0));
+            body = body.push(section_heading(crate::fl!("markup-section-tool-settings")));
+            body = body.push(space().height(SECTION_GAP));
+
+            let mut groups_col = Column::new().spacing(GROUP_GAP_Y);
+            for group_row in &sheet.setting_rows {
+                let mut row = Row::new().spacing(GROUP_GAP_X).align_y(Alignment::Start);
+                for group in group_row {
+                    let mark = Mark::from_item(group.tool).unwrap();
+                    let caption = container(
+                        Row::new()
+                            .spacing(5)
+                            .align_y(Center)
+                            .push(
+                                container(mark.glyph().image())
+                                    .max_width(12.0)
+                                    .max_height(12.0),
+                            )
+                            .push(
+                                text(mark.label())
+                                    .size(11)
+                                    .font(iced::Font {
+                                        weight: iced::font::Weight::Semibold,
+                                        ..ui::font::TEXT
+                                    })
+                                    .style(|t| text::Style {
+                                        color: Some(bar::paper_hint(t)),
+                                    }),
+                            ),
+                    )
+                    .height(GROUP_CAPTION_H)
+                    .align_y(Center);
+                    let mut card_rows_col = Column::new().spacing(CARD_GAP);
+                    for card_row in &group.rows {
+                        let mut crow = Row::new().spacing(CARD_GAP).align_y(Center);
+                        for card in card_row {
+                            let on_bar = self.markup_layout.items.contains(&card.item);
+                            let lifted = dragging_item == Some(card.item);
+                            crow = crow.push(setting_card(
+                                self,
+                                viewer,
+                                card.item,
+                                card.rect.width,
+                                on_bar,
+                                lifted,
+                            ));
+                        }
+                        card_rows_col = card_rows_col.push(crow);
+                    }
+                    let group_col = Column::new()
+                        .width(group.width)
+                        .push(caption)
+                        .push(space().height(GROUP_CAPTION_GAP))
+                        .push(card_rows_col);
+                    row = row.push(group_col);
+                }
+                groups_col = groups_col.push(row);
+            }
+            body = body.push(groups_col);
+
+            // Default set drag well
+            body = body
+                .push(space().height(DEFAULT_RULE_TOP))
+                .push(super::super::tips::rule())
+                .push(space().height(DEFAULT_CAPTION_TOP))
+                .push(
+                    container(
+                        text(crate::fl!("markup-default-set"))
+                            .size(11.5)
+                            .style(|t| text::Style {
+                                color: Some(bar::paper_hint(t)),
+                            }),
+                    )
+                    .height(DEFAULT_CAPTION_H)
+                    .align_y(Center),
+                )
+                .push(space().height(DEFAULT_WELL_GAP))
+                .push(default_set_well(viewer, sheet.inner_width))
+                .push(space().height(BODY_BOTTOM_PAD));
+
+            let body_padded = container(body).padding([0.0, PAD_X]).width(Fill);
+            let body_view: Element<'_, Message> = if sheet.body_content_height
+                > sheet.body_rect.height + 1.0
+            {
+                scrollable(body_padded)
+                    .height(sheet.body_rect.height)
+                    .width(Fill)
+                    .direction(scrollable::Direction::Vertical(
+                        scrollable::Scrollbar::new()
+                            .width(4)
+                            .scroller_width(4)
+                            .margin(3),
+                    ))
+                    .style(style::scrollbar)
+                    .on_scroll(|vp| Message::ArrangeMarkup(Change::Scroll(vp.absolute_offset().y)))
+                    .into()
+            } else {
+                container(body_padded)
+                    .height(sheet.body_rect.height)
+                    .width(Fill)
+                    .clip(true)
+                    .into()
+            };
+
+            let header = sheet_header(
+                removing_item,
+                !fit.hidden.is_empty(),
+                sheet.sheet_rect.width,
+            );
+            let footer = sheet_footer(self.markup_layout != MarkupBar::default());
+            let highlight_remove = removing_item.is_some();
+
+            let sheet_card = container(
+                Column::new()
+                    .push(header)
+                    .push(super::super::tips::rule())
+                    .push(body_view)
+                    .push(super::super::tips::rule())
+                    .push(footer),
+            )
+            .width(sheet.sheet_rect.width)
+            .height(sheet.sheet_rect.height)
+            .clip(true)
+            .style(move |theme| {
+                let dark = theme.extended_palette().is_dark;
+                container::Style {
+                    background: Some(bar::menu_fill(theme).into()),
+                    border: iced::Border {
+                        color: if highlight_remove {
+                            bar::accent(theme)
+                        } else {
+                            bar::hairline(theme)
+                        },
+                        width: if highlight_remove { 1.5 } else { 1.0 },
+                        radius: iced::border::Radius {
+                            top_left: 0.0,
+                            top_right: 0.0,
+                            bottom_right: 14.0,
+                            bottom_left: 14.0,
+                        },
+                    },
+                    shadow: Shadow {
+                        color: Color::BLACK.scale_alpha(if dark { 0.45 } else { 0.18 }),
+                        offset: Vector::new(0.0, 10.0),
+                        blur_radius: 30.0,
+                    },
+                    ..Default::default()
+                }
+            });
+
+            let scrim_and_sheet = container(container(sheet_card).width(Fill).align_x(Center))
                 .width(Fill)
-                .height(tray.height())
-                .padding(iced::Padding::default().bottom(BOTTOM))
-                .style(bar::paper);
-            let height = HEIGHT + tray.height();
+                .height(Fill)
+                .style(|theme| {
+                    let dark = theme.extended_palette().is_dark;
+                    container::Style::default().background(Color::BLACK.scale_alpha(if dark {
+                        0.30
+                    } else {
+                        0.09
+                    }))
+                });
+
             let input = iced::widget::canvas(Input {
                 fit,
-                tray,
+                sheet,
                 state,
                 count: self.markup_layout.items.len(),
             })
             .width(Fill)
-            .height(height);
-            stack![iced::widget::column![top, tray_view], input]
-                .width(Fill)
-                .height(height)
-                .into()
+            .height(Fill);
+
+            stack![
+                iced::widget::column![top, scrim_and_sheet]
+                    .width(Fill)
+                    .height(Fill),
+                input,
+            ]
+            .width(Fill)
+            .height(Fill)
+            .into()
         })
-        .height(Length::Shrink)
+        .width(Fill)
+        .height(Fill)
         .into()
     }
 }
 
-fn tray_header<'a>(
-    reset: bool,
-    dropping: bool,
-    overflow: bool,
+fn section_heading<'a>(label: String) -> Element<'a, Message> {
+    container(
+        text(label)
+            .size(13)
+            .font(iced::Font {
+                weight: iced::font::Weight::Semibold,
+                ..ui::font::TEXT
+            })
+            .style(|theme| text::Style {
+                color: Some(bar::title(theme)),
+            }),
+    )
+    .height(SECTION_HEADING_H)
+    .align_y(Center)
+    .into()
+}
+
+fn in_bar_badge<'a>() -> Element<'a, Message> {
+    container(
+        text("✓")
+            .size(9.5)
+            .font(iced::Font {
+                weight: iced::font::Weight::Semibold,
+                ..ui::font::TEXT
+            })
+            .style(|theme| text::Style {
+                color: Some(bar::cta_ink(theme)),
+            }),
+    )
+    .center(16.0)
+    .style(|theme| {
+        container::Style::default()
+            .background(bar::accent(theme))
+            .border(iced::border::rounded(8.0))
+    })
+    .into()
+}
+
+fn card_container<'a>(
+    content: Element<'a, Message>,
     width: f32,
+    height: f32,
+    on_bar: bool,
+    lifted: bool,
 ) -> Element<'a, Message> {
+    let base = container(content)
+        .width(width)
+        .height(height)
+        .center_x(width)
+        .center_y(height)
+        .style(move |theme| {
+            let s = Scheme::of(theme);
+            let bg = if lifted {
+                Color::TRANSPARENT
+            } else if on_bar {
+                if s.dark {
+                    s.surface_container_low
+                } else {
+                    s.surface_container
+                }
+            } else if s.dark {
+                s.chrome
+            } else {
+                s.surface_container_low
+            };
+            container::Style::default().background(bg).border(
+                iced::border::rounded(12.0).width(1.0).color(if lifted {
+                    bar::accent(theme).scale_alpha(0.55)
+                } else if on_bar {
+                    bar::accent(theme).scale_alpha(0.28)
+                } else {
+                    bar::hairline(theme)
+                }),
+            )
+        });
+    let card: Element<'a, Message> = if on_bar && !lifted {
+        let badge_layer = container(in_bar_badge())
+            .width(width)
+            .height(height)
+            .padding(iced::Padding {
+                top: 5.0,
+                right: 5.0,
+                bottom: 0.0,
+                left: 0.0,
+            })
+            .align_x(iced::alignment::Horizontal::Right)
+            .align_y(iced::alignment::Vertical::Top);
+        stack![base, badge_layer].width(width).height(height).into()
+    } else {
+        base.into()
+    };
+    iced::widget::mouse_area(card)
+        .interaction(mouse::Interaction::Grab)
+        .into()
+}
+
+fn tool_card<'a>(
+    window: &'a PdfWindow,
+    viewer: &'a PdfViewer,
+    item: Item,
+    width: f32,
+    on_bar: bool,
+    lifted: bool,
+) -> Element<'a, Message> {
+    let face = capsules::card_face(window, item, viewer);
+    card_container(face, width, TOOL_CARD_H, on_bar, lifted)
+}
+
+fn setting_card<'a>(
+    window: &'a PdfWindow,
+    viewer: &'a PdfViewer,
+    item: Item,
+    width: f32,
+    on_bar: bool,
+    lifted: bool,
+) -> Element<'a, Message> {
+    let face = capsules::card_face(window, item, viewer);
+    let label = text(capsules::label(item))
+        .size(11)
+        .style(move |theme| text::Style {
+            color: Some(if on_bar {
+                bar::paper_hint(theme)
+            } else {
+                bar::ink(theme)
+            }),
+        });
+    let content = Column::new()
+        .align_x(Center)
+        .spacing(6)
+        .push(face)
+        .push(label);
+    card_container(content.into(), width, SETTING_CARD_H, on_bar, lifted)
+}
+
+fn default_set_well<'a>(viewer: &'a PdfViewer, inner_width: f32) -> Element<'a, Message> {
+    let default_bar = MarkupBar::default();
+    let fit = Fit::new(&default_bar, (inner_width - 16.0).max(200.0));
+    let mut row = Row::new().spacing(4).align_y(Center);
+    for slot in &fit.slots {
+        row = row.push(capsules::tool_face(
+            slot.item, viewer, fit.named, slot.width,
+        ));
+    }
+    iced::widget::mouse_area(
+        container(row)
+            .width(inner_width)
+            .height(DEFAULT_WELL_H)
+            .padding([0, 8])
+            .align_y(Center)
+            .clip(true)
+            .style(|theme| {
+                let s = Scheme::of(theme);
+                container::Style::default().background(s.tab_well).border(
+                    iced::border::rounded(10.0)
+                        .width(1.0)
+                        .color(bar::hairline(theme)),
+                )
+            }),
+    )
+    .interaction(mouse::Interaction::Grab)
+    .into()
+}
+
+fn sheet_header<'a>(removing: Option<Item>, overflow: bool, width: f32) -> Element<'a, Message> {
     let title = text(crate::fl!("markup-customize-title"))
-        .size(13)
+        .size(15)
         .font(iced::Font {
             weight: iced::font::Weight::Semibold,
             ..ui::font::TEXT
@@ -500,45 +1134,109 @@ fn tray_header<'a>(
         .style(|theme| text::Style {
             color: Some(bar::title(theme)),
         });
-    let hint = if dropping {
-        crate::fl!("toolbar-customize-drop-hint")
-    } else if overflow && width < 950.0 {
-        crate::fl!("markup-customize-overflow")
+    let (subtitle_text, accent_sub) = if let Some(item) = removing {
+        (
+            crate::fl!("markup-customize-drop-remove", item = capsules::label(item)),
+            true,
+        )
+    } else if overflow && width < 760.0 {
+        (crate::fl!("markup-customize-overflow"), false)
     } else {
-        crate::fl!("markup-customize-hint")
+        (crate::fl!("markup-customize-hint"), false)
     };
-    let reset = button(text(crate::fl!("toolbar-reset")).size(11))
-        .height(24)
-        .padding([0, 8])
-        .on_press_maybe(reset.then_some(Message::ArrangeMarkup(Change::Reset)))
-        .style(|theme, status| bar::choice_style(theme, status, false));
-    let done = button(text(crate::fl!("toolbar-done")).size(11))
-        .height(24)
-        .padding([0, 10])
-        .on_press(Message::ArrangeMarkup(Change::Done))
-        .style(|theme, status| button::Style {
-            background: Some(bar::cta_fill(theme, status).into()),
-            text_color: Color::WHITE,
-            border: iced::border::rounded(7.0),
-            ..Default::default()
+    let subtitle = text(subtitle_text)
+        .size(12)
+        .style(move |theme| text::Style {
+            color: Some(if accent_sub {
+                bar::accent(theme)
+            } else {
+                bar::paper_hint(theme)
+            }),
         });
-    let mut row = Row::new().spacing(8).align_y(Center).push(title);
-    if width >= 640.0 {
-        row = row.push(text(hint).size(11).style(|theme| text::Style {
-            color: Some(bar::paper_hint(theme)),
-        }));
-    }
-    container(row.push(space::horizontal()).push(reset).push(done))
+    container(Column::new().spacing(3).push(title).push(subtitle))
         .width(Fill)
-        .height(HEADER)
-        .padding([0.0, SIDE])
+        .height(HEADER_H)
+        .padding(iced::Padding {
+            top: 12.0,
+            right: PAD_X,
+            bottom: 10.0,
+            left: PAD_X,
+        })
         .align_y(Center)
         .into()
 }
 
+fn sheet_footer<'a>(can_reset: bool) -> Element<'a, Message> {
+    let reset = button(
+        container(text(crate::fl!("toolbar-reset")).size(12.5))
+            .height(28)
+            .align_y(Center),
+    )
+    .height(28)
+    .padding([0, 12])
+    .on_press_maybe(can_reset.then_some(Message::ArrangeMarkup(Change::Reset)))
+    .style(move |theme, status| {
+        let s = Scheme::of(theme);
+        if !can_reset {
+            return button::Style {
+                background: Some(bar::field(theme).into()),
+                text_color: s.disabled,
+                border: iced::border::rounded(8.0),
+                ..Default::default()
+            };
+        }
+        let bg = match status {
+            button::Status::Pressed => s.pressed,
+            button::Status::Hovered => s.hover,
+            _ => bar::field(theme),
+        };
+        button::Style {
+            background: Some(bg.into()),
+            text_color: bar::title(theme),
+            border: iced::border::rounded(8.0)
+                .width(1.0)
+                .color(bar::hairline(theme)),
+            ..Default::default()
+        }
+    });
+    let done = button(
+        container(
+            text(crate::fl!("toolbar-done"))
+                .size(12.5)
+                .font(iced::Font {
+                    weight: iced::font::Weight::Semibold,
+                    ..ui::font::TEXT
+                }),
+        )
+        .height(28)
+        .align_y(Center),
+    )
+    .height(28)
+    .padding([0, 18])
+    .on_press(Message::ArrangeMarkup(Change::Done))
+    .style(|theme, status| button::Style {
+        background: Some(bar::cta_fill(theme, status).into()),
+        text_color: bar::cta_ink(theme),
+        border: iced::border::rounded(8.0),
+        ..Default::default()
+    });
+    container(
+        Row::new()
+            .align_y(Center)
+            .push(reset)
+            .push(space::horizontal())
+            .push(done),
+    )
+    .width(Fill)
+    .height(FOOTER_H)
+    .padding([0.0, PAD_X])
+    .align_y(Center)
+    .into()
+}
+
 struct Input<'a> {
     fit: Fit,
-    tray: Tray,
+    sheet: SheetLayout,
     state: &'a Arranging,
     count: usize,
 }
@@ -555,29 +1253,42 @@ impl canvas::Program<Message> for Input<'_> {
     ) -> Option<canvas::Action<Message>> {
         use iced::Event::Mouse;
         let origin = Vector::new(bounds.x, bounds.y);
-        let width = bounds.width;
+        let size = bounds.size();
         let pos = cursor.position().map(|pos| pos - origin);
         let change = match event {
             Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let pos = pos?;
-                if bar_hit(&self.fit, pos).is_none() && self.tray.hit(pos).is_none() {
+                // Let Reset / Done footer buttons receive clicks directly.
+                if self.sheet.in_footer(pos) {
+                    return None;
+                }
+                // Clicking the page scrim outside the sheet closes the sheet.
+                if pos.y >= HEIGHT && !self.sheet.sheet_rect.contains(pos) {
+                    return Some(
+                        canvas::Action::publish(Message::ArrangeMarkup(Change::Done)).and_capture(),
+                    );
+                }
+                if bar_hit(&self.fit, pos).is_none()
+                    && self.sheet.hit_card(pos).is_none()
+                    && self.sheet.hit_default_well(pos).is_none()
+                {
                     return (cursor.is_over(bounds) && pos.y < HEIGHT)
                         .then(canvas::Action::capture);
                 }
                 *held = true;
-                Change::Press { pos, width }
+                Change::Press { pos, size }
             }
             Mouse(mouse::Event::CursorMoved { position }) if *held && self.state.drag.is_some() => {
                 Change::Move {
                     pos: *position - origin,
-                    width,
+                    size,
                 }
             }
             Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if *held => {
                 *held = false;
                 Change::Release {
                     pos: pos.unwrap_or(Point::new(-1.0, -1.0)),
-                    width,
+                    size,
                 }
             }
             _ => return None,
@@ -597,43 +1308,83 @@ impl canvas::Program<Message> for Input<'_> {
             return Vec::new();
         };
         let mut frame = Frame::new(renderer, bounds.size());
-        if let Some(Target::Gap(index)) = target(
+        let accent = bar::accent(theme);
+        let target = target(
             &self.fit,
-            &self.tray,
+            &self.sheet,
             bounds.width,
             drag.position,
             self.count,
-        ) {
-            let x = self
-                .fit
-                .slots
-                .iter()
-                .find(|slot| slot.index == index)
-                .map_or_else(
-                    || {
-                        self.fit
-                            .slots
-                            .last()
-                            .map_or(8.0, |slot| slot.x + slot.width + 2.0)
-                    },
-                    |slot| slot.x - 1.0,
-                );
-            frame.stroke(
-                &Path::line(Point::new(x, 4.0), Point::new(x, HEIGHT - 4.0)),
-                Stroke::default()
-                    .with_color(bar::accent(theme))
-                    .with_width(2.0),
+        );
+        if let Some(Target::Gap(index)) = target {
+            // Live drop-zone ring around the 40 pt markup strip
+            let drop_zone = Path::rounded_rectangle(
+                Point::new(3.0, 3.0),
+                Size::new((bounds.width - 6.0).max(20.0), HEIGHT - 6.0),
+                10.0.into(),
             );
+            frame.stroke(
+                &drop_zone,
+                Stroke::default()
+                    .with_color(accent.scale_alpha(0.75))
+                    .with_width(1.5),
+            );
+            if matches!(drag.source, DragSource::Item { .. }) {
+                let x = self
+                    .fit
+                    .slots
+                    .iter()
+                    .find(|slot| slot.index == index)
+                    .map_or_else(
+                        || {
+                            self.fit
+                                .slots
+                                .last()
+                                .map_or(START, |slot| slot.x + slot.width + 2.0)
+                        },
+                        |slot| slot.x - 1.0,
+                    );
+                frame.stroke(
+                    &Path::line(Point::new(x, 6.0), Point::new(x, HEIGHT - 6.0)),
+                    Stroke::default()
+                        .with_color(accent)
+                        .with_width(2.0)
+                        .with_line_cap(canvas::LineCap::Round),
+                );
+                frame.fill(&Path::circle(Point::new(x, 6.0), 2.5), accent);
+                frame.fill(&Path::circle(Point::new(x, HEIGHT - 6.0), 2.5), accent);
+            }
         }
-        let top_left = drag.position - Vector::new(38.0, 12.0);
-        let ghost = Path::rounded_rectangle(top_left, Size::new(76.0, 24.0), 7.0.into());
-        frame.fill(&ghost, bar::menu_fill(theme));
-        frame.stroke(&ghost, Stroke::default().with_color(bar::accent(theme)));
+
+        let ghost_w = drag.ghost_width.clamp(72.0, 220.0);
+        let ghost_h = 30.0;
+        let top_left = drag.position - Vector::new(ghost_w / 2.0, ghost_h / 2.0);
+        // Subtle drop shadow halo
+        let shadow = Path::rounded_rectangle(
+            top_left + Vector::new(0.0, 4.0),
+            Size::new(ghost_w, ghost_h),
+            9.0.into(),
+        );
+        frame.fill(
+            &shadow,
+            Color::BLACK.scale_alpha(if theme.extended_palette().is_dark {
+                0.35
+            } else {
+                0.14
+            }),
+        );
+        let ghost = Path::rounded_rectangle(top_left, Size::new(ghost_w, ghost_h), 8.0.into());
+        frame.fill(&ghost, bar::menu_fill(theme).scale_alpha(0.96));
+        frame.stroke(&ghost, Stroke::default().with_color(accent).with_width(1.5));
+        let label = match drag.source {
+            DragSource::Item { item, .. } => capsules::label(item),
+            DragSource::DefaultSet => crate::fl!("toolbar-reset"),
+        };
         frame.fill_text(canvas::Text {
-            content: capsules::label(drag.item),
+            content: label,
             position: drag.position,
-            color: bar::ink(theme),
-            size: iced::Pixels(10.5),
+            color: bar::title(theme),
+            size: iced::Pixels(12.0),
             align_x: iced::alignment::Horizontal::Center.into(),
             align_y: iced::alignment::Vertical::Center,
             ..Default::default()
@@ -644,16 +1395,15 @@ impl canvas::Program<Message> for Input<'_> {
     fn mouse_interaction(
         &self,
         _: &bool,
-        bounds: Rectangle,
-        cursor: mouse::Cursor,
+        _bounds: Rectangle,
+        _cursor: mouse::Cursor,
     ) -> mouse::Interaction {
+        // Only return a non-None interaction while actively dragging so Iced's
+        // `Stack` does not levitate the cursor and block wheel scrolling over
+        // the sheet's scrollable cards underneath. Individual cards supply the
+        // `Grab` hover cursor via `mouse_area`.
         if self.state.drag.is_some() {
             mouse::Interaction::Grabbing
-        } else if cursor
-            .position_in(bounds)
-            .is_some_and(|pos| bar_hit(&self.fit, pos).is_some() || self.tray.hit(pos).is_some())
-        {
-            mouse::Interaction::Grab
         } else {
             mouse::Interaction::None
         }
@@ -674,20 +1424,19 @@ mod tests {
                 Item::Eraser,
                 Item::NoteColor,
                 Item::Note,
-                Item::QuickColors,
             ],
         };
         let wide = Fit::new(&layout, 1000.0);
         assert!(wide.named);
         assert!(wide.slots[1].docked && wide.slots[2].docked);
         assert!(!wide.slots[4].docked);
-        let narrow = Fit::new(&layout, 490.0);
+        let narrow = Fit::new(&layout, 500.0);
         assert!(!narrow.named);
         assert!(!narrow.slots[1].compact);
         assert!(narrow.slots[4].compact);
         let tiny = Fit::new(&layout, 230.0);
         assert!(tiny.hidden.contains(&Item::NoteColor));
-        assert!(tiny.slots.iter().any(|slot| slot.item == Item::QuickColors));
+        assert!(tiny.slots.iter().any(|slot| slot.item == Item::Note));
     }
 
     #[test]
@@ -698,6 +1447,49 @@ mod tests {
         assert_eq!(docked.items[1], item);
         let undocked = dropped(&docked, item, Target::Gap(docked.items.len()));
         assert_eq!(undocked.items.last(), Some(&item));
-        assert_eq!(dropped(&undocked, item, Target::Tray), layout);
+        assert_eq!(dropped(&undocked, item, Target::Sheet), layout);
+    }
+
+    #[test]
+    fn sheet_flow_keeps_every_tool_and_setting_inside_bounds_and_hittable() {
+        for width in [420.0, 640.0, 950.0, 1400.0] {
+            let sheet = SheetLayout::compute(Size::new(width, 900.0), 0.0);
+            assert_eq!(sheet.cards.len(), Item::TOOLS.len() + Item::SETTINGS.len());
+            for card in &sheet.cards {
+                let r = sheet.screen_rect(card.rect);
+                assert!(
+                    r.x >= sheet.sheet_rect.x + PAD_X - 0.5
+                        && r.x + r.width
+                            <= sheet.sheet_rect.x + sheet.sheet_rect.width - PAD_X + 0.5,
+                    "card {:?} overflowed sheet at width {width}: {r:?} vs {:?}",
+                    card.item,
+                    sheet.sheet_rect
+                );
+                if sheet.body_rect.contains(r.center()) {
+                    let hit = sheet.hit_card(r.center());
+                    assert_eq!(
+                        hit.map(|(item, _)| item),
+                        Some(card.item),
+                        "center hit mismatch for {:?} at width {width}",
+                        card.item
+                    );
+                }
+            }
+            // No two cards overlap
+            for i in 0..sheet.cards.len() {
+                for j in (i + 1)..sheet.cards.len() {
+                    let a = sheet.cards[i].rect;
+                    let b = sheet.cards[j].rect;
+                    let overlap_x = a.x < b.x + b.width - 0.5 && b.x < a.x + a.width - 0.5;
+                    let overlap_y = a.y < b.y + b.height - 0.5 && b.y < a.y + a.height - 0.5;
+                    assert!(
+                        !(overlap_x && overlap_y),
+                        "cards {:?} and {:?} overlap at width {width}: {a:?} vs {b:?}",
+                        sheet.cards[i].item,
+                        sheet.cards[j].item
+                    );
+                }
+            }
+        }
     }
 }

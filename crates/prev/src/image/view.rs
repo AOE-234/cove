@@ -74,6 +74,17 @@ pub fn image_fraction(placement: &Placement, x: f32, y: f32) -> (f32, f32) {
     )
 }
 
+/// Like `image_fraction`, without clamping to `0.0..=1.0`, so zooming with
+/// the pointer outside the image edge scales smoothly around the cursor
+/// rather than pulling the image edge onto it.
+pub fn image_fraction_unclamped(placement: &Placement, x: f32, y: f32) -> (f32, f32) {
+    let image = placement.image;
+    (
+        (x - image.x) / image.width.max(1.0),
+        (y - image.y) / image.height.max(1.0),
+    )
+}
+
 pub fn fraction_to_content(placement: &Placement, fraction: (f32, f32)) -> (f32, f32) {
     let image = placement.image;
     (

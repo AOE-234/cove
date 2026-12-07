@@ -380,6 +380,23 @@ impl Layout {
             })
     }
 
+    /// Like `hit_nearest`, but without clamping to the page edges, so zooming
+    /// with the pointer in a margin or gap scales smoothly around the exact
+    /// document point under the cursor rather than snapping the page edge to it.
+    pub fn anchor_nearest(&self, x: f32, y: f32) -> Option<(usize, Point)> {
+        let scale = points_to_pixels(self.zoom);
+        self.pages
+            .iter()
+            .enumerate()
+            .filter_map(|(index, area)| area.map(|area| (index, area)))
+            .min_by(|(_, a), (_, b)| distance_to(a, x, y).total_cmp(&distance_to(b, x, y)))
+            .map(|(index, area)| {
+                let px = (x - area.x) / scale;
+                let py = (y - area.y) / scale;
+                (index, Point::new(px, py))
+            })
+    }
+
     /// Document space to a point on `page`, which may lie off the page, so
     /// a drag that started on a page keeps its coordinates there.
     pub fn to_page(&self, page: usize, x: f32, y: f32) -> Option<Point> {

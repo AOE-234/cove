@@ -84,6 +84,9 @@ pub(super) enum Command {
     RemoveBookmark,
     RotateLeft,
     RotateRight,
+    RecognizeText,
+    RerecognizeText,
+    UseNativeText,
     ZoomIn,
     ZoomOut,
     ActualSize,
@@ -110,6 +113,9 @@ impl Command {
             Self::RemoveBookmark => crate::fl!("pdf-context-remove-bookmark"),
             Self::RotateLeft => crate::fl!("menu-rotate-left"),
             Self::RotateRight => crate::fl!("menu-rotate-right"),
+            Self::RecognizeText => "Recognize Text on This Page".to_owned(),
+            Self::RerecognizeText => "Re-recognize Text on This Page".to_owned(),
+            Self::UseNativeText => "Use the PDF’s Own Text".to_owned(),
             Self::ActualSize => crate::fl!("menu-actual-size"),
             Self::ZoomFit => crate::fl!("menu-zoom-to-fit"),
             Self::Share => crate::fl!("pdf-context-share"),
@@ -246,6 +252,33 @@ fn page_entries(viewer: &PdfViewer, link: bool, copy_link: bool) -> (String, Vec
     (text, entries)
 }
 
+/// Focused word-only context menu shown when right-clicking a single word on
+/// a PDF page: highlights that word and offers only actions for that word.
+fn word_entries(viewer: &PdfViewer, link: bool, copy_link: bool) -> (String, Vec<Entry>) {
+    use Command::*;
+    use Entry::*;
+    let text = viewer.selected_text().unwrap_or_default();
+    if text.trim().is_empty() {
+        return page_entries(viewer, link, copy_link);
+    }
+    let mut entries = vec![
+        Item(Copy, true),
+        Item(LookUp, true),
+        Divider,
+        Item(Highlight, true),
+        Item(Underline, true),
+        Item(Strikethrough, true),
+    ];
+    if link {
+        entries.push(Divider);
+        entries.push(Item(OpenLink, true));
+        if copy_link {
+            entries.push(Item(CopyLink, true));
+        }
+    }
+    (text, entries)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum MenuPick {
     Page(Command),
@@ -253,6 +286,8 @@ pub(super) enum MenuPick {
     EditNote,
     CopyNote,
     DeleteNote,
+    SetNoteColor(usize),
+    CustomNoteColor,
     ApplyRedactions,
     CopyPages,
     PastePages,
@@ -362,6 +397,8 @@ pub(super) struct PageMenuActions {
     pub paste: bool,
     pub bookmarked: bool,
     pub image_mode: bool,
+    pub ocr_active: bool,
+    pub has_native_text: bool,
     pub share: bool,
     pub print: bool,
 }
@@ -375,26 +412,33 @@ impl PageMenuActions {
             .position(|entry| matches!(entry, Item(ZoomIn, _)))
             .unwrap_or(entries.len());
         if !self.image_mode {
-            entries.splice(
-                at..at,
-                [
-                    Item(AddNote, true),
-                    Item(AddText, true),
-                    Item(Paste, self.paste),
-                    Divider,
-                    Item(
-                        if self.bookmarked {
-                            RemoveBookmark
-                        } else {
-                            Bookmark
-                        },
-                        true,
-                    ),
-                    Item(RotateLeft, true),
-                    Item(RotateRight, true),
-                    Divider,
-                ],
-            );
+            let mut page_items = vec![
+                Item(AddNote, true),
+                Item(AddText, true),
+                Item(Paste, self.paste),
+                Divider,
+                Item(
+                    if self.bookmarked {
+                        RemoveBookmark
+                    } else {
+                        Bookmark
+                    },
+                    true,
+                ),
+                Item(RotateLeft, true),
+                Item(RotateRight, true),
+                Divider,
+            ];
+            if self.ocr_active {
+                if self.has_native_text {
+                    page_items.push(Item(UseNativeText, true));
+                }
+                page_items.push(Item(RerecognizeText, true));
+            } else {
+                page_items.push(Item(RecognizeText, true));
+            }
+            page_items.push(Divider);
+            entries.splice(at..at, page_items);
         }
         entries.extend([Divider, Item(Share, self.share), Item(Print, self.print)]);
     }
@@ -405,6 +449,53 @@ pub(super) fn delete_entry(kind: &prev_pdf::annotation::Kind) -> MenuEntry {
         MenuPick::DeleteNote,
         super::window::markup_ui::note_delete_label(kind),
     )
+}
+
+pub(super) fn note_color_submenu(current: Option<prev_pdf::annotation::Rgb>) -> MenuEntry {
+    let notes = super::window::markup_ui::palette::NOTES;
+    let active_idx = current.and_then(super::window::markup_ui::palette::note_index);
+    let mut items: Vec<MenuEntry> = notes
+        .iter()
+        .enumerate()
+        .map(|(index, &(_, name))| {
+            MenuEntry::check(
+                MenuPick::SetNoteColor(index),
+                name.to_owned(),
+                active_idx == Some(index),
+            )
+        })
+        .collect();
+    items.push(MenuEntry::Divider);
+    items.push(MenuEntry::item(
+        MenuPick::CustomNoteColor,
+        crate::fl!("color-picker-custom"),
+    ));
+    MenuEntry::Submenu {
+        label: crate::fl!("notes-change-color"),
+        items,
+    }
+}
+
+pub(super) fn page_note_entries(
+    annotation: &prev_pdf::annotation::Annotation,
+    can_copy: bool,
+) -> Vec<MenuEntry> {
+    let mut entries = vec![
+        MenuEntry::item(MenuPick::EditNote, crate::fl!("notes-edit")),
+        note_color_submenu(annotation.style.color),
+    ];
+    if can_copy {
+        entries.push(MenuEntry::item(
+            MenuPick::CopyNote,
+            crate::fl!("notes-copy"),
+        ));
+    }
+    entries.push(MenuEntry::Divider);
+    entries.push(MenuEntry::item(
+        MenuPick::DeleteNote,
+        crate::fl!("notes-delete-note"),
+    ));
+    entries
 }
 
 pub(super) fn annotation_entries(kind: &prev_pdf::annotation::Kind) -> Vec<MenuEntry> {
@@ -474,19 +565,28 @@ pub(super) fn thumbnail_entries(
     items
 }
 
-/// Look Up still uses the point from before the popup started tracking.
+/// Shows the page or focused-word context menu; Look Up anchors on `lookup_anchor`
+/// (the selected word's baseline in window coordinates) when available so the
+/// macOS Look Up popover stays directly on the word instead of drifting.
 pub(super) fn choose(
     surface: usize,
     viewer: &PdfViewer,
     link: bool,
     copy_link: bool,
     actions: PageMenuActions,
+    word_only: bool,
+    lookup_anchor: Option<((f64, f64), f64)>,
 ) -> Option<Command> {
     let view = window_view(surface)?;
     let window = view.window()?;
     let at = view.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
-    let (text, mut entries) = page_entries(viewer, link, copy_link);
-    actions.insert(&mut entries);
+    let (text, entries) = if word_only {
+        word_entries(viewer, link, copy_link)
+    } else {
+        let (text, mut entries) = page_entries(viewer, link, copy_link);
+        actions.insert(&mut entries);
+        (text, entries)
+    };
     let entries: Vec<_> = entries
         .into_iter()
         .map(|entry| match entry {
@@ -502,7 +602,8 @@ pub(super) fn choose(
         return None;
     };
     if command == Command::LookUp {
-        crate::lookup_macos::show(&text, (at.x, at.y), 14.0);
+        let (pos, size) = lookup_anchor.unwrap_or(((at.x, at.y), 14.0));
+        crate::lookup_macos::show(&text, pos, size);
     }
     Some(command)
 }
@@ -730,6 +831,8 @@ mod tests {
             paste: false,
             bookmarked: true,
             image_mode: false,
+            ocr_active: false,
+            has_native_text: false,
             share: false,
             print: false,
         }
@@ -752,6 +855,8 @@ mod tests {
                 Item(RemoveBookmark, true),
                 Item(RotateLeft, true),
                 Item(RotateRight, true),
+                Divider,
+                Item(RecognizeText, true),
                 Divider,
                 Item(ZoomIn, true),
                 Item(ZoomOut, true),
@@ -848,6 +953,69 @@ mod tests {
     fn lookup_preview_keeps_one_line_and_bounds_long_words() {
         assert_eq!(excerpt("  selected\n\t words "), "selected words");
         assert_eq!(excerpt(&"界".repeat(42)), format!("{}…", "界".repeat(40)));
+    }
+
+    #[test]
+    fn right_click_single_word_entries_show_only_word_actions() {
+        use prev_pdf::geometry::{Point, Rect};
+        use prev_pdf::text::{TextChar, TextLayout, TextLine};
+
+        let (_dir, pdf) = super::super::window::tests::open_test_pdf();
+        let mut viewer = super::super::window::tests::test_viewer(pdf);
+        let chars: Vec<TextChar> = "Aldosterone regulates"
+            .chars()
+            .enumerate()
+            .map(|(i, c)| {
+                let x = 20.0 + i as f32 * 8.0;
+                TextChar {
+                    character: c,
+                    quad: Rect::new(x, 20.0, x + 8.0, 34.0).into(),
+                }
+            })
+            .collect();
+        let line = TextLine {
+            bounds: Rect::new(20.0, 20.0, 20.0 + chars.len() as f32 * 8.0, 34.0),
+            chars,
+        };
+        viewer
+            .texts
+            .insert(0, std::sync::Arc::new(TextLayout { lines: vec![line] }));
+        let (doc_x, doc_y) = viewer
+            .layout
+            .to_document(0, Point::new(50.0, 27.0))
+            .unwrap();
+        assert_eq!(
+            viewer.select_word_at(doc_x, doc_y).as_deref(),
+            Some("Aldosterone")
+        );
+        let (text, items) = word_entries(&viewer, false, false);
+        assert_eq!(text, "Aldosterone");
+        assert_eq!(
+            items,
+            vec![
+                Item(Copy, true),
+                Item(LookUp, true),
+                Divider,
+                Item(Highlight, true),
+                Item(Underline, true),
+                Item(Strikethrough, true),
+            ]
+        );
+        let (_, link_items) = word_entries(&viewer, true, true);
+        assert_eq!(
+            link_items,
+            vec![
+                Item(Copy, true),
+                Item(LookUp, true),
+                Divider,
+                Item(Highlight, true),
+                Item(Underline, true),
+                Item(Strikethrough, true),
+                Divider,
+                Item(OpenLink, true),
+                Item(CopyLink, true),
+            ]
+        );
     }
 }
 

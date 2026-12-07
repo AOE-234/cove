@@ -5,8 +5,10 @@
 pub use scramble_ui::*;
 
 pub mod bound;
+pub mod color_picker;
 pub mod export;
 pub mod renew;
+pub mod selection_pill;
 pub(crate) mod text_field;
 
 use iced::Element;

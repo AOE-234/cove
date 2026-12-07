@@ -150,13 +150,17 @@ pub fn reading_bar_pressed(handle: WindowHandle<'_>) {
     let Some(event) = window.currentEvent() else {
         return;
     };
+    let kind = event.r#type();
     if window.styleMask().contains(NSWindowStyleMask::FullScreen)
-        || event.r#type() != NSEventType::LeftMouseDown
+        || !matches!(
+            kind,
+            NSEventType::LeftMouseDown | NSEventType::LeftMouseDragged
+        )
         || event.windowNumber() != window.windowNumber()
     {
         return;
     }
-    if event.clickCount() == 2 {
+    if kind == NSEventType::LeftMouseDown && event.clickCount() == 2 {
         double_clicked(handle);
     } else {
         window.performWindowDragWithEvent(&event);

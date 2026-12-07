@@ -20,6 +20,7 @@ pub(super) struct Batch {
     seen: std::collections::HashSet<PathBuf>,
     photo: Option<DocId>,
     photos: std::collections::BTreeSet<usize>,
+    requested_count: usize,
     focused: bool,
     closed_start: bool,
     #[cfg(target_os = "macos")]
@@ -209,6 +210,7 @@ impl Prev {
         let (reading, viewer) = (target(Kind::Reading), target(Kind::Viewer));
         self.open_batch_id += 1;
         let id = self.open_batch_id;
+        let requested_count = paths.len();
         self.open_batches.insert(
             id,
             Batch {
@@ -226,6 +228,7 @@ impl Prev {
                 seen: Default::default(),
                 photo: None,
                 photos: Default::default(),
+                requested_count,
                 focused: false,
                 closed_start: false,
                 #[cfg(target_os = "macos")]
@@ -250,10 +253,19 @@ impl Prev {
             return Task::none();
         }
         let opened = self.open_probed(&mut batch, ready);
+        let discover = if done
+            && batch.requested_count == 1
+            && batch.photos.len() == 1
+            && let Some(doc) = batch.photo
+        {
+            self.with_images(doc, ImageWindow::discover_folder)
+        } else {
+            Task::none()
+        };
         if !done {
             self.open_batches.insert(id, batch);
         }
-        Task::batch([opened, self.exit_if_done()])
+        Task::batch([opened, discover, self.exit_if_done()])
     }
 
     fn open_probed(&mut self, batch: &mut Batch, ready: Vec<Probed>) -> Task<Message> {
@@ -279,7 +291,14 @@ impl Prev {
                 .strip
                 .is_some_and(|id| window_kind == Kind::Single || !self.tab_target(id, window_kind))
             {
-                continue;
+                // A file whose window kind doesn't belong in the dropped tab strip
+                // (e.g. a PDF dropped onto a Markdown/Photo tab strip) still opens
+                // in its own matching window instead of being silently dropped.
+                match window_kind {
+                    Kind::Reading => batch.reading.target = self.recent_tab_target(Kind::Reading),
+                    Kind::Viewer => batch.viewer.target = self.recent_tab_target(Kind::Viewer),
+                    Kind::Single => {}
+                }
             }
             #[cfg(target_os = "macos")]
             if matches!(kind, Ok(Some(_))) {
