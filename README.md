@@ -30,7 +30,7 @@ Cove is a standalone macOS viewer, Markdown reader/editor, and lightweight PDF m
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/bar-fullscreen-1512-dark.png" alt="Cove full-screen reading bar in warm dark mode" width="840" />
+  <img src="docs/screenshots/split-view-dark.png" alt="Cove Split View showing two pages side by side in warm Espresso dark mode" width="840" />
 </p>
 
 ## Download & Install (macOS Apple Silicon)
@@ -56,8 +56,8 @@ Cove bundles a self-contained, decode-only `libheif` for HEIC and AVIF photos (s
 - **On-Device Apple Vision Live Text OCR, Non-Invasive Selection Pill, Instant Folder Photos & Tiled SVG Viewer.** Automatic on-device OCR for scanned and rotated PDFs, a margin-rail Selection Pill (fade click-through with `Shift`), zero-flash Left/Right folder photo browsing, and deep Retina-tiled SVG zoom with pixel grid (`G`) and PNG/JPEG/WebP export.
 
 <p align="center">
-  <img src="docs/screenshots/laser-pointer-light.png" alt="Cove 0.10 reading-side Laser Pointer with smooth red trail and slim 7-color Trail/Dot reading bar" width="415" />
-  <img src="docs/screenshots/markup-customize-light.png" alt="Cove 0.10 floating Customize Markup Toolbar sheet" width="415" />
+  <img src="docs/screenshots/laser-pointer-light.png" alt="Cove reading-side Laser Pointer with smooth red trail and compact floating bottom pill" width="415" />
+  <img src="docs/screenshots/markup-strip-dark.png" alt="Cove Pro Markup strip with Pixel and Object Circle Eraser in warm dark mode" width="415" />
 </p>
 
 <p align="center">
@@ -87,7 +87,7 @@ Cove bundles a self-contained, decode-only `libheif` for HEIC and AVIF photos (s
 - **Dedicated SVG Backdrop Switcher.** Inspect light, dark, or transparent vector graphics cleanly with a 4-swatch Warm, Light, Dark, and Checkerboard backdrop switcher.
 
 <p align="center">
-  <img src="docs/screenshots/markdown-light.png" alt="Cove Markdown reader with Outline, search, pan hand and edit toggle" width="415" />
+  <img src="docs/screenshots/markdown-edit-split-light.png" alt="Cove Markdown live split editor showing Source and Preview side by side" width="415" />
   <img src="docs/screenshots/photo-filmstrip-light.png" alt="Cove Photo viewer with mixed filmstrip and Fit/Rotate controls" width="415" />
 </p>
 
