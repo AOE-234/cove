@@ -48,7 +48,7 @@ Cove bundles a self-contained, decode-only `libheif` for HEIC and AVIF photos (s
 - **Warm Cream Coral & Espresso Dark Palette + System Accent & Custom Themes.** Calibrated warm paper Light mode and warm Espresso Dark mode (with WCAG AA/AAA contrast checks across every surface), plus **System Accent** and **Custom** seed colors in Settings.
 - **Built-In Markdown Reader & Live Split Editor (`Source` / `Split` / `Preview`).** Edit Markdown right inside Cove with side-by-side live preview, atomic external-change-safe saving, offline Mermaid diagrams, LaTeX display and inline math (with STIX Two and literal currency/shell guards), drag-to-select text, paired **Cursor | Hand** toggle, clean `16 pt` font stepper, and Back/Forward history.
 - **Pro Markup, Apple Pencil Colors, Thickness Lever & Floating Customize Panel.** Sticky markup tools, clean split option menus, Apple Pencil-style **Pixel** and **Object** Circle Eraser, compact Apple Notes 5-color strip with continuous thickness lever (plus full spectrum, native macOS eyedropper, hex input, and customizable swatches on click), a floating **Customize Markup Toolbar** sheet showing every tool and live capsule, inline note color editing, and `⌘Y` Redo.
-- **Reading-Side Notability-Style Laser Pointer (`L`).** Point during lectures or reviews with a silky glowing red trail (or dot-only mode) in 7 luminous colors, toggled from the reading toolbar, More menu, `View` menu, or `L`. Lives strictly on the reading side and never touches or dirties the PDF.
+- **Reading-Side Laser Pointer (`L`).** Point during lectures or reviews with a silky glowing red trail (or dot-only mode) in 7 luminous colors, toggled from the reading toolbar, More menu, `View` menu, or `L`. Lives strictly on the reading side and never touches or dirties the PDF.
 - **Drag-and-Drop PDFs, Auto-Reveal Page-Gap Insert & Combine Files.** Drag PDFs onto a PDF canvas to choose **Open in New Tab** or **Add to This PDF** (single-step `⌘Z` Undo), hover near the left edge to auto-reveal the Pages sidebar and drop a PDF cleanly between specific pages, or arrange PDFs and images (including unsaved form edits from open tabs) in `File → Combine Files…`.
 - **Precision Pointer-Anchored Zoom & Scroll-Momentum Protection.** `⌘ + Scroll` zooms straight into the exact point under your cursor across PDF, Photo, and SVG, while trackpad scroll momentum never accidentally triggers zoom when pressing `⌘` right after scrolling.
 - **Single-Word Right-Click Menu & Accurate Dictionary Look Up.** Right-click any word on a PDF page to highlight it and get focused word actions (`Copy`, `Look Up`, `Highlight`, `Underline`, `Strikethrough`); middle-click, Force Click, or press `⌃⌘D` to pop open Apple Dictionary anchored right on the word across all four page rotations and in Markdown.
@@ -56,8 +56,8 @@ Cove bundles a self-contained, decode-only `libheif` for HEIC and AVIF photos (s
 - **On-Device Apple Vision Live Text OCR, Non-Invasive Selection Pill, Instant Folder Photos & Tiled SVG Viewer.** Automatic on-device OCR for scanned and rotated PDFs, a margin-rail Selection Pill (fade click-through with `Shift`), zero-flash Left/Right folder photo browsing, and deep Retina-tiled SVG zoom with pixel grid (`G`) and PNG/JPEG/WebP export.
 
 <p align="center">
-  <img src="docs/screenshots/laser-pointer-light.png" alt="Cove reading-side Laser Pointer with smooth red trail and compact floating bottom pill" width="415" />
-  <img src="docs/screenshots/markup-strip-dark.png" alt="Cove Pro Markup strip with Pixel and Object Circle Eraser in warm dark mode" width="415" />
+  <img src="docs/screenshots/laser-pointer-light.png" alt="Cove reading-side Laser Pointer with smooth red trail and top-bar Laser Options menu" width="415" />
+  <img src="docs/screenshots/markup-strip-dark.png" alt="Cove Pro Markup strip with Circle Eraser and Stroke Eraser in warm dark mode" width="415" />
 </p>
 
 <p align="center">
