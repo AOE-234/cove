@@ -3,37 +3,60 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Cove for Mac — Free Open-Source Rust Alternative to Apple Preview</title>
-  <meta name="description" content="Cove is a fast, free, open-source macOS alternative to Apple Preview built in Rust — for PDFs, photos, SVGs, and Markdown (reading &amp; live split editing) with a real Circle Eraser, tabs, universal color picker, and safe saving." />
+  <title>Cove for Mac — Free, open-source alternative to Apple Preview</title>
+  <meta name="description" content="Free, open-source Mac app for PDFs, Markdown, photos and SVGs — with Split View, a laser pointer, a real eraser and safe saving." />
+  <meta name="theme-color" content="#f9f7f4" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#1d1b1a" media="(prefers-color-scheme: dark)" />
   <link rel="canonical" href="https://aoe-234.github.io/cove/" />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://aoe-234.github.io/cove/" />
-  <meta property="og:title" content="Cove for Mac — Open-Source Rust Alternative to Apple Preview" />
-  <meta property="og:description" content="PDFs, photos, SVGs, and live Markdown reading &amp; editing on Apple Silicon Macs with Circle Eraser, universal color picker, customizable toolbars, GPS stripping, tabs, and safe atomic saving." />
+  <meta property="og:title" content="Cove for Mac — Free, open-source alternative to Apple Preview" />
+  <meta property="og:description" content="Free, open-source Mac app for PDFs, Markdown, photos and SVGs — with Split View, a laser pointer, a real eraser and safe saving." />
   <meta property="og:image" content="https://aoe-234.github.io/cove/screenshots/cove-reading-bar-hero.png" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="Cove for Mac — Open-Source Rust Alternative to Apple Preview" />
-  <meta name="twitter:description" content="A fast, calm Rust alternative to Apple Preview for PDFs, photos, SVGs, and Markdown." />
+  <meta name="twitter:title" content="Cove for Mac — Free, open-source alternative to Apple Preview" />
+  <meta name="twitter:description" content="Free, open-source Mac app for PDFs, Markdown, photos and SVGs — with Split View, a laser pointer, a real eraser and safe saving." />
   <meta name="twitter:image" content="https://aoe-234.github.io/cove/screenshots/cove-reading-bar-hero.png" />
   <link rel="icon" type="image/png" href="screenshots/cove-icon.png" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('cove-site-theme');
+        if (saved === 'dark' || saved === 'light') {
+          document.documentElement.setAttribute('data-theme', saved);
+        }
+      } catch (e) {}
+    })();
+  </script>
   <style>
     :root {
       color-scheme: light dark;
       --paper: #f9f7f4;
       --well: #f2eee8;
       --surface: #ffffff;
+      --tint: #f6e6df;
       --title: #1c1a18;
       --ink: #3a3531;
       --hint: #6b635b;
       --accent: #b34a2f;
       --accent-hover: #9b3e26;
+      --accent-ink: #9b3e26;
       --accent-soft: rgba(179, 74, 47, 0.11);
+      --glow: rgba(179, 74, 47, 0.10);
       --hairline: #e4ddd4;
-      --kbd-bg: #faf8f5;
+      --control-border: #8a8178;
+      --mark-no: #8a8178;
+      --kbd-bg: #fdfbf8;
       --kbd-border: #c9bfb3;
-      --shadow-win: 0 18px 44px rgba(28, 22, 16, 0.10), 0 1px 4px rgba(28, 22, 16, 0.06);
-      --shadow-pop: 0 14px 36px rgba(28, 22, 16, 0.14), 0 2px 6px rgba(28, 22, 16, 0.08);
       --on-accent: #ffffff;
+      --nav-bg: rgba(249, 247, 244, 0.82);
+      --shadow-win: 0 24px 60px rgba(28, 22, 16, 0.12), 0 2px 6px rgba(28, 22, 16, 0.06);
+      --shadow-card: 0 1px 2px rgba(28, 22, 16, 0.05), 0 6px 20px rgba(28, 22, 16, 0.05);
+      --shadow-card-hover: 0 4px 12px rgba(28, 22, 16, 0.08), 0 12px 28px rgba(28, 22, 16, 0.08);
+      --shadow-pop: 0 14px 36px rgba(28, 22, 16, 0.14), 0 2px 6px rgba(28, 22, 16, 0.08);
+      --max: 1160px;
+      --pad-x: 32px;
+      --section-y: 92px;
     }
 
     @media (prefers-color-scheme: dark) {
@@ -41,18 +64,26 @@
         --paper: #1d1b1a;
         --well: #252220;
         --surface: #2f2b28;
+        --tint: #3a2722;
         --title: #f4f0eb;
         --ink: #dfd8d0;
         --hint: #a89f96;
         --accent: #ee795c;
         --accent-hover: #f49076;
+        --accent-ink: #f49076;
         --accent-soft: rgba(238, 121, 92, 0.16);
+        --glow: rgba(238, 121, 92, 0.12);
         --hairline: #3e3934;
+        --control-border: #7a7067;
+        --mark-no: #a89f96;
         --kbd-bg: #34302d;
         --kbd-border: #5e5750;
-        --shadow-win: 0 22px 50px rgba(0, 0, 0, 0.48), 0 1px 5px rgba(0, 0, 0, 0.32);
-        --shadow-pop: 0 18px 42px rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.36);
         --on-accent: #1d1b1a;
+        --nav-bg: rgba(29, 27, 26, 0.78);
+        --shadow-win: 0 28px 64px rgba(0, 0, 0, 0.50), 0 2px 6px rgba(0, 0, 0, 0.32);
+        --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.30), 0 8px 24px rgba(0, 0, 0, 0.22);
+        --shadow-card-hover: 0 6px 16px rgba(0, 0, 0, 0.42), 0 14px 32px rgba(0, 0, 0, 0.30);
+        --shadow-pop: 0 18px 42px rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.36);
       }
     }
 
@@ -60,1142 +91,2268 @@
       --paper: #1d1b1a;
       --well: #252220;
       --surface: #2f2b28;
+      --tint: #3a2722;
       --title: #f4f0eb;
       --ink: #dfd8d0;
       --hint: #a89f96;
       --accent: #ee795c;
       --accent-hover: #f49076;
+      --accent-ink: #f49076;
       --accent-soft: rgba(238, 121, 92, 0.16);
+      --glow: rgba(238, 121, 92, 0.12);
       --hairline: #3e3934;
+      --control-border: #7a7067;
+      --mark-no: #a89f96;
       --kbd-bg: #34302d;
       --kbd-border: #5e5750;
-      --shadow-win: 0 22px 50px rgba(0, 0, 0, 0.48), 0 1px 5px rgba(0, 0, 0, 0.32);
-      --shadow-pop: 0 18px 42px rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.36);
       --on-accent: #1d1b1a;
+      --nav-bg: rgba(29, 27, 26, 0.78);
+      --shadow-win: 0 28px 64px rgba(0, 0, 0, 0.50), 0 2px 6px rgba(0, 0, 0, 0.32);
+      --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.30), 0 8px 24px rgba(0, 0, 0, 0.22);
+      --shadow-card-hover: 0 6px 16px rgba(0, 0, 0, 0.42), 0 14px 32px rgba(0, 0, 0, 0.30);
+      --shadow-pop: 0 18px 42px rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.36);
+    }
+
+    @media (prefers-contrast: more) {
+      :root,
+      :root[data-theme="dark"] {
+        --hairline: var(--control-border);
+      }
     }
 
     * { box-sizing: border-box; }
-    html { scroll-behavior: smooth; }
+    html {
+      scroll-behavior: smooth;
+      overflow-x: clip;
+    }
 
     body {
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif;
       background: var(--paper);
       color: var(--title);
-      font-size: 15.5px;
-      line-height: 1.62;
+      font-size: 16px;
+      line-height: 1.55;
       -webkit-font-smoothing: antialiased;
-      transition: background 0.18s ease, color 0.18s ease;
+      transition: background-color 140ms ease, color 140ms ease;
+      overflow-x: clip;
     }
 
-    a { color: var(--accent); text-decoration: none; }
+    a {
+      color: var(--accent-ink);
+      text-decoration: none;
+    }
     a:hover { text-decoration: underline; }
 
-    .wrap {
-      max-width: 860px;
-      margin: 0 auto;
-      padding: 0 24px;
-    }
-
-    /* Simple top bar */
-    header {
-      padding: 20px 0;
-      border-bottom: 1px solid var(--hairline);
-    }
-
-    .topbar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
-    }
-
-    .topbar-links {
-      display: flex;
-      align-items: center;
-      gap: 20px;
-      font-size: 14px;
-    }
-
-    .topbar-links a { color: var(--ink); }
-    .topbar-links a:hover { color: var(--title); text-decoration: none; }
-
-    .theme-btn {
-      appearance: none;
-      border: 1px solid var(--hairline);
-      background: var(--well);
-      color: var(--ink);
-      border-radius: 8px;
-      padding: 5px 11px;
-      font-size: 13px;
+    button,
+    a,
+    summary,
+    [tabindex] {
       font-family: inherit;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .theme-btn:hover { color: var(--title); background: var(--surface); }
-
-    /* Grounded indie-Mac intro */
-    .intro {
-      padding: 44px 0 32px;
     }
 
-    .app-row {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 20px;
-      margin-bottom: 28px;
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
     }
 
-    .app-id {
-      display: flex;
-      align-items: center;
-      gap: 16px;
-      flex: 1 1 260px;
-      min-width: 0;
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
     }
 
-    .app-icon {
-      width: 64px;
-      height: 64px;
-      display: block;
-      flex-shrink: 0;
-      border-radius: 14px;
-    }
-    .app-icon-dark { display: none; }
-    @media (prefers-color-scheme: dark) {
-      :root:not([data-theme="light"]) .app-icon-light { display: none; }
-      :root:not([data-theme="light"]) .app-icon-dark { display: block; }
-    }
-    :root[data-theme="dark"] .app-icon-light { display: none; }
-    :root[data-theme="dark"] .app-icon-dark { display: block; }
-
-    .app-id h1 {
-      margin: 0 0 2px;
-      font-size: 28px;
-      line-height: 1.15;
-      letter-spacing: -0.02em;
-      font-weight: 700;
-    }
-
-    .app-id p {
-      margin: 0;
-      color: var(--ink);
-      font-size: 15.5px;
-    }
-
-    .download-block {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-end;
-      gap: 5px;
-      flex-shrink: 0;
-    }
-
-    .dl-btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      padding: 11px 20px;
+    .skip-link {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      z-index: 200;
+      padding: 10px 16px;
       border-radius: 10px;
       background: var(--accent);
       color: var(--on-accent);
-      font-size: 15px;
+      font-size: 14px;
       font-weight: 600;
-      transition: background 0.14s ease;
+      transform: translateY(-160%);
+      transition: transform 140ms ease;
     }
-    .dl-btn:hover { background: var(--accent-hover); color: var(--on-accent); text-decoration: none; }
+    .skip-link:focus-visible {
+      transform: translateY(0);
+      text-decoration: none;
+    }
 
-    .dl-meta {
-      font-size: 12.5px;
-      color: var(--hint);
+    .wrap {
+      max-width: calc(var(--max) + var(--pad-x) * 2);
+      margin: 0 auto;
+      padding: 0 var(--pad-x);
     }
 
-    .window-frame {
-      margin: 0;
-      border-radius: 14px;
-      overflow: hidden;
-      border: 1px solid var(--hairline);
-      background: var(--surface);
-      box-shadow: var(--shadow-win);
-    }
-    .window-frame img { width: 100%; height: auto; display: block; }
-    .window-frame img.img-dark { display: none; }
+    /* Theme-paired icons & screenshots */
+    .img-dark,
+    .icon-dark { display: none; }
+
     @media (prefers-color-scheme: dark) {
-      :root:not([data-theme="light"]) .window-frame img.img-light { display: none; }
-      :root:not([data-theme="light"]) .window-frame img.img-dark { display: block; }
+      :root:not([data-theme="light"]) .img-light,
+      :root:not([data-theme="light"]) .icon-light { display: none; }
+      :root:not([data-theme="light"]) .img-dark,
+      :root:not([data-theme="light"]) .icon-dark { display: block; }
     }
-    :root[data-theme="dark"] .window-frame img.img-light { display: none; }
-    :root[data-theme="dark"] .window-frame img.img-dark { display: block; }
+    :root[data-theme="dark"] .img-light,
+    :root[data-theme="dark"] .icon-light { display: none; }
+    :root[data-theme="dark"] .img-dark,
+    :root[data-theme="dark"] .icon-dark { display: block; }
 
-    /* Sections */
-    section {
-      padding: 36px 0;
-      border-top: 1px solid var(--hairline);
+    /* 0. Sticky navigation bar */
+    .site-header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      height: 56px;
+      background: var(--nav-bg);
+      -webkit-backdrop-filter: saturate(1.4) blur(16px);
+      backdrop-filter: saturate(1.4) blur(16px);
+      border-bottom: 1px solid transparent;
+      transition: border-color 140ms ease, background-color 140ms ease;
+    }
+    .site-header.scrolled {
+      border-bottom-color: var(--hairline);
+    }
+
+    .nav-inner {
+      height: 56px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      color: var(--title);
+      font-size: 16px;
+      font-weight: 650;
+      letter-spacing: -0.015em;
+      flex-shrink: 0;
+    }
+    .brand:hover { text-decoration: none; }
+    .brand img {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      flex-shrink: 0;
+    }
+
+    .primary-nav {
+      display: flex;
+      align-items: center;
+      gap: 28px;
+    }
+    .primary-nav a {
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--ink);
+      transition: color 140ms ease;
+    }
+    .primary-nav a:hover {
+      color: var(--title);
+      text-decoration: none;
+    }
+
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .theme-btn {
+      appearance: none;
+      height: 34px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid var(--hairline);
+      background: var(--well);
+      color: var(--ink);
+      font-size: 13px;
+      font-weight: 550;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+    }
+    .theme-btn:hover {
+      background: var(--surface);
+      color: var(--title);
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      border-radius: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid transparent;
+      text-decoration: none;
+      transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, transform 100ms ease, opacity 140ms ease;
+      white-space: nowrap;
+    }
+    .btn:hover { text-decoration: none; }
+    .btn:active { transform: translateY(1px); }
+
+    .btn-primary {
+      height: 48px;
+      padding: 0 24px;
+      background: var(--accent);
+      color: var(--on-accent);
+      font-size: 16px;
+    }
+    .btn-primary:hover {
+      background: var(--accent-hover);
+      color: var(--on-accent);
+    }
+
+    .btn-secondary {
+      height: 48px;
+      padding: 0 22px;
+      background: var(--surface);
+      border-color: var(--hairline);
+      color: var(--title);
+      font-size: 16px;
+    }
+    .btn-secondary:hover {
+      background: var(--well);
+      color: var(--title);
+    }
+
+    .btn-nav {
+      height: 34px;
+      padding: 0 14px;
+      font-size: 14px;
+      border-radius: 10px;
+      max-width: 140px;
+      overflow: hidden;
+    }
+    .btn-nav.is-hidden {
+      opacity: 0;
+      pointer-events: none;
+      visibility: hidden;
+      max-width: 0;
+      padding: 0;
+      border-width: 0;
+      margin-left: -10px;
+    }
+
+    .btn-card {
+      height: 36px;
+      padding: 0 16px;
+      font-size: 14px;
+      border-radius: 10px;
+    }
+
+    /* Shared typography helpers */
+    .eyebrow {
+      margin: 0 0 12px;
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      color: var(--accent-ink);
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(40px, 5.6vw, 64px);
+      line-height: 1.04;
+      font-weight: 750;
+      letter-spacing: -0.035em;
+      color: var(--title);
     }
 
     h2 {
-      margin: 0 0 12px;
-      font-size: 21px;
-      line-height: 1.25;
+      margin: 0;
+      font-size: clamp(30px, 3.6vw, 44px);
+      line-height: 1.10;
+      font-weight: 700;
+      letter-spacing: -0.028em;
+      color: var(--title);
+    }
+
+    h3 {
+      margin: 0;
+      font-size: 24px;
+      line-height: 1.20;
+      font-weight: 650;
       letter-spacing: -0.018em;
       color: var(--title);
     }
 
-    .story {
+    .lead {
+      margin: 12px auto 0;
+      max-width: 600px;
+      font-size: 19px;
+      line-height: 1.50;
+      font-weight: 400;
+      letter-spacing: -0.005em;
+      color: var(--ink);
+    }
+
+    .section {
+      padding: var(--section-y) 0;
+      scroll-margin-top: 64px;
+    }
+    .section-well {
+      background: var(--well);
+    }
+    .section-tint {
+      background: var(--tint);
+    }
+    .section-head {
+      text-align: center;
       max-width: 680px;
-    }
-    .story p {
-      margin: 0 0 13px;
-      color: var(--ink);
-      font-size: 15.8px;
-    }
-    .story p:first-of-type {
-      color: var(--title);
-    }
-    .story p:last-child { margin-bottom: 0; }
-
-    /* Editorial two-column notes */
-    .things-list {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 24px 36px;
-      margin-top: 18px;
+      margin: 0 auto 40px;
     }
 
-    .thing h3 {
-      margin: 0 0 4px;
-      font-size: 15.5px;
-      font-weight: 650;
-      color: var(--title);
+    /* Chips & badges */
+    .chip-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 16px;
+    }
+    .chip-row-center {
+      justify-content: center;
     }
 
-    .thing p {
-      margin: 0;
-      font-size: 14.5px;
-      color: var(--ink);
-      line-height: 1.56;
-    }
-
-    /* Interactive Look Up try-it box */
-    .lookup-demo {
-      margin-top: 22px;
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      height: 30px;
+      padding: 0 12px;
+      border-radius: 999px;
       background: var(--well);
       border: 1px solid var(--hairline);
-      border-radius: 14px;
-      padding: 18px 20px;
+      font-size: 13px;
+      line-height: 1.2;
+      font-weight: 550;
+      color: var(--ink);
+    }
+    .section-well .chip {
+      background: var(--surface);
     }
 
-    .lookup-label {
+    .badge-new {
+      display: inline-flex;
+      align-items: center;
+      height: 20px;
+      padding: 0 8px;
+      border-radius: 999px;
+      background: var(--accent);
+      color: var(--on-accent);
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      flex-shrink: 0;
+    }
+
+    .badge-gap {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 12px;
+      border-radius: 999px;
+      background: var(--tint);
+      color: var(--accent-ink);
+      font-size: 12.5px;
+      font-weight: 600;
+      margin-bottom: 12px;
+    }
+
+    /* 1. Hero */
+    .hero {
+      padding: 96px 0 64px;
+      text-align: center;
+    }
+
+    .hero-copy {
+      max-width: 760px;
+      margin: 0 auto;
+    }
+
+    .hero-icon {
+      width: 88px;
+      height: 88px;
+      border-radius: 20px;
+      margin: 0 auto 24px;
+      box-shadow: 0 10px 26px rgba(28, 22, 16, 0.14);
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      margin-top: 32px;
+    }
+
+    .hero-meta {
+      margin: 14px 0 0;
+      font-size: 13px;
+      color: var(--hint);
+    }
+
+    .hero-shot-wrap {
+      position: relative;
+      margin: 56px auto 0;
+      max-width: var(--max);
+    }
+
+    .hero-glow {
+      position: absolute;
+      inset: -44px -32px -32px;
+      background: radial-gradient(60% 50% at 50% 70%, var(--glow), transparent 70%);
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .shot-trigger {
+      position: relative;
+      z-index: 1;
+      appearance: none;
+      border: 0;
+      padding: 0;
+      margin: 0;
+      background: transparent;
+      display: block;
+      width: 100%;
+      cursor: zoom-in;
+      border-radius: 16px;
+    }
+
+    .hero-shot-wrap .shot-trigger img {
+      width: 100%;
+      height: auto;
+      border-radius: 16px;
+      border: 1px solid var(--hairline);
+      box-shadow: var(--shadow-win);
+    }
+
+    /* 2. Only in Cove strip */
+    .only-section {
+      padding: 16px 0 40px;
+      scroll-margin-top: 72px;
+    }
+
+    .only-label {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      margin: 0 0 24px;
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      color: var(--accent-ink);
+    }
+    .only-label::before,
+    .only-label::after {
+      content: "";
+      width: 48px;
+      height: 1px;
+      background: var(--hairline);
+    }
+
+    .only-grid {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .only-tile {
+      appearance: none;
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: 20px;
+      padding: 18px;
+      box-shadow: var(--shadow-card);
+      text-align: left;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      transition: transform 140ms ease, box-shadow 140ms ease, border-color 140ms ease;
+    }
+    .only-tile:hover {
+      transform: translateY(-2px);
+      box-shadow: var(--shadow-card-hover);
+      border-color: var(--control-border);
+    }
+
+    .only-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 999px;
+      background: var(--tint);
+      color: var(--accent);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 12px;
+      flex-shrink: 0;
+    }
+
+    .only-title {
+      font-size: 15px;
+      line-height: 1.25;
+      font-weight: 600;
+      color: var(--title);
+    }
+
+    .only-sub {
+      margin-top: 4px;
+      font-size: 13px;
+      line-height: 1.35;
+      color: var(--hint);
+    }
+
+    /* 3. Why */
+    .why-section {
+      padding: 72px 0 var(--section-y);
+    }
+
+    .why-box {
+      max-width: 720px;
+      margin: 0 auto;
+      text-align: center;
+    }
+
+    .quote-mark {
+      display: block;
+      font-size: 56px;
+      line-height: 0.72;
+      font-weight: 700;
+      color: var(--accent);
+      margin: 14px 0 8px;
+      user-select: none;
+    }
+
+    .why-quote {
+      margin: 0;
+      font-size: 26px;
+      line-height: 1.40;
+      font-weight: 500;
+      letter-spacing: -0.015em;
+      color: var(--title);
+    }
+
+    /* Segmented controls (Formats & Mini-toggles) */
+    .seg-wrap {
+      display: flex;
+      justify-content: center;
+      margin-bottom: 32px;
+    }
+
+    .seg {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 4px;
+      border-radius: 999px;
+      background: var(--well);
+      border: 1px solid var(--hairline);
+      max-width: 100%;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .seg::-webkit-scrollbar { display: none; }
+    .section-well .seg {
+      background: var(--surface);
+    }
+
+    .seg-btn {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      height: 40px;
+      padding: 0 18px;
+      border-radius: 999px;
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--ink);
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+    }
+    .seg-btn:hover {
+      color: var(--title);
+    }
+    .seg-btn[aria-selected="true"] {
+      background: var(--surface);
+      color: var(--title);
+      box-shadow: inset 0 0 0 1px var(--control-border), 0 1px 3px rgba(0, 0, 0, 0.08);
+    }
+    .section-well .seg-btn[aria-selected="true"] {
+      background: var(--paper);
+    }
+
+    .mini-wrap {
+      display: flex;
+      justify-content: center;
+      margin: 20px 0 0;
+    }
+    .super-panel .mini-wrap {
+      justify-content: flex-start;
+    }
+    .mini-seg {
+      padding: 3px;
+    }
+    .mini-seg .seg-btn {
+      height: 32px;
+      padding: 0 14px;
+      font-size: 13px;
+    }
+
+    /* 4. Formats panels & Stage */
+    .format-panel {
+      text-align: center;
+    }
+    .format-panel[hidden],
+    .super-panel[hidden],
+    .sub-panel[hidden] {
+      display: none;
+    }
+
+    .panel-animate {
+      animation: panelSwap 180ms cubic-bezier(0.2, 0.7, 0.2, 1);
+    }
+
+    @keyframes panelSwap {
+      from {
+        opacity: 0;
+        transform: translateY(6px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    .format-head {
+      min-height: 184px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+    }
+
+    .format-line {
+      margin: 8px auto 0;
+      max-width: 600px;
+      color: var(--ink);
+    }
+
+    .stage {
+      margin-top: 28px;
+      width: 100%;
+      aspect-ratio: 3 / 2;
+      max-height: 680px;
+      display: grid;
+      place-items: center;
+    }
+    .super-panel .stage {
+      margin-top: 24px;
+      max-height: 540px;
+    }
+
+    .stage .shot-trigger {
+      width: auto;
+      max-width: 100%;
+      max-height: 100%;
+      display: inline-grid;
+      place-items: center;
+    }
+
+    .stage img {
+      max-width: 100%;
+      max-height: 100%;
+      width: auto;
+      height: auto;
+      border-radius: 16px;
+      border: 1px solid var(--hairline);
+      box-shadow: var(--shadow-win);
+    }
+
+    /* 5. Superpowers */
+    .super-grid {
+      display: grid;
+      grid-template-columns: 300px minmax(0, 1fr);
+      gap: 40px;
+      align-items: start;
+    }
+
+    .super-tabs {
+      position: sticky;
+      top: 88px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .super-tab {
+      appearance: none;
+      border: 1px solid transparent;
+      background: transparent;
+      height: 56px;
+      padding: 0 16px;
+      border-radius: 14px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      color: var(--ink);
+      font-size: 15px;
+      font-weight: 500;
+      text-align: left;
+      cursor: pointer;
+      transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+    }
+    .super-tab:hover {
+      background: var(--well);
+      color: var(--title);
+    }
+    .super-tab[aria-selected="true"] {
+      background: var(--surface);
+      border-color: var(--hairline);
+      box-shadow: inset 3px 0 0 var(--accent), var(--shadow-card);
+      color: var(--title);
+      font-weight: 600;
+    }
+    .super-tab-icon {
+      color: var(--accent);
+      display: inline-flex;
+      flex-shrink: 0;
+    }
+    .super-tab-label {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+
+    .super-head {
+      min-height: 144px;
+    }
+
+    .super-panel p.super-body {
+      margin: 10px 0 0;
+      max-width: 620px;
+      color: var(--ink);
+    }
+
+    /* Theme swatches inside Themes tab */
+    .swatch-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 20px;
+      margin-top: 22px;
+    }
+
+    .swatch-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 16px;
+    }
+
+    .swatch-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 550;
+      color: var(--hint);
+    }
+
+    .swatch-btn,
+    .swatch-dot {
+      width: 36px;
+      height: 36px;
+      border-radius: 999px;
+      border: 1px solid var(--control-border);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      padding: 0;
+    }
+
+    .swatch-btn {
+      cursor: pointer;
+      transition: transform 140ms ease, box-shadow 140ms ease;
+    }
+    .swatch-btn:hover { transform: scale(1.06); }
+    .swatch-btn[aria-pressed="true"] {
+      box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--accent);
+    }
+
+    .swatch-cream { background: #f9f7f4; }
+    .swatch-cream::after {
+      content: "";
+      width: 11px;
+      height: 11px;
+      border-radius: 999px;
+      background: #b34a2f;
+    }
+
+    .swatch-espresso { background: #1d1b1a; }
+    .swatch-espresso::after {
+      content: "";
+      width: 11px;
+      height: 11px;
+      border-radius: 999px;
+      background: #ee795c;
+    }
+
+    .swatch-system {
+      background: #0a84ff;
+      background: AccentColor;
+    }
+
+    .swatch-custom {
+      background: conic-gradient(from 0deg, #e05246, #e69d35, #5aa858, #3d85d8, #9c5bd6, #e05246);
+    }
+
+    .swatch-caption {
+      margin: 0;
+      font-size: 13px;
+      color: var(--hint);
+      max-width: 280px;
+      line-height: 1.4;
+    }
+
+    /* 6. Compare matrix */
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 10px;
+      margin: 20px 0 32px;
+    }
+    .legend-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      height: 32px;
+      padding: 0 13px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      font-size: 13px;
+      font-weight: 550;
+      color: var(--ink);
+    }
+
+    .compare-card {
+      max-width: 880px;
+      margin: 0 auto;
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: 20px;
+      box-shadow: var(--shadow-card);
+      overflow: hidden;
+    }
+
+    .compare-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+
+    .compare-table thead th {
+      padding: 16px 20px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--hint);
+      text-align: left;
+      border-bottom: 1px solid var(--hairline);
+    }
+    .compare-table thead th.col-cove {
+      width: 120px;
+      text-align: center;
+      color: var(--accent-ink);
+    }
+    .compare-table thead th.col-preview {
+      width: 220px;
+    }
+
+    .compare-table tr.group-row th {
+      padding: 10px 20px;
+      background: var(--well);
       font-size: 12.5px;
       font-weight: 650;
-      color: var(--accent);
-      margin: 0 0 6px;
+      color: var(--hint);
+      text-align: left;
+      border-bottom: 1px solid var(--hairline);
     }
 
-    .lookup-demo p {
-      margin: 0;
-      font-size: 15.5px;
+    .compare-table tbody td {
+      height: 56px;
+      padding: 10px 20px;
+      border-bottom: 1px solid var(--hairline);
+      vertical-align: middle;
+    }
+    .compare-table tbody tr:last-child td {
+      border-bottom: 0;
+    }
+
+    .feat-cell {
+      font-size: 16px;
+      font-weight: 500;
       color: var(--title);
-      line-height: 1.65;
+    }
+    .cove-cell {
+      text-align: center;
+    }
+    .preview-cell {
+      text-align: left;
     }
 
-    .lookup-hint {
-      margin-top: 8px !important;
-      font-size: 13px !important;
-      color: var(--hint) !important;
+    .mark-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .mark-note {
+      font-size: 13px;
+      line-height: 1.3;
+      color: var(--hint);
+    }
+    .mark-svg {
+      width: 26px;
+      height: 26px;
+      display: block;
+      flex-shrink: 0;
+    }
+    .mark-svg-sm {
+      width: 18px;
+      height: 18px;
+    }
+
+    .compare-foot {
+      margin: 20px auto 0;
+      max-width: 680px;
+      text-align: center;
+      font-size: 13px;
+      color: var(--hint);
+    }
+
+    /* 7. Tricks */
+    .lookup-card {
+      max-width: 760px;
+      margin: 0 auto;
+      background: var(--well);
+      border: 1px solid var(--hairline);
+      border-radius: 20px;
+      padding: 28px;
+      text-align: left;
+    }
+
+    .try-pill {
+      display: inline-flex;
+      align-items: center;
+      height: 24px;
+      padding: 0 10px;
+      border-radius: 999px;
+      background: var(--accent);
+      color: var(--on-accent);
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 12px;
+    }
+
+    .lookup-sentence {
+      margin: 0;
+      font-size: 18px;
+      line-height: 1.60;
+      color: var(--title);
     }
 
     .try-word {
       appearance: none;
-      background: transparent;
       border: 0;
-      border-bottom: 1.5px dotted var(--accent);
-      font: inherit;
-      color: inherit;
-      cursor: help;
-      padding: 0 2px;
-      border-radius: 3px;
-      transition: background 0.12s ease;
+      background: transparent;
+      color: var(--accent-ink);
+      font-size: inherit;
+      font-weight: 600;
+      line-height: inherit;
+      padding: 6px 2px;
+      margin: -6px 0;
+      border-bottom: 2px dotted var(--accent);
+      cursor: pointer;
+      border-radius: 4px;
+      transition: background-color 140ms ease;
     }
     .try-word:hover,
-    .try-word:focus-visible,
     .try-word.is-active {
       background: var(--accent-soft);
-      outline: none;
-    }
-    .try-word:focus-visible {
-      box-shadow: 0 0 0 2px var(--accent);
     }
 
-    /* Compact shortcuts table */
-    .keys-list {
-      margin: 18px 0 0;
-      padding: 0;
-      list-style: none;
-      border-top: 1px solid var(--hairline);
+    .lookup-hint {
+      margin: 12px 0 0;
+      font-size: 13px;
+      color: var(--hint);
     }
 
-    .keys-list li {
+    .keys-grid {
       display: grid;
-      grid-template-columns: 205px 1fr;
-      gap: 16px;
-      align-items: baseline;
-      padding: 11px 0;
-      border-bottom: 1px solid var(--hairline);
-      font-size: 14.5px;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 32px;
     }
-    .keys-list li:last-child { border-bottom: none; }
 
-    .key-col {
+    .key-tile {
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: 16px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 8px;
+    }
+
+    .kbd-row {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 4px;
-      color: var(--hint);
-      font-size: 13px;
+      gap: 5px;
     }
 
     kbd {
-      display: inline-block;
-      padding: 2px 7px;
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
-      font-size: 12.5px;
-      font-weight: 600;
-      color: var(--title);
-      background: var(--kbd-bg);
-      border: 1px solid var(--kbd-border);
-      border-radius: 6px;
-    }
-
-    .key-desc { color: var(--ink); }
-    .key-desc strong { color: var(--title); font-weight: 600; }
-
-    /* Screenshots gallery */
-    .gallery {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 16px;
-      margin-top: 18px;
-    }
-
-    .shot {
-      margin: 0;
-      border-radius: 12px;
-      overflow: hidden;
-      border: 1px solid var(--hairline);
-      background: var(--surface);
-      display: flex;
-      flex-direction: column;
-    }
-
-    .shot-frame {
-      flex: 1;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      background: var(--well);
-      cursor: zoom-in;
-      position: relative;
-      border: 0;
-      padding: 0;
-      width: 100%;
-    }
-    .shot-frame:focus-visible,
-    .window-frame:focus-visible {
-      outline: 2px solid var(--accent);
-      outline-offset: 2px;
-    }
-    .window-frame { cursor: zoom-in; }
-
-    /* Click-to-enlarge screenshot lightbox */
-    .lightbox {
-      position: fixed;
-      inset: 0;
-      z-index: 200;
-      display: none;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-      background: rgba(18, 16, 15, 0.82);
-      backdrop-filter: blur(4px);
-    }
-    .lightbox.open { display: flex; }
-    .lightbox-inner {
-      position: relative;
-      max-width: min(1180px, 94vw);
-      max-height: 90vh;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 12px;
-    }
-    .lightbox-inner img {
-      max-width: 100%;
-      max-height: calc(90vh - 56px);
-      width: auto;
-      height: auto;
-      border-radius: 12px;
-      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
-      border: 1px solid rgba(255, 255, 255, 0.14);
-    }
-    .lightbox-cap {
-      color: #f4f0eb;
-      font-size: 13.5px;
-      text-align: center;
-      max-width: 720px;
-    }
-    .lightbox-close {
-      position: absolute;
-      top: -12px;
-      right: -12px;
-      width: 34px;
-      height: 34px;
-      border-radius: 999px;
-      border: 1px solid rgba(255, 255, 255, 0.22);
-      background: #252220;
-      color: #f4f0eb;
-      font-size: 20px;
-      line-height: 1;
-      cursor: pointer;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-    }
-    .lightbox-close:hover { background: #34302d; }
-
-    .shot img { width: 100%; height: auto; display: block; }
-    .shot-frame img.img-dark { display: none; }
-    @media (prefers-color-scheme: dark) {
-      :root:not([data-theme="light"]) .shot-frame img.img-light { display: none; }
-      :root:not([data-theme="light"]) .shot-frame img.img-dark { display: block; }
-    }
-    :root[data-theme="dark"] .shot-frame img.img-light { display: none; }
-    :root[data-theme="dark"] .shot-frame img.img-dark { display: block; }
-
-    .shot figcaption {
-      padding: 10px 14px;
-      border-top: 1px solid var(--hairline);
-      font-size: 13.2px;
-      color: var(--ink);
-    }
-    .shot figcaption strong { color: var(--title); font-weight: 600; }
-
-    /* 3-step install */
-    .install-steps {
-      margin: 16px 0 0;
-      padding: 0;
-      list-style: none;
-      display: grid;
-      gap: 12px;
-    }
-
-    .install-steps li {
-      display: grid;
-      grid-template-columns: 28px 1fr;
-      gap: 12px;
-      align-items: start;
-      background: var(--well);
-      border: 1px solid var(--hairline);
-      border-radius: 12px;
-      padding: 14px 16px;
-    }
-
-    .num {
-      width: 26px;
       height: 26px;
+      min-width: 26px;
+      padding: 0 7px;
+      border-radius: 6px;
+      background: var(--kbd-bg);
+      border: 1px solid var(--kbd-border);
+      box-shadow: 0 1px 0 var(--kbd-border);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--title);
+    }
+
+    .key-label {
+      font-size: 14px;
+      line-height: 1.3;
+      font-weight: 550;
+      color: var(--title);
+    }
+
+    /* 8. Install */
+    .install-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    .install-card {
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: 20px;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+    }
+
+    .step-num {
+      width: 32px;
+      height: 32px;
       border-radius: 999px;
-      background: var(--accent);
-      color: var(--on-accent);
-      font-size: 13px;
+      background: var(--tint);
+      color: var(--accent-ink);
+      font-size: 15px;
       font-weight: 700;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      margin-top: 1px;
+      margin-bottom: 16px;
     }
 
     .step-title {
-      display: block;
-      font-size: 15px;
+      font-size: 17px;
       font-weight: 650;
       color: var(--title);
-      margin-bottom: 2px;
+      margin: 0 0 8px;
     }
 
-    .install-steps p {
+    .step-body {
       margin: 0;
-      font-size: 14.3px;
+      font-size: 15px;
+      line-height: 1.50;
       color: var(--ink);
     }
 
-    details.alt-tip { margin-top: 12px; font-size: 13.5px; color: var(--hint); }
-    details.alt-tip summary { cursor: pointer; color: var(--ink); }
-
-    .cmd-row {
-      margin-top: 8px;
+    .step-actions {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 8px;
-      background: var(--surface);
-      border: 1px solid var(--hairline);
-      border-radius: 9px;
-      padding: 8px 12px;
+      gap: 12px;
+      margin-top: 14px;
     }
-    .cmd-row code {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
-      font-size: 12.5px;
-      color: var(--title);
-      flex: 1;
-      word-break: break-all;
+    .step-link {
+      font-size: 13px;
+      font-weight: 550;
     }
-    .copy-btn {
-      appearance: none;
-      border: 1px solid var(--hairline);
-      background: var(--well);
-      color: var(--title);
-      border-radius: 7px;
-      padding: 4px 10px;
-      font-size: 12.5px;
-      font-weight: 600;
-      font-family: inherit;
-      cursor: pointer;
-    }
-    .copy-btn:hover { color: var(--accent); }
 
-    /* Support & Footer */
-    .support-row {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
-    }
-    .support-row p {
-      margin: 0;
-      max-width: 580px;
-      font-size: 14.5px;
-      color: var(--ink);
-    }
-    .support-links {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
-    }
-    .ghost-btn {
-      display: inline-flex;
-      align-items: center;
-      padding: 9px 15px;
-      border-radius: 9px;
-      border: 1px solid var(--hairline);
-      background: var(--well);
-      color: var(--title);
-      font-size: 14px;
-      font-weight: 600;
-    }
-    .ghost-btn:hover { background: var(--surface); text-decoration: none; }
-
-    footer {
-      border-top: 1px solid var(--hairline);
-      padding: 24px 0 42px;
+    .install-note {
+      margin: 20px auto 0;
+      max-width: 680px;
+      text-align: center;
       font-size: 13px;
       color: var(--hint);
+    }
+
+    .terminal-fold {
+      max-width: 680px;
+      margin: 18px auto 0;
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: 14px;
+      padding: 12px 16px;
+    }
+
+    .terminal-fold summary {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--ink);
+      cursor: pointer;
+      list-style: none;
       display: flex;
-      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 28px;
+    }
+    .terminal-fold summary::-webkit-details-marker { display: none; }
+    .terminal-fold summary::after {
+      content: "+";
+      font-size: 18px;
+      color: var(--hint);
+      font-weight: 500;
+    }
+    .terminal-fold[open] summary::after {
+      content: "−";
+    }
+
+    .cmd-box {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--well);
+      display: flex;
+      align-items: center;
       justify-content: space-between;
       gap: 12px;
     }
+    .cmd-box code {
+      font-family: ui-monospace, "SF Mono", Menlo, monospace;
+      font-size: 13px;
+      color: var(--title);
+      overflow-x: auto;
+      white-space: nowrap;
+    }
 
-    /* Native-feeling Look Up popover */
+    .copy-btn {
+      appearance: none;
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 8px;
+      border: 1px solid var(--hairline);
+      background: var(--surface);
+      color: var(--title);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background-color 140ms ease;
+    }
+    .copy-btn:hover { background: var(--paper); }
+
+    /* 9. Open source */
+    .open-box {
+      max-width: 640px;
+      margin: 0 auto;
+      text-align: center;
+    }
+    .open-box p {
+      margin: 12px 0 0;
+      color: var(--ink);
+      font-size: 17px;
+      line-height: 1.55;
+    }
+    .open-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+      margin-top: 28px;
+    }
+
+    /* 10. Footer */
+    .site-footer {
+      border-top: 1px solid var(--hairline);
+      padding: 32px 0;
+      font-size: 13px;
+      color: var(--hint);
+    }
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px 24px;
+    }
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 18px;
+    }
+    .site-footer a {
+      color: var(--ink);
+    }
+    .site-footer a:hover {
+      color: var(--title);
+    }
+
+    /* Live Look Up Popover */
     .lookup-popover {
       position: fixed;
-      z-index: 100;
+      z-index: 120;
       width: min(320px, calc(100vw - 24px));
       background: var(--surface);
       border: 1px solid var(--hairline);
-      border-radius: 13px;
+      border-radius: 14px;
+      padding: 16px 18px;
       box-shadow: var(--shadow-pop);
-      padding: 14px 16px 13px;
       display: none;
     }
     .lookup-popover.open { display: block; }
 
     .lookup-pop-top {
       display: flex;
-      align-items: baseline;
+      align-items: flex-start;
       justify-content: space-between;
-      gap: 10px;
-      margin-bottom: 4px;
+      gap: 12px;
     }
     .lookup-word {
-      font-size: 17px;
+      font-size: 20px;
       font-weight: 700;
       color: var(--title);
+      margin-right: 6px;
     }
     .lookup-phonetic {
-      font-size: 12.5px;
+      font-size: 14px;
       color: var(--hint);
-      margin-left: 6px;
-      font-weight: 400;
     }
     .lookup-close {
       appearance: none;
-      border: 0;
-      background: transparent;
-      color: var(--hint);
-      font-size: 16px;
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      border: 1px solid var(--hairline);
+      background: var(--well);
+      color: var(--title);
+      font-size: 18px;
       line-height: 1;
       cursor: pointer;
-      padding: 2px 4px;
-      border-radius: 5px;
+      flex-shrink: 0;
     }
-    .lookup-close:hover { background: var(--well); color: var(--title); }
-
     .lookup-pos {
-      font-size: 12px;
+      margin-top: 4px;
+      font-size: 12.5px;
       font-style: italic;
-      color: var(--accent);
-      margin-bottom: 5px;
+      color: var(--accent-ink);
     }
     .lookup-def {
-      margin: 0;
-      font-size: 13.8px;
-      line-height: 1.5;
+      margin: 8px 0 0;
+      font-size: 14.5px;
+      line-height: 1.50;
       color: var(--ink);
     }
     .lookup-foot {
-      margin-top: 9px;
-      padding-top: 8px;
+      margin-top: 12px;
+      padding-top: 10px;
       border-top: 1px solid var(--hairline);
-      font-size: 11.8px;
+      font-size: 12px;
+      line-height: 1.4;
       color: var(--hint);
     }
 
-    .compare-wrap {
-      margin-top: 28px;
-      background: var(--well);
-      border: 1px solid var(--hairline);
-      border-radius: 14px;
-      overflow: hidden;
+    /* Lightbox */
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 150;
+      background: rgba(15, 13, 12, 0.82);
+      -webkit-backdrop-filter: blur(8px);
+      backdrop-filter: blur(8px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
     }
-    .compare-table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 14px;
-      line-height: 1.5;
-    }
-    .compare-table th,
-    .compare-table td {
-      text-align: left;
-      padding: 12px 16px;
-      border-bottom: 1px solid var(--hairline);
-      vertical-align: top;
-    }
-    .compare-table tr:last-child td { border-bottom: none; }
-    .compare-table th {
-      font-size: 12.5px;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      color: var(--ink);
-      font-weight: 600;
-    }
-    .compare-table td:first-child { font-weight: 600; color: var(--title); width: 28%; }
-    .compare-yes { color: var(--ink); font-weight: 400; width: 48%; }
-    .compare-lead { color: var(--accent); font-weight: 600; }
-    .compare-no { color: var(--ink); opacity: 0.78; width: 24%; }
+    .lightbox.open { display: flex; }
 
-    @media (max-width: 680px) {
-      .wrap { padding: 0 16px; }
-      .topbar-links .hide-sm { display: none; }
-      .app-id { flex-basis: 100%; }
-      .download-block { align-items: flex-start; }
-      .things-list, .gallery { grid-template-columns: 1fr; }
-      .keys-list li { grid-template-columns: 1fr; gap: 5px; }
-      .compare-wrap { background: transparent; border: none; border-radius: 0; }
-      .compare-table thead { display: none; }
-      .compare-table,
-      .compare-table tbody,
-      .compare-table tr,
-      .compare-table td {
-        display: block;
-        width: 100%;
+    .lightbox-inner {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      max-width: min(1400px, 94vw);
+      max-height: 100%;
+    }
+
+    .lightbox-close {
+      position: absolute;
+      top: -14px;
+      right: -14px;
+      width: 36px;
+      height: 36px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      background: #1d1b1a;
+      color: #f4f0eb;
+      font-size: 22px;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+    }
+
+    .lightbox img {
+      max-width: min(1400px, 94vw);
+      max-height: calc(100% - 44px);
+      width: auto;
+      height: auto;
+      border-radius: 14px;
+      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.6);
+      display: block;
+    }
+
+    .lightbox-cap {
+      margin-top: 12px;
+      font-size: 14px;
+      font-weight: 500;
+      color: #f4f0eb;
+      text-align: center;
+    }
+
+    /* Tablet (below 1100px / 1024px) */
+    @media (max-width: 1099px) {
+      .only-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
       }
-      .compare-table tr {
+    }
+
+    @media (max-width: 1023px) {
+      :root {
+        --pad-x: 24px;
+        --section-y: 80px;
+      }
+
+      .super-grid {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 24px;
+      }
+
+      .super-head {
+        min-height: 0;
+      }
+
+      .super-tabs {
+        position: static;
+        flex-direction: row;
+        overflow-x: auto;
+        scroll-snap-type: x mandatory;
+        gap: 8px;
+        padding: 4px 16px;
+        margin: 0 -16px;
+        scrollbar-width: none;
+        -webkit-mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 16px), transparent);
+        mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 16px), transparent);
+      }
+      .super-tabs::-webkit-scrollbar { display: none; }
+
+      .super-tab {
+        height: 44px;
+        padding: 0 14px;
+        border-radius: 999px;
+        flex: 0 0 auto;
+        white-space: nowrap;
+        scroll-snap-align: start;
         background: var(--well);
         border: 1px solid var(--hairline);
+        gap: 8px;
+        font-size: 14px;
+      }
+      .super-tab[aria-selected="true"] {
+        background: var(--surface);
+        box-shadow: inset 0 0 0 1px var(--control-border), 0 1px 3px rgba(0, 0, 0, 0.08);
+      }
+    }
+
+    @media (max-width: 899px) {
+      .keys-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .install-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    @media (max-width: 719px) {
+      .primary-nav { display: none; }
+    }
+
+    /* Mobile (below 640px, including 390px) */
+    @media (max-width: 639px) {
+      :root {
+        --pad-x: 16px;
+        --section-y: 56px;
+      }
+
+      h1 { font-size: 40px; }
+      h3 { font-size: 21px; }
+      .lead { font-size: 17px; }
+      .why-quote { font-size: 21px; }
+
+      .theme-btn {
+        width: 34px;
+        padding: 0;
+      }
+      #themeLabel { display: none; }
+
+      .hero {
+        padding: 56px 0 40px;
+      }
+      .hero-actions {
+        flex-direction: column;
+        gap: 10px;
+      }
+      .hero-actions .btn,
+      .open-actions .btn {
+        width: 100%;
+      }
+      .hero-shot-wrap {
+        margin-top: 36px;
+      }
+      .hero-shot-wrap .shot-trigger,
+      .hero-shot-wrap .shot-trigger img,
+      .stage img {
         border-radius: 12px;
-        padding: 12px 14px;
-        margin-bottom: 10px;
+        box-shadow: 0 12px 30px rgba(28, 22, 16, 0.14);
       }
-      .compare-table tr:last-child { margin-bottom: 0; }
-      .compare-table td {
-        padding: 4px 0;
-        border-bottom: none;
-        width: auto;
+
+      .only-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
       }
-      .compare-table td:first-child {
-        width: auto;
-        font-size: 15px;
-        padding-bottom: 6px;
-        margin-bottom: 6px;
-        border-bottom: 1px solid var(--hairline);
+      .only-tile {
+        padding: 16px;
       }
-      .compare-yes::before,
-      .compare-no::before {
-        content: attr(data-label) ": ";
+      .only-sub { font-size: 12.5px; }
+
+      .why-section {
+        padding: 48px 0 56px;
+      }
+
+      .seg-btn {
+        height: 44px;
+        padding: 0 14px;
+        font-size: 14px;
+      }
+      .mini-seg .seg-btn {
+        height: 36px;
+        padding: 0 12px;
+        font-size: 13px;
+      }
+
+      .stage {
+        aspect-ratio: auto;
+        max-height: none;
+      }
+      .format-head {
+        min-height: 0;
+      }
+      .stage .shot-trigger,
+      .stage img {
+        width: 100%;
+      }
+
+      .compare-table thead th,
+      .compare-table tr.group-row th,
+      .compare-table tbody td {
+        padding-left: 12px;
+        padding-right: 12px;
+      }
+      .compare-table thead th.col-cove {
+        width: 56px;
+      }
+      .compare-table thead th.col-preview {
+        width: 112px;
+      }
+      .feat-cell {
+        font-size: 14px;
+      }
+      .mark-wrap {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 4px;
+      }
+      .mark-note {
         font-size: 12px;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.03em;
-        color: var(--hint);
       }
-      .compare-no { opacity: 1; padding-top: 6px; color: var(--hint); }
+
+      .lookup-card {
+        padding: 20px;
+      }
+      .lookup-sentence {
+        font-size: 16.5px;
+      }
+
+      .btn-nav,
+      .copy-btn {
+        min-height: 36px;
+      }
+    }
+
+    /* Reduced motion */
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *,
+      *::before,
+      *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+      }
+      .only-tile:hover,
+      .btn:active,
+      .swatch-btn:hover {
+        transform: none !important;
+      }
     }
   </style>
 </head>
 <body>
-  <header>
-    <div class="wrap topbar">
-      <div class="topbar-links">
-        <a href="#why">Why I built it</a>
-        <a href="#features">Features</a>
-        <a class="hide-sm" href="#shortcuts">Shortcuts</a>
-        <a class="hide-sm" href="#install">How to install</a>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <!-- 0. Sticky Navigation -->
+  <header class="site-header" id="siteHeader">
+    <div class="wrap nav-inner">
+      <a class="brand" href="#top">
+        <img class="icon-light" src="screenshots/cove-icon.png" alt="" width="28" height="28" aria-hidden="true" />
+        <img class="icon-dark" src="screenshots/cove-icon-dark.png" alt="" width="28" height="28" aria-hidden="true" />
+        <span>Cove</span>
+      </a>
+
+      <nav class="primary-nav" aria-label="Primary">
+        <a href="#formats">Features</a>
+        <a href="#compare">Compare</a>
+        <a href="#tricks">Tricks</a>
+        <a href="#install">Install</a>
         <a href="https://github.com/AOE-234/cove">GitHub</a>
+      </nav>
+
+      <div class="nav-actions">
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Switch to Espresso">
+          <span id="themeIcon" aria-hidden="true">☀</span>
+          <span id="themeLabel">Cream</span>
+        </button>
+        <a class="btn btn-primary btn-nav is-hidden" id="navDownload" href="https://github.com/AOE-234/cove/releases/download/v0.10.0/Cove-0.10.0-arm64.dmg">Download</a>
       </div>
-      <button class="theme-btn" id="themeToggle" type="button" aria-label="Switch light or dark theme">
-        <span id="themeIcon" aria-hidden="true">☀</span>
-        <span id="themeLabel">Cream</span>
-      </button>
     </div>
   </header>
 
-  <main>
-    <div class="wrap">
-      <!-- Intro & Hero Window -->
-      <div class="intro">
-        <div class="app-row">
-          <div class="app-id">
-            <img class="app-icon app-icon-light" src="screenshots/cove-icon.png" alt="Cove app icon" width="64" height="64" />
-            <img class="app-icon app-icon-dark" src="screenshots/cove-icon-dark.png" alt="Cove dark mode app icon" width="64" height="64" />
-            <div>
-              <h1>Cove</h1>
-              <p>A fast, open-source Rust alternative to Apple Preview for PDFs, photos, SVGs, and Markdown.</p>
+  <main id="main">
+    <!-- 1. Hero -->
+    <section class="hero" id="top">
+      <div class="wrap">
+        <div class="hero-copy">
+          <img class="hero-icon icon-light" src="screenshots/cove-icon.png" alt="Cove app icon" width="88" height="88" />
+          <img class="hero-icon icon-dark" src="screenshots/cove-icon-dark.png" alt="Cove app icon, dark theme" width="88" height="88" />
+          <p class="eyebrow">Free · Open source · Made for Apple Silicon Macs</p>
+          <h1>The little things Preview forgot.</h1>
+          <p class="lead">One calm Mac app for PDFs, Markdown, photos and SVGs — with the real eraser, Split View and laser pointer Preview never got.</p>
+
+          <div class="hero-actions">
+            <a class="btn btn-primary" id="heroDownload" href="https://github.com/AOE-234/cove/releases/download/v0.10.0/Cove-0.10.0-arm64.dmg">Download for Mac</a>
+            <a class="btn btn-secondary" href="#only">See what’s different ↓</a>
+          </div>
+          <p class="hero-meta">v0.10.0 · M1–M5 · Installs in 30 seconds</p>
+        </div>
+
+        <div class="hero-shot-wrap">
+          <div class="hero-glow" aria-hidden="true"></div>
+          <button class="shot-trigger" type="button" data-caption="Cove reading bar and page thumbnails" aria-label="Enlarge Cove PDF reading window screenshot">
+            <img class="img-light" src="screenshots/cove-reading-bar-hero.png" alt="Cove reading a PDF with page thumbnails and a single-row reading bar" width="1200" height="700" fetchpriority="high" />
+            <img class="img-dark" src="screenshots/cove-reading-bar-hero-dark.png" alt="Cove reading a PDF with page thumbnails and a single-row reading bar, dark theme" width="1200" height="700" fetchpriority="high" />
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Only in Cove strip -->
+    <section class="only-section" id="only" aria-label="Only in Cove">
+      <div class="wrap">
+        <p class="only-label">Only in Cove</p>
+        <div class="only-grid">
+          <button class="only-tile" type="button" data-jump-tab="tab-fmt-markdown" data-jump-hash="#formats-markdown" data-jump-section="#formats">
+            <span class="only-icon" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M7 15V9l2.5 3L12 9v6M16.5 9v6m-2-2 2 2 2-2"/></svg>
+            </span>
+            <span class="only-title">Markdown editor</span>
+            <span class="only-sub">Preview can’t open .md</span>
+          </button>
+
+          <button class="only-tile" type="button" data-jump-tab="tab-fmt-svg" data-jump-hash="#formats-svg" data-jump-section="#formats">
+            <span class="only-icon" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 18C8 7 16 7 19 18"/><rect x="3.5" y="16.5" width="3" height="3" rx=".6"/><rect x="17.5" y="16.5" width="3" height="3" rx=".6"/><circle cx="12" cy="9.75" r="1.5"/></svg>
+            </span>
+            <span class="only-title">SVG viewer</span>
+            <span class="only-sub">Preview can’t open .svg</span>
+          </button>
+
+          <button class="only-tile" type="button" data-jump-tab="tab-power-split" data-jump-hash="#power-split" data-jump-section="#superpowers">
+            <span class="only-icon" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M12 4v16"/></svg>
+            </span>
+            <span class="only-title">Split View</span>
+            <span class="only-sub">Side by side or stacked</span>
+          </button>
+
+          <button class="only-tile" type="button" data-jump-tab="tab-power-laser" data-jump-hash="#power-laser" data-jump-section="#superpowers">
+            <span class="only-icon" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="16" cy="8" r="2.75" fill="currentColor" stroke="none"/><path d="M4 19c3.5-.5 6.5-3 9-7.5" opacity=".55"/></svg>
+            </span>
+            <span class="only-title">Laser pointer</span>
+            <span class="only-sub">Just press L</span>
+          </button>
+
+          <button class="only-tile" type="button" data-jump-tab="tab-power-eraser" data-jump-hash="#power-eraser" data-jump-section="#superpowers">
+            <span class="only-icon" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m4.6 15.4 8.5-8.5a2 2 0 0 1 2.8 0l2.2 2.2a2 2 0 0 1 0 2.8L11 19H8.2z"/><path d="M9 19h11"/></svg>
+            </span>
+            <span class="only-title">Real eraser</span>
+            <span class="only-sub">Trims part of a stroke</span>
+          </button>
+
+          <button class="only-tile" type="button" data-jump-tab="tab-power-reading" data-jump-hash="#power-reading" data-jump-section="#superpowers">
+            <span class="only-icon" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5M10.5 8v5M8 10.5h5"/></svg>
+            </span>
+            <span class="only-title">Cursor zoom</span>
+            <span class="only-sub">⌘ + scroll with a mouse</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Why -->
+    <section class="why-section" id="why" aria-label="Why Cove exists">
+      <div class="wrap">
+        <div class="why-box">
+          <p class="eyebrow">Why Cove exists</p>
+          <span class="quote-mark" aria-hidden="true">“</span>
+          <blockquote class="why-quote">I was sick of the little things Preview on Mac doesn’t do, and wanted to do something about it. Eventually I caved and built Cove.</blockquote>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Formats -->
+    <section class="section section-well" id="formats">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Four formats. One calm app.</h2>
+          <p class="lead">Preview stops at PDFs and photos. Cove keeps going.</p>
+        </div>
+
+        <div class="seg-wrap">
+          <div class="seg" role="tablist" aria-label="Supported file formats">
+            <button class="seg-btn" id="tab-fmt-pdf" role="tab" aria-selected="false" aria-controls="panel-fmt-pdf" tabindex="-1" type="button">PDF</button>
+            <button class="seg-btn" id="tab-fmt-markdown" role="tab" aria-selected="true" aria-controls="panel-fmt-markdown" tabindex="0" type="button">Markdown</button>
+            <button class="seg-btn" id="tab-fmt-photos" role="tab" aria-selected="false" aria-controls="panel-fmt-photos" tabindex="-1" type="button">Photos</button>
+            <button class="seg-btn" id="tab-fmt-svg" role="tab" aria-selected="false" aria-controls="panel-fmt-svg" tabindex="-1" type="button">SVG</button>
+          </div>
+        </div>
+
+        <!-- PDF Panel -->
+        <div class="format-panel" id="panel-fmt-pdf" role="tabpanel" aria-labelledby="tab-fmt-pdf" hidden>
+          <div class="format-head">
+            <h3>Read and grade without friction.</h3>
+            <p class="format-line">Tabs, bookmarks that name themselves, and on-device Live Text for scans.</p>
+            <div class="chip-row chip-row-center">
+              <span class="chip">Inline-named bookmarks</span>
+              <span class="chip">Live Text, even rotated</span>
+              <span class="chip">Tabs</span>
+              <span class="chip">Combine Files</span>
             </div>
           </div>
-          <div class="download-block">
-            <a class="dl-btn" href="https://github.com/AOE-234/cove/releases/download/v0.10.0/Cove-0.10.0-arm64.dmg">Download for Mac</a>
-            <span class="dl-meta">Free · Apple Silicon (M1–M5) · v0.10.0</span>
+          <div class="stage">
+            <button class="shot-trigger" type="button" data-caption="PDF reader with inline-named bookmarks" aria-label="Enlarge Cove PDF bookmarks screenshot">
+              <img class="img-light" src="screenshots/bar-windowed-900-light.png" alt="Cove PDF window showing a reading bar and inline-named bookmarks sidebar" width="960" height="680" loading="lazy" decoding="async" />
+              <img class="img-dark" src="screenshots/bar-windowed-900-dark.png" alt="Cove PDF window showing a reading bar and inline-named bookmarks sidebar, dark theme" width="960" height="680" loading="lazy" decoding="async" />
+            </button>
           </div>
         </div>
 
-        <figure class="window-frame" tabindex="0" role="button" aria-label="Enlarge Cove 0.10 hero screenshot">
-          <img class="img-light" src="screenshots/cove-reading-bar-hero.png" alt="Cove 0.10 reading a PDF in warm Cream Coral light mode" />
-          <img class="img-dark" src="screenshots/cove-reading-bar-hero-dark.png" alt="Cove 0.10 reading a PDF in warm Espresso dark mode" />
-        </figure>
-      </div>
-
-      <!-- Story & Comparison -->
-      <section id="why">
-        <div class="story">
-          <h2>Why I built Cove</h2>
-          <p>
-            I was sick of the little things Preview on Mac doesn’t do, and wanted to do something about it. Eventually I caved and built Cove.
-          </p>
-          <p>
-            Preview still doesn’t give you a real eraser for markup, won’t let mouse users zoom right onto the cursor with <strong>⌘ + Scroll</strong> or middle-click a word to Look Up, names every bookmark just “Page 25,” won’t open or edit Markdown files, can’t open SVGs directly, and only gives you harsh cold white or grey. Cove fixes those everyday gaps in one calm Mac app.
-          </p>
+        <!-- Markdown Panel (Default) -->
+        <div class="format-panel" id="panel-fmt-markdown" role="tabpanel" aria-labelledby="tab-fmt-markdown">
+          <div class="format-head">
+            <div class="badge-gap">
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>
+              <span>Preview can’t open this</span>
+            </div>
+            <h3>Read it, or edit it live.</h3>
+            <p class="format-line">Source, Split or Preview — with offline Mermaid diagrams and LaTeX math.</p>
+            <div class="chip-row chip-row-center">
+              <span class="chip">Live split editor</span>
+              <span class="chip">Offline Mermaid</span>
+              <span class="chip">LaTeX math</span>
+              <span class="chip">Outline sidebar</span>
+            </div>
+            <div class="mini-wrap">
+              <div class="seg mini-seg" role="tablist" aria-label="Markdown views">
+                <button class="seg-btn" id="tab-md-editor" role="tab" aria-selected="true" aria-controls="panel-md-editor" tabindex="0" type="button">Live editor</button>
+                <button class="seg-btn" id="tab-md-diagrams" role="tab" aria-selected="false" aria-controls="panel-md-diagrams" tabindex="-1" type="button">Diagrams &amp; math</button>
+              </div>
+            </div>
+          </div>
+          <div class="sub-panel" id="panel-md-editor" role="tabpanel" aria-labelledby="tab-md-editor">
+            <div class="stage">
+              <button class="shot-trigger" type="button" data-caption="Markdown live split editor" aria-label="Enlarge Markdown live split editor screenshot">
+                <img class="img-light" src="screenshots/markdown-edit-split-light.png" alt="Cove Markdown live split editor with source text beside formatted preview" width="1080" height="720" decoding="async" />
+                <img class="img-dark" src="screenshots/markdown-edit-split-dark.png" alt="Cove Markdown live split editor with source text beside formatted preview, dark theme" width="1080" height="720" decoding="async" />
+              </button>
+            </div>
+          </div>
+          <div class="sub-panel" id="panel-md-diagrams" role="tabpanel" aria-labelledby="tab-md-diagrams" hidden>
+            <div class="stage">
+              <button class="shot-trigger" type="button" data-caption="Offline Mermaid diagram and LaTeX math" aria-label="Enlarge Markdown Mermaid and LaTeX screenshot">
+                <img class="img-light" src="screenshots/markdown-mermaid-math-light.png" alt="Cove Markdown view displaying a Mermaid flowchart and LaTeX math equation" width="1040" height="720" loading="lazy" decoding="async" />
+                <img class="img-dark" src="screenshots/markdown-mermaid-math-dark.png" alt="Cove Markdown view displaying a Mermaid flowchart and LaTeX math equation, dark theme" width="1040" height="720" loading="lazy" decoding="async" />
+              </button>
+            </div>
+          </div>
         </div>
 
-        <div class="compare-wrap">
-          <table class="compare-table" aria-label="Features Cove includes that Apple Preview does not">
+        <!-- Photos Panel -->
+        <div class="format-panel" id="panel-fmt-photos" role="tabpanel" aria-labelledby="tab-fmt-photos" hidden>
+          <div class="format-head">
+            <h3>Flip through a whole folder.</h3>
+            <p class="format-line">Arrow keys glide through every photo. Strip GPS location in one click.</p>
+            <div class="chip-row chip-row-center">
+              <span class="chip">Arrow-key browsing</span>
+              <span class="chip">One-click GPS removal</span>
+              <span class="chip">Two-step Crop</span>
+              <span class="chip">Version Revert</span>
+            </div>
+          </div>
+          <div class="stage">
+            <button class="shot-trigger" type="button" data-caption="Photo viewer with folder filmstrip" aria-label="Enlarge Cove photo viewer screenshot">
+              <img class="img-light" src="screenshots/photo-filmstrip-light.png" alt="Cove photo viewer displaying a landscape image and mixed-format folder filmstrip" width="1040" height="780" loading="lazy" decoding="async" />
+              <img class="img-dark" src="screenshots/photo-filmstrip-dark.png" alt="Cove photo viewer displaying a landscape image and mixed-format folder filmstrip, dark theme" width="1040" height="780" loading="lazy" decoding="async" />
+            </button>
+          </div>
+        </div>
+
+        <!-- SVG Panel -->
+        <div class="format-panel" id="panel-fmt-svg" role="tabpanel" aria-labelledby="tab-fmt-svg" hidden>
+          <div class="format-head">
+            <div class="badge-gap">
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>
+              <span>Preview can’t open this</span>
+            </div>
+            <h3>Crisp vectors at any zoom.</h3>
+            <p class="format-line">Retina-sharp tiles, a contrast backdrop, and one-click PNG, JPEG or WebP export.</p>
+            <div class="chip-row chip-row-center">
+              <span class="chip">Retina tiled zoom</span>
+              <span class="chip">Backdrop switcher</span>
+              <span class="chip">Pixel grid · G</span>
+              <span class="chip">1× 2× 3× export</span>
+            </div>
+          </div>
+          <div class="stage">
+            <button class="shot-trigger" type="button" data-caption="SVG viewer with contrast backdrop" aria-label="Enlarge Cove SVG viewer screenshot">
+              <img src="screenshots/svg-dark-backdrop-dark.png" alt="Cove SVG viewer showing a crisp white vector logo on a dark contrast backdrop" width="1040" height="440" loading="lazy" decoding="async" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. Superpowers -->
+    <section class="section" id="superpowers">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Superpowers Preview never got.</h2>
+          <p class="lead">Pick one to see it in action.</p>
+        </div>
+
+        <div class="super-grid">
+          <div class="super-tabs" role="tablist" aria-label="Cove superpowers" aria-orientation="vertical">
+            <button class="super-tab" id="tab-power-split" role="tab" aria-selected="true" aria-controls="panel-power-split" tabindex="0" type="button">
+              <span class="super-tab-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M12 4v16"/></svg></span>
+              <span class="super-tab-label">Split View</span>
+              <span class="badge-new">New</span>
+            </button>
+
+            <button class="super-tab" id="tab-power-laser" role="tab" aria-selected="false" aria-controls="panel-power-laser" tabindex="-1" type="button">
+              <span class="super-tab-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="16" cy="8" r="2.75" fill="currentColor" stroke="none"/><path d="M4 19c3.5-.5 6.5-3 9-7.5" opacity=".55"/></svg></span>
+              <span class="super-tab-label">Laser pointer</span>
+              <span class="badge-new">New</span>
+            </button>
+
+            <button class="super-tab" id="tab-power-eraser" role="tab" aria-selected="false" aria-controls="panel-power-eraser" tabindex="-1" type="button">
+              <span class="super-tab-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m4.6 15.4 8.5-8.5a2 2 0 0 1 2.8 0l2.2 2.2a2 2 0 0 1 0 2.8L11 19H8.2z"/><path d="M9 19h11"/></svg></span>
+              <span class="super-tab-label">Real eraser</span>
+            </button>
+
+            <button class="super-tab" id="tab-power-assembly" role="tab" aria-selected="false" aria-controls="panel-power-assembly" tabindex="-1" type="button">
+              <span class="super-tab-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="11" height="14" rx="2"/><path d="M15 8h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H9"/></svg></span>
+              <span class="super-tab-label">PDF assembly</span>
+            </button>
+
+            <button class="super-tab" id="tab-power-reading" role="tab" aria-selected="false" aria-controls="panel-power-reading" tabindex="-1" type="button">
+              <span class="super-tab-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5M10.5 8v5M8 10.5h5"/></svg></span>
+              <span class="super-tab-label">Reading comfort</span>
+            </button>
+
+            <button class="super-tab" id="tab-power-themes" role="tab" aria-selected="false" aria-controls="panel-power-themes" tabindex="-1" type="button">
+              <span class="super-tab-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 0 0 16V4z" fill="currentColor" opacity=".25"/></svg></span>
+              <span class="super-tab-label">Themes &amp; safe saving</span>
+            </button>
+          </div>
+
+          <div class="super-panels">
+            <!-- Split View -->
+            <div class="super-panel" id="panel-power-split" role="tabpanel" aria-labelledby="tab-power-split">
+              <div class="super-head">
+                <h3>Two views, one window.</h3>
+                <p class="super-body">Compare pages side by side or top and bottom — in PDFs, Markdown, photos and SVGs.</p>
+                <div class="chip-row">
+                  <span class="chip">Side by side</span>
+                  <span class="chip">Top and bottom</span>
+                  <span class="chip">Every format</span>
+                </div>
+              </div>
+              <div class="stage">
+                <button class="shot-trigger" type="button" data-caption="Split View, side by side" aria-label="Enlarge Split View screenshot">
+                  <img class="img-light" src="screenshots/split-view-light.png" alt="Cove Split View showing two different PDF pages side by side" width="1200" height="700" decoding="async" />
+                  <img class="img-dark" src="screenshots/split-view-dark.png" alt="Cove Split View showing two different PDF pages side by side, dark theme" width="1200" height="700" decoding="async" />
+                </button>
+              </div>
+            </div>
+
+            <!-- Laser Pointer -->
+            <div class="super-panel" id="panel-power-laser" role="tabpanel" aria-labelledby="tab-power-laser" hidden>
+              <div class="super-head">
+                <h3>Point without touching the page.</h3>
+                <p class="super-body">Press <strong>L</strong> for a smooth dot with a glowing trail, run from a small floating pill. Your file never changes.</p>
+                <div class="chip-row">
+                  <span class="chip">Press L</span>
+                  <span class="chip">No extra toolbar</span>
+                  <span class="chip">Never edits your file</span>
+                </div>
+              </div>
+              <div class="stage">
+                <button class="shot-trigger" type="button" data-caption="Reading-side laser pointer and floating pill" aria-label="Enlarge Laser Pointer screenshot">
+                  <img class="img-light" src="screenshots/laser-pointer-light.png" alt="Cove PDF window with a red laser dot, fading trail and floating bottom pill" width="1000" height="680" loading="lazy" decoding="async" />
+                  <img class="img-dark" src="screenshots/laser-pointer-dark.png" alt="Cove PDF window with a red laser dot, fading trail and floating bottom pill, dark theme" width="1000" height="680" loading="lazy" decoding="async" />
+                </button>
+              </div>
+            </div>
+
+            <!-- Real Eraser -->
+            <div class="super-panel" id="panel-power-eraser" role="tabpanel" aria-labelledby="tab-power-eraser" hidden>
+              <div class="super-head">
+                <h3>An eraser that actually erases.</h3>
+                <p class="super-body">Circle over ink to trim just part of a stroke, or lift whole marks. Every step undoes.</p>
+                <div class="chip-row">
+                  <span class="chip">Pixel &amp; Object eraser</span>
+                  <span class="chip">5 Apple Pencil colors</span>
+                  <span class="chip">Thickness lever</span>
+                  <span class="chip">Mac eyedropper</span>
+                </div>
+                <div class="mini-wrap">
+                  <div class="seg mini-seg" role="tablist" aria-label="Markup tool views">
+                    <button class="seg-btn" id="tab-eraser-circle" role="tab" aria-selected="true" aria-controls="panel-eraser-circle" tabindex="0" type="button">Circle Eraser</button>
+                    <button class="seg-btn" id="tab-eraser-colors" role="tab" aria-selected="false" aria-controls="panel-eraser-colors" tabindex="-1" type="button">Pencil colors</button>
+                  </div>
+                </div>
+              </div>
+              <div class="sub-panel" id="panel-eraser-circle" role="tabpanel" aria-labelledby="tab-eraser-circle">
+                <div class="stage">
+                  <button class="shot-trigger" type="button" data-caption="Pixel and Object Circle Eraser" aria-label="Enlarge Circle Eraser screenshot">
+                    <img class="img-light" src="screenshots/markup-strip-light.png" alt="Cove markup bar with Pixel and Object Circle Eraser size menu open" width="1000" height="680" loading="lazy" decoding="async" />
+                    <img class="img-dark" src="screenshots/markup-strip-dark.png" alt="Cove markup bar with Pixel and Object Circle Eraser size menu open, dark theme" width="1000" height="680" loading="lazy" decoding="async" />
+                  </button>
+                </div>
+              </div>
+              <div class="sub-panel" id="panel-eraser-colors" role="tabpanel" aria-labelledby="tab-eraser-colors" hidden>
+                <div class="stage">
+                  <button class="shot-trigger" type="button" data-caption="Apple Pencil colors and thickness lever" aria-label="Enlarge Pen colors and thickness lever screenshot">
+                    <img class="img-light" src="screenshots/pen-dropdown-light.png" alt="Cove Pen menu with five Apple Pencil swatches and a continuous thickness lever" width="1000" height="680" loading="lazy" decoding="async" />
+                    <img class="img-dark" src="screenshots/pen-dropdown-dark.png" alt="Cove Pen menu with five Apple Pencil swatches and a continuous thickness lever, dark theme" width="1000" height="680" loading="lazy" decoding="async" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- PDF Assembly -->
+            <div class="super-panel" id="panel-power-assembly" role="tabpanel" aria-labelledby="tab-power-assembly" hidden>
+              <div class="super-head">
+                <h3>Build PDFs by dropping files.</h3>
+                <p class="super-body">Drop a file to open it in a tab or add it to this PDF. Drag pages out to make a new one.</p>
+                <div class="chip-row">
+                  <span class="chip">Two-card drop</span>
+                  <span class="chip">Insert between pages</span>
+                  <span class="chip">Drag pages to Desktop</span>
+                  <span class="chip">Combine Files</span>
+                </div>
+              </div>
+              <div class="stage">
+                <button class="shot-trigger" type="button" data-caption="Two-card drop overlay for PDFs" aria-label="Enlarge Two-Card Drop Overlay screenshot">
+                  <img class="img-light" src="screenshots/two-card-drop-light.png" alt="Cove two-card drop overlay offering Open in New Tab or Add to This PDF" width="1000" height="680" loading="lazy" decoding="async" />
+                  <img class="img-dark" src="screenshots/two-card-drop-dark.png" alt="Cove two-card drop overlay offering Open in New Tab or Add to This PDF, dark theme" width="1000" height="680" loading="lazy" decoding="async" />
+                </button>
+              </div>
+            </div>
+
+            <!-- Reading Comfort -->
+            <div class="super-panel" id="panel-power-reading" role="tabpanel" aria-labelledby="tab-power-reading" hidden>
+              <div class="super-head">
+                <h3>Made for mouse-and-desk reading.</h3>
+                <p class="super-body"><strong>⌘ + scroll</strong> zooms right where your cursor is. Middle-click any word to look it up.</p>
+                <div class="chip-row">
+                  <span class="chip">⌘ + scroll zoom</span>
+                  <span class="chip">Middle-click Look Up</span>
+                  <span class="chip">Jump Back ⌘[</span>
+                  <span class="chip">Full-screen toolbar</span>
+                </div>
+              </div>
+              <div class="stage">
+                <button class="shot-trigger" type="button" data-caption="Margin selection pill while reading" aria-label="Enlarge Reading Comfort selection pill screenshot">
+                  <img class="img-light" src="screenshots/selection-pill-light.png" alt="Cove reading window with highlighted text and a floating selection pill in the margin" width="1040" height="680" loading="lazy" decoding="async" />
+                  <img class="img-dark" src="screenshots/selection-pill-dark.png" alt="Cove reading window with highlighted text and a floating selection pill in the margin, dark theme" width="1040" height="680" loading="lazy" decoding="async" />
+                </button>
+              </div>
+            </div>
+
+            <!-- Themes & Safe Saving -->
+            <div class="super-panel" id="panel-power-themes" role="tabpanel" aria-labelledby="tab-power-themes" hidden>
+              <div class="super-head">
+                <h3>Warm on the eyes. Careful with files.</h3>
+                <p class="super-body">Cream, Espresso or your own color. Cove never overwrites a file another app replaced.</p>
+                <div class="chip-row">
+                  <span class="chip">Atomic, checked saves</span>
+                  <span class="chip">Protects replaced files</span>
+                  <span class="chip">Recents survive updates</span>
+                  <span class="chip">Your own Share menu</span>
+                </div>
+
+                <div class="swatch-bar">
+                  <div class="swatch-row">
+                    <div class="swatch-item">
+                      <button class="swatch-btn swatch-cream" id="swatchCream" type="button" aria-label="Switch page to Cream light theme" aria-pressed="true"></button>
+                      <span>Cream</span>
+                    </div>
+                    <div class="swatch-item">
+                      <button class="swatch-btn swatch-espresso" id="swatchEspresso" type="button" aria-label="Switch page to Espresso dark theme" aria-pressed="false"></button>
+                      <span>Espresso</span>
+                    </div>
+                    <div class="swatch-item">
+                      <span class="swatch-dot swatch-system" role="img" aria-label="System Accent color swatch"></span>
+                      <span>System</span>
+                    </div>
+                    <div class="swatch-item">
+                      <span class="swatch-dot swatch-custom" role="img" aria-label="Custom color picker swatch"></span>
+                      <span>Custom</span>
+                    </div>
+                  </div>
+                  <p class="swatch-caption">Try Cream and Espresso — every screenshot on this page switches too.</p>
+                </div>
+              </div>
+
+              <div class="stage">
+                <button class="shot-trigger" type="button" data-caption="Unified Start screen and Recents" aria-label="Enlarge Start screen screenshot">
+                  <img class="img-light" src="screenshots/start-recents-light.png" alt="Cove Start window with centered search bar and recent file cards" width="960" height="680" loading="lazy" decoding="async" />
+                  <img class="img-dark" src="screenshots/start-recents-dark.png" alt="Cove Start window with centered search bar and recent file cards, dark theme" width="960" height="680" loading="lazy" decoding="async" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. Compare -->
+    <section class="section section-well" id="compare">
+      <div class="wrap">
+        <div class="section-head" style="margin-bottom: 0;">
+          <h2>Cove vs Preview, at a glance.</h2>
+        </div>
+
+        <div class="legend" aria-hidden="true">
+          <span class="legend-chip">
+            <svg class="mark-svg mark-svg-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="var(--accent)"/><path d="M7 12.5l3 3 7-7" fill="none" stroke="var(--on-accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            Built in
+          </span>
+          <span class="legend-chip">
+            <svg class="mark-svg mark-svg-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10.5" fill="var(--well)" stroke="var(--control-border)" stroke-width="1.5"/><path d="M12 1.5a10.5 10.5 0 0 0 0 21z" fill="var(--mark-no)"/></svg>
+            Partly
+          </span>
+          <span class="legend-chip">
+            <svg class="mark-svg mark-svg-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="var(--well)" stroke="var(--control-border)" stroke-width="1.2"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7" fill="none" stroke="var(--mark-no)" stroke-width="2" stroke-linecap="round"/></svg>
+            Not available
+          </span>
+        </div>
+
+        <div class="compare-card">
+          <table class="compare-table" aria-label="Comparison of Cove and Apple Preview features">
             <thead>
               <tr>
-                <th>Feature</th>
-                <th>Cove (Rust)</th>
-                <th>Apple Preview</th>
+                <th scope="col">Feature</th>
+                <th scope="col" class="col-cove">Cove</th>
+                <th scope="col" class="col-preview">Preview</th>
               </tr>
             </thead>
             <tbody>
+              <tr class="group-row"><th colspan="3" scope="rowgroup">Formats</th></tr>
               <tr>
-                <td>Built-in Markdown Reader &amp; Live Split Editor</td>
-                <td class="compare-yes" data-label="Cove"><span class="compare-lead">Source / Split / Preview editing</span> with offline Mermaid diagrams, LaTeX math, Outline, Cursor/Hand toggle, drag selection &amp; atomic safe saving</td>
-                <td class="compare-no" data-label="Apple Preview">Not supported</td>
+                <td class="feat-cell">Markdown reading &amp; editing</td>
+                <td class="cove-cell"><span class="sr-only">Yes</span><svg class="mark-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="var(--accent)"/><path d="M7 12.5l3 3 7-7" fill="none" stroke="var(--on-accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></td>
+                <td class="preview-cell"><span class="mark-wrap"><svg class="mark-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="var(--well)" stroke="var(--control-border)" stroke-width="1.2"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7" fill="none" stroke="var(--mark-no)" stroke-width="2" stroke-linecap="round"/></svg><span class="sr-only">No</span></span></td>
               </tr>
               <tr>
-                <td>Real Circle Eraser, Apple Pencil Colors &amp; Thickness Lever</td>
-                <td class="compare-yes" data-label="Cove"><span class="compare-lead">Pixel &amp; Object eraser</span> with partial-stroke trimming, compact Apple Notes 5-color strip &amp; continuous thickness lever, full spectrum + native Mac eyedropper &amp; full ⌘Z / ⌘Y Undo/Redo</td>
-                <td class="compare-no" data-label="Apple Preview">No partial-stroke eraser or saved custom swatches</td>
+                <td class="feat-cell">SVG viewing &amp; export</td>
+                <td class="cove-cell"><span class="sr-only">Yes</span><svg class="mark-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="var(--accent)"/><path d="M7 12.5l3 3 7-7" fill="none" stroke="var(--on-accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></td>
+                <td class="preview-cell"><span class="mark-wrap"><svg class="mark-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="var(--well)" stroke="var(--control-border)" stroke-width="1.2"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7" fill="none" stroke="var(--mark-no)" stroke-width="2" stroke-linecap="round"/></svg><span class="sr-only">No</span></span></td>
               </tr>
               <tr>
-                <td>Reading-Side Laser Pointer (L)</td>
-                <td class="compare-yes" data-label="Cove"><span class="compare-lead">Glowing Notability-style laser</span> right on the reading side (never in Edit/Markup) with 7 luminous colors and Trail or Dot mode — never alters the PDF</td>
-                <td class="compare-no" data-label="Apple Preview">Not supported</td>
+                <td class="feat-cell">Arrow through a photo folder</td>
+                <td class="cove-cell"><span class="sr-only">Yes</span><svg class="mark-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="var(--accent)"/><path d="M7 12.5l3 3 7-7" fill="none" stroke="var(--on-accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></td>
+                <td class="preview-cell"><span class="mark-wrap"><svg class="mark-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="var(--well)" stroke="var(--control-border)" stroke-width="1.5"/><path d="M12 1.5a10.5 10.5 0 0 0 0 21z" fill="var(--mark-no)"/></svg><span class="sr-only">Partly: </span><span class="mark-note">Select files first</span></span></td>
+              </tr>
+
+              <tr class="group-row"><th colspan="3" scope="rowgroup">Viewing</th></tr>
+              <tr>
+                <td class="feat-cell">Split View</td>
+                <td class="cove-cell"><span class="sr-only">Yes</span><svg class="mark-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="var(--accent)"/><path d="M7 12.5l3 3 7-7" fill="none" stroke="var(--on-accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></td>
+                <td class="preview-cell"><span class="mark-wrap"><svg class="mark-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="var(--well)" stroke="var(--control-border)" stroke-width="1.2"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7" fill="none" stroke="var(--mark-no)" stroke-width="2" stroke-linecap="round"/></svg><span class="sr-only">No</span></span></td>
               </tr>
               <tr>
-                <td>Smart Drag-and-Drop PDFs &amp; Combine Files</td>
-                <td class="compare-yes" data-label="Cove"><span class="compare-lead">Two-Card Drop Overlay</span> with single ⌘Z Undo, auto-reveal Pages sidebar to insert between pages, and Combine Files sheet</td>
-                <td class="compare-no" data-label="Apple Preview">Manual sidebar drags &amp; no Combine sheet</td>
+                <td class="feat-cell">Laser pointer</td>
+                <td class="cove-cell"><span class="sr-only">Yes</span><svg class="mark-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="var(--accent)"/><path d="M7 12.5l3 3 7-7" fill="none" stroke="var(--on-accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></td>
+                <td class="preview-cell"><span class="mark-wrap"><svg class="mark-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="var(--well)" stroke="var(--control-border)" stroke-width="1.2"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7" fill="none" stroke="var(--mark-no)" stroke-width="2" stroke-linecap="round"/></svg><span class="sr-only">No</span></span></td>
               </tr>
               <tr>
-                <td>Crisp SVG Viewer &amp; Quick Export</td>
-                <td class="compare-yes" data-label="Cove"><span class="compare-lead">Retina viewport-tiled zoom</span>, auto-contrast backdrop switcher, pixel grid (G) &amp; 1×/2×/3×/Custom PNG/JPEG/WebP export</td>
-                <td class="compare-no" data-label="Apple Preview">Cannot open SVGs directly</td>
+                <td class="feat-cell">⌘ + scroll cursor zoom</td>
+                <td class="cove-cell"><span class="sr-only">Yes</span><svg class="mark-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="var(--accent)"/><path d="M7 12.5l3 3 7-7" fill="none" stroke="var(--on-accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></td>
+                <td class="preview-cell"><span class="mark-wrap"><svg class="mark-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="var(--well)" stroke="var(--control-border)" stroke-width="1.5"/><path d="M12 1.5a10.5 10.5 0 0 0 0 21z" fill="var(--mark-no)"/></svg><span class="sr-only">Partly: </span><span class="mark-note">Pinch &amp; menu zoom</span></span></td>
               </tr>
               <tr>
-                <td>On-Device Live Text OCR &amp; Scan Search</td>
-                <td class="compare-yes" data-label="Cove"><span class="compare-lead">Apple Vision OCR</span> for scanned &amp; 90°/180°/270° rotated PDFs without modifying files on disk</td>
-                <td class="compare-no" data-label="Apple Preview">Limited scan-search control</td>
+                <td class="feat-cell">Middle-click Look Up</td>
+                <td class="cove-cell"><span class="sr-only">Yes</span><svg class="mark-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="var(--accent)"/><path d="M7 12.5l3 3 7-7" fill="none" stroke="var(--on-accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></td>
+                <td class="preview-cell"><span class="mark-wrap"><svg class="mark-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="var(--well)" stroke="var(--control-border)" stroke-width="1.5"/><path d="M12 1.5a10.5 10.5 0 0 0 0 21z" fill="var(--mark-no)"/></svg><span class="sr-only">Partly: </span><span class="mark-note">Force Click &amp; ⌃⌘D</span></span></td>
               </tr>
               <tr>
-                <td>Precision Mouse Zoom &amp; Momentum Safety</td>
-                <td class="compare-yes" data-label="Cove"><span class="compare-lead">⌘ + Scroll zooms right on your cursor</span>; trackpad coasting never accidentally zooms when pressing ⌘</td>
-                <td class="compare-no" data-label="Apple Preview">Trackpad-only pinch</td>
+                <td class="feat-cell">Live Text on rotated scans</td>
+                <td class="cove-cell"><span class="sr-only">Yes</span><svg class="mark-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="var(--accent)"/><path d="M7 12.5l3 3 7-7" fill="none" stroke="var(--on-accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></td>
+                <td class="preview-cell"><span class="mark-wrap"><svg class="mark-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="var(--well)" stroke="var(--control-border)" stroke-width="1.5"/><path d="M12 1.5a10.5 10.5 0 0 0 0 21z" fill="var(--mark-no)"/></svg><span class="sr-only">Partly: </span><span class="mark-note">Basic Live Text</span></span></td>
+              </tr>
+
+              <tr class="group-row"><th colspan="3" scope="rowgroup">Markup</th></tr>
+              <tr>
+                <td class="feat-cell">Partial-stroke eraser</td>
+                <td class="cove-cell"><span class="sr-only">Yes</span><svg class="mark-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="var(--accent)"/><path d="M7 12.5l3 3 7-7" fill="none" stroke="var(--on-accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></td>
+                <td class="preview-cell"><span class="mark-wrap"><svg class="mark-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="var(--well)" stroke="var(--control-border)" stroke-width="1.2"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7" fill="none" stroke="var(--mark-no)" stroke-width="2" stroke-linecap="round"/></svg><span class="sr-only">No</span></span></td>
               </tr>
               <tr>
-                <td>One-Click Word Menu &amp; Middle-Click Look Up</td>
-                <td class="compare-yes" data-label="Cove"><span class="compare-lead">Right-click any single word</span> for focused actions; middle-click, Force Click, or ⌃⌘D opens Mac Dictionary right on the word</td>
-                <td class="compare-no" data-label="Apple Preview">No mouse middle-click Look Up or word menu</td>
+                <td class="feat-cell">Thickness lever &amp; eyedropper</td>
+                <td class="cove-cell"><span class="sr-only">Yes</span><svg class="mark-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="var(--accent)"/><path d="M7 12.5l3 3 7-7" fill="none" stroke="var(--on-accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></td>
+                <td class="preview-cell"><span class="mark-wrap"><svg class="mark-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="var(--well)" stroke="var(--control-border)" stroke-width="1.5"/><path d="M12 1.5a10.5 10.5 0 0 0 0 21z" fill="var(--mark-no)"/></svg><span class="sr-only">Partly: </span><span class="mark-note">Preset sizes</span></span></td>
+              </tr>
+
+              <tr class="group-row"><th colspan="3" scope="rowgroup">Files</th></tr>
+              <tr>
+                <td class="feat-cell">Drop between pages</td>
+                <td class="cove-cell"><span class="sr-only">Yes</span><svg class="mark-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="var(--accent)"/><path d="M7 12.5l3 3 7-7" fill="none" stroke="var(--on-accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></td>
+                <td class="preview-cell"><span class="mark-wrap"><svg class="mark-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="var(--well)" stroke="var(--control-border)" stroke-width="1.5"/><path d="M12 1.5a10.5 10.5 0 0 0 0 21z" fill="var(--mark-no)"/></svg><span class="sr-only">Partly: </span><span class="mark-note">Sidebar drag</span></span></td>
               </tr>
               <tr>
-                <td>Warm Cream Coral, Espresso &amp; Custom Themes</td>
-                <td class="compare-yes" data-label="Cove"><span class="compare-lead">WCAG-checked Cream Coral &amp; Espresso Dark</span>, plus System Accent and any Custom seed color across every format</td>
-                <td class="compare-no" data-label="Apple Preview">Fixed cold white or grey</td>
+                <td class="feat-cell">Bookmarks named from headings</td>
+                <td class="cove-cell"><span class="sr-only">Yes</span><svg class="mark-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="var(--accent)"/><path d="M7 12.5l3 3 7-7" fill="none" stroke="var(--on-accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></td>
+                <td class="preview-cell"><span class="mark-wrap"><svg class="mark-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="var(--well)" stroke="var(--control-border)" stroke-width="1.5"/><path d="M12 1.5a10.5 10.5 0 0 0 0 21z" fill="var(--mark-no)"/></svg><span class="sr-only">Partly: </span><span class="mark-note">Named by page</span></span></td>
               </tr>
               <tr>
-                <td>Floating Selection Pill &amp; Customizable Toolbars</td>
-                <td class="compare-yes" data-label="Cove"><span class="compare-lead">Margin-rail selection pill</span> (falling back above or below narrow columns; Shift fades click-through), plus drag-and-drop toolbars &amp; setting capsules</td>
-                <td class="compare-no" data-label="Apple Preview">Manual toolbar trips &amp; fixed layout</td>
-              </tr>
-              <tr>
-                <td>Photo Privacy, Folder Flipping &amp; Version Safety</td>
-                <td class="compare-yes" data-label="Cove"><span class="compare-lead">Instant arrow-key folder browsing</span>, two-step Crop, one-click GPS EXIF removal, Version Revert &amp; non-destructive Share</td>
-                <td class="compare-no" data-label="Apple Preview">Manual inspector removal only</td>
-              </tr>
-              <tr>
-                <td>Durable Recents, Reading-Place &amp; Folder Zoom Memory</td>
-                <td class="compare-yes" data-label="Cove"><span class="compare-lead">Reopens exact page, scroll &amp; zoom</span> per file, inherits folder zoom, Back (⌘[) after Search, and keeps Recents across updates</td>
-                <td class="compare-no" data-label="Apple Preview">Resets zoom &amp; no Back-after-search</td>
-              </tr>
-              <tr>
-                <td>External File-Replacement Protection</td>
-                <td class="compare-yes" data-label="Cove"><span class="compare-lead">Checks file identity before &amp; right before replacing</span>, refusing to overwrite a file another app replaced while preserving Mac tags</td>
-                <td class="compare-no" data-label="Apple Preview">Silent overwrite risk</td>
+                <td class="feat-cell">Warm &amp; custom themes</td>
+                <td class="cove-cell"><span class="sr-only">Yes</span><svg class="mark-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="var(--accent)"/><path d="M7 12.5l3 3 7-7" fill="none" stroke="var(--on-accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></td>
+                <td class="preview-cell"><span class="mark-wrap"><svg class="mark-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="var(--well)" stroke="var(--control-border)" stroke-width="1.2"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7" fill="none" stroke="var(--mark-no)" stroke-width="2" stroke-linecap="round"/></svg><span class="sr-only">No</span></span></td>
               </tr>
             </tbody>
           </table>
         </div>
-      </section>
 
-      <!-- What it does -->
-      <section id="features">
-        <h2>Little touches that make everyday reading nicer</h2>
-        <div class="things-list">
-          <div class="thing">
-            <h3>Pro Markup, Apple Pencil Colors &amp; Reading Laser Pointer</h3>
-            <p>Sticky tools stay active as you mark up. Trim strokes with the Pixel or Object Circle Eraser, pick from Apple Pencil’s 5 classic colors and a continuous thickness lever (plus full spectrum &amp; Mac eyedropper when needed), customize your strip from a floating panel, or tap <kbd>L</kbd> while reading for a glowing Notability-style Laser Pointer that never modifies the PDF.</p>
-          </div>
+        <p class="compare-foot">Compared with Apple’s Preview as of December 2026. Preview does plenty well — Cove just fills the gaps.</p>
+      </div>
+    </section>
 
-          <div class="thing">
-            <h3>Document tabs, Page-Gap Drop &amp; Combine Files</h3>
-            <p>Keep multiple PDFs open in clean tabs, combine PDFs and images with <strong>File → Combine Files…</strong>, drag onto a canvas to choose <strong>Open in New Tab</strong> or <strong>Add to This PDF</strong> (single-step <strong>⌘Z</strong> Undo), or hover near the left edge to reveal thumbnails and insert right between pages.</p>
-          </div>
-
-          <div class="thing">
-            <h3>Markdown reading, live Split editing, Mermaid &amp; Math</h3>
-            <p>Read and edit Markdown side-by-side in <strong>Source</strong>, <strong>Split</strong>, or <strong>Preview</strong> mode with offline Mermaid flowcharts, LaTeX equations, Outline navigation, smooth hand panning, drag selection, and atomic external-change-safe saving.</p>
-          </div>
-
-          <div class="thing">
-            <h3>Precision pointer zoom, Word menu &amp; Apple Vision OCR</h3>
-            <p><strong>⌘ + Scroll</strong> zooms straight onto your mouse cursor without trackpad momentum hijacking your zoom. Right-click a single word for focused word actions, middle-click or press <strong>⌃⌘D</strong> to Look Up right on the word, and search scanned or rotated PDFs via on-device Live Text OCR.</p>
-          </div>
-
-          <div class="thing">
-            <h3>Instant folder photo browsing &amp; crisp SVG zoom</h3>
-            <p>Open any photo and flip through the whole folder with Left/Right arrow keys on pre-loaded GPU textures, zoom deep into SVGs with sharp Retina tiles and a toggleable pixel grid (<kbd>G</kbd>), and export crisp PNG/JPEG/WebP copies in one click.</p>
-          </div>
-
-          <div class="thing">
-            <h3>Warm themes, durable Recents &amp; safe saving</h3>
-            <p>Choose Warm Cream Coral, Espresso Dark, System Accent, or any Custom color in Settings. Cove keeps your Recents across updates, finishes saving before closing or sharing, validates every PDF before replacing the original, and checks file identity before and right before saving so another app’s replacement stays protected.</p>
-          </div>
+    <!-- 7. Tricks -->
+    <section class="section" id="tricks">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Try a Cove trick right here.</h2>
         </div>
 
-        <div class="gallery">
-          <figure class="shot">
-            <button class="shot-frame" type="button" aria-label="Enlarge Unified Start screen (Light) screenshot">
-              <img src="screenshots/start-recents-light.png" alt="Cove 0.10 Start page with centered search bar, recent file cards, and bottom Open button in warm light mode" />
-            </button>
-            <figcaption><strong>Unified Start screen (Light)</strong> — centered search bar, file-type cards &amp; optional live previews, durable Recents, and a prominent bottom Open button</figcaption>
-          </figure>
-
-          <figure class="shot">
-            <button class="shot-frame" type="button" aria-label="Enlarge Espresso dark mode Start screen screenshot">
-              <img src="screenshots/start-recents-dark.png" alt="Cove 0.10 Start page recent files grid in warm Espresso dark mode" />
-            </button>
-            <figcaption><strong>Espresso dark mode</strong> — warm charcoal surfaces with crisp WCAG contrast and coral accents</figcaption>
-          </figure>
-
-          <figure class="shot">
-            <button class="shot-frame" type="button" aria-label="Enlarge Live Markdown Split Editor screenshot">
-              <img src="screenshots/markdown-edit-split-light.png" alt="Cove 0.10 Markdown Live Split Editor showing Source and formatted Preview side by side" />
-            </button>
-            <figcaption><strong>Live Markdown Split Editor</strong> — switch smoothly between Source, Split, and Preview with safe atomic saving and external-change protection</figcaption>
-          </figure>
-
-          <figure class="shot">
-            <button class="shot-frame" type="button" aria-label="Enlarge Reading-side Laser Pointer screenshot">
-              <img class="img-light" src="screenshots/laser-pointer-light.png" alt="Cove 0.10 reading-side Notability-style red Laser Pointer with fading trail and slim 7-color Trail/Dot reading bar in light mode" />
-              <img class="img-dark" src="screenshots/laser-pointer-dark.png" alt="Cove 0.10 reading-side Notability-style red Laser Pointer with fading trail and slim 7-color Trail/Dot reading bar in dark mode" />
-            </button>
-            <figcaption><strong>Reading-side Laser Pointer</strong> — press <kbd>L</kbd> to point with a smooth glowing trail or dot in 7 colors; lives outside Edit mode and never modifies your PDF</figcaption>
-          </figure>
-
-          <figure class="shot">
-            <button class="shot-frame" type="button" aria-label="Enlarge Apple Pencil Pen colors and Thickness lever screenshot">
-              <img class="img-light" src="screenshots/pen-dropdown-light.png" alt="Cove 0.10 compact Pen dropdown showing Apple Pencil 5-color strip, continuous thickness lever, and Fine/Medium/Bold presets in light mode" />
-              <img class="img-dark" src="screenshots/pen-dropdown-dark.png" alt="Cove 0.10 compact Pen dropdown showing Apple Pencil 5-color strip, continuous thickness lever, and Fine/Medium/Bold presets in dark mode" />
-            </button>
-            <figcaption><strong>Apple Pencil colors &amp; Thickness lever</strong> — compact 5-color strip and continuous thickness slider by default, with the full spectrum &amp; Mac eyedropper one click away</figcaption>
-          </figure>
-
-          <figure class="shot">
-            <button class="shot-frame" type="button" aria-label="Enlarge Universal Color Picker and Eyedropper screenshot">
-              <img src="screenshots/markup-color-picker-light.png" alt="Cove 0.10 Pro Markup universal color picker with hue slider, Mac eyedropper, hex input and Replace a Swatch over Coastal Survey" />
-            </button>
-            <figcaption><strong>Universal Color Picker &amp; Eyedropper</strong> — click the rainbow + button on any tool to open the full spectrum, hue slider, native macOS eyedropper, and Replace a Swatch</figcaption>
-          </figure>
-
-          <figure class="shot">
-            <button class="shot-frame" type="button" aria-label="Enlarge Warm Cream Coral reading bar and Bookmarks screenshot">
-              <img src="screenshots/bar-windowed-900-light.png" alt="Cove in warm Cream Coral light mode showing Coastal survey PDF with inline-editable Bookmarks sidebar" />
-            </button>
-            <figcaption><strong>Warm Cream Coral reading bar &amp; Bookmarks</strong> — clean single-row toolbar, crisp Coastal Survey contrast, and inline-editable Bookmarks</figcaption>
-          </figure>
-
-          <figure class="shot">
-            <button class="shot-frame" type="button" aria-label="Enlarge More menu screenshot">
-              <img src="screenshots/more-menu-light.png" alt="Cove More menu showing Page layout, Bookmarks, Page Tools, Customize Toolbar, Cove Tips, and Settings" />
-            </button>
-            <figcaption><strong>Everything tidy under ⋯</strong> — One or Two pages, expandable Page Tools, Customize Toolbar, Cove Tips, and Settings in every format</figcaption>
-          </figure>
-
-          <figure class="shot">
-            <button class="shot-frame" type="button" aria-label="Enlarge Pro Markup and Circle Eraser screenshot">
-              <img class="img-light" src="screenshots/markup-strip-light.png" alt="Cove markup bar over Coastal Survey showing Pixel and Object Circle Eraser options in light mode" />
-              <img class="img-dark" src="screenshots/markup-strip-dark.png" alt="Cove markup bar over Coastal Survey showing Pixel and Object Circle Eraser options in dark mode" />
-            </button>
-            <figcaption><strong>Pro Markup &amp; Circle Eraser</strong> — sticky tools, split option menus, Pixel &amp; Object Circle Eraser, color-coded Notes, and Redact fills</figcaption>
-          </figure>
-
-          <figure class="shot">
-            <button class="shot-frame" type="button" aria-label="Enlarge Customizable Markup bar screenshot">
-              <img class="img-light" src="screenshots/markup-customize-light.png" alt="Cove 0.10 floating Customize Markup Toolbar sheet showing all tools and live color, thickness lever, and eraser capsules in light mode" />
-              <img class="img-dark" src="screenshots/markup-customize-dark.png" alt="Cove 0.10 floating Customize Markup Toolbar sheet showing all tools and live color, thickness lever, and eraser capsules in dark mode" />
-            </button>
-            <figcaption><strong>Pro Customize Markup panel</strong> — floating sheet displaying every tool and live color, thickness lever, and eraser capsule ready to drag onto your strip</figcaption>
-          </figure>
-
-          <figure class="shot">
-            <button class="shot-frame" type="button" aria-label="Enlarge Single-column Cove Tips screenshot">
-              <img src="screenshots/cove-tips-landscape-light.png" alt="Cove 0.10 wider single-column Cove Tips card over Coastal Survey" />
-            </button>
-            <figcaption><strong>Clean single-column Cove Tips</strong> — wider, easy-to-scan shortcut and gesture reference card in both PDF and Markdown views</figcaption>
-          </figure>
-
-          <figure class="shot">
-            <button class="shot-frame" type="button" aria-label="Enlarge Built-in Markdown reader screenshot">
-              <img class="img-light" src="screenshots/markdown-light.png" alt="Cove Markdown reader with Outline, search counter with clear button, Cursor/Hand toggle, edit toggle, and 16 pt font stepper in light mode" />
-              <img class="img-dark" src="screenshots/markdown-dark.png" alt="Cove Markdown reader with Outline, search counter with clear button, Cursor/Hand toggle, edit toggle, and 16 pt font stepper in dark mode" />
-            </button>
-            <figcaption><strong>Built-in Markdown reader</strong> — Outline sidebar, live <code style="font-size:12px;white-space:nowrap;">16&nbsp;pt</code> font stepper, paired Cursor &amp; Hand toggle, syntax-highlighted code with centered Copy, and clear-search ×</figcaption>
-          </figure>
-
-          <figure class="shot">
-            <button class="shot-frame" type="button" aria-label="Enlarge Offline Mermaid and LaTeX math screenshot">
-              <img class="img-light" src="screenshots/markdown-mermaid-math-light.png" alt="Cove 0.10 Markdown window rendering offline Mermaid flowcharts and LaTeX math equations in warm light mode" />
-              <img class="img-dark" src="screenshots/markdown-mermaid-math-dark.png" alt="Cove 0.10 Markdown window rendering offline Mermaid flowcharts and LaTeX math equations in warm Espresso dark mode" />
-            </button>
-            <figcaption><strong>Offline Mermaid &amp; LaTeX math</strong> — crisp flowcharts, display equations, and STIX Two inline math while keeping currency amounts literal</figcaption>
-          </figure>
-
-          <figure class="shot">
-            <button class="shot-frame" type="button" aria-label="Enlarge Non-invasive Selection Pill screenshot">
-              <img class="img-light" src="screenshots/selection-pill-light.png" alt="Cove 0.10 Markdown reading view showing highlighted text and the floating Selection Pill in the right margin in light mode" />
-              <img class="img-dark" src="screenshots/selection-pill-dark.png" alt="Cove 0.10 Markdown reading view showing highlighted text and the floating Selection Pill in the right margin in dark mode" />
-            </button>
-            <figcaption><strong>Non-invasive Selection Pill</strong> — floats in the empty margin when there’s room (falling back cleanly above or below narrow columns) and fades click-through while holding Shift</figcaption>
-          </figure>
-
-          <figure class="shot">
-            <button class="shot-frame" type="button" aria-label="Enlarge Two-Card Drop Overlay screenshot">
-              <img class="img-light" src="screenshots/two-card-drop-light.png" alt="Cove 0.10 Two-Card Drop Overlay offering Open in New Tab or Add to This PDF in light mode" />
-              <img class="img-dark" src="screenshots/two-card-drop-dark.png" alt="Cove 0.10 Two-Card Drop Overlay offering Open in New Tab or Add to This PDF in dark mode" />
-            </button>
-            <figcaption><strong>Two-Card Drop Overlay &amp; Combine Files</strong> — drop onto the left card to open in a tab, the right card to append (single ⌘Z Undo), or the left edge to insert between pages</figcaption>
-          </figure>
-
-          <figure class="shot">
-            <button class="shot-frame" type="button" aria-label="Enlarge Photos and mixed filmstrip screenshot">
-              <img class="img-light" src="screenshots/photo-filmstrip-light.png" alt="Cove Photo viewer with mixed HEIC, PNG, and SVG filmstrip in light mode" />
-              <img class="img-dark" src="screenshots/photo-dark-menu.png" alt="Cove Photo viewer with mixed HEIC, PNG, and SVG filmstrip and More menu in dark mode" />
-            </button>
-            <figcaption><strong>Photos &amp; mixed filmstrip</strong> — instant arrow-key folder browsing, two-step Crop, GPS EXIF removal, Version Revert, and non-destructive Share</figcaption>
-          </figure>
-
-          <figure class="shot">
-            <button class="shot-frame" type="button" aria-label="Enlarge Full-screen reading screenshot">
-              <img src="screenshots/bar-fullscreen-1512-dark.png" alt="Cove full-screen reading bar in Espresso dark mode showing Coastal Survey" />
-            </button>
-            <figcaption><strong>Full-screen reading</strong> — distraction-free Espresso bar for late-night reading sessions</figcaption>
-          </figure>
-
-          <figure class="shot">
-            <button class="shot-frame" type="button" aria-label="Enlarge Crisp SVG viewer screenshot">
-              <img src="screenshots/svg-dark-backdrop-dark.png" alt="Cove SVG viewer with 4-way backdrop switcher showing a white vector logo on dark backdrop" />
-            </button>
-            <figcaption><strong>Crisp SVG viewer &amp; quick export</strong> — Retina tiled zoom, auto-contrast backdrop switcher, pixel grid (G), and 1×/2×/3×/Custom export</figcaption>
-          </figure>
-        </div>
-      </section>
-
-      <!-- Shortcuts + Interactive Middle-Click Look Up preview -->
-      <section id="shortcuts">
-        <h2>Shortcuts &amp; fun little tricks</h2>
-
-        <div class="lookup-demo" id="lookupDemo">
-          <div class="lookup-label">Try it right here — Middle-click Look Up</div>
-          <p>
-            In Cove, middle-clicking any word opens Apple’s built-in Dictionary anchored right on the word (even on rotated PDFs and Markdown). Try <strong>middle-clicking</strong> (scroll-wheel click) any word on this website — or click a dotted word if you’re on a trackpad:
+        <div class="lookup-card" id="lookupDemo">
+          <span class="try-pill">Try it</span>
+          <p class="lookup-sentence">
+            Middle-click (scroll-wheel click) any word on this page — or tap a dotted one:
             <button type="button" class="try-word" data-word="cove">cove</button>,
             <button type="button" class="try-word" data-word="marginalia">marginalia</button>,
-            <button type="button" class="try-word" data-word="serendipity">serendipity</button>, or
+            <button type="button" class="try-word" data-word="serendipity">serendipity</button>,
             <button type="button" class="try-word" data-word="halcyon">halcyon</button>.
           </p>
-          <p class="lookup-hint">Press Esc or click outside the card to close it.</p>
+          <p class="lookup-hint">Esc or click outside to close.</p>
         </div>
 
-        <ul class="keys-list">
-          <li>
-            <span class="key-col"><kbd>L</kbd> · <kbd>Esc</kbd></span>
-            <span class="key-desc"><strong>Reading-side Laser Pointer</strong> — point along any PDF or slideshow with a glowing fading trail or crisp dot in 7 colors; press <kbd>Esc</kbd> to turn off. Never edits the PDF.</span>
-          </li>
-          <li>
-            <span class="key-col"><kbd>⌘</kbd> + <kbd>Scroll</kbd></span>
-            <span class="key-desc"><strong>Cursor-locked zoom</strong> — hold Command and scroll with a mouse to zoom right onto your cursor (and trackpad coasting never accidentally zooms).</span>
-          </li>
-          <li>
-            <span class="key-col"><kbd>Middle-click</kbd> · <kbd>⌃⌘D</kbd></span>
-            <span class="key-desc"><strong>Instant Mac Look Up</strong> — look up any word’s definition anchored right on the word across PDFs (all rotations) and Markdown.</span>
-          </li>
-          <li>
-            <span class="key-col"><kbd>Right-click a word</kbd></span>
-            <span class="key-desc"><strong>Focused single-word menu</strong> — highlights that word and offers Copy, Look Up, Highlight, Underline, and Strikethrough in one click.</span>
-          </li>
-          <li>
-            <span class="key-col"><kbd>Drag onto left edge</kbd></span>
-            <span class="key-desc"><strong>Insert a PDF between pages</strong> — hover a dragged PDF near the left edge to auto-reveal thumbnails and drop right into the gap you want.</span>
-          </li>
-          <li>
-            <span class="key-col"><kbd>Drag pages sideways</kbd></span>
-            <span class="key-desc"><strong>Make a new PDF from selected pages</strong> — drag thumbnails sideways out of the sidebar to your Desktop, Finder, or Mail.</span>
-          </li>
-          <li>
-            <span class="key-col"><kbd>⌘</kbd> + <kbd>Z</kbd> · <kbd>⌘</kbd> + <kbd>Y</kbd></span>
-            <span class="key-desc"><strong>Fast Undo &amp; Redo</strong> — works across markup strokes, Circle Eraser trims, and multi-file PDF insertions (alongside <kbd>⇧⌘Z</kbd>).</span>
-          </li>
-          <li>
-            <span class="key-col"><kbd>⌘</kbd> + <kbd>↩ Return</kbd></span>
-            <span class="key-desc"><strong>Save &amp; close a sticky note</strong> — plain <kbd>Return</kbd> adds a new line; <kbd>⌘↩</kbd> finishes the note.</span>
-          </li>
-          <li>
-            <span class="key-col"><kbd>⌘</kbd> + <kbd>[</kbd> / <kbd>⌘</kbd> + <kbd>]</kbd></span>
-            <span class="key-desc"><strong>Jump Back &amp; Forward</strong> — hop right back to your exact spot after following a link or searching in PDFs and Markdown.</span>
-          </li>
-          <li>
-            <span class="key-col"><kbd>Click file name</kbd></span>
-            <span class="key-desc"><strong>Rename in place</strong> — click the file name in the top bar, type a new name, and press Return.</span>
-          </li>
-          <li>
-            <span class="key-col"><kbd>⌘</kbd> + <kbd>⌫ Delete</kbd></span>
-            <span class="key-desc"><strong>Accident-proof page delete</strong> — only deletes pages when you mean to; normal Backspace never removes a page while searching.</span>
-          </li>
-          <li>
-            <span class="key-col"><kbd>Helper button</kbd></span>
-            <span class="key-desc"><strong>Open in your preferred helper</strong> — pick in Settings whether the top-bar button opens a Mac companion app you already use or Cove’s built-in side panel.</span>
-          </li>
-        </ul>
-      </section>
+        <div class="keys-grid" aria-label="Handy shortcuts">
+          <div class="key-tile">
+            <div class="kbd-row"><kbd>L</kbd></div>
+            <span class="key-label">Laser pointer</span>
+          </div>
+          <div class="key-tile">
+            <div class="kbd-row"><kbd>⌘</kbd><kbd>Scroll</kbd></div>
+            <span class="key-label">Zoom on your cursor</span>
+          </div>
+          <div class="key-tile">
+            <div class="kbd-row"><kbd>Middle-click</kbd></div>
+            <span class="key-label">Look up a word</span>
+          </div>
+          <div class="key-tile">
+            <div class="kbd-row"><kbd>⌘</kbd><kbd>[</kbd></div>
+            <span class="key-label">Jump back</span>
+          </div>
+          <div class="key-tile">
+            <div class="kbd-row"><kbd>Right-click word</kbd></div>
+            <span class="key-label">Quick word menu</span>
+          </div>
+          <div class="key-tile">
+            <div class="kbd-row"><kbd>Drag pages out</kbd></div>
+            <span class="key-label">Make a new PDF</span>
+          </div>
+          <div class="key-tile">
+            <div class="kbd-row"><kbd>⌘</kbd><kbd>⌫</kbd></div>
+            <span class="key-label">Delete a page, safely</span>
+          </div>
+          <div class="key-tile">
+            <div class="kbd-row"><kbd>G</kbd></div>
+            <span class="key-label">SVG pixel grid</span>
+          </div>
+        </div>
+      </div>
+    </section>
 
-      <!-- Simple 3-step install -->
-      <section id="install">
-        <h2>How to install on your Mac</h2>
-        <p style="margin: 0; color: var(--ink);">Works on Macs with an Apple M1, M2, M3, M4, or M5 chip. Takes about 30 seconds.</p>
+    <!-- 8. Install -->
+    <section class="section" id="install">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Install in about 30 seconds.</h2>
+          <p class="lead">For Macs with an Apple M1, M2, M3, M4 or M5 chip.</p>
+        </div>
 
-        <ol class="install-steps">
-          <li>
-            <span class="num">1</span>
-            <div>
-              <span class="step-title">Download Cove</span>
-              <p>Click <a href="https://github.com/AOE-234/cove/releases/download/v0.10.0/Cove-0.10.0-arm64.dmg"><strong>Download for Mac</strong></a> above (or grab the <strong>.dmg</strong> from the <a href="https://github.com/AOE-234/cove/releases/tag/v0.10.0">v0.10.0 release page</a>), then double-click it once it finishes downloading.</p>
+        <ol class="install-grid">
+          <li class="install-card">
+            <span class="step-num">1</span>
+            <h3 class="step-title">Download</h3>
+            <p class="step-body">Open the <strong>.dmg</strong> once it finishes.</p>
+            <div class="step-actions">
+              <a class="btn btn-primary btn-card" href="https://github.com/AOE-234/cove/releases/download/v0.10.0/Cove-0.10.0-arm64.dmg">Download for Mac</a>
+              <a class="step-link" href="https://github.com/AOE-234/cove/releases/tag/v0.10.0">All release files</a>
             </div>
           </li>
-          <li>
-            <span class="num">2</span>
-            <div>
-              <span class="step-title">Drag Cove into Applications</span>
-              <p>Drag the coral <strong>Cove</strong> icon onto the <strong>Applications</strong> folder shortcut in that window.</p>
-            </div>
+          <li class="install-card">
+            <span class="step-num">2</span>
+            <h3 class="step-title">Drag to Applications</h3>
+            <p class="step-body">Drop the coral <strong>Cove</strong> icon on the <strong>Applications</strong> folder.</p>
           </li>
-          <li>
-            <span class="num">3</span>
-            <div>
-              <span class="step-title">Allow it once on first launch</span>
-              <p>Cove isn’t notarized by Apple yet (Apple charges $99/year for a developer membership — something I’m working toward!), so your Mac will double-check once the first time you open it. Open <strong>System Settings → Privacy &amp; Security</strong>, scroll down to Cove, and click <strong>Open Anyway</strong>. After that, it opens normally every time.</p>
-            </div>
+          <li class="install-card">
+            <span class="step-num">3</span>
+            <h3 class="step-title">Allow it once</h3>
+            <p class="step-body"><strong>System Settings → Privacy &amp; Security → Open Anyway.</strong> Only needed the first time.</p>
           </li>
         </ol>
 
-        <details class="alt-tip">
-          <summary>Prefer a one-line Terminal command instead?</summary>
-          <div class="cmd-row">
+        <p class="install-note">Cove isn’t notarized yet — Apple charges $99 a year, and I’m saving up.</p>
+
+        <details class="terminal-fold">
+          <summary>Prefer one Terminal line?</summary>
+          <div class="cmd-box">
             <code id="quarantineCmd">xattr -dr com.apple.quarantine /Applications/Cove.app</code>
-            <button class="copy-btn" id="copyBtn" type="button">Copy</button>
+            <button class="copy-btn" id="copyBtn" type="button" aria-live="polite">Copy</button>
           </div>
         </details>
-      </section>
+      </div>
+    </section>
 
-      <!-- Support -->
-      <section>
-        <h2>Free &amp; open source</h2>
-        <div class="support-row">
-          <p>
-            No accounts, no paywalls, no tracking. If Cove makes reading on your Mac nicer, optional support goes toward working up to the <strong>$99/year Apple Developer membership</strong> so future downloads open with zero first-time Mac warnings.
-          </p>
-          <div class="support-links">
-            <a class="dl-btn" href="https://github.com/sponsors/AOE-234">Support on GitHub</a>
-            <a class="ghost-btn" href="https://github.com/AOE-234/cove">Source code</a>
+    <!-- 9. Open source -->
+    <section class="section section-tint" id="open-source">
+      <div class="wrap">
+        <div class="open-box">
+          <h2>Free and open source.</h2>
+          <p>No accounts, no paywalls, no tracking. Support goes toward Apple’s $99/year membership, so first launch needs no extra click.</p>
+          <div class="open-actions">
+            <a class="btn btn-primary" href="https://github.com/sponsors/AOE-234">♥ Support on GitHub</a>
+            <a class="btn btn-secondary" href="https://github.com/AOE-234/cove">Source code</a>
           </div>
         </div>
-      </section>
-
-      <footer>
-        <div>
-          <strong>Cove</strong> · Built on <a href="https://github.com/scrambletoolsllc/prev">prev</a> by Scramble Tools LLC and <a href="https://mupdf.com">MuPDF</a> by Artifex Software · <a href="https://github.com/AOE-234/cove/blob/main/LICENSE">AGPL-3.0-or-later</a>
-        </div>
-        <div style="display: flex; gap: 16px;">
-          <a href="https://github.com/AOE-234/cove/releases/latest">Releases</a>
-          <a href="https://github.com/AOE-234/cove/issues">Feedback</a>
-          <a href="https://github.com/AOE-234/cove/blob/main/docs/THIRD-PARTY.md">Licenses</a>
-        </div>
-      </footer>
-    </div>
+      </div>
+    </section>
   </main>
+
+  <!-- 10. Footer -->
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <div>
+        <strong>Cove</strong> · Built in Rust on <a href="https://github.com/scrambletoolsllc/prev">prev</a> by Scramble Tools LLC and <a href="https://mupdf.com">MuPDF</a> by Artifex Software · <a href="https://github.com/AOE-234/cove/blob/main/LICENSE">AGPL-3.0-or-later</a>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/AOE-234/cove/releases/latest">Releases</a>
+        <a href="https://github.com/AOE-234/cove/issues">Feedback</a>
+        <a href="https://github.com/AOE-234/cove/blob/main/docs/THIRD-PARTY.md">Licenses</a>
+      </div>
+    </div>
+  </footer>
 
   <!-- Live Look Up Popover -->
   <div class="lookup-popover" id="lookupPopover" role="dialog" aria-live="polite" aria-label="Dictionary Look Up preview">
@@ -1208,7 +2365,7 @@
     </div>
     <div class="lookup-pos" id="lookupPos">noun</div>
     <p class="lookup-def" id="lookupDef"></p>
-    <div class="lookup-foot" id="lookupFoot">Look Up preview — in Cove, middle-clicking any PDF or Markdown word opens Apple’s built-in Dictionary.</div>
+    <div class="lookup-foot" id="lookupFoot">Look Up preview — in Cove on your Mac, middle-clicking any PDF or Markdown word opens Apple’s built-in Dictionary.</div>
   </div>
 
   <!-- Screenshot Lightbox -->
@@ -1223,45 +2380,183 @@
   <script>
     (function () {
       var root = document.documentElement;
-      var btn = document.getElementById('themeToggle');
-      var icon = document.getElementById('themeIcon');
-      var label = document.getElementById('themeLabel');
-      var mq = window.matchMedia('(prefers-color-scheme: dark)');
+      var header = document.getElementById('siteHeader');
+      var themeBtn = document.getElementById('themeToggle');
+      var themeIcon = document.getElementById('themeIcon');
+      var themeLabel = document.getElementById('themeLabel');
+      var swatchCream = document.getElementById('swatchCream');
+      var swatchEspresso = document.getElementById('swatchEspresso');
+      var mqDark = window.matchMedia('(prefers-color-scheme: dark)');
+      var mqReduced = window.matchMedia('(prefers-reduced-motion: reduce)');
 
+      /* Sticky nav hairline on scroll */
+      function syncScroll() {
+        if (!header) return;
+        header.classList.toggle('scrolled', window.scrollY > 8);
+      }
+      window.addEventListener('scroll', syncScroll, { passive: true });
+      syncScroll();
+
+      /* Nav Download visibility tied to Hero Download */
+      var heroDl = document.getElementById('heroDownload');
+      var navDl = document.getElementById('navDownload');
+      if (heroDl && navDl && 'IntersectionObserver' in window) {
+        var dlObserver = new IntersectionObserver(function (entries) {
+          var heroVisible = entries[0] && entries[0].isIntersecting;
+          navDl.classList.toggle('is-hidden', heroVisible);
+          navDl.setAttribute('aria-hidden', heroVisible ? 'true' : 'false');
+          navDl.tabIndex = heroVisible ? -1 : 0;
+        }, { threshold: 0.1 });
+        dlObserver.observe(heroDl);
+      } else if (navDl) {
+        navDl.classList.remove('is-hidden');
+      }
+
+      /* Theme switcher + live swatch sync */
       function currentTheme() {
         var forced = root.getAttribute('data-theme');
         if (forced === 'dark' || forced === 'light') return forced;
-        return mq.matches ? 'dark' : 'light';
+        return mqDark.matches ? 'dark' : 'light';
       }
 
-      function syncButton() {
+      function syncThemeUi() {
         var dark = currentTheme() === 'dark';
-        if (icon) icon.textContent = dark ? '☾' : '☀';
-        if (label) label.textContent = dark ? 'Espresso' : 'Cream';
+        if (themeIcon) themeIcon.textContent = dark ? '☾' : '☀';
+        if (themeLabel) themeLabel.textContent = dark ? 'Espresso' : 'Cream';
+        if (themeBtn) themeBtn.setAttribute('aria-label', dark ? 'Switch to Cream' : 'Switch to Espresso');
+        if (swatchCream) swatchCream.setAttribute('aria-pressed', dark ? 'false' : 'true');
+        if (swatchEspresso) swatchEspresso.setAttribute('aria-pressed', dark ? 'true' : 'false');
       }
 
-      if (btn) {
-        btn.addEventListener('click', function () {
-          var next = currentTheme() === 'dark' ? 'light' : 'dark';
-          root.setAttribute('data-theme', next);
-          syncButton();
+      function setTheme(next) {
+        root.setAttribute('data-theme', next);
+        try { localStorage.setItem('cove-site-theme', next); } catch (e) {}
+        syncThemeUi();
+      }
+
+      if (themeBtn) {
+        themeBtn.addEventListener('click', function () {
+          setTheme(currentTheme() === 'dark' ? 'light' : 'dark');
         });
       }
-      if (mq.addEventListener) mq.addEventListener('change', syncButton);
-      syncButton();
+      if (swatchCream) swatchCream.addEventListener('click', function () { setTheme('light'); });
+      if (swatchEspresso) swatchEspresso.addEventListener('click', function () { setTheme('dark'); });
+      if (mqDark.addEventListener) mqDark.addEventListener('change', syncThemeUi);
+      syncThemeUi();
 
+      /* Shared tab controller for every [role="tablist"] */
+      function activateTab(tab, moveFocus) {
+        if (!tab) return;
+        var list = tab.closest('[role="tablist"]');
+        if (!list) return;
+        var tabs = Array.prototype.slice.call(list.querySelectorAll('[role="tab"]'));
+        tabs.forEach(function (t) {
+          var selected = t === tab;
+          t.setAttribute('aria-selected', selected ? 'true' : 'false');
+          t.tabIndex = selected ? 0 : -1;
+          var panelId = t.getAttribute('aria-controls');
+          var panel = panelId ? document.getElementById(panelId) : null;
+          if (panel) {
+            panel.hidden = !selected;
+            if (selected) {
+              panel.classList.remove('panel-animate');
+              if (!mqReduced.matches) {
+                void panel.offsetWidth;
+                panel.classList.add('panel-animate');
+              }
+            }
+          }
+        });
+        if (moveFocus) tab.focus({ preventScroll: true });
+      }
+
+      Array.prototype.slice.call(document.querySelectorAll('[role="tablist"]')).forEach(function (list) {
+        var tabs = Array.prototype.slice.call(list.querySelectorAll('[role="tab"]'));
+        var vertical = list.getAttribute('aria-orientation') === 'vertical';
+        tabs.forEach(function (tab, index) {
+          tab.addEventListener('click', function () {
+            activateTab(tab, false);
+          });
+          tab.addEventListener('keydown', function (e) {
+            var next = null;
+            if (e.key === 'ArrowRight' || (vertical && e.key === 'ArrowDown')) {
+              next = tabs[(index + 1) % tabs.length];
+            } else if (e.key === 'ArrowLeft' || (vertical && e.key === 'ArrowUp')) {
+              next = tabs[(index - 1 + tabs.length) % tabs.length];
+            } else if (e.key === 'Home') {
+              next = tabs[0];
+            } else if (e.key === 'End') {
+              next = tabs[tabs.length - 1];
+            }
+            if (next) {
+              e.preventDefault();
+              activateTab(next, true);
+            }
+          });
+        });
+      });
+
+      /* Only-in-Cove tiles jump to & select matching tab */
+      Array.prototype.slice.call(document.querySelectorAll('[data-jump-tab]')).forEach(function (tile) {
+        tile.addEventListener('click', function () {
+          var tab = document.getElementById(tile.getAttribute('data-jump-tab'));
+          var section = document.querySelector(tile.getAttribute('data-jump-section'));
+          var hash = tile.getAttribute('data-jump-hash');
+          if (tab) activateTab(tab, false);
+          if (hash && history.replaceState) {
+            try { history.replaceState(null, '', hash); } catch (e) {}
+          }
+          if (section) {
+            section.scrollIntoView({ behavior: mqReduced.matches ? 'auto' : 'smooth', block: 'start' });
+          }
+          if (tab) {
+            setTimeout(function () {
+              tab.focus({ preventScroll: true });
+            }, mqReduced.matches ? 0 : 220);
+          }
+        });
+      });
+
+      /* Deep-link hash routing on load & hashchange */
+      var deepLinks = {
+        '#formats-pdf': ['tab-fmt-pdf', '#formats'],
+        '#formats-markdown': ['tab-fmt-markdown', '#formats'],
+        '#formats-photos': ['tab-fmt-photos', '#formats'],
+        '#formats-svg': ['tab-fmt-svg', '#formats'],
+        '#power-split': ['tab-power-split', '#superpowers'],
+        '#power-laser': ['tab-power-laser', '#superpowers'],
+        '#power-eraser': ['tab-power-eraser', '#superpowers'],
+        '#power-assembly': ['tab-power-assembly', '#superpowers'],
+        '#power-reading': ['tab-power-reading', '#superpowers'],
+        '#power-themes': ['tab-power-themes', '#superpowers']
+      };
+
+      function applyHash(shouldScroll) {
+        var entry = deepLinks[window.location.hash];
+        if (!entry) return;
+        var tab = document.getElementById(entry[0]);
+        var section = document.querySelector(entry[1]);
+        if (tab) activateTab(tab, false);
+        if (shouldScroll && section) {
+          section.scrollIntoView({ behavior: 'auto', block: 'start' });
+        }
+      }
+      applyHash(true);
+      window.addEventListener('hashchange', function () { applyHash(true); });
+
+      /* Copy Terminal command */
       var copyBtn = document.getElementById('copyBtn');
-      var cmd = document.getElementById('quarantineCmd');
-      if (copyBtn && cmd && navigator.clipboard) {
+      var cmdEl = document.getElementById('quarantineCmd');
+      if (copyBtn && cmdEl && navigator.clipboard) {
         copyBtn.addEventListener('click', function () {
-          navigator.clipboard.writeText(cmd.textContent).then(function () {
+          navigator.clipboard.writeText(cmdEl.textContent).then(function () {
             copyBtn.textContent = 'Copied';
             setTimeout(function () { copyBtn.textContent = 'Copy'; }, 1600);
           });
         });
       }
 
-      /* Interactive Middle-Click Look Up preview */
+      /* Interactive Middle-Click Look Up preview (entries match words on the page) */
       var dict = {
         cove: ['/kōv/', 'noun', 'A small sheltered bay along a coast — a calm, quiet spot out of the wind.'],
         marginalia: ['/ˌmärjəˈnālēə/', 'plural noun', 'Notes, markings, and thoughts written in the margins of a book or document while reading.'],
@@ -1269,20 +2564,12 @@
         halcyon: ['/ˈhalsēən/', 'adjective', 'Calm, peaceful, and unhurried — the mood of a good reading session.'],
         preview: ['/ˈprēˌvyo͞o/', 'noun', 'Mac’s built-in PDF and image viewer — handy for basics, and the reason Cove exists.'],
         bookmarks: ['/ˈbo͝okˌmärks/', 'plural noun', 'Saved spots in a long document. In Cove, they name themselves from the page heading and rename inline.'],
-        bookmark: ['/ˈbo͝okˌmärk/', 'noun', 'A saved spot in a document so you can jump straight back to it later.'],
-        eraser: ['/əˈrāsər/', 'noun', 'Click or swipe over markup in Cove to lift it right off the page — with full Undo if you change your mind.'],
-        toolbar: ['/ˈto͞olˌbär/', 'noun', 'The row of controls at the top of Cove. Drag icons into your own order or drag extras off anytime.'],
-        desktop: ['/ˈdeskˌtäp/', 'noun', 'Drag one or more page thumbnails sideways out of Cove’s sidebar onto your Desktop to create a fresh PDF.'],
-        finder: ['/ˈfīndər/', 'noun', 'Your Mac’s file browser. Drag pages sideways out of Cove into any Finder folder with your edits intact.'],
-        trackpad: ['/ˈtrakˌpad/', 'noun', 'Pinch to zoom, two-finger scroll smoothly, or hold Command and scroll with a mouse.'],
+        eraser: ['/əˈrāsər/', 'noun', 'Circle over ink in Cove to trim part of a stroke or lift whole marks — with full Undo.'],
+        toolbar: ['/ˈto͞olˌbär/', 'noun', 'The clean row of controls at the top of Cove, kept tidy in both windowed and full-screen views.'],
+        desktop: ['/ˈdeskˌtäp/', 'noun', 'Drag page thumbnails out of Cove’s sidebar onto your Desktop to make a fresh PDF.'],
         espresso: ['/eˈspresō/', 'noun', 'Cove’s warm dark theme — dark roasted charcoal and soft coral instead of harsh blue-black.'],
-        paper: ['/ˈpāpər/', 'noun', 'Cove’s warm light theme — soft cream tones that stay gentle on your eyes during long reads.'],
-        grading: ['/ˈɡrādiNG/', 'noun', 'Reviewing and marking student papers. Cove saves reliably, protects replaced files, and keeps edits intact when exporting.'],
-        markup: ['/ˈmärkˌəp/', 'noun', 'Pen strokes, highlights, shapes, signatures, redactions, and notes added right onto a PDF.'],
-        dictionary: ['/ˈdikSHəˌnerē/', 'noun', 'In Cove on macOS, middle-clicking any word pops open Apple’s built-in Dictionary right where you’re reading.'],
         caved: ['/kāvd/', 'verb', 'Finally gave in and built the thing yourself after wishing someone else would.'],
-        notes: ['/nōts/', 'plural noun', 'Small coral note pins in Cove that open a warm paper editor card — hit ⌘Return to finish and save.'],
-        redact: ['/rəˈdakt/', 'verb', 'Permanently black out sensitive text or info before sharing a PDF.']
+        markup: ['/ˈmärkˌəp/', 'noun', 'Pen strokes, highlights, shapes, signatures, redactions, and notes added right onto a PDF.']
       };
 
       var pop = document.getElementById('lookupPopover');
@@ -1293,10 +2580,16 @@
       var popFoot = document.getElementById('lookupFoot');
       var popClose = document.getElementById('lookupClose');
       var activeTry = null;
+      var lastLookupTrigger = null;
 
-      function closePop() {
-        if (pop) pop.classList.remove('open');
+      function closePop(restoreFocus) {
+        if (!pop || !pop.classList.contains('open')) return;
+        pop.classList.remove('open');
         if (activeTry) { activeTry.classList.remove('is-active'); activeTry = null; }
+        if (restoreFocus && lastLookupTrigger && lastLookupTrigger.focus) {
+          lastLookupTrigger.focus();
+        }
+        lastLookupTrigger = null;
       }
 
       function showLookup(rawWord, x, y, el) {
@@ -1308,6 +2601,9 @@
         if (el && el.classList && el.classList.contains('try-word')) {
           activeTry = el;
           activeTry.classList.add('is-active');
+          lastLookupTrigger = el;
+        } else {
+          lastLookupTrigger = document.activeElement;
         }
         popWord.textContent = entry ? key : clean;
         if (entry) {
@@ -1348,106 +2644,97 @@
         if (i >= text.length) i = text.length - 1;
         if (i < 0) return '';
         var isWord = function (ch) { return /[A-Za-z'-]/.test(ch); };
-        if (!isWord(text[i]) && i > 0 && isWord(text[i - 1])) i -= 1;
+        if (!isWord(text[i]) && i > 0 && isWord(text[i - 1])) i--;
         if (!isWord(text[i])) return '';
-        var start = i, end = i;
+        var start = i;
+        var end = i;
         while (start > 0 && isWord(text[start - 1])) start--;
         while (end < text.length && isWord(text[end])) end++;
         return text.slice(start, end);
       }
 
+      Array.prototype.slice.call(document.querySelectorAll('.try-word')).forEach(function (w) {
+        w.addEventListener('click', function (e) {
+          e.stopPropagation();
+          var r = w.getBoundingClientRect();
+          showLookup(w.getAttribute('data-word') || w.textContent, r.left + r.width / 2, r.top, w);
+        });
+      });
+
       document.addEventListener('mousedown', function (e) {
-        if (e.button !== 1) return;
-        if (e.target && e.target.closest('a, button')) return;
-        var word = (e.target && e.target.dataset && e.target.dataset.word) || wordAtPoint(e.clientX, e.clientY);
-        if (word) {
-          e.preventDefault();
-          showLookup(word, e.clientX, e.clientY, e.target);
-        }
+        if (e.button === 1) e.preventDefault();
       });
 
       document.addEventListener('auxclick', function (e) {
         if (e.button !== 1) return;
-        if (e.target && e.target.closest('a, button')) return;
-        var word = (e.target && e.target.dataset && e.target.dataset.word) || wordAtPoint(e.clientX, e.clientY);
-        if (word) e.preventDefault();
+        if (e.target.closest('a')) return;
+        e.preventDefault();
+        var btnWord = e.target.closest('.try-word');
+        if (btnWord) {
+          showLookup(btnWord.getAttribute('data-word') || btnWord.textContent, e.clientX, e.clientY, btnWord);
+          return;
+        }
+        var found = wordAtPoint(e.clientX, e.clientY);
+        if (found) showLookup(found, e.clientX, e.clientY, null);
       });
 
-      document.querySelectorAll('.try-word').forEach(function (el) {
-        el.addEventListener('click', function (e) {
-          e.stopPropagation();
-          var r = el.getBoundingClientRect();
-          showLookup(el.dataset.word || el.textContent, r.left + r.width / 2, r.top, el);
-        });
-      });
-
-      if (popClose) popClose.addEventListener('click', closePop);
+      if (popClose) popClose.addEventListener('click', function () { closePop(true); });
       document.addEventListener('click', function (e) {
-        if (pop && pop.classList.contains('open') && !pop.contains(e.target)) closePop();
+        if (pop && pop.classList.contains('open') && !pop.contains(e.target) && !e.target.closest('.try-word')) {
+          closePop(false);
+        }
       });
 
-      /* Click-to-enlarge screenshot lightbox */
-      var lb = document.getElementById('lightbox');
+      /* Lightbox with visible-image selection & keyboard focus trap */
+      var lightbox = document.getElementById('lightbox');
       var lbImg = document.getElementById('lightboxImg');
       var lbCap = document.getElementById('lightboxCap');
       var lbClose = document.getElementById('lightboxClose');
-      var lbTrigger = null;
+      var lastLightboxTrigger = null;
 
-      var bgLandmarks = Array.from(document.querySelectorAll('header, main, footer'));
-
-      function setBackgroundInert(flag) {
-        bgLandmarks.forEach(function (el) {
-          el.inert = flag;
-          if (flag) el.setAttribute('aria-hidden', 'true');
-          else el.removeAttribute('aria-hidden');
-        });
-      }
-
-      function closeLightbox() {
-        if (!lb || !lb.classList.contains('open')) return;
-        lb.classList.remove('open');
-        setBackgroundInert(false);
-        if (lbTrigger) { lbTrigger.focus(); lbTrigger = null; }
-      }
-
-      function openLightbox(container) {
-        if (!lb || !lbImg) return;
-        var imgs = Array.from(container.querySelectorAll('img'));
-        var vis = imgs.find(function (img) { return getComputedStyle(img).display !== 'none'; }) || imgs[0];
-        if (!vis) return;
-        var fig = container.closest('figure');
-        var cap = fig ? fig.querySelector('figcaption') : null;
-        lbImg.src = vis.getAttribute('src');
-        lbImg.alt = vis.getAttribute('alt') || '';
-        if (lbCap) lbCap.textContent = cap ? cap.textContent : vis.getAttribute('alt') || '';
-        lbTrigger = container;
-        setBackgroundInert(true);
-        lb.classList.add('open');
+      function openLightbox(trigger) {
+        if (!lightbox || !lbImg || !trigger) return;
+        var imgs = Array.prototype.slice.call(trigger.querySelectorAll('img'));
+        var visibleImg = imgs.find(function (img) { return img.offsetParent !== null; }) || imgs[0];
+        if (!visibleImg) return;
+        lastLightboxTrigger = trigger;
+        lbImg.src = visibleImg.getAttribute('src');
+        lbImg.alt = visibleImg.getAttribute('alt') || '';
+        lbCap.textContent = trigger.getAttribute('data-caption') || '';
+        lightbox.classList.add('open');
         if (lbClose) lbClose.focus();
       }
 
-      document.querySelectorAll('.shot-frame, .window-frame').forEach(function (el) {
-        el.addEventListener('click', function () { openLightbox(el); });
-        el.addEventListener('keydown', function (e) {
-          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openLightbox(el); }
-        });
+      function closeLightbox() {
+        if (!lightbox || !lightbox.classList.contains('open')) return;
+        lightbox.classList.remove('open');
+        if (lastLightboxTrigger && lastLightboxTrigger.focus) {
+          lastLightboxTrigger.focus();
+        }
+        lastLightboxTrigger = null;
+      }
+
+      Array.prototype.slice.call(document.querySelectorAll('.shot-trigger')).forEach(function (trigger) {
+        trigger.addEventListener('click', function () { openLightbox(trigger); });
       });
+
       if (lbClose) lbClose.addEventListener('click', closeLightbox);
-      if (lb) {
-        lb.addEventListener('click', function (e) {
-          if (e.target === lb) closeLightbox();
-        });
-        lb.addEventListener('keydown', function (e) {
-          if (e.key === 'Tab') {
-            e.preventDefault();
-            if (lbClose) lbClose.focus();
-          }
+      if (lightbox) {
+        lightbox.addEventListener('click', function (e) {
+          if (e.target === lightbox) closeLightbox();
         });
       }
 
       document.addEventListener('keydown', function (e) {
-        if (e.key === 'Escape') { closePop(); closeLightbox(); }
-        if (e.key === 'Tab' && lb && lb.classList.contains('open')) {
+        if (e.key === 'Escape') {
+          if (lightbox && lightbox.classList.contains('open')) {
+            e.preventDefault();
+            closeLightbox();
+          } else if (pop && pop.classList.contains('open')) {
+            e.preventDefault();
+            closePop(true);
+          }
+        } else if (e.key === 'Tab' && lightbox && lightbox.classList.contains('open')) {
           e.preventDefault();
           if (lbClose) lbClose.focus();
         }
