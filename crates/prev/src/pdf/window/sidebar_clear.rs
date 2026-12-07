@@ -17,8 +17,8 @@ pub(super) fn header(
                 use iced::widget::button::Status;
                 let mut style = sidebar_cards::control_style(theme, status, true);
                 style.background = match status {
-                    Status::Hovered => Some(bar::tone(theme, 0xe5e7ea, 0x36383e).into()),
-                    Status::Pressed => Some(bar::tone(theme, 0xdcdfe4, 0x3f4248).into()),
+                    Status::Hovered => Some(bar::hover_fill(theme).into()),
+                    Status::Pressed => Some(bar::pressed_fill(theme).into()),
                     _ => None,
                 };
                 if status == Status::Disabled {
@@ -37,12 +37,14 @@ pub(super) fn header(
             extra.unwrap_or_else(|| space().into()),
             clear,
         ]
+        .width(Fill)
         .spacing(4)
         .align_y(Center),
     )
+    .width(Fill)
     .padding(iced::Padding {
         top: 6.,
-        right: 8.,
+        right: 10.,
         bottom: 0.,
         left: 14.,
     })

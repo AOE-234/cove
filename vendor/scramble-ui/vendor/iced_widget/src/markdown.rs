@@ -232,6 +232,8 @@ pub enum Item {
         /// The rows of the table.
         rows: Vec<Row>,
     },
+    /// A display math equation (`$$…$$`).
+    DisplayMath(String),
 }
 
 /// The column of a table.
@@ -290,6 +292,16 @@ impl Text {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MathStyle {
+    Italic,
+    Upright,
+    SubscriptCharter,
+    SubscriptTimes,
+    SubscriptSmallItalic,
+    SubscriptSmallUpright,
+}
+
 #[derive(Debug, Clone)]
 enum Span {
     Standard {
@@ -299,6 +311,13 @@ enum Span {
         strong: bool,
         emphasis: bool,
         code: bool,
+    },
+    Math {
+        text: String,
+        strikethrough: bool,
+        link: Option<Uri>,
+        strong: bool,
+        math_style: MathStyle,
     },
     #[cfg(feature = "highlighter")]
     Highlight {
@@ -345,6 +364,58 @@ impl Span {
                     span.font(style.font)
                 };
 
+                if let Some(link) = link.as_ref() {
+                    span.color(style.link_color).link(link.clone())
+                } else {
+                    span
+                }
+            }
+            Span::Math {
+                text,
+                strikethrough,
+                link,
+                strong,
+                math_style,
+            } => {
+                let italic = matches!(
+                    math_style,
+                    MathStyle::Italic | MathStyle::SubscriptSmallItalic
+                );
+                let small = matches!(
+                    math_style,
+                    MathStyle::SubscriptSmallItalic | MathStyle::SubscriptSmallUpright
+                );
+                #[cfg(target_os = "macos")]
+                let base_font = match math_style {
+                    MathStyle::Italic | MathStyle::SubscriptSmallItalic => {
+                        Font::with_name("STIX Two Text")
+                    }
+                    MathStyle::Upright | MathStyle::SubscriptSmallUpright => {
+                        Font::with_name("STIX Two Math")
+                    }
+                    MathStyle::SubscriptCharter => Font::with_name("Charter"),
+                    MathStyle::SubscriptTimes => Font::with_name("Times New Roman"),
+                };
+                #[cfg(not(target_os = "macos"))]
+                let base_font = style.font;
+
+                let font = Font {
+                    weight: if *strong {
+                        font::Weight::Bold
+                    } else {
+                        font::Weight::Normal
+                    },
+                    style: if italic {
+                        font::Style::Italic
+                    } else {
+                        font::Style::Normal
+                    },
+                    ..base_font
+                };
+                let mut span = span(text.clone()).strikethrough(*strikethrough).font(font);
+                if small {
+                    span = span.size(Pixels(11.0));
+                }
                 if let Some(link) = link.as_ref() {
                     span.color(style.link_color).link(link.clone())
                 } else {
@@ -570,7 +641,8 @@ fn parse_with<'a>(
             | pulldown_cmark::Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS
             | pulldown_cmark::Options::ENABLE_TABLES
             | pulldown_cmark::Options::ENABLE_STRIKETHROUGH
-            | pulldown_cmark::Options::ENABLE_TASKLISTS,
+            | pulldown_cmark::Options::ENABLE_TASKLISTS
+            | pulldown_cmark::Options::ENABLE_MATH,
         {
             let references = state.borrow().references.clone();
             let broken_links = broken_links.clone();
@@ -629,11 +701,18 @@ fn parse_with<'a>(
         }
     };
 
-    let parser = parser.into_offset_iter();
+    let mut pending_items: Vec<(Item, &'a str, HashSet<String>)> = Vec::new();
+    let mut parser = parser.into_offset_iter();
 
     // We want to keep the `spans` capacity
     #[allow(clippy::drain_collect)]
-    parser.filter_map(move |(event, source)| match event {
+    std::iter::from_fn(move || {
+        loop {
+            if !pending_items.is_empty() {
+                return Some(pending_items.remove(0));
+            }
+            let (event, source) = parser.next()?;
+            let emitted = (|| match event {
         pulldown_cmark::Event::Start(tag) => match tag {
             pulldown_cmark::Tag::Strong if !metadata => {
                 strong = true;
@@ -1015,6 +1094,61 @@ fn parse_with<'a>(
             });
             None
         }
+        pulldown_cmark::Event::DisplayMath(latex) if !metadata => {
+            let trimmed = latex.trim().to_owned();
+            if trimmed.is_empty() {
+                None
+            } else {
+                let before = if spans.is_empty() {
+                    None
+                } else {
+                    produce(
+                        state.borrow_mut(),
+                        &mut stack,
+                        Item::Paragraph(Text::new(spans.drain(..).collect())),
+                        source.clone(),
+                    )
+                };
+                let math = produce(
+                    state.borrow_mut(),
+                    &mut stack,
+                    Item::DisplayMath(trimmed),
+                    source,
+                );
+                match (before, math) {
+                    (Some(a), Some(b)) => {
+                        pending_items.push(b);
+                        Some(a)
+                    }
+                    (Some(a), None) => Some(a),
+                    (None, Some(b)) => Some(b),
+                    (None, None) => None,
+                }
+            }
+        }
+        pulldown_cmark::Event::InlineMath(latex) if !metadata => {
+            if is_real_inline_math(markdown, &source, &latex) {
+                push_inline_math_spans(
+                    &mut spans,
+                    &latex,
+                    strong,
+                    emphasis,
+                    strikethrough,
+                    &link,
+                );
+            } else {
+                let raw = markdown.get(source.start..source.end).unwrap_or(&latex);
+                spans.push(Span::Standard {
+                    text: raw.to_owned(),
+                    strong,
+                    emphasis,
+                    strikethrough,
+                    link: link.clone(),
+                    code: false,
+                });
+            }
+            None
+        }
         pulldown_cmark::Event::Rule => {
             produce(state.borrow_mut(), &mut stack, Item::Rule, source)
         }
@@ -1032,7 +1166,530 @@ fn parse_with<'a>(
             None
         }
         _ => None,
+            })();
+            if let Some(item) = emitted {
+                return Some(item);
+            }
+        }
     })
+}
+
+/// Conservative guard that distinguishes genuine inline LaTeX math from
+/// everyday dollar amounts (`$5 and $10`, `$5–$10`, `US$5`) and shell
+/// variables (`$HOME and $PATH`).
+fn is_real_inline_math(markdown: &str, source: &Range<usize>, content: &str) -> bool {
+    let trimmed = content.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let bytes = markdown.as_bytes();
+    // Opening `$` immediately preceded by a letter/digit (e.g. `US$5`).
+    if source.start > 0 && bytes[source.start - 1].is_ascii_alphanumeric() {
+        return false;
+    }
+    // Closing `$` immediately followed by a digit (e.g. `$5–$10`, `$5.00/$10.00`).
+    if bytes.get(source.end).is_some_and(u8::is_ascii_digit) {
+        return false;
+    }
+    // Purely numeric/punctuation content (e.g. `$5$`, `$1,200.00$`).
+    if trimmed
+        .chars()
+        .all(|c| c.is_ascii_digit() || matches!(c, ',' | '.' | ' '))
+    {
+        return false;
+    }
+    let has_math_cue = trimmed
+        .chars()
+        .any(|c| matches!(c, '\\' | '^' | '_' | '=' | '+' | '*' | '<' | '>' | '{' | '}' | '|'));
+    if !has_math_cue {
+        // Currency phrases like `$5 and $10` or `$5–$10`.
+        if trimmed.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+            return false;
+        }
+        // Env-var phrases like `$HOME and $PATH` (multi-word prose without operators).
+        if trimmed.contains(char::is_whitespace) {
+            return false;
+        }
+    }
+    true
+}
+
+fn superscript_char(ch: char) -> Option<char> {
+    Some(match ch {
+        '0' => '⁰',
+        '1' => '¹',
+        '2' => '²',
+        '3' => '³',
+        '4' => '⁴',
+        '5' => '⁵',
+        '6' => '⁶',
+        '7' => '⁷',
+        '8' => '⁸',
+        '9' => '⁹',
+        '+' => '⁺',
+        '-' => '⁻',
+        '=' => '⁼',
+        '(' => '⁽',
+        ')' => '⁾',
+        'n' => 'ⁿ',
+        'i' => 'ⁱ',
+        'a' => 'ᵃ',
+        'b' => 'ᵇ',
+        'c' => 'ᶜ',
+        'd' => 'ᵈ',
+        'e' => 'ᵉ',
+        'f' => 'ᶠ',
+        'g' => 'ᵍ',
+        'h' => 'ʰ',
+        'j' => 'ʲ',
+        'k' => 'ᵏ',
+        'l' => 'ˡ',
+        'm' => 'ᵐ',
+        'o' => 'ᵒ',
+        'p' => 'ᵖ',
+        'r' => 'ʳ',
+        's' => 'ˢ',
+        't' => 'ᵗ',
+        'u' => 'ᵘ',
+        'v' => 'ᵛ',
+        'w' => 'ʷ',
+        'x' => 'ˣ',
+        'y' => 'ʸ',
+        'z' => 'ᶻ',
+        _ => return None,
+    })
+}
+
+fn subscript_digit_char(ch: char) -> Option<char> {
+    Some(match ch {
+        '0' => '₀',
+        '1' => '₁',
+        '2' => '₂',
+        '3' => '₃',
+        '4' => '₄',
+        '5' => '₅',
+        '6' => '₆',
+        '7' => '₇',
+        '8' => '₈',
+        '9' => '₉',
+        '+' => '₊',
+        '-' => '₋',
+        '=' => '₌',
+        '(' => '₍',
+        ')' => '₎',
+        _ => return None,
+    })
+}
+
+fn latex_symbol(cmd: &str) -> Option<(&'static str, bool)> {
+    // Returns (unicode_text, is_italic_variable)
+    Some(match cmd {
+        // Lowercase Greek (italic in TeX)
+        "alpha" => ("α", true),
+        "beta" => ("β", true),
+        "gamma" => ("γ", true),
+        "delta" => ("δ", true),
+        "epsilon" | "varepsilon" => ("ε", true),
+        "zeta" => ("ζ", true),
+        "eta" => ("η", true),
+        "theta" | "vartheta" => ("θ", true),
+        "iota" => ("ι", true),
+        "kappa" => ("κ", true),
+        "lambda" => ("λ", true),
+        "mu" => ("μ", true),
+        "nu" => ("ν", true),
+        "xi" => ("ξ", true),
+        "pi" | "varpi" => ("π", true),
+        "rho" | "varrho" => ("ρ", true),
+        "sigma" | "varsigma" => ("σ", true),
+        "tau" => ("τ", true),
+        "upsilon" => ("υ", true),
+        "phi" | "varphi" => ("φ", true),
+        "chi" => ("χ", true),
+        "psi" => ("ψ", true),
+        "omega" => ("ω", true),
+        // Uppercase Greek (upright in TeX)
+        "Gamma" => ("Γ", false),
+        "Delta" => ("Δ", false),
+        "Theta" => ("Θ", false),
+        "Lambda" => ("Λ", false),
+        "Xi" => ("Ξ", false),
+        "Pi" => ("Π", false),
+        "Sigma" => ("Σ", false),
+        "Upsilon" => ("Υ", false),
+        "Phi" => ("Φ", false),
+        "Psi" => ("Ψ", false),
+        "Omega" => ("Ω", false),
+        // Relations, operators & symbols
+        "le" | "leq" => (" ≤ ", false),
+        "ge" | "geq" => (" ≥ ", false),
+        "ne" | "neq" => (" ≠ ", false),
+        "approx" => (" ≈ ", false),
+        "equiv" => (" ≡ ", false),
+        "sim" => (" ∼ ", false),
+        "times" => (" × ", false),
+        "cdot" => (" · ", false),
+        "div" => (" ÷ ", false),
+        "pm" => (" ± ", false),
+        "mp" => (" ∓ ", false),
+        "to" | "rightarrow" => (" → ", false),
+        "leftarrow" => (" ← ", false),
+        "leftrightarrow" => (" ↔ ", false),
+        "Rightarrow" | "implies" => (" ⇒ ", false),
+        "Leftarrow" => (" ⇐ ", false),
+        "Leftrightarrow" | "iff" => (" ⇔ ", false),
+        "mapsto" => (" ↦ ", false),
+        "infty" => ("∞", false),
+        "sum" => ("∑", false),
+        "prod" => ("∏", false),
+        "int" => ("∫", false),
+        "partial" => ("∂", false),
+        "nabla" => ("∇", false),
+        "in" => (" ∈ ", false),
+        "notin" => (" ∉ ", false),
+        "subset" => (" ⊂ ", false),
+        "subseteq" => (" ⊆ ", false),
+        "supset" => (" ⊃ ", false),
+        "supseteq" => (" ⊇ ", false),
+        "cup" => (" ∪ ", false),
+        "cap" => (" ∩ ", false),
+        "forall" => ("∀", false),
+        "exists" => ("∃", false),
+        "neg" | "lnot" => ("¬", false),
+        "land" | "wedge" => (" ∧ ", false),
+        "lor" | "vee" => (" ∨ ", false),
+        "circ" => ("∘", false),
+        "degree" => ("°", false),
+        "prime" => ("′", false),
+        "dots" | "ldots" => ("…", false),
+        "cdots" => ("⋯", false),
+        "ell" => ("ℓ", true),
+        "hbar" => ("ℏ", false),
+        "emptyset" | "varnothing" => ("∅", false),
+        "propto" => (" ∝ ", false),
+        // Upright functions
+        "sin" => ("sin", false),
+        "cos" => ("cos", false),
+        "tan" => ("tan", false),
+        "cot" => ("cot", false),
+        "sec" => ("sec", false),
+        "csc" => ("csc", false),
+        "arcsin" => ("arcsin", false),
+        "arccos" => ("arccos", false),
+        "arctan" => ("arctan", false),
+        "sinh" => ("sinh", false),
+        "cosh" => ("cosh", false),
+        "tanh" => ("tanh", false),
+        "log" => ("log", false),
+        "ln" => ("ln", false),
+        "exp" => ("exp", false),
+        "lim" => ("lim", false),
+        "max" => ("max", false),
+        "min" => ("min", false),
+        "sup" => ("sup", false),
+        "inf" => ("inf", false),
+        "det" => ("det", false),
+        "dim" => ("dim", false),
+        "gcd" => ("gcd", false),
+        "mod" | "bmod" | "pmod" => (" mod ", false),
+        // Spacing & sizing no-ops
+        "left" | "right" | "big" | "Big" | "bigg" | "Bigg" => ("", false),
+        "," | ";" | ":" | "!" | "quad" | "qquad" => (" ", false),
+        _ => return None,
+    })
+}
+
+fn read_brace_group(chars: &[char], idx: &mut usize) -> Option<String> {
+    while *idx < chars.len() && chars[*idx].is_whitespace() {
+        *idx += 1;
+    }
+    if *idx >= chars.len() {
+        return None;
+    }
+    if chars[*idx] == '{' {
+        *idx += 1;
+        let mut depth = 1usize;
+        let mut out = String::new();
+        while *idx < chars.len() {
+            let c = chars[*idx];
+            *idx += 1;
+            if c == '{' {
+                depth += 1;
+                out.push(c);
+            } else if c == '}' {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(out);
+                }
+                out.push(c);
+            } else {
+                out.push(c);
+            }
+        }
+        None
+    } else {
+        let c = chars[*idx];
+        *idx += 1;
+        Some(c.to_string())
+    }
+}
+
+fn subscript_serif_char(ch: char) -> Option<(char, MathStyle)> {
+    Some(match ch {
+        'i' => ('ᵢ', MathStyle::SubscriptCharter),
+        'a' => ('ₐ', MathStyle::SubscriptTimes),
+        'e' => ('ₑ', MathStyle::SubscriptTimes),
+        'o' => ('ₒ', MathStyle::SubscriptTimes),
+        'x' => ('ₓ', MathStyle::SubscriptTimes),
+        _ => return None,
+    })
+}
+
+/// Converts simple inline LaTeX into `(text, MathStyle)` segments;
+/// returns `None` for complex environments/unknown commands so the caller
+/// shows an honest inline-code span instead.
+fn convert_inline_latex(src: &str) -> Option<Vec<(String, MathStyle)>> {
+    if src.contains("\\begin") || src.contains("\\overset") || src.contains("\\underset") {
+        return None;
+    }
+    let chars: Vec<char> = src.trim().chars().collect();
+    let mut out: Vec<(String, MathStyle)> = Vec::new();
+    let mut push_style = |text: &str, style: MathStyle| {
+        if text.is_empty() {
+            return;
+        }
+        if let Some(last) = out.last_mut()
+            && last.1 == style
+        {
+            last.0.push_str(text);
+        } else {
+            out.push((text.to_owned(), style));
+        }
+    };
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\\' {
+            i += 1;
+            if i >= chars.len() {
+                return None;
+            }
+            if !chars[i].is_ascii_alphabetic() {
+                let sym = chars[i];
+                i += 1;
+                match sym {
+                    ',' | ';' | ':' | ' ' => push_style("\u{2009}", MathStyle::Upright),
+                    '!' => {}
+                    '{' | '}' | '%' | '$' | '_' | '#' => {
+                        push_style(&sym.to_string(), MathStyle::Upright)
+                    }
+                    _ => return None,
+                }
+                continue;
+            }
+            let start = i;
+            while i < chars.len() && chars[i].is_ascii_alphabetic() {
+                i += 1;
+            }
+            let cmd: String = chars[start..i].iter().collect();
+            match cmd.as_str() {
+                "frac" => {
+                    let num = read_brace_group(&chars, &mut i)?;
+                    let den = read_brace_group(&chars, &mut i)?;
+                    if num.contains("\\frac") || den.contains("\\frac") {
+                        return None;
+                    }
+                    let num_segs = convert_inline_latex(&num)?;
+                    let den_segs = convert_inline_latex(&den)?;
+                    let num_plain: String = num_segs.iter().map(|(s, _)| s.as_str()).collect();
+                    let den_plain: String = den_segs.iter().map(|(s, _)| s.as_str()).collect();
+                    let simple = num_plain.chars().count() <= 2 && den_plain.chars().count() <= 2;
+                    if simple {
+                        for (s, st) in num_segs {
+                            push_style(&s, st);
+                        }
+                        push_style("⁄", MathStyle::Upright);
+                        for (s, st) in den_segs {
+                            push_style(&s, st);
+                        }
+                    } else {
+                        push_style("(", MathStyle::Upright);
+                        for (s, st) in num_segs {
+                            push_style(&s, st);
+                        }
+                        push_style(")/(", MathStyle::Upright);
+                        for (s, st) in den_segs {
+                            push_style(&s, st);
+                        }
+                        push_style(")", MathStyle::Upright);
+                    }
+                }
+                "sqrt" => {
+                    let inner = read_brace_group(&chars, &mut i)?;
+                    let segs = convert_inline_latex(&inner)?;
+                    let plain: String = segs.iter().map(|(s, _)| s.as_str()).collect();
+                    push_style("√", MathStyle::Upright);
+                    if plain.chars().count() <= 1 {
+                        for (s, st) in segs {
+                            push_style(&s, st);
+                        }
+                    } else {
+                        push_style("(", MathStyle::Upright);
+                        for (s, st) in segs {
+                            push_style(&s, st);
+                        }
+                        push_style(")", MathStyle::Upright);
+                    }
+                }
+                "mathbb" => {
+                    let inner = read_brace_group(&chars, &mut i)?;
+                    for ch in inner.chars() {
+                        let mapped = match ch {
+                            'R' => "ℝ",
+                            'N' => "ℕ",
+                            'Z' => "ℤ",
+                            'Q' => "ℚ",
+                            'C' => "ℂ",
+                            'P' => "ℙ",
+                            'E' => "𝔼",
+                            _ => return None,
+                        };
+                        push_style(mapped, MathStyle::Upright);
+                    }
+                }
+                "text" | "mathrm" | "operatorname" => {
+                    let inner = read_brace_group(&chars, &mut i)?;
+                    push_style(&inner, MathStyle::Upright);
+                }
+                _ => {
+                    let (text, italic) = latex_symbol(&cmd)?;
+                    push_style(
+                        text,
+                        if italic {
+                            MathStyle::Italic
+                        } else {
+                            MathStyle::Upright
+                        },
+                    );
+                }
+            }
+        } else if c == '^' || c == '_' {
+            let is_sup = c == '^';
+            i += 1;
+            let group = read_brace_group(&chars, &mut i)?;
+            let inner_segs = if group.contains('\\') {
+                convert_inline_latex(&group)?
+            } else {
+                group
+                    .chars()
+                    .map(|ch| {
+                        let txt = if ch == '-' {
+                            "−".to_owned()
+                        } else {
+                            ch.to_string()
+                        };
+                        let st = if ch.is_ascii_alphabetic() {
+                            MathStyle::Italic
+                        } else {
+                            MathStyle::Upright
+                        };
+                        (txt, st)
+                    })
+                    .collect()
+            };
+            let inner_plain: String = inner_segs.iter().map(|(s, _)| s.as_str()).collect();
+            if is_sup {
+                let mapped: Option<String> =
+                    inner_plain.chars().map(superscript_char).collect();
+                match mapped {
+                    Some(s) if !s.is_empty() => push_style(&s, MathStyle::Upright),
+                    _ => {
+                        push_style("^(", MathStyle::Upright);
+                        for (s, st) in inner_segs {
+                            push_style(&s, st);
+                        }
+                        push_style(")", MathStyle::Upright);
+                    }
+                }
+            } else {
+                let lowered: Option<Vec<(char, MathStyle)>> = inner_plain
+                    .chars()
+                    .map(|ch| {
+                        subscript_digit_char(ch)
+                            .map(|c| (c, MathStyle::Upright))
+                            .or_else(|| subscript_serif_char(ch))
+                    })
+                    .collect();
+                match lowered {
+                    Some(pairs) if !pairs.is_empty() => {
+                        for (ch, st) in pairs {
+                            push_style(&ch.to_string(), st);
+                        }
+                    }
+                    _ => {
+                        for (s, st) in inner_segs {
+                            let sub_st = if st == MathStyle::Italic {
+                                MathStyle::SubscriptSmallItalic
+                            } else {
+                                MathStyle::SubscriptSmallUpright
+                            };
+                            push_style(&s, sub_st);
+                        }
+                    }
+                }
+            }
+        } else if c == '{' || c == '}' {
+            i += 1;
+        } else if c == '-' {
+            i += 1;
+            push_style("−", MathStyle::Upright);
+        } else if c.is_ascii_alphabetic() {
+            i += 1;
+            push_style(&c.to_string(), MathStyle::Italic);
+        } else {
+            i += 1;
+            push_style(&c.to_string(), MathStyle::Upright);
+        }
+    }
+    Some(out)
+}
+
+fn push_inline_math_spans(
+    spans: &mut Vec<Span>,
+    latex: &str,
+    strong: bool,
+    emphasis: bool,
+    strikethrough: bool,
+    link: &Option<Uri>,
+) {
+    match convert_inline_latex(latex) {
+        Some(segments) if !segments.is_empty() => {
+            for (text, math_style) in segments {
+                let math_style = if emphasis && math_style == MathStyle::Upright {
+                    MathStyle::Italic
+                } else {
+                    math_style
+                };
+                spans.push(Span::Math {
+                    text,
+                    strong,
+                    math_style,
+                    strikethrough,
+                    link: link.clone(),
+                });
+            }
+        }
+        _ => {
+            spans.push(Span::Standard {
+                text: latex.trim().to_owned(),
+                strong,
+                emphasis,
+                strikethrough,
+                link: link.clone(),
+                code: true,
+            });
+        }
+    }
 }
 
 /// Configuration controlling Markdown rendering in [`view`].
@@ -1273,6 +1930,7 @@ where
         Item::Quote(quote) => viewer.quote(settings, quote),
         Item::Rule => viewer.rule(settings),
         Item::Table { columns, rows } => viewer.table(settings, columns, rows),
+        Item::DisplayMath(source) => viewer.display_math(settings, source),
     }
 }
 
@@ -1671,6 +2329,23 @@ where
         contents: &'a [Item],
     ) -> Element<'a, Message, Theme, Renderer> {
         quote(self, settings, contents)
+    }
+
+    /// Displays a block display-math equation (`$$…$$`).
+    fn display_math(
+        &self,
+        settings: Settings,
+        source: &'a str,
+    ) -> Element<'a, Message, Theme, Renderer> {
+        container(
+            text(source)
+                .font(settings.style.code_block_font)
+                .size(settings.text_size),
+        )
+        .width(Length::Fill)
+        .align_x(alignment::Horizontal::Center)
+        .padding(settings.spacing.0)
+        .into()
     }
 
     /// Displays a rule.

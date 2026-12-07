@@ -42,7 +42,7 @@ settings-omarchy-note = Colours are built from the accent of “{ $theme }”.
 
 settings-system-accent-note = Colours are built from the system's accent colour.
 
-settings-system-accent-none = The system has no accent colour, so prev uses the one chosen below.
+settings-system-accent-none = No system accent colour is set, so Cove uses Cove Coral. Choose Custom to pick your own.
 settings-accent-chosen-note = Colours are built from the colour chosen below.
 
 settings-animations-note = Sliding bars and panels, growing dialogues and springy buttons.
@@ -116,3 +116,11 @@ app-start-key-settings = Settings
 app-start-cleared = No recent files
 app-start-yesterday = Yesterday
 app-start-open = Open…
+
+color-picker-eyedropper = Pick a colour from the screen
+color-picker-hex = Hex colour
+color-picker-replace-hint = Click a swatch to put this colour in its place.
+color-picker-custom = Custom colour…
+settings-accent-tuned = Cove fine-tunes this colour slightly so text stays easy to read.
+notes-change-color = Change Colour
+notes-color-changed = Change Note Colour

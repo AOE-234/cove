@@ -91,15 +91,21 @@ impl From<image::ImageError> for EncodeError {
     }
 }
 
-/// Composites onto white, for formats without transparency.
-fn flatten(image: &RgbaImage) -> image::RgbImage {
+/// Composites onto `matte`, for formats without transparency.
+fn flatten_onto(image: &RgbaImage, matte: [u8; 3]) -> image::RgbImage {
     image::RgbImage::from_fn(image.width(), image.height(), |x, y| {
         let [red, green, blue, alpha] = image.get_pixel(x, y).0;
-        let over_white = |channel: u8| {
-            ((u16::from(channel) * u16::from(alpha) + 255 * (255 - u16::from(alpha)) + 127) / 255)
-                as u8
+        let blend = |channel: u8, bg: u8| {
+            ((u16::from(channel) * u16::from(alpha)
+                + u16::from(bg) * (255 - u16::from(alpha))
+                + 127)
+                / 255) as u8
         };
-        image::Rgb([over_white(red), over_white(green), over_white(blue)])
+        image::Rgb([
+            blend(red, matte[0]),
+            blend(green, matte[1]),
+            blend(blue, matte[2]),
+        ])
     })
 }
 
@@ -113,12 +119,20 @@ fn srgb_to_linear(value: u8) -> f32 {
 }
 
 pub fn encode(frame: &Frame, format: SaveFormat) -> Result<Vec<u8>, EncodeError> {
+    encode_with_matte(frame, format, [255, 255, 255])
+}
+
+pub fn encode_with_matte(
+    frame: &Frame,
+    format: SaveFormat,
+    matte: [u8; 3],
+) -> Result<Vec<u8>, EncodeError> {
     let image = RgbaImage::from_raw(frame.width, frame.height, frame.pixels.clone())
         .ok_or_else(|| EncodeError("frame pixels do not match its size".into()))?;
     let mut out = Vec::new();
     match format {
         SaveFormat::Jpeg { quality } => {
-            let rgb = flatten(&image);
+            let rgb = flatten_onto(&image, matte);
             JpegEncoder::new_with_quality(&mut out, quality.clamp(1, 100)).write_image(
                 rgb.as_raw(),
                 rgb.width(),
@@ -132,7 +146,7 @@ pub fn encode(frame: &Frame, format: SaveFormat) -> Result<Vec<u8>, EncodeError>
             image.height(),
             ExtendedColorType::Rgba8,
         )?,
-        SaveFormat::Pnm => DynamicImage::ImageRgb8(flatten(&image))
+        SaveFormat::Pnm => DynamicImage::ImageRgb8(flatten_onto(&image, matte))
             .write_to(&mut Cursor::new(&mut out), image::ImageFormat::Pnm)?,
         SaveFormat::OpenExr => {
             // EXR holds linear light.

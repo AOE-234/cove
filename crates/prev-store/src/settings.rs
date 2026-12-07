@@ -103,6 +103,22 @@ pub struct Settings {
     pub reading_assistant_app: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub share_apps: Vec<PathBuf>,
+    /// Ordered share menu item keys ("airdrop", "mail", "app:/Applications/...").
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub share_order: Vec<String>,
+    /// Hidden share menu item keys switched off in Customize Share Menu.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub share_hidden: Vec<String>,
+    /// Shared list of up to 8 recently picked custom colors ("#RRGGBB"), newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_colors: Vec<String>,
+    /// Per-palette custom color slot ("pen", "highlight", "note", "line", "text", "accent").
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub custom_swatches: std::collections::BTreeMap<String, String>,
+    /// Per-palette swatch overrides (palette -> slot index string -> "#RRGGBB").
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub palette_overrides:
+        std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
     /// Tools on the PDF reading bar, by name, in order. Unknown names are skipped.
     #[serde(
         default,
@@ -128,6 +144,18 @@ pub struct Settings {
     /// Read Markdown across the full page width.
     #[serde(deserialize_with = "lenient_markdown_width")]
     pub markdown_full_width: bool,
+    /// Automatically recognize text in scanned PDF pages using on-device OCR.
+    #[serde(default = "default_true")]
+    pub live_text_ocr: bool,
+    /// Show a compact quick-actions pill beside selected text in PDFs and Markdown.
+    #[serde(default = "default_true")]
+    pub selection_pill: bool,
+    /// Laser pointer color (RGB). Reading-side pointing only; never changes PDFs.
+    #[serde(default = "default_laser_color")]
+    pub laser_color: [u8; 3],
+    /// Whether the laser pointer draws a fading trail (true) or a dot only (false).
+    #[serde(default = "default_true")]
+    pub laser_tail: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,6 +186,10 @@ fn lenient_markdown_width<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool
 
 fn default_true() -> bool {
     true
+}
+
+fn default_laser_color() -> [u8; 3] {
+    [0xFF, 0x45, 0x3A]
 }
 
 impl Default for Settings {
@@ -193,11 +225,20 @@ impl Default for Settings {
             assistant_mode: AssistantMode::default(),
             reading_assistant_app: None,
             share_apps: Vec::new(),
+            share_order: Vec::new(),
+            share_hidden: Vec::new(),
+            recent_colors: Vec::new(),
+            custom_swatches: std::collections::BTreeMap::new(),
+            palette_overrides: std::collections::BTreeMap::new(),
             reading_bar: None,
             markup_tools: None,
             markup_bar: None,
             markdown_text_size: 16,
             markdown_full_width: false,
+            live_text_ocr: true,
+            selection_pill: true,
+            laser_color: default_laser_color(),
+            laser_tail: true,
         }
     }
 }

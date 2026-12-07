@@ -51,14 +51,17 @@ fn long_names_lose_their_middle_and_keep_their_extension() {
 #[test]
 fn long_folders_keep_their_last_folders() {
     load_fonts();
-    let folder = "~/Documents/Field Projects/Coastal Ecology - Watershed Survey/Course Reference Files/Unit 4";
+    let folder = "~/Documents/Field Studies/Coastal Survey - Hydrology Readings/Station Archive Model Files/Section 4";
     let short = leading_ellipsis(folder, 260.0, Type::BodySmall);
     assert!(
         ui::font::measure(&short, Type::BodySmall) <= 260.0,
         "{short}"
     );
     assert!(short.starts_with("…/"), "{short}");
-    assert!(short.ends_with("/Course Reference Files/Unit 4"), "{short}");
+    assert!(
+        short.ends_with("/Station Archive Model Files/Section 4"),
+        "{short}"
+    );
     // A last folder too wide alone keeps its end.
     let short = leading_ellipsis("~/A very long folder name indeed", 80.0, Type::BodySmall);
     assert!(
@@ -110,15 +113,12 @@ fn extensions_are_short_and_after_a_name() {
 
 #[test]
 fn search_needs_every_word_in_the_name_or_folder() {
-    let (name, folder) = (
-        "Exam 4 Study Guide.pdf",
-        "~/Desktop/Nutritional Biochemistry",
-    );
+    let (name, folder) = ("Field Survey Guide.pdf", "~/Documents/Coastal Hydrology");
     assert!(matches("", name, folder));
-    assert!(matches("study", name, folder));
-    assert!(matches("STUDY guide", name, folder));
-    assert!(matches("  exam   biochem ", name, folder));
-    assert!(!matches("exam physiology", name, folder));
+    assert!(matches("survey", name, folder));
+    assert!(matches("SURVEY guide", name, folder));
+    assert!(matches("  field   hydro ", name, folder));
+    assert!(!matches("field geology", name, folder));
     assert!(matches("ÉTÉ", "été.png", "~"));
     let recent: Vec<RecentFile> = ["/a/Exam.pdf", "/b/Notes.md", "/exam/photo.png"]
         .into_iter()
@@ -205,7 +205,7 @@ fn leading_ellipsis_one_by_one(path: &str, width: f32, style: Type) -> String {
 #[test]
 fn folder_shortening_matches_one_folder_at_a_time() {
     load_fonts();
-    let home = "~/Documents/Field Projects/Coastal Ecology - Watershed Survey/Course Reference Files/Unit 4";
+    let home = "~/Documents/Field Studies/Coastal Survey - Hydrology Readings/Station Archive Model Files/Section 4";
     for path in [
         home,
         "/Volumes/Files/Shared/Teaching/2026/Fall/Section 3/Grades",
@@ -621,25 +621,19 @@ fn draw_start_windows() {
             cleared_here: cleared,
             ..Start::default()
         };
-        let body = iced::widget::column![
-            container(space())
-                .width(Fill)
-                .height(32)
-                .style(ui::reading::paper),
-            visuals::page(
-                id,
-                if empty { &[] } else { &recent },
-                Pictures::new(&previews, &windows, on),
-                &start,
-                view,
-                32.0,
-                false
-            ),
-        ];
+        let body = visuals::page(
+            id,
+            if empty { &[] } else { &recent },
+            Pictures::new(&previews, &windows, on),
+            &start,
+            view,
+            0.0,
+            false,
+        );
         let view: Element<'_, Message> = if drop {
             stack![body, drop_ring(true)].into()
         } else {
-            body.into()
+            body
         };
         let mut ui = UserInterface::build(view, size, Cache::default(), &mut renderer);
         if !empty {

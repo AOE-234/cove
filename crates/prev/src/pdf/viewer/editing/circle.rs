@@ -49,18 +49,26 @@ impl PdfViewer {
         if self.edit.tool != Tool::Eraser || self.edit.tools.eraser_mode != EraserMode::Circle {
             return None;
         }
-        Some(
-            self.edit
-                .circle
-                .as_ref()
-                .map_or(self.edit.tools.eraser_size.diameter() / 2.0, |swipe| {
-                    swipe.radius / self.points_per_pixel()
-                }),
-        )
+        Some(self.edit.circle.as_ref().map_or_else(
+            || {
+                let diameter =
+                    (self.edit.tools.eraser_size.diameter() * self.layout.zoom).clamp(8.0, 120.0);
+                diameter / 2.0
+            },
+            |swipe| swipe.radius / self.points_per_pixel(),
+        ))
     }
 
     pub fn circle_erasing(&self) -> bool {
         self.edit.circle.is_some()
+    }
+
+    pub fn object_erasing(&self) -> bool {
+        matches!(self.edit.drag, Some(super::Drag::Erase { .. }))
+    }
+
+    pub fn eraser_active(&self) -> bool {
+        self.circle_erasing() || self.object_erasing()
     }
 
     pub(in crate::pdf) fn circle_edit_owed(&self) -> bool {

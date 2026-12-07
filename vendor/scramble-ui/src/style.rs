@@ -288,11 +288,7 @@ pub fn switch(theme: &Theme, status: toggler::Status) -> toggler::Style {
     let (track, handle, outline) = if toggled {
         (scheme.primary, scheme.on_primary, scheme.primary)
     } else {
-        (
-            scheme.surface_container_highest,
-            scheme.outline,
-            scheme.outline,
-        )
+        (scheme.surface_container_highest, scheme.hint, scheme.hint)
     };
     let track = if hovered {
         blend(track, handle, state_layer::HOVERED)

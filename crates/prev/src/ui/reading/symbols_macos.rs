@@ -13,8 +13,8 @@ use objc2::rc::autoreleasepool;
 use objc2_app_kit::{
     NSAttributedStringAttachmentConveniences, NSAttributedStringNSStringDrawing, NSBitmapImageRep,
     NSCompositingOperation, NSDeviceRGBColorSpace, NSFont, NSFontAttributeName, NSFontWeight,
-    NSFontWeightLight, NSFontWeightRegular, NSGraphicsContext, NSImage, NSImageSymbolConfiguration,
-    NSTextAttachment,
+    NSFontWeightLight, NSFontWeightMedium, NSFontWeightRegular, NSGraphicsContext, NSImage,
+    NSImageSymbolConfiguration, NSTextAttachment,
 };
 use objc2_foundation::{
     NSAttributedString, NSMutableAttributedString, NSPoint, NSRange, NSRect, NSSize, NSString,
@@ -34,11 +34,12 @@ const STANDARD_POINT: f64 = 14.0;
 const STANDARD_MARGIN_ALPHA: u8 = 20;
 const WINDOWED_MARGIN_ALPHA: u8 = 8;
 const SOLID_INK_ALPHA: u8 = 41;
-const READING_SYMBOL_COUNT: usize = 20;
+const READING_SYMBOL_COUNT: usize = 21;
 
 #[derive(Clone, Copy)]
 enum SymbolWeight {
     Regular,
+    Medium,
     Light,
 }
 
@@ -48,6 +49,7 @@ impl SymbolWeight {
         unsafe {
             match self {
                 Self::Regular => NSFontWeightRegular,
+                Self::Medium => NSFontWeightMedium,
                 Self::Light => NSFontWeightLight,
             }
         }
@@ -62,7 +64,7 @@ static GLYPH_CACHE: [OnceLock<Option<Vec<u8>>>; READING_SYMBOL_COUNT * 2] =
     [const { OnceLock::new() }; READING_SYMBOL_COUNT * 2];
 
 /// One cache slot per markup-strip SF Symbol.
-static MARK_CACHE: [OnceLock<Option<Vec<u8>>>; 8] = [const { OnceLock::new() }; 8];
+static MARK_CACHE: [OnceLock<Option<Vec<u8>>>; 9] = [const { OnceLock::new() }; 9];
 
 /// Look up or rasterize a reading-bar SF Symbol mask for `(glyph, scale)`.
 pub(super) fn glyph_mask(glyph: Glyph, scale: BarScale) -> Option<&'static [u8]> {
@@ -87,6 +89,7 @@ pub(super) fn glyph_mask(glyph: Glyph, scale: BarScale) -> Option<&'static [u8]>
         Glyph::ZoomIn => (17, "plus.magnifyingglass", 42.5, 67),
         Glyph::SearchTool => (18, "magnifyingglass", 38.25, 69),
         Glyph::ClearSearch => (19, "xmark.circle.fill", 28.0, 69),
+        Glyph::Laser => (20, "laser.burst", 38.5, 67),
         Glyph::Sidebar
         | Glyph::Rotate
         | Glyph::Pen
@@ -124,6 +127,7 @@ pub(super) fn mark_mask(mark: MarkGlyph) -> Option<&'static [u8]> {
     let (slot, name) = match mark {
         MarkGlyph::Pen => (0, "pencil"),
         MarkGlyph::Eraser => (7, "eraser"),
+        MarkGlyph::EraserObject => (8, "eraser.line.dashed"),
         MarkGlyph::Highlight => (1, "highlighter"),
         MarkGlyph::Text => (2, "textformat"),
         MarkGlyph::Shape => (3, "square.on.circle"),
@@ -158,6 +162,77 @@ pub(super) fn tab_mask(failed: bool) -> Option<&'static [u8]> {
             )
         })
         .as_deref()
+}
+
+/// Rasterizes and caches an arbitrary macOS SF Symbol as a 2× Retina square
+/// alpha mask (`side_pt * 2` pixels per side), tinted to `color`.
+pub(crate) fn tinted_sf_symbol(
+    name: &'static str,
+    point: f64,
+    side_pt: usize,
+    color: iced::Color,
+) -> Option<iced::widget::image::Handle> {
+    tinted_sf_symbol_weighted(name, point, side_pt, false, color)
+}
+
+pub(crate) fn tinted_sf_symbol_medium(
+    name: &'static str,
+    point: f64,
+    side_pt: usize,
+    color: iced::Color,
+) -> Option<iced::widget::image::Handle> {
+    tinted_sf_symbol_weighted(name, point, side_pt, true, color)
+}
+
+fn tinted_sf_symbol_weighted(
+    name: &'static str,
+    point: f64,
+    side_pt: usize,
+    medium: bool,
+    color: iced::Color,
+) -> Option<iced::widget::image::Handle> {
+    use std::collections::HashMap;
+    type ExtraCache = HashMap<(&'static str, u32, usize, bool), Option<Vec<u8>>>;
+    static EXTRA: OnceLock<Mutex<ExtraCache>> = OnceLock::new();
+    let cache = EXTRA.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = (name, (point * 10.0).round() as u32, side_pt, medium);
+    let side_px = side_pt * 2;
+    let mask = {
+        let mut map = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = map.get(&key) {
+            existing.clone()
+        } else {
+            let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let weight = if medium {
+                SymbolWeight::Medium
+            } else {
+                SymbolWeight::Regular
+            };
+            let rendered =
+                render_centered_square_mask(name, point, weight, side_px, side_pt as f64);
+            map.insert(key, rendered.clone());
+            rendered
+        }
+    }?;
+    // `extract_alpha_mask` prepends a 2-byte `[width, height]` header before
+    // the raw alpha bytes; skip those 2 header bytes so no stray pixels appear
+    // in the top-left corner.
+    if mask.len() < 2 {
+        return None;
+    }
+    let w = u32::from(mask[0]);
+    let h = u32::from(mask[1]);
+    let pixels = &mask[2..];
+    if pixels.len() != (w as usize) * (h as usize) {
+        return None;
+    }
+    let [r, g, b, a] = color.into_rgba8();
+    let mut rgba = Vec::with_capacity(pixels.len() * 4);
+    for &alpha in pixels {
+        let out_a = ((u16::from(alpha) * u16::from(a) + 127) / 255) as u8;
+        rgba.extend_from_slice(&[r, g, b, out_a]);
+    }
+    Some(iced::widget::image::Handle::from_rgba(w, h, rgba))
 }
 
 fn load_symbol(
@@ -462,6 +537,7 @@ mod tests {
         for mark in [
             MarkGlyph::Pen,
             MarkGlyph::Eraser,
+            MarkGlyph::EraserObject,
             MarkGlyph::Highlight,
             MarkGlyph::Text,
             MarkGlyph::Shape,

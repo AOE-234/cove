@@ -29,6 +29,7 @@ use crate::External;
 
 mod agents;
 pub(crate) mod assistant;
+mod combine_ui;
 #[cfg(all(test, target_os = "macos"))]
 mod place_tests;
 #[cfg(target_os = "macos")]
@@ -100,17 +101,20 @@ fn showing_with_rename_match(
     path: &Path,
     rename_matches: impl Fn(&Path) -> bool,
 ) -> Option<DocId> {
+    let same = |shown: &Path| {
+        shown == path || prev_store::paths::canonical(shown) == prev_store::paths::canonical(path)
+    };
     windows
         .values()
         .flat_map(|window| &window.tabs)
         .find_map(|tab| match &tab.content {
             Content::Document(document) => {
                 let matches = if let Some(images) = &document.images {
-                    images.paths().any(|shown| shown == path)
+                    images.opened_paths().any(same)
                 } else if let Some(markdown) = &document.markdown {
-                    markdown.path() == path
+                    same(markdown.path())
                 } else {
-                    document.path == path
+                    same(&document.path)
                         || document
                             .pdf
                             .as_deref()
@@ -151,7 +155,7 @@ fn shown_documents(windows: &BTreeMap<window::Id, Window>) -> impl Iterator<Item
             };
             path.into_iter()
                 .chain(pending)
-                .chain(images.into_iter().flat_map(|images| images.paths()))
+                .chain(images.into_iter().flat_map(|images| images.opened_paths()))
         })
 }
 
@@ -274,6 +278,7 @@ pub struct Prev {
     agents: agents::Agents,
     /// The Settings tab shown, kept for the next time Settings opens.
     settings_tab: settings_view::SettingsTab,
+    accent_picker: Option<ui::color_picker::State>,
     /// The model being added in Settings' Assistant tab.
     model_form: assistant::ModelForm,
     /// The notices each tab held after the last update, so new ones
@@ -288,6 +293,8 @@ pub struct Prev {
     default_app: Option<Result<default_app::Outcome, default_app::Failure>>,
     /// How many of the file types prev opens now, as last read.
     default_app_status: Option<default_app::Status>,
+    combine_dialog: Option<combine_ui::CombineDialog>,
+    next_combine_id: u64,
 }
 
 /// The files and folders prev keeps, whose places the settings choose.
@@ -485,6 +492,8 @@ struct Window {
     native_open: bool,
     focus_on_open: bool,
     settings_open: bool,
+    #[cfg(target_os = "macos")]
+    share_customizer_open: bool,
     size: Size,
     /// The height of the system title bar over the window's content.
     title_bar: f32,
@@ -508,6 +517,8 @@ impl Window {
             native_open: false,
             focus_on_open: false,
             settings_open: false,
+            #[cfg(target_os = "macos")]
+            share_customizer_open: false,
             size,
             title_bar: 0.0,
         }
@@ -523,6 +534,7 @@ impl Window {
 
     fn integrated_reading_bar(&self) -> bool {
         self.kind == Kind::Reading
+            || matches!(self.active_tab().content, Content::Start(_))
             || (self.kind == Kind::Viewer
                 && matches!(self.active_tab().content, Content::Document(_)))
     }
@@ -678,6 +690,7 @@ pub enum Message {
     NoticeExpired(DocId, String),
     /// A drop was read: where it landed, what it brought, and whether Ctrl
     /// sent it to the sidebar.
+    #[cfg_attr(not(test), allow(dead_code))]
     DropDecoded(
         DocId,
         f32,
@@ -685,6 +698,17 @@ pub enum Message {
         prev::drag::Action,
         prev::drag::Dropped,
         bool,
+    ),
+    /// Same as `DropDecoded`, carrying the drop target resolved synchronously
+    /// on release before background payload decoding ran.
+    DropDecodedTargeted(
+        DocId,
+        f32,
+        f32,
+        prev::drag::Action,
+        prev::drag::Dropped,
+        bool,
+        pdf_window::DropTarget,
     ),
     ScaleFactor(window::Id, f32),
     Frame(std::time::Instant),
@@ -699,6 +723,8 @@ pub enum Message {
     StartViewport(window::Id, f32),
     StartOpenSelected(window::Id, String, start::Kind, start::Target),
     StartClear(window::Id),
+    #[cfg(target_os = "macos")]
+    StartBarPressed(window::Id),
     #[cfg(target_os = "macos")]
     StartContext(window::Id, start::Target),
     /// What making a recent file's preview, off the update thread, came
@@ -761,6 +787,16 @@ pub enum Message {
     ShareAppsChosen(Vec<PathBuf>),
     #[cfg(target_os = "macos")]
     RemoveShareApp(PathBuf),
+    #[cfg(target_os = "macos")]
+    OpenShareCustomizer(window::Id),
+    #[cfg(target_os = "macos")]
+    CloseShareCustomizer(window::Id),
+    #[cfg(target_os = "macos")]
+    ToggleShareEntry(String, bool),
+    #[cfg(target_os = "macos")]
+    MoveShareEntry(String, i8),
+    #[cfg(target_os = "macos")]
+    RestoreShareDefaults,
     #[cfg(not(target_os = "macos"))]
     CornerRadius(f32),
     #[cfg(not(target_os = "macos"))]
@@ -783,6 +819,9 @@ pub enum Message {
     StartOpen(window::Id, PathBuf),
     AppearanceSelected(Appearance),
     OpenInTabs(bool),
+    Combine(combine_ui::CombineMessage),
+    LiveTextOcrToggled(bool),
+    SelectionPillToggled(bool),
     /// A language tag, or `system`.
     LanguageSelected(String),
     /// The input language's tag, or `system`.
@@ -850,7 +889,12 @@ pub enum Message {
         tools::Output,
     ),
     /// A color picked for the scheme, as "#RRGGBB".
+    #[cfg_attr(not(test), allow(dead_code))]
     AccentPicked(String),
+    AccentSlotClicked(usize, String),
+    AccentPickerToggle,
+    AccentPickerAction(ui::color_picker::Action),
+    AccentEyedropperPicked(Option<[u8; 3]>),
     DismissNotice(DocId),
     AnimationsEnabled(Option<bool>),
     SystemAccent(Option<(u8, u8, u8)>),
@@ -914,7 +958,12 @@ impl Prev {
         prev.apply_motion();
         prev.apply_input_direction();
         #[cfg(target_os = "macos")]
-        prev::menu_macos::install();
+        {
+            prev::menu_macos::install();
+            // Re-seed AppKit / File > Open Recent from durable recents.toml on launch
+            // even when Cove opens directly into a document instead of the Start screen.
+            let _ = prev::recents_macos::recent_paths();
+        }
         prev.reload_omarchy();
         let task = prev.open_paths(paths);
         let system = iced::system::theme().map(Message::SystemTheme);
@@ -1012,12 +1061,15 @@ impl Prev {
             storage_errors: Default::default(),
             default_app: None,
             default_app_status: None,
+            combine_dialog: None,
+            next_combine_id: 0,
             system_animations: true,
             keyboard_rtl: None,
             focused: None,
             focus_order: Vec::new(),
             agents: agents::Agents::default(),
             settings_tab: settings_view::SettingsTab::default(),
+            accent_picker: None,
             model_form: assistant::ModelForm::default(),
             notices_seen: BTreeMap::new(),
         }
@@ -1052,7 +1104,11 @@ impl Prev {
         target: Option<window::Id>,
     ) -> (DocId, Task<Message>) {
         let path = files[0].0.clone();
-        let (images, loading) = ImageWindow::open(files);
+        let (mut images, loading) = ImageWindow::open(files);
+        images.set_color_prefs(self.color_prefs());
+        if let Some(tools) = self.settings.markup_tools {
+            images.set_markup_tools(tools);
+        }
         let (id, opened) = self.insert_document(
             Content::Document(Document {
                 path,
@@ -1129,6 +1185,18 @@ impl Prev {
         if let Some(pdf) = &document.pdf {
             return pdf.save_state();
         }
+        if let Some(md) = &document.markdown {
+            if md.is_saving() {
+                return SaveState::Saving;
+            }
+            if md.save_failed() {
+                return SaveState::Failed;
+            }
+            if md.has_unsaved_edits() {
+                return SaveState::Owed;
+            }
+            return SaveState::Saved;
+        }
         document
             .images
             .as_ref()
@@ -1144,7 +1212,13 @@ impl Prev {
                 .map(move |message| Message::Image(id, message)),
             None => Task::none(),
         };
-        Task::batch([pdf, images])
+        let markdown = match self.markdown_mut(id) {
+            Some(md) if md.has_unsaved_edits() && !md.is_saving() => md
+                .update(markdown::Message::SaveEdit)
+                .map(move |message| Message::Markdown(id, message)),
+            _ => Task::none(),
+        };
+        Task::batch([pdf, images, markdown])
     }
 
     fn begin_close(&mut self, id: window::Id, confirmed: Option<DocId>) -> Task<Message> {
@@ -1230,6 +1304,7 @@ impl Prev {
     fn photo_close_prompt(&mut self, doc: DocId) -> bool {
         self.images_mut(doc)
             .is_some_and(|images| !images.request_close())
+            || self.markdown_mut(doc).is_some_and(|md| !md.request_close())
     }
 
     fn wait_for_close(&mut self, doc: DocId, scope: Scope) -> Task<Message> {
@@ -1460,9 +1535,10 @@ impl Prev {
             if tab.content.share_path(false) != Some(wait.path.as_path()) {
                 return false;
             }
-            let status = match (&doc.pdf, &doc.images) {
-                (Some(pdf), _) => pdf.share_status(),
-                (_, Some(images)) => images.share_status(),
+            let status = match (&doc.pdf, &doc.images, &doc.markdown) {
+                (Some(pdf), _, _) => pdf.share_status(),
+                (_, Some(images), _) => images.share_status(),
+                (_, _, Some(md)) => md.share_status(),
                 _ => Default::default(),
             };
             status.permits(wait.path.is_file())
@@ -1577,6 +1653,7 @@ impl Prev {
         let mut first = None;
         for &doc in &docs {
             if self.photo_close_prompt(doc) {
+                self.close_prompts.insert(doc, Scope::Quit);
                 first.get_or_insert(doc);
             }
         }
@@ -1614,9 +1691,13 @@ impl Prev {
         if matches!(kind, Ok(Some(FileKind::Pdf))) {
             let (mut pdf, opening) = PdfWindow::open(path.clone());
             if self.places.enabled() {
-                pdf.restore_reading_place(self.places.get(&path));
+                pdf.restore_reading_place(self.places.get_or_folder_zoom(&path));
             }
             pdf.set_markup_tools(self.settings.markup_tools.unwrap_or_default());
+            pdf.set_color_prefs(self.color_prefs());
+            let _ = pdf.set_live_text_enabled(self.settings.live_text_ocr);
+            pdf.set_selection_pill_enabled(self.settings.selection_pill);
+            pdf.set_laser_prefs(self.settings.laser_color, self.settings.laser_tail);
             #[cfg(target_os = "macos")]
             let pdf = {
                 let mut pdf = pdf;
@@ -1650,6 +1731,7 @@ impl Prev {
                 self.settings.markdown_text_size,
                 self.settings.markdown_full_width,
             );
+            document.set_selection_pill_enabled(self.settings.selection_pill);
             let (id, opened) = self.insert_document(
                 Content::Document(Document {
                     path,
@@ -2371,16 +2453,21 @@ impl Prev {
         #[cfg(target_os = "macos")]
         prev::menu_macos::sync_menu_state(self.menu_state());
         #[cfg(target_os = "macos")]
-        prev::share_macos::set_apps(&self.settings.share_apps);
+        prev::share_macos::set_prefs(
+            &self.settings.share_apps,
+            &self.settings.share_order,
+            &self.settings.share_hidden,
+        );
         #[cfg(target_os = "macos")]
         prev::share_macos::set_document(self.focused.and_then(|id| {
             let window = self.windows.get(&id)?;
             let Content::Document(document) = &window.active_tab().content else {
                 return None;
             };
-            let status = match (&document.pdf, &document.images) {
-                (Some(pdf), _) => pdf.share_status(),
-                (_, Some(images)) => images.share_status(),
+            let status = match (&document.pdf, &document.images, &document.markdown) {
+                (Some(pdf), _, _) => pdf.share_status(),
+                (_, Some(images), _) => images.share_status(),
+                (_, _, Some(md)) => md.share_status(),
                 _ => Default::default(),
             };
             Some((
@@ -2400,6 +2487,11 @@ impl Prev {
                     Content::Document(Document { pdf: Some(pdf), .. }) if pdf.rename_in_progress()
                 );
                 prev::dnd::set_surface_blocked(surface, blocked);
+                let edited = matches!(
+                    &window.active_tab().content,
+                    Content::Document(Document { markdown: Some(md), .. }) if md.has_unsaved_edits()
+                );
+                prev::menu_macos::set_document_edited(surface, edited);
             }
         }
         // After the Share menu has the window's new status: a file waiting
@@ -2617,6 +2709,13 @@ impl Prev {
                 Task::none()
             }
             #[cfg(target_os = "macos")]
+            Message::StartBarPressed(id) => iced::window::run(id, |window| {
+                if let Ok(handle) = window.window_handle() {
+                    prev::title_bar_macos::reading_bar_pressed(handle);
+                }
+            })
+            .discard(),
+            #[cfg(target_os = "macos")]
             Message::StartContext(id, target) => {
                 use prev::recents_macos::{self, StartMenu};
                 let Some(window) = self.windows.get(&id).filter(|w| !w.settings_open) else {
@@ -2821,12 +2920,61 @@ impl Prev {
                 let Some(window) = self.focused else {
                     return Task::none();
                 };
-                let Some(doc) = self.active(window) else {
-                    return Task::none();
-                };
-                self.settings_tab = settings_view::SettingsTab::General;
-                let opened = self.perform(doc, Action::Settings);
-                Task::batch([opened, settings_view::scroll_to_share_section(window)])
+                if let Some(w) = self.windows.get_mut(&window) {
+                    w.share_customizer_open = true;
+                }
+                Task::none()
+            }
+            #[cfg(target_os = "macos")]
+            Message::OpenShareCustomizer(id) => {
+                if let Some(w) = self.windows.get_mut(&id) {
+                    w.share_customizer_open = true;
+                }
+                Task::none()
+            }
+            #[cfg(target_os = "macos")]
+            Message::CloseShareCustomizer(id) => {
+                if let Some(w) = self.windows.get_mut(&id) {
+                    w.share_customizer_open = false;
+                }
+                Task::none()
+            }
+            #[cfg(target_os = "macos")]
+            Message::ToggleShareEntry(entry_id, enabled) => {
+                if enabled {
+                    self.settings.share_hidden.retain(|id| id != &entry_id);
+                } else if !self.settings.share_hidden.contains(&entry_id) {
+                    self.settings.share_hidden.push(entry_id);
+                }
+                self.save_settings();
+                Task::none()
+            }
+            #[cfg(target_os = "macos")]
+            Message::MoveShareEntry(entry_id, delta) => {
+                let entries = prev::share_macos::customizer_entries(
+                    &self.settings.share_apps,
+                    &self.settings.share_order,
+                );
+                let mut order: Vec<String> = entries.into_iter().map(|e| e.id).collect();
+                if let Some(pos) = order.iter().position(|id| id == &entry_id) {
+                    let target = (pos as isize + delta as isize)
+                        .clamp(0, order.len().saturating_sub(1) as isize)
+                        as usize;
+                    if target != pos {
+                        let item = order.remove(pos);
+                        order.insert(target, item);
+                        self.settings.share_order = order;
+                        self.save_settings();
+                    }
+                }
+                Task::none()
+            }
+            #[cfg(target_os = "macos")]
+            Message::RestoreShareDefaults => {
+                self.settings.share_order.clear();
+                self.settings.share_hidden.clear();
+                self.save_settings();
+                Task::none()
             }
             #[cfg(target_os = "macos")]
             Message::External(External::Share(prev::share_macos::Event::Notice { path, text })) => {
@@ -2906,6 +3054,14 @@ impl Prev {
                     (None, Action::Open | Action::NewTab) => {
                         Task::perform(dialog::open_files(), Message::OpenChosen)
                     }
+                    (None, Action::CombineFiles) => {
+                        let opened = self.new_start_window();
+                        let combine = self
+                            .focused
+                            .or_else(|| self.windows.keys().next().copied())
+                            .map_or_else(Task::none, |id| self.open_combine_dialog(id));
+                        Task::batch([opened, combine])
+                    }
                     (None, _) => Task::none(),
                 }
             }
@@ -2917,14 +3073,27 @@ impl Prev {
                 let Some(doc) = self.active(id) else {
                     return Task::none();
                 };
+                let mut tasks = Vec::new();
                 if let Some(pdf) = self.pdf_mut(doc) {
+                    pdf.dismiss_selection_pill();
                     pdf.cancel_customizing();
                     pdf.cancel_note_gesture();
                     if let Some(viewer) = pdf.viewer() {
                         viewer.interrupt_hand_drag();
                     }
+                    if pdf.viewer().is_some_and(|v| v.eraser_active()) {
+                        tasks.push(
+                            pdf.update(pdf_window::Message::Viewer(
+                                prev::pdf::viewer::PdfMessage::CancelPress,
+                            ))
+                            .map(move |m| Message::Pdf(doc, m)),
+                        );
+                    }
                 }
-                Task::none()
+                if let Some(md) = self.markdown_mut(doc) {
+                    md.dismiss_selection_pill();
+                }
+                Task::batch(tasks)
             }
             Message::WindowFocused(id) => {
                 #[cfg(target_os = "macos")]
@@ -3322,6 +3491,25 @@ impl Prev {
                 let theme = self.theme.clone();
                 self.with_pdf(id, |pdf| pdf.pages_drag_ready(pages, result, &theme))
             }
+            Message::Pdf(_, pdf_window::Message::LaserPrefsChanged(color, tail)) => {
+                self.settings.laser_color = color;
+                self.settings.laser_tail = tail;
+                if !self.settings_unreadable && self.settings_error.is_none() {
+                    self.save_settings();
+                }
+                for tab in self
+                    .windows
+                    .values_mut()
+                    .flat_map(|window| &mut window.tabs)
+                {
+                    if let Content::Document(document) = &mut tab.content
+                        && let Some(pdf) = &mut document.pdf
+                    {
+                        pdf.set_laser_prefs(color, tail);
+                    }
+                }
+                Task::none()
+            }
             #[cfg(target_os = "macos")]
             Message::Pdf(_, pdf_window::Message::MarkupBarChanged(layout)) => {
                 self.settings.markup_bar = (layout != Default::default()).then(|| layout.clone());
@@ -3341,7 +3529,28 @@ impl Prev {
                 }
                 Task::none()
             }
-            Message::Pdf(_, pdf_window::Message::MarkupSettingChanged(setting)) => {
+            Message::Pdf(_, pdf_window::Message::ColorPrefsChanged(prefs))
+            | Message::Image(
+                _,
+                image_window::Message::Markup(_, pdf_window::Message::ColorPrefsChanged(prefs)),
+            ) => {
+                self.settings.recent_colors = prefs.recent_colors.clone();
+                self.settings.custom_swatches = prefs.custom_swatches.clone();
+                self.settings.palette_overrides = prefs.palette_overrides.clone();
+                if !self.settings_unreadable && self.settings_error.is_none() {
+                    self.save_settings();
+                }
+                self.broadcast_color_prefs();
+                Task::none()
+            }
+            Message::Pdf(_, pdf_window::Message::MarkupSettingChanged(setting))
+            | Message::Image(
+                _,
+                image_window::Message::Markup(
+                    _,
+                    pdf_window::Message::MarkupSettingChanged(setting),
+                ),
+            ) => {
                 let tools = self
                     .settings
                     .markup_tools
@@ -3356,10 +3565,13 @@ impl Prev {
                     .values_mut()
                     .flat_map(|window| &mut window.tabs)
                 {
-                    if let Content::Document(document) = &mut tab.content
-                        && let Some(pdf) = &mut document.pdf
-                    {
-                        pdf.set_markup_tools(tools);
+                    if let Content::Document(document) = &mut tab.content {
+                        if let Some(pdf) = &mut document.pdf {
+                            pdf.set_markup_tools(tools);
+                        }
+                        if let Some(images) = &mut document.images {
+                            images.set_markup_tools(tools);
+                        }
                     }
                 }
                 Task::none()
@@ -3422,16 +3634,32 @@ impl Prev {
                 {
                     return Task::none();
                 }
+                if matches!(
+                    message,
+                    markdown::Message::LeaveDecision(markdown::LeaveChoice::Cancel)
+                ) {
+                    if let Some(Scope::Window(window)) = self.close_prompts.remove(&id)
+                        && let Some(window) = self.windows.get_mut(&window)
+                    {
+                        window.confirmed_photo_closes.clear();
+                    }
+                    if self.system_terminating {
+                        self.stop_closing(id);
+                    }
+                }
                 let task = self.update_markdown(id, |document| document.update(message));
                 let Some(document) = self.markdown_mut(id) else {
                     return task;
                 };
                 let path = document.path().to_path_buf();
-                let paths: Vec<PathBuf> = document
-                    .take_effects()
-                    .into_iter()
-                    .map(|markdown::Effect::OpenPath(path)| path)
-                    .collect();
+                let mut paths = Vec::new();
+                let mut close_confirmed = false;
+                for effect in document.take_effects() {
+                    match effect {
+                        markdown::Effect::OpenPath(p) => paths.push(p),
+                        markdown::Effect::CloseConfirmed => close_confirmed = true,
+                    }
+                }
                 if let Some(tab) = self.tab_mut(id)
                     && let Content::Document(document) = &mut tab.content
                     && document.path != path
@@ -3441,7 +3669,16 @@ impl Prev {
                 let opened = self.locate(id).map_or_else(Task::none, |(window, _)| {
                     self.open_from(paths, OpenFrom::Window(window))
                 });
-                Task::batch([task, opened])
+                let closing = if close_confirmed {
+                    match self.close_prompts.remove(&id) {
+                        Some(Scope::Quit) => self.begin_quit(),
+                        Some(Scope::Window(window)) => self.begin_close(window, Some(id)),
+                        _ => self.begin_tab_close(id, true),
+                    }
+                } else {
+                    Task::none()
+                };
+                Task::batch([task, opened, closing])
             }
             Message::SystemTheme(mode) => {
                 // iced reports no preference when the portal is slow to
@@ -3608,8 +3845,17 @@ impl Prev {
                 let dropped = prev::drag::Dropped::Files(vec![path]);
                 self.drop_in(doc, x, y, prev::drag::Action::Copy, dropped, self.control)
             }
-            Message::DropDecoded(id, x, y, action, dropped, to_panel) => {
-                self.drop_in(id, x, y, action, dropped, to_panel)
+            Message::DropDecoded(id, x, y, action, dropped, to_panel) => self.drop_in_targeted(
+                id,
+                x,
+                y,
+                action,
+                dropped,
+                to_panel,
+                pdf_window::DropTarget::Default,
+            ),
+            Message::DropDecodedTargeted(id, x, y, action, dropped, to_panel, target) => {
+                self.drop_in_targeted(id, x, y, action, dropped, to_panel, target)
             }
             Message::CloseRequested(id) => self.begin_close(id, None),
             Message::FinalSaveDone => {
@@ -3699,6 +3945,19 @@ impl Prev {
                 }
             }
             Message::Key(id, key, modifiers) => {
+                #[cfg(target_os = "macos")]
+                if self
+                    .windows
+                    .get(&id)
+                    .is_some_and(|window| window.share_customizer_open)
+                {
+                    if matches!(key.as_ref(), Key::Named(keyboard::key::Named::Escape))
+                        && let Some(w) = self.windows.get_mut(&id)
+                    {
+                        w.share_customizer_open = false;
+                    }
+                    return Task::none();
+                }
                 if self
                     .windows
                     .get(&id)
@@ -3884,12 +4143,24 @@ impl Prev {
                         viewer.interrupt_hand_drag();
                     }
                 }
-                match self.pdf_mut(doc) {
-                    Some(pdf) if pdf.wants_release() => self.with_pdf(doc, |pdf| {
-                        pdf.update(pdf_window::Message::ThumbnailsReleased)
-                    }),
-                    _ => Task::none(),
+                let mut tasks = Vec::new();
+                if self
+                    .pdf_mut(doc)
+                    .and_then(|pdf| pdf.viewer())
+                    .is_some_and(|viewer| viewer.eraser_active())
+                {
+                    tasks.push(self.with_pdf(doc, |pdf| {
+                        pdf.update(pdf_window::Message::Viewer(
+                            prev::pdf::viewer::PdfMessage::CancelPress,
+                        ))
+                    }));
                 }
+                if self.pdf_mut(doc).is_some_and(|pdf| pdf.wants_release()) {
+                    tasks.push(self.with_pdf(doc, |pdf| {
+                        pdf.update(pdf_window::Message::ThumbnailsReleased)
+                    }));
+                }
+                Task::batch(tasks)
             }
             Message::Perform(id, action) => self
                 .active(id)
@@ -3907,6 +4178,43 @@ impl Prev {
             Message::OpenInTabs(tabs) => {
                 self.settings.open_in_tabs = tabs;
                 self.save_settings();
+                Task::none()
+            }
+            Message::Combine(msg) => self.update_combine(msg),
+            Message::LiveTextOcrToggled(enabled) => {
+                self.settings.live_text_ocr = enabled;
+                self.save_settings();
+                let mut tasks = Vec::new();
+                for window in self.windows.values_mut() {
+                    for tab in &mut window.tabs {
+                        let doc_id = tab.id;
+                        if let Content::Document(doc) = &mut tab.content
+                            && let Some(pdf) = &mut doc.pdf
+                        {
+                            tasks.push(
+                                pdf.set_live_text_enabled(enabled)
+                                    .map(move |m| Message::Pdf(doc_id, m)),
+                            );
+                        }
+                    }
+                }
+                Task::batch(tasks)
+            }
+            Message::SelectionPillToggled(enabled) => {
+                self.settings.selection_pill = enabled;
+                self.save_settings();
+                for window in self.windows.values_mut() {
+                    for tab in &mut window.tabs {
+                        if let Content::Document(doc) = &mut tab.content {
+                            if let Some(pdf) = &mut doc.pdf {
+                                pdf.set_selection_pill_enabled(enabled);
+                            }
+                            if let Some(md) = &mut doc.markdown {
+                                md.set_selection_pill_enabled(enabled);
+                            }
+                        }
+                    }
+                }
                 Task::none()
             }
             Message::AppearanceSelected(appearance) => {
@@ -3953,7 +4261,108 @@ impl Prev {
                 self.refresh_theme();
                 Task::none()
             }
+            Message::AccentSlotClicked(index, hex) => {
+                if let Some(picker) = self.accent_picker.as_mut()
+                    && picker.replace_mode
+                {
+                    let replacement = ui::color_picker::format_hex(picker.rgb());
+                    self.settings
+                        .palette_overrides
+                        .entry("accent".to_owned())
+                        .or_default()
+                        .insert(index.to_string(), replacement.clone());
+                    self.settings.accent_color = Some(replacement.clone());
+                    push_recent_color(&mut self.settings.recent_colors, replacement);
+                    picker.replace_mode = false;
+                    self.save_settings();
+                    self.refresh_theme();
+                    return Task::none();
+                }
+                if let Some(picker) = self.accent_picker.as_mut()
+                    && let Some(rgb) = ui::color_picker::parse_hex(&hex)
+                {
+                    picker.set_rgb(rgb);
+                }
+                self.settings.accent_color = Some(hex);
+                self.save_settings();
+                self.refresh_theme();
+                Task::none()
+            }
+            Message::AccentPickerToggle => {
+                if self.accent_picker.is_some() {
+                    self.accent_picker = None;
+                } else {
+                    let c = chosen_accent(&self.settings);
+                    let [r, g, b, _] = c.into_rgba8();
+                    self.accent_picker = Some(ui::color_picker::State::from_rgb([r, g, b]));
+                }
+                Task::none()
+            }
+            Message::AccentPickerAction(action) => {
+                let Some(picker) = self.accent_picker.as_mut() else {
+                    return Task::none();
+                };
+                match picker.apply(action) {
+                    ui::color_picker::Outcome::None => Task::none(),
+                    ui::color_picker::Outcome::Preview(rgb) => {
+                        let hex = ui::color_picker::format_hex(rgb);
+                        self.settings.accent_color = Some(hex);
+                        self.refresh_theme();
+                        Task::none()
+                    }
+                    ui::color_picker::Outcome::Commit(rgb) => {
+                        let hex = ui::color_picker::format_hex(rgb);
+                        self.settings.accent_color = Some(hex.clone());
+                        self.settings
+                            .custom_swatches
+                            .insert("accent".to_owned(), hex.clone());
+                        push_recent_color(&mut self.settings.recent_colors, hex);
+                        self.save_settings();
+                        self.refresh_theme();
+                        Task::none()
+                    }
+                    ui::color_picker::Outcome::StartEyedropper => {
+                        #[cfg(target_os = "macos")]
+                        {
+                            let rx = prev::color_sampler_macos::start_sample();
+                            Task::perform(
+                                async move { rx.await.ok().flatten() },
+                                Message::AccentEyedropperPicked,
+                            )
+                        }
+                        #[cfg(not(target_os = "macos"))]
+                        {
+                            Task::none()
+                        }
+                    }
+                    ui::color_picker::Outcome::RestoreDefaults => {
+                        self.settings.palette_overrides.remove("accent");
+                        self.save_settings();
+                        Task::none()
+                    }
+                }
+            }
+            Message::AccentEyedropperPicked(picked) => {
+                if let Some(picker) = self.accent_picker.as_mut() {
+                    picker.sampling = false;
+                    if let Some(rgb) = picked {
+                        picker.set_rgb(rgb);
+                        let hex = ui::color_picker::format_hex(rgb);
+                        self.settings.accent_color = Some(hex.clone());
+                        self.settings
+                            .custom_swatches
+                            .insert("accent".to_owned(), hex.clone());
+                        push_recent_color(&mut self.settings.recent_colors, hex);
+                        self.save_settings();
+                        self.refresh_theme();
+                    }
+                }
+                Task::none()
+            }
             Message::ColorChoiceSelected(choice) => {
+                if choice != settings::ColorChoice::Custom {
+                    self.accent_picker = None;
+                }
                 self.settings.set_color_choice(choice);
                 self.save_settings();
                 self.refresh_theme();
@@ -4320,8 +4729,94 @@ impl Prev {
             .iter_mut()
             .find(|(_, window)| window.surface == Some(surface))
         else {
+            if matches!(event, DragEvent::Left { .. } | DragEvent::Dropped { .. }) {
+                prev::dnd::clear_surface_drag(surface);
+            }
             return Task::none();
         };
+        // When `File -> Combine Files…` is open on this window, drags feed
+        // straight into the Combine list instead of the document behind it.
+        if self
+            .combine_dialog
+            .as_ref()
+            .is_some_and(|d| d.window == Some(id))
+        {
+            let dialog_id = self.combine_dialog.as_ref().unwrap().id;
+            let busy = self.combine_dialog.as_ref().unwrap().is_busy();
+            window.drag_hover = false;
+            if let Content::Document(Document { pdf: Some(pdf), .. }) =
+                &mut window.tabs[window.active].content
+            {
+                pdf.drag_over(None);
+            }
+            match event {
+                DragEvent::Entered { accepted, .. } => {
+                    window.drag_accepted = accepted;
+                    if let Some(dialog) = self.combine_dialog.as_mut() {
+                        dialog.drag_hover = accepted && !busy;
+                    }
+                    return Task::none();
+                }
+                DragEvent::Moved { .. } => {
+                    if let Some(dialog) = self.combine_dialog.as_mut() {
+                        dialog.drag_hover = window.drag_accepted && !busy;
+                    }
+                    return Task::none();
+                }
+                DragEvent::Left { .. } => {
+                    window.drag_accepted = false;
+                    prev::dnd::clear_surface_drag(surface);
+                    if let Some(dialog) = self.combine_dialog.as_mut() {
+                        dialog.drag_hover = false;
+                    }
+                    return Task::none();
+                }
+                DragEvent::Dropped {
+                    mime, data, action, ..
+                } => {
+                    window.drag_accepted = false;
+                    prev::dnd::clear_surface_drag(surface);
+                    if let Some(dialog) = self.combine_dialog.as_mut() {
+                        dialog.drag_hover = false;
+                    }
+                    if action == prev::drag::Action::Move
+                        && let Some(origin) = self.drag_origin
+                        && let Some(src) = self.pdf_mut(origin)
+                    {
+                        src.cancel_outgoing_move();
+                    }
+                    if !busy {
+                        if mime == prev::dnd::URI_LIST_MIME {
+                            let files: Vec<PathBuf> =
+                                prev::dnd::parse_uri_list(&String::from_utf8_lossy(&data))
+                                    .iter()
+                                    .filter_map(|uri| dialog::file_uri_to_path(uri))
+                                    .collect();
+                            if !files.is_empty() {
+                                return self.update_combine(
+                                    combine_ui::CombineMessage::FilesPicked(dialog_id, Ok(files)),
+                                );
+                            }
+                            return self.update_combine(combine_ui::CombineMessage::DropError(
+                                dialog_id,
+                                "Only PDF files and images can be combined.".to_owned(),
+                            ));
+                        } else if mime == "application/pdf" && !data.is_empty() {
+                            return self.update_combine(combine_ui::CombineMessage::AddPdfBytes(
+                                dialog_id, data,
+                            ));
+                        } else {
+                            return self.update_combine(combine_ui::CombineMessage::DropError(
+                                dialog_id,
+                                "Only PDF files and images can be combined.".to_owned(),
+                            ));
+                        }
+                    }
+                    return Task::none();
+                }
+                DragEvent::SourceEnded { .. } => return Task::none(),
+            }
+        }
         let on_strip = match &event {
             DragEvent::Entered { x, y, .. }
             | DragEvent::Moved { x, y, .. }
@@ -4336,6 +4831,7 @@ impl Prev {
         };
         let doc = window.active_tab().id;
         let settings_open = window.settings_open;
+        let drag_info = prev::dnd::dragging_info_for(surface);
         let pdf = match &mut window.tabs[window.active].content {
             Content::Document(Document { pdf: Some(pdf), .. }) if !settings_open => Some(pdf),
             _ => None,
@@ -4347,20 +4843,28 @@ impl Prev {
                 let accepted = accepted && !renaming && !on_strip;
                 window.drag_hover = accepted;
                 if let Some(pdf) = pdf {
-                    pdf.drag_over(accepted.then_some((x as f32, y as f32)));
+                    let task = pdf
+                        .drag_over_with_info(accepted.then_some((x as f32, y as f32)), drag_info);
+                    return task.map(move |message| Message::Pdf(doc, message));
                 }
             }
             DragEvent::Left { .. } => {
                 window.drag_accepted = false;
                 window.drag_hover = false;
+                prev::dnd::clear_surface_drag(surface);
                 if let Some(pdf) = pdf {
-                    pdf.drag_over(None);
+                    let task = pdf.drag_over_with_info(None, drag_info);
+                    return task.map(move |message| Message::Pdf(doc, message));
                 }
             }
             DragEvent::Moved { x, y, .. } => {
                 window.drag_hover = window.drag_accepted && !renaming && !on_strip;
                 if let Some(pdf) = pdf {
-                    pdf.drag_over(window.drag_hover.then_some((x as f32, y as f32)));
+                    let task = pdf.drag_over_with_info(
+                        window.drag_hover.then_some((x as f32, y as f32)),
+                        drag_info,
+                    );
+                    return task.map(move |message| Message::Pdf(doc, message));
                 }
             }
             DragEvent::Dropped {
@@ -4373,6 +4877,19 @@ impl Prev {
             } => {
                 window.drag_accepted = false;
                 window.drag_hover = false;
+                let (x, y) = (x as f32, y as f32);
+                let to_panel = self.control || prev::dnd::control_held();
+                let drop_target = if !renaming && !on_strip && !settings_open {
+                    pdf.map_or(pdf_window::DropTarget::Default, |pdf| {
+                        pdf.take_drop_target(x, y, to_panel)
+                    })
+                } else {
+                    if let Some(pdf) = pdf {
+                        pdf.drag_over(None);
+                    }
+                    pdf_window::DropTarget::Default
+                };
+                prev::dnd::clear_surface_drag(surface);
                 if renaming || on_strip || settings_open {
                     if action == prev::drag::Action::Move
                         && let Some(origin) = self.drag_origin
@@ -4396,13 +4913,19 @@ impl Prev {
                     }
                     return Task::none();
                 }
-                let (x, y) = (x as f32, y as f32);
-                let to_panel = self.control || prev::dnd::control_held();
                 // The private page payload is already PDF bytes. Accept or
                 // reject it before SourceEnded can remove its source pages.
-                if mime == prev::paste::PAGES_TYPE {
+                if mime == prev::paste::PAGES_TYPE || mime == "application/pdf" {
                     let dropped = prev::drag::decode(&mime, data);
-                    return self.drop_in(doc, x, y, action, dropped, to_panel);
+                    return self.drop_in_targeted(
+                        doc,
+                        x,
+                        y,
+                        action,
+                        dropped,
+                        to_panel,
+                        drop_target,
+                    );
                 }
                 // Pictures joining an image window's images need files.
                 let as_file = match &window.active_tab().content {
@@ -4421,13 +4944,14 @@ impl Prev {
                         }
                     }),
                     move |dropped| {
-                        Message::DropDecoded(
+                        Message::DropDecodedTargeted(
                             doc,
                             x,
                             y,
                             action,
                             dropped.unwrap_or(prev::drag::Dropped::Nothing),
                             to_panel,
+                            drop_target,
                         )
                     },
                 );
@@ -4446,6 +4970,28 @@ impl Prev {
         action: prev::drag::Action,
         dropped: prev::drag::Dropped,
         to_panel: bool,
+    ) -> Task<Message> {
+        self.drop_in_targeted(
+            doc,
+            x,
+            y,
+            action,
+            dropped,
+            to_panel,
+            pdf_window::DropTarget::Default,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn drop_in_targeted(
+        &mut self,
+        doc: DocId,
+        x: f32,
+        y: f32,
+        action: prev::drag::Action,
+        dropped: prev::drag::Dropped,
+        to_panel: bool,
+        target: pdf_window::DropTarget,
     ) -> Task<Message> {
         let is_page_move =
             action == prev::drag::Action::Move && matches!(dropped, prev::drag::Dropped::Pages(_));
@@ -4473,7 +5019,8 @@ impl Prev {
         let from_here = self.drag_origin == Some(doc);
         let (task, files, accepted) = match &mut self.tab_mut(doc).unwrap().content {
             Content::Document(Document { pdf: Some(pdf), .. }) => {
-                let (task, files, accepted) = pdf.drop_in_checked(x, y, dropped, action, to_panel);
+                let (task, files, accepted) =
+                    pdf.drop_in_with_target(x, y, dropped, action, to_panel, target);
                 (
                     task.map(move |message| Message::Pdf(doc, message)),
                     files,
@@ -4511,8 +5058,17 @@ impl Prev {
             src.cancel_outgoing_move();
         }
         // Updates that start drags or change windows run as usual.
+        let from_pdf_drop = matches!(
+            self.tab(doc).map(|t| &t.content),
+            Some(Content::Document(Document { pdf: Some(_), .. }))
+        );
         let after = self.with_pdf(doc, |_| Task::none());
-        Task::batch([task, after, self.open_from(files, OpenFrom::Window(id))])
+        let open_from = if from_pdf_drop {
+            OpenFrom::NewTab(id)
+        } else {
+            OpenFrom::Window(id)
+        };
+        Task::batch([task, after, self.open_from(files, open_from)])
     }
 
     /// Answers a call on the control channel. The tools come in later;
@@ -4655,6 +5211,14 @@ impl Prev {
         }
         if action == Action::Escape
             && self
+                .combine_dialog
+                .as_ref()
+                .is_some_and(|d| d.window == Some(window))
+        {
+            return self.update_combine(combine_ui::CombineMessage::Close);
+        }
+        if action == Action::Escape
+            && self
                 .windows
                 .get(&window)
                 .is_some_and(|window| window.settings_open)
@@ -4720,6 +5284,7 @@ impl Prev {
                     Message::DialogFinished(from, id, result)
                 })
             }
+            Action::CombineFiles => self.open_combine_dialog(window_id),
             Action::NewWindow => self.new_start_window(),
             Action::CloseWindow => self.begin_tab_close(id, false),
             Action::CloseWholeWindow => self.begin_close(window_id, None),
@@ -4812,6 +5377,7 @@ impl Prev {
                         zoom: ready,
                         inspector: ready,
                         slideshow: ready,
+                        laser_pointer: ready && !pdf.markup_bar_shown(),
                         customize_toolbar: pdf.can_customize_toolbar(),
                         history: ready,
                         pages: ready,
@@ -4820,6 +5386,8 @@ impl Prev {
                         markup: ready,
                         rotate: ready,
                         crop: pdf.can_crop(),
+                        insert_pages: ready,
+                        recognize_text: ready,
                         adjust_color: false,
                         tips: ready,
                     }
@@ -5242,6 +5810,11 @@ impl Prev {
         let drop = if window.drag_hover && !window.settings_open {
             if matches!(tab.content, Content::Start(_)) {
                 start::drop_ring(self.recent().is_empty())
+            } else if matches!(
+                &tab.content,
+                Content::Document(Document { pdf: Some(pdf), .. }) if pdf.has_canvas_drop_overlay()
+            ) {
+                full()
             } else {
                 drop_highlight()
             }
@@ -5253,6 +5826,21 @@ impl Prev {
         } else {
             full()
         };
+        #[cfg(target_os = "macos")]
+        let share_customizer_open = window.share_customizer_open;
+        #[cfg(not(target_os = "macos"))]
+        let share_customizer_open = false;
+        #[cfg(target_os = "macos")]
+        let share_customizer = if window.share_customizer_open {
+            self.share_customizer_dialog(id)
+        } else {
+            full()
+        };
+        #[cfg(not(target_os = "macos"))]
+        let share_customizer = full();
+        let combine = self.combine_dialog_view(id);
+        let combine_open = combine.is_some();
+        let combine_layer = combine.unwrap_or_else(full);
         // The panel keeps its side in every language, as the inspector does.
         let body = match beside {
             Some(panel) => iced::widget::row![body, panel].into(),
@@ -5286,10 +5874,19 @@ impl Prev {
             body,
         );
         let prompt = self.agent_prompt(id);
-        let body = ui::bound::Bound::new((), body)
-            .block_keyboard(window.settings_open || prompt.is_some());
+        let body = ui::bound::Bound::new((), body).block_keyboard(
+            window.settings_open || share_customizer_open || combine_open || prompt.is_some(),
+        );
         let prompt = prompt.unwrap_or_else(full);
-        ui::smooth::smooth(stack![Element::from(body), notice, drop, settings, prompt])
+        ui::smooth::smooth(stack![
+            Element::from(body),
+            notice,
+            drop,
+            settings,
+            share_customizer,
+            combine_layer,
+            prompt
+        ])
     }
 
     fn document_keyboard_available(&self, doc: DocId) -> bool {
@@ -5701,19 +6298,67 @@ fn chosen_accent(settings: &Settings) -> Color {
 
 use ui::appearance::{color_to_hex, hex_to_color};
 
+/// Prepends `hex` to the shared recent custom colors list (up to 8 entries, no duplicates).
+fn push_recent_color(recent: &mut Vec<String>, hex: String) {
+    recent.retain(|entry| !entry.eq_ignore_ascii_case(&hex));
+    recent.insert(0, hex);
+    recent.truncate(8);
+}
+
+impl Prev {
+    fn color_prefs(&self) -> pdf_window::ColorPrefs {
+        pdf_window::ColorPrefs {
+            recent_colors: self.settings.recent_colors.clone(),
+            custom_swatches: self.settings.custom_swatches.clone(),
+            palette_overrides: self.settings.palette_overrides.clone(),
+        }
+    }
+
+    fn broadcast_color_prefs(&mut self) {
+        let prefs = self.color_prefs();
+        for tab in self
+            .windows
+            .values_mut()
+            .flat_map(|window| &mut window.tabs)
+        {
+            if let Content::Document(document) = &mut tab.content {
+                if let Some(pdf) = &mut document.pdf {
+                    pdf.set_color_prefs(prefs.clone());
+                }
+                if let Some(images) = &mut document.images {
+                    images.set_color_prefs(prefs.clone());
+                }
+            }
+        }
+    }
+}
+
 /// A round button that picks `color` for the scheme, ringed when chosen.
-fn accent_swatch<'a>(color: Color, selected: bool) -> Element<'a, Message> {
+fn accent_swatch<'a>(
+    index: usize,
+    color: Color,
+    selected: bool,
+    replace_target: bool,
+) -> Element<'a, Message> {
     let dot = container(space().width(24).height(24)).style(move |theme: &Theme| {
         let scheme = ui::Scheme::of(theme);
         iced::widget::container::Style {
             background: Some(color.into()),
             border: iced::Border {
-                color: if selected {
+                color: if replace_target {
+                    scheme.primary
+                } else if selected {
                     scheme.on_surface
                 } else {
                     scheme.outline_variant
                 },
-                width: if selected { 3.0 } else { 1.0 },
+                width: if replace_target {
+                    2.0
+                } else if selected {
+                    3.0
+                } else {
+                    1.0
+                },
                 radius: ui::shape::FULL.into(),
             },
             ..Default::default()
@@ -5723,8 +6368,8 @@ fn accent_swatch<'a>(color: Color, selected: bool) -> Element<'a, Message> {
     component::tip(
         button::custom(ButtonKind::Standard, dot)
             .size(button::Size::ExtraSmall)
-            .width(36)
-            .on_press(Message::AccentPicked(hex.clone())),
+            .width(32)
+            .on_press(Message::AccentSlotClicked(index, hex.clone())),
         hex,
     )
 }

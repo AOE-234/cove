@@ -137,7 +137,7 @@ fn title_note(app: &mut App) {
     send(
         app,
         Pdf::Edit(EditMessage::NoteTitle(
-            "Section 2 question: check part (b)".into(),
+            "Hepcidin question: check part (b)".into(),
         )),
     );
     send(app, Pdf::Edit(EditMessage::CommitText));
@@ -148,16 +148,16 @@ fn title_note(app: &mut App) {
 fn cove_05_pkg_b_titled_note_can_be_deleted_in_place_and_undone() {
     let mut app = cove_05_pkg_a::notes();
     title_note(&mut app);
-    assert!(label_bounds(&mut app, "Section 2 question: check part (b)").is_some());
+    assert!(label_bounds(&mut app, "Hepcidin question: check part (b)").is_some());
     assert!(label_bounds(&mut app, "Clear All…").is_some());
     let view = app.pdf().viewer().unwrap().view;
     send(&mut app, Pdf::DeleteNote(0, "note-a".into()));
     finish(&mut app);
     assert_eq!(app.pdf().viewer().unwrap().view, view);
-    assert!(label_bounds(&mut app, "Section 2 question: check part (b)").is_none());
+    assert!(label_bounds(&mut app, "Hepcidin question: check part (b)").is_none());
     app.shortcut(Action::Undo);
     finish(&mut app);
-    assert!(label_bounds(&mut app, "Section 2 question: check part (b)").is_some());
+    assert!(label_bounds(&mut app, "Hepcidin question: check part (b)").is_some());
     assert_eq!(app.pdf().viewer().unwrap().view, view);
 }
 
@@ -359,7 +359,7 @@ fn cove_05_pkg_b_retina_previews() {
             .as_ref()
             .unwrap()
             .title,
-        "Section 2 question: check part (b)"
+        "Hepcidin question: check part (b)"
     );
     notes.pointer = mouse::Cursor::Unavailable;
     notes.mouse(mouse::Event::CursorLeft);
@@ -398,7 +398,7 @@ fn cove_05_pkg_b_retina_previews() {
 <plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.google.Chrome.app.gmail-test</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleName</key><string>Gmail</string></dict></plist>"#).unwrap();
     settings.prev.settings.share_apps = vec![
         gmail,
-        PathBuf::from("/Applications/ChatGPT.app"),
+        PathBuf::from("/Applications/Notes.app"),
         PathBuf::from("/Applications/Google Chrome.app"),
         settings._dir.path().join("Removed.app"),
     ];

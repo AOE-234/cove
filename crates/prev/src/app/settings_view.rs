@@ -165,11 +165,11 @@ impl Prev {
                 ui::styled(error, Type::BodyMedium).style(style::error_text),
             ));
         }
-        let version = "0.9";
+        let version = "0.10";
         let build = prev::fl!(
             "settings-version",
             version = version,
-            build = concat!("Build 9 · ", env!("COVE_BUILT_DATE"))
+            build = concat!("Build 10 · ", env!("COVE_BUILT_DATE"))
         );
         let footer = container(ui::styled(build, Type::BodySmall).style(style::on_surface_variant))
             .padding(iced::Padding {
@@ -234,6 +234,15 @@ impl Prev {
                 choice(prev::fl!("settings-open-files-windows"), false),
             ]
             .spacing(8),
+            component::section("Reading & Text"),
+            iced::widget::checkbox(self.settings.live_text_ocr)
+                .label("Recognize text in scanned pages")
+                .on_toggle(Message::LiveTextOcrToggled)
+                .style(style::checkbox),
+            iced::widget::checkbox(self.settings.selection_pill)
+                .label("Show quick actions over selected text")
+                .on_toggle(Message::SelectionPillToggled)
+                .style(style::checkbox),
             component::section(prev::fl!("settings-language")),
             self.language_field(),
             component::section(prev::fl!("settings-input-language")),
@@ -253,75 +262,359 @@ impl Prev {
 
     #[cfg(target_os = "macos")]
     fn share_settings(&self, id: window::Id) -> Element<'_, Message> {
-        use prev::share_macos::{AppKind, app_kind, app_name};
-        let mut items = column![
-            component::section(prev::fl!("settings-share-menu")),
-            ui::aligned(
-                ui::styled(prev::fl!("settings-share-note"), Type::BodyMedium)
-                    .style(style::on_surface_variant)
-            ),
+        let row_body = row![
+            column![
+                iced::widget::text(prev::fl!("settings-share-menu"))
+                    .size(13.5)
+                    .style(|theme| iced::widget::text::Style {
+                        color: Some(ui::Scheme::of(theme).on_surface),
+                    }),
+                iced::widget::text(prev::fl!("settings-share-note"))
+                    .size(12)
+                    .style(style::on_surface_variant),
+            ]
+            .spacing(2)
+            .width(Fill),
+            ui::button(Kind::Tonal, prev::fl!("toolbar-customize"))
+                .on_press(Message::OpenShareCustomizer(id)),
         ]
-        .spacing(8);
-        for path in &self.settings.share_apps {
-            let kind = app_kind(path);
-            let present = kind != AppKind::Missing;
-            let icon = iced::widget::lazy((path.clone(), present), |(path, present)| {
-                if *present && let Some(png) = prev::share_macos::app_icon_png(path) {
-                    return Element::from(
-                        iced::widget::image(iced::widget::image::Handle::from_bytes(png))
-                            .width(24)
-                            .height(24),
-                    );
-                }
-                Element::from(
-                    ui::icon::icon(Icon::BrokenImage, 24).style(style::on_surface_variant),
-                )
-            });
-            let name = app_name(path);
-            use iced::widget::text;
-            let detail = match kind {
-                AppKind::Web => Some(prev::fl!("settings-share-web", app = name.as_str())),
-                AppKind::Browser => Some(prev::fl!("settings-share-browser")),
-                AppKind::Missing => Some(prev::fl!("settings-share-missing")),
-                AppKind::Ordinary => None,
+        .spacing(12)
+        .align_y(Center);
+        container(row_body)
+            .id(share_section_id(id))
+            .width(Fill)
+            .into()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn share_customizer_dialog(&self, id: window::Id) -> Element<'_, Message> {
+        use iced::widget::{button, mouse_area, opaque, scrollable, text, toggler};
+        use prev::share_macos::{AppKind, customizer_entries};
+        use prev::ui::reading as bar;
+
+        let entries = customizer_entries(&self.settings.share_apps, &self.settings.share_order);
+        let count = entries.len();
+        let mut list = column![].spacing(4);
+        for (idx, entry) in entries.into_iter().enumerate() {
+            let enabled = !self.settings.share_hidden.iter().any(|h| h == &entry.id);
+            let icon_el: Element<'_, Message> = if let Some(path) = &entry.app_path {
+                let present = entry.present;
+                iced::widget::lazy((path.clone(), present), |(path, present)| {
+                    if *present && let Some(png) = prev::share_macos::app_icon_png(path) {
+                        return Element::from(
+                            iced::widget::image(iced::widget::image::Handle::from_bytes(png))
+                                .width(20)
+                                .height(20),
+                        );
+                    }
+                    Element::from(
+                        ui::icon::icon(Icon::BrokenImage, 20).style(style::on_surface_variant),
+                    )
+                })
+                .into()
+            } else {
+                let sf = entry.sf_symbol.unwrap_or("square.and.arrow.up");
+                container(bar::sf_symbol(
+                    sf,
+                    Icon::OpenInNew,
+                    15.0,
+                    20,
+                    false,
+                    bar::SymbolTint::Ink,
+                ))
+                .center_x(20)
+                .center_y(20)
+                .into()
             };
-            let mut labels = column![text(name).size(13).style(|theme| text::Style {
-                color: Some(ui::Scheme::of(theme).on_surface)
+            let detail = match entry.kind {
+                Some(AppKind::Web) => {
+                    Some(prev::fl!("settings-share-web", app = entry.label.as_str()))
+                }
+                Some(AppKind::Browser) => Some(prev::fl!("settings-share-browser")),
+                Some(AppKind::Missing) => Some(prev::fl!("settings-share-missing")),
+                _ => None,
+            };
+            let mut label_col = column![text(entry.label.clone()).size(13.5).style(|theme| {
+                text::Style {
+                    color: Some(ui::Scheme::of(theme).on_surface),
+                }
             })]
             .width(Fill);
             if let Some(detail) = detail {
-                labels = labels.push(text(detail).size(11.5).style(if present {
+                label_col = label_col.push(text(detail).size(11).style(if entry.present {
                     style::on_surface_variant
                 } else {
                     style::error_text
                 }));
             }
-            items = items.push(
-                row![
-                    icon,
-                    labels,
-                    ui::button(Kind::Text, prev::fl!("settings-share-remove"))
-                        .on_press(Message::RemoveShareApp(path.clone())),
-                ]
-                .spacing(10)
-                .align_y(Center)
-                .height(40),
+            let move_up = bar::hover(
+                button(
+                    container(bar::sf_symbol(
+                        "chevron.up",
+                        Icon::ExpandLess,
+                        10.0,
+                        14,
+                        true,
+                        if idx > 0 {
+                            bar::SymbolTint::Hint
+                        } else {
+                            bar::SymbolTint::Disabled
+                        },
+                    ))
+                    .center_x(20)
+                    .center_y(20),
+                )
+                .width(20)
+                .height(20)
+                .padding(0)
+                .style(|theme, status| bar::choice_style(theme, status, false))
+                .on_press_maybe((idx > 0).then(|| Message::MoveShareEntry(entry.id.clone(), -1))),
+                "Move up".to_owned(),
+            );
+            let move_down = bar::hover(
+                button(
+                    container(bar::sf_symbol(
+                        "chevron.down",
+                        Icon::ExpandMore,
+                        10.0,
+                        14,
+                        true,
+                        if idx + 1 < count {
+                            bar::SymbolTint::Hint
+                        } else {
+                            bar::SymbolTint::Disabled
+                        },
+                    ))
+                    .center_x(20)
+                    .center_y(20),
+                )
+                .width(20)
+                .height(20)
+                .padding(0)
+                .style(|theme, status| bar::choice_style(theme, status, false))
+                .on_press_maybe(
+                    (idx + 1 < count).then(|| Message::MoveShareEntry(entry.id.clone(), 1)),
+                ),
+                "Move down".to_owned(),
+            );
+            let handle = container(bar::sf_symbol(
+                "line.3.horizontal",
+                Icon::Tune,
+                12.0,
+                16,
+                false,
+                bar::SymbolTint::Hint,
+            ))
+            .center_x(18)
+            .center_y(20);
+            let mut r = row![handle, icon_el, label_col, move_up, move_down]
+                .spacing(6)
+                .align_y(Center);
+            if let Some(app_path) = entry.app_path {
+                let remove_btn = bar::hover(
+                    button(
+                        container(bar::sf_symbol(
+                            "minus.circle",
+                            Icon::Close,
+                            15.0,
+                            20,
+                            false,
+                            bar::SymbolTint::Hint,
+                        ))
+                        .center_x(24)
+                        .center_y(24),
+                    )
+                    .width(24)
+                    .height(24)
+                    .padding(0)
+                    .style(|theme, status| bar::choice_style(theme, status, false))
+                    .on_press(Message::RemoveShareApp(app_path)),
+                    prev::fl!("share-remove-app"),
+                );
+                r = r.push(remove_btn);
+            }
+            let entry_id_for_toggle = entry.id.clone();
+            let switch = toggler(enabled)
+                .size(20)
+                .on_toggle(move |on| Message::ToggleShareEntry(entry_id_for_toggle.clone(), on))
+                .style(|theme, status| {
+                    let s = ui::Scheme::of(theme);
+                    let is_toggled = matches!(
+                        status,
+                        toggler::Status::Active { is_toggled: true }
+                            | toggler::Status::Hovered { is_toggled: true }
+                    );
+                    toggler::Style {
+                        background: if is_toggled {
+                            s.filled.into()
+                        } else {
+                            s.tool_sel.into()
+                        },
+                        background_border_width: if is_toggled { 0.0 } else { 1.0 },
+                        background_border_color: s.outline,
+                        foreground: iced::Color::WHITE.into(),
+                        foreground_border_width: 0.0,
+                        foreground_border_color: iced::Color::TRANSPARENT,
+                        border_radius: Some(10.0.into()),
+                        padding_ratio: 0.12,
+                        text_color: None,
+                    }
+                });
+            r = r.push(switch);
+            list = list.push(
+                container(r)
+                    .width(Fill)
+                    .height(40)
+                    .padding([4, 8])
+                    .align_y(Center),
             );
         }
-        container(
-            items
-                .push(
-                    ui::with_icon(Kind::Tonal, Icon::Add, prev::fl!("settings-share-add"))
-                        .on_press(Message::PickShareApps),
-                )
-                .push(ui::aligned(
-                    iced::widget::text(prev::fl!("settings-share-picker-hint"))
-                        .size(11.5)
-                        .style(style::on_surface_variant),
-                )),
+
+        let header = column![
+            text(prev::fl!("share-customize-title"))
+                .size(17)
+                .font(iced::Font {
+                    weight: iced::font::Weight::Semibold,
+                    ..ui::font::TEXT
+                })
+                .style(|theme| text::Style {
+                    color: Some(ui::Scheme::of(theme).on_surface),
+                }),
+            text(prev::fl!("share-customize-hint"))
+                .size(12.5)
+                .style(style::on_surface_variant),
+        ]
+        .spacing(4);
+
+        let add_btn = button(
+            container(
+                row![
+                    bar::sf_symbol("plus", Icon::Add, 13.0, 16, true, bar::SymbolTint::Ink),
+                    text(prev::fl!("share-add-app")).size(13),
+                ]
+                .spacing(6)
+                .align_y(Center),
+            )
+            .center_y(32),
         )
-        .id(share_section_id(id))
-        .width(Fill)
+        .height(32)
+        .padding([0, 12])
+        .on_press(Message::PickShareApps)
+        .style(|theme, status| {
+            let s = ui::Scheme::of(theme);
+            let bg = match status {
+                button::Status::Hovered => s.hover,
+                button::Status::Pressed => s.pressed,
+                _ => iced::Color::TRANSPARENT,
+            };
+            button::Style {
+                background: Some(bg.into()),
+                text_color: s.on_surface,
+                border: iced::border::rounded(8).width(1).color(s.outline),
+                ..button::Style::default()
+            }
+        });
+
+        let restore_btn =
+            button(container(text(prev::fl!("share-restore")).size(12.5)).center_y(32))
+                .height(32)
+                .padding([0, 10])
+                .on_press(Message::RestoreShareDefaults)
+                .style(|theme, status| {
+                    let s = ui::Scheme::of(theme);
+                    let bg = match status {
+                        button::Status::Hovered => s.hover,
+                        button::Status::Pressed => s.pressed,
+                        _ => iced::Color::TRANSPARENT,
+                    };
+                    button::Style {
+                        background: Some(bg.into()),
+                        text_color: s.hint,
+                        border: iced::border::rounded(8),
+                        ..button::Style::default()
+                    }
+                });
+
+        let done_btn = button(
+            container(text(prev::fl!("toolbar-done")).size(13).font(iced::Font {
+                weight: iced::font::Weight::Semibold,
+                ..ui::font::TEXT
+            }))
+            .center_y(32),
+        )
+        .height(32)
+        .padding([0, 16])
+        .on_press(Message::CloseShareCustomizer(id))
+        .style(|theme, status| {
+            let s = ui::Scheme::of(theme);
+            let bg = match status {
+                button::Status::Hovered => s.filled_hover,
+                button::Status::Pressed => s.filled_pressed,
+                _ => s.filled,
+            };
+            button::Style {
+                background: Some(bg.into()),
+                text_color: s.on_filled,
+                border: iced::border::rounded(8),
+                ..button::Style::default()
+            }
+        });
+
+        let footer = container(
+            row![add_btn, space::horizontal(), restore_btn, done_btn]
+                .spacing(8)
+                .align_y(Center),
+        )
+        .height(52)
+        .align_y(Center);
+
+        let divider = || {
+            container(space()).width(Fill).height(1).style(|theme| {
+                container::Style::default().background(ui::Scheme::of(theme).outline_variant)
+            })
+        };
+
+        let sheet = container(
+            column![
+                container(header).padding([18, 20]),
+                divider(),
+                scrollable(container(list).padding([8, 12])).height(Length::Shrink),
+                divider(),
+                container(footer).padding([0, 20]),
+            ]
+            .width(440),
+        )
+        .width(440)
+        .max_height(560)
+        .style(|theme| {
+            let s = ui::Scheme::of(theme);
+            container::Style::default()
+                .background(s.menu)
+                .border(iced::border::rounded(14).width(1).color(s.outline_variant))
+                .shadow(iced::Shadow {
+                    color: iced::Color::from_rgba8(0, 0, 0, if s.dark { 0.45 } else { 0.22 }),
+                    offset: iced::Vector::new(0.0, 12.0),
+                    blur_radius: 32.0,
+                })
+        });
+
+        mouse_area(
+            container(opaque(sheet))
+                .width(Fill)
+                .height(Fill)
+                .center_x(Fill)
+                .center_y(Fill)
+                .style(|theme| {
+                    let dark = ui::Scheme::of(theme).dark;
+                    container::Style::default().background(iced::Color::from_rgba8(
+                        0,
+                        0,
+                        0,
+                        if dark { 0.45 } else { 0.25 },
+                    ))
+                }),
+        )
+        .on_press(Message::CloseShareCustomizer(id))
         .into()
     }
 
@@ -349,12 +642,61 @@ impl Prev {
             (ColorChoice::System, None, None) => prev::fl!("settings-system-accent-none"),
         };
         let chosen = chosen_accent(&self.settings);
+        let chosen_hex = color_to_hex(chosen);
+        let replace_mode = self.accent_picker.as_ref().is_some_and(|p| p.replace_mode);
+        let accent_overrides = self.settings.palette_overrides.get("accent");
+        let custom_dot = self
+            .settings
+            .custom_swatches
+            .get("accent")
+            .and_then(|hex| ui::color_picker::parse_hex(hex));
         let swatches = (colors == ColorChoice::Custom).then(|| {
-            row(ACCENT_SWATCHES
+            let mut items: Vec<Element<'_, Message>> = ACCENT_SWATCHES
                 .iter()
-                .map(|&swatch| accent_swatch(swatch, color_to_hex(swatch) == color_to_hex(chosen))))
-            .spacing(4)
-            .wrap()
+                .enumerate()
+                .map(|(idx, &default_swatch)| {
+                    let swatch = accent_overrides
+                        .and_then(|map| map.get(&idx.to_string()))
+                        .and_then(|hex| ui::color_picker::parse_hex(hex))
+                        .map_or(default_swatch, |[r, g, b]| iced::Color::from_rgb8(r, g, b));
+                    accent_swatch(
+                        idx,
+                        swatch,
+                        color_to_hex(swatch).eq_ignore_ascii_case(&chosen_hex),
+                        replace_mode,
+                    )
+                })
+                .collect();
+            let spectrum_selected = self.accent_picker.is_some()
+                || custom_dot
+                    .map(ui::color_picker::format_hex)
+                    .is_some_and(|hex| hex.eq_ignore_ascii_case(&chosen_hex));
+            items.push(ui::color_picker::spectrum_slot(
+                custom_dot,
+                spectrum_selected,
+                32.0,
+                24.0,
+                Message::AccentPickerToggle,
+            ));
+            let mut block = column![row(items).spacing(4).wrap()].spacing(8);
+            if let Some(picker) = self.accent_picker.as_ref() {
+                block = block.push(ui::color_picker::popover_card(
+                    picker,
+                    &self.settings.recent_colors,
+                    accent_overrides.is_some_and(|m| !m.is_empty()),
+                    true,
+                    Message::AccentPickerAction,
+                ));
+            }
+            let dark = self.theme.extended_palette().is_dark;
+            let derived = ui::Scheme::new(chosen, dark, false).primary;
+            if ui::scheme::oklab_delta_e(chosen, derived) > 0.02 {
+                block = block.push(ui::aligned(
+                    ui::styled(prev::fl!("settings-accent-tuned"), Type::BodySmall)
+                        .style(style::on_surface_variant),
+                ));
+            }
+            block
         });
         let animations_note = if self.system_animations {
             prev::fl!("settings-animations-note")
@@ -1023,6 +1365,7 @@ fn share_section_id(id: window::Id) -> iced::widget::Id {
 }
 
 #[cfg(target_os = "macos")]
+#[allow(dead_code)]
 pub(super) fn scroll_to_share_section(id: window::Id) -> iced::Task<Message> {
     use iced::Rectangle;
     use iced::advanced::widget::operation::{Operation, Outcome, Scrollable};

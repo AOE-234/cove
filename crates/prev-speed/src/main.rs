@@ -19,7 +19,7 @@
 //! prev-speed save DIR OUT             the same edits, saves and exports, written to OUT
 //! ```
 //!
-//! The benchmark uses a display of 3456 × 2234 pixels at 2× (1728 × 1117
+//! The screen is Eli's MacBook's: 3456 × 2234 pixels at 2× (1728 × 1117
 //! points), a full-screen window whose page area is about 1728 × 1070.
 
 mod fixtures;

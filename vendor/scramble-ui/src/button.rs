@@ -710,6 +710,14 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Built<'
             );
         }
         if state.layer.value > 0.001 {
+            // Accent-filled pills darken on hover/press like being pressed
+            // rather than washing white text out with a white tint.
+            let layer_color = match (self.look.kind, self.look.selected) {
+                (Kind::Filled, None | Some(true))
+                | (Kind::Tonal, Some(true))
+                | (Kind::Elevated, Some(true)) => Color::BLACK,
+                _ => colors.content,
+            };
             renderer.fill_quad(
                 Quad {
                     bounds,
@@ -722,7 +730,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Built<'
                 },
                 Background::Color(Color {
                     a: state.layer.value,
-                    ..colors.content
+                    ..layer_color
                 }),
             );
         }

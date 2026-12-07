@@ -4,9 +4,11 @@
 
 mod chrome;
 mod code;
+pub mod edit;
 mod find;
 mod links;
 mod position;
+pub(crate) mod rich;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -56,6 +58,7 @@ const PICTURE: Id = Id::new("markdown-picture");
 #[derive(Debug, Clone)]
 pub enum Message {
     Loaded(Result<String, String>),
+    FileLoaded(PathBuf, Result<String, String>),
     FileChanged,
     LinkClicked(String),
     ImageLoaded(String, Option<Picture>),
@@ -96,10 +99,46 @@ pub enum Message {
     Context(Option<iced::Point>),
     LinkContext(String),
     CodeContext(String),
+    RichContext {
+        source: String,
+        kind: rich::RichKind,
+        code_index: Option<usize>,
+    },
+    RichReady(rich::RichKey, rich::RichOutput),
+    ToggleMermaidSource(usize),
     LinkHovered(usize, Option<String>),
     CopyLink(String),
     TextSelected(Option<chrome::Selection>),
+    RightClickWord {
+        block: usize,
+        offset: usize,
+        plain: String,
+    },
+    SearchSelected,
     CopySelected,
+    PillCopy,
+    PillCopiedDone(u64),
+    ShiftHeld(bool),
+    CommandHeld(bool),
+    TogglePan,
+    SetPanMode(bool),
+    PanBy(f32, f32),
+    Back,
+    Forward,
+    HistoryMenu(Option<bool>),
+    JumpHistory(bool, usize),
+    ToggleEdit,
+    SetEditPane(edit::EditPane),
+    EditAction(iced::widget::text_editor::Action),
+    SaveEdit,
+    SaveFinished(edit::SaveOutcome),
+    SaveAsCopy,
+    SaveAsCopyChosen(Result<Option<PathBuf>, String>),
+    SaveAsCopyFinished(edit::SaveCopyOutcome),
+    ShowTheirVersion(bool),
+    KeepEditing,
+    DismissConflict,
+    LeaveDecision(LeaveChoice),
     #[cfg(target_os = "macos")]
     LookUpSelected,
     #[cfg(target_os = "macos")]
@@ -160,10 +199,25 @@ struct ExportChoice {
     open: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeaveChoice {
+    Save,
+    DontSave,
+    Cancel,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct HistoryEntry {
+    pub path: PathBuf,
+    pub label: String,
+    pub scroll_y: f32,
+}
+
 /// Changes the app applies on the window's behalf.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
     OpenPath(PathBuf),
+    CloseConfirmed,
 }
 
 pub struct MarkdownWindow {
@@ -174,6 +228,9 @@ pub struct MarkdownWindow {
     error: Option<String>,
     images: HashMap<String, Picture>,
     images_requested: std::collections::HashSet<String>,
+    rich: HashMap<rich::RichKey, rich::RichOutput>,
+    rich_requested: std::collections::HashSet<rich::RichKey>,
+    rich_show_source: std::collections::HashSet<usize>,
     notice: Option<String>,
     effects: Vec<Effect>,
     watching: Arc<AtomicBool>,
@@ -206,6 +263,11 @@ pub struct MarkdownWindow {
     theme: RefCell<Option<Theme>>,
     /// Matches counted while drawing a picture, which has none marked.
     picture_found: Cell<usize>,
+    selection_pill_enabled: bool,
+    pub(super) back: Vec<HistoryEntry>,
+    pub(super) forward: Vec<HistoryEntry>,
+    pending_scroll_y: Option<f32>,
+    pub(super) edit: edit::EditState,
 }
 
 impl Drop for MarkdownWindow {
@@ -367,6 +429,9 @@ impl MarkdownWindow {
             error: None,
             images: HashMap::new(),
             images_requested: Default::default(),
+            rich: HashMap::new(),
+            rich_requested: Default::default(),
+            rich_show_source: Default::default(),
             notice: None,
             effects: Vec::new(),
             watching: Arc::clone(&watching),
@@ -391,6 +456,11 @@ impl MarkdownWindow {
             export_height: 0.0,
             theme: RefCell::new(None),
             picture_found: Cell::new(0),
+            selection_pill_enabled: true,
+            back: Vec::new(),
+            forward: Vec::new(),
+            pending_scroll_y: None,
+            edit: edit::EditState::default(),
         };
         let load = Task::perform(read(path.clone()), |result| {
             Message::Loaded(result.unwrap_or_else(|_| Err(crate::fl!("markdown-reading-stopped"))))
@@ -404,6 +474,14 @@ impl MarkdownWindow {
     }
 
     pub fn set_pointer_inside(&mut self, _inside: bool) {}
+
+    pub fn dismiss_selection_pill(&mut self) {
+        self.chrome.pill_dismissed = true;
+    }
+
+    pub fn set_selection_pill_enabled(&mut self, enabled: bool) {
+        self.selection_pill_enabled = enabled;
+    }
 
     pub fn set_reading_preferences(&mut self, size: u8, full: bool) {
         self.font_size = size.clamp(10, 40);
@@ -426,6 +504,288 @@ impl MarkdownWindow {
         &self.path
     }
 
+    pub fn has_unsaved_edits(&self) -> bool {
+        self.edit.is_dirty() && !self.edit.discarded_for_close
+    }
+
+    pub fn is_saving(&self) -> bool {
+        self.edit.saving
+    }
+
+    pub fn save_failed(&self) -> bool {
+        self.edit.last_save_failed || self.edit.external_change
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn share_status(&self) -> crate::share_macos::ShareStatus {
+        if self.edit.external_change || self.edit.last_save_failed {
+            return crate::share_macos::ShareStatus {
+                draft: true,
+                ..Default::default()
+            };
+        }
+        if self.edit.saving || self.has_unsaved_edits() {
+            return crate::share_macos::ShareStatus {
+                edited: 1,
+                saved: 0,
+                draft: false,
+                stale: false,
+            };
+        }
+        crate::share_macos::ShareStatus::default()
+    }
+
+    pub fn is_editing(&self) -> bool {
+        self.edit.active
+    }
+
+    /// Called by `app.rs` on Close/Quit: returns `true` if the document can
+    /// close immediately, or `false` after opening the 3-button Save sheet.
+    pub fn request_close(&mut self) -> bool {
+        if !self.has_unsaved_edits() {
+            return true;
+        }
+        self.edit.pending_leave = Some(edit::PendingLeave::Close);
+        false
+    }
+
+    pub(super) fn current_heading_title(&self) -> Option<String> {
+        let current = self.geometry.y + self.geometry.viewport * 0.25;
+        let headings: Vec<_> = self.headings().collect();
+        headings
+            .iter()
+            .rev()
+            .find(|(i, _, _)| {
+                self.geometry
+                    .blocks
+                    .get(*i)
+                    .copied()
+                    .flatten()
+                    .is_some_and(|(top, _)| top <= current)
+            })
+            .or_else(|| headings.first())
+            .map(|(_, _, title)| title.clone())
+    }
+
+    pub(super) fn push_history(&mut self) {
+        let file = self
+            .path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("Markdown")
+            .to_owned();
+        let label = match self.current_heading_title() {
+            Some(heading) if !heading.trim().is_empty() => format!("{file} — {heading}"),
+            _ => file,
+        };
+        let entry = HistoryEntry {
+            path: self.path.clone(),
+            label,
+            scroll_y: self.geometry.y,
+        };
+        if self.back.last().is_some_and(|last| {
+            last.path == entry.path && (last.scroll_y - entry.scroll_y).abs() < 4.0
+        }) {
+            return;
+        }
+        self.back.push(entry);
+        if self.back.len() > 50 {
+            self.back.remove(0);
+        }
+        self.forward.clear();
+    }
+
+    fn current_history_entry(&self) -> HistoryEntry {
+        let file = self
+            .path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("Markdown")
+            .to_owned();
+        let label = match self.current_heading_title() {
+            Some(heading) if !heading.trim().is_empty() => format!("{file} — {heading}"),
+            _ => file,
+        };
+        HistoryEntry {
+            path: self.path.clone(),
+            label,
+            scroll_y: self.geometry.y,
+        }
+    }
+
+    fn navigate_to_entry(&mut self, entry: HistoryEntry) -> Task<Message> {
+        self.chrome.history_menu = None;
+        self.chrome.context = None;
+        if prev_store::paths::canonical(&entry.path) == prev_store::paths::canonical(&self.path) {
+            return self.to_y(entry.scroll_y);
+        }
+        self.switch_file(entry.path, Some(entry.scroll_y))
+    }
+
+    fn switch_file(&mut self, path: PathBuf, scroll_y: Option<f32>) -> Task<Message> {
+        self.watching.store(false, Ordering::Relaxed);
+        self.watching = Arc::new(AtomicBool::new(true));
+        self.path = path.clone();
+        self.pending_scroll_y = scroll_y;
+        self.chrome.name = None;
+        self.chrome.selection = None;
+        self.chrome.hovered_link = None;
+        // Clear the departing document's parsed items, source, and export state
+        // immediately so a missing or unreadable destination can never export
+        // or show the previous document's content.
+        self.source.clear();
+        self.items.clear();
+        self.blocks.clear();
+        self.counts = (0, 0);
+        self.highlights.clear();
+        self.rich.clear();
+        self.rich_requested.clear();
+        self.rich_show_source.clear();
+        self.images.clear();
+        self.images_requested.clear();
+        self.export = None;
+        self.error = None;
+        self.edit.active = false;
+        self.edit.reset_from_disk("", None);
+        self.edit.pending_leave = None;
+        self.edit.finish_leave_after_save = false;
+        self.edit.discarded_for_close = false;
+        let expected_path = path.clone();
+        let load = Task::perform(read(path.clone()), move |result| {
+            Message::FileLoaded(
+                expected_path,
+                result.unwrap_or_else(|_| Err(crate::fl!("markdown-reading-stopped"))),
+            )
+        });
+        let changes = Task::run(watch(path, Arc::clone(&self.watching)), |()| {
+            Message::FileChanged
+        });
+        Task::batch([load, changes])
+    }
+
+    fn execute_history_back(&mut self) -> Task<Message> {
+        let Some(target) = self.back.pop() else {
+            return Task::none();
+        };
+        let here = self.current_history_entry();
+        self.forward.push(here);
+        self.navigate_to_entry(target)
+    }
+
+    fn execute_history_forward(&mut self) -> Task<Message> {
+        let Some(target) = self.forward.pop() else {
+            return Task::none();
+        };
+        let here = self.current_history_entry();
+        self.back.push(here);
+        self.navigate_to_entry(target)
+    }
+
+    fn execute_jump_history(&mut self, is_back: bool, index: usize) -> Task<Message> {
+        self.chrome.history_menu = None;
+        let here = self.current_history_entry();
+        if is_back {
+            if index >= self.back.len() {
+                return Task::none();
+            }
+            let target = self.back.remove(index);
+            let tail: Vec<_> = self.back.drain(index..).collect();
+            self.forward.push(here);
+            for entry in tail.into_iter().rev() {
+                self.forward.push(entry);
+            }
+            self.navigate_to_entry(target)
+        } else {
+            if index >= self.forward.len() {
+                return Task::none();
+            }
+            let target = self.forward.remove(index);
+            let tail: Vec<_> = self.forward.drain(index..).collect();
+            self.back.push(here);
+            for entry in tail.into_iter().rev() {
+                self.back.push(entry);
+            }
+            self.navigate_to_entry(target)
+        }
+    }
+
+    fn perform_pending_leave(&mut self, leave: edit::PendingLeave) -> Task<Message> {
+        match leave {
+            edit::PendingLeave::Close => {
+                self.effects.push(Effect::CloseConfirmed);
+                Task::none()
+            }
+            edit::PendingLeave::FollowLink(path) => {
+                self.push_history();
+                self.switch_file(path, Some(0.0))
+            }
+            edit::PendingLeave::HistoryBack => self.execute_history_back(),
+            edit::PendingLeave::HistoryForward => self.execute_history_forward(),
+            edit::PendingLeave::JumpHistory(is_back, index) => {
+                self.execute_jump_history(is_back, index)
+            }
+        }
+    }
+
+    fn sync_preview_from_buffer(&mut self) -> Task<Message> {
+        let text = self.edit.current_text();
+        self.items = markdown::parse(&text).collect();
+        self.blocks.resize_with(self.items.len(), Id::unique);
+        self.source = text;
+        self.counts = (
+            self.source.split_whitespace().count(),
+            self.source.lines().count(),
+        );
+        self.highlights.clear();
+        self.request_all_rich()
+    }
+
+    fn start_save(&mut self) -> Task<Message> {
+        if self.edit.saving {
+            return Task::none();
+        }
+        let text = self.edit.current_text();
+        let path = self.path.clone();
+        let identity = self.edit.disk_identity.clone();
+        let expected_saved = self.edit.saved_text.clone();
+        self.edit.saving = true;
+        self.edit.last_save_failed = false;
+        self.edit.conflict_sheet = false;
+        self.edit.confirm_show_theirs = false;
+        Task::perform(
+            crate::image::editor::spawn(move || {
+                edit::atomic_save_markdown(&path, &text, identity.as_ref(), &expected_saved)
+            }),
+            |res| {
+                Message::SaveFinished(
+                    res.unwrap_or_else(|_| {
+                        edit::SaveOutcome::Failed("Save interrupted".to_owned())
+                    }),
+                )
+            },
+        )
+    }
+
+    fn jump_to_anchor(&mut self, fragment: &str) -> Task<Message> {
+        let wanted = edit::slugify_heading(fragment);
+        if wanted.is_empty() {
+            return Task::none();
+        }
+        let target = self
+            .headings()
+            .find(|(_, _, title)| edit::slugify_heading(title) == wanted)
+            .map(|(idx, _, _)| idx);
+        if let Some(idx) = target {
+            self.update(Message::JumpTo(idx))
+        } else {
+            Task::none()
+        }
+    }
+
+    pub fn pan_mode(&self) -> bool {
+        self.chrome.pan_mode
+    }
+
     fn zoom(&self) -> f32 {
         f32::from(self.font_size) / f32::from(NORMAL_SIZE)
     }
@@ -437,18 +797,84 @@ impl MarkdownWindow {
         }
         let anchor = self.geometry.anchor();
         self.font_size = size;
-        self.restore(anchor)
+        let rich_task = self.request_all_rich();
+        let restore = self.restore(anchor);
+        Task::batch([rich_task, restore])
+    }
+
+    fn current_dark(&self) -> bool {
+        self.theme
+            .borrow()
+            .as_ref()
+            .is_some_and(|theme| ui::Scheme::of(theme).dark)
+    }
+
+    fn request_all_rich(&mut self) -> Task<Message> {
+        let dark = self.current_dark();
+        let mut keys = Vec::new();
+        // Queue active theme first so visible diagrams & math appear right away,
+        // then queue the opposite theme so Light/Dark switches have zero flicker.
+        rich::collect_keys(&self.items, dark, self.font_size, &mut keys);
+        rich::collect_keys(&self.items, !dark, self.font_size, &mut keys);
+        let pending: Vec<rich::RichKey> = keys
+            .into_iter()
+            .filter(|key| !self.rich.contains_key(key) && self.rich_requested.insert(key.clone()))
+            .collect();
+        if pending.is_empty() {
+            return Task::none();
+        }
+        let (sender, receiver) = mpsc::unbounded();
+        let _ = std::thread::Builder::new()
+            .name("prev-markdown-rich".into())
+            .spawn(move || {
+                for key in pending {
+                    let output = rich::render_rich(&key);
+                    if sender.unbounded_send((key, output)).is_err() {
+                        break;
+                    }
+                }
+            });
+        Task::run(receiver, |(key, output)| Message::RichReady(key, output))
+    }
+
+    /// Synchronously renders any diagrams or display equations not yet cached
+    /// for `dark` and the current font size (used by Print and Export).
+    fn missing_rich_sync(&self, dark: bool) -> HashMap<rich::RichKey, rich::RichOutput> {
+        let mut keys = Vec::new();
+        rich::collect_keys(&self.items, dark, self.font_size, &mut keys);
+        let mut extra = HashMap::new();
+        for key in keys {
+            if !self.rich.contains_key(&key) && !extra.contains_key(&key) {
+                let output = rich::render_rich(&key);
+                extra.insert(key, output);
+            }
+        }
+        extra
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             #[cfg(target_os = "macos")]
             Message::OpenReadingAssistant => Task::none(),
+            Message::FileLoaded(path, result) => {
+                if prev_store::paths::canonical(&path) != prev_store::paths::canonical(&self.path) {
+                    return Task::none();
+                }
+                self.update(Message::Loaded(result))
+            }
             Message::Loaded(Ok(source)) => {
+                let disk_id = file_signature(&self.path);
+                let preserve_unsaved = self.edit.is_dirty() && !self.edit.confirm_show_theirs;
+                if preserve_unsaved {
+                    // File changed on disk while Eli has unsaved edits: NEVER overwrite buffer!
+                    self.edit.external_change = true;
+                    return Task::none();
+                }
                 let anchor = self.geometry.anchor();
                 let old = anchor.block.and_then(|(index, _)| self.item_key(index));
                 self.items = markdown::parse(&source).collect();
                 self.blocks.resize_with(self.items.len(), Id::unique);
+                self.edit.reset_from_disk(&source, disk_id);
                 self.source = source;
                 self.chrome.selection = None;
                 self.chrome.hovered_link = None;
@@ -459,26 +885,77 @@ impl MarkdownWindow {
                 );
                 self.error = None;
                 self.highlights.clear();
+                self.rich_show_source.clear();
+                self.rich_requested.clear();
                 let mut urls = Vec::new();
                 image_urls(&self.items, &mut urls);
                 // A reload may change images, so load them all again.
                 self.images_requested.clear();
-                let restore = self.restore(anchor);
+                let rich_task = self.request_all_rich();
+                let restore = if let Some(y) = self.pending_scroll_y.take() {
+                    self.to_y(y)
+                } else {
+                    self.restore(anchor)
+                };
                 Task::batch(
                     urls.into_iter()
                         .map(|url| self.request_image(url))
-                        .chain([restore]),
+                        .chain([rich_task, restore]),
                 )
             }
             Message::Loaded(Err(error)) => {
+                if self.edit.is_dirty() {
+                    // Never erase unsaved edits when a background reload or disk
+                    // read fails; flag the external change so the user can save
+                    // or save a copy instead.
+                    if self.edit.confirm_show_theirs {
+                        self.edit.confirm_show_theirs = false;
+                        self.notice = Some(error);
+                    }
+                    self.edit.external_change = true;
+                    return Task::none();
+                }
+                self.source.clear();
+                self.items.clear();
+                self.blocks.clear();
+                self.counts = (0, 0);
+                self.highlights.clear();
+                self.export = None;
+                self.edit.active = false;
+                self.edit.reset_from_disk("", None);
                 self.error = Some(error);
                 Task::none()
             }
-            Message::FileChanged => Task::perform(read(self.path.clone()), |result| {
-                Message::Loaded(
-                    result.unwrap_or_else(|_| Err(crate::fl!("markdown-reading-stopped"))),
-                )
-            }),
+            Message::FileChanged => {
+                if self.edit.saving {
+                    return Task::none();
+                }
+                if self.edit.is_dirty() {
+                    // Do not touch buffer; show banner under edit strip (Opus Spec §4.5).
+                    if file_signature(&self.path) != self.edit.disk_identity {
+                        self.edit.external_change = true;
+                    }
+                    return Task::none();
+                }
+                let expected_path = self.path.clone();
+                Task::perform(read(self.path.clone()), move |result| {
+                    Message::FileLoaded(
+                        expected_path,
+                        result.unwrap_or_else(|_| Err(crate::fl!("markdown-reading-stopped"))),
+                    )
+                })
+            }
+            Message::RichReady(key, output) => {
+                self.rich.insert(key, output);
+                Task::none()
+            }
+            Message::ToggleMermaidSource(index) => {
+                self.chrome.context = None;
+                if !self.rich_show_source.remove(&index) {
+                    self.rich_show_source.insert(index);
+                }
+                Task::none()
+            }
             Message::ImageLoaded(url, picture) => {
                 match picture {
                     Some(picture) => {
@@ -492,13 +969,258 @@ impl MarkdownWindow {
             }
             Message::LinkClicked(url) => {
                 self.chrome.context = None;
+                if let Some(fragment) = url.strip_prefix('#') {
+                    return self.jump_to_anchor(fragment);
+                }
                 match local_target(&self.path, &url) {
                     Some(path) => {
+                        let is_md = path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                            matches!(
+                                e.to_ascii_lowercase().as_str(),
+                                "md" | "markdown" | "mdown" | "mkd"
+                            )
+                        });
+                        if is_md && !self.chrome.command_held {
+                            if self.has_unsaved_edits() {
+                                self.edit.pending_leave =
+                                    Some(edit::PendingLeave::FollowLink(path));
+                                return Task::none();
+                            }
+                            self.push_history();
+                            return self.switch_file(path, Some(0.0));
+                        }
                         self.effects.push(Effect::OpenPath(path));
                         Task::none()
                     }
                     None if url.starts_with('#') => Task::none(),
                     None => Task::perform(portal::open_uri(url), Message::UriOpened),
+                }
+            }
+            Message::Back => {
+                let Some(target) = self.back.last() else {
+                    return Task::none();
+                };
+                let crosses_file = prev_store::paths::canonical(&target.path)
+                    != prev_store::paths::canonical(&self.path);
+                if crosses_file && self.has_unsaved_edits() {
+                    self.edit.pending_leave = Some(edit::PendingLeave::HistoryBack);
+                    return Task::none();
+                }
+                self.execute_history_back()
+            }
+            Message::Forward => {
+                let Some(target) = self.forward.last() else {
+                    return Task::none();
+                };
+                let crosses_file = prev_store::paths::canonical(&target.path)
+                    != prev_store::paths::canonical(&self.path);
+                if crosses_file && self.has_unsaved_edits() {
+                    self.edit.pending_leave = Some(edit::PendingLeave::HistoryForward);
+                    return Task::none();
+                }
+                self.execute_history_forward()
+            }
+            Message::JumpHistory(is_back, index) => {
+                self.chrome.history_menu = None;
+                let target_path = if is_back {
+                    self.back.get(index).map(|e| &e.path)
+                } else {
+                    self.forward.get(index).map(|e| &e.path)
+                };
+                let Some(target_path) = target_path else {
+                    return Task::none();
+                };
+                let crosses_file = prev_store::paths::canonical(target_path)
+                    != prev_store::paths::canonical(&self.path);
+                if crosses_file && self.has_unsaved_edits() {
+                    self.edit.pending_leave = Some(edit::PendingLeave::JumpHistory(is_back, index));
+                    return Task::none();
+                }
+                self.execute_jump_history(is_back, index)
+            }
+            Message::ToggleEdit => {
+                self.chrome.context = None;
+                self.chrome.more = false;
+                if self.edit.active {
+                    self.edit.active = false;
+                    return self.sync_preview_from_buffer();
+                }
+                self.edit.active = true;
+                self.chrome.pan_mode = false;
+                operation::focus(self.edit.editor_id.clone())
+            }
+            Message::SetEditPane(pane) => {
+                self.edit.pane = pane;
+                if pane != edit::EditPane::Source {
+                    return self.sync_preview_from_buffer();
+                }
+                operation::focus(self.edit.editor_id.clone())
+            }
+            Message::EditAction(action) => {
+                if self.edit.perform(action) && self.edit.pane == edit::EditPane::Split {
+                    return self.sync_preview_from_buffer();
+                }
+                Task::none()
+            }
+            Message::SaveEdit => {
+                if !self.edit.is_dirty() {
+                    return Task::none();
+                }
+                self.start_save()
+            }
+            Message::SaveFinished(outcome) => {
+                self.edit.saving = false;
+                match outcome {
+                    edit::SaveOutcome::Saved {
+                        saved_text,
+                        identity,
+                    } => {
+                        self.edit.saved_text = saved_text;
+                        self.edit.disk_identity = Some(identity);
+                        self.edit.external_change = false;
+                        self.edit.last_save_failed = false;
+                        self.edit.conflict_sheet = false;
+                        self.edit.confirm_show_theirs = false;
+                        let preview = self.sync_preview_from_buffer();
+                        if self.edit.finish_leave_after_save {
+                            self.edit.finish_leave_after_save = false;
+                            if let Some(leave) = self.edit.pending_leave.take() {
+                                let next = self.perform_pending_leave(leave);
+                                return Task::batch([preview, next]);
+                            }
+                        }
+                        preview
+                    }
+                    edit::SaveOutcome::ExternalConflict => {
+                        self.edit.finish_leave_after_save = false;
+                        self.edit.external_change = true;
+                        self.edit.last_save_failed = true;
+                        self.edit.conflict_sheet = true;
+                        Task::none()
+                    }
+                    edit::SaveOutcome::Failed(error) => {
+                        self.edit.finish_leave_after_save = false;
+                        self.edit.last_save_failed = true;
+                        self.notice = Some(error);
+                        Task::none()
+                    }
+                }
+            }
+            Message::SaveAsCopy => {
+                self.edit.conflict_sheet = false;
+                let stem = self
+                    .path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("document");
+                let ext = self
+                    .path
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("md");
+                let suggested = format!("{stem} copy.{ext}");
+                Task::perform(
+                    dialog::save_file(crate::fl!("file-save-copy"), suggested),
+                    Message::SaveAsCopyChosen,
+                )
+            }
+            Message::SaveAsCopyChosen(Ok(Some(target))) => {
+                // Never allow a conflict-recovery copy to overwrite the original
+                // file or any alias/symlink pointing to it.
+                if crate::saving::same_file(&target, &self.path) {
+                    self.edit.conflict_sheet = true;
+                    self.notice = Some(
+                        "Choose a different filename so the other program’s copy is not overwritten."
+                            .to_owned(),
+                    );
+                    return Task::none();
+                }
+                let text = self.edit.current_text();
+                let original = self.path.clone();
+                Task::perform(
+                    crate::image::editor::spawn(move || {
+                        if crate::saving::same_file(&target, &original) {
+                            return edit::SaveCopyOutcome::Failed(
+                                "Choose a different filename so the other program’s copy is not overwritten."
+                                    .to_owned(),
+                            );
+                        }
+                        prev_store::atomic::write_checked(&target, text.as_bytes())
+                            .map(|()| edit::SaveCopyOutcome::Saved(target))
+                            .unwrap_or_else(|e| edit::SaveCopyOutcome::Failed(e.to_string()))
+                    }),
+                    |res| {
+                        Message::SaveAsCopyFinished(res.unwrap_or_else(|_| {
+                            edit::SaveCopyOutcome::Failed("Save interrupted".to_owned())
+                        }))
+                    },
+                )
+            }
+            Message::SaveAsCopyChosen(Ok(None)) => Task::none(),
+            Message::SaveAsCopyChosen(Err(err)) => {
+                self.notice = Some(err);
+                Task::none()
+            }
+            Message::SaveAsCopyFinished(outcome) => {
+                match outcome {
+                    edit::SaveCopyOutcome::Saved(target) => {
+                        self.notice = Some(format!("Saved copy to {}", target.display()));
+                    }
+                    edit::SaveCopyOutcome::Cancelled => {}
+                    edit::SaveCopyOutcome::Failed(err) => {
+                        self.notice = Some(err);
+                    }
+                }
+                Task::none()
+            }
+            Message::ShowTheirVersion(confirmed) => {
+                if !confirmed && self.edit.is_dirty() {
+                    self.edit.confirm_show_theirs = true;
+                    return Task::none();
+                }
+                self.edit.confirm_show_theirs = true;
+                self.edit.conflict_sheet = false;
+                self.edit.external_change = false;
+                let expected_path = self.path.clone();
+                Task::perform(read(self.path.clone()), move |result| {
+                    Message::FileLoaded(
+                        expected_path,
+                        result.unwrap_or_else(|_| Err(crate::fl!("markdown-reading-stopped"))),
+                    )
+                })
+            }
+            Message::KeepEditing => {
+                self.edit.external_change = false;
+                self.edit.confirm_show_theirs = false;
+                Task::none()
+            }
+            Message::DismissConflict => {
+                self.edit.conflict_sheet = false;
+                self.edit.confirm_show_theirs = false;
+                Task::none()
+            }
+            Message::LeaveDecision(choice) => {
+                let Some(pending) = self.edit.pending_leave.clone() else {
+                    return Task::none();
+                };
+                match choice {
+                    LeaveChoice::Cancel => {
+                        self.edit.pending_leave = None;
+                        self.edit.finish_leave_after_save = false;
+                        Task::none()
+                    }
+                    LeaveChoice::DontSave => {
+                        self.edit.pending_leave = None;
+                        self.edit.finish_leave_after_save = false;
+                        if matches!(pending, edit::PendingLeave::Close) {
+                            self.edit.discarded_for_close = true;
+                        }
+                        self.perform_pending_leave(pending)
+                    }
+                    LeaveChoice::Save => {
+                        self.edit.finish_leave_after_save = true;
+                        self.start_save()
+                    }
                 }
             }
             Message::DismissNotice => {
@@ -546,10 +1268,21 @@ impl MarkdownWindow {
             | Message::Context(_)
             | Message::LinkContext(_)
             | Message::CodeContext(_)
+            | Message::RichContext { .. }
             | Message::LinkHovered(_, _)
             | Message::CopyLink(_)
             | Message::TextSelected(_)
+            | Message::RightClickWord { .. }
+            | Message::SearchSelected
             | Message::CopySelected
+            | Message::PillCopy
+            | Message::PillCopiedDone(_)
+            | Message::ShiftHeld(_)
+            | Message::CommandHeld(_)
+            | Message::TogglePan
+            | Message::SetPanMode(_)
+            | Message::PanBy(_, _)
+            | Message::HistoryMenu(_)
             | Message::Tips(_) => self.update_chrome(message),
             #[cfg(target_os = "macos")]
             Message::LookUpSelected => self.look_up_selected(),
@@ -605,7 +1338,10 @@ impl MarkdownWindow {
             | Message::Side(_) => Task::none(),
             Message::Export => {
                 self.chrome.more = false;
-                if self.items.is_empty() {
+                if self.edit.is_dirty() || self.edit.active {
+                    let _ = self.sync_preview_from_buffer();
+                }
+                if !self.has_content() {
                     return Task::none();
                 }
                 self.export_height = self.measure().unwrap_or(0.0);
@@ -721,12 +1457,22 @@ impl MarkdownWindow {
         self.chrome.tips
     }
 
+    pub fn is_command_panning(&self) -> bool {
+        self.chrome.command_held
+    }
+
+    pub fn has_selection(&self) -> bool {
+        self.chrome.selection.is_some()
+    }
+
     pub fn has_headings(&self) -> bool {
         self.headings().next().is_some()
     }
 
     pub fn has_content(&self) -> bool {
         !self.items.is_empty()
+            || ((self.edit.active || self.edit.is_dirty())
+                && !self.edit.current_text().trim().is_empty())
     }
 
     pub fn shortcut(&mut self, action: Action) -> Option<Task<Message>> {
@@ -741,6 +1487,28 @@ impl MarkdownWindow {
             Action::FindPrevious => self.update(Message::PreviousMatch),
             Action::HideSidebar => self.hide_outline(),
             Action::Contents if self.has_headings() => self.update(Message::Outline),
+            Action::Back => self.update(Message::Back),
+            Action::Forward => self.update(Message::Forward),
+            Action::EditMarkdown => self.update(Message::ToggleEdit),
+            Action::Save if self.edit.active || self.edit.is_dirty() => {
+                self.update(Message::SaveEdit)
+            }
+            Action::Undo if self.edit.active && self.edit.can_undo() => {
+                self.edit.undo();
+                if self.edit.pane == edit::EditPane::Split {
+                    self.sync_preview_from_buffer()
+                } else {
+                    Task::none()
+                }
+            }
+            Action::Redo if self.edit.active && self.edit.can_redo() => {
+                self.edit.redo();
+                if self.edit.pane == edit::EditPane::Split {
+                    self.sync_preview_from_buffer()
+                } else {
+                    Task::none()
+                }
+            }
             Action::Inspector => self.update(Message::ToggleInspector),
             #[cfg(target_os = "macos")]
             Action::Rename => self.update(Message::Name(true)),
@@ -749,8 +1517,18 @@ impl MarkdownWindow {
             Action::Tips => self.update(Message::Tips(true)),
             Action::Export => self.update(Message::Export),
             Action::Print => self.update(Message::Print),
+            // Frontmost modal sheets (Tips, Export) dismiss on a single Escape
+            // before clearing any underlying text selection behind them.
             Action::Escape if self.chrome.tips => self.update(Message::Tips(false)),
             Action::Escape if self.export_open() => self.update(Message::ExportCancel),
+            Action::Escape if self.selection_pill_visible() => {
+                self.chrome.pill_dismissed = true;
+                Task::none()
+            }
+            Action::Escape if self.chrome.selection.is_some() => {
+                self.chrome.selection = None;
+                Task::none()
+            }
             Action::Escape if self.inspector => {
                 self.inspector = false;
                 Task::none()
@@ -798,6 +1576,25 @@ impl MarkdownWindow {
         strip: Option<Element<'a, Message>>,
         width: f32,
     ) -> Element<'a, Message> {
+        let overlay_open = self.chrome.more
+            || self.chrome.name.is_some()
+            || self.chrome.context.is_some()
+            || self.chrome.history_menu.is_some()
+            || self.edit.conflict_sheet
+            || self.edit.pending_leave.is_some()
+            || self.chrome.tips;
+        component::with_tooltips_suppressed(overlay_open, || {
+            self.view_with_inner(theme, side, strip, width)
+        })
+    }
+
+    fn view_with_inner<'a>(
+        &'a self,
+        theme: &Theme,
+        side: Option<Element<'a, Message>>,
+        strip: Option<Element<'a, Message>>,
+        width: f32,
+    ) -> Element<'a, Message> {
         let inspector_width = self.inspector_width.value.min(width * 0.55);
         let body_width = if self.inspector {
             width - inspector_width
@@ -817,6 +1614,22 @@ impl MarkdownWindow {
             None => self.document(theme, body_width),
         };
         let body = self.with_outline(body, body_width);
+        let bar = self.toolbar(width, strip.is_some());
+        let mut window = iced::widget::column![bar];
+        if let Some(strip) = strip {
+            window = window.push(strip);
+        }
+        if self.edit.active {
+            window = window.push(self.edit_strip(width));
+        }
+        if self.edit.external_change {
+            window = window.push(self.external_change_banner());
+        }
+        let body: Element<'_, Message> = if self.edit.active {
+            self.edit_body(theme, body_width)
+        } else {
+            body
+        };
         let mut contents = iced::widget::row![body].height(Fill);
         if self.inspector {
             contents = contents.push(chrome_style::sheet(
@@ -830,11 +1643,6 @@ impl MarkdownWindow {
         if let Some(side) = side {
             contents = contents.push(side);
         }
-        let bar = self.toolbar(width, strip.is_some());
-        let mut window = iced::widget::column![bar];
-        if let Some(strip) = strip {
-            window = window.push(strip);
-        }
         let page = container(window.push(contents))
             .width(Fill)
             .height(Fill)
@@ -844,13 +1652,14 @@ impl MarkdownWindow {
             None => page.into(),
         };
         let page = self.with_tips(page);
+        let page = self.with_edit_sheets(page);
         match self.export.as_ref().filter(|choice| choice.open) {
             Some(choice) => self.export_dialog(page, choice),
             None => page,
         }
     }
 
-    fn export_open(&self) -> bool {
+    pub fn export_open(&self) -> bool {
         self.export.as_ref().is_some_and(|choice| choice.open)
     }
 
@@ -874,6 +1683,7 @@ impl MarkdownWindow {
                         height = (height as u32)
                     ),
                 }),
+                svg: None,
                 on_format: Message::ExportFormat,
                 on_quality: Message::ExportQuality,
                 on_size: Message::ExportSize,
@@ -895,12 +1705,17 @@ impl MarkdownWindow {
 
     /// The document as the picture draws it: the page at its full width
     /// on the page color, without matches marked.
-    fn picture_page(&self, theme: &Theme) -> Element<'_, Message> {
-        container(self.rendered(
+    fn picture_page<'a>(
+        &'a self,
+        theme: &Theme,
+        extra_rich: &'a HashMap<rich::RichKey, rich::RichOutput>,
+    ) -> Element<'a, Message> {
+        container(self.rendered_with(
             theme,
             "",
             &self.picture_found,
             MAX_WIDTH * self.zoom() - 80.,
+            Some(extra_rich),
         ))
         .width(MAX_WIDTH * self.zoom())
         .padding([32, 40])
@@ -911,8 +1726,10 @@ impl MarkdownWindow {
     /// How tall the picture is, in points.
     fn measure(&self) -> Option<f32> {
         let theme = self.theme.borrow().clone()?;
+        let dark = ui::Scheme::of(&theme).dark;
+        let extra = self.missing_rich_sync(dark);
         let renderer = picture_renderer()?;
-        let mut page = self.picture_page(&theme);
+        let mut page = self.picture_page(&theme, &extra);
         Some(laid_out_height(
             &mut page,
             &renderer,
@@ -922,6 +1739,9 @@ impl MarkdownWindow {
 
     /// Prints the document, drawn on pages of paper.
     fn print(&mut self) -> Task<Message> {
+        if self.edit.is_dirty() || self.edit.active {
+            let _ = self.sync_preview_from_buffer();
+        }
         if self.items.is_empty() {
             return Task::none();
         }
@@ -947,8 +1767,13 @@ impl MarkdownWindow {
 
     /// The document as printed: `width` pixels wide on the paper's white,
     /// without matches marked.
-    fn print_page(&self, theme: &Theme, width: f32) -> Element<'_, Message> {
-        container(self.rendered(theme, "", &self.picture_found, width))
+    fn print_page<'a>(
+        &'a self,
+        theme: &Theme,
+        width: f32,
+        extra_rich: &'a HashMap<rich::RichKey, rich::RichOutput>,
+    ) -> Element<'a, Message> {
+        container(self.rendered_with(theme, "", &self.picture_found, width, Some(extra_rich)))
             .width(width)
             .into()
     }
@@ -968,10 +1793,15 @@ impl MarkdownWindow {
             theme
         };
         let scheme = ui::Scheme::of(&theme);
+        let extra = self.missing_rich_sync(false);
         let mut renderer = picture_renderer().ok_or_else(failed)?;
         let paper = print::paper();
         let width = (paper.width - 2.0 * print::MARGIN) / print::POINTS_PER_PIXEL;
-        let height = laid_out_height(&mut self.print_page(&theme, width), &renderer, width);
+        let height = laid_out_height(
+            &mut self.print_page(&theme, width, &extra),
+            &renderer,
+            width,
+        );
         let scale = print::DOTS_PER_PIXEL;
         let dots_wide = (width * scale).round() as u32;
         let row_bytes = dots_wide as usize * 4;
@@ -983,7 +1813,7 @@ impl MarkdownWindow {
         // Pages end at gaps two pixels tall or more, as between lines.
         let gap = (2.0 * scale).round() as usize;
         let mut ui = iced_runtime::UserInterface::build(
-            self.print_page(&theme, width),
+            self.print_page(&theme, width, &extra),
             iced::Size::new(width, height),
             iced_runtime::user_interface::Cache::default(),
             &mut renderer,
@@ -1074,6 +1904,20 @@ impl MarkdownWindow {
 
     /// Draws the document into a picture and saves it at `target`.
     fn export_to(&mut self, target: PathBuf) -> Task<Message> {
+        // Never allow a raster image export to overwrite the editable Markdown source.
+        let same_path =
+            prev_store::paths::canonical(&target) == prev_store::paths::canonical(&self.path);
+        let same_id = prev_store::atomic::FileIdentity::of_path(&target)
+            .ok()
+            .zip(prev_store::atomic::FileIdentity::of_path(&self.path).ok())
+            .is_some_and(|(a, b)| a == b);
+        if same_path || same_id {
+            self.notice = Some(
+                "Choose a different file name so your Markdown file is not replaced by an image."
+                    .to_owned(),
+            );
+            return Task::none();
+        }
         let Some(choice) = self.export.clone() else {
             return Task::none();
         };
@@ -1081,6 +1925,9 @@ impl MarkdownWindow {
         else {
             return Task::none();
         };
+        if self.edit.is_dirty() || self.edit.active {
+            let _ = self.sync_preview_from_buffer();
+        }
         let frame = match self.draw_picture(picture_scale(&choice.size)) {
             Ok(frame) => frame,
             Err(error) => {
@@ -1103,13 +1950,15 @@ impl MarkdownWindow {
         use iced::advanced::renderer::Headless;
         let failed = || crate::fl!("markdown-draw-failed");
         let theme = self.theme.borrow().clone().ok_or_else(failed)?;
+        let dark = ui::Scheme::of(&theme).dark;
+        let extra = self.missing_rich_sync(dark);
         let mut renderer = picture_renderer().ok_or_else(failed)?;
-        let height = self.measure().ok_or_else(failed)?;
         let width = MAX_WIDTH * self.zoom();
+        let height = laid_out_height(&mut self.picture_page(&theme, &extra), &renderer, width);
         let scale = fitting_scale(height, scale);
         let bounds = iced::Size::new(width, height);
         let mut ui = iced_runtime::UserInterface::build(
-            self.picture_page(&theme),
+            self.picture_page(&theme, &extra),
             bounds,
             iced_runtime::user_interface::Cache::default(),
             &mut renderer,
@@ -1147,10 +1996,24 @@ impl MarkdownWindow {
         found: &'a Cell<usize>,
         width: f32,
     ) -> Element<'a, Message> {
+        self.rendered_with(theme, query, found, width, None)
+    }
+
+    fn rendered_with<'a>(
+        &'a self,
+        theme: &Theme,
+        query: &'a str,
+        found: &'a Cell<usize>,
+        width: f32,
+        extra_rich: Option<&'a HashMap<rich::RichKey, rich::RichOutput>>,
+    ) -> Element<'a, Message> {
         let scheme = ui::Scheme::of(theme);
         let interactive = std::ptr::eq(found, &self.found);
         let viewer = Viewer {
             images: &self.images,
+            rich: &self.rich,
+            extra_rich,
+            rich_show_source: &self.rich_show_source,
             finder: find::Finder::new(
                 query,
                 self.current,
@@ -1160,6 +2023,7 @@ impl MarkdownWindow {
             ),
             highlights: &self.highlights,
             dark: scheme.dark,
+            font_size: self.font_size,
             zoom: self.zoom(),
             foreground: reading_text(theme),
             title: bar::title(theme),
@@ -1217,15 +2081,24 @@ impl MarkdownWindow {
             bottom: 32.,
             left: side,
         });
-        let article = container(
+        let article = container(links::pan_surface(
             component::scroll(container(page).center_x(Fill))
                 .id(self.scroll_id.clone())
                 .on_scroll(Message::Scrolled)
                 .width(Fill)
                 .height(Fill),
-        )
+            self.chrome.pan_mode,
+            self.chrome.command_held,
+            Message::PanBy,
+        ))
         .style(|t| bar::reading_page(t).color(reading_text(t)));
-        self.with_context(article.into())
+        let base = self.with_context(article.into());
+        // Always keep a stable Stack root so showing/hiding the selection pill
+        // never replaces the root widget type or resets Rich text drag state.
+        let pill = self
+            .markdown_pill_overlay(self.reading_page_width(viewport_width), side, width)
+            .unwrap_or_else(|| iced::widget::space().width(0).height(0).into());
+        iced::widget::stack![base, pill].into()
     }
 
     fn inspector_view(&self) -> Element<'_, Message> {
@@ -1359,9 +2232,13 @@ fn picture_renderer() -> Option<iced::Renderer> {
 
 struct Viewer<'a> {
     images: &'a HashMap<String, Picture>,
+    rich: &'a HashMap<rich::RichKey, rich::RichOutput>,
+    extra_rich: Option<&'a HashMap<rich::RichKey, rich::RichOutput>>,
+    rich_show_source: &'a std::collections::HashSet<usize>,
     finder: find::Finder<'a>,
     highlights: &'a code::Highlights,
     dark: bool,
+    font_size: u8,
     zoom: f32,
     foreground: iced::Color,
     title: iced::Color,
@@ -1382,9 +2259,13 @@ impl<'a> Viewer<'a> {
     fn nested(&self) -> Viewer<'a> {
         Viewer {
             images: self.images,
+            rich: self.rich,
+            extra_rich: self.extra_rich,
+            rich_show_source: self.rich_show_source,
             finder: self.finder.clone(),
             highlights: self.highlights,
             dark: self.dark,
+            font_size: self.font_size,
             zoom: self.zoom,
             foreground: self.foreground,
             title: self.title,
@@ -1400,6 +2281,392 @@ impl<'a> Viewer<'a> {
             copied: self.copied,
             interactive: self.interactive,
         }
+    }
+
+    fn lookup_rich(&self, key: &rich::RichKey) -> Option<&'a rich::RichOutput> {
+        self.rich
+            .get(key)
+            .or_else(|| self.extra_rich.and_then(|map| map.get(key)))
+    }
+
+    fn render_code_surface(
+        &self,
+        settings: markdown::Settings,
+        language: Option<&'a str>,
+        code: &'a str,
+    ) -> Element<'a, Message> {
+        let font = settings.style.code_block_font;
+        let lines = self.highlights.lines(language, code, self.dark);
+        let lines = column(lines.iter().map(|line| {
+            let (mut spans, current) = self.finder.mark(line);
+            for span in &mut spans {
+                if self.finder.current_highlight(span) {
+                    span.color = Some(self.match_ink);
+                }
+            }
+            let text = rich_text(spans)
+                .font(font)
+                .size(settings.code_size)
+                .line_height(text::LineHeight::Relative(1.6))
+                .style(|theme| iced::widget::text::Style {
+                    color: Some(code_text(theme)),
+                })
+                .on_link_click(Message::LinkClicked);
+            if current {
+                find::current(text)
+            } else {
+                text.into()
+            }
+        }));
+        container(scrollable(container(lines).padding([13, 16])).direction(
+            scrollable::Direction::Horizontal(
+                scrollable::Scrollbar::default().width(6).scroller_width(6),
+            ),
+        ))
+        .width(Fill)
+        .style(|theme| {
+            container::Style::default()
+                .background(code_fill(theme))
+                .border(
+                    iced::border::rounded(10)
+                        .width(1)
+                        .color(chrome_style::content_rule(theme)),
+                )
+        })
+        .into()
+    }
+
+    fn copy_pill<'b>(&self, payload: String) -> Element<'b, Message> {
+        use iced::widget::{button, row};
+        let label = if self.copied {
+            crate::fl!("reading-copied")
+        } else {
+            crate::fl!("reading-copy")
+        };
+        let btn = button(
+            container(
+                row![ui::icon(Icon::ContentCopy, 13), text(label).size(11.5)]
+                    .align_y(iced::Center)
+                    .spacing(4),
+            )
+            .center_y(24),
+        )
+        .height(24)
+        .padding([0, 9])
+        .on_press(Message::CopyBlock(payload))
+        .style(|theme, status| {
+            let menu = bar::menu_surface(theme);
+            let row_style = bar::menu_row_style(theme, status, false);
+            button::Style {
+                background: row_style.background.or(menu.background),
+                border: iced::border::rounded(7).width(1).color(menu.border.color),
+                ..row_style
+            }
+        });
+        bar::hover(btn, crate::fl!("reading-copy"))
+    }
+
+    fn mermaid_block(
+        &self,
+        settings: markdown::Settings,
+        code: &'a str,
+        index: usize,
+    ) -> Element<'a, Message> {
+        use iced::widget::{button, mouse_area, row, space, stack};
+        let showing_source = self.interactive && self.rich_show_source.contains(&index);
+        let mut is_current = false;
+        let card: Element<'a, Message> = if showing_source {
+            self.render_code_surface(settings, Some("mermaid"), code)
+        } else {
+            let (has_match, current) = self.finder.count_block(code);
+            is_current = current;
+            let key = rich::RichKey::mermaid(code, self.dark);
+            match self.lookup_rich(&key) {
+                Some(rich::RichOutput::Ready { picture, height }) => {
+                    let avail = (self.table_width - 40.0).max(160.0);
+                    let natural_w = picture.width * self.zoom;
+                    let natural_h = height * self.zoom;
+                    let body: Element<'a, Message> = if !self.interactive {
+                        let draw_w = natural_w.min(avail);
+                        let draw_h = natural_h * (draw_w / natural_w.max(1.0));
+                        container(
+                            image(picture.handle.clone())
+                                .width(draw_w)
+                                .height(draw_h)
+                                .content_fit(iced::ContentFit::Contain),
+                        )
+                        .id(PICTURE)
+                        .center_x(Fill)
+                        .into()
+                    } else if natural_w <= avail {
+                        container(
+                            image(picture.handle.clone())
+                                .width(natural_w)
+                                .height(natural_h)
+                                .content_fit(iced::ContentFit::Contain),
+                        )
+                        .id(PICTURE)
+                        .center_x(Fill)
+                        .into()
+                    } else if natural_w * 0.75 <= avail {
+                        let draw_w = avail;
+                        let draw_h = natural_h * (draw_w / natural_w.max(1.0));
+                        container(
+                            image(picture.handle.clone())
+                                .width(draw_w)
+                                .height(draw_h)
+                                .content_fit(iced::ContentFit::Contain),
+                        )
+                        .id(PICTURE)
+                        .center_x(Fill)
+                        .into()
+                    } else {
+                        let draw_w = natural_w * 0.75;
+                        let draw_h = natural_h * 0.75;
+                        scrollable(
+                            container(
+                                image(picture.handle.clone())
+                                    .width(draw_w)
+                                    .height(draw_h)
+                                    .content_fit(iced::ContentFit::Contain),
+                            )
+                            .id(PICTURE),
+                        )
+                        .direction(scrollable::Direction::Horizontal(
+                            scrollable::Scrollbar::default().width(6).scroller_width(6),
+                        ))
+                        .width(Fill)
+                        .into()
+                    };
+                    container(body)
+                        .width(Fill)
+                        .padding([20, 20])
+                        .style(move |theme| {
+                            let border_color = if has_match {
+                                bar::search_match(theme, current)
+                            } else {
+                                chrome_style::content_rule(theme)
+                            };
+                            container::Style::default()
+                                .background(crate::ui::Scheme::of(theme).chrome)
+                                .border(
+                                    iced::border::rounded(10)
+                                        .width(if has_match { 2.0 } else { 1.0 })
+                                        .color(border_color),
+                                )
+                        })
+                        .into()
+                }
+                Some(rich::RichOutput::Failed(err)) => {
+                    let banner = container(
+                        row![
+                            ui::icon(Icon::Error, 14),
+                            text(format!("Could not draw diagram — {err}")).size(12.5)
+                        ]
+                        .spacing(6)
+                        .align_y(iced::Center),
+                    )
+                    .padding([8, 12])
+                    .width(Fill)
+                    .style(|theme| {
+                        container::Style::default()
+                            .color(bar::field_hint(theme))
+                            .background(crate::ui::Scheme::of(theme).chrome)
+                            .border(
+                                iced::border::rounded(8)
+                                    .width(1)
+                                    .color(chrome_style::content_rule(theme)),
+                            )
+                    });
+                    column![
+                        banner,
+                        self.render_code_surface(settings, Some("mermaid"), code)
+                    ]
+                    .spacing(4)
+                    .into()
+                }
+                None => container(text("Drawing diagram…").size(12.5))
+                    .width(Fill)
+                    .padding([22, 20])
+                    .center_x(Fill)
+                    .style(|theme| {
+                        container::Style::default()
+                            .color(bar::field_hint(theme))
+                            .background(crate::ui::Scheme::of(theme).chrome)
+                            .border(
+                                iced::border::rounded(10)
+                                    .width(1)
+                                    .color(chrome_style::content_rule(theme)),
+                            )
+                    })
+                    .into(),
+            }
+        };
+
+        let card = if is_current {
+            find::current(card)
+        } else {
+            card
+        };
+        if !self.interactive {
+            return card;
+        }
+        let controls: Element<'a, Message> = if self.code_hover == Some(index) {
+            let toggle_label = if showing_source { "Diagram" } else { "Source" };
+            let toggle_tip = if showing_source {
+                "View rendered diagram".to_owned()
+            } else {
+                "View Mermaid source".to_owned()
+            };
+            let toggle = bar::hover(
+                button(container(text(toggle_label).size(11.5)).center_y(24))
+                    .height(24)
+                    .padding([0, 9])
+                    .on_press(Message::ToggleMermaidSource(index))
+                    .style(|theme, status| {
+                        let menu = bar::menu_surface(theme);
+                        let row_style = bar::menu_row_style(theme, status, false);
+                        button::Style {
+                            background: row_style.background.or(menu.background),
+                            border: iced::border::rounded(7).width(1).color(menu.border.color),
+                            ..row_style
+                        }
+                    }),
+                toggle_tip,
+            );
+            row![
+                space().width(Fill),
+                toggle,
+                space().width(6),
+                self.copy_pill(code.to_owned()),
+                space().width(8)
+            ]
+            .padding(padding::top(8))
+            .into()
+        } else {
+            space().into()
+        };
+        mouse_area(stack![card, controls])
+            .on_enter(Message::HoverCode(Some(index)))
+            .on_exit(Message::HoverCode(None))
+            .on_right_press(Message::RichContext {
+                source: code.to_owned(),
+                kind: rich::RichKind::Mermaid,
+                code_index: Some(index),
+            })
+            .into()
+    }
+
+    fn render_display_math(&self, source: &'a str) -> Element<'a, Message> {
+        use iced::widget::{mouse_area, row};
+        let (has_match, current) = self.finder.count_block(source);
+        let key = rich::RichKey::math(source, self.dark, self.font_size);
+        let content: Element<'a, Message> = match self.lookup_rich(&key) {
+            Some(rich::RichOutput::Ready { picture, height }) => {
+                let avail = self.table_width.max(160.0);
+                let inner: Element<'a, Message> = if !self.interactive && picture.width > avail {
+                    let draw_w = avail;
+                    let draw_h = height * (draw_w / picture.width.max(1.0));
+                    container(
+                        image(picture.handle.clone())
+                            .width(draw_w)
+                            .height(draw_h)
+                            .content_fit(iced::ContentFit::Contain),
+                    )
+                    .id(PICTURE)
+                    .center_x(Fill)
+                    .into()
+                } else if picture.width <= avail {
+                    container(
+                        image(picture.handle.clone())
+                            .width(picture.width)
+                            .height(*height)
+                            .content_fit(iced::ContentFit::Contain),
+                    )
+                    .id(PICTURE)
+                    .center_x(Fill)
+                    .into()
+                } else {
+                    scrollable(
+                        container(
+                            image(picture.handle.clone())
+                                .width(picture.width)
+                                .height(*height)
+                                .content_fit(iced::ContentFit::Contain),
+                        )
+                        .id(PICTURE)
+                        .padding([0, 4]),
+                    )
+                    .direction(scrollable::Direction::Horizontal(
+                        scrollable::Scrollbar::default().width(6).scroller_width(6),
+                    ))
+                    .width(Fill)
+                    .into()
+                };
+                container(inner)
+                    .width(Fill)
+                    .padding([8, 4])
+                    .style(move |theme| {
+                        if has_match {
+                            container::Style::default().border(
+                                iced::border::rounded(6)
+                                    .width(2.0)
+                                    .color(bar::search_match(theme, current)),
+                            )
+                        } else {
+                            container::Style::default()
+                        }
+                    })
+                    .into()
+            }
+            Some(rich::RichOutput::Failed(err)) => container(
+                column![
+                    text(source.trim())
+                        .font(iced::Font::MONOSPACE)
+                        .size(13.5 * self.zoom),
+                    row![text(format!("Math syntax: {err}")).size(11.5)]
+                ]
+                .spacing(4),
+            )
+            .width(Fill)
+            .padding([10, 14])
+            .style(|theme| {
+                container::Style::default()
+                    .color(bar::field_hint(theme))
+                    .background(code_fill(theme))
+                    .border(
+                        iced::border::rounded(8)
+                            .width(1)
+                            .color(chrome_style::content_rule(theme)),
+                    )
+            })
+            .into(),
+            None => container(
+                text(source.trim())
+                    .font(iced::Font::MONOSPACE)
+                    .size(13.5 * self.zoom),
+            )
+            .width(Fill)
+            .center_x(Fill)
+            .padding([8, 4])
+            .style(|theme| container::Style::default().color(bar::field_hint(theme)))
+            .into(),
+        };
+        let content = if current {
+            find::current(content)
+        } else {
+            content
+        };
+        if !self.interactive {
+            return content;
+        }
+        mouse_area(content)
+            .on_right_press(Message::RichContext {
+                source: source.to_owned(),
+                kind: rich::RichKind::Math,
+                code_index: None,
+            })
+            .into()
     }
 
     /// Text with its matches marked, wrapped so the current match can be
@@ -1444,36 +2711,36 @@ impl<'a> Viewer<'a> {
                     Message::LinkHovered(block, link)
                 });
             #[cfg(target_os = "macos")]
-            let text = if self.selected.is_none() && !plain.contains(char::from(10)) {
+            let text = {
                 let word_at = plain.clone();
                 text.on_text_hit(chrome::lookup_event, move |offset| {
                     Message::LookUpWord(chrome::word_at(&word_at, offset).to_owned())
                 })
-            } else {
-                text
             };
-            if plain.contains(char::from(10)) {
-                text
-            } else {
-                text.on_selection(move |range| {
-                    Message::TextSelected(
-                        plain
-                            .get(range.clone())
-                            .filter(|text| !text.is_empty())
-                            .map(|text| chrome::Selection {
-                                block,
-                                range,
-                                text: text.to_owned(),
-                            }),
-                    )
-                })
-            }
+            let right_plain = plain.clone();
+            let text = text.on_right_text_hit(move |offset| Message::RightClickWord {
+                block,
+                offset,
+                plain: right_plain.clone(),
+            });
+            text.on_selection(move |range| {
+                Message::TextSelected(
+                    plain
+                        .get(range.clone())
+                        .filter(|text| !text.is_empty())
+                        .map(|text| chrome::Selection {
+                            block,
+                            range,
+                            text: text.to_owned(),
+                        }),
+                )
+            })
         } else {
             text
         };
         let text = links::pointing(text);
         let text = if let Some((_, url)) = hovered {
-            bar::hover(text, url.clone())
+            link_hover_tooltip(text, url)
         } else {
             text
         };
@@ -1544,76 +2811,27 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer<'a> {
         code: &'a str,
         _lines: &'a [markdown::Text],
     ) -> Element<'a, Message> {
-        use iced::widget::{button, mouse_area, row, space, stack};
-        let font = settings.style.code_block_font;
+        use iced::widget::{mouse_area, row, space, stack};
         let index = self.code_index.get();
         self.code_index.set(index + 1);
-        let lines = self.highlights.lines(language, code, self.dark);
-        let lines = column(lines.iter().map(|line| {
-            let (mut spans, current) = self.finder.mark(line);
-            for span in &mut spans {
-                if self.finder.current_highlight(span) {
-                    span.color = Some(self.match_ink);
-                }
-            }
-            let text = rich_text(spans)
-                .font(font)
-                .size(settings.code_size)
-                .line_height(text::LineHeight::Relative(1.6))
-                .style(|theme| iced::widget::text::Style {
-                    color: Some(code_text(theme)),
-                })
-                .on_link_click(Message::LinkClicked);
-            if current {
-                find::current(text)
-            } else {
-                text.into()
-            }
-        }));
-        let content = container(scrollable(container(lines).padding([13, 16])).direction(
-            scrollable::Direction::Horizontal(
-                scrollable::Scrollbar::default().width(6).scroller_width(6),
-            ),
-        ))
-        .width(Fill)
-        .style(|theme| {
-            container::Style::default()
-                .background(code_fill(theme))
-                .border(
-                    iced::border::rounded(10)
-                        .width(1)
-                        .color(chrome_style::content_rule(theme)),
-                )
-        });
+        if rich::is_mermaid_lang(language) {
+            return self.mermaid_block(settings, code, index);
+        }
+        if rich::is_math_fence(language, code) {
+            return self.render_display_math(code);
+        }
+        let content = self.render_code_surface(settings, language, code);
         if !self.interactive {
-            return content.into();
+            return content;
         }
         let copy: Element<'a, Message> = if self.code_hover == Some(index) {
-            let label = if self.copied {
-                crate::fl!("reading-copied")
-            } else {
-                crate::fl!("reading-copy")
-            };
-            let copy = button(
-                row![ui::icon(Icon::ContentCopy, 13), text(label).size(11.5)]
-                    .align_y(iced::Center)
-                    .spacing(4),
-            )
-            .height(24)
-            .padding([0, 9])
-            .on_press(Message::CopyBlock(code.to_owned()))
-            .style(|theme, status| {
-                let menu = bar::menu_surface(theme);
-                button::Style {
-                    background: menu.background,
-                    border: iced::border::rounded(7).width(1).color(menu.border.color),
-                    text_color: bar::ink(theme),
-                    ..bar::menu_row_style(theme, status, false)
-                }
-            });
-            row![space().width(Fill), copy, space().width(8)]
-                .padding(padding::top(8))
-                .into()
+            row![
+                space().width(Fill),
+                self.copy_pill(code.to_owned()),
+                space().width(8)
+            ]
+            .padding(padding::top(8))
+            .into()
         } else {
             space().into()
         };
@@ -1622,6 +2840,10 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer<'a> {
             .on_exit(Message::HoverCode(None))
             .on_right_press(Message::CodeContext(code.to_owned()))
             .into()
+    }
+
+    fn display_math(&self, _settings: markdown::Settings, source: &'a str) -> Element<'a, Message> {
+        self.render_display_math(source)
     }
 
     fn quote(
@@ -1746,12 +2968,35 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer<'a> {
             separator_x: iced::Color::TRANSPARENT.into(),
             separator_y: chrome_style::content_rule(theme).into(),
         });
-        let width = self.table_width.max(columns.len() as f32 * 86.);
-        scrollable(container(table).width(width))
-            .direction(scrollable::Direction::Horizontal(
-                scrollable::Scrollbar::default(),
-            ))
-            .into()
+        let min_width = columns.len() as f32 * 86.;
+        if min_width <= self.table_width {
+            return container(table).width(Fill).into();
+        }
+        scrollable(container(table).width(min_width).padding(Padding {
+            top: 0.,
+            right: 0.,
+            bottom: 8.,
+            left: 0.,
+        }))
+        .direction(scrollable::Direction::Horizontal(
+            scrollable::Scrollbar::new()
+                .width(6)
+                .scroller_width(6)
+                .spacing(0),
+        ))
+        .style(|theme, status| {
+            let mut style = ui::style::scrollbar(theme, status);
+            let active = matches!(
+                status,
+                scrollable::Status::Hovered { .. } | scrollable::Status::Dragged { .. }
+            );
+            if !active {
+                style.horizontal_rail.background = None;
+                style.horizontal_rail.scroller.background = iced::Color::TRANSPARENT.into();
+            }
+            style
+        })
+        .into()
     }
 
     fn image(
@@ -1779,6 +3024,117 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer<'a> {
             }
         }
     }
+}
+
+/// Subtle non-invasive hover tooltip for Markdown links (Opus Spec §4.4):
+/// external links (`http://`, `https://`, `mailto:`) show a tiny 9 pt `↗` arrow
+/// in `primary` inside the overlay tooltip (zero text reflow!) + clean domain +
+/// middle-truncated monospace path; internal links show a concise 1-line hint.
+fn link_hover_tooltip<'a>(content: Element<'a, Message>, url: &str) -> Element<'a, Message> {
+    use iced::widget::{column, container, row, text, tooltip};
+
+    let lower = url.to_ascii_lowercase();
+    let is_web = lower.starts_with("http://") || lower.starts_with("https://");
+    let is_mail = lower.starts_with("mailto:");
+
+    let card: Element<'a, Message> =
+        if is_web || is_mail {
+            let lead_label = if is_mail {
+                crate::fl!("link-opens-mail")
+            } else {
+                crate::fl!("link-opens-browser")
+            };
+            let (domain, path_part) = if is_mail {
+                let addr = url.get(7..).unwrap_or("").split('?').next().unwrap_or("");
+                (addr.to_owned(), String::new())
+            } else {
+                let after_scheme = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url);
+                let (host, rest) = match after_scheme.find('/') {
+                    Some(idx) => (&after_scheme[..idx], &after_scheme[idx..]),
+                    None => (after_scheme, ""),
+                };
+                let clean_host = host
+                    .strip_prefix("www.")
+                    .or_else(|| host.strip_prefix("WWW."))
+                    .unwrap_or(host);
+                let clean_path = if rest == "/" { "" } else { rest };
+                (clean_host.to_owned(), middle_truncate(clean_path, 44))
+            };
+            let mut lines = column![
+                row![
+                    text(lead_label).size(11).style(|t| text::Style {
+                        color: Some(bar::paper_hint(t)),
+                    }),
+                    bar::sf_symbol(
+                        "arrow.up.right",
+                        Icon::OpenInNew,
+                        9.0,
+                        11,
+                        true,
+                        bar::SymbolTint::Active,
+                    ),
+                ]
+                .spacing(4)
+                .align_y(iced::Center),
+                text(domain)
+                    .size(12.5)
+                    .font(iced::Font {
+                        weight: iced::font::Weight::Semibold,
+                        ..ui::font::TEXT
+                    })
+                    .style(|t| text::Style {
+                        color: Some(bar::title(t)),
+                    }),
+            ]
+            .spacing(2);
+            if !path_part.is_empty() {
+                lines = lines.push(text(path_part).size(11).font(iced::Font::MONOSPACE).style(
+                    |t| text::Style {
+                        color: Some(bar::ink(t)),
+                    },
+                ));
+            }
+            container(lines)
+                .max_width(320)
+                .padding([8, 10])
+                .style(bar::menu_surface)
+                .into()
+        } else {
+            let hint = if let Some(anchor) = url.strip_prefix('#') {
+                let target = anchor.replace('-', " ");
+                crate::fl!("link-go-to", target = target)
+            } else {
+                let file = Path::new(url.split('#').next().unwrap_or(url))
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(url);
+                crate::fl!("link-open-file", file = file)
+            };
+            container(text(hint).size(11.5).style(|t| text::Style {
+                color: Some(bar::title(t)),
+            }))
+            .max_width(320)
+            .padding([6, 10])
+            .style(bar::menu_surface)
+            .into()
+        };
+
+    tooltip(content, card, tooltip::Position::FollowCursor)
+        .gap(8)
+        .delay(Duration::from_millis(450))
+        .into()
+}
+
+fn middle_truncate(s: &str, max_chars: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= max_chars || max_chars < 5 {
+        return s.to_owned();
+    }
+    let keep_left = (max_chars - 1) / 2;
+    let keep_right = max_chars - 1 - keep_left;
+    let left: String = chars[..keep_left].iter().collect();
+    let right: String = chars[chars.len() - keep_right..].iter().collect();
+    format!("{left}…{right}")
 }
 
 #[cfg(test)]
@@ -2000,5 +3356,87 @@ mod tests {
         assert_eq!(window.current, Some(1));
         let _ = window.update(messages.remove(0));
         assert_eq!(window.current, Some(0));
+    }
+
+    #[test]
+    fn currency_and_env_vars_stay_literal_while_inline_math_renders() {
+        let style = settings(&Theme::Light, 16.).style;
+        let plain_text = |md: &str| -> String {
+            markdown::parse(md)
+                .filter_map(|item| match item {
+                    markdown::Item::Paragraph(t) => Some(
+                        t.spans(style)
+                            .iter()
+                            .map(|s| s.text.as_ref())
+                            .collect::<String>(),
+                    ),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+
+        // Opus's 8 currency & env-var guard cases must remain literal text.
+        assert_eq!(plain_text("It costs $5 and $10."), "It costs $5 and $10.");
+        assert_eq!(plain_text("Price: $5–$10."), "Price: $5–$10.");
+        assert_eq!(
+            plain_text("Between $5.00/$10.00 today."),
+            "Between $5.00/$10.00 today."
+        );
+        assert_eq!(
+            plain_text(r"Escaped \$5 stays literal."),
+            "Escaped $5 stays literal."
+        );
+        assert_eq!(
+            plain_text("Spaced $ x $ stays literal."),
+            "Spaced $ x $ stays literal."
+        );
+        assert_eq!(plain_text("Code `$x$` stays code."), "Code $x$ stays code.");
+        assert_eq!(
+            plain_text("Check $HOME and $PATH first."),
+            "Check $HOME and $PATH first."
+        );
+        assert_eq!(plain_text("About US$5 and CA$10."), "About US$5 and CA$10.");
+
+        // Genuine inline math converts cleanly into Unicode typography.
+        assert_eq!(plain_text(r"Angle $\alpha + \beta$."), "Angle α + β.");
+        assert_eq!(plain_text(r"Energy $E = mc^2$."), "Energy E = mc².");
+        assert_eq!(plain_text(r"Term $a_i$ and $x_0$."), "Term aᵢ and x₀.");
+    }
+
+    #[test]
+    fn find_and_export_include_mermaid_and_display_math() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("study.md");
+        let source = "# Notes\n\n```mermaid\nflowchart LR\n  Start[Intake] --> Finish[Graded]\n```\n\n$$\n\\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\n$$\n";
+        std::fs::write(&path, source).unwrap();
+        let (mut window, _) = MarkdownWindow::open(path);
+        let _ = window.update(Message::Loaded(Ok(source.to_owned())));
+        *window.theme.borrow_mut() = Some(Theme::Light);
+
+        // Pre-populate sync render (just like Print / Export does) and verify no errors.
+        let extra = window.missing_rich_sync(false);
+        assert_eq!(extra.len(), 2, "expected 1 mermaid + 1 display math block");
+        for output in extra.values() {
+            assert!(
+                matches!(output, rich::RichOutput::Ready { .. }),
+                "expected ready output, got {output:?}"
+            );
+        }
+
+        // Export & Print succeed with Mermaid + Display Math rendered synchronously.
+        let frame = window.draw_picture(1.0).expect("export picture");
+        assert!(frame.width > 100 && frame.height > 100);
+        let (_printout, title) = window.printout().expect("printout");
+        assert_eq!(title, "study.md");
+
+        // Find matches source inside Mermaid and Display Math blocks.
+        let _ = window.update(Message::SearchChanged("Intake".into()));
+        let _ = window.document(&Theme::Light, 800.0);
+        assert_eq!(window.found.get(), 1);
+
+        let _ = window.update(Message::SearchChanged("sqrt".into()));
+        let _ = window.document(&Theme::Light, 800.0);
+        assert_eq!(window.found.get(), 1);
     }
 }

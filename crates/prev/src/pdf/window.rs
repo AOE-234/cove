@@ -26,9 +26,14 @@ use super::viewer::{PdfMessage, PdfViewer, Request, Zoom};
 
 mod bookmarks_ui;
 mod drag_ui;
+pub use drag_ui::DropTarget;
 #[cfg(target_os = "macos")]
 mod first_draw;
+pub mod laser;
 pub(super) mod markup_ui;
+#[cfg(target_os = "macos")]
+pub use markup_ui::arranging::Change as MarkupArrange;
+pub use markup_ui::{ColorPalette, ColorPrefs};
 mod note_folders_ui;
 #[cfg(target_os = "macos")]
 mod page_editor;
@@ -173,7 +178,7 @@ fn render_threads() -> usize {
 /// Cores left for the interface, the document threads and the system.
 #[cfg(target_os = "macos")]
 const RENDER_CORES_LEFT: usize = 4;
-/// Chosen by measuring on an Apple Silicon Mac; see `crates/prev-speed`.
+/// Chosen by measuring on an 18-core M5 Pro; see `crates/prev-speed`.
 #[cfg(target_os = "macos")]
 const RENDER_THREADS_MAX: usize = 14;
 
@@ -238,10 +243,26 @@ pub enum Message {
     SubmitPassword,
     Unlocked(Result<Option<DocumentInfo>, String>),
     Viewer(PdfMessage),
+    PillHighlight,
+    PillCopy,
+    PillCopiedDone(u64),
+    PillNote {
+        page: usize,
+        point: prev_pdf::geometry::Point,
+    },
+    #[cfg(target_os = "macos")]
+    PillLookUp,
     #[cfg(target_os = "macos")]
     ContextMenu {
         x: f32,
         y: f32,
+    },
+    #[cfg(target_os = "macos")]
+    OpenContextMenu {
+        surface: usize,
+        x: f32,
+        y: f32,
+        word_only: bool,
     },
     #[cfg(target_os = "macos")]
     CopyNoteText(String),
@@ -267,12 +288,21 @@ pub enum Message {
     #[cfg(target_os = "macos")]
     ReadingBarChanged(ReadingBarLayout),
     MarkupSettingChanged(super::viewer::editing::ToolSetting),
+    ColorPrefsChanged(ColorPrefs),
+    OpenColorPicker(ColorPalette, prev_pdf::annotation::Rgb),
+    ColorPickerAction(crate::ui::color_picker::Action),
+    ColorEyedropperPicked(Option<[u8; 3]>),
+    MarkupSwatchClicked(ColorPalette, usize, prev_pdf::annotation::Rgb),
     #[cfg(target_os = "macos")]
     MarkupBarChanged(prev_store::settings::MarkupBar),
     #[cfg(target_os = "macos")]
     ArrangeMarkup(markup_ui::arranging::Change),
     #[cfg(target_os = "macos")]
     MarkupOption(prev_store::settings::MarkupItem, Menu, bool),
+    #[cfg(target_os = "macos")]
+    ToggleMoreShapes,
+    Laser(laser::Event),
+    LaserPrefsChanged([u8; 3], bool),
     #[cfg(target_os = "macos")]
     ReadingShortcut(Action),
     #[cfg(target_os = "macos")]
@@ -344,6 +374,18 @@ pub enum Message {
     NotesLoadFailed(String),
     ShowAnnotation(usize, String),
     ToggleNoteExpanded(usize, String),
+    ToggleNoteColorStrip(usize, String),
+    CloseNoteColorStrip,
+    SetNoteColor(usize, String, prev_pdf::annotation::Rgb),
+    NoteColorReady {
+        page: usize,
+        id: String,
+        color: prev_pdf::annotation::Rgb,
+        ticket: u64,
+        annotation: Option<Box<prev_pdf::annotation::Annotation>>,
+    },
+    OpenNoteCustomColor(usize, String, prev_pdf::annotation::Rgb),
+    NoteCustomColorAction(crate::ui::color_picker::Action),
     DeleteNote(usize, String),
     ClearNotes,
     ConfirmClearNotes(u64, Result<prev_pdf::worker::DocumentAnnotations, String>),
@@ -530,6 +572,9 @@ pub struct PdfWindow {
     markup_option_anchor: Option<prev_store::settings::MarkupItem>,
     #[cfg(target_os = "macos")]
     markup_option_in_more: bool,
+    #[cfg(target_os = "macos")]
+    markup_more_shapes_open: bool,
+    laser: laser::LaserState,
     thumbnails_id: Id,
     /// Scroll offset and height of the thumbnail list.
     thumbnails_view: (f32, f32),
@@ -545,6 +590,8 @@ pub struct PdfWindow {
     bookmarks: Vec<Bookmark>,
     editing_bookmark: Option<(usize, String)>,
     expanded_notes: std::collections::HashSet<(usize, String)>,
+    note_color_strip: Option<(usize, String)>,
+    note_custom_picker: Option<(usize, String, crate::ui::color_picker::State)>,
     notes_current_at: Option<u64>,
     note_folders: Vec<prev_store::note_folders::NoteFolder>,
     editing_note_folder: Option<(u64, String)>,
@@ -585,6 +632,9 @@ pub struct PdfWindow {
     /// document may hold edits the file lacks even when the engine finds
     /// nothing more to write.
     save_failed: bool,
+    /// Set when an accepted page/file insertion failed to read so a pending
+    /// Close asks the reader instead of silently closing over the error.
+    insert_failed: bool,
     /// Asking whether to close without the edits prev could not write.
     unsaved_prompt: bool,
     /// The reader chose to close without them.
@@ -608,6 +658,20 @@ pub struct PdfWindow {
     signatures: Vec<LoadedSignature>,
     signature_dialog: Option<markup_ui::SignatureDialog>,
     notes: Vec<(usize, Vec<prev_pdf::annotation::Annotation>)>,
+    /// Unloaded-page sidebar note color changes accepted by Cove and waiting
+    /// for their annotation fetch before the worker mutation queues.
+    pending_note_colors: usize,
+    /// Monotonic ticket for sidebar note color selections so rapid re-picks
+    /// coalesce and the final chosen color always wins.
+    note_color_ticket: u64,
+    /// Latest accepted color ticket per `(page, annotation_id)`.
+    latest_note_color: std::collections::HashMap<(usize, String), (u64, prev_pdf::annotation::Rgb)>,
+    /// Flush save requested while unloaded-page note color changes were pending.
+    pending_save_after_note_colors: bool,
+    /// Print requested while unloaded-page note color changes were pending.
+    pending_print_after_note_colors: bool,
+    /// Exports requested while unloaded-page note color changes were pending.
+    pending_exports_after_note_colors: Vec<(pages_ui::ExportDialog, PathBuf)>,
     text_editor_id: Id,
     note_title_id: Id,
     field_input_id: Id,
@@ -639,6 +703,8 @@ pub struct PdfWindow {
     /// never saved, shown inside the image window with the markup bar.
     image_mode: bool,
     markup_tools: prev_store::settings::MarkupTools,
+    color_prefs: ColorPrefs,
+    color_picker: Option<(ColorPalette, crate::ui::color_picker::State)>,
     /// For image markup: the zoom and point to show first, handed to the
     /// viewer once the document is open.
     start_view: Option<(f32, (f32, f32))>,
@@ -660,6 +726,24 @@ pub struct PdfWindow {
     active_insert: Option<pages_ui::ActiveInsert>,
     /// Where among the thumbnails something dragged over them would go.
     drop_hover: Option<usize>,
+    /// Last pointer y over the thumbnails during a drag, so edge scrolling and
+    /// release always agree with the displayed insertion marker.
+    thumb_drag_y: Option<f32>,
+    /// Queued edge-scroll target offset while waiting for `ThumbnailsScrolled`
+    /// to confirm the rendered scroll position.
+    thumb_scroll_target: Option<f32>,
+    /// Sidebar state before a drag over the left edge temporarily opened
+    /// `Sidebar::Thumbnails`, restored if the drag leaves or cancels.
+    drag_prev_sidebar: Option<Option<Sidebar>>,
+    /// Active file drag hovering over the PDF canvas (Two-Card Drop Overlay).
+    canvas_drop_hover: Option<drag_ui::CanvasDropHover>,
+    /// Measured rectangle of the rendered Right ("Add to This PDF") drop card.
+    right_drop_card_bounds: std::cell::Cell<iced::Rectangle>,
+    live_text_enabled: bool,
+    selection_pill_enabled: bool,
+    pill_dismissed: bool,
+    pill_copied: bool,
+    pill_copy_ticket: u64,
 }
 
 /// What an image window shows of a PDF window marking up its image.
@@ -776,6 +860,9 @@ impl PdfWindow {
             markup_option_anchor: None,
             #[cfg(target_os = "macos")]
             markup_option_in_more: false,
+            #[cfg(target_os = "macos")]
+            markup_more_shapes_open: false,
+            laser: laser::LaserState::default(),
             thumbnails_id: Id::unique(),
             thumbnails_view: (0.0, 600.0),
             page_input_id: Id::unique(),
@@ -787,6 +874,8 @@ impl PdfWindow {
             bookmarks: Vec::new(),
             editing_bookmark: None,
             expanded_notes: Default::default(),
+            note_color_strip: None,
+            note_custom_picker: None,
             notes_current_at: None,
             note_folders: Vec::new(),
             editing_note_folder: None,
@@ -810,6 +899,7 @@ impl PdfWindow {
             saves_running: 0,
             exports_running: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             save_failed: false,
+            insert_failed: false,
             unsaved_prompt: false,
             discarded: false,
             markup_bar: false,
@@ -827,6 +917,12 @@ impl PdfWindow {
             signatures: Vec::new(),
             signature_dialog: None,
             notes: Vec::new(),
+            pending_note_colors: 0,
+            note_color_ticket: 0,
+            latest_note_color: std::collections::HashMap::new(),
+            pending_save_after_note_colors: false,
+            pending_print_after_note_colors: false,
+            pending_exports_after_note_colors: Vec::new(),
             text_editor_id: Id::unique(),
             note_title_id: Id::unique(),
             field_input_id: Id::unique(),
@@ -845,6 +941,8 @@ impl PdfWindow {
             fullscreen: false,
             image_mode: false,
             markup_tools: prev_store::settings::MarkupTools::default(),
+            color_prefs: ColorPrefs::default(),
+            color_picker: None,
             start_view: None,
             canvas_bounds: std::cell::Cell::default(),
             thumbnails_bounds: std::cell::Cell::default(),
@@ -855,6 +953,16 @@ impl PdfWindow {
             pending_inserts: Vec::new(),
             active_insert: None,
             drop_hover: None,
+            thumb_drag_y: None,
+            thumb_scroll_target: None,
+            drag_prev_sidebar: None,
+            canvas_drop_hover: None,
+            right_drop_card_bounds: std::cell::Cell::default(),
+            live_text_enabled: true,
+            selection_pill_enabled: true,
+            pill_dismissed: false,
+            pill_copied: false,
+            pill_copy_ticket: 0,
         };
         let task = Task::perform(opened, |result| {
             Message::Opened(flatten(result).map_err(|error| error.describe()))
@@ -865,6 +973,109 @@ impl PdfWindow {
     /// A window for marking up an image, from `path`, a PDF made of it
     /// with `prev_pdf::image_document`. It shows one page fitted to the
     /// view with the markup bar, and never writes the file.
+    pub fn set_live_text_enabled(&mut self, enabled: bool) -> Task<Message> {
+        self.live_text_enabled = enabled;
+        if let Some(viewer) = self.viewer_mut() {
+            viewer.set_live_text_enabled(enabled).map(Message::Viewer)
+        } else {
+            Task::none()
+        }
+    }
+
+    pub fn set_selection_pill_enabled(&mut self, enabled: bool) {
+        self.selection_pill_enabled = enabled;
+    }
+
+    pub fn dismiss_selection_pill(&mut self) {
+        self.pill_dismissed = true;
+    }
+
+    fn selection_pill_visible(&self) -> bool {
+        if !self.selection_pill_enabled
+            || self.pill_dismissed
+            || self.image_mode
+            || self.canvas_drop_hover.is_some()
+            || self.page_commands_wait()
+            || self.rename_in_progress()
+            || self.menu.is_some()
+            || self.overflow.is_some()
+        {
+            return false;
+        }
+        let Some(viewer) = self.viewer() else {
+            return false;
+        };
+        viewer.selection_made_by_mouse()
+            && !viewer.is_dragging_selection()
+            && viewer.edit.tool == super::markup::Tool::Select
+            && viewer.edit.text.is_none()
+            && viewer.edit.field.is_none()
+            && viewer.selection_pill_geometry().is_some()
+    }
+
+    fn selection_pill_overlay<'a>(&'a self, viewer: &'a PdfViewer) -> Option<Element<'a, Message>> {
+        use crate::ui::selection_pill::{self, PillAction, PillGlyph, PlacementInput};
+        if !self.selection_pill_visible() {
+            return None;
+        }
+        let geom = viewer.selection_pill_geometry()?;
+        let hl = self.markup_tools.highlight_color;
+        let hl_color = iced::Color::from_rgb8(hl[0], hl[1], hl[2]);
+        let mut actions = vec![
+            PillAction {
+                glyph: PillGlyph::HighlightDot(hl_color),
+                tip: "Highlight".to_owned(),
+                on_press: Message::PillHighlight,
+            },
+            PillAction {
+                glyph: if self.pill_copied {
+                    PillGlyph::CopiedCheck
+                } else {
+                    PillGlyph::Icon(Icon::ContentCopy)
+                },
+                tip: "Copy ⌘C".to_owned(),
+                on_press: Message::PillCopy,
+            },
+            PillAction {
+                glyph: PillGlyph::Icon(Icon::StickyNote),
+                tip: "Add Note".to_owned(),
+                on_press: Message::PillNote {
+                    page: geom.page,
+                    point: geom.note_anchor,
+                },
+            },
+        ];
+        #[cfg(target_os = "macos")]
+        actions.push(PillAction {
+            glyph: PillGlyph::Icon(Icon::Search),
+            tip: "Look Up ⌃⌘D".to_owned(),
+            on_press: Message::PillLookUp,
+        });
+
+        let placement = selection_pill::place(PlacementInput {
+            first_line: geom.first_line,
+            last_line: geom.last_line,
+            viewport: geom.viewport,
+            column_right: geom.column_right,
+            margin_edge: geom.margin_edge,
+            button_count: actions.len(),
+            pointer: geom.pointer,
+        });
+        #[cfg(target_os = "macos")]
+        let right_click = Some(Message::ContextMenu {
+            x: geom.context_doc.0,
+            y: geom.context_doc.1,
+        });
+        #[cfg(not(target_os = "macos"))]
+        let right_click = None;
+        Some(selection_pill::overlay(
+            placement,
+            actions,
+            self.modifiers.shift(),
+            right_click,
+        ))
+    }
+
     pub fn open_image_markup(path: PathBuf) -> (Self, Task<Message>) {
         let (mut window, task) = Self::open(path);
         window.image_mode = true;
@@ -971,8 +1182,41 @@ impl PdfWindow {
 
     pub fn set_tab_active(&mut self, active: bool) {
         self.tab_active = active;
+        if !active {
+            self.laser.clear_trail();
+        }
         if let Some(viewer) = self.viewer_mut() {
             viewer.set_tab_active(active);
+        }
+    }
+
+    pub fn set_laser_prefs(&mut self, color: [u8; 3], tail: bool) {
+        self.laser.color = color;
+        self.laser.tail = tail;
+        if !tail {
+            self.laser.clear_trail();
+        }
+    }
+
+    pub fn laser_active(&self) -> bool {
+        self.laser.active
+    }
+
+    pub fn laser_color(&self) -> [u8; 3] {
+        self.laser.color
+    }
+
+    pub fn laser_tail(&self) -> bool {
+        self.laser.tail
+    }
+
+    pub fn laser_trail_len(&self) -> usize {
+        self.laser.trail.len()
+    }
+
+    pub fn set_laser_demo_trail(&mut self, points: Vec<iced::Point>) {
+        if !self.image_mode {
+            self.laser.set_demo_trail(points);
         }
     }
 
@@ -1030,7 +1274,10 @@ impl PdfWindow {
             self.is_typing_pdf_edit() || self.viewer().is_some_and(PdfViewer::circle_edit_owed);
         let in_flight = self.has_unsaved_in_flight_edits();
         crate::share_macos::ShareStatus {
-            edited: self.save_generation + u64::from(typing) + u64::from(in_flight),
+            edited: self.save_generation
+                + u64::from(typing)
+                + u64::from(in_flight)
+                + self.pending_note_colors as u64,
             saved: self.saved_generation,
             draft: self.rename_in_progress(),
             stale: self.exported_unwritten,
@@ -1227,6 +1474,12 @@ impl PdfWindow {
 
     fn close_overflow(&mut self) {
         self.overflow = None;
+        self.color_picker = None;
+        #[cfg(target_os = "macos")]
+        if self.markup_option_in_more {
+            self.menu = None;
+            self.markup_option_in_more = false;
+        }
         self.close_page_tools();
     }
 
@@ -1534,6 +1787,7 @@ impl PdfWindow {
     /// window, or something opened from them is still open.
     fn bars_shown(&self) -> bool {
         self.pointer_inside
+            || self.laser.active
             || self.menu.is_some()
             || self.overflow.is_some()
             || self.export_dialog.is_some()
@@ -1552,12 +1806,13 @@ impl PdfWindow {
         self.slideshow.is_some()
     }
 
-    /// Whether a benchmark wants a message on every frame.
+    /// Whether a benchmark or fading laser trail wants a message on every frame.
     pub fn wants_frames(&self) -> bool {
-        self.bench.as_ref().is_some_and(Bench::is_driving)
+        self.bench.as_ref().is_some_and(Bench::is_driving) || self.laser.wants_frames()
     }
 
     pub fn bench_frame(&mut self, now: std::time::Instant) -> Task<Message> {
+        self.laser.prune(now);
         let Some(step) = self.bench.as_mut().and_then(|bench| bench.frame(now)) else {
             return Task::none();
         };
@@ -1600,10 +1855,130 @@ impl PdfWindow {
     }
 
     #[cfg(target_os = "macos")]
-    pub fn context_menu(&mut self, surface: usize, x: f32, y: f32) -> Task<Message> {
-        use super::context_macos::{self, Command, MenuPick, PageMenuActions};
-        use prev_pdf::annotation::TextMarkup;
+    fn lookup_window_point(
+        &self,
+        viewer: &PdfViewer,
+        doc: (f32, f32),
+        height: f32,
+    ) -> ((f64, f64), f64) {
+        let canvas = self.canvas_bounds.get();
+        let raw_x = canvas.x + doc.0 - viewer.view.x;
+        let raw_y = canvas.y + doc.1 - viewer.view.y;
+        let (x, y) = if canvas.width > 24.0 && canvas.height > 32.0 {
+            (
+                raw_x.clamp(canvas.x + 12.0, canvas.x + canvas.width - 12.0),
+                raw_y.clamp(canvas.y + 18.0, canvas.y + canvas.height - 12.0),
+            )
+        } else {
+            (raw_x.max(0.0), raw_y.max(0.0))
+        };
+        let font_size = f64::from((height / 1.2).clamp(10.0, 36.0));
+        ((f64::from(x), f64::from(y)), font_size)
+    }
 
+    #[cfg(target_os = "macos")]
+    pub fn context_menu(&mut self, surface: usize, x: f32, y: f32) -> Task<Message> {
+        use super::context_macos::{self, MenuPick};
+        self.pill_dismissed = true;
+
+        let Some(viewer) = self.viewer() else {
+            return Task::none();
+        };
+        if !viewer.view.contains(x, y) || viewer.page_change_pending() || self.rename_in_progress()
+        {
+            return Task::none();
+        }
+        let Some((page, _point)) = viewer.layout.hit(x, y) else {
+            return Task::none();
+        };
+        if viewer.selection.is_none()
+            && let Some((_, annotation)) = viewer.eraser_at(x, y)
+            && annotation.kind.is_editable()
+        {
+            let id = annotation.id.clone();
+            let kind = annotation.kind.clone();
+            let copy_text = note_copy_text(annotation);
+            let annotation_snapshot = annotation.clone();
+            let edit = &mut self.viewer_mut().unwrap().edit;
+            if edit.text.is_none() {
+                edit.selected = Some((page, id.clone()));
+            }
+            let menu_entries = if kind == prev_pdf::annotation::Kind::Note {
+                context_macos::page_note_entries(&annotation_snapshot, copy_text.is_some())
+            } else {
+                context_macos::annotation_entries(&kind)
+            };
+            return match context_macos::show(surface, &menu_entries) {
+                Some(MenuPick::EditNote) => self.edit_page_note(page, &id),
+                Some(MenuPick::SetNoteColor(index)) => {
+                    if let Some(&(default_color, _)) = markup_ui::palette::NOTES.get(index) {
+                        let color = self.color_prefs.resolved(
+                            markup_ui::ColorPalette::Note,
+                            index,
+                            default_color,
+                        );
+                        self.update(Message::SetNoteColor(page, id, color))
+                    } else {
+                        Task::none()
+                    }
+                }
+                Some(MenuPick::CustomNoteColor) => {
+                    let initial = annotation_snapshot.style.color.unwrap_or(
+                        prev_pdf::annotation::Rgb::from_channels(prev_store::settings::CREAM_CORAL),
+                    );
+                    self.sidebar = Some(Sidebar::Notes);
+                    self.update(Message::OpenNoteCustomColor(page, id, initial))
+                }
+                Some(MenuPick::CopyNote) => copy_text
+                    .map(|text| self.update(Message::CopyNoteText(text)))
+                    .unwrap_or_else(Task::none),
+                Some(MenuPick::ApplyRedactions) => self.page_action(PageAction::Redact),
+                Some(MenuPick::DeleteNote) => self.update(Message::DeleteNote(page, id)),
+                _ => Task::none(),
+            };
+        }
+
+        // Right-clicking directly on a single word (when not editing a note/form
+        // or right-clicking inside an existing selection) highlights that word
+        // and pops up a focused menu with just that word's options.
+        let editing =
+            viewer.edit.text.is_some() || viewer.edit.field.is_some() || viewer.edit.area.is_some();
+        if !editing
+            && !viewer.selection_contains(x, y)
+            && viewer.word_at(x, y).is_some()
+            && self.viewer_mut().unwrap().select_word_at(x, y).is_some()
+        {
+            #[cfg(not(test))]
+            {
+                return Task::perform(
+                    spawn(|| std::thread::sleep(std::time::Duration::from_millis(16))),
+                    move |_| Message::OpenContextMenu {
+                        surface,
+                        x,
+                        y,
+                        word_only: true,
+                    },
+                );
+            }
+            #[cfg(test)]
+            {
+                return self.run_context_menu(surface, x, y, true);
+            }
+        }
+
+        self.run_context_menu(surface, x, y, false)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn run_context_menu(
+        &mut self,
+        surface: usize,
+        x: f32,
+        y: f32,
+        word_only: bool,
+    ) -> Task<Message> {
+        use super::context_macos::{self, Command, PageMenuActions};
+        use prev_pdf::annotation::TextMarkup;
         let Some(viewer) = self.viewer() else {
             return Task::none();
         };
@@ -1614,117 +1989,113 @@ impl PdfWindow {
         let Some((page, point)) = viewer.layout.hit(x, y) else {
             return Task::none();
         };
-        if viewer.selection.is_none()
-            && let Some((_, annotation)) = viewer.eraser_at(x, y)
-            && annotation.kind.is_editable()
-        {
-            let id = annotation.id.clone();
-            let kind = annotation.kind.clone();
-            let edit = &mut self.viewer_mut().unwrap().edit;
-            if edit.text.is_none() {
-                edit.selected = Some((page, id.clone()));
-            }
-            return match context_macos::show(surface, &context_macos::annotation_entries(&kind)) {
-                Some(MenuPick::EditNote) => self.edit_page_note(page, &id),
-                Some(MenuPick::ApplyRedactions) => self.page_action(PageAction::Redact),
-                Some(MenuPick::DeleteNote) => self.update(Message::DeleteNote(page, id)),
-                _ => Task::none(),
-            };
-        }
-
         let link = viewer.link_at(x, y);
         let copy_link = matches!(&link, Some(prev_pdf::engine::LinkTarget::Uri(_)));
         let actions = PageMenuActions {
             paste: !self.image_mode && crate::paste::can_paste_markup(),
             bookmarked: self.bookmarks.iter().any(|b| b.page == page),
             image_mode: self.image_mode,
+            ocr_active: viewer.is_page_ocr(page),
+            has_native_text: viewer.page_has_native_text(page),
             share: self.share_available(),
             print: self.print_available(),
         };
-        let message =
-            match context_macos::choose(surface, viewer, link.is_some(), copy_link, actions) {
-                Some(Command::Copy) => {
-                    return self
-                        .viewer_mut()
-                        .unwrap()
-                        .copy_selection()
-                        .map(Message::Viewer);
-                }
-                Some(Command::CopyArea) => {
-                    return self
-                        .viewer_mut()
-                        .unwrap()
-                        .copy_area()
-                        .map_or_else(Task::none, |task| task.map(Message::Viewer));
-                }
-                Some(Command::CropSelection) => return self.page_action(PageAction::Crop),
-                Some(
-                    command @ (Command::Highlight | Command::Underline | Command::Strikethrough),
-                ) => {
-                    let style = match command {
-                        Command::Underline => TextMarkup::Underline,
-                        Command::Strikethrough => TextMarkup::StrikeOut,
-                        _ => TextMarkup::Highlight,
-                    };
-                    let commit = self.commit_typing();
-                    let task = self.viewer_mut().unwrap().highlight_selection(style);
-                    return Task::batch([commit, self.viewer_task(task)]);
-                }
-                Some(Command::OpenLink) => match link {
-                    Some(target) => PdfMessage::FollowLink(target),
-                    None => return Task::none(),
-                },
-                Some(Command::CopyLink) => {
-                    return match link {
-                        Some(prev_pdf::engine::LinkTarget::Uri(url)) => iced::clipboard::write(url),
-                        _ => Task::none(),
-                    };
-                }
-                Some(command @ (Command::AddNote | Command::AddText)) => {
-                    PdfMessage::Editing(EditMessage::CreateContextText {
-                        page,
-                        point,
-                        note: command == Command::AddNote,
-                    })
-                }
-                Some(Command::Paste) => {
-                    let commit = self.commit_typing();
-                    let edit_count = self.viewer().unwrap().edits_sent();
-                    return Task::batch([
-                        commit,
-                        Task::perform(spawn(crate::paste::read), move |result| {
-                            Message::PastedOnPage(
-                                page,
-                                point,
-                                edit_count,
-                                result.unwrap_or_else(|_| Err(crate::fl!("pdf-pasting-stopped"))),
-                            )
-                        }),
-                    ]);
-                }
-                Some(Command::Bookmark | Command::RemoveBookmark) => {
-                    return self.toggle_bookmark(page);
-                }
-                Some(command @ (Command::RotateLeft | Command::RotateRight)) => {
-                    let action = if command == Command::RotateLeft {
-                        PageAction::RotateLeft
-                    } else {
-                        PageAction::RotateRight
-                    };
-                    return self.page_action_at(action, Some(page));
-                }
-                Some(Command::Back) => PdfMessage::Back,
-                Some(Command::Forward) => PdfMessage::Forward,
-                Some(Command::ZoomIn) => PdfMessage::Zoom(Zoom::In),
-                Some(Command::ZoomOut) => PdfMessage::Zoom(Zoom::Out),
-                Some(Command::ActualSize) => PdfMessage::Zoom(Zoom::ActualSize),
-                Some(Command::ZoomFit) => PdfMessage::Zoom(Zoom::FitPage),
-                Some(Command::Share) => return Task::done(Message::ShowShareMenu),
-                Some(Command::Print) => {
-                    return self.update(Message::ReadingShortcut(Action::Print));
-                }
-                Some(Command::LookUp) | None => return Task::none(),
-            };
+        let lookup_anchor = viewer
+            .selection_lookup_anchor()
+            .map(|(_, origin, h)| self.lookup_window_point(viewer, origin, h));
+        let message = match context_macos::choose(
+            surface,
+            viewer,
+            link.is_some(),
+            copy_link,
+            actions,
+            word_only,
+            lookup_anchor,
+        ) {
+            Some(Command::Copy) => {
+                return self
+                    .viewer_mut()
+                    .unwrap()
+                    .copy_selection()
+                    .map(Message::Viewer);
+            }
+            Some(Command::CopyArea) => {
+                return self
+                    .viewer_mut()
+                    .unwrap()
+                    .copy_area()
+                    .map_or_else(Task::none, |task| task.map(Message::Viewer));
+            }
+            Some(Command::CropSelection) => return self.page_action(PageAction::Crop),
+            Some(command @ (Command::Highlight | Command::Underline | Command::Strikethrough)) => {
+                let style = match command {
+                    Command::Underline => TextMarkup::Underline,
+                    Command::Strikethrough => TextMarkup::StrikeOut,
+                    _ => TextMarkup::Highlight,
+                };
+                let commit = self.commit_typing();
+                let task = self.viewer_mut().unwrap().highlight_selection(style);
+                return Task::batch([commit, self.viewer_task(task)]);
+            }
+            Some(Command::OpenLink) => match link {
+                Some(target) => PdfMessage::FollowLink(target),
+                None => return Task::none(),
+            },
+            Some(Command::CopyLink) => {
+                return match link {
+                    Some(prev_pdf::engine::LinkTarget::Uri(url)) => iced::clipboard::write(url),
+                    _ => Task::none(),
+                };
+            }
+            Some(command @ (Command::AddNote | Command::AddText)) => {
+                PdfMessage::Editing(EditMessage::CreateContextText {
+                    page,
+                    point,
+                    note: command == Command::AddNote,
+                })
+            }
+            Some(Command::Paste) => {
+                let commit = self.commit_typing();
+                let edit_count = self.viewer().unwrap().edits_sent();
+                return Task::batch([
+                    commit,
+                    Task::perform(spawn(crate::paste::read), move |result| {
+                        Message::PastedOnPage(
+                            page,
+                            point,
+                            edit_count,
+                            result.unwrap_or_else(|_| Err(crate::fl!("pdf-pasting-stopped"))),
+                        )
+                    }),
+                ]);
+            }
+            Some(Command::Bookmark | Command::RemoveBookmark) => {
+                return self.toggle_bookmark(page);
+            }
+            Some(command @ (Command::RotateLeft | Command::RotateRight)) => {
+                let action = if command == Command::RotateLeft {
+                    PageAction::RotateLeft
+                } else {
+                    PageAction::RotateRight
+                };
+                return self.page_action_at(action, Some(page));
+            }
+            Some(Command::RecognizeText | Command::RerecognizeText) => {
+                PdfMessage::RecognizePageText(page)
+            }
+            Some(Command::UseNativeText) => PdfMessage::UseNativePageText(page),
+            Some(Command::Back) => PdfMessage::Back,
+            Some(Command::Forward) => PdfMessage::Forward,
+            Some(Command::ZoomIn) => PdfMessage::Zoom(Zoom::In),
+            Some(Command::ZoomOut) => PdfMessage::Zoom(Zoom::Out),
+            Some(Command::ActualSize) => PdfMessage::Zoom(Zoom::ActualSize),
+            Some(Command::ZoomFit) => PdfMessage::Zoom(Zoom::FitPage),
+            Some(Command::Share) => return Task::done(Message::ShowShareMenu),
+            Some(Command::Print) => {
+                return self.update(Message::ReadingShortcut(Action::Print));
+            }
+            Some(Command::LookUp) | None => return Task::none(),
+        };
         if matches!(
             message,
             PdfMessage::Editing(EditMessage::CreateContextText { .. })
@@ -1758,8 +2129,24 @@ impl PdfWindow {
                 let annotation = notes.iter().find(|note| note.id == id)?;
                 let label = self.viewer()?.page_label(page);
                 let copy_text = note_copy_text(annotation);
+                let current_color = annotation.style.color;
                 let mut items =
                     context::note_entries(&label, &annotation.kind, copy_text.is_some());
+                if annotation.kind == prev_pdf::annotation::Kind::Note {
+                    let insert_at = items
+                        .iter()
+                        .position(|e| {
+                            matches!(
+                                e,
+                                context::MenuEntry::Item {
+                                    id: MenuPick::EditNote,
+                                    ..
+                                }
+                            )
+                        })
+                        .map_or(items.len(), |i| i + 1);
+                    items.insert(insert_at, context::note_color_submenu(current_color));
+                }
                 self.note_folder_menu(annotation, &mut items);
                 items.extend([
                     context::MenuEntry::Divider,
@@ -1768,6 +2155,22 @@ impl PdfWindow {
                 match context::show(surface, &items)? {
                     MenuPick::GoToNote => Some(Message::ShowAnnotation(page, id)),
                     MenuPick::EditNote => Some(Message::EditSidebarNote(page, id)),
+                    MenuPick::SetNoteColor(index) => {
+                        let &(default_color, _) = markup_ui::palette::NOTES.get(index)?;
+                        let color = self.color_prefs.resolved(
+                            markup_ui::ColorPalette::Note,
+                            index,
+                            default_color,
+                        );
+                        Some(Message::SetNoteColor(page, id, color))
+                    }
+                    MenuPick::CustomNoteColor => {
+                        let initial =
+                            current_color.unwrap_or(prev_pdf::annotation::Rgb::from_channels(
+                                prev_store::settings::CREAM_CORAL,
+                            ));
+                        Some(Message::OpenNoteCustomColor(page, id, initial))
+                    }
                     MenuPick::CopyNote => copy_text.map(Message::CopyNoteText),
                     MenuPick::DeleteNote => Some(Message::DeleteNote(page, id)),
                     MenuPick::MoveNote(folder) => Some(Message::MoveNote(page, id, folder)),
@@ -2083,6 +2486,10 @@ impl PdfWindow {
         }
     }
 
+    pub fn set_color_prefs(&mut self, prefs: ColorPrefs) {
+        self.color_prefs = prefs;
+    }
+
     pub fn is_image_mode(&self) -> bool {
         self.image_mode
     }
@@ -2116,6 +2523,10 @@ impl PdfWindow {
         // instead; the text typed is in the document all the same, for
         // Export a Copy.
         if self.image_mode || self.discarded || self.save_failed {
+            return commit;
+        }
+        if self.pending_note_colors > 0 {
+            self.pending_save_after_note_colors = true;
             return commit;
         }
         let generation = self.save_generation;
@@ -2156,6 +2567,32 @@ impl PdfWindow {
         ])
     }
 
+    /// Commits any live typing/form entry and snapshots the open document's
+    /// full in-memory PDF bytes (including all unsaved grades and edits) for
+    /// `File → Combine Files…`.
+    #[allow(clippy::type_complexity)]
+    pub fn snapshot_for_combine(
+        &mut self,
+    ) -> Option<(
+        Task<Message>,
+        std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<u8>, String>> + Send>>,
+    )> {
+        if self.image_mode {
+            return None;
+        }
+        let commit = self.commit_typing();
+        let State::Ready(viewer) = &self.state else {
+            return None;
+        };
+        if viewer.page_count() == 0 {
+            return None;
+        }
+        let receiver = viewer.handle.print_copy();
+        let fut =
+            Box::pin(async move { flatten(receiver.await).map_err(|error| error.describe()) });
+        Some((commit, fut))
+    }
+
     /// How far the file is from holding every edit the window shows.
     pub fn save_state(&self) -> crate::saving::SaveState {
         use crate::saving::SaveState;
@@ -2165,12 +2602,17 @@ impl PdfWindow {
         if self.image_mode || self.discarded {
             return SaveState::Saved;
         }
-        if self.rename_in_progress() || self.saves_running > 0 {
+        if self.rename_in_progress()
+            || self.saves_running > 0
+            || self.pending_note_colors > 0
+            || !self.pending_inserts.is_empty()
+            || self.active_insert.is_some()
+        {
             return SaveState::Saving;
         }
         // Edits owed are asked of the document thread first, which knows
         // of those the window has not heard back about.
-        if self.save_failed {
+        if self.save_failed || self.insert_failed {
             return SaveState::Failed;
         }
         let typing =
@@ -2192,6 +2634,10 @@ impl PdfWindow {
     fn print(&mut self) -> Task<Message> {
         self.close_overflow();
         let commit = self.commit_typing();
+        if self.pending_note_colors > 0 {
+            self.pending_print_after_note_colors = true;
+            return commit;
+        }
         let State::Ready(viewer) = &self.state else {
             return commit;
         };
@@ -2341,7 +2787,18 @@ impl PdfWindow {
 
     fn handle(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::MarkupSettingChanged(_) => Task::none(),
+            Message::MarkupSettingChanged(_) | Message::ColorPrefsChanged(_) => Task::none(),
+            Message::OpenColorPicker(_, _)
+            | Message::ColorPickerAction(_)
+            | Message::ColorEyedropperPicked(_)
+            | Message::MarkupSwatchClicked(_, _, _) => self.markup_update(message),
+            #[cfg(target_os = "macos")]
+            Message::OpenContextMenu {
+                surface,
+                x,
+                y,
+                word_only,
+            } => self.run_context_menu(surface, x, y, word_only),
             #[cfg(target_os = "macos")]
             Message::ContextMenu { .. }
             | Message::SidebarContext(_)
@@ -2369,7 +2826,86 @@ impl PdfWindow {
             #[cfg(target_os = "macos")]
             Message::MarkupBarChanged(_) => Task::none(),
             #[cfg(target_os = "macos")]
-            Message::MarkupOption(..) => self.markup_update(message),
+            Message::MarkupOption(..) | Message::ToggleMoreShapes => self.markup_update(message),
+            Message::Laser(event) => {
+                if self.image_mode {
+                    return Task::none();
+                }
+                match event {
+                    laser::Event::Toggle => {
+                        if self.markup_bar {
+                            self.laser.deactivate();
+                            return Task::none();
+                        }
+                        let next = !self.laser.active;
+                        if next {
+                            self.close_overflow();
+                            self.menu = None;
+                            self.laser.active = true;
+                        } else {
+                            self.laser.deactivate();
+                        }
+                        Task::none()
+                    }
+                    laser::Event::SetActive(active) => {
+                        if active {
+                            if self.markup_bar {
+                                self.laser.deactivate();
+                                return Task::none();
+                            }
+                            self.close_overflow();
+                            self.menu = None;
+                            self.laser.active = true;
+                        } else {
+                            self.laser.deactivate();
+                        }
+                        Task::none()
+                    }
+                    laser::Event::SetColor(color) => {
+                        self.laser.color = color;
+                        Task::done(Message::LaserPrefsChanged(
+                            self.laser.color,
+                            self.laser.tail,
+                        ))
+                    }
+                    laser::Event::SetTail(tail) => {
+                        self.laser.tail = tail;
+                        if !tail {
+                            self.laser.clear_trail();
+                        }
+                        Task::done(Message::LaserPrefsChanged(
+                            self.laser.color,
+                            self.laser.tail,
+                        ))
+                    }
+                    laser::Event::Press(pos) => {
+                        let now = std::time::Instant::now();
+                        self.laser.cursor = Some(pos);
+                        self.laser.dragging = true;
+                        self.laser.push_point(pos, now);
+                        Task::none()
+                    }
+                    laser::Event::Move(pos) => {
+                        let now = std::time::Instant::now();
+                        self.laser.cursor = Some(pos);
+                        if self.laser.dragging {
+                            self.laser.push_point(pos, now);
+                        }
+                        self.laser.prune(now);
+                        Task::none()
+                    }
+                    laser::Event::Release => {
+                        self.laser.dragging = false;
+                        Task::none()
+                    }
+                    laser::Event::Leave => {
+                        self.laser.cursor = None;
+                        self.laser.dragging = false;
+                        Task::none()
+                    }
+                }
+            }
+            Message::LaserPrefsChanged(_, _) => Task::none(),
             #[cfg(target_os = "macos")]
             Message::ToggleNamePopover => {
                 if self.image_mode
@@ -2496,7 +3032,82 @@ impl PdfWindow {
                 self.state = State::Failed(error);
                 Task::none()
             }
-            Message::Viewer(message) => self.viewer_update(message),
+            Message::Viewer(message) => {
+                match &message {
+                    PdfMessage::Release { .. } => {
+                        self.pill_dismissed = false;
+                        self.pill_copied = false;
+                    }
+                    PdfMessage::UserViewChanged(_) | PdfMessage::Zoom(_) => {
+                        self.pill_dismissed = true;
+                    }
+                    _ => {}
+                }
+                self.viewer_update(message)
+            }
+            Message::PillHighlight => {
+                self.pill_dismissed = true;
+                self.pill_copied = false;
+                let commit = self.commit_typing();
+                let Some(viewer) = self.viewer_mut() else {
+                    return commit;
+                };
+                let task = viewer.highlight_selection(prev_pdf::annotation::TextMarkup::Highlight);
+                Task::batch([commit, self.viewer_task(task)])
+            }
+            Message::PillCopy => {
+                if self.viewer().is_none() {
+                    return Task::none();
+                }
+                self.pill_copied = true;
+                self.pill_copy_ticket = self.pill_copy_ticket.wrapping_add(1);
+                let ticket = self.pill_copy_ticket;
+                let copy = self
+                    .viewer_mut()
+                    .unwrap()
+                    .copy_selection()
+                    .map(Message::Viewer);
+                let hide = Task::perform(
+                    spawn(|| std::thread::sleep(std::time::Duration::from_millis(600))),
+                    move |_| Message::PillCopiedDone(ticket),
+                );
+                Task::batch([copy, hide])
+            }
+            Message::PillCopiedDone(ticket) => {
+                if self.pill_copy_ticket == ticket {
+                    self.pill_copied = false;
+                    self.pill_dismissed = true;
+                }
+                Task::none()
+            }
+            Message::PillNote { page, point } => {
+                self.pill_dismissed = true;
+                self.pill_copied = false;
+                let commit = self.commit_typing();
+                let create =
+                    self.viewer_update(PdfMessage::Editing(EditMessage::CreateContextText {
+                        page,
+                        point,
+                        note: true,
+                    }));
+                Task::batch([commit, create])
+            }
+            #[cfg(target_os = "macos")]
+            Message::PillLookUp => {
+                self.pill_dismissed = true;
+                self.pill_copied = false;
+                if let Some(viewer) = self.viewer() {
+                    if let Some((text, origin, height)) = viewer.selection_lookup_anchor() {
+                        let (at, size) = self.lookup_window_point(viewer, origin, height);
+                        crate::lookup_macos::show(&text, at, size);
+                    } else if let Some(text) = viewer.selected_text()
+                        && let Some(at) = crate::lookup_macos::pointer_in_key_window()
+                    {
+                        crate::lookup_macos::show(&text, at, 14.0);
+                    }
+                }
+                Task::none()
+            }
             #[cfg(target_os = "macos")]
             Message::ChooseReadingHand => {
                 let Some(viewer) = self.viewer() else {
@@ -2541,6 +3152,12 @@ impl PdfWindow {
             Message::ThumbnailsScrolled(viewport) => {
                 let offset = viewport.absolute_offset().y;
                 self.thumbnails_view = (offset, viewport.bounds().height);
+                self.thumb_scroll_target = None;
+                if self.drop_hover.is_some()
+                    && let Some(y) = self.thumb_drag_y
+                {
+                    self.drop_hover = self.thumbnail_gap_for(y);
+                }
                 self.thumbnails_for(offset, viewport.bounds().height)
             }
             #[cfg(target_os = "macos")]
@@ -2796,6 +3413,7 @@ impl PdfWindow {
                 if self.notice.take().is_none() {
                     self.lasting_notice = None;
                 }
+                self.insert_failed = false;
                 Task::none()
             }
             #[cfg(target_os = "macos")]
@@ -2823,6 +3441,12 @@ impl PdfWindow {
             Message::Overflow(bar) => {
                 self.close_page_tools();
                 self.overflow = bar;
+                self.color_picker = None;
+                #[cfg(target_os = "macos")]
+                if bar.is_none() && self.markup_option_in_more {
+                    self.menu = None;
+                    self.markup_option_in_more = false;
+                }
                 #[cfg(target_os = "macos")]
                 if bar.is_some() {
                     self.cancel_name_popover_if_not_renaming();
@@ -2837,6 +3461,12 @@ impl PdfWindow {
             | Message::NotesLoaded(..)
             | Message::ShowAnnotation(..)
             | Message::ToggleNoteExpanded(..)
+            | Message::ToggleNoteColorStrip(..)
+            | Message::CloseNoteColorStrip
+            | Message::SetNoteColor(..)
+            | Message::NoteColorReady { .. }
+            | Message::OpenNoteCustomColor(..)
+            | Message::NoteCustomColorAction(_)
             | Message::DeleteNote(..)
             | Message::FocusNoteBody
             | Message::FocusNoteTitle
@@ -2972,6 +3602,7 @@ impl PdfWindow {
         viewer.place_to_restore = self.restore_place.take();
         viewer.edit.image_mode = self.image_mode;
         viewer.edit.set_tools(self.markup_tools);
+        viewer.live_text_enabled = self.live_text_enabled;
         viewer.set_tab_active(self.tab_active);
         self.state = State::Ready(Box::new(viewer));
         let outline = Task::perform(outline, |result| {
@@ -3144,16 +3775,23 @@ impl PdfWindow {
         let search_dropdown_shown = self.search_dropdown_shown();
         #[cfg(target_os = "macos")]
         let can_customize = self.can_customize_toolbar();
+        let pill_visible = self.selection_pill_visible();
         let State::Ready(viewer) = &mut self.state else {
             return None;
         };
         let task = match action {
             Action::Copy if self.pages_focus => self.page_action(PageAction::Copy),
             Action::Paste => self.paste(),
+            Action::InsertPagesFromFile => self.page_action(PageAction::InsertFile),
+            Action::InsertBlankPage => self.page_action(PageAction::InsertBlank),
             Action::SelectAll if self.pages_focus => self.page_action(PageAction::SelectAll),
             Action::RotateLeft => self.page_action(PageAction::RotateLeft),
             Action::RotateRight => self.page_action(PageAction::RotateRight),
             Action::Crop => self.page_action(PageAction::Crop),
+            Action::RecognizeText => {
+                let page = viewer.current;
+                self.viewer_update(PdfMessage::RecognizePageText(page))
+            }
             Action::Save => self.save_everything(),
             #[cfg(target_os = "macos")]
             Action::Rename => self.update(Message::ToggleNamePopover),
@@ -3167,6 +3805,14 @@ impl PdfWindow {
             Action::Tips if !self.image_mode => self.update(Message::Tips(true)),
             Action::Export => self.page_action(PageAction::Export),
             Action::Inspector => self.toggle_inspector(),
+            Action::Escape if self.canvas_drop_hover.is_some() || self.drop_hover.is_some() => {
+                self.drag_over(None);
+                Task::none()
+            }
+            Action::Escape if pill_visible => {
+                self.pill_dismissed = true;
+                Task::none()
+            }
             Action::Escape if self.export_dialog.is_some() => {
                 self.export_dialog = None;
                 Task::none()
@@ -3251,6 +3897,12 @@ impl PdfWindow {
             }
             Action::Print => self.update(Message::Print),
             Action::Slideshow => self.toggle_slideshow(),
+            Action::LaserPointer if !self.image_mode && !self.markup_bar => {
+                self.update(Message::Laser(laser::Event::Toggle))
+            }
+            Action::Escape if self.laser.active => {
+                self.update(Message::Laser(laser::Event::SetActive(false)))
+            }
             Action::Escape if self.slideshow.is_some() => self.toggle_slideshow(),
             Action::Escape if self.signature_dialog.is_some() => {
                 self.update(Message::CancelSignature)
@@ -3508,6 +4160,58 @@ impl PdfWindow {
         {
             return Some(self.update(Message::Edit(EditMessage::Delete)));
         }
+        if viewer.edit.text.is_none()
+            && viewer.edit.field.is_none()
+            && !self.search_focused
+            && !modifiers.shift()
+        {
+            if viewer.edit.tool == super::markup::Tool::Eraser
+                && viewer.edit.tools.eraser_mode == prev_store::settings::EraserMode::Circle
+            {
+                match key.as_ref() {
+                    Key::Character("[") => {
+                        let next = match viewer.edit.tools.eraser_size {
+                            prev_store::settings::CircleSize::Large => {
+                                prev_store::settings::CircleSize::Medium
+                            }
+                            _ => prev_store::settings::CircleSize::Small,
+                        };
+                        return Some(self.update(Message::Edit(EditMessage::ToolSetting(
+                            super::viewer::editing::ToolSetting::EraserSize(next),
+                            false,
+                        ))));
+                    }
+                    Key::Character("]") => {
+                        let next = match viewer.edit.tools.eraser_size {
+                            prev_store::settings::CircleSize::Small => {
+                                prev_store::settings::CircleSize::Medium
+                            }
+                            _ => prev_store::settings::CircleSize::Large,
+                        };
+                        return Some(self.update(Message::Edit(EditMessage::ToolSetting(
+                            super::viewer::editing::ToolSetting::EraserSize(next),
+                            false,
+                        ))));
+                    }
+                    _ => {}
+                }
+            }
+            if self.markup_bar
+                && viewer.edit.tool != super::markup::Tool::Select
+                && matches!(key.as_ref(), Key::Character("v" | "V"))
+            {
+                return Some(self.update(Message::Edit(EditMessage::SetTool(
+                    super::markup::Tool::Select,
+                ))));
+            }
+            if !self.image_mode
+                && !self.markup_bar
+                && self.page_input.is_none()
+                && matches!(key.as_ref(), Key::Character("l" | "L"))
+            {
+                return Some(self.update(Message::Laser(laser::Event::Toggle)));
+            }
+        }
         if self.image_mode {
             return None;
         }
@@ -3578,6 +4282,21 @@ impl PdfWindow {
     pub fn view_with<'a>(
         &'a self,
         side: Option<Element<'a, Message>>,
+        strip: Option<Element<'a, Message>>,
+    ) -> Element<'a, Message> {
+        let overlay_open = self.menu.is_some()
+            || self.overflow.is_some()
+            || self.name_popover.is_some()
+            || self.signature_dialog.is_some()
+            || self.customizing.is_some()
+            || self.markup_customizing.is_some()
+            || self.note_color_strip.is_some();
+        component::with_tooltips_suppressed(overlay_open, || self.view_with_inner(side, strip))
+    }
+
+    fn view_with_inner<'a>(
+        &'a self,
+        side: Option<Element<'a, Message>>,
         mut strip: Option<Element<'a, Message>>,
     ) -> Element<'a, Message> {
         let name = self
@@ -3595,9 +4314,13 @@ impl PdfWindow {
             State::Locked {
                 password, wrong, ..
             } => self.password_view(name, password, *wrong),
-            State::Ready(viewer) if self.slideshow.is_some() => {
-                self.canvas(viewer, Some(Color::BLACK))
-            }
+            State::Ready(viewer) if self.slideshow.is_some() => iced::widget::stack![
+                self.canvas(viewer, Some(Color::BLACK)),
+                self.laser_overlay(true),
+            ]
+            .width(Fill)
+            .height(Fill)
+            .into(),
             State::Ready(viewer) => {
                 // Hidden parts leave an empty slot, so the canvas keeps its
                 // place in the widget tree, and with it the scroll position.
@@ -3621,12 +4344,20 @@ impl PdfWindow {
                 #[cfg(target_os = "macos")]
                 let bars: Element<'_, Message> = {
                     let has_tabs = strip.is_some();
+                    let floating_top = has_tabs && component::floating_bars_enabled();
+                    let laser_in_floating =
+                        floating_top && self.laser.active && !self.image_mode && markup.is_none();
                     let top = iced::widget::column![
                         self.toolbar_context(self.toolbar(viewer)),
                         strip.take().unwrap_or_else(|| space().into()),
+                        if laser_in_floating {
+                            self.laser_bar_strip()
+                        } else {
+                            space().into()
+                        },
                     ];
                     let (top, floating): (Element<'_, Message>, Element<'_, Message>) =
-                        if has_tabs && component::floating_bars_enabled() {
+                        if floating_top {
                             let floating = if self.bars_shown() {
                                 ui::enter::enter(top, ui::enter::From::Offset(0.0, -1.0)).into()
                             } else {
@@ -3636,11 +4367,16 @@ impl PdfWindow {
                         } else {
                             (top.into(), space().into())
                         };
-                    iced::widget::stack![
+                    let secondary_strip: Element<'_, Message> = if let Some(bar) = markup {
+                        bar
+                    } else if self.laser.active && !self.image_mode && !floating_top {
+                        self.laser_bar_strip()
+                    } else {
+                        space().into()
+                    };
+                    let content_and_markup = iced::widget::stack![
                         iced::widget::column![
-                            top,
-                            self.customize_tray(viewer),
-                            markup.unwrap_or_else(|| space().into()),
+                            secondary_strip,
                             container(iced::widget::row![
                                 sidebar,
                                 handle,
@@ -3651,6 +4387,7 @@ impl PdfWindow {
                                     } else {
                                         self.scrolled_edge(viewer)
                                     },
+                                    self.laser_overlay(false),
                                 ]
                                 .width(Fill)
                                 .height(Fill),
@@ -3658,6 +4395,20 @@ impl PdfWindow {
                             .height(Fill)
                             .width(Fill)
                             .style(ui::reading::paper),
+                        ],
+                        if self.markup_customizing.is_some() {
+                            self.arranging_markup(viewer)
+                        } else {
+                            space().into()
+                        },
+                    ]
+                    .width(Fill)
+                    .height(Fill);
+                    iced::widget::stack![
+                        iced::widget::column![
+                            top,
+                            self.customize_tray(viewer),
+                            content_and_markup,
                         ],
                         floating,
                         self.arrange_layer(viewer)
@@ -3674,7 +4425,9 @@ impl PdfWindow {
                     let content = iced::widget::row![
                         component::between_bars(sidebar, top, bottom),
                         component::between_bars(handle, top, bottom),
-                        self.canvas(viewer, None)
+                        iced::widget::stack![self.canvas(viewer, None), self.laser_overlay(true)]
+                            .width(Fill)
+                            .height(Fill),
                     ];
                     component::window_bars(
                         iced::widget::column![
@@ -3812,7 +4565,8 @@ impl PdfWindow {
         viewer: &'a PdfViewer,
         backdrop: Option<Color>,
     ) -> Element<'a, Message> {
-        let mut canvas = PageCanvas::new(viewer, Message::Viewer, !self.image_mode);
+        let mut canvas = PageCanvas::new(viewer, Message::Viewer, !self.image_mode)
+            .laser_active(self.laser.active && !self.image_mode);
         #[cfg(target_os = "macos")]
         if !self.image_mode {
             canvas.on_context = Some(|x, y| Message::ContextMenu { x, y });
@@ -3905,10 +4659,27 @@ impl PdfWindow {
             })
             .width(Fill)
             .height(Fill);
+            if let Some(hover) = self.canvas_drop_hover {
+                let overlay = self.canvas_drop_overlay(hover);
+                return iced::widget::stack![
+                    scroll,
+                    page_editor::hand_aware(editor, viewer),
+                    gestures,
+                    overlay
+                ]
+                .into();
+            }
             return iced::widget::stack![scroll, page_editor::hand_aware(editor, viewer), gestures]
                 .into();
         }
         let editors = editors.unwrap_or_else(|| space().into());
+        if let Some(hover) = self.canvas_drop_hover {
+            let overlay = self.canvas_drop_overlay(hover);
+            return iced::widget::stack![scroll, editors, overlay].into();
+        }
+        if let Some(pill) = self.selection_pill_overlay(viewer) {
+            return iced::widget::stack![scroll, editors, pill].into();
+        }
         iced::widget::stack![scroll, editors].into()
     }
 
@@ -3991,6 +4762,14 @@ impl PdfWindow {
         let search = &viewer.search;
         let matches = if search.query.trim().is_empty() {
             String::new()
+        } else if let Some((done, pages)) = search.ocr_scanning {
+            if search.matches.is_empty() {
+                format!("Reading scanned pages… {done} of {pages}")
+            } else {
+                let current = search.current.map_or(0, |current| current + 1);
+                let total = search.matches.len();
+                crate::fl!("pdf-search-match-more", current = current, total = total)
+            }
         } else if search.matches.is_empty() && search.finished {
             crate::fl!("pdf-search-not-found")
         } else if search.matches.is_empty() {
@@ -4518,7 +5297,7 @@ impl PdfWindow {
                 });
                 let list = mouse_area(container(list).width(Fill).padding([0, 16]))
                     .on_move(Message::ThumbnailsMoved);
-                mouse_area(ui::probe::probe(
+                let scroll_area: Element<'_, Message> = mouse_area(ui::probe::probe(
                     self.sidebar_scroll(
                         component::scroll(list)
                             .on_scroll(Message::ThumbnailsScrolled)
@@ -4534,7 +5313,49 @@ impl PdfWindow {
                 } else {
                     iced::mouse::Interaction::None
                 })
-                .into()
+                .into();
+                if let Some(drop_gap) = self.drop_hover {
+                    let cue = if drop_gap == 0 {
+                        "Drop to insert before Page 1".to_owned()
+                    } else if drop_gap >= count {
+                        format!("Drop to insert after Page {count}")
+                    } else {
+                        format!(
+                            "Drop to insert between Pages {} & {}",
+                            viewer.page_label(drop_gap - 1),
+                            viewer.page_label(drop_gap)
+                        )
+                    };
+                    let banner =
+                        container(text(cue).size(12.0).font(ui::reading::name_font()).style(
+                            |theme| text::Style {
+                                color: Some(ui::reading::accent(theme)),
+                            },
+                        ))
+                        .width(Fill)
+                        .padding([7, 12])
+                        .center_x(Fill)
+                        .style(|theme| {
+                            let dark = ui::Scheme::of(theme).dark;
+                            let bg = if dark {
+                                Color::from_rgb8(0x35, 0x29, 0x27)
+                            } else {
+                                Color::from_rgb8(0xFD, 0xF3, 0xF0)
+                            };
+                            container::Style {
+                                background: Some(bg.into()),
+                                border: iced::border::rounded(8)
+                                    .width(1.0)
+                                    .color(ui::reading::accent(theme)),
+                                ..container::Style::default()
+                            }
+                        });
+                    column![container(banner).padding([6, 10]).width(Fill), scroll_area,]
+                        .height(Fill)
+                        .into()
+                } else {
+                    scroll_area
+                }
             }
             Sidebar::Contents if !self.outline_loaded => {
                 component::empty_state(Icon::Toc, crate::fl!("pdf-loading"), "")

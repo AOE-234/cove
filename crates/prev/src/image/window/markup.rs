@@ -182,6 +182,8 @@ impl ImageWindow {
             }
         };
         let (mut window, opening) = PdfWindow::open_image_markup(file.clone());
+        window.set_color_prefs(self.color_prefs.clone());
+        window.set_markup_tools(self.markup_tools);
         if let Some((zoom, fraction)) = start {
             window.start_at(zoom, fraction);
         }
@@ -273,6 +275,30 @@ impl ImageWindow {
             .filter_map(|item| item.markup.as_mut())
         {
             markup.window.set_modifiers(modifiers);
+        }
+    }
+
+    /// Syncs shared markup color picker preferences into this window and any open image markup.
+    pub fn set_color_prefs(&mut self, prefs: pdf_window::ColorPrefs) {
+        self.color_prefs = prefs.clone();
+        for markup in self
+            .items
+            .iter_mut()
+            .filter_map(|item| item.markup.as_mut())
+        {
+            markup.window.set_color_prefs(prefs.clone());
+        }
+    }
+
+    /// Syncs shared markup tool settings into this window and any open image markup.
+    pub fn set_markup_tools(&mut self, tools: prev_store::settings::MarkupTools) {
+        self.markup_tools = tools;
+        for markup in self
+            .items
+            .iter_mut()
+            .filter_map(|item| item.markup.as_mut())
+        {
+            markup.window.set_markup_tools(tools);
         }
     }
 

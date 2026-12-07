@@ -315,14 +315,6 @@ impl PdfWindow {
         let Some(map) = self.insertion_map() else {
             return Task::none();
         };
-        let paths: Vec<(PathBuf, Option<prev_image::ImageFormat>)> = paths
-            .into_iter()
-            .filter_map(|path| match crate::filetype::detect_path(&path) {
-                Ok(Some(crate::filetype::FileKind::Pdf)) => Some((path, None)),
-                Ok(Some(crate::filetype::FileKind::Image(format))) => Some((path, Some(format))),
-                _ => None,
-            })
-            .collect();
         if paths.is_empty() {
             return Task::none();
         }
@@ -330,20 +322,18 @@ impl PdfWindow {
         let size = self.image_page_size_at(gap);
         Task::perform(
             spawn(move || {
-                paths
-                    .iter()
-                    .map(|(path, image)| {
-                        let failed = |error: String| format!("{}: {error}", path.display());
-                        let bytes =
-                            std::fs::read(path).map_err(|error| failed(error.to_string()))?;
-                        match image {
-                            None => Ok(bytes),
-                            Some(format) => crate::paste::decode(&bytes, *format)
-                                .ok_or_else(|| failed(crate::fl!("pages-image-unreadable")))
-                                .and_then(|image| image_page(&image, size)),
-                        }
-                    })
-                    .collect::<Result<Vec<_>, String>>()
+                // Combine all inputs off-thread into ONE validated PDF so multi-file
+                // insertion into an open PDF is all-or-nothing atomic (failing cleanly
+                // if any selected file is missing, unreadable, or password-protected)
+                // and reverts in a single ⌘Z Undo step.
+                let combined = crate::pdf::combine::combine_paths(&paths, size)?;
+                if !combined.skipped_locked.is_empty() {
+                    return Err(format!(
+                        "{} is password-protected; unlock or remove it before inserting",
+                        combined.skipped_locked.join(", ")
+                    ));
+                }
+                Ok(vec![combined.bytes])
             }),
             move |result| {
                 Message::InsertRead(
@@ -480,9 +470,13 @@ impl PdfWindow {
             }
             let result = pending.ready.expect("checked ready");
             let documents = match result {
-                Ok(documents) => documents,
+                Ok(documents) => {
+                    self.insert_failed = false;
+                    documents
+                }
                 Err(error) => {
                     self.notice = Some(crate::fl!("pages-read-failed", error = error));
+                    self.insert_failed = true;
                     continue;
                 }
             };
@@ -514,8 +508,7 @@ impl PdfWindow {
         self.sidebar == Some(super::Sidebar::Thumbnails)
             && matches!(self.state, State::Ready(_))
             && self
-                .thumbnails_bounds
-                .get()
+                .effective_thumbnails_bounds()
                 .contains(iced::Point::new(x, y))
     }
 
@@ -979,6 +972,23 @@ impl PdfWindow {
         let Some(export) = self.export_dialog.take() else {
             return Task::none();
         };
+        if target == self.path {
+            self.notice = Some(crate::fl!("pages-export-same-file"));
+            return Task::none();
+        }
+        if self.pending_note_colors > 0 {
+            self.pending_exports_after_note_colors
+                .push((export, target));
+            return self.save_everything();
+        }
+        self.run_export_with(export, target)
+    }
+
+    pub(super) fn run_export_with(
+        &mut self,
+        export: ExportDialog,
+        target: PathBuf,
+    ) -> Task<Message> {
         if target == self.path {
             self.notice = Some(crate::fl!("pages-export-same-file"));
             return Task::none();

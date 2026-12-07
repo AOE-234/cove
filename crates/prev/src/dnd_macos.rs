@@ -7,14 +7,15 @@
 #![allow(unsafe_code)]
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::RwLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{
-    AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, class, define_class, msg_send,
+    AllocAnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, class, define_class,
+    msg_send,
 };
 use objc2_app_kit::{
     NSApplication, NSAttributedStringNSStringDrawing, NSBitmapImageRep, NSColor,
@@ -29,17 +30,20 @@ use objc2_foundation::{
 };
 use winit::platform::drag_drop::{self, Phase};
 
-use crate::dnd::{Action, Drag, DragEvent, URI_LIST_MIME};
+use crate::dnd::{Action, Drag, DragEvent, DragPayloadInfo, URI_LIST_MIME};
 
 type Handler = Box<dyn Fn(DragEvent) + Send + Sync>;
 
 static HANDLER: RwLock<Option<Handler>> = RwLock::new(None);
 static ACCEPTED: RwLock<Vec<String>> = RwLock::new(Vec::new());
 static PREFER_MOVE: AtomicBool = AtomicBool::new(false);
+static DRAGGING_FILE_COUNT: AtomicUsize = AtomicUsize::new(0);
+static SURFACE_DRAGS: RwLock<Option<HashMap<usize, DragPayloadInfo>>> = RwLock::new(None);
 static BLOCKED_SURFACES: RwLock<Option<HashSet<usize>>> = RwLock::new(None);
 
 const TEXT_MIME: &str = "text/plain;charset=utf-8";
 const PAGES_MIME: &str = crate::paste::PAGES_TYPE;
+const PDF_MIME: &str = "application/pdf";
 
 /// Pasteboard types and the MIME types prev knows them by, most wanted
 /// first. Files and web addresses both become a URI list.
@@ -53,11 +57,15 @@ const TYPES: &[(&str, &str)] = &[
     ("image/bmp", "com.microsoft.bmp"),
     ("image/gif", "com.compuserve.gif"),
     (URI_LIST_MIME, FILE_URL),
+    (URI_LIST_MIME, FILENAMES_TYPE),
     (URI_LIST_MIME, WEB_URL),
+    (PDF_MIME, PDF_TYPE),
     (TEXT_MIME, "public.utf8-plain-text"),
 ];
 const FILE_URL: &str = "public.file-url";
+const FILENAMES_TYPE: &str = "NSFilenamesPboardType";
 const WEB_URL: &str = "public.url";
+const PDF_TYPE: &str = "com.adobe.pdf";
 
 pub fn set_drag_handler(handler: impl Fn(DragEvent) + Send + Sync + 'static) {
     *HANDLER.write().unwrap_or_else(|poison| poison.into_inner()) = Some(Box::new(handler));
@@ -81,6 +89,50 @@ pub fn set_accepted_mimes(mimes: Vec<String>) {
 
 pub fn set_prefer_move(prefer: bool) {
     PREFER_MOVE.store(prefer, Ordering::Relaxed);
+}
+
+/// Number of local file URLs carried by the active macOS drag, or 0 if none.
+pub fn dragging_file_count() -> usize {
+    DRAGGING_FILE_COUNT.load(Ordering::Relaxed)
+}
+
+/// Active drag payload summary for `surface` (per-window so exiting another
+/// window or performing a drop never wipes out queued Entered/Moved events).
+pub fn dragging_info_for(surface: usize) -> DragPayloadInfo {
+    SURFACE_DRAGS
+        .read()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .as_ref()
+        .and_then(|map| map.get(&surface).copied())
+        .unwrap_or_else(|| DragPayloadInfo {
+            file_count: dragging_file_count(),
+            is_single_image: false,
+        })
+}
+
+fn set_surface_drag(surface: usize, info: DragPayloadInfo) {
+    DRAGGING_FILE_COUNT.store(info.file_count, Ordering::Relaxed);
+    let mut guard = SURFACE_DRAGS
+        .write()
+        .unwrap_or_else(|poison| poison.into_inner());
+    guard.get_or_insert_with(HashMap::new).insert(surface, info);
+}
+
+/// Clears cached drag metadata for `surface` once the app finishes handling
+/// `DragEvent::Dropped` or `DragEvent::Left`.
+pub fn clear_surface_drag(surface: usize) {
+    let remaining = {
+        let mut guard = SURFACE_DRAGS
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if let Some(map) = guard.as_mut() {
+            map.remove(&surface);
+            map.values().map(|info| info.file_count).max().unwrap_or(0)
+        } else {
+            0
+        }
+    };
+    DRAGGING_FILE_COUNT.store(remaining, Ordering::Relaxed);
 }
 
 /// Marks `surface` (a window's content view) as refusing or accepting drops,
@@ -164,11 +216,110 @@ fn choose_mime(offered: &[String]) -> Option<String> {
         })
 }
 
-/// Whether `pasteboard` carries a local file URL.
-fn has_file_url(pasteboard: &NSPasteboard) -> bool {
+/// Reads local file URIs from `pasteboard` across modern `public.file-url`
+/// items, `NSURL` objects, and legacy `NSFilenamesPboardType` property lists.
+fn read_file_urls(pasteboard: &NSPasteboard) -> Vec<String> {
+    let from_items: Vec<String> = pasteboard
+        .pasteboardItems()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.stringForType(&NSString::from_str(FILE_URL)))
+                .map(|url| file_uri(&url.to_string()))
+                .filter(|uri| uri.starts_with("file://"))
+                .collect()
+        })
+        .unwrap_or_default();
+    if !from_items.is_empty() {
+        return from_items;
+    }
+    // SAFETY: `NSURL` conforms to `NSPasteboardReading`; passing no options
+    // reads every URL on the pasteboard and we filter strictly to file URLs.
+    let from_objects: Vec<String> = unsafe {
+        pasteboard.readObjectsForClasses_options(&NSArray::from_slice(&[NSURL::class()]), None)
+    }
+    .map(|objects| {
+        objects
+            .iter()
+            .filter_map(|obj| obj.downcast::<NSURL>().ok())
+            .filter(|url| url.isFileURL())
+            .filter_map(|url| {
+                url.filePathURL()
+                    .and_then(|u| u.path())
+                    .or_else(|| url.path())
+            })
+            .map(|path| {
+                let uri = crate::drag::uri_list(std::path::Path::new(&path.to_string()));
+                String::from_utf8_lossy(&uri).trim_end().to_owned()
+            })
+            .collect()
+    })
+    .unwrap_or_default();
+    if !from_objects.is_empty() {
+        return from_objects;
+    }
     pasteboard
-        .types()
-        .is_some_and(|types| types.iter().any(|name| name.to_string() == FILE_URL))
+        .propertyListForType(&NSString::from_str(FILENAMES_TYPE))
+        .and_then(|list| list.downcast::<NSArray<AnyObject>>().ok())
+        .map(|array| {
+            array
+                .iter()
+                .filter_map(|entry| entry.downcast::<NSString>().ok())
+                .map(|path| {
+                    let uri = crate::drag::uri_list(std::path::Path::new(&path.to_string()));
+                    String::from_utf8_lossy(&uri).trim_end().to_owned()
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Whether `uri` points to a local raster image file (rather than a PDF or
+/// document), used so Markup mode keeps photo-stamping while PDF drags still
+/// show the Two-Card Drop Overlay.
+fn is_raster_image_uri(uri: &str) -> bool {
+    let Some(path) = crate::dialog::file_uri_to_path(uri) else {
+        return false;
+    };
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "png"
+            | "jpg"
+            | "jpeg"
+            | "webp"
+            | "avif"
+            | "tif"
+            | "tiff"
+            | "bmp"
+            | "gif"
+            | "heic"
+            | "heif"
+            | "jxl"
+    )
+}
+
+fn payload_info(pasteboard: &NSPasteboard, chosen: Option<&str>) -> DragPayloadInfo {
+    if chosen != Some(URI_LIST_MIME) {
+        return DragPayloadInfo::default();
+    }
+    let files = read_file_urls(pasteboard);
+    DragPayloadInfo {
+        file_count: files.len(),
+        is_single_image: files.len() == 1 && is_raster_image_uri(&files[0]),
+    }
+}
+
+/// Whether `pasteboard` carries a local file URL or legacy filename list.
+fn has_file_url(pasteboard: &NSPasteboard) -> bool {
+    pasteboard.types().is_some_and(|types| {
+        types.iter().any(|name| {
+            let s = name.to_string();
+            s == FILE_URL || s == FILENAMES_TYPE
+        })
+    })
 }
 
 /// The accepted type to take from `pasteboard`. Cove's own page payloads stay
@@ -200,16 +351,7 @@ fn read(pasteboard: &NSPasteboard, mime: &str) -> Vec<u8> {
     };
     match mime {
         URI_LIST_MIME => {
-            let files: Vec<String> = pasteboard
-                .pasteboardItems()
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(|item| item.stringForType(&NSString::from_str(FILE_URL)))
-                        .map(|url| file_uri(&url.to_string()))
-                        .collect()
-                })
-                .unwrap_or_default();
+            let files = read_file_urls(pasteboard);
             let uris = if files.is_empty() {
                 string(WEB_URL).into_iter().collect()
             } else {
@@ -322,6 +464,7 @@ fn over_window(
             let (x, y) = local(window, info);
             if is_surface_blocked(surface) {
                 CHOSEN.with(|slot| *slot.borrow_mut() = None);
+                clear_surface_drag(surface);
                 emit(DragEvent::Entered {
                     surface,
                     x,
@@ -333,6 +476,8 @@ fn over_window(
             let pasteboard = info.draggingPasteboard();
             let chosen = choose_pasteboard_mime(&pasteboard);
             let accepted = chosen.is_some();
+            let drag_info = payload_info(&pasteboard, chosen.as_deref());
+            set_surface_drag(surface, drag_info);
             CHOSEN.with(|slot| *slot.borrow_mut() = chosen);
             emit(DragEvent::Entered {
                 surface,
@@ -345,22 +490,45 @@ fn over_window(
         (Phase::Updated, Some(info)) => {
             if is_surface_blocked(surface) {
                 CHOSEN.with(|slot| *slot.borrow_mut() = None);
+                clear_surface_drag(surface);
                 return 0;
+            }
+            let pasteboard = info.draggingPasteboard();
+            let has_chosen = CHOSEN.with(|slot| {
+                if slot.borrow().is_none() {
+                    let chosen = choose_pasteboard_mime(&pasteboard);
+                    if chosen.is_some() {
+                        set_surface_drag(surface, payload_info(&pasteboard, chosen.as_deref()));
+                        *slot.borrow_mut() = chosen;
+                    }
+                }
+                slot.borrow().is_some()
+            });
+            if has_chosen && dragging_info_for(surface).file_count == 0 {
+                let chosen = CHOSEN.with(|slot| slot.borrow().clone());
+                let drag_info = payload_info(&pasteboard, chosen.as_deref());
+                if drag_info.file_count > 0 {
+                    set_surface_drag(surface, drag_info);
+                }
             }
             let (x, y) = local(window, info);
             emit(DragEvent::Moved { surface, x, y });
-            if CHOSEN.with(|slot| slot.borrow().is_some()) {
-                operation(info).0
-            } else {
-                0
-            }
+            if has_chosen { operation(info).0 } else { 0 }
         }
         (Phase::Perform, Some(info)) => {
+            // Keep per-surface drag metadata alive until `app::handle_drag`
+            // consumes queued `Entered`/`Moved`/`Dropped` events in FIFO order,
+            // so a `Moved` immediately before `Perform` never sees file_count == 0.
             if is_surface_blocked(surface) {
                 CHOSEN.with(|slot| *slot.borrow_mut() = None);
+                clear_surface_drag(surface);
                 return 0;
             }
-            let Some(mime) = CHOSEN.with(|slot| slot.borrow_mut().take()) else {
+            let pasteboard = info.draggingPasteboard();
+            let Some(mime) = CHOSEN
+                .with(|slot| slot.borrow_mut().take())
+                .or_else(|| choose_pasteboard_mime(&pasteboard))
+            else {
                 return 0;
             };
             let done = operation(info);
@@ -369,7 +537,7 @@ fn over_window(
                 surface,
                 x,
                 y,
-                data: read(&info.draggingPasteboard(), &mime),
+                data: read(&pasteboard, &mime),
                 mime,
                 action: if done == NSDragOperation::Move {
                     Action::Move
@@ -380,6 +548,7 @@ fn over_window(
             1
         }
         (Phase::Exited, _) => {
+            clear_surface_drag(surface);
             CHOSEN.with(|slot| *slot.borrow_mut() = None);
             emit(DragEvent::Left { surface });
             0
@@ -884,15 +1053,16 @@ mod tests {
 
     #[test]
     fn native_page_drag_has_a_retina_stack_and_the_front_card_hotspot() {
+        let cove_dark =
+            crate::ui::scheme::theme("Cove".into(), crate::ui::scheme::COVE_SEED, true, true);
         let front = iced::widget::image::Handle::from_rgba(20, 30, vec![255; 20 * 30 * 4]);
-        let single =
-            crate::drag::page_icon(&[Some(&front)], 1, "1".into(), 2. / 3., &iced::Theme::Dark);
+        let single = crate::drag::page_icon(&[Some(&front)], 1, "1".into(), 2. / 3., &cove_dark);
         let stack = crate::drag::page_icon(
             &[Some(&front), None, None],
             3,
             "1".into(),
             2. / 3.,
-            &iced::Theme::Dark,
+            &cove_dark,
         );
         assert_eq!((single.count, stack.count), (None, Some(3)));
         assert_eq!(stack.height, 128);
@@ -938,11 +1108,11 @@ mod tests {
             "a white page at 220/255 alpha"
         );
         assert!(
-            pixels
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .any(|p| p[0] >= 180 && p[1] > 80 && p[1] < 130 && p[2] < 90),
+            pixels.as_chunks::<4>().0.iter().any(|p| p[0] >= 150
+                && p[1] >= 55
+                && p[1] < 130
+                && p[2] < 90
+                && p[0] > p[1] + 60),
             "a coral count pill"
         );
     }
@@ -1097,5 +1267,74 @@ mod tests {
             Some(PAGES_MIME)
         );
         pasteboard.clearContents();
+    }
+
+    #[test]
+    fn legacy_filenames_raw_pdf_and_per_surface_drag_isolation_work() {
+        crate::dnd::set_accepted_mimes(crate::drag::accepted_types());
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("Essay #2.pdf");
+        let bytes = prev_pdf::image_page_document(
+            &Bitmap {
+                width: 2,
+                height: 2,
+                pixels: vec![200; 16],
+            },
+            Size::new(200., 300.),
+        )
+        .unwrap();
+        std::fs::write(&pdf, &bytes).unwrap();
+
+        // 1. Legacy NSFilenamesPboardType-only drag resolves to URI list & path.
+        let pb = NSPasteboard::pasteboardWithUniqueName();
+        let name = NSString::from_str(&pdf.to_string_lossy());
+        let list = NSArray::from_retained_slice(&[name]);
+        // SAFETY: NSArray<NSString> is a valid property list for NSFilenamesPboardType.
+        unsafe {
+            assert!(pb.setPropertyList_forType(&list, &NSString::from_str(FILENAMES_TYPE)));
+        }
+        assert_eq!(choose_pasteboard_mime(&pb).as_deref(), Some(URI_LIST_MIME));
+        let info = payload_info(&pb, Some(URI_LIST_MIME));
+        assert_eq!(info.file_count, 1);
+        assert!(!info.is_single_image);
+        let raw = read(&pb, URI_LIST_MIME);
+        let uris = crate::dnd::parse_uri_list(&String::from_utf8_lossy(&raw));
+        assert_eq!(uris.len(), 1);
+        assert_eq!(
+            prev_store::paths::canonical(&crate::dialog::file_uri_to_path(&uris[0]).unwrap()),
+            prev_store::paths::canonical(&pdf)
+        );
+        pb.clearContents();
+
+        // 2. Raw com.adobe.pdf payload (no file URL) chooses application/pdf.
+        let pdf_item = NSPasteboardItem::new();
+        assert!(pdf_item.setData_forType(
+            &objc2_foundation::NSData::with_bytes(&bytes),
+            &NSString::from_str(PDF_TYPE),
+        ));
+        let writers = NSArray::from_slice(&[ProtocolObject::from_ref(&*pdf_item)]);
+        assert!(pb.writeObjects(&writers));
+        assert_eq!(choose_pasteboard_mime(&pb).as_deref(), Some(PDF_MIME));
+        assert_eq!(read(&pb, PDF_MIME), bytes);
+        pb.clearContents();
+
+        // 3. Exiting surface A never wipes surface B's cached drag file count.
+        set_surface_drag(
+            1001,
+            DragPayloadInfo {
+                file_count: 1,
+                is_single_image: false,
+            },
+        );
+        set_surface_drag(
+            1002,
+            DragPayloadInfo {
+                file_count: 2,
+                is_single_image: false,
+            },
+        );
+        clear_surface_drag(1001);
+        assert_eq!(dragging_info_for(1002).file_count, 2);
+        clear_surface_drag(1002);
     }
 }

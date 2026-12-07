@@ -67,6 +67,7 @@ const ACTIONS: &[(&str, Action)] = &[
     ("settings", Action::Settings),
     ("quit", Action::Quit),
     ("open", Action::Open),
+    ("combine-files", Action::CombineFiles),
     ("new-window", Action::NewWindow),
     ("new-tab", Action::NewTab),
     ("close-whole-window", Action::CloseWholeWindow),
@@ -90,6 +91,8 @@ const ACTIONS: &[(&str, Action)] = &[
     ("redo", Action::Redo),
     ("copy", Action::Copy),
     ("paste", Action::Paste),
+    ("insert-file", Action::InsertPagesFromFile),
+    ("insert-blank-page", Action::InsertBlankPage),
     ("select-all", Action::SelectAll),
     ("find", Action::Find),
     ("find-next", Action::FindNext),
@@ -105,6 +108,7 @@ const ACTIONS: &[(&str, Action)] = &[
     ("zoom-to-fit", Action::ZoomToFit),
     ("inspector", Action::Inspector),
     ("slideshow", Action::Slideshow),
+    ("laser-pointer", Action::LaserPointer),
     ("customize-toolbar", Action::CustomizeToolbar),
     ("first-page", Action::FirstPage),
     ("last-page", Action::LastPage),
@@ -118,6 +122,7 @@ const ACTIONS: &[(&str, Action)] = &[
     ("rotate-left", Action::RotateLeft),
     ("rotate-right", Action::RotateRight),
     ("crop", Action::Crop),
+    ("recognize-text", Action::RecognizeText),
     ("adjust-color", Action::AdjustColor),
     ("tips", Action::Tips),
 ];
@@ -312,8 +317,8 @@ fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
     let mut items = HashMap::new();
     let about = AboutMetadata {
         name: Some("Cove".into()),
-        version: Some("0.9".into()),
-        short_version: Some("Build 9".into()),
+        version: Some("0.10".into()),
+        short_version: Some("Build 10".into()),
         credits: Some(
             "Built on prev by Scramble Tools (AGPL-3.0-or-later)\nhttps://github.com/AOE-234/cove"
                 .into(),
@@ -347,6 +352,7 @@ fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
             &item("new-window", fl!("menu-new-window"), &mut items),
             &item("new-tab", fl!("menu-new-tab"), &mut items),
             &item("open", fl!("menu-open"), &mut items),
+            &item("combine-files", "Combine Files…".to_owned(), &mut items),
             &separator(),
             &close,
             &item(
@@ -397,6 +403,17 @@ fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
             paste.as_ref(),
             select_all.as_ref(),
             &separator(),
+            &item(
+                "insert-file",
+                "Insert Pages from File…".to_owned(),
+                &mut items,
+            ),
+            &item(
+                "insert-blank-page",
+                "Insert Blank Page".to_owned(),
+                &mut items,
+            ),
+            &separator(),
             &item("find", fl!("menu-find"), &mut items),
             &item("find-next", fl!("menu-find-next"), &mut items),
             &item("find-previous", fl!("menu-find-previous"), &mut items),
@@ -419,6 +436,7 @@ fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
             &separator(),
             &item("inspector", fl!("menu-inspector"), &mut items),
             &item("slideshow", fl!("menu-slideshow"), &mut items),
+            &item("laser-pointer", fl!("laser-pointer"), &mut items),
             &PredefinedMenuItem::fullscreen(Some(&fl!("menu-full-screen"))),
             &separator(),
             &item(
@@ -454,6 +472,12 @@ fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
             &item("rotate-right", fl!("menu-rotate-right"), &mut items),
             &item("crop", fl!("menu-crop"), &mut items),
             &item("adjust-color", fl!("menu-adjust-color"), &mut items),
+            &separator(),
+            &item(
+                "recognize-text",
+                "Recognize Text on This Page".to_owned(),
+                &mut items,
+            ),
         ],
     )?;
     let window = Submenu::with_items(
@@ -571,6 +595,7 @@ pub struct MenuState {
     pub zoom: bool,
     pub inspector: bool,
     pub slideshow: bool,
+    pub laser_pointer: bool,
     pub customize_toolbar: bool,
     pub history: bool,
     pub pages: bool,
@@ -579,6 +604,8 @@ pub struct MenuState {
     pub markup: bool,
     pub rotate: bool,
     pub crop: bool,
+    pub insert_pages: bool,
+    pub recognize_text: bool,
     pub adjust_color: bool,
     pub tips: bool,
 }
@@ -592,7 +619,7 @@ impl MenuState {
             );
         }
         match id {
-            "settings" | "quit" | "new-window" | "new-tab" | "open" => true,
+            "settings" | "quit" | "new-window" | "new-tab" | "open" | "combine-files" => true,
             "close" => self.has_window,
             "close-whole-window" => self.has_window && self.multiple_tabs,
             "previous-tab" | "next-tab" => self.has_window && self.multiple_tabs,
@@ -613,6 +640,7 @@ impl MenuState {
             "zoom-in" | "zoom-out" | "actual-size" | "zoom-to-fit" => self.zoom,
             "inspector" => self.inspector,
             "slideshow" => self.slideshow,
+            "laser-pointer" => self.laser_pointer,
             "customize-toolbar" => self.customize_toolbar,
             "back" | "forward" => self.history,
             "first-page" | "previous-page" | "next-page" | "last-page" => self.pages,
@@ -621,6 +649,8 @@ impl MenuState {
             "markup" => self.markup,
             "rotate-left" | "rotate-right" => self.rotate,
             "crop" => self.crop,
+            "insert-file" | "insert-blank-page" => self.insert_pages,
+            "recognize-text" => self.recognize_text,
             "adjust-color" => self.adjust_color,
             "tips" => self.tips,
             _ => self.has_window,
@@ -738,6 +768,28 @@ pub fn present_share_menu(surface: usize) {
     };
     let point = view.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
     menu.popUpMenuPositioningItem_atLocation_inView(None, point, Some(&view));
+}
+
+/// Marks the macOS window matching `surface` as having unsaved edits so the
+/// red close traffic light displays its native dirty dot.
+pub fn set_document_edited(surface: usize, edited: bool) {
+    use objc2::MainThreadMarker;
+    use objc2::rc::Retained;
+    use objc2_app_kit::NSApplication;
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    for window in app.windows() {
+        if let Some(view) = window.contentView()
+            && Retained::as_ptr(&view) as usize == surface
+        {
+            if window.isDocumentEdited() != edited {
+                window.setDocumentEdited(edited);
+            }
+            break;
+        }
+    }
 }
 
 #[cfg(test)]

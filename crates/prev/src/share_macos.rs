@@ -144,6 +144,8 @@ struct State {
     document: RefCell<Option<(usize, PathBuf, ShareStatus)>>,
     listed_url: RefCell<Option<Retained<NSURL>>>,
     apps: RefCell<Vec<PathBuf>>,
+    order: RefCell<Vec<String>>,
+    hidden: RefCell<Vec<String>>,
     /// A service chosen for a file whose edits are being written first.
     pending: RefCell<Option<Pending>>,
     /// While the button presents a rendered photo instead of its original.
@@ -203,6 +205,105 @@ fn attachment(url: &NSURL) -> Retained<NSArray> {
     NSArray::from_slice(&[url])
 }
 
+/// Stable identifier for a system sharing service in `share-order` / `share-hidden`.
+pub fn service_id(service: &NSSharingService) -> String {
+    let preferred = preferred_services();
+    const KNOWN: [&str; 3] = ["airdrop", "mail", "messages"];
+    for (idx, known) in preferred.iter().enumerate() {
+        if **known == *service
+            && let Some(id) = KNOWN.get(idx)
+        {
+            return (*id).to_owned();
+        }
+    }
+    format!("service:{}", service.title())
+}
+
+/// Stable identifier for a user-added app in `share-order` / `share-hidden`.
+pub fn app_id(path: &Path) -> String {
+    format!("app:{}", path.display())
+}
+
+/// One row shown inside the inline Share Menu Customizer sheet.
+#[derive(Debug, Clone)]
+pub struct ShareEntry {
+    pub id: String,
+    pub label: String,
+    pub sf_symbol: Option<&'static str>,
+    pub app_path: Option<PathBuf>,
+    pub kind: Option<AppKind>,
+    pub present: bool,
+}
+
+/// Builds the ordered list of Share targets (built-in macOS services plus
+/// user-added apps) for the inline Share Customizer sheet.
+pub fn customizer_entries(apps: &[PathBuf], order: &[String]) -> Vec<ShareEntry> {
+    let mut entries = vec![
+        ShareEntry {
+            id: "airdrop".to_owned(),
+            label: "AirDrop".to_owned(),
+            sf_symbol: Some("airplayaudio"),
+            app_path: None,
+            kind: None,
+            present: true,
+        },
+        ShareEntry {
+            id: "mail".to_owned(),
+            label: "Mail".to_owned(),
+            sf_symbol: Some("envelope"),
+            app_path: None,
+            kind: None,
+            present: true,
+        },
+        ShareEntry {
+            id: "messages".to_owned(),
+            label: "Messages".to_owned(),
+            sf_symbol: Some("message"),
+            app_path: None,
+            kind: None,
+            present: true,
+        },
+    ];
+    for path in apps {
+        let kind = app_kind(path);
+        entries.push(ShareEntry {
+            id: app_id(path),
+            label: app_name(path),
+            sf_symbol: None,
+            app_path: Some(path.clone()),
+            kind: Some(kind),
+            present: kind != AppKind::Missing,
+        });
+    }
+    order_entries(&mut entries, order);
+    entries
+}
+
+pub fn order_entries<T>(entries: &mut [T], order: &[String])
+where
+    T: ShareKeyed,
+{
+    if order.is_empty() {
+        return;
+    }
+    entries.sort_by_key(|entry| {
+        order
+            .iter()
+            .position(|id| id == entry.share_id())
+            .unwrap_or(usize::MAX)
+    });
+}
+
+pub trait ShareKeyed {
+    fn share_id(&self) -> &str;
+}
+
+impl ShareKeyed for ShareEntry {
+    fn share_id(&self) -> &str {
+        &self.id
+    }
+}
+
 impl ShareMenu {
     fn fill(&self, menu: &NSMenu) {
         menu.removeAllItems();
@@ -212,24 +313,72 @@ impl ShareMenu {
             #[allow(deprecated)]
             let offered = unsafe { NSSharingService::sharingServicesForItems(&attachment(url)) };
             let preferred = preferred_services();
-            let mut services: Vec<_> = offered.iter().collect();
-            services.sort_by_key(|service| {
-                preferred
-                    .iter()
-                    .position(|s| s == service)
-                    .unwrap_or(preferred.len())
-            });
-            for service in services {
-                self.add_service(menu, &service);
-            }
+            let order = self.ivars().order.borrow();
+            let hidden = self.ivars().hidden.borrow();
             let apps = self.ivars().apps.borrow();
-            let apps = apps.iter().filter(|app| app_kind(app) != AppKind::Missing);
-            let mut apps = apps.peekable();
-            if menu.numberOfItems() > 0 && apps.peek().is_some() {
-                menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
+
+            enum ItemTarget {
+                Service(String, Retained<NSSharingService>, usize),
+                App(String, PathBuf, usize),
             }
-            for app in apps {
-                self.add_app(menu, app);
+            impl ItemTarget {
+                fn id(&self) -> &str {
+                    match self {
+                        Self::Service(id, _, _) | Self::App(id, _, _) => id,
+                    }
+                }
+                fn default_rank(&self) -> usize {
+                    match self {
+                        Self::Service(_, _, rank) | Self::App(_, _, rank) => *rank,
+                    }
+                }
+            }
+
+            let mut items: Vec<ItemTarget> = Vec::new();
+            for (idx, service) in offered.iter().enumerate() {
+                let id = service_id(&service);
+                if hidden.iter().any(|h| h == &id) {
+                    continue;
+                }
+                let pref_rank = preferred
+                    .iter()
+                    .position(|s| s == &service)
+                    .unwrap_or(preferred.len() + idx);
+                items.push(ItemTarget::Service(id, service, pref_rank));
+            }
+            for (idx, app) in apps.iter().enumerate() {
+                if app_kind(app) == AppKind::Missing {
+                    continue;
+                }
+                let id = app_id(app);
+                if hidden.iter().any(|h| h == &id) {
+                    continue;
+                }
+                items.push(ItemTarget::App(id, app.clone(), 1000 + idx));
+            }
+            items.sort_by_key(|target| {
+                let custom = order
+                    .iter()
+                    .position(|id| id == target.id())
+                    .unwrap_or(usize::MAX);
+                (custom, target.default_rank())
+            });
+            let mut saw_service = false;
+            let mut added_sep_between = false;
+            for target in items {
+                match target {
+                    ItemTarget::Service(_, service, _) => {
+                        saw_service = true;
+                        self.add_service(menu, &service);
+                    }
+                    ItemTarget::App(_, app, _) => {
+                        if order.is_empty() && saw_service && !added_sep_between {
+                            menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
+                            added_sep_between = true;
+                        }
+                        self.add_app(menu, &app);
+                    }
+                }
             }
             if menu.numberOfItems() > 0 {
                 menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
@@ -505,6 +654,26 @@ pub fn set_apps(apps: &[PathBuf]) {
     });
 }
 
+pub fn set_prefs(apps: &[PathBuf], order: &[String], hidden: &[String]) {
+    DELEGATE.with_borrow(|slot| {
+        if let Some(delegate) = slot {
+            let state = delegate.ivars();
+            let mut stored_apps = state.apps.borrow_mut();
+            if stored_apps.as_slice() != apps {
+                *stored_apps = apps.to_vec();
+            }
+            let mut stored_order = state.order.borrow_mut();
+            if stored_order.as_slice() != order {
+                *stored_order = order.to_vec();
+            }
+            let mut stored_hidden = state.hidden.borrow_mut();
+            if stored_hidden.as_slice() != hidden {
+                *stored_hidden = hidden.to_vec();
+            }
+        }
+    });
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppKind {
     Web,
@@ -671,6 +840,8 @@ pub fn install_menu(title: &str, export: &str) {
             document: RefCell::new(None),
             listed_url: RefCell::new(None),
             apps: RefCell::new(Vec::new()),
+            order: RefCell::new(Vec::new()),
+            hidden: RefCell::new(Vec::new()),
             pending: RefCell::new(None),
             photo_copy: std::cell::Cell::new(false),
             photo_folders: RefCell::new(Vec::new()),

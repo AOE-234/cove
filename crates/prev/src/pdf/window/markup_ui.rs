@@ -50,6 +50,71 @@ use iced::widget::{Id, operation};
 const REDACT_SLOT: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColorPalette {
+    Pen,
+    Highlight,
+    Line,
+    Text,
+    Note,
+}
+
+impl ColorPalette {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Pen => "pen.v2",
+            Self::Highlight => "highlight.v2",
+            Self::Line => "line.v2",
+            Self::Text => "text.v2",
+            Self::Note => "note",
+        }
+    }
+
+    /// Pre-v0.10 key used by existing saved standalone custom swatches.
+    pub fn legacy_key(self) -> &'static str {
+        match self {
+            Self::Pen => "pen",
+            Self::Highlight => "highlight",
+            Self::Line => "line",
+            Self::Text => "text",
+            Self::Note => "note",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ColorPrefs {
+    pub recent_colors: Vec<String>,
+    pub custom_swatches: std::collections::BTreeMap<String, String>,
+    pub palette_overrides:
+        std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+}
+
+impl ColorPrefs {
+    pub fn push_recent(&mut self, hex: String) {
+        self.recent_colors
+            .retain(|entry| !entry.eq_ignore_ascii_case(&hex));
+        self.recent_colors.insert(0, hex);
+        self.recent_colors.truncate(8);
+    }
+
+    pub fn resolved(&self, palette: ColorPalette, index: usize, default: Rgb) -> Rgb {
+        self.palette_overrides
+            .get(palette.key())
+            .and_then(|map| map.get(&index.to_string()))
+            .and_then(|hex| crate::ui::color_picker::parse_hex(hex))
+            .map_or(default, Rgb::from_channels)
+    }
+
+    pub fn custom(&self, palette: ColorPalette) -> Option<Rgb> {
+        self.custom_swatches
+            .get(palette.key())
+            .or_else(|| self.custom_swatches.get(palette.legacy_key()))
+            .and_then(|hex| crate::ui::color_picker::parse_hex(hex))
+            .map(Rgb::from_channels)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Menu {
     Pages,
     Export,
@@ -261,7 +326,7 @@ fn text_run_bar<'a>() -> Element<'a, Message> {
     ]
     .spacing(2)
     .align_y(Center);
-    for (color, _) in SWATCHES.iter().take(8) {
+    for (color, _) in SWATCHES.iter() {
         bar = bar.push(component::swatch(
             Some(to_color(*color)),
             false,
@@ -289,6 +354,26 @@ fn edit(message: EditMessage) -> Message {
 }
 
 impl PdfWindow {
+    fn apply_palette_color(&mut self, palette: ColorPalette, color: Rgb) -> Task<Message> {
+        let setting = match palette {
+            ColorPalette::Pen => ToolSetting::PenColor(color),
+            ColorPalette::Highlight => ToolSetting::HighlightColor(TextMarkup::Highlight, color),
+            ColorPalette::Line => {
+                let style = self
+                    .viewer()
+                    .map(|v| v.edit.highlight_style())
+                    .filter(|s| *s != TextMarkup::Highlight)
+                    .unwrap_or(TextMarkup::Underline);
+                ToolSetting::HighlightColor(style, color)
+            }
+            ColorPalette::Text => ToolSetting::TextColor(color),
+            ColorPalette::Note => ToolSetting::NoteColor(color),
+        };
+        self.viewer_update(PdfMessage::Editing(EditMessage::ToolSetting(
+            setting, false,
+        )))
+    }
+
     pub(super) fn markup_update(&mut self, message: Message) -> Task<Message> {
         match message {
             #[cfg(target_os = "macos")]
@@ -302,6 +387,33 @@ impl PdfWindow {
                 self.menu = (!toggled).then_some(menu);
                 self.markup_option_anchor = (!toggled).then_some(item);
                 self.markup_option_in_more = in_more;
+                self.color_picker = None;
+                if toggled {
+                    return Task::none();
+                }
+                // Clicking a tool's options chevron selects the tool and opens
+                // its options popover (Opus Spec §3.1).
+                let target_tool = match item {
+                    prev_store::settings::MarkupItem::Pen => Some(Tool::Draw),
+                    prev_store::settings::MarkupItem::Eraser => Some(Tool::Eraser),
+                    prev_store::settings::MarkupItem::Highlight => self
+                        .viewer()
+                        .map(|v| Tool::Highlight(v.edit.highlight_style())),
+                    prev_store::settings::MarkupItem::Text => Some(Tool::TextBox),
+                    prev_store::settings::MarkupItem::Note => Some(Tool::Note),
+                    prev_store::settings::MarkupItem::Redact => Some(Tool::Redact),
+                    _ => None,
+                };
+                if let Some(tool) = target_tool
+                    && self.viewer().is_some_and(|v| v.edit.tool != tool)
+                {
+                    return self.viewer_update(PdfMessage::Editing(EditMessage::SetTool(tool)));
+                }
+                Task::none()
+            }
+            #[cfg(target_os = "macos")]
+            Message::ToggleMoreShapes => {
+                self.markup_more_shapes_open = !self.markup_more_shapes_open;
                 Task::none()
             }
             Message::ToggleMarkupBar => {
@@ -314,6 +426,7 @@ impl PdfWindow {
                     self.menu = None;
                 }
                 if self.markup_bar {
+                    self.laser.deactivate();
                     let signatures = if self.signatures.is_empty() {
                         load_signatures()
                     } else {
@@ -331,8 +444,124 @@ impl PdfWindow {
             Message::Menu(menu) => {
                 self.page_tools_pinned = false;
                 self.menu = if self.menu == menu { None } else { menu };
+                self.color_picker = None;
                 if self.menu == Some(Menu::Signatures) {
                     return load_signatures();
+                }
+                Task::none()
+            }
+            Message::OpenColorPicker(palette, initial) => {
+                if self
+                    .color_picker
+                    .as_ref()
+                    .is_some_and(|(open, _)| *open == palette)
+                {
+                    self.color_picker = None;
+                } else {
+                    self.color_picker = Some((
+                        palette,
+                        crate::ui::color_picker::State::from_rgb(initial.channels()),
+                    ));
+                }
+                Task::none()
+            }
+            Message::MarkupSwatchClicked(palette, index, rgb) => {
+                if let Some((open_palette, picker)) = self.color_picker.as_mut()
+                    && *open_palette == palette
+                    && picker.replace_mode
+                {
+                    let picked = picker.rgb();
+                    let hex = crate::ui::color_picker::format_hex(picked);
+                    self.color_prefs
+                        .palette_overrides
+                        .entry(palette.key().to_owned())
+                        .or_default()
+                        .insert(index.to_string(), hex.clone());
+                    self.color_prefs.push_recent(hex);
+                    picker.replace_mode = false;
+                    let apply = self.apply_palette_color(palette, Rgb::from_channels(picked));
+                    let sync = Task::done(Message::ColorPrefsChanged(self.color_prefs.clone()));
+                    return Task::batch([apply, sync]);
+                }
+                if let Some((open_palette, picker)) = self.color_picker.as_mut()
+                    && *open_palette == palette
+                {
+                    picker.set_rgb(rgb.channels());
+                }
+                self.apply_palette_color(palette, rgb)
+            }
+            Message::ColorPickerAction(action) => {
+                let Some((palette, picker)) = self.color_picker.as_mut() else {
+                    return Task::none();
+                };
+                let palette = *palette;
+                match picker.apply(action) {
+                    crate::ui::color_picker::Outcome::None => Task::none(),
+                    crate::ui::color_picker::Outcome::Preview(rgb) => {
+                        self.apply_palette_color(palette, Rgb::from_channels(rgb))
+                    }
+                    crate::ui::color_picker::Outcome::Commit(rgb) => {
+                        let hex = crate::ui::color_picker::format_hex(rgb);
+                        self.color_prefs
+                            .custom_swatches
+                            .insert(palette.key().to_owned(), hex.clone());
+                        self.color_prefs.push_recent(hex);
+                        let apply = self.apply_palette_color(palette, Rgb::from_channels(rgb));
+                        let sync = Task::done(Message::ColorPrefsChanged(self.color_prefs.clone()));
+                        Task::batch([apply, sync])
+                    }
+                    crate::ui::color_picker::Outcome::StartEyedropper => {
+                        #[cfg(target_os = "macos")]
+                        {
+                            let rx = crate::color_sampler_macos::start_sample();
+                            Task::perform(
+                                async move { rx.await.ok().flatten() },
+                                Message::ColorEyedropperPicked,
+                            )
+                        }
+                        #[cfg(not(target_os = "macos"))]
+                        {
+                            Task::none()
+                        }
+                    }
+                    crate::ui::color_picker::Outcome::RestoreDefaults => {
+                        self.color_prefs.palette_overrides.remove(palette.key());
+                        Task::done(Message::ColorPrefsChanged(self.color_prefs.clone()))
+                    }
+                }
+            }
+            Message::ColorEyedropperPicked(picked) => {
+                if let Some((palette, picker)) = self.color_picker.as_mut() {
+                    let palette = *palette;
+                    picker.sampling = false;
+                    let Some(rgb) = picked else {
+                        return Task::none();
+                    };
+                    picker.set_rgb(rgb);
+                    let hex = crate::ui::color_picker::format_hex(rgb);
+                    self.color_prefs
+                        .custom_swatches
+                        .insert(palette.key().to_owned(), hex.clone());
+                    self.color_prefs.push_recent(hex);
+                    let apply = self.apply_palette_color(palette, Rgb::from_channels(rgb));
+                    let sync = Task::done(Message::ColorPrefsChanged(self.color_prefs.clone()));
+                    return Task::batch([apply, sync]);
+                }
+                if let Some((page, id, picker)) = self.note_custom_picker.as_mut() {
+                    let (page, id) = (*page, id.clone());
+                    picker.sampling = false;
+                    let Some(rgb) = picked else {
+                        return Task::none();
+                    };
+                    picker.set_rgb(rgb);
+                    let hex = crate::ui::color_picker::format_hex(rgb);
+                    self.color_prefs
+                        .custom_swatches
+                        .insert(ColorPalette::Note.key().to_owned(), hex.clone());
+                    self.color_prefs.push_recent(hex);
+                    let apply = self.apply_note_color(page, id, Rgb::from_channels(rgb));
+                    let sync = Task::done(Message::ColorPrefsChanged(self.color_prefs.clone()));
+                    return Task::batch([apply, sync]);
                 }
                 Task::none()
             }
@@ -375,10 +604,171 @@ impl PdfWindow {
             Message::SubmitNoteTitle => operation::focus(self.text_editor_id.clone()),
             Message::ToggleNoteExpanded(page, id) => {
                 let key = (page, id);
-                if !self.expanded_notes.remove(&key) {
-                    self.expanded_notes.insert(key);
+                if self.modifiers.command() {
+                    if !self.expanded_notes.remove(&key) {
+                        self.expanded_notes.insert(key);
+                    }
+                } else if self.modifiers.shift() {
+                    let ordered: Vec<(usize, String)> = self
+                        .notes
+                        .iter()
+                        .flat_map(|(p, notes)| {
+                            notes
+                                .iter()
+                                .filter(|a| Self::note_in_sidebar(a))
+                                .map(move |n| (*p, n.id.clone()))
+                        })
+                        .collect();
+                    let target_idx = ordered.iter().position(|entry| entry == &key);
+                    let anchor_idx = ordered
+                        .iter()
+                        .position(|entry| self.expanded_notes.contains(entry));
+                    if let (Some(a), Some(b)) = (anchor_idx, target_idx) {
+                        let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+                        self.expanded_notes.clear();
+                        for entry in &ordered[lo..=hi] {
+                            self.expanded_notes.insert(entry.clone());
+                        }
+                    } else {
+                        self.expanded_notes.clear();
+                        self.expanded_notes.insert(key);
+                    }
+                } else {
+                    let was_only =
+                        self.expanded_notes.len() == 1 && self.expanded_notes.contains(&key);
+                    self.expanded_notes.clear();
+                    if !was_only {
+                        self.expanded_notes.insert(key.clone());
+                    }
+                    if let Some(viewer) = self.viewer_mut()
+                        && viewer.edit.selected.as_ref().is_some_and(|sel| sel != &key)
+                    {
+                        viewer.edit.selected = None;
+                    }
                 }
                 Task::none()
+            }
+            Message::ToggleNoteColorStrip(page, id) => {
+                let key = (page, id);
+                if self.note_color_strip.as_ref() == Some(&key) {
+                    self.note_color_strip = None;
+                    self.note_custom_picker = None;
+                } else {
+                    self.note_color_strip = Some(key);
+                    self.note_custom_picker = None;
+                }
+                Task::none()
+            }
+            Message::CloseNoteColorStrip => {
+                self.note_color_strip = None;
+                self.note_custom_picker = None;
+                Task::none()
+            }
+            Message::SetNoteColor(page, id, color) => {
+                self.note_color_strip = None;
+                self.note_custom_picker = None;
+                self.color_prefs
+                    .push_recent(crate::ui::color_picker::format_hex(color.channels()));
+                let apply = self.apply_note_color(page, id, color);
+                let sync = Task::done(Message::ColorPrefsChanged(self.color_prefs.clone()));
+                Task::batch([apply, sync])
+            }
+            Message::NoteColorReady {
+                page,
+                id,
+                color,
+                ticket,
+                annotation,
+            } => {
+                self.pending_note_colors = self.pending_note_colors.saturating_sub(1);
+                let is_latest = self
+                    .latest_note_color
+                    .get(&(page, id.clone()))
+                    .is_some_and(|&(latest_ticket, _)| latest_ticket == ticket);
+                let mut tasks = Vec::new();
+                if is_latest
+                    && self
+                        .viewer()
+                        .is_some_and(|v| !v.page_change_pending() && page < v.page_count())
+                {
+                    if self
+                        .viewer()
+                        .and_then(|v| v.annotation(page, &id))
+                        .is_some()
+                    {
+                        tasks.push(self.viewer_update(PdfMessage::Editing(
+                            EditMessage::SetNoteColor { page, id, color },
+                        )));
+                    } else if let Some(annotation) = annotation
+                        && annotation.id == id
+                    {
+                        let task = self.viewer_mut().unwrap().set_note_color_loaded(
+                            page,
+                            *annotation,
+                            color,
+                        );
+                        tasks.push(self.viewer_task(task));
+                    }
+                }
+                if self.pending_note_colors == 0 {
+                    if std::mem::take(&mut self.pending_save_after_note_colors) {
+                        tasks.push(self.save_everything());
+                    }
+                    let exports = std::mem::take(&mut self.pending_exports_after_note_colors);
+                    for (export, target) in exports {
+                        tasks.push(self.run_export_with(export, target));
+                    }
+                    if std::mem::take(&mut self.pending_print_after_note_colors) {
+                        tasks.push(self.print());
+                    }
+                }
+                Task::batch(tasks)
+            }
+            Message::OpenNoteCustomColor(page, id, initial) => {
+                self.note_color_strip = Some((page, id.clone()));
+                self.note_custom_picker = Some((
+                    page,
+                    id,
+                    crate::ui::color_picker::State::from_rgb(initial.channels()),
+                ));
+                Task::none()
+            }
+            Message::NoteCustomColorAction(action) => {
+                let Some((page, id, picker)) = self.note_custom_picker.as_mut() else {
+                    return Task::none();
+                };
+                let (page, id) = (*page, id.clone());
+                match picker.apply(action) {
+                    crate::ui::color_picker::Outcome::None => Task::none(),
+                    crate::ui::color_picker::Outcome::Preview(rgb) => {
+                        self.apply_note_color(page, id, Rgb::from_channels(rgb))
+                    }
+                    crate::ui::color_picker::Outcome::Commit(rgb) => {
+                        let hex = crate::ui::color_picker::format_hex(rgb);
+                        self.color_prefs
+                            .custom_swatches
+                            .insert(ColorPalette::Note.key().to_owned(), hex.clone());
+                        self.color_prefs.push_recent(hex);
+                        let apply = self.apply_note_color(page, id, Rgb::from_channels(rgb));
+                        let sync = Task::done(Message::ColorPrefsChanged(self.color_prefs.clone()));
+                        Task::batch([apply, sync])
+                    }
+                    crate::ui::color_picker::Outcome::StartEyedropper => {
+                        #[cfg(target_os = "macos")]
+                        {
+                            let rx = crate::color_sampler_macos::start_sample();
+                            Task::perform(
+                                async move { rx.await.ok().flatten() },
+                                Message::ColorEyedropperPicked,
+                            )
+                        }
+                        #[cfg(not(target_os = "macos"))]
+                        {
+                            Task::none()
+                        }
+                    }
+                    crate::ui::color_picker::Outcome::RestoreDefaults => Task::none(),
+                }
             }
             Message::EditSidebarNote(page, id) => self.edit_sidebar_note(page, id),
             Message::SidebarNoteReady {
@@ -389,7 +779,6 @@ impl PdfWindow {
             } => {
                 if self.tab_active
                     && let Some(viewer) = self.viewer_mut()
-                    && viewer.current == page
                     && viewer.edits_sent() == edit_count
                     && viewer
                         .edit
@@ -401,6 +790,7 @@ impl PdfWindow {
                     && let Some(annotation) = annotation
                 {
                     viewer.open_text(page, &annotation);
+                    return operation::focus(self.text_editor_id.clone());
                 }
                 Task::none()
             }
@@ -658,7 +1048,7 @@ impl PdfWindow {
         #[cfg(target_os = "macos")]
         if !self.image_mode {
             if self.markup_customizing.is_some() {
-                return self.arranging_markup(viewer);
+                return space().width(Fill).height(arranging::HEIGHT).into();
             }
             return container(iced::widget::responsive(move |size| {
                 self.markup_bar_at(viewer, size.width)
@@ -718,7 +1108,7 @@ impl PdfWindow {
             _ => None,
         };
         let markup_style = highlight_tool.unwrap_or_else(|| viewer.edit.highlight_style());
-        let markup_palette = if markup_style == TextMarkup::Highlight {
+        let markup_palette: &[(Rgb, &str)] = if markup_style == TextMarkup::Highlight {
             &HIGHLIGHT_COLORS
         } else {
             &palette::LINES
@@ -839,7 +1229,6 @@ impl PdfWindow {
             Entry::swatches(
                 SWATCHES
                     .iter()
-                    .take(8)
                     .map(|(color, _)| {
                         swatch(
                             Some(*color),
@@ -1186,11 +1575,19 @@ impl PdfWindow {
         };
         if let Some(edit) = &viewer.edit.text {
             let annotation = &edit.annotation;
-            let origin = to_view(
-                edit.page,
-                prev_pdf::geometry::Point::new(annotation.rect.x0, annotation.rect.y0),
-            )?;
             if annotation.kind == Kind::Note {
+                let page_visible = viewer
+                    .layout
+                    .visible_pages(&viewer.view)
+                    .contains(&edit.page);
+                let origin = if page_visible {
+                    to_view(
+                        edit.page,
+                        prev_pdf::geometry::Point::new(annotation.rect.x0, annotation.rect.y0),
+                    )
+                } else {
+                    None
+                };
                 let editor_id = self.text_editor_id.clone();
                 let title_id = self.note_title_id.clone();
                 return Some(
@@ -1200,16 +1597,24 @@ impl PdfWindow {
                             .id(editor_id.clone())
                             .on_action(|action| Message::Edit(EditMessage::TextAction(action)))
                             .key_binding(move |press| note_key(press, colors_open));
-                        let beside = origin.0
-                            + annotation.rect.width().min(crate::pdf::markup::NOTE_SIZE) * scale
-                            + 8.0;
-                        let x = if beside + NOTE_CARD_WIDTH <= size.width {
-                            beside
-                        } else {
-                            (origin.0 - NOTE_CARD_WIDTH - 8.0).max(0.0)
-                        };
                         let card_height = NOTE_CARD_HEIGHT + if colors_open { 26.0 } else { 0.0 };
-                        let y = origin.1.clamp(0.0, (size.height - card_height).max(0.0));
+                        let (x, y) = if let Some(origin) = origin {
+                            let beside = origin.0
+                                + annotation.rect.width().min(crate::pdf::markup::NOTE_SIZE)
+                                    * scale
+                                + 8.0;
+                            let x = if beside + NOTE_CARD_WIDTH <= size.width {
+                                beside
+                            } else {
+                                (origin.0 - NOTE_CARD_WIDTH - 8.0).max(0.0)
+                            };
+                            let y = origin.1.clamp(0.0, (size.height - card_height).max(0.0));
+                            (x, y)
+                        } else {
+                            // Editing an off-screen note from the sidebar: anchor right
+                            // beside the sidebar edge without scrolling the reading page.
+                            (12.0, 16.0_f32.min((size.height - card_height).max(0.0)))
+                        };
                         mouse_area(placed(
                             opaque(note_card(
                                 editor,
@@ -1226,6 +1631,10 @@ impl PdfWindow {
                     .into(),
                 );
             }
+            let origin = to_view(
+                edit.page,
+                prev_pdf::geometry::Point::new(annotation.rect.x0, annotation.rect.y0),
+            )?;
             let editor = text_editor(&edit.content)
                 .id(self.text_editor_id.clone())
                 .on_action(|action| Message::Edit(EditMessage::TextAction(action)));
@@ -1449,10 +1858,66 @@ impl PdfWindow {
                     .and_then(|(_, notes)| notes.iter().find(|note| note.id == id))
             })
             .map(|note| prev_pdf::geometry::Point::new(0., (note.rect.y0 - 72.).max(0.)));
+        self.expanded_notes.clear();
+        self.expanded_notes.insert((page, id.to_owned()));
         if let Some(viewer) = self.viewer_mut() {
             viewer.edit.selected = Some((page, id.to_owned()));
         }
         self.viewer_update(PdfMessage::GoTo { page, point })
+    }
+
+    fn apply_note_color(&mut self, page: usize, id: String, color: Rgb) -> Task<Message> {
+        if self.rename_in_progress()
+            || !self
+                .viewer()
+                .is_some_and(|viewer| !viewer.page_change_pending() && page < viewer.page_count())
+        {
+            return Task::none();
+        }
+        self.note_color_ticket = self.note_color_ticket.wrapping_add(1);
+        let ticket = self.note_color_ticket;
+        self.latest_note_color
+            .insert((page, id.clone()), (ticket, color));
+        // Optimistically reflect the chosen colour in the sidebar snapshot immediately.
+        if let Some((_, notes)) = self.notes.iter_mut().find(|(p, _)| *p == page)
+            && let Some(note) = notes.iter_mut().find(|n| n.id == id)
+        {
+            note.style.color = Some(color);
+        }
+        if self
+            .viewer()
+            .and_then(|viewer| viewer.annotation(page, &id))
+            .is_some()
+        {
+            return self.viewer_update(PdfMessage::Editing(EditMessage::SetNoteColor {
+                page,
+                id,
+                color,
+            }));
+        }
+        // Off-screen page not cached yet: ask the PDF worker for the exact annotation,
+        // and count this accepted edit as pending until NoteColorReady lands so Close,
+        // Quit, Export, Print and native Share all wait for it.
+        let Some(viewer) = self.viewer() else {
+            return Task::none();
+        };
+        let markup = viewer.handle.markup(page);
+        self.pending_note_colors += 1;
+        Task::perform(
+            async move {
+                let annotation = prev_pdf::worker::flatten(markup.await)
+                    .ok()
+                    .and_then(|markup| markup.annotations.into_iter().find(|note| note.id == id));
+                Message::NoteColorReady {
+                    page,
+                    id,
+                    color,
+                    ticket,
+                    annotation: annotation.map(Box::new),
+                }
+            },
+            |message| message,
+        )
     }
 
     fn edit_sidebar_note(&mut self, page: usize, id: String) -> Task<Message> {
@@ -1463,23 +1928,28 @@ impl PdfWindow {
         {
             return Task::none();
         }
+        self.note_color_strip = None;
+        self.note_custom_picker = None;
         if self
             .viewer()
             .and_then(|viewer| viewer.edit.text.as_ref())
             .is_some_and(|edit| edit.page == page && edit.annotation.id == id)
         {
-            return self.show_annotation(page, &id);
+            return operation::focus(self.text_editor_id.clone());
         }
         let commit = self.commit_typing();
-        let jump = self.show_annotation(page, &id);
+        // Edit in place without jumping or scrolling the user away from their reading page.
+        self.expanded_notes.clear();
+        self.expanded_notes.insert((page, id.clone()));
         let Some(viewer) = self.viewer_mut() else {
-            return Task::batch([commit, jump]);
+            return commit;
         };
+        viewer.edit.selected = Some((page, id.clone()));
         if !viewer.has_edits_in_flight()
             && let Some(annotation) = viewer.annotation(page, &id).cloned()
         {
             viewer.open_text(page, &annotation);
-            return Task::batch([commit, jump]);
+            return Task::batch([commit, operation::focus(self.text_editor_id.clone())]);
         }
         // The sidebar's document-wide snapshot is for display. Ask the
         // worker for the current annotation before opening an unloaded page.
@@ -1499,7 +1969,7 @@ impl PdfWindow {
             },
             |message| message,
         );
-        Task::batch([commit, jump, open])
+        Task::batch([commit, open])
     }
 
     pub(super) fn notes_view<'a>(&'a self, viewer: &'a PdfViewer) -> Element<'a, Message> {
@@ -1529,7 +1999,7 @@ impl PdfWindow {
             } else {
                 NoteCardMode::Normal
             };
-            let card = note_entry(viewer, (page, id.clone()), annotation, expanded, mode);
+            let card = note_entry(self, viewer, (page, id.clone()), annotation, expanded, mode);
             #[cfg(target_os = "macos")]
             let card = crate::pdf::context_macos::area(
                 card,
@@ -1764,8 +2234,8 @@ fn pen_controls<'a>(dialog: &SignatureDialog, width: bool) -> Element<'a, Messag
     controls.width(PAD.width).into()
 }
 
-const NOTE_CARD_WIDTH: f32 = 264.0;
-const NOTE_CARD_HEIGHT: f32 = 189.0;
+const NOTE_CARD_WIDTH: f32 = 320.0;
+const NOTE_CARD_HEIGHT: f32 = 196.0;
 
 fn note_key(
     press: text_editor::KeyPress,
@@ -1849,15 +2319,15 @@ fn note_card<'a>(
         .on_press(edit(EditMessage::Delete))
         .style(|theme, status| action::Style {
             text_color: if matches!(status, action::Status::Hovered | action::Status::Pressed) {
-                bar::tone(theme, 0xa24435, 0xef917c)
+                Scheme::of(theme).error
             } else {
                 bar::paper_hint(theme)
             },
             ..Default::default()
         });
-    let done = action(container(text(crate::fl!("markup-note-done")).size(11)).center_y(24))
-        .height(24)
-        .padding([0, 10])
+    let done = action(container(text(crate::fl!("markup-note-done")).size(12)).center_y(26))
+        .height(26)
+        .padding([0, 12])
         .on_press(edit(EditMessage::CommitText))
         .style(move |theme, status| action::Style {
             background: Some(palette::note_button(color, theme, status).into()),
@@ -1901,17 +2371,35 @@ fn note_card<'a>(
         .width(Fill)
         .height(1)
         .style(|theme| container::Style::default().background(bar::ink(theme).scale_alpha(0.10)));
+    let footer_dots = palette::NOTES.into_iter().map(|(rgb, name)| {
+        palette::color_cell(
+            move |theme| palette::note_dot(rgb, theme),
+            color.channels() == rgb.channels(),
+            14.0,
+            20.0,
+            1.5,
+            false,
+            edit(EditMessage::NoteColor(rgb)),
+            name.into(),
+        )
+    });
     let footer = container(
         row![
+            iced::widget::Row::with_children(footer_dots)
+                .spacing(2)
+                .align_y(Center),
+            space::horizontal(),
             text(crate::fl!("markup-note-save-hint"))
                 .size(10.5)
                 .style(hint),
-            space::horizontal(),
+            space().width(6),
             done,
         ]
         .align_y(Center),
     )
-    .padding(iced::Padding::default().top(6));
+    .height(36)
+    .align_y(Center)
+    .padding(iced::Padding::default().top(4));
     let mut content = column![header];
     if colors_open {
         let values = palette::NOTES.into_iter().map(|(rgb, name)| {
@@ -1991,6 +2479,7 @@ pub(super) enum NoteCardMode {
 }
 
 pub(super) fn note_entry<'a>(
+    window: &'a PdfWindow,
     viewer: &'a PdfViewer,
     key: (usize, String),
     annotation: &'a Annotation,
@@ -2002,7 +2491,98 @@ pub(super) fn note_entry<'a>(
     let title = crate::pdf::viewer::editing::note_title(annotation);
     let titled = !title.is_empty();
     let marker: Element<'a, Message> = if annotation.kind == Kind::Note {
-        crate::pdf::overlay::note_glyph(note_pin_color(annotation))
+        let pin_rgb = note_pin_color(annotation);
+        let pin = crate::pdf::overlay::note_glyph(pin_rgb);
+        if mode == NoteCardMode::Ghost {
+            pin
+        } else {
+            let strip_open = window
+                .note_color_strip
+                .as_ref()
+                .is_some_and(|(p, nid)| *p == page && nid == &id);
+            let picker_state = window
+                .note_custom_picker
+                .as_ref()
+                .filter(|(p, nid, _)| *p == page && nid == &id)
+                .map(|(_, _, s)| s);
+            let dot_btn = bar::hover(
+                iced::widget::button(container(pin).center_x(20).center_y(20))
+                    .width(20)
+                    .height(20)
+                    .padding(0)
+                    .style(|theme, status| bar::choice_style(theme, status, false))
+                    .on_press(Message::ToggleNoteColorStrip(page, id.clone())),
+                crate::fl!("notes-change-color"),
+            );
+            let strip_content = strip_open.then(|| {
+                let mut cells: Vec<Element<'a, Message>> = palette::NOTES
+                    .iter()
+                    .enumerate()
+                    .map(|(index, &(default_color, name))| {
+                        let resolved =
+                            window
+                                .color_prefs
+                                .resolved(ColorPalette::Note, index, default_color);
+                        palette::color_cell(
+                            move |theme| palette::note_dot(resolved, theme),
+                            pin_rgb.channels() == resolved.channels(),
+                            16.0,
+                            24.0,
+                            1.5,
+                            false,
+                            Message::SetNoteColor(page, id.clone(), resolved),
+                            name.into(),
+                        )
+                    })
+                    .collect();
+                if let Some(custom) = window.color_prefs.custom(ColorPalette::Note) {
+                    cells.push(palette::color_cell(
+                        move |theme| palette::note_dot(custom, theme),
+                        pin_rgb.channels() == custom.channels(),
+                        16.0,
+                        24.0,
+                        1.5,
+                        false,
+                        Message::SetNoteColor(page, id.clone(), custom),
+                        crate::ui::color_picker::format_hex(custom.channels()),
+                    ));
+                }
+                let custom_dot = window
+                    .color_prefs
+                    .custom(ColorPalette::Note)
+                    .map(Rgb::channels);
+                cells.push(crate::ui::color_picker::spectrum_slot(
+                    custom_dot,
+                    picker_state.is_some(),
+                    24.0,
+                    16.0,
+                    Message::OpenNoteCustomColor(page, id.clone(), pin_rgb),
+                ));
+                let mut panel = iced::widget::Column::new().spacing(8).push(
+                    iced::widget::Row::with_children(cells)
+                        .spacing(2)
+                        .align_y(Center),
+                );
+                if let Some(state) = picker_state {
+                    panel = panel.push(crate::ui::color_picker::popover_card(
+                        state,
+                        &window.color_prefs.recent_colors,
+                        false,
+                        false,
+                        Message::NoteCustomColorAction,
+                    ));
+                }
+                container(panel)
+                    .padding(8)
+                    .style(|theme| {
+                        let mut style = bar::menu_surface(theme);
+                        style.border.radius = 12.0.into();
+                        style
+                    })
+                    .into()
+            });
+            ui::popover::popover(dot_btn, strip_content, Message::CloseNoteColorStrip).into()
+        }
     } else {
         icon::icon(glyph, 16)
             .style(move |theme| text::Style {

@@ -46,26 +46,39 @@ pub struct WidgetInput {
     /// Synthetic Command modifiers wrap a pinch for the widget only. Broadcasting
     /// them as physical key changes would wake windows through app subscriptions.
     pub broadcast: bool,
+    /// Whether this scroll sample is allowed to trigger Command-scroll zoom
+    /// (false during trackpad momentum or gestures that started without Command).
+    pub allows_command_zoom: bool,
 }
 
 pub fn ordered_groups(samples: Vec<MacScrollSample>) -> Vec<Vec<WidgetInput>> {
     let mut result = Vec::new();
     let mut events = Vec::new();
     let mut anchor = None;
+    let mut group_allows_zoom: Option<bool> = None;
     for sample in samples {
         let position = sample.events.iter().find_map(|event| match event {
             WindowEvent::CursorMoved { position, .. } => Some(*position),
             _ => None,
         });
-        if !events.is_empty() && position != anchor {
+        let sample_allows_zoom =
+            sample.magnification.is_some() || (sample.allows_command_zoom && sample.momentum_phase == 0);
+        if !events.is_empty()
+            && (position != anchor || group_allows_zoom != Some(sample_allows_zoom))
+        {
             result.push(std::mem::take(&mut events));
         }
         anchor = position;
+        group_allows_zoom = Some(sample_allows_zoom);
         let mut compatibility = false;
         for event in sample.events {
             compatibility |= matches!(event, WindowEvent::PinchGesture { .. });
             let broadcast = !(compatibility && matches!(event, WindowEvent::ModifiersChanged(_)));
-            events.push(WidgetInput { event, broadcast });
+            events.push(WidgetInput {
+                event,
+                broadcast,
+                allows_command_zoom: sample_allows_zoom,
+            });
         }
     }
     if !events.is_empty() {

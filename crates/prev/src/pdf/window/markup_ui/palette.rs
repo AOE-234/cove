@@ -3,37 +3,59 @@ use prev_store::settings::{CREAM_CORAL, GRADING_RED, SUN_YELLOW};
 
 pub(super) type Swatches = [(Rgb, &'static str)];
 
-pub(super) const INK: [(Rgb, &str); 10] = [
-    (Rgb::from_channels(GRADING_RED), "Grading Red"),
-    (Rgb::from_channels(CREAM_CORAL), "Cream Coral"),
-    (Rgb::from_rgb8(0xa0, 0x66, 0x0f), "Amber Gold"),
-    (Rgb::from_rgb8(0x18, 0x79, 0x4e), "Emerald Green"),
-    (Rgb::from_rgb8(0x1f, 0x5f, 0xd1), "Cobalt Blue"),
-    (Rgb::from_rgb8(0x6e, 0x3f, 0xb0), "Plum Violet"),
-    (Rgb::from_rgb8(0xc2, 0x18, 0x5b), "Rose"),
-    (Rgb::from_rgb8(0x57, 0x53, 0x4e), "Graphite"),
-    (Rgb::BLACK, "Crisp Black"),
-    (Rgb::WHITE, "Paper White"),
+/// Apple Notes / Apple PencilKit default 5-color ink palette (Light sRGB values).
+pub(super) const INK: [(Rgb, &str); 5] = [
+    (Rgb::from_rgb8(0x00, 0x00, 0x00), "Black"),
+    (Rgb::from_rgb8(0x00, 0x7a, 0xff), "Blue"),
+    (Rgb::from_rgb8(0x34, 0xc7, 0x59), "Green"),
+    (Rgb::from_rgb8(0xff, 0xcc, 0x00), "Yellow"),
+    (Rgb::from_channels(GRADING_RED), "Red"),
 ];
 
-pub(super) const HIGHLIGHTS: [(Rgb, &str); 6] = [
-    (Rgb::from_channels(SUN_YELLOW), "Sun Yellow"),
-    (Rgb::from_rgb8(0xa8, 0xe6, 0xa1), "Mint"),
-    (Rgb::from_rgb8(0xa8, 0xd4, 0xff), "Sky"),
-    (Rgb::from_rgb8(0xff, 0xb3, 0xd1), "Blossom"),
-    (Rgb::from_rgb8(0xd4, 0xc2, 0xff), "Lavender"),
-    (Rgb::from_rgb8(0xff, 0xc4, 0xa8), "Peach"),
+/// Apple Pencil highlighter tints (>= 13:1 with black text under Multiply).
+pub(super) const HIGHLIGHTS: [(Rgb, &str); 5] = [
+    (Rgb::from_channels(SUN_YELLOW), "Yellow"),
+    (Rgb::from_rgb8(0xa4, 0xe6, 0xb4), "Green"),
+    (Rgb::from_rgb8(0xa6, 0xd0, 0xff), "Blue"),
+    (Rgb::from_rgb8(0xff, 0xc0, 0xbd), "Pink"),
+    (Rgb::from_rgb8(0xff, 0xd5, 0x99), "Orange"),
 ];
 
-pub(super) const LINES: [(Rgb, &str); 6] = [INK[0], INK[1], INK[3], INK[4], INK[5], INK[8]];
+/// Legible underline / strikethrough colors derived from Apple Pencil defaults.
+pub(super) const LINES: [(Rgb, &str); 4] = [INK[4], INK[1], INK[2], INK[0]];
 
-pub(super) const NOTES: [(Rgb, &str); 6] = [
-    INK[1],
-    INK[2],
-    (Rgb::from_rgb8(0x2f, 0x7d, 0x5b), "Emerald Green"),
-    (Rgb::from_rgb8(0x2f, 0x5f, 0xbf), "Cobalt Blue"),
-    (Rgb::from_rgb8(0x7a, 0x4f, 0xa3), "Plum Violet"),
-    (Rgb::from_rgb8(0x4f, 0x4a, 0x45), "Graphite"),
+/// Legible text annotation colors (omits yellow-on-white for readability).
+pub(super) const TEXT: [(Rgb, &str); 4] = [INK[0], INK[1], INK[4], INK[2]];
+
+/// Cheerful note colors used identically in Light and Dark (>= 5:1 with #1C1E21 text).
+pub(in crate::pdf) const NOTES: [(Rgb, &str); 6] = [
+    (Rgb::from_channels(CREAM_CORAL), "Cove Coral"),
+    (Rgb::from_rgb8(0xf7, 0xb5, 0x00), "Sunflower"),
+    (Rgb::from_rgb8(0x2f, 0xb3, 0x6a), "Leaf"),
+    (Rgb::from_rgb8(0x3b, 0x8f, 0xf0), "Sky Blue"),
+    (Rgb::from_rgb8(0x9e, 0x78, 0xf2), "Violet"),
+    (Rgb::from_rgb8(0xef, 0x5f, 0xa0), "Pink"),
+];
+
+/// High-contrast 1 pt page-icon border strokes for the 6 note colors (>= 4.1:1 on white).
+pub(in crate::pdf) const NOTE_STROKES: [Rgb; 6] = [
+    Rgb::from_rgb8(0xa0, 0x22, 0x01),
+    Rgb::from_rgb8(0xa2, 0x75, 0x03),
+    Rgb::from_rgb8(0x02, 0x6a, 0x38),
+    Rgb::from_rgb8(0x00, 0x4e, 0x97),
+    Rgb::from_rgb8(0x63, 0x37, 0xab),
+    Rgb::from_rgb8(0xa2, 0x07, 0x5f),
+];
+
+/// Legacy v1 note RGBs so existing saved PDF annotations keep their exact
+/// stored color while still matching their slot for UI selection and contrast.
+const LEGACY_NOTES: [Rgb; 6] = [
+    Rgb::from_rgb8(0xb8, 0x57, 0x3b),
+    Rgb::from_rgb8(0xa0, 0x66, 0x0f),
+    Rgb::from_rgb8(0x2f, 0x7d, 0x5b),
+    Rgb::from_rgb8(0x2f, 0x5f, 0xbf),
+    Rgb::from_rgb8(0x7a, 0x4f, 0xa3),
+    Rgb::from_rgb8(0x4f, 0x4a, 0x45),
 ];
 
 use iced::widget::{button, container, space};
@@ -77,14 +99,32 @@ pub(super) fn color_cell<'a>(
         .width(diameter)
         .height(diameter)
         .style(move |theme| {
-            container::Style::default().background(paint(theme)).border(
-                iced::border::rounded(if square { 3.0 } else { diameter / 2.0 })
-                    .width(1.0)
-                    .color(if theme.extended_palette().is_dark {
-                        Color::WHITE.scale_alpha(0.30)
+            let fill = paint(theme);
+            let dark = theme.extended_palette().is_dark;
+            let bg = bar::menu_fill(theme);
+            let la = relative_luminance(fill);
+            let lb = relative_luminance(bg);
+            let contrast = (la.max(lb) + 0.05) / (la.min(lb) + 0.05);
+            // Guarantee >= 3:1 WCAG non-text contrast for light swatches on Cream
+            // (e.g., Apple Yellow) and dark swatches on Espresso (e.g., Apple Black).
+            let (border_w, ring_color) = if contrast < 3.2 {
+                (
+                    1.25,
+                    if dark {
+                        Color::WHITE.scale_alpha(0.58)
                     } else {
-                        Color::BLACK.scale_alpha(0.12)
-                    }),
+                        Color::BLACK.scale_alpha(0.58)
+                    },
+                )
+            } else if dark {
+                (1.0, Color::WHITE.scale_alpha(0.24))
+            } else {
+                (1.0, Color::BLACK.scale_alpha(0.18))
+            };
+            container::Style::default().background(fill).border(
+                iced::border::rounded(if square { 3.0 } else { diameter / 2.0 })
+                    .width(border_w)
+                    .color(ring_color),
             )
         });
     let value = button(container(sample).center(cell))
@@ -104,50 +144,64 @@ pub(super) fn color_cell<'a>(
     bar::hover(value, label)
 }
 
-const DARK_NOTES: [u32; 6] = [0xd67d62, 0xd6a14f, 0x5cae87, 0x6f9be8, 0xae87d6, 0x9ba1ac];
-
-pub(in crate::pdf) fn note_dot(color: Rgb, theme: &iced::Theme) -> Color {
-    if !theme.extended_palette().is_dark {
-        return to_color(color);
-    }
-    note_index(color).map_or_else(
-        || mix(to_color(color), 1.0, 0.25),
-        |index| bar::tone(theme, DARK_NOTES[index], DARK_NOTES[index]),
-    )
+pub(in crate::pdf) fn note_dot(color: Rgb, _theme: &iced::Theme) -> Color {
+    to_color(color)
 }
 
-pub(super) fn note_button_ink(color: Rgb, theme: &iced::Theme) -> Color {
-    if theme.extended_palette().is_dark && matches!(note_index(color), Some(1..)) {
-        bar::tone(theme, 0xffffff, 0x1a1b1d)
+pub(in crate::pdf) fn note_index(color: Rgb) -> Option<usize> {
+    NOTES
+        .iter()
+        .position(|(value, _)| value.channels() == color.channels())
+        .or_else(|| {
+            LEGACY_NOTES
+                .iter()
+                .position(|value| value.channels() == color.channels())
+        })
+}
+
+pub(in crate::pdf) fn note_page_stroke(color: Rgb) -> Rgb {
+    if let Some(index) = note_index(color) {
+        NOTE_STROKES[index]
+    } else {
+        Rgb::new(
+            (color.red * 0.62).clamp(0.0, 1.0),
+            (color.green * 0.62).clamp(0.0, 1.0),
+            (color.blue * 0.62).clamp(0.0, 1.0),
+        )
+    }
+}
+
+fn relative_luminance(c: Color) -> f64 {
+    let lin = |x: f32| {
+        let x = f64::from(x.clamp(0.0, 1.0));
+        if x <= 0.04045 {
+            x / 12.92
+        } else {
+            ((x + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+}
+
+pub(super) fn note_button_ink(color: Rgb, _theme: &iced::Theme) -> Color {
+    let fill = to_color(color);
+    let dark_ink = Color::from_rgb8(0x1C, 0x1E, 0x21);
+    let lf = relative_luminance(fill);
+    let cr_dark = (lf + 0.05) / (relative_luminance(dark_ink) + 0.05);
+    let cr_white = (1.0 + 0.05) / (lf + 0.05);
+    if cr_dark >= cr_white {
+        dark_ink
     } else {
         Color::WHITE
     }
 }
 
-pub(super) fn note_button(color: Rgb, theme: &iced::Theme, status: button::Status) -> Color {
-    let Some(index @ 1..) = note_index(color) else {
-        return bar::cta_fill(theme, status);
-    };
-    let fill = note_dot(NOTES[index].0, theme);
-    let target = if theme.extended_palette().is_dark {
-        1.0
-    } else {
-        0.0
-    };
+pub(super) fn note_button(color: Rgb, _theme: &iced::Theme, status: button::Status) -> Color {
+    let fill = to_color(color);
+    let (l, c, h) = crate::ui::scheme::oklab_lch(fill);
     match status {
-        button::Status::Hovered => mix(fill, target, 0.08),
-        button::Status::Pressed => mix(fill, target, 0.16),
+        button::Status::Hovered => crate::ui::scheme::lch_color((l - 0.015).max(0.0), c, h),
+        button::Status::Pressed => crate::ui::scheme::lch_color((l - 0.030).max(0.0), c, h),
         _ => fill,
     }
-}
-
-fn note_index(color: Rgb) -> Option<usize> {
-    NOTES
-        .iter()
-        .position(|(value, _)| value.channels() == color.channels())
-}
-
-fn mix(color: Color, target: f32, amount: f32) -> Color {
-    let blend = |channel| channel * (1.0 - amount) + target * amount;
-    Color::from_rgb(blend(color.r), blend(color.g), blend(color.b))
 }

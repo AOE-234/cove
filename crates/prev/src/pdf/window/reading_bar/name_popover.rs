@@ -120,9 +120,12 @@ impl PdfWindow {
                     .into(),
                 None => {
                     let reveal = iced::widget::button(
-                        label(crate::fl!("reading-reveal-file")).size(SUBTITLE_SIZE),
+                        container(label(crate::fl!("reading-reveal-file")).size(SUBTITLE_SIZE))
+                            .height(Length::Fill)
+                            .align_y(iced::Center),
                     )
-                    .padding([1, 5])
+                    .height(24)
+                    .padding([0, 7])
                     .on_press(Message::RevealInFinder)
                     .style(|t, status| bar::menu_row_style(t, status, false));
                     iced::widget::row![

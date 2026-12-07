@@ -48,6 +48,7 @@ impl Replay {
                     magnification: None,
                     touch_phase: 4,
                     momentum_phase: 0,
+                    allows_command_zoom: true,
                     events,
                 });
             } else {

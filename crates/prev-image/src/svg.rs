@@ -9,6 +9,30 @@ use crate::decode::{DecodeError, Frame};
 
 /// Renders are capped at this many pixels; larger zooms are scaled up.
 const MAX_RENDER_PIXELS: f64 = 64.0 * 1024.0 * 1024.0;
+/// Viewport-cropped interactive SVG tiles stay bounded to 12 MP (48 MiB RGBA).
+pub const MAX_REGION_PIXELS: u64 = 12 * 1024 * 1024;
+/// Longest side allowed for explicit SVG export renders.
+pub const MAX_EXPORT_SIDE: u32 = 8192;
+
+fn demultiply_pixmap(pixmap: &tiny_skia::Pixmap) -> Vec<u8> {
+    let raw = pixmap.data();
+    let mut out = Vec::with_capacity(raw.len());
+    for chunk in raw.as_chunks::<4>().0 {
+        let a = chunk[3];
+        if a == 0 {
+            out.extend_from_slice(&[0, 0, 0, 0]);
+        } else if a == 255 {
+            out.extend_from_slice(chunk);
+        } else {
+            let alpha = f32::from(a) / 255.0;
+            let r = (f32::from(chunk[0]) / alpha).round().clamp(0.0, 255.0) as u8;
+            let g = (f32::from(chunk[1]) / alpha).round().clamp(0.0, 255.0) as u8;
+            let b = (f32::from(chunk[2]) / alpha).round().clamp(0.0, 255.0) as u8;
+            out.extend_from_slice(&[r, g, b, a]);
+        }
+    }
+    out
+}
 
 /// System fonts, loaded once for text in SVGs.
 fn fonts() -> Arc<usvg::fontdb::Database> {
@@ -70,6 +94,53 @@ impl Svg {
         })
     }
 
+    /// Parses an internally generated SVG (such as a Mermaid diagram or LaTeX
+    /// equation) with DTDs, external image resolution, and `<foreignObject>`
+    /// strictly disabled so untrusted Markdown never touches local files.
+    pub fn parse_generated(bytes: &[u8]) -> Result<Self, DecodeError> {
+        let xml =
+            std::str::from_utf8(bytes).map_err(|error| DecodeError::Invalid(error.to_string()))?;
+        if xml.to_ascii_lowercase().contains("<foreignobject") {
+            return Err(DecodeError::Invalid(
+                "SVG contains unsupported foreignObject".into(),
+            ));
+        }
+        let options = usvg::Options {
+            resources_dir: None,
+            fontdb: fonts(),
+            image_href_resolver: usvg::ImageHrefResolver {
+                resolve_data: Box::new(|_, _, _| None),
+                resolve_string: Box::new(|_, _| None),
+            },
+            ..usvg::Options::default()
+        };
+        let parsing = usvg::roxmltree::ParsingOptions {
+            allow_dtd: false,
+            ..Default::default()
+        };
+        let document = usvg::roxmltree::Document::parse_with_options(xml, parsing)
+            .map_err(|error| DecodeError::Invalid(error.to_string()))?;
+        let root = document.root_element();
+        let declares_size = ["width", "height"].into_iter().all(|key| {
+            root.attribute(key)
+                .is_some_and(|value| !value.trim_end().ends_with('%'))
+        });
+        let tree = usvg::Tree::from_xmltree(&document, &options)
+            .map_err(|error| DecodeError::Invalid(error.to_string()))?;
+        let size = tree.size();
+        if !size.width().is_finite()
+            || !size.height().is_finite()
+            || size.width() <= 0.0
+            || size.height() <= 0.0
+        {
+            return Err(DecodeError::Invalid("SVG has unusable dimensions".into()));
+        }
+        Ok(Self {
+            tree: Arc::new(tree),
+            declares_size,
+        })
+    }
+
     pub fn declares_size(&self) -> bool {
         self.declares_size
     }
@@ -109,16 +180,113 @@ impl Svg {
             tiny_skia::Transform::from_scale(scale, scale),
             &mut pixmap.as_mut(),
         );
-        let pixels = pixmap.pixels().iter().flat_map(|pixel| {
-            let color = pixel.demultiply();
-            [color.red(), color.green(), color.blue(), color.alpha()]
-        });
         Ok(Frame {
             width: pixel_width,
             height: pixel_height,
-            pixels: pixels.collect(),
+            pixels: demultiply_pixmap(&pixmap),
             delay: Duration::ZERO,
         })
+    }
+
+    /// Renders only a cropped pixel region at `scale` backing pixels per SVG
+    /// CSS pixel, starting at `(origin_x, origin_y)` in scaled artboard pixel
+    /// coordinates. Keeps deep vector zoom razor-sharp without allocating a
+    /// giant whole-document pixmap.
+    pub fn render_region(
+        &self,
+        scale: f32,
+        origin_x: i32,
+        origin_y: i32,
+        width: u32,
+        height: u32,
+    ) -> Result<Frame, DecodeError> {
+        if !scale.is_finite() || scale <= 0.0 || width == 0 || height == 0 {
+            return Err(DecodeError::Invalid("invalid region dimensions".into()));
+        }
+        let total = u64::from(width) * u64::from(height);
+        if total > MAX_REGION_PIXELS {
+            return Err(DecodeError::Invalid("region exceeds pixel budget".into()));
+        }
+        let mut pixmap = tiny_skia::Pixmap::new(width, height)
+            .ok_or_else(|| DecodeError::Invalid("region is too large".into()))?;
+        let transform = tiny_skia::Transform::from_scale(scale, scale)
+            .post_translate(-(origin_x as f32), -(origin_y as f32));
+        resvg::render(&self.tree, transform, &mut pixmap.as_mut());
+        Ok(Frame {
+            width,
+            height,
+            pixels: demultiply_pixmap(&pixmap),
+            delay: Duration::ZERO,
+        })
+    }
+
+    /// Renders the drawing uniformly fitted and centred inside an exact
+    /// `target_width × target_height` raster (never stretched), optionally
+    /// filled with a solid RGB background before drawing.
+    pub fn render_exact(
+        &self,
+        target_width: u32,
+        target_height: u32,
+        background: Option<[u8; 3]>,
+    ) -> Result<Frame, DecodeError> {
+        if target_width == 0
+            || target_height == 0
+            || target_width > MAX_EXPORT_SIDE
+            || target_height > MAX_EXPORT_SIDE
+            || (f64::from(target_width) * f64::from(target_height)) > MAX_RENDER_PIXELS
+        {
+            return Err(DecodeError::Invalid(
+                "export dimensions exceed limit".into(),
+            ));
+        }
+        let (src_w, src_h) = self.size();
+        if src_w <= 0.0 || src_h <= 0.0 {
+            return Err(DecodeError::Invalid("drawing has zero size".into()));
+        }
+        let mut pixmap = tiny_skia::Pixmap::new(target_width, target_height)
+            .ok_or_else(|| DecodeError::Invalid("export target is too large".into()))?;
+        if let Some([r, g, b]) = background {
+            pixmap.fill(tiny_skia::Color::from_rgba8(r, g, b, 255));
+        }
+        let scale = (target_width as f32 / src_w).min(target_height as f32 / src_h);
+        let dx = (target_width as f32 - src_w * scale) * 0.5;
+        let dy = (target_height as f32 - src_h * scale) * 0.5;
+        let transform = tiny_skia::Transform::from_scale(scale, scale).post_translate(dx, dy);
+        resvg::render(&self.tree, transform, &mut pixmap.as_mut());
+        Ok(Frame {
+            width: target_width,
+            height: target_height,
+            pixels: demultiply_pixmap(&pixmap),
+            delay: Duration::ZERO,
+        })
+    }
+
+    /// Alpha-weighted average perceived brightness (`0.0` black .. `1.0` white)
+    /// of the drawing's visible ink, used to pick an automatically legible
+    /// backdrop and JPEG background color for pure-white or pure-black icons.
+    pub fn average_ink_luminance(&self) -> Option<f32> {
+        let (w, h) = self.size();
+        let max_side = w.max(h);
+        if !max_side.is_finite() || max_side <= 0.0 {
+            return None;
+        }
+        let scale = (64.0 / max_side).clamp(0.01, 64.0);
+        let frame = self.render(scale).ok()?;
+        let mut weighted_lum = 0.0f64;
+        let mut total_alpha = 0.0f64;
+        for px in frame.pixels.as_chunks::<4>().0 {
+            let a = f64::from(px[3]) / 255.0;
+            if a <= 0.01 {
+                continue;
+            }
+            let r = f64::from(px[0]) / 255.0;
+            let g = f64::from(px[1]) / 255.0;
+            let b = f64::from(px[2]) / 255.0;
+            let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            weighted_lum += lum * a;
+            total_alpha += a;
+        }
+        (total_alpha > 0.01).then_some((weighted_lum / total_alpha) as f32)
     }
 }
 
@@ -177,5 +345,55 @@ mod tests {
         }
         assert_eq!(Svg::parse(&gzip, None).unwrap().size(), (40.0, 20.0));
         assert!(Svg::parse(b"<html>not svg</html>", None).is_err());
+    }
+
+    #[test]
+    fn render_region_matches_full_render_pixels_at_high_zoom() {
+        let svg = Svg::parse(DRAWING, None).unwrap();
+        let full = svg.render(8.0).unwrap();
+        let region = svg.render_region(8.0, 120, 40, 80, 60).unwrap();
+        assert_eq!((region.width, region.height), (80, 60));
+        for y in 0..60u32 {
+            for x in 0..80u32 {
+                assert_eq!(
+                    pixel(&region, x, y),
+                    pixel(&full, x + 120, y + 40),
+                    "mismatch at ({x}, {y})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn render_exact_centers_without_stretching_and_applies_matte() {
+        let svg = Svg::parse(DRAWING, None).unwrap();
+        let frame = svg.render_exact(100, 100, Some([0, 0, 0])).unwrap();
+        assert_eq!((frame.width, frame.height), (100, 100));
+        // Top padding row above centered 100x50 drawing is pure black matte.
+        assert_eq!(pixel(&frame, 50, 5), [0, 0, 0, 255]);
+        // Left half of centered drawing is red.
+        assert_eq!(pixel(&frame, 20, 50), [255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn average_ink_luminance_distinguishes_white_and_black_icons() {
+        let white = Svg::parse(
+            br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect x="4" y="4" width="16" height="16" fill="#ffffff"/></svg>"##,
+            None,
+        )
+        .unwrap();
+        let black = Svg::parse(
+            br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect x="4" y="4" width="16" height="16" fill="#111111"/></svg>"##,
+            None,
+        )
+        .unwrap();
+        assert!(white.average_ink_luminance().unwrap() > 0.9);
+        assert!(black.average_ink_luminance().unwrap() < 0.15);
+    }
+
+    #[test]
+    fn parse_generated_rejects_foreign_object() {
+        let bad = br##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><foreignObject width="20" height="20"><div>hi</div></foreignObject></svg>"##;
+        assert!(Svg::parse_generated(bad).is_err());
     }
 }

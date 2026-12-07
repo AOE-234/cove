@@ -54,28 +54,45 @@ fn tips_fit_and_scroll_to_the_last_row() {
     for (width, height) in [(889., 700.), (420., 320.)] {
         app.frame(TITLE_BAR, Size::new(width, height), false);
         show_tips(&mut app);
+        let expected_w = (width - 48.).clamp(300., 560.);
         let list = |app: &mut App| {
             app.scrollers()
                 .into_iter()
-                .find(|(bounds, _, _)| (bounds.y - 91.).abs() < 1.)
+                .find(|(bounds, _, _)| (bounds.width - expected_w).abs() < 1.5)
                 .expect("scrolling tips between the header and footer")
         };
         let (bounds, content, offset) = list(&mut app);
         let done = label_bounds(&mut app, "Done").unwrap();
         assert_eq!(offset.y, 0.);
-        assert_eq!(bounds.width, (width - 48.).min(540.));
+        assert_eq!(bounds.width, expected_w);
         assert!(bounds.height >= 140.);
         assert!(bounds.x >= 24. && bounds.x + bounds.width <= width - 24.);
+        // Wide windows show a single-column wider 560 pt card with breathing room top and bottom.
+        if width >= 800. {
+            assert!(
+                bounds.width >= 540.,
+                "wide tips card should use wider single-column width: {}",
+                bounds.width
+            );
+            assert!(
+                bounds.height <= 540.,
+                "wide tips card should stay comfortably inside window height: {}",
+                bounds.height
+            );
+        }
         assert!(done.y >= bounds.y + bounds.height);
         assert!(done.y + done.height <= height - 24.);
         let before = app.offset();
-        key(&mut app, keyboard::key::Named::PageDown, Modifiers::empty());
-        assert!(list(&mut app).2.y > 0.);
+        if content.height > bounds.height + 1.0 {
+            key(&mut app, keyboard::key::Named::PageDown, Modifiers::empty());
+            assert!(list(&mut app).2.y > 0.);
+        }
         key(&mut app, keyboard::key::Named::End, Modifiers::empty());
         let end = list(&mut app).2.y;
+        let expected_end = (content.height - bounds.height).max(0.);
         assert!(
-            (end + bounds.height - content.height).abs() <= 0.5,
-            "{end} + {} vs {}",
+            (end - expected_end).abs() <= 0.5,
+            "{end} vs expected {expected_end} (bounds {} content {})",
             bounds.height,
             content.height
         );
@@ -86,7 +103,7 @@ fn tips_fit_and_scroll_to_the_last_row() {
         // Sample inside the header throughout its opening animation.
         let paper = iced::Point::new(bounds.center_x() + bounds.width / 3., bounds.y - 20.);
         for dark in [false, true] {
-            let fill = if dark { [43, 45, 49] } else { [255, 255, 255] };
+            let fill = if dark { [46, 43, 40] } else { [255, 255, 255] };
             assert_eq!(menu_color(&mut app, dark, paper), fill);
         }
         app.shortcut(Action::Escape);

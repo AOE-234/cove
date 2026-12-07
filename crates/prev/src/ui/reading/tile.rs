@@ -101,7 +101,7 @@ impl<M> Widget<M, Theme, iced::Renderer> for Tile {
             ..Default::default()
         };
         if self.active {
-            renderer.fill_quad(quad, tone(theme, 0xe5e7eb, 0x36393f));
+            renderer.fill_quad(quad, tool_sel_fill(theme));
         }
         let pointer = TileState {
             hovered: cursor.is_over(bounds),
@@ -188,7 +188,7 @@ impl<M> Widget<M, Theme, iced::Renderer> for ArrangedTile {
                 ..Default::default()
             },
             if !self.selected && !self.dragging && cursor.is_over(bounds) {
-                tone(theme, 0xe5e7ea, 0x36383e)
+                hover_fill(theme)
             } else {
                 field(theme)
             },

@@ -233,13 +233,81 @@ pub const EXPORT_FORMATS: &[(&str, &str, &str)] = &[
 
 /// Sizes an SVG drawing exports at, as (choice id, pixels per point of
 /// the drawing).
-pub const SVG_SIZES: &[(&str, f32)] = &[("1", 1.0), ("2", 2.0), ("4", 4.0)];
+pub const SVG_SIZES: &[(&str, f32)] = &[("1", 1.0), ("2", 2.0), ("3", 3.0)];
 
 pub fn svg_scale_for_choice(choice: &str) -> f32 {
     SVG_SIZES
         .iter()
         .find(|(id, ..)| *id == choice)
-        .map_or(1.0, |(_, scale)| *scale)
+        .map_or(2.0, |(_, scale)| *scale)
+}
+
+/// Background fill choices for SVG export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SvgBackground {
+    #[default]
+    Transparent,
+    White,
+    Black,
+}
+
+impl SvgBackground {
+    pub const ALL: [Self; 3] = [Self::Transparent, Self::White, Self::Black];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Transparent => "transparent",
+            Self::White => "white",
+            Self::Black => "black",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "white" => Self::White,
+            "black" => Self::Black,
+            _ => Self::Transparent,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Transparent => "Transparent",
+            Self::White => "White",
+            Self::Black => "Black",
+        }
+    }
+
+    pub fn rgb(self) -> Option<[u8; 3]> {
+        match self {
+            Self::Transparent => None,
+            Self::White => Some([255, 255, 255]),
+            Self::Black => Some([0, 0, 0]),
+        }
+    }
+}
+
+/// Suggested filename for SVG export using Apple `@2x`/`@3x` or `-WxH` suffix.
+pub fn svg_export_name(
+    path: &Path,
+    format_choice: &str,
+    size_choice: &str,
+    custom_dims: Option<(u32, u32)>,
+) -> String {
+    let stem = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "image".into());
+    let ext = format_extension(format_choice);
+    match size_choice {
+        "2" => format!("{stem}@2x.{ext}"),
+        "3" => format!("{stem}@3x.{ext}"),
+        "custom" => match custom_dims {
+            Some((w, h)) => format!("{stem}-{w}x{h}.{ext}"),
+            None => format!("{stem}.{ext}"),
+        },
+        _ => format!("{stem}.{ext}"),
+    }
 }
 
 /// JPEG quality choices as (choice id, quality).
@@ -353,6 +421,30 @@ pub fn export_name(path: &Path, choice: &str) -> String {
 /// first and must read back as a picture of the same size; then it is
 /// written beside `target`, read back, and only then put in its place, so
 /// a copy that cannot be made leaves a file already at `target` as it was.
+/// Writes `frame` to `target` in `format`, compositing onto `matte` if the
+/// destination format does not store transparency (such as JPEG).
+pub fn export_with_matte(
+    original: &Path,
+    frame: &Frame,
+    target: &Path,
+    format: SaveFormat,
+    matte: [u8; 3],
+) -> Result<(), String> {
+    let same = crate::saving::same_file(target, original);
+    let encoded =
+        encode::encode_with_matte(frame, format, matte).map_err(|error| error.describe())?;
+    let bytes = match std::fs::read(original) {
+        Ok(original) => encode::carry_metadata(&original, encoded),
+        Err(_) => encoded,
+    };
+    check_picture(&bytes, format, frame)?;
+    if same {
+        keep_version(target, true)?;
+    }
+    prev_store::atomic::write_checked(target, &bytes)
+        .map_err(|error| crate::fl!("export-failed", error = error.to_string()))
+}
+
 pub fn export(
     original: &Path,
     frame: &Frame,

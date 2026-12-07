@@ -1,0 +1,376 @@
+//! Asynchronous discovery of sibling images in a photo's parent folder,
+//! ordered the way macOS Finder sorts names (`IMG_2` before `IMG_10`).
+
+use std::cmp::Ordering;
+use std::path::{Path, PathBuf};
+
+use prev_image::ImageFormat;
+
+use super::Source;
+
+/// Stop scanning very large directories so we never stall or present a
+/// misleading partial order as the full folder.
+pub const MAX_FOLDER_ENTRIES: usize = 20_000;
+
+/// Maps an image filename extension to its viewer [`Source`] without reading
+/// file contents. Matches `filetype::EXTENSIONS` for images and SVGs.
+pub fn image_source_by_extension(path: &Path) -> Option<Source> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some(Source::Raster(ImageFormat::Png)),
+        "jpg" | "jpeg" | "jpe" | "jfif" => Some(Source::Raster(ImageFormat::Jpeg)),
+        "gif" => Some(Source::Raster(ImageFormat::Gif)),
+        "webp" => Some(Source::Raster(ImageFormat::WebP)),
+        "avif" => Some(Source::Raster(ImageFormat::Avif)),
+        "heic" | "heif" => Some(Source::Raster(ImageFormat::Heif)),
+        "bmp" => Some(Source::Raster(ImageFormat::Bmp)),
+        "ico" => Some(Source::Raster(ImageFormat::Ico)),
+        "tif" | "tiff" => Some(Source::Raster(ImageFormat::Tiff)),
+        "tga" => Some(Source::Raster(ImageFormat::Tga)),
+        "pnm" | "pbm" | "pgm" | "ppm" => Some(Source::Raster(ImageFormat::Pnm)),
+        "qoi" => Some(Source::Raster(ImageFormat::Qoi)),
+        "hdr" => Some(Source::Raster(ImageFormat::Hdr)),
+        "exr" => Some(Source::Raster(ImageFormat::OpenExr)),
+        "jp2" => Some(Source::Raster(ImageFormat::Jpeg2000)),
+        "svg" | "svgz" => Some(Source::Svg),
+        "3fr" | "arw" | "cr2" | "cr3" | "crw" | "dcr" | "dng" | "erf" | "iiq" | "kdc" | "mef"
+        | "mos" | "mrw" | "nef" | "nrw" | "orf" | "pef" | "raf" | "rw2" | "rwl" | "sr2" | "srf"
+        | "srw" | "x3f" => Some(Source::Raster(ImageFormat::Raw)),
+        _ => None,
+    }
+}
+
+fn is_hidden(entry: &std::fs::DirEntry) -> bool {
+    if entry.file_name().to_string_lossy().starts_with('.') {
+        return true;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        const UF_HIDDEN: u32 = 0x8000;
+        if let Ok(meta) = std::fs::symlink_metadata(entry.path())
+            && (meta.st_flags() & UF_HIDDEN) != 0
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Compares two filenames using Finder's natural name order
+/// (`NSString.localizedStandardCompare` on macOS, numeric-aware fallback
+/// elsewhere) with a deterministic raw filename tie-breaker.
+pub fn compare_names(a: &str, b: &str) -> Ordering {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_foundation::{NSComparisonResult, NSString};
+        let left = NSString::from_str(a);
+        let right = NSString::from_str(b);
+        match left.localizedStandardCompare(&right) {
+            NSComparisonResult::Ascending => Ordering::Less,
+            NSComparisonResult::Descending => Ordering::Greater,
+            NSComparisonResult::Same => a.cmp(b),
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        natural_compare_fallback(a, b)
+    }
+}
+
+#[cfg(any(not(target_os = "macos"), test))]
+fn natural_compare_fallback(a: &str, b: &str) -> Ordering {
+    let mut ai = a.chars().peekable();
+    let mut bi = b.chars().peekable();
+    loop {
+        match (ai.peek().copied(), bi.peek().copied()) {
+            (None, None) => return a.cmp(b),
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(ac), Some(bc)) if ac.is_ascii_digit() && bc.is_ascii_digit() => {
+                let mut an = String::new();
+                while let Some(&c) = ai.peek() {
+                    if c.is_ascii_digit() {
+                        an.push(c);
+                        ai.next();
+                    } else {
+                        break;
+                    }
+                }
+                let mut bn = String::new();
+                while let Some(&c) = bi.peek() {
+                    if c.is_ascii_digit() {
+                        bn.push(c);
+                        bi.next();
+                    } else {
+                        break;
+                    }
+                }
+                let at = an.trim_start_matches('0');
+                let bt = bn.trim_start_matches('0');
+                let ord = at
+                    .len()
+                    .cmp(&bt.len())
+                    .then_with(|| at.cmp(bt))
+                    .then_with(|| an.len().cmp(&bn.len()));
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+            }
+            (Some(ac), Some(bc)) => {
+                ai.next();
+                bi.next();
+                let ord = ac
+                    .to_lowercase()
+                    .cmp(bc.to_lowercase())
+                    .then_with(|| ac.cmp(&bc));
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+            }
+        }
+    }
+}
+
+fn filename_key(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// Lists immediate non-hidden image files in `opened_path`'s parent directory
+/// in Finder name order, always keeping `opened_path` in its sorted position.
+/// Returns `None` if the directory cannot be read, exceeds
+/// [`MAX_FOLDER_ENTRIES`], or has no other images.
+pub fn discover_siblings(
+    opened_path: &Path,
+    opened_source: Source,
+) -> Option<Vec<(PathBuf, Source)>> {
+    let dir = opened_path.parent()?;
+    let read_dir = std::fs::read_dir(dir).ok()?;
+    let opened_identity = prev_store::atomic::FileIdentity::of_path(opened_path).ok();
+    let opened_canonical = std::fs::canonicalize(opened_path).ok();
+    let mut entries = Vec::new();
+    let mut seen_count = 0usize;
+    let mut found_opened = false;
+
+    for entry in read_dir {
+        seen_count += 1;
+        if seen_count > MAX_FOLDER_ENTRIES {
+            return None;
+        }
+        let Ok(entry) = entry else {
+            continue;
+        };
+        let path = entry.path();
+        let is_opened = path == opened_path
+            || opened_canonical
+                .as_deref()
+                .is_some_and(|canon| std::fs::canonicalize(&path).ok().as_deref() == Some(canon))
+            || opened_identity.as_ref().is_some_and(|id| {
+                prev_store::atomic::FileIdentity::of_path(&path)
+                    .ok()
+                    .as_ref()
+                    == Some(id)
+            });
+        if is_opened {
+            if !found_opened {
+                found_opened = true;
+                entries.push((opened_path.to_path_buf(), opened_source));
+            }
+            continue;
+        }
+        if is_hidden(&entry) {
+            continue;
+        }
+        // Only regular files: skip directories, packages, and unrequested symlinks.
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_file() {
+            continue;
+        }
+        let Some(source) = image_source_by_extension(&path) else {
+            continue;
+        };
+        entries.push((path, source));
+    }
+
+    if !found_opened {
+        entries.push((opened_path.to_path_buf(), opened_source));
+    }
+    if entries.len() <= 1 {
+        return None;
+    }
+
+    entries.sort_by(|(a, _), (b, _)| {
+        let an = filename_key(a);
+        let bn = filename_key(b);
+        compare_names(&an, &bn).then_with(|| a.cmp(b))
+    });
+    Some(entries)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn natural_order_puts_img_2_before_img_10() {
+        let dir = tempfile::tempdir().unwrap();
+        let names = [
+            "IMG_10.jpg",
+            "IMG_2.jpg",
+            "IMG_1.png",
+            "notes.pdf",
+            ".hidden.jpg",
+            "README.md",
+        ];
+        for name in names {
+            std::fs::write(dir.path().join(name), b"stub").unwrap();
+        }
+        std::fs::create_dir(dir.path().join("subdir.jpg")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            dir.path().join("IMG_1.png"),
+            dir.path().join("IMG_0_link.png"),
+        )
+        .unwrap();
+
+        let opened = dir.path().join("IMG_2.jpg");
+        let found = discover_siblings(&opened, Source::Raster(ImageFormat::Jpeg)).unwrap();
+        let ordered: Vec<_> = found
+            .iter()
+            .map(|(p, _)| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(ordered, vec!["IMG_1.png", "IMG_2.jpg", "IMG_10.jpg"]);
+    }
+
+    #[test]
+    fn single_image_folder_returns_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let only = dir.path().join("solo.png");
+        std::fs::write(&only, b"stub").unwrap();
+        std::fs::write(dir.path().join("doc.pdf"), b"stub").unwrap();
+        assert!(discover_siblings(&only, Source::Raster(ImageFormat::Png)).is_none());
+    }
+
+    #[test]
+    fn fallback_natural_compare_matches_finder_numeric_order() {
+        assert_eq!(
+            natural_compare_fallback("IMG_2.jpg", "IMG_10.jpg"),
+            Ordering::Less
+        );
+        assert_eq!(
+            natural_compare_fallback("photo_02.png", "photo_10.png"),
+            Ordering::Less
+        );
+        assert_eq!(
+            natural_compare_fallback("apple.png", "Banana.png"),
+            Ordering::Less
+        );
+    }
+
+    fn write_png(path: &Path, width: u32, height: u32, color: [u8; 4]) {
+        let img = ::image::RgbaImage::from_pixel(width, height, ::image::Rgba(color));
+        img.save(path).unwrap();
+    }
+
+    fn drain_window(
+        window: &mut super::super::ImageWindow,
+        first: iced::Task<super::super::Message>,
+    ) {
+        use iced::futures::StreamExt;
+        use iced::futures::executor::block_on;
+        let mut queue = std::collections::VecDeque::new();
+        queue.push_back(first);
+        while let Some(task) = queue.pop_front() {
+            let Some(mut stream) = iced_runtime::task::into_stream(task) else {
+                continue;
+            };
+            while let Some(action) = block_on(stream.next()) {
+                if let iced_runtime::Action::Output(msg) = action {
+                    queue.push_back(window.update(msg));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn single_photo_folder_browsing_keeps_filmstrip_hidden_and_steps_in_finder_order() {
+        use iced::keyboard::{Key, Modifiers, key::Named};
+
+        let dir = tempfile::tempdir().unwrap();
+        let p1 = dir.path().join("IMG_1.png");
+        let p2 = dir.path().join("IMG_2.png");
+        let p10 = dir.path().join("IMG_10.png");
+        write_png(&p1, 80, 60, [200, 40, 40, 255]);
+        write_png(&p2, 90, 60, [40, 200, 40, 255]);
+        write_png(&p10, 100, 60, [40, 40, 200, 255]);
+
+        let (mut window, open_task) =
+            super::super::ImageWindow::open(vec![(p2.clone(), Source::Raster(ImageFormat::Png))]);
+        let discover = window.discover_folder();
+        drain_window(&mut window, iced::Task::batch([open_task, discover]));
+
+        assert!(window.folder_browsing());
+        assert!(
+            !window.sidebar_shown(),
+            "single-photo folder browse keeps filmstrip closed"
+        );
+        assert_eq!(window.current_path(), p2);
+        // Only the opened photo is visited initially.
+        assert_eq!(window.opened_paths().count(), 1);
+
+        // ArrowRight steps IMG_2 -> IMG_10 (Finder numeric order, not lexicographic).
+        let step_right = window
+            .key(&Key::Named(Named::ArrowRight), Modifiers::empty())
+            .unwrap();
+        drain_window(&mut window, step_right);
+        assert_eq!(window.current_path(), p10);
+        assert_eq!(window.shown_image().unwrap().width, 100);
+
+        // At the end, ArrowRight stops instead of wrapping around.
+        let at_end = window
+            .key(&Key::Named(Named::ArrowRight), Modifiers::empty())
+            .unwrap();
+        drain_window(&mut window, at_end);
+        assert_eq!(window.current_path(), p10);
+
+        // Home jumps cleanly to IMG_1.
+        let home = window
+            .key(&Key::Named(Named::Home), Modifiers::empty())
+            .unwrap();
+        drain_window(&mut window, home);
+        assert_eq!(window.current_path(), p1);
+        assert_eq!(window.shown_image().unwrap().width, 80);
+    }
+
+    #[test]
+    fn rotating_then_flipping_in_folder_preserves_edit_for_intended_photo_only() {
+        use iced::keyboard::{Key, Modifiers, key::Named};
+
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("IMG_1.png");
+        let b = dir.path().join("IMG_2.png");
+        write_png(&a, 120, 60, [200, 50, 50, 255]);
+        write_png(&b, 80, 60, [50, 50, 200, 255]);
+        let b_before = std::fs::read(&b).unwrap();
+
+        let (mut window, open_task) =
+            super::super::ImageWindow::open(vec![(a.clone(), Source::Raster(ImageFormat::Png))]);
+        let discover = window.discover_folder();
+        drain_window(&mut window, iced::Task::batch([open_task, discover]));
+
+        let rotate = window.update(super::super::Message::Edit(super::super::Edit::RotateRight));
+        let flip = window
+            .key(&Key::Named(Named::ArrowRight), Modifiers::empty())
+            .unwrap();
+        let flush = window.flush();
+        drain_window(&mut window, iced::Task::batch([rotate, flip, flush]));
+
+        assert_eq!(window.current_path(), b);
+        assert_eq!(::image::image_dimensions(&a).unwrap(), (60, 120));
+        assert_eq!(std::fs::read(&b).unwrap(), b_before);
+    }
+}

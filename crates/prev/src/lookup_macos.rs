@@ -69,7 +69,19 @@ pub fn show(word: &str, at: (f64, f64), size: f64) {
         // SAFETY: plain AppKit and Foundation calls on the main thread, with
         // arguments of the types the selectors take.
         unsafe {
-            let font: Retained<AnyObject> = msg_send![font_class, systemFontOfSize: size.max(4.0)];
+            let bounds = view.bounds();
+            let clamped_x = if bounds.size.width > 32.0 {
+                at.0.clamp(16.0, bounds.size.width - 16.0)
+            } else {
+                at.0.max(0.0)
+            };
+            let clamped_y = if bounds.size.height > 40.0 {
+                at.1.clamp(24.0, bounds.size.height - 16.0)
+            } else {
+                at.1.max(0.0)
+            };
+            let clamped_size = size.clamp(10.0, 36.0);
+            let font: Retained<AnyObject> = msg_send![font_class, systemFontOfSize: clamped_size];
             let key = NSString::from_str("NSFont");
             let attributes: Retained<AnyObject> =
                 msg_send![dictionary_class, dictionaryWithObject: &*font, forKey: &*key];
@@ -84,7 +96,7 @@ pub fn show(word: &str, at: (f64, f64), size: f64) {
             let _: () = msg_send![
                 &*view,
                 showDefinitionForAttributedString: &*string,
-                atPoint: NSPoint::new(at.0, at.1)
+                atPoint: NSPoint::new(clamped_x, clamped_y)
             ];
         }
     }

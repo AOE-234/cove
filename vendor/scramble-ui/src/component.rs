@@ -318,11 +318,38 @@ pub fn connected_with_tips<'a, Message: Clone + 'a>(
     .into()
 }
 
+thread_local! {
+    static SUPPRESS_TOOLTIPS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether tooltips are suppressed while a popover, menu, or sheet is open in
+/// the window currently being laid out.
+pub fn tooltips_suppressed() -> bool {
+    SUPPRESS_TOOLTIPS.with(std::cell::Cell::get)
+}
+
+/// Runs `f` with window-wide tooltip suppression set to `suppressed`, restoring
+/// the previous flag even on unwind.
+pub fn with_tooltips_suppressed<R>(suppressed: bool, f: impl FnOnce() -> R) -> R {
+    struct Guard(bool);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            SUPPRESS_TOOLTIPS.with(|flag| flag.set(self.0));
+        }
+    }
+    let previous = SUPPRESS_TOOLTIPS.with(|flag| flag.replace(suppressed));
+    let _guard = Guard(previous);
+    f()
+}
+
 /// A plain tooltip below `content`.
 pub fn tip<'a, Message: 'a>(
     content: impl Into<Element<'a, Message>>,
     label: impl text::IntoFragment<'a>,
 ) -> Element<'a, Message> {
+    if tooltips_suppressed() {
+        return content.into();
+    }
     tooltip(
         content,
         container(font::styled(label, Type::BodySmall))
@@ -341,6 +368,9 @@ pub fn tip_above<'a, Message: 'a>(
     content: impl Into<Element<'a, Message>>,
     label: impl text::IntoFragment<'a>,
 ) -> Element<'a, Message> {
+    if tooltips_suppressed() {
+        return content.into();
+    }
     tooltip(
         content,
         container(font::styled(label, Type::BodySmall))
@@ -1076,9 +1106,11 @@ mod tests {
         });
         // A plain notch scrolls, starting the scrollable's transaction.
         let _ = simulator.simulate([wheel.clone()]);
-        // Ctrl pressed, then the wheel: the content zooms.
+        // Command/Ctrl pressed, then the wheel: the content zooms.
         let _ = simulator.simulate([
-            Event::Keyboard(keyboard::Event::ModifiersChanged(keyboard::Modifiers::CTRL)),
+            Event::Keyboard(keyboard::Event::ModifiersChanged(
+                keyboard::Modifiers::COMMAND,
+            )),
             wheel,
         ]);
         assert_eq!(simulator.into_messages().collect::<Vec<_>>(), ["zoom"]);

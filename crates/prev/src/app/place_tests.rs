@@ -3091,6 +3091,7 @@ mod display_pacing {
             magnification: None,
             touch_phase: 4,
             momentum_phase: 0,
+            allows_command_zoom: true,
             events: vec![
                 WindowEvent::CursorMoved {
                     device_id,
@@ -3140,9 +3141,13 @@ mod display_pacing {
         assert_eq!(pending, samples);
         assert!(queue.drain().is_empty());
         let groups = ordered_groups(pending);
-        assert_eq!(groups.len(), 2);
-        assert_eq!(groups[0].len(), 4);
-        assert_eq!(groups[1].iter().filter(|input| !input.broadcast).count(), 2);
+        // Active finger touch (`samples[0]`), coasting momentum (`samples[1]`),
+        // and the pinch/end group stay separated so momentum never inherits
+        // Command-zoom permission while preserving exact native event order.
+        assert_eq!(groups.len(), 3);
+        assert_eq!(groups[0].len(), 2);
+        assert_eq!(groups[1].len(), 2);
+        assert_eq!(groups[2].iter().filter(|input| !input.broadcast).count(), 2);
         let events: Vec<_> = groups.into_iter().flatten().map(|i| i.event).collect();
         assert_eq!(
             events,
@@ -3229,6 +3234,7 @@ mod display_pacing {
             magnification: pinch,
             touch_phase: 4,
             momentum_phase: 0,
+            allows_command_zoom: true,
             events,
         }
     }
@@ -3247,6 +3253,7 @@ mod display_pacing {
             &mut app.renderer,
         );
         for group in ordered_groups(samples) {
+            let allows_zoom = group.first().is_none_or(|e| e.allows_command_zoom);
             let mut inputs = Vec::new();
             for event in group {
                 if let Some(input) = iced_winit::conversion::window_event(
@@ -3260,6 +3267,7 @@ mod display_pacing {
                     inputs.push(input);
                 }
             }
+            winit::platform::pinch::set_wheel_zoom_allowed(allows_zoom);
             let _ = ui.update(
                 &inputs,
                 app.pointer,
@@ -3268,6 +3276,7 @@ mod display_pacing {
                 &mut messages,
             );
         }
+        winit::platform::pinch::set_wheel_zoom_allowed(true);
         let _ = ui.update(
             std::slice::from_ref(&redraw),
             app.pointer,

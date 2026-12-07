@@ -49,8 +49,21 @@ pub enum CanvasEvent {
     Selection(Option<Selection>),
 }
 
+/// A viewport-cropped Retina SVG tile drawn in place of the whole-artboard
+/// base texture so deep vector zoom stays crisp without double-blending.
+#[derive(Clone, Copy)]
+pub struct SvgTileDraw<'a> {
+    pub handle: &'a Handle,
+    pub origin_px: (i32, i32),
+    pub size_px: (u32, u32),
+    pub tile_scale: f32,
+}
+
 pub struct ImageCanvas<'a, Message> {
     handle: Option<&'a Handle>,
+    svg_tile: Option<SvgTileDraw<'a>>,
+    is_svg: bool,
+    pixel_grid: bool,
     placement: Placement,
     /// When the next animation frame is due.
     next_frame: Option<Instant>,
@@ -73,6 +86,9 @@ impl<'a, Message> ImageCanvas<'a, Message> {
     ) -> Self {
         Self {
             handle,
+            svg_tile: None,
+            is_svg: false,
+            pixel_grid: false,
             placement,
             next_frame,
             selecting: false,
@@ -82,6 +98,21 @@ impl<'a, Message> ImageCanvas<'a, Message> {
             device_scale: 1.0,
             on_event: Box::new(on_event),
         }
+    }
+
+    pub fn svg(mut self, is_svg: bool) -> Self {
+        self.is_svg = is_svg;
+        self
+    }
+
+    pub fn svg_tile(mut self, tile: Option<SvgTileDraw<'a>>) -> Self {
+        self.svg_tile = tile;
+        self
+    }
+
+    pub fn pixel_grid(mut self, show: bool) -> Self {
+        self.pixel_grid = show;
+        self
     }
 
     pub fn selection(mut self, selecting: bool, selection: Option<Selection>) -> Self {
@@ -322,7 +353,9 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
             Event::Mouse(mouse::Event::WheelScrolled { .. }) if state.panning => {
                 shell.capture_event();
             }
-            Event::Mouse(mouse::Event::WheelScrolled { delta }) if state.modifiers.command() => {
+            Event::Mouse(mouse::Event::WheelScrolled { delta })
+                if state.modifiers.command() && crate::pdf::canvas::wheel_allows_command_zoom() =>
+            {
                 let Some(position) = cursor.position_over(*viewport) else {
                     return;
                 };
@@ -387,7 +420,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
             iced::Point::new(bounds.x + image.x, bounds.y + image.y),
             Size::new(image.width, image.height),
         );
-        let filter = if self.placement.zoom >= PIXEL_ZOOM {
+        let filter = if !self.is_svg && self.placement.zoom >= PIXEL_ZOOM {
             FilterMethod::Nearest
         } else {
             FilterMethod::Linear
@@ -411,11 +444,123 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
                 Color::WHITE,
             );
         }
-        renderer.draw_image(
-            Image::new(handle.clone()).filter_method(filter),
-            rect,
-            *viewport,
-        );
+        let mut drew_svg_tile = false;
+        if let Some(tile) = self.svg_tile
+            && tile.tile_scale > 0.0
+            && let Some(visible_artboard) = rect.intersection(viewport)
+        {
+            let ratio = self.placement.zoom / tile.tile_scale;
+            let tile_rect = Rectangle::new(
+                iced::Point::new(
+                    rect.x + tile.origin_px.0 as f32 * ratio,
+                    rect.y + tile.origin_px.1 as f32 * ratio,
+                ),
+                Size::new(tile.size_px.0 as f32 * ratio, tile.size_px.1 as f32 * ratio),
+            );
+            let covers_visible = tile_rect.x <= visible_artboard.x + 1.0
+                && tile_rect.y <= visible_artboard.y + 1.0
+                && tile_rect.x + tile_rect.width
+                    >= visible_artboard.x + visible_artboard.width - 1.0
+                && tile_rect.y + tile_rect.height
+                    >= visible_artboard.y + visible_artboard.height - 1.0;
+            if covers_visible {
+                renderer.draw_image(
+                    Image::new(tile.handle.clone()).filter_method(FilterMethod::Linear),
+                    tile_rect,
+                    visible_artboard,
+                );
+                drew_svg_tile = true;
+            }
+        }
+        if !drew_svg_tile {
+            renderer.draw_image(
+                Image::new(handle.clone()).filter_method(filter),
+                rect,
+                *viewport,
+            );
+        }
+        // Subtle 1-device-pixel artboard hairline + optional SVG pixel grid.
+        if self.is_svg {
+            let dark = theme.extended_palette().is_dark;
+            let px = 1.0 / self.device_scale.max(1.0);
+            let edge_color = if dark {
+                Color::WHITE.scale_alpha(0.16)
+            } else {
+                Color::BLACK.scale_alpha(0.12)
+            };
+            renderer.with_layer(*viewport, |renderer| {
+                let outer = Rectangle::new(
+                    iced::Point::new(rect.x - px, rect.y - px),
+                    Size::new(rect.width + 2.0 * px, rect.height + 2.0 * px),
+                );
+                renderer.fill_quad(
+                    renderer::Quad {
+                        bounds: outer,
+                        border: iced::Border {
+                            color: edge_color,
+                            width: px,
+                            radius: 0.0.into(),
+                        },
+                        ..Default::default()
+                    },
+                    Color::TRANSPARENT,
+                );
+                if self.pixel_grid
+                    && self.placement.zoom >= 6.0
+                    && let Some(vis) = rect.intersection(viewport)
+                {
+                    let fade = ((self.placement.zoom - 6.0) / 2.0).clamp(0.25, 1.0);
+                    let minor_alpha = 0.08 * fade;
+                    let major_alpha = 0.16 * fade;
+                    let base = if dark { Color::WHITE } else { Color::BLACK };
+                    let zoom = self.placement.zoom;
+                    let col_start = ((vis.x - rect.x) / zoom).ceil().max(1.0) as i32;
+                    let col_end = ((vis.x + vis.width - rect.x) / zoom).floor() as i32;
+                    let row_start = ((vis.y - rect.y) / zoom).ceil().max(1.0) as i32;
+                    let row_end = ((vis.y + vis.height - rect.y) / zoom).floor() as i32;
+                    for col in col_start..=col_end {
+                        let x = rect.x + col as f32 * zoom;
+                        if x >= vis.x && x <= vis.x + vis.width {
+                            let alpha = if col % 8 == 0 {
+                                major_alpha
+                            } else {
+                                minor_alpha
+                            };
+                            renderer.fill_quad(
+                                renderer::Quad {
+                                    bounds: Rectangle::new(
+                                        iced::Point::new(x, vis.y),
+                                        Size::new(px, vis.height),
+                                    ),
+                                    ..Default::default()
+                                },
+                                base.scale_alpha(alpha),
+                            );
+                        }
+                    }
+                    for row in row_start..=row_end {
+                        let y = rect.y + row as f32 * zoom;
+                        if y >= vis.y && y <= vis.y + vis.height {
+                            let alpha = if row % 8 == 0 {
+                                major_alpha
+                            } else {
+                                minor_alpha
+                            };
+                            renderer.fill_quad(
+                                renderer::Quad {
+                                    bounds: Rectangle::new(
+                                        iced::Point::new(vis.x, y),
+                                        Size::new(vis.width, px),
+                                    ),
+                                    ..Default::default()
+                                },
+                                base.scale_alpha(alpha),
+                            );
+                        }
+                    }
+                }
+            });
+        }
 
         let Some(selection) = self.selection_rect() else {
             return;

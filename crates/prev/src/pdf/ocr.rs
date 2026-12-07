@@ -1,0 +1,636 @@
+//! Native offline Live Text (OCR) for scanned PDF pages.
+//!
+//! On macOS, renders the page display list (already post-CropBox and
+//! post-`/Rotate`) into an RGBA bitmap and calls Apple's built-in Vision
+//! framework (`VNRecognizeTextRequest`, accurate level with automatic language
+//! detection and language correction). Word bounding quads from
+//! `boundingBoxForRange:error:` are mapped back into MuPDF page points and
+//! normalized into a standard `TextLayout` so selection, Copy, Look Up,
+//! highlights, and Find all behave identically to native PDF text.
+
+use prev_pdf::engine::PageDisplay;
+use prev_pdf::text::TextLayout;
+
+/// Recognizes text on `display` and returns a page-space `TextLayout`.
+/// Returns an empty `TextLayout` on blank pages or platforms without Vision.
+pub fn recognize_page(display: &dyn PageDisplay) -> Result<TextLayout, String> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::recognize_page(display)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = display;
+        Ok(TextLayout::default())
+    }
+}
+
+/// True when `layout` has too little embedded text to treat the page as
+/// natively searchable (empty or tiny watermark/page-number stubs).
+pub fn looks_scanned(layout: &TextLayout) -> bool {
+    layout.non_whitespace_char_count() < 16
+}
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+mod macos {
+    use std::ffi::c_void;
+    use std::ptr::{self, NonNull};
+
+    use objc2::rc::{Allocated, Retained, autoreleasepool};
+    use objc2::runtime::{AnyClass, AnyObject, Bool};
+    use objc2::{Encoding, RefEncode, msg_send, sel};
+    use objc2_foundation::{NSArray, NSDictionary, NSError, NSPoint, NSRange, NSString};
+    use prev_pdf::engine::{PageDisplay, page_pixels};
+    use prev_pdf::geometry::{PixelRect, Point, Quad, Rect};
+    use prev_pdf::text::{TextChar, TextLayout, TextLine};
+
+    const TARGET_SCALE: f32 = 2.75; // ~198 DPI — crisp even for small footnotes
+    const MAX_SIDE_PX: f32 = 3200.0;
+    const MAX_AREA_PX: f64 = 8_000_000.0;
+    const VN_RECOGNITION_LEVEL_ACCURATE: isize = 0;
+
+    // CoreGraphics bitmap flags: RGBA8 non-premultiplied big-endian (byte order R, G, B, A).
+    const CG_IMAGE_ALPHA_LAST: u32 = 3;
+    const CG_BITMAP_BYTE_ORDER_32_BIG: u32 = 4 << 12;
+    const CG_RENDERING_INTENT_DEFAULT: u32 = 0;
+
+    #[link(name = "Vision", kind = "framework")]
+    unsafe extern "C" {}
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGColorSpaceCreateDeviceRGB() -> *mut c_void;
+        fn CGColorSpaceRelease(space: *mut c_void);
+        fn CGDataProviderCreateWithCFData(data: *const c_void) -> *mut c_void;
+        fn CGDataProviderRelease(provider: *mut c_void);
+        fn CGImageCreate(
+            width: usize,
+            height: usize,
+            bits_per_component: usize,
+            bits_per_pixel: usize,
+            bytes_per_row: usize,
+            space: *mut c_void,
+            bitmap_info: u32,
+            provider: *mut c_void,
+            decode: *const f64,
+            should_interpolate: bool,
+            intent: u32,
+        ) -> *mut c_void;
+        fn CGImageRelease(image: *mut c_void);
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFDataCreate(allocator: *const c_void, bytes: *const u8, length: isize)
+        -> *const c_void;
+        fn CFRelease(cf: *const c_void);
+    }
+
+    struct OwnedCf(*const c_void);
+    impl Drop for OwnedCf {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: owned CFTypeRef created by CFDataCreate.
+                unsafe { CFRelease(self.0) };
+            }
+        }
+    }
+
+    struct OwnedColorSpace(*mut c_void);
+    impl Drop for OwnedColorSpace {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: owned CGColorSpaceRef created by CGColorSpaceCreateDeviceRGB.
+                unsafe { CGColorSpaceRelease(self.0) };
+            }
+        }
+    }
+
+    struct OwnedProvider(*mut c_void);
+    impl Drop for OwnedProvider {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: owned CGDataProviderRef created by CGDataProviderCreateWithCFData.
+                unsafe { CGDataProviderRelease(self.0) };
+            }
+        }
+    }
+
+    #[repr(C)]
+    struct CGImage {
+        _opaque: [u8; 0],
+    }
+
+    // SAFETY: `CGImageRef` is an opaque pointer to `struct CGImage` with ObjC encoding `^{CGImage=}`.
+    unsafe impl RefEncode for CGImage {
+        const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("CGImage", &[]));
+    }
+
+    struct OwnedCgImage(*mut CGImage);
+    impl Drop for OwnedCgImage {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: owned CGImageRef created by CGImageCreate.
+                unsafe { CGImageRelease(self.0.cast()) };
+            }
+        }
+    }
+
+    fn is_effectively_blank(rgba: &[u8]) -> bool {
+        if rgba.len() < 4 {
+            return true;
+        }
+        let first = &rgba[0..4];
+        // Stride by 31 pixels to catch even thin lines quickly without full-frame scan.
+        let stride = 31 * 4;
+        let mut i = 0;
+        while i + 4 <= rgba.len() {
+            let p = &rgba[i..i + 4];
+            if p[0].abs_diff(first[0]) > 14
+                || p[1].abs_diff(first[1]) > 14
+                || p[2].abs_diff(first[2]) > 14
+                || p[3].abs_diff(first[3]) > 14
+            {
+                return false;
+            }
+            i += stride;
+        }
+        true
+    }
+
+    pub(super) fn recognize_page(display: &dyn PageDisplay) -> Result<TextLayout, String> {
+        let size = display.size();
+        if !(size.width.is_finite()
+            && size.height.is_finite()
+            && size.width > 1.0
+            && size.height > 1.0)
+        {
+            return Ok(TextLayout::default());
+        }
+        let mut scale = TARGET_SCALE;
+        let max_side = size.width.max(size.height);
+        if max_side * scale > MAX_SIDE_PX {
+            scale = (MAX_SIDE_PX / max_side).min(scale);
+        }
+        let area = f64::from(size.width) * f64::from(size.height);
+        if area * f64::from(scale) * f64::from(scale) > MAX_AREA_PX {
+            scale = ((MAX_AREA_PX / area).sqrt() as f32).min(scale);
+        }
+        let mut scale = scale.max(1.0 / max_side.max(1.0));
+        let (mut pw, mut ph) = page_pixels(size, scale);
+        while u64::from(pw) * u64::from(ph) > MAX_AREA_PX as u64 && scale > 0.01 {
+            scale *= 0.995;
+            (pw, ph) = page_pixels(size, scale);
+        }
+        let bitmap = display
+            .render(
+                scale,
+                PixelRect {
+                    x: 0,
+                    y: 0,
+                    width: pw,
+                    height: ph,
+                },
+            )
+            .map_err(|err| err.to_string())?;
+        if bitmap.width == 0 || bitmap.height == 0 || is_effectively_blank(&bitmap.pixels) {
+            return Ok(TextLayout::default());
+        }
+        let expected_len = bitmap.width as usize * bitmap.height as usize * 4;
+        if bitmap.pixels.len() < expected_len {
+            return Err("Rendered bitmap shorter than expected".to_owned());
+        }
+
+        // SAFETY: CoreFoundation & CoreGraphics objects are wrapped in RAII
+        // drop guards; `CFDataCreate` copies the pixel buffer so the CGImage
+        // stays valid for the duration of the Vision request.
+        let cg_image = unsafe {
+            let cf_data = OwnedCf(CFDataCreate(
+                ptr::null(),
+                bitmap.pixels.as_ptr(),
+                expected_len as isize,
+            ));
+            if cf_data.0.is_null() {
+                return Err("Could not allocate CFData for Vision OCR".to_owned());
+            }
+            let provider = OwnedProvider(CGDataProviderCreateWithCFData(cf_data.0));
+            if provider.0.is_null() {
+                return Err("Could not allocate CGDataProvider for Vision OCR".to_owned());
+            }
+            let space = OwnedColorSpace(CGColorSpaceCreateDeviceRGB());
+            if space.0.is_null() {
+                return Err("Could not create RGB color space for Vision OCR".to_owned());
+            }
+            let image = OwnedCgImage(
+                CGImageCreate(
+                    bitmap.width as usize,
+                    bitmap.height as usize,
+                    8,
+                    32,
+                    bitmap.width as usize * 4,
+                    space.0,
+                    CG_IMAGE_ALPHA_LAST | CG_BITMAP_BYTE_ORDER_32_BIG,
+                    provider.0,
+                    ptr::null(),
+                    false,
+                    CG_RENDERING_INTENT_DEFAULT,
+                )
+                .cast(),
+            );
+            if image.0.is_null() {
+                return Err("Could not create CGImage for Vision OCR".to_owned());
+            }
+            image
+        };
+
+        let bw = bitmap.width as f32;
+        let bh = bitmap.height as f32;
+        let map_pt = |pt: NSPoint| -> Point {
+            Point::new(
+                ((pt.x as f32) * bw / scale).clamp(0.0, size.width),
+                (((1.0 - pt.y as f32) * bh) / scale).clamp(0.0, size.height),
+            )
+        };
+
+        autoreleasepool(|_| {
+            let req_cls = AnyClass::get(c"VNRecognizeTextRequest")
+                .ok_or_else(|| "Vision framework unavailable".to_owned())?;
+            let handler_cls = AnyClass::get(c"VNImageRequestHandler")
+                .ok_or_else(|| "VNImageRequestHandler unavailable".to_owned())?;
+
+            // SAFETY: Standard Vision Objective-C lifecycle inside an autoreleasepool.
+            unsafe {
+                let req_alloc: Allocated<AnyObject> = msg_send![req_cls, alloc];
+                let req: Option<Retained<AnyObject>> = msg_send![req_alloc, init];
+                let req =
+                    req.ok_or_else(|| "Could not initialize VNRecognizeTextRequest".to_owned())?;
+
+                let _: () = msg_send![&*req, setRecognitionLevel: VN_RECOGNITION_LEVEL_ACCURATE];
+                let _: () = msg_send![&*req, setUsesLanguageCorrection: Bool::YES];
+                let supports_auto_lang: Bool =
+                    msg_send![&*req, respondsToSelector: sel!(setAutomaticallyDetectsLanguage:)];
+                if supports_auto_lang.as_bool() {
+                    let _: () = msg_send![&*req, setAutomaticallyDetectsLanguage: Bool::YES];
+                }
+                let _: () = msg_send![&*req, setMinimumTextHeight: 0.005_f32];
+
+                let options = NSDictionary::<NSString, AnyObject>::new();
+                let handler_alloc: Allocated<AnyObject> = msg_send![handler_cls, alloc];
+                let handler: Option<Retained<AnyObject>> = msg_send![
+                    handler_alloc,
+                    initWithCGImage: cg_image.0 as *const CGImage,
+                    options: &*options
+                ];
+                let handler = handler
+                    .ok_or_else(|| "Could not initialize VNImageRequestHandler".to_owned())?;
+
+                let req_ref: &AnyObject = &req;
+                let requests: Retained<NSArray<AnyObject>> = NSArray::from_slice(&[req_ref]);
+                let mut err: *mut NSError = ptr::null_mut();
+                let ok: Bool = msg_send![&*handler, performRequests: &*requests, error: &mut err];
+                if !ok.as_bool() {
+                    let msg = NonNull::new(err)
+                        .map(|ptr| ptr.as_ref().localizedDescription().to_string())
+                        .unwrap_or_else(|| "Vision text recognition failed".to_owned());
+                    return Err(msg);
+                }
+
+                let results: Option<Retained<NSArray<AnyObject>>> = msg_send![&*req, results];
+                let Some(results) = results else {
+                    return Ok(TextLayout::default());
+                };
+
+                let mut lines = Vec::with_capacity(results.len());
+                for obs in results.iter() {
+                    let candidates: Option<Retained<NSArray<AnyObject>>> =
+                        msg_send![&*obs, topCandidates: 1usize];
+                    let Some(candidates) = candidates else {
+                        continue;
+                    };
+                    let Some(candidate) = candidates.firstObject() else {
+                        continue;
+                    };
+                    let ns_text: Option<Retained<NSString>> = msg_send![&*candidate, string];
+                    let Some(ns_text) = ns_text else {
+                        continue;
+                    };
+                    let text_str = ns_text.to_string();
+                    if text_str.trim().is_empty() {
+                        continue;
+                    }
+
+                    // Line fallback quad from the observation's own four corners.
+                    let obs_quad = rect_observation_quad(&obs, &map_pt);
+                    let chars = build_line_chars(&candidate, &text_str, obs_quad, &map_pt);
+                    if let Some(bounds) = chars
+                        .iter()
+                        .map(|ch| ch.quad.bounds())
+                        .reduce(|a, b| a.union(&b))
+                    {
+                        lines.push(TextLine { bounds, chars });
+                    }
+                }
+
+                let mut layout = TextLayout { lines };
+                layout.normalize_reading_order();
+                Ok(layout)
+            }
+        })
+    }
+
+    unsafe fn rect_observation_quad(obs: &AnyObject, map_pt: &impl Fn(NSPoint) -> Point) -> Quad {
+        // SAFETY: `VNRectangleObservation` (and its subclass `VNRecognizedTextObservation`)
+        // exposes `topLeft`, `topRight`, `bottomLeft`, `bottomRight` as `CGPoint` / `NSPoint`.
+        unsafe {
+            let ul: NSPoint = msg_send![obs, topLeft];
+            let ur: NSPoint = msg_send![obs, topRight];
+            let ll: NSPoint = msg_send![obs, bottomLeft];
+            let lr: NSPoint = msg_send![obs, bottomRight];
+            Quad {
+                ul: map_pt(ul),
+                ur: map_pt(ur),
+                ll: map_pt(ll),
+                lr: map_pt(lr),
+            }
+        }
+    }
+
+    fn lerp(a: Point, b: Point, t: f32) -> Point {
+        Point::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+    }
+
+    fn subdivide_quad(quad: Quad, text: &str, out: &mut Vec<TextChar>) {
+        let count = text.chars().count();
+        if count == 0 {
+            return;
+        }
+        let inv = 1.0 / count as f32;
+        for (i, ch) in text.chars().enumerate() {
+            let t0 = i as f32 * inv;
+            let t1 = (i + 1) as f32 * inv;
+            out.push(TextChar {
+                character: ch,
+                quad: Quad {
+                    ul: lerp(quad.ul, quad.ur, t0),
+                    ur: lerp(quad.ul, quad.ur, t1),
+                    ll: lerp(quad.ll, quad.lr, t0),
+                    lr: lerp(quad.ll, quad.lr, t1),
+                },
+            });
+        }
+    }
+
+    /// Queries Vision's `boundingBoxForRange:error:` for each contiguous word
+    /// run in UTF-16 coordinates and subdivides each word quad evenly across
+    /// its characters, interpolating spaces cleanly between neighboring words.
+    unsafe fn build_line_chars(
+        candidate: &AnyObject,
+        line: &str,
+        fallback_quad: Quad,
+        map_pt: &impl Fn(NSPoint) -> Point,
+    ) -> Vec<TextChar> {
+        // Split into alternating whitespace / non-whitespace runs with exact UTF-16 ranges.
+        struct Run<'a> {
+            slice: &'a str,
+            is_space: bool,
+            utf16_start: usize,
+            utf16_len: usize,
+            quad: Option<Quad>,
+        }
+        let mut runs: Vec<Run<'_>> = Vec::new();
+        let mut utf16_pos = 0usize;
+        let mut byte_start = 0usize;
+        let mut current_space: Option<bool> = None;
+        let mut run_utf16_start = 0usize;
+
+        for (byte_idx, ch) in line.char_indices() {
+            let is_space = ch.is_whitespace();
+            let u16_len = ch.len_utf16();
+            match current_space {
+                None => {
+                    current_space = Some(is_space);
+                    byte_start = byte_idx;
+                    run_utf16_start = utf16_pos;
+                }
+                Some(prev) if prev != is_space => {
+                    runs.push(Run {
+                        slice: &line[byte_start..byte_idx],
+                        is_space: prev,
+                        utf16_start: run_utf16_start,
+                        utf16_len: utf16_pos - run_utf16_start,
+                        quad: None,
+                    });
+                    current_space = Some(is_space);
+                    byte_start = byte_idx;
+                    run_utf16_start = utf16_pos;
+                }
+                Some(_) => {}
+            }
+            utf16_pos += u16_len;
+        }
+        if let Some(prev) = current_space {
+            runs.push(Run {
+                slice: &line[byte_start..],
+                is_space: prev,
+                utf16_start: run_utf16_start,
+                utf16_len: utf16_pos - run_utf16_start,
+                quad: None,
+            });
+        }
+
+        // Fetch exact word quads from Vision.
+        for run in &mut runs {
+            if run.is_space || run.utf16_len == 0 {
+                continue;
+            }
+            let range = NSRange::new(run.utf16_start, run.utf16_len);
+            let mut err: *mut NSError = ptr::null_mut();
+            // SAFETY: `candidate` is a valid `VNRecognizedText`; `range` is in UTF-16 bounds.
+            let box_obs: Option<Retained<AnyObject>> =
+                unsafe { msg_send![candidate, boundingBoxForRange: range, error: &mut err] };
+            if let Some(box_obs) = box_obs {
+                // SAFETY: `boundingBoxForRange:error:` returns a `VNRectangleObservation`.
+                run.quad = Some(unsafe { rect_observation_quad(&box_obs, map_pt) });
+            }
+        }
+
+        let total_chars = line.chars().count().max(1);
+        let mut chars = Vec::with_capacity(total_chars);
+        let mut seen_chars = 0usize;
+
+        for idx in 0..runs.len() {
+            let run_chars = runs[idx].slice.chars().count();
+            let quad = if let Some(quad) = runs[idx].quad {
+                quad
+            } else if runs[idx].is_space {
+                // Span cleanly between the previous word's right edge and next word's left edge.
+                let prev = runs[..idx].iter().rev().find_map(|r| r.quad);
+                let next = runs[idx + 1..].iter().find_map(|r| r.quad);
+                match (prev, next) {
+                    (Some(p), Some(n)) => Quad {
+                        ul: p.ur,
+                        ur: n.ul,
+                        ll: p.lr,
+                        lr: n.ll,
+                    },
+                    _ => {
+                        let t0 = seen_chars as f32 / total_chars as f32;
+                        let t1 = (seen_chars + run_chars) as f32 / total_chars as f32;
+                        Quad {
+                            ul: lerp(fallback_quad.ul, fallback_quad.ur, t0),
+                            ur: lerp(fallback_quad.ul, fallback_quad.ur, t1),
+                            ll: lerp(fallback_quad.ll, fallback_quad.lr, t0),
+                            lr: lerp(fallback_quad.ll, fallback_quad.lr, t1),
+                        }
+                    }
+                }
+            } else {
+                let t0 = seen_chars as f32 / total_chars as f32;
+                let t1 = (seen_chars + run_chars) as f32 / total_chars as f32;
+                let bounds = Rect::new(
+                    lerp(fallback_quad.ul, fallback_quad.ur, t0).x,
+                    fallback_quad.bounds().y0,
+                    lerp(fallback_quad.ul, fallback_quad.ur, t1).x,
+                    fallback_quad.bounds().y1,
+                );
+                bounds.into()
+            };
+            subdivide_quad(quad, runs[idx].slice, &mut chars);
+            seen_chars += run_chars;
+        }
+        chars
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use prev_pdf::engine::Engine;
+
+    fn make_scanned_pdf(text: &str, rotate_deg: i32) -> Vec<u8> {
+        // Render bold crisp text onto an opaque white raster image via resvg,
+        // then embed ONLY the raster image inside a PDF page (zero embedded text!).
+        let svg_xml = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="600" height="240" viewBox="0 0 600 240">
+                <rect width="600" height="240" fill="#FFFFFF"/>
+                <text x="40" y="130" font-family="Helvetica Neue" font-size="44" font-weight="bold" fill="#111111">{text}</text>
+            </svg>"##
+        );
+        let svg = prev_image::svg::Svg::parse_generated(svg_xml.as_bytes()).expect("parse svg");
+        let frame = svg.render(2.0).expect("render svg");
+        let bitmap = prev_pdf::engine::Bitmap {
+            width: frame.width,
+            height: frame.height,
+            pixels: frame.pixels,
+        };
+        let pdf_bytes =
+            prev_pdf::image_page_document(&bitmap, prev_pdf::geometry::Size::new(600.0, 240.0))
+                .expect("wrap image as pdf");
+        if rotate_deg == 0 {
+            return pdf_bytes;
+        }
+        // Apply page rotation via MuPDF engine to test rotated scanned PDFs.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scan.pdf");
+        std::fs::write(&path, &pdf_bytes).unwrap();
+        let engine = prev_pdf::mupdf_engine::MupdfEngine;
+        let mut doc = engine.open(&path).unwrap();
+        let steps = (rotate_deg.rem_euclid(360)) / 90;
+        if steps > 0 {
+            doc.rotate_page(0, steps).unwrap();
+        }
+        doc.copy_whole().unwrap()
+    }
+
+    #[test]
+    fn vision_ocr_reads_and_locates_text_across_all_rotations() {
+        let engine = prev_pdf::mupdf_engine::MupdfEngine;
+        for rot in [0, 90, 180, 270] {
+            let pdf_bytes = make_scanned_pdf("Photosynthesis Exam", rot);
+            let doc = engine.open_bytes(&pdf_bytes).expect("open scanned pdf");
+            let display = doc.display(0).expect("page display");
+            // Native PDF text must be completely empty (pure raster scan).
+            assert!(display.text().unwrap().is_empty(), "rot={rot}");
+
+            let ocr = recognize_page(&*display).expect("vision ocr");
+            assert!(
+                !ocr.is_empty(),
+                "expected Vision OCR to recognize text at rot={rot}"
+            );
+            let all_text = ocr
+                .select_all()
+                .map(|sel| ocr.text(sel))
+                .unwrap_or_default();
+            assert!(
+                all_text.to_lowercase().contains("photosynthesis"),
+                "rot={rot}, recognized={all_text:?}"
+            );
+            let matches = ocr.search("exam");
+            assert!(
+                !matches.is_empty(),
+                "expected search match at rot={rot}, recognized={all_text:?}"
+            );
+            let size = display.size();
+            let rect = matches[0].bounds();
+            assert!(
+                rect.x0 >= 0.0
+                    && rect.y0 >= 0.0
+                    && rect.x1 <= size.width + 1.0
+                    && rect.y1 <= size.height + 1.0,
+                "match quad out of page bounds at rot={rot}: {rect:?} vs {size:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ocr_highlight_saves_aligned_quadpoints_without_mutating_scan_on_read() {
+        use prev_pdf::annotation::{Annotation, Kind, Rgb, TextMarkup};
+        use prev_pdf::engine::Engine;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scanned-notes.pdf");
+        let original = make_scanned_pdf("Mitochondria Energy", 0);
+        std::fs::write(&path, &original).unwrap();
+
+        let engine = prev_pdf::mupdf_engine::MupdfEngine;
+        let mut doc = engine.open(&path).expect("open");
+        let display = doc.display(0).expect("display");
+        assert!(display.text().unwrap().is_empty());
+
+        let ocr = recognize_page(&*display).expect("vision ocr");
+        // Reading & running Live Text must NOT touch the file on disk.
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+
+        let quads = ocr.search("Energy");
+        assert!(!quads.is_empty(), "expected Energy match");
+        let highlight_rect = quads[0].bounds();
+        let mut annot = Annotation::new(
+            "ocr-hl-1",
+            Kind::Markup {
+                style: TextMarkup::Highlight,
+                quads: quads.clone(),
+            },
+            highlight_rect,
+        );
+        annot.style.color = Some(Rgb::new(1.0, 0.9, 0.3));
+        annot.style.opacity = 0.5;
+        doc.add_annotation(0, &annot, None).expect("add highlight");
+        let saved = doc.copy_whole().expect("save");
+        let reopened = engine.open_bytes(&saved).expect("reopen saved pdf");
+        let saved_annots = reopened.annotations(0).expect("read annotations");
+        assert_eq!(saved_annots.len(), 1);
+        match &saved_annots[0].kind {
+            Kind::Markup {
+                style: TextMarkup::Highlight,
+                quads: saved_quads,
+            } => {
+                assert!(!saved_quads.is_empty());
+                let saved_bounds = saved_quads[0].bounds();
+                assert!((saved_bounds.x0 - highlight_rect.x0).abs() < 2.0);
+                assert!((saved_bounds.y0 - highlight_rect.y0).abs() < 2.0);
+            }
+            other => panic!("expected saved highlight markup, got {other:?}"),
+        }
+    }
+}

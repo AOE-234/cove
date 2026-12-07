@@ -275,8 +275,8 @@ impl PdfWindow {
         .on_press_maybe(reset_enabled.then_some(Message::Customize(Customize::Reset)))
         .style(|theme, status| {
             let background = match status {
-                button::Status::Hovered => Some(bar::tone(theme, 0xe5e7ea, 0x36383e).into()),
-                button::Status::Pressed => Some(bar::tone(theme, 0xdcdfe4, 0x3f4248).into()),
+                button::Status::Hovered => Some(bar::hover_fill(theme).into()),
+                button::Status::Pressed => Some(bar::pressed_fill(theme).into()),
                 _ => None,
             };
             button::Style {
@@ -300,7 +300,7 @@ impl PdfWindow {
         .on_press(Message::Customize(Customize::Done))
         .style(|theme, status| button::Style {
             background: Some(bar::cta_fill(theme, status).into()),
-            text_color: Color::WHITE,
+            text_color: bar::cta_ink(theme),
             border: iced::border::rounded(14.),
             ..Default::default()
         });

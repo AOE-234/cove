@@ -599,9 +599,9 @@ fn assistant_open(app: &App) -> bool {
 
 fn coral_count(image: &::image::RgbaImage, region: Rectangle, dark: bool) -> usize {
     let expected = if dark {
-        [54, 57, 63, 255]
+        [60, 56, 52, 255]
     } else {
-        [229, 231, 235, 255]
+        [232, 227, 220, 255]
     };
     let mut count = 0;
     for y in (2.0 * region.y) as u32..(2.0 * region.y + 2.0 * region.height) as u32 {
@@ -765,13 +765,14 @@ fn marking_strip_exposes_eight_tools_and_the_active_tools_colors() {
             })
             .count()
     };
+    // Default markup strip omits mystery floating QuickColors dots; colors
+    // live cleanly inside each tool's option popover instead.
     assert_eq!(dots_of(&mut app, [47, 95, 191]), 0);
     assert_eq!(dots_of(&mut app, [217, 45, 32]), 0);
     tool(&mut app, Tool::Note);
-    assert!(dots_of(&mut app, [47, 95, 191]) > 50);
-    assert_eq!(dots_of(&mut app, [217, 45, 32]), 0);
+    assert_eq!(dots_of(&mut app, [47, 95, 191]), 0);
     tool(&mut app, Tool::Draw);
-    assert!(dots_of(&mut app, [217, 45, 32]) > 50);
+    assert_eq!(dots_of(&mut app, [217, 45, 32]), 0);
 
     app.frame(TITLE_BAR, Size::new(270., 700.), false);
     // Extra tools remain reachable at narrow width, with their labels.

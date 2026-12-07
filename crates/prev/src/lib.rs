@@ -1,5 +1,7 @@
 //! Shared pieces of the prev application.
 
+#[cfg(target_os = "macos")]
+pub mod color_sampler_macos;
 pub mod control;
 pub mod default_app;
 pub mod dialog;

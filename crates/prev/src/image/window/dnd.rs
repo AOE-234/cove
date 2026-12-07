@@ -190,6 +190,14 @@ fn image_source(path: &std::path::Path) -> Option<Source> {
 
 impl Item {
     pub(super) fn new(path: PathBuf, source: Source) -> Self {
+        Self::with_visited(path, source, true)
+    }
+
+    pub(super) fn discovered(path: PathBuf, source: Source) -> Self {
+        Self::with_visited(path, source, false)
+    }
+
+    fn with_visited(path: PathBuf, source: Source, visited: bool) -> Self {
         Item {
             path,
             source,
@@ -200,11 +208,14 @@ impl Item {
             markup_starting: false,
             on_open: None,
             early: None,
+            fitted: None,
+            fitted_failed: None,
             early_tried: false,
             thumbnail_early: false,
             load: 0,
             metadata_revision: 0,
             known_revision: None,
+            visited,
         }
     }
 }

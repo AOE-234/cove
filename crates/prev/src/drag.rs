@@ -37,13 +37,14 @@ const NAMED_BYTES: &str = "application/octet-stream;name=";
 const MAX_DOWNLOAD: u64 = 64 << 20;
 
 /// The types drops are taken in, most preferred first: prev's pages,
-/// images, a file's contents from a browser, files, then text.
+/// images, a file's contents from a browser, files, raw PDFs, then text.
 pub fn accepted_types() -> Vec<String> {
     let named_bytes = format!("{NAMED_BYTES}*");
     std::iter::once(PAGES_TYPE)
         .chain(IMAGE_TYPES.iter().map(|(kind, _)| *kind))
         .chain(std::iter::once(named_bytes.as_str()))
         .chain(std::iter::once(dnd::URI_LIST_MIME))
+        .chain(std::iter::once("application/pdf"))
         .chain(TEXT_TYPES)
         .map(str::to_owned)
         .collect()
@@ -63,7 +64,7 @@ pub enum Dropped {
 /// Reads dropped `data` of type `mime`. Decoding images takes a moment;
 /// run it off the UI thread.
 pub fn decode(mime: &str, data: Vec<u8>) -> Dropped {
-    if mime == PAGES_TYPE {
+    if mime == PAGES_TYPE || mime == "application/pdf" {
         return Dropped::Pages(Arc::new(data));
     }
     if let Some((_, format)) = IMAGE_TYPES.iter().find(|(kind, _)| *kind == mime) {

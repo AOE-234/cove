@@ -90,6 +90,57 @@ pub fn write_if_unchanged(
     write_with(path, contents, false, expected)
 }
 
+/// Like [`write_if_unchanged`], and also reads back the sibling temp file
+/// after syncing to verify its exact bytes match `contents` before renaming
+/// it into place.
+pub fn write_checked_if_unchanged(
+    path: &Path,
+    contents: &[u8],
+    expected: Option<&FileIdentity>,
+) -> io::Result<FileIdentity> {
+    write_with(path, contents, true, expected)
+}
+
+/// Atomically creates a brand-new file at `path` with `contents`, refusing if
+/// any file already exists at `path` (including one created concurrently after
+/// a Save dialog choice).
+pub fn write_create_new(path: &Path, contents: &[u8]) -> io::Result<FileIdentity> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let temp_path = temp_sibling(path);
+    let result = (|| {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o644);
+        let mut file = options.open(&temp_path)?;
+        file.write_all(contents)?;
+        file.sync_all()?;
+        let identity = FileIdentity::from_metadata(&file.metadata()?);
+        drop(file);
+        #[cfg(unix)]
+        {
+            fs::hard_link(&temp_path, path)?;
+            let _ = fs::remove_file(&temp_path);
+        }
+        #[cfg(not(unix))]
+        {
+            let mut dest = OpenOptions::new().write(true).create_new(true).open(path)?;
+            dest.write_all(contents)?;
+            dest.sync_all()?;
+            let _ = fs::remove_file(&temp_path);
+        }
+        sync_folder(parent)?;
+        Ok(identity)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+    result
+}
+
 fn write_with(
     path: &Path,
     contents: &[u8],

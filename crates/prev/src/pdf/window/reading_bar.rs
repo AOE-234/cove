@@ -11,7 +11,7 @@ use crate::ui::reading::{self as bar, BarScale, Glyph};
 use customize::{Customize, Item, Layout, place_zones};
 use iced::widget::{button, text as label};
 
-const POPOVER_GAP: f32 = 4.; // scramble-ui's gap below its anchor
+const POPOVER_GAP: f32 = 6.; // standard gap below reading bar anchor (matches popover.rs)
 /// Search's width with its ⌘F hint. Narrower, the hint is hidden.
 const SEARCH_BASIS: f32 = 110.;
 /// Search's narrowest width, still showing the word "Search".
@@ -266,6 +266,7 @@ fn tip(glyph: Glyph) -> String {
         Glyph::Pen => (crate::fl!("pdf-markup"), Some(Action::ShowMarkup)),
         Glyph::Info => (crate::fl!("pdf-inspector"), Some(Action::Inspector)),
         Glyph::Share => (crate::fl!("menu-share"), None),
+        Glyph::Laser => (crate::fl!("laser-pointer"), None),
         Glyph::More => (ui::labels::get().more.to_string(), None),
     };
     named(name, action)
@@ -323,6 +324,9 @@ impl PdfWindow {
             Glyph::ZoomOut => Message::ReadingShortcut(Action::ZoomOut),
             Glyph::ZoomIn => Message::ReadingShortcut(Action::ZoomIn),
             Glyph::RotateLeft => Message::PageAction(PageAction::RotateLeft),
+            Glyph::Laser => {
+                return (!self.markup_bar).then_some(Message::Laser(super::laser::Event::Toggle));
+            }
             Glyph::Search | Glyph::SearchTool | Glyph::ClearSearch => return None,
         })
     }
@@ -368,6 +372,7 @@ impl PdfWindow {
                 Glyph::Sidebar => self.sidebar.is_some(),
                 Glyph::Notes => self.sidebar == Some(Sidebar::Notes),
                 Glyph::Pen => self.markup_bar,
+                Glyph::Laser => self.laser.active,
                 Glyph::Info => self.inspector.is_some(),
                 Glyph::Assistant => self.assistant_shown,
                 Glyph::More => self.overflow == Some(Bar::Main),
@@ -535,7 +540,7 @@ impl PdfWindow {
                 iced::widget::opaque(self.reading_search(
                     viewer,
                     search_width,
-                    false,
+                    true,
                     arranged.is_some(),
                 ))
             } else {
@@ -861,60 +866,66 @@ impl PdfWindow {
         let mut row = iced::widget::row![Glyph::Search.image_at(scale), input]
             .align_y(Center)
             .spacing(5);
-        if search.query.trim().is_empty() {
+        if search.query.is_empty() {
             if width >= SEARCH_BASIS
                 && let Some(keys) = crate::shortcuts::label(Action::Find)
             {
                 row = row.push(label(keys).size(scale.points(10.5)));
             }
         } else {
-            let total = search.matches.len();
-            if width >= 195. {
-                row = row.push(label(search_status(search)).size(scale.points(10.)));
-            }
-            for (icon, action, msg) in [
-                (
-                    Icon::KeyboardArrowUp,
-                    Action::FindPrevious,
-                    PdfMessage::PreviousMatch,
-                ),
-                (
-                    Icon::KeyboardArrowDown,
-                    Action::FindNext,
-                    PdfMessage::NextMatch,
-                ),
-            ] {
-                let arrow = bar::find_arrow(
-                    icon::icon(icon, scale.points(14.)).into(),
-                    (!inert && total > 0).then_some(Message::Viewer(msg)),
-                    scale,
-                );
-                row = row.push(if inert {
-                    arrow
-                } else {
-                    bar::hover(
-                        arrow,
-                        named(
-                            if action == Action::FindNext {
-                                crate::fl!("menu-find-next")
-                            } else {
-                                crate::fl!("menu-find-previous")
-                            },
-                            Some(action),
-                        ),
-                    )
-                });
+            if !search.query.trim().is_empty() {
+                let total = search.matches.len();
+                if width >= 195. {
+                    row = row.push(label(search_status(search)).size(scale.points(10.)));
+                }
+                for (icon, action, msg) in [
+                    (
+                        Icon::KeyboardArrowUp,
+                        Action::FindPrevious,
+                        PdfMessage::PreviousMatch,
+                    ),
+                    (
+                        Icon::KeyboardArrowDown,
+                        Action::FindNext,
+                        PdfMessage::NextMatch,
+                    ),
+                ] {
+                    let arrow = bar::find_arrow(
+                        icon::icon(icon, scale.points(14.)).into(),
+                        (!inert && total > 0).then_some(Message::Viewer(msg)),
+                        scale,
+                    );
+                    row = row.push(if inert {
+                        arrow
+                    } else {
+                        bar::hover(
+                            arrow,
+                            named(
+                                if action == Action::FindNext {
+                                    crate::fl!("menu-find-next")
+                                } else {
+                                    crate::fl!("menu-find-previous")
+                                },
+                                Some(action),
+                            ),
+                        )
+                    });
+                }
             }
             if clear {
                 let control = bar::find_arrow(
-                    Glyph::ClearSearch.image_at(scale),
-                    Some(Message::ClearSearch),
+                    Glyph::ClearSearch.image_at_opacity(scale, 0.55),
+                    (!inert).then_some(Message::ClearSearch),
                     scale,
                 );
-                row = row.push(bar::hover(
-                    ui::bound::Bound::new(Glyph::ClearSearch, control),
-                    tip(Glyph::ClearSearch),
-                ));
+                row = row.push(if inert {
+                    control
+                } else {
+                    bar::hover(
+                        ui::bound::Bound::new(Glyph::ClearSearch, control),
+                        tip(Glyph::ClearSearch),
+                    )
+                });
             }
         }
         let focused = self.search_focused && !inert;
@@ -1124,6 +1135,34 @@ impl PdfWindow {
         ];
         for (glyph, name, action, message) in commands {
             if action == Action::Export {
+                if !self.image_mode {
+                    let laser_active = self.laser.active;
+                    items = items.push(
+                        menu_row(
+                            bar::sf_symbol(
+                                "laser.burst",
+                                Icon::Circle,
+                                13.5,
+                                15,
+                                false,
+                                if laser_active {
+                                    bar::SymbolTint::Active
+                                } else {
+                                    bar::SymbolTint::Ink
+                                },
+                            ),
+                            crate::fl!("laser-pointer"),
+                            label("L").size(10.5).style(|t| text::Style {
+                                color: Some(bar::paper_hint(t)),
+                            }),
+                            laser_active,
+                        )
+                        .on_press_maybe(
+                            (!self.markup_bar)
+                                .then_some(Message::Laser(super::laser::Event::Toggle)),
+                        ),
+                    );
+                }
                 items = items.push(divider());
             }
             let key = crate::shortcuts::label(action).unwrap_or_default();
@@ -1181,6 +1220,19 @@ impl PdfWindow {
                 .on_press(Message::Tips(true)),
             );
         }
+        items = items.push(divider());
+        let settings_key = crate::shortcuts::label(Action::Settings).unwrap_or_default();
+        items = items.push(
+            menu_row(
+                icon::icon(Icon::Settings, 15),
+                crate::fl!("menu-settings"),
+                label(settings_key).size(10.5).style(|t| text::Style {
+                    color: Some(bar::paper_hint(t)),
+                }),
+                false,
+            )
+            .on_press(Message::OpenSettings),
+        );
         // A short window scrolls the menu; horizontal padding sits inside the
         // scroller so the 3-pt scrollbar sits in its own 9-pt lane beside the
         // rows instead of covering the tools strip or shortcut hints.
@@ -1304,6 +1356,12 @@ fn menu_row<'a>(
 fn search_status(search: &crate::pdf::viewer::SearchState) -> String {
     let total = search.matches.len();
     let current = search.current.map_or(0, |i| i + 1);
+    if let Some((done, pages)) = search.ocr_scanning {
+        if total == 0 {
+            return format!("Reading scanned pages… {done} of {pages}");
+        }
+        return crate::fl!("pdf-search-match-more", current = current, total = total);
+    }
     match (total, search.finished) {
         (0, true) => crate::fl!("pdf-search-not-found"),
         (0, false) => crate::fl!("pdf-searching"),
@@ -1416,7 +1474,7 @@ fn ink(s: &str, px: f32, font: iced::Font) -> Option<(f32, f32)> {
     found
 }
 
-/// The file name: 15 points in the PDF window and full screen (sized as requested
+/// The file name: 15 points in the PDF window and full screen (Eli asked
 /// for it smaller than the straight 1.35 scale), semibold.
 fn name_size(scale: BarScale) -> f32 {
     match scale {
@@ -1481,7 +1539,7 @@ mod layout_tests {
     fn long_names_keep_their_first_and_last_graphemes_and_pdf_extension() {
         load_fonts();
         let font = semibold();
-        let name = "A. Rivera, M. Chen, S. Patel - Field Guide to Coastal Ecology and Watershed Survey, Eighth Edition.pdf";
+        let name = "David L. Nelson, Michael M. Cox, Aaron A. Hoskins - Lehninger Principles of Biochemistry, Eighth Edition.pdf";
         for room in [59., 84., 100., 200., 240., 320.] {
             let shown = fit_text(name, 12.5, room);
             let (start, end) = shown.split_once('…').unwrap();
@@ -1509,7 +1567,7 @@ mod layout_tests {
         }
     }
     const SHORT: &str = "Coastal survey.pdf";
-    const LONG: &str = "A. Rivera, M. Chen, S. Patel - Field Guide to Coastal Ecology and Watershed Survey, Eighth Edition.pdf";
+    const LONG: &str = "David L. Nelson, Michael M. Cox, Aaron A. Hoskins - Lehninger Principles of Biochemistry, Eighth Edition.pdf";
     pub(super) fn arranged_tool_id(item: Item) -> Id {
         Id::from(format!("test-arranged-tool-{}", item.key()))
     }
@@ -2211,7 +2269,7 @@ mod layout_tests {
         let floor = floor(scale);
         let short = name_width(SHORT, name_size(scale)).ceil();
         assert_eq!((name_size(scale), page_size(scale)), (15., 12.5));
-        // Standard 889-point window (with AppKit unified toolbar button reserve):
+        // Eli's 889-point window (with AppKit unified toolbar button reserve):
         // the long name has 181 points and Search 110.
         for (width, gap, short_title, short_search, long_title, long_search, hidden) in [
             (613., 23., 89., 90., 89., 90., 4),

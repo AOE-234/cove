@@ -110,6 +110,30 @@ impl Places {
             .map(|entry| entry.place)
     }
 
+    /// Returns the exact saved reading place for `path`, or when `path` has not
+    /// been read before, inherits the zoom and layout from the most recently
+    /// saved document in the same folder (starting cleanly at page 1, top-left).
+    pub fn get_or_folder_zoom(&mut self, path: &Path) -> Option<Place> {
+        if let Some(exact) = self.get(path) {
+            return Some(exact);
+        }
+        let folder = path.parent()?;
+        if folder.as_os_str().is_empty() {
+            return None;
+        }
+        self.entries()
+            .documents
+            .iter()
+            .find(|entry| entry.path.parent() == Some(folder))
+            .map(|entry| Place {
+                page: 0,
+                x: 0.0,
+                y: 0.0,
+                zoom: entry.place.zoom,
+                layout: entry.place.layout,
+            })
+    }
+
     pub fn remember(&mut self, path: &Path, place: Place) -> io::Result<()> {
         if !place.valid() || self.path.as_deref() == Some(path) {
             return Ok(());
@@ -270,5 +294,39 @@ mod tests {
         let mut reopened = Places::new(Some(path));
         assert_eq!(reopened.get(Path::new("old.pdf")), None);
         assert_eq!(reopened.get(Path::new("new.pdf")), Some(place(6)));
+    }
+
+    #[test]
+    fn unread_sibling_in_same_folder_inherits_latest_folder_zoom_and_layout() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("places.toml");
+        let mut places = Places::new(Some(store.clone()));
+
+        let reading_a = PathBuf::from("/course/week3/student-a.pdf");
+        let reading_b = PathBuf::from("/course/week3/student-b.pdf");
+        let other_folder = PathBuf::from("/course/week4/student-c.pdf");
+
+        let saved_a = Place {
+            page: 4,
+            x: 18.0,
+            y: 220.0,
+            zoom: 1.45,
+            layout: Layout::Continuous,
+        };
+        places.remember(&reading_a, saved_a).unwrap();
+
+        assert_eq!(places.get_or_folder_zoom(&reading_a), Some(saved_a));
+        assert_eq!(
+            places.get_or_folder_zoom(&reading_b),
+            Some(Place {
+                page: 0,
+                x: 0.0,
+                y: 0.0,
+                zoom: 1.45,
+                layout: Layout::Continuous,
+            })
+        );
+        assert_eq!(places.get_or_folder_zoom(&other_folder), None);
+        assert_eq!(places.get(&reading_b), None);
     }
 }

@@ -310,7 +310,13 @@ fn a_strip_drop_accepts_a_compatible_file_but_refuses_a_page_move() {
     assert!(driver.run_until(LIMIT, |driver| driver.prev.open_batches.is_empty()));
     assert_eq!(driver.prev.windows[&window].tabs.len(), 3);
     assert_eq!(driver.prev.active(window), driver.prev.tab_showing(&third));
-    assert!(driver.prev.tab_showing(&photo).is_none());
+    // A photo dropped onto a PDF tab strip does not join the PDF tabs, and now
+    // opens cleanly in its own matching Photo window instead of being silently lost.
+    let photo_doc = driver
+        .prev
+        .tab_showing(&photo)
+        .expect("dropped photo should open in its own matching window");
+    assert_ne!(driver.prev.locate(photo_doc).map(|(w, _)| w), Some(window));
     driver.prev.drag_origin = Some(a);
     driver.prev.pdf_mut(a).unwrap().set_outgoing_pages(vec![0]);
     let before = std::fs::read(&first).unwrap();

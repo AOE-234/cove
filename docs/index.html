@@ -4,12 +4,12 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Cove for Mac — Free Open-Source Rust Alternative to Apple Preview</title>
-  <meta name="description" content="Cove is a fast, free, open-source macOS alternative to Apple Preview built in Rust — for PDFs, photos, SVGs, and Markdown with a real Circle Eraser, tabs, and safe saving." />
+  <meta name="description" content="Cove is a fast, free, open-source macOS alternative to Apple Preview built in Rust — for PDFs, photos, SVGs, and Markdown (reading &amp; live split editing) with a real Circle Eraser, tabs, universal color picker, and safe saving." />
   <link rel="canonical" href="https://aoe-234.github.io/cove/" />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://aoe-234.github.io/cove/" />
   <meta property="og:title" content="Cove for Mac — Open-Source Rust Alternative to Apple Preview" />
-  <meta property="og:description" content="PDFs, photos, SVGs, and Markdown on Apple Silicon Macs with Circle Eraser, customizable toolbars, GPS stripping, tabs, and safe atomic saving." />
+  <meta property="og:description" content="PDFs, photos, SVGs, and live Markdown reading &amp; editing on Apple Silicon Macs with Circle Eraser, universal color picker, customizable toolbars, GPS stripping, tabs, and safe atomic saving." />
   <meta property="og:image" content="https://aoe-234.github.io/cove/screenshots/cove-reading-bar-hero.png" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Cove for Mac — Open-Source Rust Alternative to Apple Preview" />
@@ -19,59 +19,59 @@
   <style>
     :root {
       color-scheme: light dark;
-      --paper: #f2f3f5;
-      --well: #eceef0;
+      --paper: #f9f7f4;
+      --well: #f2eee8;
       --surface: #ffffff;
-      --title: #1c1e21;
-      --ink: #2e3238;
-      --hint: #60666f;
-      --accent: #a6462b;
-      --accent-hover: #923d26;
-      --accent-soft: rgba(166, 70, 43, 0.10);
-      --hairline: #dfe1e5;
-      --kbd-bg: #f7f8f9;
-      --kbd-border: #b8bdc5;
-      --shadow-win: 0 18px 44px rgba(0, 0, 0, 0.10), 0 1px 4px rgba(0, 0, 0, 0.06);
-      --shadow-pop: 0 14px 36px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.08);
+      --title: #1c1a18;
+      --ink: #3a3531;
+      --hint: #6b635b;
+      --accent: #b34a2f;
+      --accent-hover: #9b3e26;
+      --accent-soft: rgba(179, 74, 47, 0.11);
+      --hairline: #e4ddd4;
+      --kbd-bg: #faf8f5;
+      --kbd-border: #c9bfb3;
+      --shadow-win: 0 18px 44px rgba(28, 22, 16, 0.10), 0 1px 4px rgba(28, 22, 16, 0.06);
+      --shadow-pop: 0 14px 36px rgba(28, 22, 16, 0.14), 0 2px 6px rgba(28, 22, 16, 0.08);
       --on-accent: #ffffff;
     }
 
     @media (prefers-color-scheme: dark) {
       :root:not([data-theme="light"]) {
-        --paper: #1a1b1d;
-        --well: #222326;
-        --surface: #2b2d31;
-        --title: #f2f3f5;
-        --ink: #e1e3e8;
-        --hint: #9ca2ae;
-        --accent: #e88b6d;
-        --accent-hover: #f09c81;
-        --accent-soft: rgba(232, 139, 109, 0.15);
-        --hairline: #3b3e45;
-        --kbd-bg: #313338;
-        --kbd-border: #5b5f68;
-        --shadow-win: 0 22px 50px rgba(0, 0, 0, 0.45), 0 1px 5px rgba(0, 0, 0, 0.30);
-        --shadow-pop: 0 18px 42px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
-        --on-accent: #1a1b1d;
+        --paper: #1d1b1a;
+        --well: #252220;
+        --surface: #2f2b28;
+        --title: #f4f0eb;
+        --ink: #dfd8d0;
+        --hint: #a89f96;
+        --accent: #ee795c;
+        --accent-hover: #f49076;
+        --accent-soft: rgba(238, 121, 92, 0.16);
+        --hairline: #3e3934;
+        --kbd-bg: #34302d;
+        --kbd-border: #5e5750;
+        --shadow-win: 0 22px 50px rgba(0, 0, 0, 0.48), 0 1px 5px rgba(0, 0, 0, 0.32);
+        --shadow-pop: 0 18px 42px rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.36);
+        --on-accent: #1d1b1a;
       }
     }
 
     :root[data-theme="dark"] {
-      --paper: #1a1b1d;
-      --well: #222326;
-      --surface: #2b2d31;
-      --title: #f2f3f5;
-      --ink: #e1e3e8;
-      --hint: #9ca2ae;
-      --accent: #e88b6d;
-      --accent-hover: #f09c81;
-      --accent-soft: rgba(232, 139, 109, 0.15);
-      --hairline: #3b3e45;
-      --kbd-bg: #313338;
-      --kbd-border: #5b5f68;
-      --shadow-win: 0 22px 50px rgba(0, 0, 0, 0.45), 0 1px 5px rgba(0, 0, 0, 0.30);
-      --shadow-pop: 0 18px 42px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
-      --on-accent: #1a1b1d;
+      --paper: #1d1b1a;
+      --well: #252220;
+      --surface: #2f2b28;
+      --title: #f4f0eb;
+      --ink: #dfd8d0;
+      --hint: #a89f96;
+      --accent: #ee795c;
+      --accent-hover: #f49076;
+      --accent-soft: rgba(238, 121, 92, 0.16);
+      --hairline: #3e3934;
+      --kbd-bg: #34302d;
+      --kbd-border: #5e5750;
+      --shadow-win: 0 22px 50px rgba(0, 0, 0, 0.48), 0 1px 5px rgba(0, 0, 0, 0.32);
+      --shadow-pop: 0 18px 42px rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.36);
+      --on-accent: #1d1b1a;
     }
 
     * { box-sizing: border-box; }
@@ -154,6 +154,8 @@
       display: flex;
       align-items: center;
       gap: 16px;
+      flex: 1 1 260px;
+      min-width: 0;
     }
 
     .app-icon {
@@ -190,6 +192,7 @@
       flex-direction: column;
       align-items: flex-end;
       gap: 5px;
+      flex-shrink: 0;
     }
 
     .dl-btn {
@@ -220,6 +223,13 @@
       box-shadow: var(--shadow-win);
     }
     .window-frame img { width: 100%; height: auto; display: block; }
+    .window-frame img.img-dark { display: none; }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) .window-frame img.img-light { display: none; }
+      :root:not([data-theme="light"]) .window-frame img.img-dark { display: block; }
+    }
+    :root[data-theme="dark"] .window-frame img.img-light { display: none; }
+    :root[data-theme="dark"] .window-frame img.img-dark { display: block; }
 
     /* Sections */
     section {
@@ -248,7 +258,7 @@
     }
     .story p:last-child { margin-bottom: 0; }
 
-    /* Editorial two-column notes (no pastel icon boxes) */
+    /* Editorial two-column notes */
     .things-list {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -300,15 +310,25 @@
     }
 
     .try-word {
+      appearance: none;
+      background: transparent;
+      border: 0;
       border-bottom: 1.5px dotted var(--accent);
+      font: inherit;
+      color: inherit;
       cursor: help;
-      padding: 0 1px;
+      padding: 0 2px;
       border-radius: 3px;
       transition: background 0.12s ease;
     }
     .try-word:hover,
+    .try-word:focus-visible,
     .try-word.is-active {
       background: var(--accent-soft);
+      outline: none;
+    }
+    .try-word:focus-visible {
+      box-shadow: 0 0 0 2px var(--accent);
     }
 
     /* Compact shortcuts table */
@@ -328,6 +348,7 @@
       border-bottom: 1px solid var(--hairline);
       font-size: 14.5px;
     }
+    .keys-list li:last-child { border-bottom: none; }
 
     .key-col {
       display: flex;
@@ -377,7 +398,74 @@
       align-items: center;
       justify-content: center;
       background: var(--well);
+      cursor: zoom-in;
+      position: relative;
+      border: 0;
+      padding: 0;
+      width: 100%;
     }
+    .shot-frame:focus-visible,
+    .window-frame:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    .window-frame { cursor: zoom-in; }
+
+    /* Click-to-enlarge screenshot lightbox */
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 200;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: rgba(18, 16, 15, 0.82);
+      backdrop-filter: blur(4px);
+    }
+    .lightbox.open { display: flex; }
+    .lightbox-inner {
+      position: relative;
+      max-width: min(1180px, 94vw);
+      max-height: 90vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+    .lightbox-inner img {
+      max-width: 100%;
+      max-height: calc(90vh - 56px);
+      width: auto;
+      height: auto;
+      border-radius: 12px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+    .lightbox-cap {
+      color: #f4f0eb;
+      font-size: 13.5px;
+      text-align: center;
+      max-width: 720px;
+    }
+    .lightbox-close {
+      position: absolute;
+      top: -12px;
+      right: -12px;
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: #252220;
+      color: #f4f0eb;
+      font-size: 20px;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .lightbox-close:hover { background: #34302d; }
 
     .shot img { width: 100%; height: auto; display: block; }
     .shot-frame img.img-dark { display: none; }
@@ -587,18 +675,12 @@
       color: var(--hint);
     }
 
-    @media (max-width: 680px) {
-      .topbar-links .hide-sm { display: none; }
-      .download-block { align-items: flex-start; }
-      .things-list, .gallery { grid-template-columns: 1fr; }
-      .keys-list li { grid-template-columns: 1fr; gap: 5px; }
-    }
     .compare-wrap {
       margin-top: 28px;
       background: var(--well);
       border: 1px solid var(--hairline);
       border-radius: 14px;
-      overflow-x: auto;
+      overflow: hidden;
     }
     .compare-table {
       width: 100%;
@@ -621,9 +703,58 @@
       color: var(--ink);
       font-weight: 600;
     }
-    .compare-table td:first-child { font-weight: 600; color: var(--title); }
-    .compare-yes { color: var(--accent); font-weight: 600; }
-    .compare-no { color: var(--ink); opacity: 0.72; }
+    .compare-table td:first-child { font-weight: 600; color: var(--title); width: 28%; }
+    .compare-yes { color: var(--ink); font-weight: 400; width: 48%; }
+    .compare-lead { color: var(--accent); font-weight: 600; }
+    .compare-no { color: var(--ink); opacity: 0.78; width: 24%; }
+
+    @media (max-width: 680px) {
+      .wrap { padding: 0 16px; }
+      .topbar-links .hide-sm { display: none; }
+      .app-id { flex-basis: 100%; }
+      .download-block { align-items: flex-start; }
+      .things-list, .gallery { grid-template-columns: 1fr; }
+      .keys-list li { grid-template-columns: 1fr; gap: 5px; }
+      .compare-wrap { background: transparent; border: none; border-radius: 0; }
+      .compare-table thead { display: none; }
+      .compare-table,
+      .compare-table tbody,
+      .compare-table tr,
+      .compare-table td {
+        display: block;
+        width: 100%;
+      }
+      .compare-table tr {
+        background: var(--well);
+        border: 1px solid var(--hairline);
+        border-radius: 12px;
+        padding: 12px 14px;
+        margin-bottom: 10px;
+      }
+      .compare-table tr:last-child { margin-bottom: 0; }
+      .compare-table td {
+        padding: 4px 0;
+        border-bottom: none;
+        width: auto;
+      }
+      .compare-table td:first-child {
+        width: auto;
+        font-size: 15px;
+        padding-bottom: 6px;
+        margin-bottom: 6px;
+        border-bottom: 1px solid var(--hairline);
+      }
+      .compare-yes::before,
+      .compare-no::before {
+        content: attr(data-label) ": ";
+        font-size: 12px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+        color: var(--hint);
+      }
+      .compare-no { opacity: 1; padding-top: 6px; color: var(--hint); }
+    }
   </style>
 </head>
 <body>
@@ -631,13 +762,14 @@
     <div class="wrap topbar">
       <div class="topbar-links">
         <a href="#why">Why I built it</a>
+        <a href="#features">Features</a>
         <a class="hide-sm" href="#shortcuts">Shortcuts</a>
         <a class="hide-sm" href="#install">How to install</a>
-        <a class="hide-sm" href="https://github.com/AOE-234/cove">GitHub</a>
+        <a href="https://github.com/AOE-234/cove">GitHub</a>
       </div>
       <button class="theme-btn" id="themeToggle" type="button" aria-label="Switch light or dark theme">
         <span id="themeIcon" aria-hidden="true">☀</span>
-        <span id="themeLabel">Paper</span>
+        <span id="themeLabel">Cream</span>
       </button>
     </div>
   </header>
@@ -656,17 +788,18 @@
             </div>
           </div>
           <div class="download-block">
-            <a class="dl-btn" href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.9.0-arm64.dmg">Download for Mac</a>
-            <span class="dl-meta">Free · Apple Silicon (M1–M5) · v0.9</span>
+            <a class="dl-btn" href="https://github.com/AOE-234/cove/releases/download/v0.10.0/Cove-0.10.0-arm64.dmg">Download for Mac</a>
+            <span class="dl-meta">Free · Apple Silicon (M1–M5) · v0.10.0</span>
           </div>
         </div>
 
-        <figure class="window-frame">
-          <img src="screenshots/cove-reading-bar-hero.png" alt="Cove 0.9 reading a PDF in crisp neutral stone light mode" />
+        <figure class="window-frame" tabindex="0" role="button" aria-label="Enlarge Cove 0.10 hero screenshot">
+          <img class="img-light" src="screenshots/cove-reading-bar-hero.png" alt="Cove 0.10 reading a PDF in warm Cream Coral light mode" />
+          <img class="img-dark" src="screenshots/cove-reading-bar-hero-dark.png" alt="Cove 0.10 reading a PDF in warm Espresso dark mode" />
         </figure>
       </div>
 
-      <!-- Story -->
+      <!-- Story & Comparison -->
       <section id="why">
         <div class="story">
           <h2>Why I built Cove</h2>
@@ -674,7 +807,7 @@
             I was sick of the little things Preview on Mac doesn’t do, and wanted to do something about it. Eventually I caved and built Cove.
           </p>
           <p>
-            Preview still doesn’t give you a real eraser for markup, won’t let mouse users zoom with <strong>⌘ + Scroll</strong> or middle-click a word to Look Up, names every bookmark just “Page 25,” leaves the Table of Contents blank when a PDF’s outline is missing, won’t open Markdown files, and only gives you harsh cold white or grey. Eventually I got tired of wishing someone would fix those things and built Cove instead.
+            Preview still doesn’t give you a real eraser for markup, won’t let mouse users zoom right onto the cursor with <strong>⌘ + Scroll</strong> or middle-click a word to Look Up, names every bookmark just “Page 25,” won’t open or edit Markdown files, can’t open SVGs directly, and only gives you harsh cold white or grey. Cove fixes those everyday gaps in one calm Mac app.
           </p>
         </div>
 
@@ -689,44 +822,69 @@
             </thead>
             <tbody>
               <tr>
-                <td>Real Eraser (Object &amp; Circle)</td>
-                <td class="compare-yes">Erase whole marks or trim part of a pen stroke with full ⌘Z Undo</td>
-                <td class="compare-no">No partial-stroke eraser</td>
+                <td>Built-in Markdown Reader &amp; Live Split Editor</td>
+                <td class="compare-yes" data-label="Cove"><span class="compare-lead">Source / Split / Preview editing</span> with offline Mermaid diagrams, LaTeX math, Outline, Cursor/Hand toggle, drag selection &amp; atomic safe saving</td>
+                <td class="compare-no" data-label="Apple Preview">Not supported</td>
               </tr>
               <tr>
-                <td>Built-in Markdown Reader</td>
-                <td class="compare-yes">Outline, live font-size stepper, code copy, search &amp; keyboard scroll</td>
-                <td class="compare-no">Not supported</td>
+                <td>Real Circle Eraser, Apple Pencil Colors &amp; Thickness Lever</td>
+                <td class="compare-yes" data-label="Cove"><span class="compare-lead">Pixel &amp; Object eraser</span> with partial-stroke trimming, compact Apple Notes 5-color strip &amp; continuous thickness lever, full spectrum + native Mac eyedropper &amp; full ⌘Z / ⌘Y Undo/Redo</td>
+                <td class="compare-no" data-label="Apple Preview">No partial-stroke eraser or saved custom swatches</td>
               </tr>
               <tr>
-                <td>SVG Backdrop Switcher</td>
-                <td class="compare-yes">Warm, Light, Dark &amp; Checkerboard switcher for transparent vectors</td>
-                <td class="compare-no">Cannot open SVGs directly</td>
+                <td>Reading-Side Laser Pointer (L)</td>
+                <td class="compare-yes" data-label="Cove"><span class="compare-lead">Glowing Notability-style laser</span> right on the reading side (never in Edit/Markup) with 7 luminous colors and Trail or Dot mode — never alters the PDF</td>
+                <td class="compare-no" data-label="Apple Preview">Not supported</td>
               </tr>
               <tr>
-                <td>Customizable Toolbars &amp; Capsules</td>
-                <td class="compare-yes">Drag Reading &amp; Markup tools and live color/eraser pills onto the bar</td>
-                <td class="compare-no">Fixed toolbar controls</td>
+                <td>Smart Drag-and-Drop PDFs &amp; Combine Files</td>
+                <td class="compare-yes" data-label="Cove"><span class="compare-lead">Two-Card Drop Overlay</span> with single ⌘Z Undo, auto-reveal Pages sidebar to insert between pages, and Combine Files sheet</td>
+                <td class="compare-no" data-label="Apple Preview">Manual sidebar drags &amp; no Combine sheet</td>
               </tr>
               <tr>
-                <td>Mouse Zoom &amp; Middle-Click Look Up</td>
-                <td class="compare-yes">⌘ + Scroll zooms at pointer; middle-click opens Mac Dictionary</td>
-                <td class="compare-no">Trackpad-only pinch &amp; Force Click</td>
+                <td>Crisp SVG Viewer &amp; Quick Export</td>
+                <td class="compare-yes" data-label="Cove"><span class="compare-lead">Retina viewport-tiled zoom</span>, auto-contrast backdrop switcher, pixel grid (G) &amp; 1×/2×/3×/Custom PNG/JPEG/WebP export</td>
+                <td class="compare-no" data-label="Apple Preview">Cannot open SVGs directly</td>
               </tr>
               <tr>
-                <td>Photo Privacy &amp; Version Safety</td>
-                <td class="compare-yes">One-click GPS EXIF removal, Version Revert &amp; non-destructive Share</td>
-                <td class="compare-no">Manual inspector removal only</td>
+                <td>On-Device Live Text OCR &amp; Scan Search</td>
+                <td class="compare-yes" data-label="Cove"><span class="compare-lead">Apple Vision OCR</span> for scanned &amp; 90°/180°/270° rotated PDFs without modifying files on disk</td>
+                <td class="compare-no" data-label="Apple Preview">Limited scan-search control</td>
               </tr>
               <tr>
-                <td>Reading-Place Memory &amp; Search Back</td>
-                <td class="compare-yes">Reopens exact page, scroll &amp; zoom without modifying PDFs; Back (⌘[) returns after Search; Escape clears highlights</td>
-                <td class="compare-no">No zoom/scroll memory or Back-after-search</td>
+                <td>Precision Mouse Zoom &amp; Momentum Safety</td>
+                <td class="compare-yes" data-label="Cove"><span class="compare-lead">⌘ + Scroll zooms right on your cursor</span>; trackpad coasting never accidentally zooms when pressing ⌘</td>
+                <td class="compare-no" data-label="Apple Preview">Trackpad-only pinch</td>
+              </tr>
+              <tr>
+                <td>One-Click Word Menu &amp; Middle-Click Look Up</td>
+                <td class="compare-yes" data-label="Cove"><span class="compare-lead">Right-click any single word</span> for focused actions; middle-click, Force Click, or ⌃⌘D opens Mac Dictionary right on the word</td>
+                <td class="compare-no" data-label="Apple Preview">No mouse middle-click Look Up or word menu</td>
+              </tr>
+              <tr>
+                <td>Warm Cream Coral, Espresso &amp; Custom Themes</td>
+                <td class="compare-yes" data-label="Cove"><span class="compare-lead">WCAG-checked Cream Coral &amp; Espresso Dark</span>, plus System Accent and any Custom seed color across every format</td>
+                <td class="compare-no" data-label="Apple Preview">Fixed cold white or grey</td>
+              </tr>
+              <tr>
+                <td>Floating Selection Pill &amp; Customizable Toolbars</td>
+                <td class="compare-yes" data-label="Cove"><span class="compare-lead">Margin-rail selection pill</span> (falling back above or below narrow columns; Shift fades click-through), plus drag-and-drop toolbars &amp; setting capsules</td>
+                <td class="compare-no" data-label="Apple Preview">Manual toolbar trips &amp; fixed layout</td>
+              </tr>
+              <tr>
+                <td>Photo Privacy, Folder Flipping &amp; Version Safety</td>
+                <td class="compare-yes" data-label="Cove"><span class="compare-lead">Instant arrow-key folder browsing</span>, two-step Crop, one-click GPS EXIF removal, Version Revert &amp; non-destructive Share</td>
+                <td class="compare-no" data-label="Apple Preview">Manual inspector removal only</td>
+              </tr>
+              <tr>
+                <td>Durable Recents, Reading-Place &amp; Folder Zoom Memory</td>
+                <td class="compare-yes" data-label="Cove"><span class="compare-lead">Reopens exact page, scroll &amp; zoom</span> per file, inherits folder zoom, Back (⌘[) after Search, and keeps Recents across updates</td>
+                <td class="compare-no" data-label="Apple Preview">Resets zoom &amp; no Back-after-search</td>
               </tr>
               <tr>
                 <td>External File-Replacement Protection</td>
-                <td class="compare-yes">Refuses to overwrite a file another app replaced; validated atomic saves</td>
-                <td class="compare-no">Silent overwrite risk</td>
+                <td class="compare-yes" data-label="Cove"><span class="compare-lead">Checks file identity before &amp; right before replacing</span>, refusing to overwrite a file another app replaced while preserving Mac tags</td>
+                <td class="compare-no" data-label="Apple Preview">Silent overwrite risk</td>
               </tr>
             </tbody>
           </table>
@@ -738,105 +896,170 @@
         <h2>Little touches that make everyday reading nicer</h2>
         <div class="things-list">
           <div class="thing">
-            <h3>A real Eraser, wrapped notes &amp; mini folders</h3>
-            <p>Click or swipe with the Eraser beside the Pen to lift markup right off the page — with full Undo. Sticky notes use small coral pins, optional wrapped titles, quick edit/delete buttons, one-step Clear All Undo, and optional mini folders stored safely outside your PDFs.</p>
+            <h3>Pro Markup, Apple Pencil Colors &amp; Reading Laser Pointer</h3>
+            <p>Sticky tools stay active as you mark up. Trim strokes with the Pixel or Object Circle Eraser, pick from Apple Pencil’s 5 classic colors and a continuous thickness lever (plus full spectrum &amp; Mac eyedropper when needed), customize your strip from a floating panel, or tap <kbd>L</kbd> while reading for a glowing Notability-style Laser Pointer that never modifies the PDF.</p>
           </div>
 
           <div class="thing">
-            <h3>Document tabs, Start page &amp; drop-anywhere</h3>
-            <p>Keep multiple PDFs open in clean tabs, drop a PDF anywhere onto an open window to open a new tab (or onto thumbnails to insert pages), and jump back into work from Cove’s redesigned Start page with real page and photo previews.</p>
+            <h3>Document tabs, Page-Gap Drop &amp; Combine Files</h3>
+            <p>Keep multiple PDFs open in clean tabs, combine PDFs and images with <strong>File → Combine Files…</strong>, drag onto a canvas to choose <strong>Open in New Tab</strong> or <strong>Add to This PDF</strong> (single-step <strong>⌘Z</strong> Undo), or hover near the left edge to reveal thumbnails and insert right between pages.</p>
           </div>
 
           <div class="thing">
-            <h3>Built for mouse &amp; trackpad users alike</h3>
-            <p>Hold <kbd>⌘</kbd> and scroll with a regular mouse to zoom smoothly right at your pointer, middle-click any word to pop open Apple’s built-in Dictionary, or right-click anywhere across pages, notes, bookmarks, and thumbnails.</p>
+            <h3>Markdown reading, live Split editing, Mermaid &amp; Math</h3>
+            <p>Read and edit Markdown side-by-side in <strong>Source</strong>, <strong>Split</strong>, or <strong>Preview</strong> mode with offline Mermaid flowcharts, LaTeX equations, Outline navigation, smooth hand panning, drag selection, and atomic external-change-safe saving.</p>
           </div>
 
           <div class="thing">
-            <h3>Smarter bookmarks, Custom Share &amp; direct drag</h3>
-            <p>Bookmarks wrap in full, auto-name from headings, and rename inline. Drag buttons right on the reading bar, drag thumbnail stacks sideways to Finder, and add favorite Mac or web apps right into Cove’s Share menu.</p>
+            <h3>Precision pointer zoom, Word menu &amp; Apple Vision OCR</h3>
+            <p><strong>⌘ + Scroll</strong> zooms straight onto your mouse cursor without trackpad momentum hijacking your zoom. Right-click a single word for focused word actions, middle-click or press <strong>⌃⌘D</strong> to Look Up right on the word, and search scanned or rotated PDFs via on-device Live Text OCR.</p>
           </div>
 
           <div class="thing">
-            <h3>PDFs, photos &amp; Markdown in crisp Light &amp; Dark</h3>
-            <p>Open PDFs, iPhone HEIC photos, SVGs, and Markdown files in Cove’s neutral stone light mode or graphite dark mode — with restrained terracotta accents, classic yellow search matches, a dynamic Mac Menu Bar, and your favorite AI app one click away.</p>
+            <h3>Instant folder photo browsing &amp; crisp SVG zoom</h3>
+            <p>Open any photo and flip through the whole folder with Left/Right arrow keys on pre-loaded GPU textures, zoom deep into SVGs with sharp Retina tiles and a toggleable pixel grid (<kbd>G</kbd>), and export crisp PNG/JPEG/WebP copies in one click.</p>
           </div>
 
           <div class="thing">
-            <h3>Safe saving built in</h3>
-            <p>Cove finishes saving before closing, quitting, or sharing, checks every PDF before replacing the original, keeps your Mac tags and creation dates, and refuses to overwrite a file another app replaced behind the scenes.</p>
+            <h3>Warm themes, durable Recents &amp; safe saving</h3>
+            <p>Choose Warm Cream Coral, Espresso Dark, System Accent, or any Custom color in Settings. Cove keeps your Recents across updates, finishes saving before closing or sharing, validates every PDF before replacing the original, and checks file identity before and right before saving so another app’s replacement stays protected.</p>
           </div>
         </div>
 
         <div class="gallery">
           <figure class="shot">
-            <div class="shot-frame">
-              <img src="screenshots/start-recents-light.png" alt="Cove Start page recent files grid with live page and photo previews in light mode" />
-            </div>
-            <figcaption><strong>Start page in light mode</strong> — live page and photo previews, Grid/List views, and instant search</figcaption>
+            <button class="shot-frame" type="button" aria-label="Enlarge Unified Start screen (Light) screenshot">
+              <img src="screenshots/start-recents-light.png" alt="Cove 0.10 Start page with centered search bar, recent file cards, and bottom Open button in warm light mode" />
+            </button>
+            <figcaption><strong>Unified Start screen (Light)</strong> — centered search bar, file-type cards &amp; optional live previews, durable Recents, and a prominent bottom Open button</figcaption>
           </figure>
 
           <figure class="shot">
-            <div class="shot-frame">
-              <img src="screenshots/start-recents-dark.png" alt="Cove Start page recent files grid in graphite dark mode" />
-            </div>
-            <figcaption><strong>Graphite dark mode</strong> — neutral macOS-grade surfaces with crisp contrast and restrained terracotta accents</figcaption>
+            <button class="shot-frame" type="button" aria-label="Enlarge Espresso dark mode Start screen screenshot">
+              <img src="screenshots/start-recents-dark.png" alt="Cove 0.10 Start page recent files grid in warm Espresso dark mode" />
+            </button>
+            <figcaption><strong>Espresso dark mode</strong> — warm charcoal surfaces with crisp WCAG contrast and coral accents</figcaption>
           </figure>
 
           <figure class="shot">
-            <div class="shot-frame">
-              <img src="screenshots/bar-windowed-900-light.png" alt="Cove in neutral stone light mode with Bookmarks sidebar" />
-            </div>
-            <figcaption><strong>Neutral stone light mode</strong> — clean reading bar, crisp page contrast, and inline-editable Bookmarks</figcaption>
+            <button class="shot-frame" type="button" aria-label="Enlarge Live Markdown Split Editor screenshot">
+              <img src="screenshots/markdown-edit-split-light.png" alt="Cove 0.10 Markdown Live Split Editor showing Source and formatted Preview side by side" />
+            </button>
+            <figcaption><strong>Live Markdown Split Editor</strong> — switch smoothly between Source, Split, and Preview with safe atomic saving and external-change protection</figcaption>
           </figure>
 
           <figure class="shot">
-            <div class="shot-frame">
-              <img src="screenshots/bar-fullscreen-1512-dark.png" alt="Cove full-screen reading bar in graphite dark mode" />
-            </div>
-            <figcaption><strong>Full-screen reading</strong> — distraction-free graphite bar for late nights</figcaption>
+            <button class="shot-frame" type="button" aria-label="Enlarge Reading-side Laser Pointer screenshot">
+              <img class="img-light" src="screenshots/laser-pointer-light.png" alt="Cove 0.10 reading-side Notability-style red Laser Pointer with fading trail and slim 7-color Trail/Dot reading bar in light mode" />
+              <img class="img-dark" src="screenshots/laser-pointer-dark.png" alt="Cove 0.10 reading-side Notability-style red Laser Pointer with fading trail and slim 7-color Trail/Dot reading bar in dark mode" />
+            </button>
+            <figcaption><strong>Reading-side Laser Pointer</strong> — press <kbd>L</kbd> to point with a smooth glowing trail or dot in 7 colors; lives outside Edit mode and never modifies your PDF</figcaption>
           </figure>
 
           <figure class="shot">
-            <div class="shot-frame">
-              <img src="screenshots/markup-strip-light.png" alt="Cove markup bar with pen, eraser, highlighter, text, shapes, notes, signatures, and redaction" />
-            </div>
-            <figcaption><strong>Pro Markup &amp; Circle Eraser</strong> — per-tool color popovers, partial-stroke Circle Eraser, color-coded Notes, and Redact fills</figcaption>
+            <button class="shot-frame" type="button" aria-label="Enlarge Apple Pencil Pen colors and Thickness lever screenshot">
+              <img class="img-light" src="screenshots/pen-dropdown-light.png" alt="Cove 0.10 compact Pen dropdown showing Apple Pencil 5-color strip, continuous thickness lever, and Fine/Medium/Bold presets in light mode" />
+              <img class="img-dark" src="screenshots/pen-dropdown-dark.png" alt="Cove 0.10 compact Pen dropdown showing Apple Pencil 5-color strip, continuous thickness lever, and Fine/Medium/Bold presets in dark mode" />
+            </button>
+            <figcaption><strong>Apple Pencil colors &amp; Thickness lever</strong> — compact 5-color strip and continuous thickness slider by default, with the full spectrum &amp; Mac eyedropper one click away</figcaption>
           </figure>
 
           <figure class="shot">
-            <div class="shot-frame">
-              <img src="screenshots/more-menu-light.png" alt="Cove More menu showing Page layout, Bookmarks, Page tools, Customize Toolbar, and Share" />
-            </div>
-            <figcaption><strong>Everything tidy under ⋯</strong> — One or Two pages, smart Bookmarks, pinned Page tools, and Customize Toolbar</figcaption>
+            <button class="shot-frame" type="button" aria-label="Enlarge Universal Color Picker and Eyedropper screenshot">
+              <img src="screenshots/markup-color-picker-light.png" alt="Cove 0.10 Pro Markup universal color picker with hue slider, Mac eyedropper, hex input and Replace a Swatch over Coastal Survey" />
+            </button>
+            <figcaption><strong>Universal Color Picker &amp; Eyedropper</strong> — click the rainbow + button on any tool to open the full spectrum, hue slider, native macOS eyedropper, and Replace a Swatch</figcaption>
           </figure>
 
           <figure class="shot">
-            <div class="shot-frame">
-              <img src="screenshots/markup-customize-light.png" alt="Cove Customize Markup Toolbar tray with draggable tools and setting capsules" />
-            </div>
-            <figcaption><strong>Customizable Markup bar</strong> — drag tools and live color or eraser capsules directly onto your strip</figcaption>
+            <button class="shot-frame" type="button" aria-label="Enlarge Warm Cream Coral reading bar and Bookmarks screenshot">
+              <img src="screenshots/bar-windowed-900-light.png" alt="Cove in warm Cream Coral light mode showing Coastal survey PDF with inline-editable Bookmarks sidebar" />
+            </button>
+            <figcaption><strong>Warm Cream Coral reading bar &amp; Bookmarks</strong> — clean single-row toolbar, crisp Coastal Survey contrast, and inline-editable Bookmarks</figcaption>
           </figure>
 
           <figure class="shot">
-            <div class="shot-frame">
-              <img src="screenshots/markdown-light.png" alt="Cove Markdown reader with Outline, search counter, code block copy and inline font stepper" />
-            </div>
-            <figcaption><strong>Built-in Markdown reader</strong> — Outline sidebar, live font-size stepper, syntax-highlighted code with Copy, and keyboard scrolling</figcaption>
+            <button class="shot-frame" type="button" aria-label="Enlarge More menu screenshot">
+              <img src="screenshots/more-menu-light.png" alt="Cove More menu showing Page layout, Bookmarks, Page Tools, Customize Toolbar, Cove Tips, and Settings" />
+            </button>
+            <figcaption><strong>Everything tidy under ⋯</strong> — One or Two pages, expandable Page Tools, Customize Toolbar, Cove Tips, and Settings in every format</figcaption>
           </figure>
 
           <figure class="shot">
-            <div class="shot-frame">
-              <img src="screenshots/photo-filmstrip-light.png" alt="Cove Photo viewer with mixed HEIC, PNG, and SVG filmstrip" />
-            </div>
-            <figcaption><strong>Photos &amp; mixed filmstrip</strong> — two-step Crop, GPS EXIF location removal, Version Revert, and non-destructive Share</figcaption>
+            <button class="shot-frame" type="button" aria-label="Enlarge Pro Markup and Circle Eraser screenshot">
+              <img class="img-light" src="screenshots/markup-strip-light.png" alt="Cove markup bar over Coastal Survey showing Pixel and Object Circle Eraser options in light mode" />
+              <img class="img-dark" src="screenshots/markup-strip-dark.png" alt="Cove markup bar over Coastal Survey showing Pixel and Object Circle Eraser options in dark mode" />
+            </button>
+            <figcaption><strong>Pro Markup &amp; Circle Eraser</strong> — sticky tools, split option menus, Pixel &amp; Object Circle Eraser, color-coded Notes, and Redact fills</figcaption>
           </figure>
 
           <figure class="shot">
-            <div class="shot-frame">
+            <button class="shot-frame" type="button" aria-label="Enlarge Customizable Markup bar screenshot">
+              <img class="img-light" src="screenshots/markup-customize-light.png" alt="Cove 0.10 floating Customize Markup Toolbar sheet showing all tools and live color, thickness lever, and eraser capsules in light mode" />
+              <img class="img-dark" src="screenshots/markup-customize-dark.png" alt="Cove 0.10 floating Customize Markup Toolbar sheet showing all tools and live color, thickness lever, and eraser capsules in dark mode" />
+            </button>
+            <figcaption><strong>Pro Customize Markup panel</strong> — floating sheet displaying every tool and live color, thickness lever, and eraser capsule ready to drag onto your strip</figcaption>
+          </figure>
+
+          <figure class="shot">
+            <button class="shot-frame" type="button" aria-label="Enlarge Single-column Cove Tips screenshot">
+              <img src="screenshots/cove-tips-landscape-light.png" alt="Cove 0.10 wider single-column Cove Tips card over Coastal Survey" />
+            </button>
+            <figcaption><strong>Clean single-column Cove Tips</strong> — wider, easy-to-scan shortcut and gesture reference card in both PDF and Markdown views</figcaption>
+          </figure>
+
+          <figure class="shot">
+            <button class="shot-frame" type="button" aria-label="Enlarge Built-in Markdown reader screenshot">
+              <img class="img-light" src="screenshots/markdown-light.png" alt="Cove Markdown reader with Outline, search counter with clear button, Cursor/Hand toggle, edit toggle, and 16 pt font stepper in light mode" />
+              <img class="img-dark" src="screenshots/markdown-dark.png" alt="Cove Markdown reader with Outline, search counter with clear button, Cursor/Hand toggle, edit toggle, and 16 pt font stepper in dark mode" />
+            </button>
+            <figcaption><strong>Built-in Markdown reader</strong> — Outline sidebar, live <code style="font-size:12px;white-space:nowrap;">16&nbsp;pt</code> font stepper, paired Cursor &amp; Hand toggle, syntax-highlighted code with centered Copy, and clear-search ×</figcaption>
+          </figure>
+
+          <figure class="shot">
+            <button class="shot-frame" type="button" aria-label="Enlarge Offline Mermaid and LaTeX math screenshot">
+              <img class="img-light" src="screenshots/markdown-mermaid-math-light.png" alt="Cove 0.10 Markdown window rendering offline Mermaid flowcharts and LaTeX math equations in warm light mode" />
+              <img class="img-dark" src="screenshots/markdown-mermaid-math-dark.png" alt="Cove 0.10 Markdown window rendering offline Mermaid flowcharts and LaTeX math equations in warm Espresso dark mode" />
+            </button>
+            <figcaption><strong>Offline Mermaid &amp; LaTeX math</strong> — crisp flowcharts, display equations, and STIX Two inline math while keeping currency amounts literal</figcaption>
+          </figure>
+
+          <figure class="shot">
+            <button class="shot-frame" type="button" aria-label="Enlarge Non-invasive Selection Pill screenshot">
+              <img class="img-light" src="screenshots/selection-pill-light.png" alt="Cove 0.10 Markdown reading view showing highlighted text and the floating Selection Pill in the right margin in light mode" />
+              <img class="img-dark" src="screenshots/selection-pill-dark.png" alt="Cove 0.10 Markdown reading view showing highlighted text and the floating Selection Pill in the right margin in dark mode" />
+            </button>
+            <figcaption><strong>Non-invasive Selection Pill</strong> — floats in the empty margin when there’s room (falling back cleanly above or below narrow columns) and fades click-through while holding Shift</figcaption>
+          </figure>
+
+          <figure class="shot">
+            <button class="shot-frame" type="button" aria-label="Enlarge Two-Card Drop Overlay screenshot">
+              <img class="img-light" src="screenshots/two-card-drop-light.png" alt="Cove 0.10 Two-Card Drop Overlay offering Open in New Tab or Add to This PDF in light mode" />
+              <img class="img-dark" src="screenshots/two-card-drop-dark.png" alt="Cove 0.10 Two-Card Drop Overlay offering Open in New Tab or Add to This PDF in dark mode" />
+            </button>
+            <figcaption><strong>Two-Card Drop Overlay &amp; Combine Files</strong> — drop onto the left card to open in a tab, the right card to append (single ⌘Z Undo), or the left edge to insert between pages</figcaption>
+          </figure>
+
+          <figure class="shot">
+            <button class="shot-frame" type="button" aria-label="Enlarge Photos and mixed filmstrip screenshot">
+              <img class="img-light" src="screenshots/photo-filmstrip-light.png" alt="Cove Photo viewer with mixed HEIC, PNG, and SVG filmstrip in light mode" />
+              <img class="img-dark" src="screenshots/photo-dark-menu.png" alt="Cove Photo viewer with mixed HEIC, PNG, and SVG filmstrip and More menu in dark mode" />
+            </button>
+            <figcaption><strong>Photos &amp; mixed filmstrip</strong> — instant arrow-key folder browsing, two-step Crop, GPS EXIF removal, Version Revert, and non-destructive Share</figcaption>
+          </figure>
+
+          <figure class="shot">
+            <button class="shot-frame" type="button" aria-label="Enlarge Full-screen reading screenshot">
+              <img src="screenshots/bar-fullscreen-1512-dark.png" alt="Cove full-screen reading bar in Espresso dark mode showing Coastal Survey" />
+            </button>
+            <figcaption><strong>Full-screen reading</strong> — distraction-free Espresso bar for late-night reading sessions</figcaption>
+          </figure>
+
+          <figure class="shot">
+            <button class="shot-frame" type="button" aria-label="Enlarge Crisp SVG viewer screenshot">
               <img src="screenshots/svg-dark-backdrop-dark.png" alt="Cove SVG viewer with 4-way backdrop switcher showing a white vector logo on dark backdrop" />
-            </div>
-            <figcaption><strong>SVG backdrop switcher</strong> — flip between Warm, Light, Dark, and Checkerboard backdrops in one click</figcaption>
+            </button>
+            <figcaption><strong>Crisp SVG viewer &amp; quick export</strong> — Retina tiled zoom, auto-contrast backdrop switcher, pixel grid (G), and 1×/2×/3×/Custom export</figcaption>
           </figure>
         </div>
       </section>
@@ -848,27 +1071,43 @@
         <div class="lookup-demo" id="lookupDemo">
           <div class="lookup-label">Try it right here — Middle-click Look Up</div>
           <p>
-            In Cove, middle-clicking any word opens Apple’s built-in Dictionary right on the page. Try <strong>middle-clicking</strong> (scroll-wheel click) any word on this website — or click a dotted word if you’re on a trackpad:
-            <span class="try-word" data-word="cove">cove</span>,
-            <span class="try-word" data-word="marginalia">marginalia</span>,
-            <span class="try-word" data-word="serendipity">serendipity</span>, or
-            <span class="try-word" data-word="halcyon">halcyon</span>.
+            In Cove, middle-clicking any word opens Apple’s built-in Dictionary anchored right on the word (even on rotated PDFs and Markdown). Try <strong>middle-clicking</strong> (scroll-wheel click) any word on this website — or click a dotted word if you’re on a trackpad:
+            <button type="button" class="try-word" data-word="cove">cove</button>,
+            <button type="button" class="try-word" data-word="marginalia">marginalia</button>,
+            <button type="button" class="try-word" data-word="serendipity">serendipity</button>, or
+            <button type="button" class="try-word" data-word="halcyon">halcyon</button>.
           </p>
           <p class="lookup-hint">Press Esc or click outside the card to close it.</p>
         </div>
 
         <ul class="keys-list">
           <li>
-            <span class="key-col"><kbd>⌘</kbd> + <kbd>Scroll</kbd></span>
-            <span class="key-desc"><strong>Smooth zoom at your pointer</strong> — hold Command and scroll with a mouse, or pinch on your trackpad.</span>
+            <span class="key-col"><kbd>L</kbd> · <kbd>Esc</kbd></span>
+            <span class="key-desc"><strong>Reading-side Laser Pointer</strong> — point along any PDF or slideshow with a glowing fading trail or crisp dot in 7 colors; press <kbd>Esc</kbd> to turn off. Never edits the PDF.</span>
           </li>
           <li>
-            <span class="key-col"><kbd>Middle-click</kbd></span>
-            <span class="key-desc"><strong>Instant Mac Look Up</strong> — look up any word’s definition without leaving the page (also in right-click → Look Up).</span>
+            <span class="key-col"><kbd>⌘</kbd> + <kbd>Scroll</kbd></span>
+            <span class="key-desc"><strong>Cursor-locked zoom</strong> — hold Command and scroll with a mouse to zoom right onto your cursor (and trackpad coasting never accidentally zooms).</span>
+          </li>
+          <li>
+            <span class="key-col"><kbd>Middle-click</kbd> · <kbd>⌃⌘D</kbd></span>
+            <span class="key-desc"><strong>Instant Mac Look Up</strong> — look up any word’s definition anchored right on the word across PDFs (all rotations) and Markdown.</span>
+          </li>
+          <li>
+            <span class="key-col"><kbd>Right-click a word</kbd></span>
+            <span class="key-desc"><strong>Focused single-word menu</strong> — highlights that word and offers Copy, Look Up, Highlight, Underline, and Strikethrough in one click.</span>
+          </li>
+          <li>
+            <span class="key-col"><kbd>Drag onto left edge</kbd></span>
+            <span class="key-desc"><strong>Insert a PDF between pages</strong> — hover a dragged PDF near the left edge to auto-reveal thumbnails and drop right into the gap you want.</span>
           </li>
           <li>
             <span class="key-col"><kbd>Drag pages sideways</kbd></span>
             <span class="key-desc"><strong>Make a new PDF from selected pages</strong> — drag thumbnails sideways out of the sidebar to your Desktop, Finder, or Mail.</span>
+          </li>
+          <li>
+            <span class="key-col"><kbd>⌘</kbd> + <kbd>Z</kbd> · <kbd>⌘</kbd> + <kbd>Y</kbd></span>
+            <span class="key-desc"><strong>Fast Undo &amp; Redo</strong> — works across markup strokes, Circle Eraser trims, and multi-file PDF insertions (alongside <kbd>⇧⌘Z</kbd>).</span>
           </li>
           <li>
             <span class="key-col"><kbd>⌘</kbd> + <kbd>↩ Return</kbd></span>
@@ -876,23 +1115,19 @@
           </li>
           <li>
             <span class="key-col"><kbd>⌘</kbd> + <kbd>[</kbd> / <kbd>⌘</kbd> + <kbd>]</kbd></span>
-            <span class="key-desc"><strong>Jump Back &amp; Forward</strong> — hop right back to your exact spot after following a link or searching.</span>
-          </li>
-          <li>
-            <span class="key-col"><kbd>⌘</kbd> + <kbd>9</kbd> · <kbd>⌘</kbd> + <kbd>0</kbd></span>
-            <span class="key-desc"><strong>Fit to Window &amp; Actual Size</strong> — same familiar Preview shortcuts, plus One-page and Two-page views under <strong>⋯</strong>.</span>
+            <span class="key-desc"><strong>Jump Back &amp; Forward</strong> — hop right back to your exact spot after following a link or searching in PDFs and Markdown.</span>
           </li>
           <li>
             <span class="key-col"><kbd>Click file name</kbd></span>
-            <span class="key-desc"><strong>Rename in place</strong> — click the file name in the top bar and press Return.</span>
+            <span class="key-desc"><strong>Rename in place</strong> — click the file name in the top bar, type a new name, and press Return.</span>
           </li>
           <li>
             <span class="key-col"><kbd>⌘</kbd> + <kbd>⌫ Delete</kbd></span>
             <span class="key-desc"><strong>Accident-proof page delete</strong> — only deletes pages when you mean to; normal Backspace never removes a page while searching.</span>
           </li>
           <li>
-            <span class="key-col"><kbd>Assistant button</kbd></span>
-            <span class="key-desc"><strong>Your AI, your way</strong> — pick in Settings whether it opens a Mac AI app you already use (like ChatGPT or Claude) or Cove’s built-in side panel.</span>
+            <span class="key-col"><kbd>Helper button</kbd></span>
+            <span class="key-desc"><strong>Open in your preferred helper</strong> — pick in Settings whether the top-bar button opens a Mac companion app you already use or Cove’s built-in side panel.</span>
           </li>
         </ul>
       </section>
@@ -907,7 +1142,7 @@
             <span class="num">1</span>
             <div>
               <span class="step-title">Download Cove</span>
-              <p>Click <a href="https://github.com/AOE-234/cove/releases/latest"><strong>Download for Mac</strong></a>, grab the <strong>.dmg</strong> file on the release page, and double-click it once it finishes downloading.</p>
+              <p>Click <a href="https://github.com/AOE-234/cove/releases/download/v0.10.0/Cove-0.10.0-arm64.dmg"><strong>Download for Mac</strong></a> above (or grab the <strong>.dmg</strong> from the <a href="https://github.com/AOE-234/cove/releases/tag/v0.10.0">v0.10.0 release page</a>), then double-click it once it finishes downloading.</p>
             </div>
           </li>
           <li>
@@ -973,7 +1208,16 @@
     </div>
     <div class="lookup-pos" id="lookupPos">noun</div>
     <p class="lookup-def" id="lookupDef"></p>
-    <div class="lookup-foot" id="lookupFoot">Look Up preview — in Cove, middle-clicking any PDF word opens Apple’s built-in Dictionary.</div>
+    <div class="lookup-foot" id="lookupFoot">Look Up preview — in Cove, middle-clicking any PDF or Markdown word opens Apple’s built-in Dictionary.</div>
+  </div>
+
+  <!-- Screenshot Lightbox -->
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Enlarged screenshot">
+    <div class="lightbox-inner">
+      <button class="lightbox-close" id="lightboxClose" type="button" aria-label="Close screenshot">×</button>
+      <img id="lightboxImg" alt="" />
+      <div class="lightbox-cap" id="lightboxCap"></div>
+    </div>
   </div>
 
   <script>
@@ -993,7 +1237,7 @@
       function syncButton() {
         var dark = currentTheme() === 'dark';
         if (icon) icon.textContent = dark ? '☾' : '☀';
-        if (label) label.textContent = dark ? 'Espresso' : 'Paper';
+        if (label) label.textContent = dark ? 'Espresso' : 'Cream';
       }
 
       if (btn) {
@@ -1070,7 +1314,7 @@
           popPhon.textContent = entry[0];
           popPos.textContent = entry[1];
           popDef.textContent = entry[2];
-          popFoot.textContent = 'Look Up preview — in Cove on your Mac, middle-clicking any PDF word opens Apple’s built-in Dictionary.';
+          popFoot.textContent = 'Look Up preview — in Cove on your Mac, middle-clicking any PDF or Markdown word opens Apple’s built-in Dictionary.';
         } else {
           popPhon.textContent = '';
           popPos.textContent = 'macOS Dictionary preview';
@@ -1141,8 +1385,72 @@
       document.addEventListener('click', function (e) {
         if (pop && pop.classList.contains('open') && !pop.contains(e.target)) closePop();
       });
+
+      /* Click-to-enlarge screenshot lightbox */
+      var lb = document.getElementById('lightbox');
+      var lbImg = document.getElementById('lightboxImg');
+      var lbCap = document.getElementById('lightboxCap');
+      var lbClose = document.getElementById('lightboxClose');
+      var lbTrigger = null;
+
+      var bgLandmarks = Array.from(document.querySelectorAll('header, main, footer'));
+
+      function setBackgroundInert(flag) {
+        bgLandmarks.forEach(function (el) {
+          el.inert = flag;
+          if (flag) el.setAttribute('aria-hidden', 'true');
+          else el.removeAttribute('aria-hidden');
+        });
+      }
+
+      function closeLightbox() {
+        if (!lb || !lb.classList.contains('open')) return;
+        lb.classList.remove('open');
+        setBackgroundInert(false);
+        if (lbTrigger) { lbTrigger.focus(); lbTrigger = null; }
+      }
+
+      function openLightbox(container) {
+        if (!lb || !lbImg) return;
+        var imgs = Array.from(container.querySelectorAll('img'));
+        var vis = imgs.find(function (img) { return getComputedStyle(img).display !== 'none'; }) || imgs[0];
+        if (!vis) return;
+        var fig = container.closest('figure');
+        var cap = fig ? fig.querySelector('figcaption') : null;
+        lbImg.src = vis.getAttribute('src');
+        lbImg.alt = vis.getAttribute('alt') || '';
+        if (lbCap) lbCap.textContent = cap ? cap.textContent : vis.getAttribute('alt') || '';
+        lbTrigger = container;
+        setBackgroundInert(true);
+        lb.classList.add('open');
+        if (lbClose) lbClose.focus();
+      }
+
+      document.querySelectorAll('.shot-frame, .window-frame').forEach(function (el) {
+        el.addEventListener('click', function () { openLightbox(el); });
+        el.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openLightbox(el); }
+        });
+      });
+      if (lbClose) lbClose.addEventListener('click', closeLightbox);
+      if (lb) {
+        lb.addEventListener('click', function (e) {
+          if (e.target === lb) closeLightbox();
+        });
+        lb.addEventListener('keydown', function (e) {
+          if (e.key === 'Tab') {
+            e.preventDefault();
+            if (lbClose) lbClose.focus();
+          }
+        });
+      }
+
       document.addEventListener('keydown', function (e) {
-        if (e.key === 'Escape') closePop();
+        if (e.key === 'Escape') { closePop(); closeLightbox(); }
+        if (e.key === 'Tab' && lb && lb.classList.contains('open')) {
+          e.preventDefault();
+          if (lbClose) lbClose.focus();
+        }
       });
     })();
   </script>

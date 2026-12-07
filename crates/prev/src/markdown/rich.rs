@@ -1,0 +1,386 @@
+//! Pure-Rust offline rendering for Mermaid diagrams and LaTeX display math
+//! inside the Markdown reader, routed through `prev_image::svg::Svg::parse_generated`.
+
+use std::sync::OnceLock;
+
+use iced::widget::image::Handle;
+use latex_rust::{Color as MathColor, Dim, MathFont, SvgOptions, latex_to_svg};
+use mermaid_rs_renderer::{LayoutConfig, RenderOptions, Theme as MermaidTheme, render_strict};
+
+use super::Picture;
+
+/// Guardrails against runaway inputs locking up rendering or memory.
+const MAX_MERMAID_BYTES: usize = 20_000;
+const MAX_MATH_BYTES: usize = 8_000;
+const MAX_RENDER_SIDE: f32 = 4096.0;
+const MAX_RENDER_PIXELS: f64 = 12_000_000.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RichKind {
+    Mermaid,
+    Math,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct RichKey {
+    pub kind: RichKind,
+    pub source: String,
+    pub dark: bool,
+    /// Document body font size in px for math; `0` for Mermaid diagrams so
+    /// text-size stepping reuses the cached high-DPI diagram cleanly.
+    pub font_size: u8,
+}
+
+impl RichKey {
+    pub fn mermaid(source: &str, dark: bool) -> Self {
+        Self {
+            kind: RichKind::Mermaid,
+            source: source.to_owned(),
+            dark,
+            font_size: 0,
+        }
+    }
+
+    pub fn math(source: &str, dark: bool, font_size: u8) -> Self {
+        Self {
+            kind: RichKind::Math,
+            source: source.to_owned(),
+            dark,
+            font_size,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum RichOutput {
+    Ready { picture: Picture, height: f32 },
+    Failed(String),
+}
+
+/// True when a fenced code block requests Mermaid rendering.
+pub fn is_mermaid_lang(language: Option<&str>) -> bool {
+    language.is_some_and(|lang| lang.trim().eq_ignore_ascii_case("mermaid"))
+}
+
+/// True when a fenced code block should render as display LaTeX math.
+///
+/// `math` and `katex` fences always render as math. `latex` and `tex` fences
+/// render as math unless they look like a full LaTeX document (preamble macros),
+/// in which case they stay syntax-highlighted code.
+pub fn is_math_fence(language: Option<&str>, code: &str) -> bool {
+    let Some(lang) = language.map(str::trim) else {
+        return false;
+    };
+    if lang.eq_ignore_ascii_case("math") || lang.eq_ignore_ascii_case("katex") {
+        return true;
+    }
+    if lang.eq_ignore_ascii_case("latex") || lang.eq_ignore_ascii_case("tex") {
+        return !has_document_preamble(code);
+    }
+    false
+}
+
+fn has_document_preamble(code: &str) -> bool {
+    code.contains(r"\documentclass")
+        || code.contains(r"\begin{document}")
+        || code.contains(r"\usepackage")
+}
+
+/// Collects all unique `RichKey` entries present in a parsed Markdown document.
+pub fn collect_keys(
+    items: &[iced::widget::markdown::Item],
+    dark: bool,
+    font_size: u8,
+    out: &mut Vec<RichKey>,
+) {
+    use iced::widget::markdown::{Bullet, Item};
+    for item in items {
+        match item {
+            Item::CodeBlock { language, code, .. } => {
+                if is_mermaid_lang(language.as_deref()) {
+                    out.push(RichKey::mermaid(code, dark));
+                } else if is_math_fence(language.as_deref(), code) {
+                    out.push(RichKey::math(code, dark, font_size));
+                }
+            }
+            Item::DisplayMath(source) => {
+                out.push(RichKey::math(source, dark, font_size));
+            }
+            Item::Quote(children) => collect_keys(children, dark, font_size, out),
+            Item::List { bullets, .. } => {
+                for bullet in bullets {
+                    let (Bullet::Point { items } | Bullet::Task { items, .. }) = bullet;
+                    collect_keys(items, dark, font_size, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Renders one Mermaid diagram or display LaTeX equation into a Retina `Picture`.
+pub fn render_rich(key: &RichKey) -> RichOutput {
+    match key.kind {
+        RichKind::Mermaid => render_mermaid(&key.source, key.dark),
+        RichKind::Math => render_math(&key.source, key.dark, key.font_size),
+    }
+}
+
+fn render_mermaid(source: &str, dark: bool) -> RichOutput {
+    let trimmed = source.trim();
+    if trimmed.is_empty() {
+        return RichOutput::Failed("Empty Mermaid diagram".to_owned());
+    }
+    if trimmed.len() > MAX_MERMAID_BYTES {
+        return RichOutput::Failed("Diagram is too large to render automatically".to_owned());
+    }
+    let options = RenderOptions {
+        theme: cove_mermaid_theme(dark),
+        layout: LayoutConfig::default(),
+    };
+    let svg_text = match render_strict(trimmed, options) {
+        Ok(svg) => svg,
+        Err(err) => return RichOutput::Failed(friendly_mermaid_error(&err.to_string())),
+    };
+    rasterize_generated_svg(&svg_text, 2.5)
+}
+
+fn render_math(source: &str, dark: bool, font_size: u8) -> RichOutput {
+    let trimmed = source.trim();
+    if trimmed.is_empty() {
+        return RichOutput::Failed("Empty math expression".to_owned());
+    }
+    if trimmed.len() > MAX_MATH_BYTES {
+        return RichOutput::Failed("Equation is too large to render".to_owned());
+    }
+    let font = match stix_math_font() {
+        Ok(font) => font,
+        Err(err) => return RichOutput::Failed(err.clone()),
+    };
+    // Display equations sit at 1.15× the reading body size. SVG `pt` units are
+    // 4/3 CSS pixels at 96 DPI, so `px * 0.75` yields exact matching logical pixels.
+    let target_px = f32::from(font_size.clamp(10, 40)) * 1.15;
+    let pt_hundredths = (target_px * 75.0).round().max(600.0) as i64;
+    let options = SvgOptions {
+        font_size_pt: Dim::ratio(pt_hundredths, 100),
+        color: if dark {
+            MathColor::rgb(0xE1, 0xE3, 0xE8)
+        } else {
+            MathColor::rgb(0x2E, 0x32, 0x38)
+        },
+        display: true,
+    };
+    let svg_text = match latex_to_svg(trimmed, font, &options) {
+        Ok(svg) => svg,
+        Err(err) => return RichOutput::Failed(concise_error(&err.to_string())),
+    };
+    rasterize_generated_svg(&svg_text, 2.0)
+}
+
+fn stix_math_font() -> Result<&'static MathFont, &'static String> {
+    static FONT: OnceLock<Result<MathFont, String>> = OnceLock::new();
+    FONT.get_or_init(|| MathFont::stix_two_math().map_err(|e| e.to_string()))
+        .as_ref()
+}
+
+fn rasterize_generated_svg(svg_text: &str, preferred_scale: f32) -> RichOutput {
+    let svg = match prev_image::svg::Svg::parse_generated(svg_text.as_bytes()) {
+        Ok(svg) => svg,
+        Err(err) => return RichOutput::Failed(concise_error(&err.to_string())),
+    };
+    let (w, h) = svg.size();
+    if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
+        return RichOutput::Failed("Rendered image has zero size".to_owned());
+    }
+    let mut scale = preferred_scale;
+    let max_dim = w.max(h);
+    if max_dim * scale > MAX_RENDER_SIDE {
+        scale = (MAX_RENDER_SIDE / max_dim).min(scale);
+    }
+    let area = f64::from(w) * f64::from(h);
+    if area * f64::from(scale) * f64::from(scale) > MAX_RENDER_PIXELS {
+        scale = ((MAX_RENDER_PIXELS / area).sqrt() as f32).min(scale);
+    }
+    let scale = scale.max(0.25);
+    let frame = match svg.render(scale) {
+        Ok(frame) => frame,
+        Err(err) => return RichOutput::Failed(concise_error(&err.to_string())),
+    };
+    RichOutput::Ready {
+        picture: Picture {
+            width: w,
+            handle: Handle::from_rgba(frame.width, frame.height, frame.pixels),
+        },
+        height: h,
+    }
+}
+
+fn friendly_mermaid_error(raw: &str) -> String {
+    let lower = raw.to_lowercase();
+    if lower.contains("missing mermaid diagram header")
+        || lower.contains("unknown or missing mermaid")
+    {
+        return "the first line must name a diagram type, such as flowchart".to_owned();
+    }
+    concise_error(raw)
+}
+
+fn concise_error(raw: &str) -> String {
+    let line = raw
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("Syntax error")
+        .trim();
+    let mut out: String = line.chars().take(120).collect();
+    if line.chars().count() > 120 {
+        out.push('…');
+    }
+    out
+}
+
+/// Cove-matched Light and Dark Mermaid palettes using a single installed sans
+/// font so `usvg` resolves every label reliably without CSS fallback loss.
+fn cove_mermaid_theme(dark: bool) -> MermaidTheme {
+    let mut theme = MermaidTheme::modern();
+    #[cfg(target_os = "macos")]
+    {
+        theme.font_family = "Helvetica Neue".to_owned();
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        theme.font_family = "sans-serif".to_owned();
+    }
+    theme.font_size = 13.5;
+
+    if dark {
+        theme.background = "#222326".to_owned();
+        theme.primary_color = "#2B2D31".to_owned();
+        theme.primary_border_color = "#636875".to_owned();
+        theme.primary_text_color = "#E1E3E8".to_owned();
+        theme.text_color = "#E1E3E8".to_owned();
+        theme.line_color = "#9EA4B0".to_owned();
+        theme.secondary_color = "#2F3238".to_owned();
+        theme.tertiary_color = "#26282C".to_owned();
+        theme.edge_label_background = "#222326".to_owned();
+        theme.cluster_background = "#26282C".to_owned();
+        theme.cluster_border = "#3C3F46".to_owned();
+        theme.sequence_actor_fill = "#2B2D31".to_owned();
+        theme.sequence_actor_border = "#4A4D55".to_owned();
+        theme.sequence_actor_line = "#8A8F99".to_owned();
+        theme.sequence_note_fill = "#352623".to_owned();
+        theme.sequence_note_border = "#E0684D".to_owned();
+        theme.sequence_activation_fill = "#34373E".to_owned();
+        theme.sequence_activation_border = "#4A4D55".to_owned();
+        theme.pie_title_text_color = "#E1E3E8".to_owned();
+        theme.pie_section_text_color = "#E1E3E8".to_owned();
+        theme.pie_legend_text_color = "#E1E3E8".to_owned();
+        theme.pie_stroke_color = "#222326".to_owned();
+        theme.pie_outer_stroke_color = "#4A4D55".to_owned();
+        theme.pie_colors = [
+            "#E0684D", "#5E92BD", "#5CA382", "#D99B4E", "#9A77AD", "#4FA1A3", "#C97B84", "#7D9E5B",
+            "#8D84C7", "#C48A5A", "#5F8FA8", "#A38B6D",
+        ]
+        .map(str::to_owned);
+    } else {
+        theme.background = "#F7F8F9".to_owned();
+        theme.primary_color = "#FFFFFF".to_owned();
+        theme.primary_border_color = "#BFC3CA".to_owned();
+        theme.primary_text_color = "#2E3238".to_owned();
+        theme.text_color = "#2E3238".to_owned();
+        theme.line_color = "#7A7F88".to_owned();
+        theme.secondary_color = "#F0F1F4".to_owned();
+        theme.tertiary_color = "#FFFFFF".to_owned();
+        theme.edge_label_background = "#F7F8F9".to_owned();
+        theme.cluster_background = "#EFEFF2".to_owned();
+        theme.cluster_border = "#D4D7DD".to_owned();
+        theme.sequence_actor_fill = "#FFFFFF".to_owned();
+        theme.sequence_actor_border = "#BFC3CA".to_owned();
+        theme.sequence_actor_line = "#7A7F88".to_owned();
+        theme.sequence_note_fill = "#FDF1ED".to_owned();
+        theme.sequence_note_border = "#C94D33".to_owned();
+        theme.sequence_activation_fill = "#EFEFF2".to_owned();
+        theme.sequence_activation_border = "#BFC3CA".to_owned();
+        theme.pie_title_text_color = "#2E3238".to_owned();
+        theme.pie_section_text_color = "#2E3238".to_owned();
+        theme.pie_legend_text_color = "#2E3238".to_owned();
+        theme.pie_stroke_color = "#F7F8F9".to_owned();
+        theme.pie_outer_stroke_color = "#BFC3CA".to_owned();
+        theme.pie_colors = [
+            "#C94D33", "#4A789C", "#4E8A6E", "#C88A3B", "#7C5D8A", "#3E8A8C", "#B8636D", "#688749",
+            "#6F68AD", "#B37746", "#4B7994", "#8C7458",
+        ]
+        .map(str::to_owned);
+    }
+    theme
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renders_mermaid_flowchart_and_sequence_in_light_and_dark() {
+        let flowchart = "flowchart LR\n  A[Open File] --> B{Mermaid?}\n  B -->|Yes| C[Render SVG]\n  B -->|No| D[Plain Code]";
+        for dark in [false, true] {
+            let out = render_rich(&RichKey::mermaid(flowchart, dark));
+            match out {
+                RichOutput::Ready { picture, height } => {
+                    assert!(picture.width > 50.0, "expected diagram width");
+                    assert!(height > 20.0, "expected diagram height");
+                }
+                RichOutput::Failed(err) => panic!("flowchart failed (dark={dark}): {err}"),
+            }
+        }
+
+        let seq = "sequenceDiagram\n  Eli->>Cove: Open notes.md\n  Cove-->>Eli: Crisp diagram";
+        match render_rich(&RichKey::mermaid(seq, false)) {
+            RichOutput::Ready { picture, height } => {
+                assert!(picture.width > 50.0);
+                assert!(height > 20.0);
+            }
+            RichOutput::Failed(err) => panic!("sequence diagram failed: {err}"),
+        }
+    }
+
+    #[test]
+    fn broken_mermaid_returns_clean_error_instead_of_panicking() {
+        let out = render_rich(&RichKey::mermaid("not_a_diagram ??? !!! {{{", false));
+        assert!(matches!(out, RichOutput::Failed(_)), "{out:?}");
+    }
+
+    #[test]
+    fn renders_display_latex_equations_and_matrices() {
+        let cases = [
+            r"E = mc^2",
+            r"\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}",
+            r"x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}",
+            r"\begin{pmatrix} a & b \\ c & d \end{pmatrix}",
+        ];
+        for expr in cases {
+            for dark in [false, true] {
+                let out = render_rich(&RichKey::math(expr, dark, 16));
+                match out {
+                    RichOutput::Ready { picture, height } => {
+                        assert!(picture.width > 10.0, "expr={expr}");
+                        assert!(height > 8.0, "expr={expr}");
+                    }
+                    RichOutput::Failed(err) => {
+                        panic!("math failed for {expr} (dark={dark}): {err}")
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn latex_fence_keeps_document_preambles_as_code() {
+        assert!(is_math_fence(Some("math"), r"\sum_{i=1}^n i"));
+        assert!(is_math_fence(Some("katex"), r"a^2 + b^2 = c^2"));
+        assert!(is_math_fence(Some("latex"), r"\frac{1}{2}"));
+        assert!(!is_math_fence(
+            Some("latex"),
+            "\\documentclass{article}\n\\begin{document}\nHi\n\\end{document}"
+        ));
+        assert!(!is_math_fence(Some("rust"), "let x = 1;"));
+    }
+}

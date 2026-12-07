@@ -420,6 +420,11 @@ pub enum EditMessage {
     FinishCircleErase,
     ToggleNoteColors,
     NoteColor(Rgb),
+    SetNoteColor {
+        page: usize,
+        id: String,
+        color: Rgb,
+    },
     NoteTitle(String),
     NoteTitleAction(text_editor::Action),
     #[cfg(target_os = "macos")]
@@ -1747,7 +1752,7 @@ impl PdfViewer {
             else {
                 continue;
             };
-            let quads: Vec<Quad> = text.highlight(range).into_iter().map(Quad::from).collect();
+            let quads: Vec<Quad> = text.highlight_quads(range);
             if quads.is_empty() {
                 continue;
             }
@@ -1841,6 +1846,33 @@ impl PdfViewer {
 
     /// Opens the text of a note or text box for typing. Returns whether
     /// the annotation has text to edit.
+    /// Immediately applies a new colour to a single note annotation as one
+    /// undoable document edit (keeping contents, title and position intact).
+    pub(in crate::pdf) fn set_note_color_loaded(
+        &mut self,
+        page: usize,
+        before: Annotation,
+        color: Rgb,
+    ) -> Task<PdfMessage> {
+        if before.kind != Kind::Note {
+            return Task::none();
+        }
+        if let Some(edit) = self
+            .edit
+            .text
+            .as_mut()
+            .filter(|e| e.page == page && e.annotation.id == before.id)
+        {
+            edit.annotation.style.color = Some(color);
+        }
+        if before.style.color == Some(color) {
+            return Task::none();
+        }
+        let mut after = before.clone();
+        after.style.color = Some(color);
+        self.change(page, before, after, None, None)
+    }
+
     pub(in crate::pdf) fn open_text(&mut self, page: usize, annotation: &Annotation) -> bool {
         if !matches!(annotation.kind, Kind::FreeText | Kind::Note) {
             return false;
@@ -2055,9 +2087,14 @@ impl PdfViewer {
             content: content.clone(),
             removed: None,
         });
+        let auto_select = open_text
+            || (!matches!(
+                annotation.kind,
+                Kind::Ink(_) | Kind::Markup { .. } | Kind::Redact
+            ) && self.edit.tool == Tool::Select);
         let sent = Sent {
             entry: Some(entry),
-            select: Some(annotation.id.clone()),
+            select: auto_select.then(|| annotation.id.clone()),
             open_text,
             ..Sent::plain(self)
         };
@@ -2235,6 +2272,11 @@ impl PdfViewer {
         // field or a typed note is selected and copied as it now reads.
         self.texts.remove(&page);
         self.texts_requested.remove(&page);
+        self.native_texts.remove(&page);
+        self.ocr_pages.remove(&page);
+        self.ocr_attempted.remove(&page);
+        self.ocr_in_flight.remove(&page);
+        self.ocr_manual_waiting.remove(&page);
         self.markup.insert(page, snapshot.markup);
         if let Some(id) = sent.select {
             self.edit.selected = Some((page, id.clone()));
@@ -2495,12 +2537,11 @@ impl PdfViewer {
                 if let Tool::Highlight(style) = tool
                     && self.selection.is_some()
                 {
-                    // Highlighting a selection applies right away.
-                    self.edit.tool = Tool::Select;
+                    // Highlighting a selection applies right away while keeping
+                    // the chosen highlight tool sticky for further passes.
                     return Task::batch([commit, self.highlight_selection(style)]);
                 }
                 if tool == Tool::Redact && self.selection.is_some() {
-                    self.edit.tool = Tool::Select;
                     return Task::batch([commit, self.redact_selection()]);
                 }
                 if tool != Tool::Select {
@@ -2651,6 +2692,13 @@ impl PdfViewer {
                     }
                 }
                 Task::none()
+            }
+            EditMessage::SetNoteColor { page, id, color } => {
+                if let Some(before) = self.annotation(page, &id).cloned() {
+                    self.set_note_color_loaded(page, before, color)
+                } else {
+                    Task::none()
+                }
             }
             EditMessage::NoteTitle(title) => {
                 if let Some(edit) = self

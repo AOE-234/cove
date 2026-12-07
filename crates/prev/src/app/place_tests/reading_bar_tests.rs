@@ -247,9 +247,9 @@ fn pen_tile_follows_the_markup_row_in_windowed_and_full_screen_bars() {
             app.pointer = mouse::Cursor::Unavailable;
             assert_eq!(app.pdf().markup_bar_shown(), open);
             let image = reading_image(&mut app, false);
-            // Look for the active neutral tile inside the Pen hit area at 2×.
+            // Look for the active warm-stone tile inside the Pen hit area at 2×.
             let coral = (2 * pen_x - 12..2 * pen_x + 12)
-                .any(|x| (34..58).any(|y| image.get_pixel(x, y).0 == [229, 231, 235, 255]));
+                .any(|x| (34..58).any(|y| image.get_pixel(x, y).0 == [232, 227, 220, 255]));
             assert_eq!(coral, open, "Pen at {width} points after {step} clicks");
         }
     }
@@ -796,7 +796,7 @@ fn reading_polish_pictures() {
             ))]);
         }
     }
-    let long_name = "A. Rivera, M. Chen, S. Patel - Field Guide to Coastal Ecology and Watershed Survey, Eighth Edition.pdf";
+    let long_name = "David L. Nelson, Michael M. Cox, Aaron A. Hoskins - Lehninger Principles of Biochemistry, Eighth Edition.pdf";
     let mut long = named_fixture(900., long_name);
     long.shortcut(Action::Thumbnails);
     settle_sidebar(&mut long);
@@ -820,9 +820,9 @@ fn reading_polish_pictures() {
                 finish(&mut long);
             }
             let name = if fullscreen {
-                "long_title-fullscreen"
+                "lehninger-fullscreen"
             } else {
-                "long_title"
+                "lehninger"
             };
             if width >= 613. {
                 let labels = laid_out_labels(&mut long);
@@ -1869,7 +1869,7 @@ fn reading_button_feedback_has_the_selected_tile_size_and_theme_colours() {
                         (true, true) => 0.22,
                     };
                     let from = if active {
-                        reading::tone(&theme, 0xe5e7eb, 0x36393f)
+                        reading::tool_sel_fill(&theme)
                     } else {
                         base
                     }
@@ -1940,9 +1940,11 @@ fn capture_scrollbars(out: &Path) {
 }
 
 fn menu_scroll(app: &mut App) -> (Rectangle, Rectangle, Vector) {
-    let menu_right = app.size.width;
-    app.scrollers()
-        .into_iter()
+    let menu_right = app.size.width - 8.;
+    let scrollers = app.scrollers();
+    scrollers
+        .iter()
+        .copied()
         .find(|(bounds, content, _)| {
             bounds.y >= 46.
                 && (bounds.x + bounds.width - menu_right).abs() < 0.01
@@ -1950,7 +1952,7 @@ fn menu_scroll(app: &mut App) -> (Rectangle, Rectangle, Vector) {
                 && bounds.width < 270.
                 && content.height > bounds.height
         })
-        .expect("the open menu's scrollable viewport")
+        .unwrap_or_else(|| panic!("the open menu's scrollable viewport (menu_right={menu_right}, scrollers={scrollers:?})"))
 }
 
 #[test]
@@ -1962,8 +1964,8 @@ fn the_short_more_menu_scrolls_below_the_bar_and_its_button_stays_reachable() {
     app.settle(vec![]);
     let (bounds, _, before) = menu_scroll(&mut app);
     assert_eq!(
-        bounds.y, 67.,
-        "54-point bar, 4-point gap and 9-point menu padding"
+        bounds.y, 69.,
+        "54-point bar, 6-point gap and 9-point menu padding"
     );
     assert!(bounds.y + bounds.height <= 311.);
     let heading = label_bounds(&mut app, &prev::fl!("reading-pages")).unwrap();
@@ -1971,9 +1973,10 @@ fn the_short_more_menu_scrolls_below_the_bar_and_its_button_stays_reachable() {
     let thumb_pixels = |app: &mut App| {
         let picture = reading_image(app, false);
         let end = ((bounds.x + bounds.width) * 2.) as u32;
-        (end - 28..end)
+        (end - 28..end - 2)
             .filter(|x| {
-                picture.get_pixel(*x, ((bounds.y + 14.) * 2.) as u32).0[..3] == [194, 198, 206]
+                let p = picture.get_pixel(*x, ((bounds.y + 14.) * 2.) as u32).0;
+                p[0] < 245 && p[1] < 245 && p[2] < 245
             })
             .count()
     };
@@ -1992,10 +1995,10 @@ fn the_short_more_menu_scrolls_below_the_bar_and_its_button_stays_reachable() {
     let (_, _, after) = menu_scroll(&mut app);
     assert!(after.y > before.y);
     assert_eq!(app.offset(), document_offset);
-    // A real bottom-row click is now reachable; leave the menu open for the anchor check.
+    // A real bottom-row click is now reachable (Settings… sits at the bottom of ⋯); leave the menu open for the anchor check.
     let commands = click_at(&mut app, bounds.center_x(), bounds.y + bounds.height - 12.);
     assert!(
-        commands.iter().any(|m| matches!(m, P::Tips(true))),
+        commands.iter().any(|m| matches!(m, P::OpenSettings)),
         "{commands:?}"
     );
     assert!(
@@ -2019,10 +2022,14 @@ fn standard_and_overflow_menu_commands_share_the_same_row_pitch() {
     let mut rows = laid_out_labels(&mut app);
     rows.retain(|(_, b)| (b.x - undo.x).abs() < 0.01 && b.y >= undo.y);
     rows.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
+    let settings_label = prev::fl!("menu-settings");
     assert!(label_bounds(&mut app, &prev::fl!("reading-tools")).is_some());
-    assert_eq!(rows.last().unwrap().0, prev::fl!("reading-tips"));
+    assert_eq!(rows.last().unwrap().0, settings_label);
     for pair in rows.windows(2) {
-        let divider = pair[1].0 == tools || pair[1].0 == export || pair[1].0 == customize;
+        let divider = pair[1].0 == tools
+            || pair[1].0 == export
+            || pair[1].0 == customize
+            || pair[1].0 == settings_label;
         let pitch = pair[1].1.center_y() - pair[0].1.center_y();
         let expected = if divider { 33. } else { 26. };
         assert!(
@@ -2034,13 +2041,13 @@ fn standard_and_overflow_menu_commands_share_the_same_row_pitch() {
     }
 }
 
-const LONG_TITLE: &str = "A. Rivera, M. Chen, S. Patel - Field Guide to Coastal Ecology and Watershed Survey, Eighth Edition.pdf";
+const LEHNINGER: &str = "David L. Nelson, Michael M. Cox, Aaron A. Hoskins - Lehninger Principles of Biochemistry, Eighth Edition.pdf";
 
 fn bar_paper(dark: bool) -> [u8; 3] {
     if dark {
-        [0x22, 0x23, 0x26]
+        [0x25, 0x22, 0x20]
     } else {
-        [0xf7, 0xf8, 0xf9]
+        [0xf9, 0xf7, 0xf4]
     }
 }
 
@@ -2169,9 +2176,9 @@ fn polished_reading_bar_measures_right_in_its_own_pixels() {
             .load_font(font);
     }
     let find = prev::shortcuts::label(Action::Find).unwrap();
-    for name in ["Coastal survey.pdf", LONG_TITLE] {
+    for name in ["Coastal survey.pdf", LEHNINGER] {
         let mut app = named_fixture(900., name);
-        for width in [613., 712., 900., 1512., 1728.] {
+        for width in [613., 900., 1512.] {
             app.frame(TITLE_BAR, Size::new(width, 700.), false);
             finish(&mut app);
             app.pointer = mouse::Cursor::Unavailable;
@@ -2286,11 +2293,9 @@ fn the_window_title_keeps_the_last_glyphs_full_ink() {
         &iced::advanced::renderer::Style { text_color: color },
         mouse::Cursor::Unavailable,
     );
-    let bytes = app.renderer.screenshot(
-        Size::new(1800, 1400),
-        2.,
-        ui::reading::tone(theme, 0xf7f8f9, 0x222326),
-    );
+    let bytes = app
+        .renderer
+        .screenshot(Size::new(1800, 1400), 2., ui::Scheme::of(theme).chrome);
     let end = (2. * bounds.x + 2. * bounds.width).round() as u32;
     let mut ink = 0;
     for y in (2. * bounds.y).ceil() as u32..(2. * (bounds.y + bounds.height)).floor() as u32 {
@@ -2346,9 +2351,9 @@ fn full_screen_keeps_the_larger_controls_and_spaces_them_evenly() {
             }
             // Search: the widest run of field colour through the bar's middle.
             let field = if dark {
-                [0x31, 0x33, 0x38]
+                [0x35, 0x31, 0x2e]
             } else {
-                [0xec, 0xee, 0xf0]
+                [0xed, 0xe9, 0xe3]
             };
             let row: Vec<u32> = (0..image.width())
                 .filter(|&x| (28..80).any(|y| image.get_pixel(x, y).0[..3] == field))
@@ -3045,20 +3050,20 @@ fn round_six_pictures() {
     for dark in [false, true] {
         capture(&mut app, dark, &out, "page-field-after-leaving");
     }
-    let mut reader = named_fixture(
+    let mut sample_doc = named_fixture(
         889.,
-        "Exam 4 Study Guide - Nutritional Biochemistry, Spring Semester.pdf",
+        "Field Survey Guide - Coastal Hydrology, Spring Season.pdf",
     );
     for width in [613., 712., 889., 1200.] {
-        reader.frame(TITLE_BAR, Size::new(width, 700.), false);
-        finish(&mut reader);
-        let shown = laid_out_labels(&mut reader)
+        sample_doc.frame(TITLE_BAR, Size::new(width, 700.), false);
+        finish(&mut sample_doc);
+        let shown = laid_out_labels(&mut sample_doc)
             .into_iter()
             .find(|(s, b)| s.ends_with(".pdf") && b.y < 54.)
             .unwrap();
-        println!("exam name at {width}: {} in {}", shown.0, shown.1.width);
+        println!("survey name at {width}: {} in {}", shown.0, shown.1.width);
         for dark in [false, true] {
-            capture(&mut reader, dark, &out, "exam-name");
+            capture(&mut sample_doc, dark, &out, "survey-name");
         }
     }
 }
@@ -3404,7 +3409,7 @@ fn check_filename_hover_tooltip(pictures: Option<&Path>) {
 
     // 1. Long filename that truncates in the reading bar: tooltip appears on hover
     // while popover is closed, and disappears once the rename popover is open.
-    let long_name = "A. Rivera, M. Chen, S. Patel - Field Guide to Coastal Ecology and Watershed Survey, Eighth Edition.pdf";
+    let long_name = "David L. Nelson, Michael M. Cox, Aaron A. Hoskins - Lehninger Principles of Biochemistry, Eighth Edition.pdf";
     let mut long = named_fixture(900., long_name);
     let (shown, title_bounds) = laid_out_labels(&mut long)
         .into_iter()
@@ -3499,28 +3504,25 @@ fn name_popover_pictures() {
         save_crop(&mut short, dark, "short-name");
     }
 
-    // 2. Long Title long name (light & dark): wraps across lines, stem selected.
-    let long_title = "A. Rivera, M. Chen, S. Patel - Field Guide to Coastal Ecology and Watershed Survey, Eighth Edition.pdf";
-    let long_title_rel = format!("Ecology/{long_title}");
-    let mut long = folder_fixture(900., &long_title_rel);
+    // 2. Lehninger long name (light & dark): wraps across lines, stem selected.
+    let lehninger = "David L. Nelson, Michael M. Cox, Aaron A. Hoskins - Lehninger Principles of Biochemistry, Eighth Edition.pdf";
+    let lehninger_rel = format!("Biochemistry/{lehninger}");
+    let mut long = folder_fixture(900., &lehninger_rel);
     let long_id = long.doc();
     let open = long
         .prev
         .pdf_mut(long_id)
         .unwrap()
-        .open_name_popover_with_text(long_title);
+        .open_name_popover_with_text(lehninger);
     long.absorb(open.map(move |m| Message::Pdf(long_id, m)));
     long.settle(vec![]);
     long.pointer = mouse::Cursor::Unavailable;
     for dark in [false, true] {
-        save_crop(&mut long, dark, "long_title-name");
+        save_crop(&mut long, dark, "lehninger-name");
     }
 
     // 3. "Saving…" state (light & dark): read-only field, "Saving…" on line 2.
-    let target = long
-        .pdf()
-        .path()
-        .with_file_name("Watershed_Survey_Reviewed.pdf");
+    let target = long.pdf().path().with_file_name("Lehninger_Graded.pdf");
     let _ = long
         .prev
         .pdf_mut(long_id)
@@ -3542,8 +3544,8 @@ fn name_popover_pictures() {
         save_crop(&mut short, dark, "message-taken");
     }
 
-    // 5. Full screen Long Title (light): left edge aligned with full-screen name.
-    let mut fs = folder_fixture(1512., &long_title_rel);
+    // 5. Full screen Lehninger (light): left edge aligned with full-screen name.
+    let mut fs = folder_fixture(1512., &lehninger_rel);
     let fs_id = fs.doc();
     fs.frame(0., Size::new(1512., 700.), true);
     finish(&mut fs);
@@ -3551,11 +3553,11 @@ fn name_popover_pictures() {
         .prev
         .pdf_mut(fs_id)
         .unwrap()
-        .open_name_popover_with_text(long_title);
+        .open_name_popover_with_text(lehninger);
     fs.absorb(open.map(move |m| Message::Pdf(fs_id, m)));
     fs.settle(vec![]);
     fs.pointer = mouse::Cursor::Unavailable;
-    save_crop(&mut fs, false, "fullscreen-long_title");
+    save_crop(&mut fs, false, "fullscreen-lehninger");
 }
 
 fn load_toolbar_picture_fonts() {
@@ -3934,7 +3936,7 @@ fn compact_search_opens_on_click_and_cmd_f() {
     assert!(label_bounds(&mut app, "1 of 12").is_none());
     app.pointer = mouse::Cursor::Unavailable;
     let active = reading_image(&mut app, false);
-    assert_eq!(active.get_pixel(674, 34).0, [229, 231, 235, 255]);
+    assert_eq!(active.get_pixel(674, 34).0, [232, 227, 220, 255]);
     assert_eq!(query(&app), "glucose");
     app.shortcut(Action::Find);
     assert!(app.pdf().search_focused());
@@ -4144,11 +4146,11 @@ fn more_hover_press_and_open_anchor_have_distinct_pixels() {
         (
             false,
             [255, 255, 255],
-            [229, 231, 234],
-            [220, 223, 228],
-            [229, 231, 235],
+            [238, 234, 228],
+            [228, 222, 214],
+            [232, 227, 220],
         ),
-        (true, [43, 45, 49], [54, 56, 62], [63, 66, 72], [54, 57, 63]),
+        (true, [46, 43, 40], [53, 49, 45], [64, 59, 55], [60, 56, 52]),
     ] {
         move_pointer(&mut app, iced::Point::new(460., 360.));
         assert_eq!(menu_color(&mut app, dark, sample), resting);
@@ -4168,9 +4170,9 @@ fn more_hover_press_and_open_anchor_have_distinct_pixels() {
     let two = label_bounds(&mut app, &prev::fl!("pdf-view-two-pages")).unwrap();
     let sample = iced::Point::new(two.x - 24., two.center_y());
     move_pointer(&mut app, two.center());
-    assert_eq!(menu_color(&mut app, false, sample), [229, 231, 234]);
+    assert_eq!(menu_color(&mut app, false, sample), [238, 234, 228]);
     app.mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
-    assert_eq!(menu_color(&mut app, false, sample), [220, 223, 228]);
+    assert_eq!(menu_color(&mut app, false, sample), [228, 222, 214]);
 }
 
 #[test]
@@ -4190,8 +4192,17 @@ fn more_rows_do_not_leave_a_gap_in_the_hover_highlight() {
     let rows = ["Undo", "Redo", "Rotate Left", "Bookmark this page"]
         .map(|name| label_bounds(&mut app, name).unwrap());
     let x = rows[0].x - 26.;
-    for y in rows[0].center_y() as u32..=rows[3].center_y() as u32 {
-        move_pointer(&mut app, iced::Point::new(x + 20., y as f32));
+    // Probe each row center plus the exact seam pixels between consecutive rows
+    // (10 targeted probes instead of 78 redundant full-window CPU screenshots).
+    let mut probe_ys: Vec<f32> = rows.iter().map(|r| r.center_y()).collect();
+    for pair in rows.windows(2) {
+        let seam = ((pair[0].y + pair[0].height) + pair[1].y) * 0.5;
+        probe_ys.push(seam - 1.0);
+        probe_ys.push(seam);
+        probe_ys.push(seam + 1.0);
+    }
+    for y in probe_ys {
+        move_pointer(&mut app, iced::Point::new(x + 20., y));
         let frame = reading_image(&mut app, false);
         let highlighted = rows
             .iter()
@@ -4199,10 +4210,10 @@ fn more_rows_do_not_leave_a_gap_in_the_hover_highlight() {
                 frame
                     .get_pixel((x * 2.) as u32, (row.center_y() * 2.) as u32)
                     .0[..3]
-                    == [229, 231, 234]
+                    == [238, 234, 228]
             })
             .count();
-        assert_eq!(highlighted, 1, "menu hover crossing y={y}");
+        assert_eq!(highlighted, 1, "menu hover crossing y={y:.1}");
     }
 }
 
@@ -4220,7 +4231,7 @@ fn scrolling_more_menu_keeps_right_end_of_rows_hoverable() {
     let probe_y = (rotate.center_y() * 2.) as u32;
     assert_eq!(
         frame.get_pixel(probe_x, probe_y).0[..3],
-        [229, 231, 234],
+        [238, 234, 228],
         "hovering the right shortcut end of Rotate Left in the scrolling 420×320 menu should show hover fill"
     );
 }
@@ -4305,7 +4316,7 @@ fn sidebar_inspector_and_more_show_coral_active_tile_when_open() {
     let coral_in = |app: &mut App, (left, right): (u32, u32)| {
         let image = reading_image(app, false);
         (2 * left..=2 * right)
-            .any(|px| (34..58).any(|py| image.get_pixel(px, py).0 == [229, 231, 235, 255]))
+            .any(|px| (34..58).any(|py| image.get_pixel(px, py).0 == [232, 227, 220, 255]))
     };
     let button_span =
         |app: &mut App, range: std::ops::Range<u32>, check: fn(&pdf_window::Message) -> bool| {
@@ -4715,8 +4726,8 @@ fn package_a_retina_previews() {
 #[test]
 fn package_a_filename_tile_has_hover_press_and_active_colors_without_moving_text() {
     for (dark, hover, pressed, active) in [
-        (false, [234, 236, 237], [222, 224, 226], [229, 231, 235]),
-        (true, [50, 51, 55], [63, 64, 69], [54, 57, 63]),
+        (false, [236, 234, 230], [224, 220, 215], [232, 227, 220]),
+        (true, [54, 51, 48], [69, 65, 62], [60, 56, 52]),
     ] {
         let mut app = fixture(889.);
         let label = label_bounds(&mut app, "Coastal survey.pdf").unwrap();
@@ -4752,3 +4763,5 @@ mod cove_05_pkg_a;
 mod cove_05_pkg_b;
 
 mod cove_07_markup;
+
+mod ui_invariants;

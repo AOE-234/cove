@@ -224,7 +224,7 @@ fn markup_note_card_creates_a_cobalt_pin() {
     note_appearance(&path, &note, "Cobalt note", COBALT);
     assert_eq!(
         driver.pdf(id).unwrap().viewer().unwrap().edit.note_color(),
-        CORAL
+        Rgb::from_channels(prev_store::settings::CREAM_CORAL)
     );
     assert_eq!(
         driver.pdf(id).unwrap().viewer().unwrap().edit.tool,
@@ -425,4 +425,124 @@ fn markup_close_mid_circle_swipe_and_quit_right_after_release_both_save() {
             },
         );
     }
+}
+
+#[test]
+fn eraser_release_and_window_unfocus_both_return_to_idle_and_stop_erasing() {
+    let (_dir, path) = fixture(&[INK, NOTE]);
+    let mut driver = Driver::new();
+    let id = setup(&mut driver, &path, "ink");
+    // 1. Pixel eraser: press-drag-release, then stray Drag/hover after release must NOT erase more.
+    eraser(&mut driver, id, CircleSize::Medium);
+    sweep(&mut driver, id, (100., 110.), (100., 175.), true);
+    assert!(
+        !driver.pdf(id).unwrap().viewer().unwrap().eraser_active(),
+        "Pixel eraser must be Idle after release"
+    );
+    written(&mut driver, id, &path, |marks| {
+        marks
+            .iter()
+            .any(|a| matches!(&a.kind, Kind::Ink(paths) if paths.len() == 2))
+    });
+    // Send a Drag over the remaining left half of ink without pressing again — must do nothing!
+    let (hx, hy) = point(&driver, id, 65., 140.);
+    view(&mut driver, id, PdfMessage::Drag { x: hx, y: hy });
+    let still_two = driver
+        .pdf(id)
+        .unwrap()
+        .viewer()
+        .unwrap()
+        .annotation(0, "ink")
+        .is_some_and(|a| matches!(&a.kind, Kind::Ink(paths) if paths.len() == 2));
+    assert!(
+        still_two,
+        "Hover move after release must erase nothing more"
+    );
+
+    // 2. Focus loss mid-erase returns BOTH Pixel and Object eraser to Idle cleanly.
+    sweep(&mut driver, id, (60., 110.), (60., 175.), false);
+    assert!(driver.pdf(id).unwrap().viewer().unwrap().eraser_active());
+    #[cfg(target_os = "macos")]
+    driver.send(Message::WindowUnfocused(id));
+    #[cfg(not(target_os = "macos"))]
+    view(&mut driver, id, PdfMessage::CancelPress);
+    assert!(
+        !driver.pdf(id).unwrap().viewer().unwrap().eraser_active(),
+        "Window focus loss while erasing must return Pixel eraser to Idle"
+    );
+
+    // 3. Object eraser focus loss mid-drag returns to Idle and ignores subsequent hover Drag.
+    edit(
+        &mut driver,
+        id,
+        EditMessage::ToolSetting(ToolSetting::EraserMode(EraserMode::Object), false),
+    );
+    let (px, py) = point(&driver, id, 10., 10.);
+    view(
+        &mut driver,
+        id,
+        PdfMessage::Press {
+            x: px,
+            y: py,
+            clicks: 1,
+            link: None,
+        },
+    );
+    assert!(driver.pdf(id).unwrap().viewer().unwrap().object_erasing());
+    #[cfg(target_os = "macos")]
+    driver.send(Message::WindowUnfocused(id));
+    #[cfg(not(target_os = "macos"))]
+    view(&mut driver, id, PdfMessage::CancelPress);
+    assert!(!driver.pdf(id).unwrap().viewer().unwrap().eraser_active());
+    let (nx, ny) = point(&driver, id, 94., 140.);
+    view(&mut driver, id, PdfMessage::Drag { x: nx, y: ny });
+    assert!(
+        driver
+            .pdf(id)
+            .unwrap()
+            .viewer()
+            .unwrap()
+            .annotation(0, "note")
+            .is_some(),
+        "Hover move after focus loss must not erase Note with Object eraser"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn share_customizer_opens_inline_and_persists_order_and_hidden() {
+    let (_dir, path) = fixture(&[NOTE]);
+    let mut driver = Driver::new();
+    let id = setup(&mut driver, &path, "note");
+    driver.prev.focused = Some(id);
+    driver.send(Message::External(crate::External::Share(
+        prev::share_macos::Event::Customize,
+    )));
+    assert!(
+        driver.prev.windows[&id].share_customizer_open,
+        "Share Customize must open the inline sheet inside the owning window"
+    );
+    assert!(
+        !driver.prev.windows[&id].settings_open,
+        "Share Customize must not jump to Settings"
+    );
+    driver.send(Message::ToggleShareEntry("messages".into(), false));
+    assert!(
+        driver
+            .prev
+            .settings
+            .share_hidden
+            .iter()
+            .any(|s| s == "messages")
+    );
+    driver.send(Message::MoveShareEntry("mail".into(), -1));
+    assert_eq!(
+        driver.prev.settings.share_order.first().map(String::as_str),
+        Some("mail")
+    );
+    driver.send(Message::RestoreShareDefaults);
+    assert!(driver.prev.settings.share_hidden.is_empty());
+    assert!(driver.prev.settings.share_order.is_empty());
+    driver.send(Message::CloseShareCustomizer(id));
+    assert!(!driver.prev.windows[&id].share_customizer_open);
 }

@@ -227,6 +227,7 @@ impl WinitView {
         event: &NSEvent,
         delta: MouseScrollDelta,
         magnification: Option<f64>,
+        allows_command_zoom: bool,
     ) {
         let sample = crate::event::MacScrollSample {
             received: std::time::Instant::now(),
@@ -234,6 +235,7 @@ impl WinitView {
             magnification,
             touch_phase: unsafe { event.phase().0 },
             momentum_phase: unsafe { event.momentumPhase().0 },
+            allows_command_zoom,
             events: Vec::new(),
         };
         let timed = self.arm_display_link();
