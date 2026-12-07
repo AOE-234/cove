@@ -1702,13 +1702,13 @@
           <img class="hero-icon icon-dark" src="screenshots/cove-icon-dark.png" alt="Cove app icon, dark theme" width="88" height="88" />
           <p class="eyebrow">Free · Open source · Made for Apple Silicon Macs</p>
           <h1>The little things Preview forgot.</h1>
-          <p class="lead">One calm Mac app for PDFs, Markdown, photos and SVGs — with the real eraser, Split View and laser pointer Preview never got.</p>
+          <p class="lead">One calm Mac app for PDFs, Markdown, photos and SVGs — with the real eraser, laser pointer and warm themes Preview never got.</p>
 
           <div class="hero-actions">
             <a class="btn btn-primary" id="heroDownload" href="https://github.com/AOE-234/cove/releases/download/v0.10.0/Cove-0.10.0-arm64.dmg">Download for Mac</a>
             <a class="btn btn-secondary" href="#only">See what’s different ↓</a>
           </div>
-          <p class="hero-meta">v0.10.0 · M1–M5 · Installs in 30 seconds</p>
+          <p class="hero-meta">v0.10.0 · M1–M5 · Installs in 30 seconds · v0.11 features marked below</p>
         </div>
 
         <div class="hero-shot-wrap">
@@ -1747,7 +1747,7 @@
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M12 4v16"/></svg>
             </span>
             <span class="only-title">Split View</span>
-            <span class="only-sub">Side by side or stacked</span>
+            <span class="only-sub">Side by side · v0.11</span>
           </button>
 
           <button class="only-tile" type="button" data-jump-tab="tab-power-laser" data-jump-hash="#power-laser" data-jump-section="#superpowers">
@@ -1923,7 +1923,7 @@
             <button class="super-tab" id="tab-power-split" role="tab" aria-selected="true" aria-controls="panel-power-split" tabindex="0" type="button">
               <span class="super-tab-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M12 4v16"/></svg></span>
               <span class="super-tab-label">Split View</span>
-              <span class="badge-new">New</span>
+              <span class="badge-new">v0.11</span>
             </button>
 
             <button class="super-tab" id="tab-power-laser" role="tab" aria-selected="false" aria-controls="panel-power-laser" tabindex="-1" type="button">
@@ -1958,7 +1958,7 @@
             <div class="super-panel" id="panel-power-split" role="tabpanel" aria-labelledby="tab-power-split">
               <div class="super-head">
                 <h3>Two views, one window.</h3>
-                <p class="super-body">Compare pages side by side or top and bottom — in PDFs, Markdown, photos and SVGs.</p>
+                <p class="super-body">Compare pages side by side or top and bottom — in PDFs, Markdown, photos and SVGs. <em>Coming in v0.11.</em></p>
                 <div class="chip-row">
                   <span class="chip">Side by side</span>
                   <span class="chip">Top and bottom</span>
@@ -1977,10 +1977,10 @@
             <div class="super-panel" id="panel-power-laser" role="tabpanel" aria-labelledby="tab-power-laser" hidden>
               <div class="super-head">
                 <h3>Point without touching the page.</h3>
-                <p class="super-body">Press <strong>L</strong> for a smooth dot with a glowing trail, run from a small floating pill. Your file never changes.</p>
+                <p class="super-body">Press <strong>L</strong> for a smooth dot with a glowing trail — never edits your file. <em>Floating pill coming in v0.11.</em></p>
                 <div class="chip-row">
                   <span class="chip">Press L</span>
-                  <span class="chip">No extra toolbar</span>
+                  <span class="chip">Floating pill · v0.11</span>
                   <span class="chip">Never edits your file</span>
                 </div>
               </div>
@@ -2166,7 +2166,7 @@
 
               <tr class="group-row"><th colspan="3" scope="rowgroup">Viewing</th></tr>
               <tr>
-                <td class="feat-cell">Split View</td>
+                <td class="feat-cell">Two independently scrollable views <span class="mark-note">(v0.11)</span></td>
                 <td class="cove-cell"><span class="sr-only">Yes</span><svg class="mark-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="var(--accent)"/><path d="M7 12.5l3 3 7-7" fill="none" stroke="var(--on-accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></td>
                 <td class="preview-cell"><span class="mark-wrap"><svg class="mark-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="var(--well)" stroke="var(--control-border)" stroke-width="1.2"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7" fill="none" stroke="var(--mark-no)" stroke-width="2" stroke-linecap="round"/></svg><span class="sr-only">No</span></span></td>
               </tr>
@@ -2444,6 +2444,25 @@
       if (mqDark.addEventListener) mqDark.addEventListener('change', syncThemeUi);
       syncThemeUi();
 
+      /* Keep horizontally scrollable tab rows showing the active tab on narrow screens */
+      function revealTabHorizontally(tab) {
+        var list = tab && tab.closest('[role="tablist"]');
+        if (!list || list.scrollWidth <= list.clientWidth) return;
+        var listRect = list.getBoundingClientRect();
+        var tabRect = tab.getBoundingClientRect();
+        var pad = 16;
+        var targetLeft = list.scrollLeft;
+        if (tabRect.left < listRect.left + pad) {
+          targetLeft += tabRect.left - listRect.left - pad;
+        } else if (tabRect.right > listRect.right - pad) {
+          targetLeft += tabRect.right - listRect.right + pad;
+        }
+        targetLeft = Math.max(0, Math.min(targetLeft, list.scrollWidth - list.clientWidth));
+        if (Math.abs(targetLeft - list.scrollLeft) > 1) {
+          list.scrollTo({ left: targetLeft, behavior: mqReduced.matches ? 'auto' : 'smooth' });
+        }
+      }
+
       /* Shared tab controller for every [role="tablist"] */
       function activateTab(tab, moveFocus) {
         if (!tab) return;
@@ -2467,6 +2486,7 @@
             }
           }
         });
+        revealTabHorizontally(tab);
         if (moveFocus) tab.focus({ preventScroll: true });
       }
 
