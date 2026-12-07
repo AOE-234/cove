@@ -1,40 +1,40 @@
 {
-  "source_commit": "4bc917147f645e215b473862434634ac9a0d1439",
+  "source_commit": "076eb804ee39d68d8d76b394779d745efe6a637d",
   "ui_commit": "c6fc2e9f20e9f9d620926e81f8a4bf746f3668b1",
-  "generated_at": "2026-12-07T20:26:30.482795+00:00",
+  "generated_at": "2026-12-07T21:07:46.689030+00:00",
   "screenshots": {
     "bar-windowed-900-dark.png": {
-      "sha256": "89006df6227f7964541b59fb020875d57f54b5df82d1a49afe91a159e90c751c",
+      "sha256": "7b4a952566f418cccb382512a55ecda037621220959aca28bfb4516f00752f19",
       "width": 1920,
       "height": 1360,
       "windowed": true
     },
     "bar-windowed-900-light.png": {
-      "sha256": "c51d17c802e1856cd5bdd44779bc20831336fb98af7ebdaab5aa1db3beeef1f2",
+      "sha256": "a6a605660b0fa8b55c36d63dd66eca5b758e3af15a0305d30052f0e595331448",
       "width": 1920,
       "height": 1360,
       "windowed": true
     },
     "cove-reading-bar-hero-dark.png": {
-      "sha256": "aa26ec0f594f0d864cc83a91f2fcae479a6354a01f45e35f9767d3022af6af80",
+      "sha256": "f7940306830580e058d536fbd7b337e2f57727706267716028b82fdcbdd4927c",
       "width": 2400,
       "height": 1400,
       "windowed": true
     },
     "cove-reading-bar-hero.png": {
-      "sha256": "b8f78686bfe2d2dbd1f64203d980310a9f00e69837c4deb0c79c7bb26ab6088d",
+      "sha256": "9ac89ae4c01c7b89bdeadf076873533c45b8284a05816b219c0ee10498ab27a4",
       "width": 2400,
       "height": 1400,
       "windowed": true
     },
     "laser-pointer-dark.png": {
-      "sha256": "cff153422c7e30750f969d68ba21f3af6b352856626bea88942fab922daa0c37",
+      "sha256": "10c07541c7a7367b8bc36808ba2e37936ec741ba8081bea84c2518aa40eb2a19",
       "width": 2000,
       "height": 1360,
       "windowed": true
     },
     "laser-pointer-light.png": {
-      "sha256": "7fdfae6144cf7c00d668c22995d78803e0653a7dc688f3b442c9fea07ad484c9",
+      "sha256": "9c044f04853a7380b6c2eb98489e3c9f4460ff38ed0c68049708c519063362e1",
       "width": 2000,
       "height": 1360,
       "windowed": true
@@ -64,25 +64,25 @@
       "windowed": true
     },
     "markup-strip-dark.png": {
-      "sha256": "b751128363d2cba86dd7fa249c8f4e194470d6db3f46104595ef0619bc33a4e4",
+      "sha256": "9f75196f839cad63a07c70fca1941274bd6bf4ee40422b48fdc7262d281d00bc",
       "width": 2000,
       "height": 1360,
       "windowed": true
     },
     "markup-strip-light.png": {
-      "sha256": "f022a4c140d21701c6282ab15a5a815e1765f747c6d32a9ad3cb2487bfe7f112",
+      "sha256": "6901c7f15e6fb14aad8394427c10069edd70ff13ce432ad1024821c4a7e4831c",
       "width": 2000,
       "height": 1360,
       "windowed": true
     },
     "pen-dropdown-dark.png": {
-      "sha256": "0759f5353ad88e63536aed77e1020285f0bc558b3d005448a4d7e903ba4a7c5e",
+      "sha256": "e139429d2b67184d13e117bd39905a406f711628d3547f08bb58fbe7a92c0ce4",
       "width": 2000,
       "height": 1360,
       "windowed": true
     },
     "pen-dropdown-light.png": {
-      "sha256": "35a3e2b379238f28a6f1594e1d77b78474d5efaf8328e57d332e69e0b51370b3",
+      "sha256": "931065fc47c539bfd72ec45d98088de9a51c8e4581b863c00c84aa54927dc1c4",
       "width": 2000,
       "height": 1360,
       "windowed": true
@@ -112,13 +112,13 @@
       "windowed": true
     },
     "split-view-dark.png": {
-      "sha256": "f25b6d88b3fefe80d2c58ac6ced84cecd1e22884c921cb3edbfe7d1cc5bd9109",
+      "sha256": "348fb8ae85cce5b3e6283491db7004b8c9fe0dc8b5945be661690777b3d7d8f6",
       "width": 2400,
       "height": 1400,
       "windowed": true
     },
     "split-view-light.png": {
-      "sha256": "9da836c7b19ca5e580439735c90661e62616b477d3fc4b9cdc550b54e8c8acd1",
+      "sha256": "d52fb1f81cd613828e3c2bdb1d50782349183eec3f3e7203666fb9c9e7ae8762",
       "width": 2400,
       "height": 1400,
       "windowed": true
@@ -142,13 +142,13 @@
       "windowed": true
     },
     "two-card-drop-dark.png": {
-      "sha256": "b2823938ddc114dd6ef0ba742f7fa9cf362eee3b1af635158eaf806254b9ee16",
+      "sha256": "e69933c5875dc1aa35f688707de5eeb17faa910a79329c39f43d433bac4ee6f6",
       "width": 2000,
       "height": 1360,
       "windowed": true
     },
     "two-card-drop-light.png": {
-      "sha256": "e5e9a970c24578595a97f2d4b14e46a883167324766e83197f543593014866e4",
+      "sha256": "dea360f138b2db71a743b678a6986a6ee6a738fa9ba99d1471ac2ca255e14328",
       "width": 2000,
       "height": 1360,
       "windowed": true
