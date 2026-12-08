@@ -376,7 +376,32 @@ impl PdfViewer {
             }));
         }
         let count = self.page_count();
+        let is_rotate = matches!(sent.edit, PageEdit::Rotate { .. });
+        let had_selection = !self.selected_pages.is_empty();
+        let view_center = (
+            self.view.x + self.view.width / 2.0,
+            self.view.y + self.view.height / 2.0,
+        );
         let anchor = self.layout.hit_nearest(self.view.x, self.view.y);
+        let rotate_anchor = if is_rotate {
+            self.layout
+                .hit_nearest(view_center.0, view_center.1)
+                .map(|(page, point)| {
+                    let old_size = self.info.page_sizes[page];
+                    let fx = (point.x / old_size.width.max(1.0)).clamp(0.0, 1.0);
+                    let fy = (point.y / old_size.height.max(1.0)).clamp(0.0, 1.0);
+                    (page, fx, fy)
+                })
+        } else {
+            None
+        };
+        let rotated_visible = match &sent.edit {
+            PageEdit::Rotate { pages, .. } => {
+                let visible = self.layout.visible_pages(&self.view);
+                pages.iter().any(|page| visible.contains(page))
+            }
+            _ => false,
+        };
         let slots = slots(&sent.edit, &restructured.outcome, count);
         let changed: HashSet<usize> = changed(&sent.edit, count).into_iter().collect();
         let pending_field = self.edit.field.take();
@@ -387,8 +412,8 @@ impl PdfViewer {
             } => pages
                 .iter()
                 .filter_map(|&page| {
-                    let handle = self.previews.get(&page)?;
-                    rotate_preview_handle(handle, *quarter_turns).map(|rotated| (page, rotated))
+                    self.rotate_cached_standin(page, *quarter_turns)
+                        .map(|rotated| (page, rotated))
                 })
                 .collect(),
             _ => Vec::new(),
@@ -406,16 +431,23 @@ impl PdfViewer {
                 self.set_field(page, &edit.field, edit.value)
             });
         self.info = restructured.info;
-        let mut follow = sent
-            .select
-            .as_ref()
-            .and_then(|pages| pages.first().copied());
+        let mut follow = if is_rotate && rotated_visible {
+            None
+        } else {
+            sent.select
+                .as_ref()
+                .and_then(|pages| pages.first().copied())
+        };
         self.pinned_page = None;
         self.result_highlights.clear();
         self.selected_pages = match sent.select {
             Some(pages) => {
                 let pages = pages.into_iter().collect();
-                if self.selected_pages == pages {
+                if is_rotate && !had_selection {
+                    // Rotating the current page from the toolbar or shortcut
+                    // should not flash a phantom thumbnail selection ring.
+                    BTreeSet::new()
+                } else if self.selected_pages == pages {
                     pages // Keep an existing thumbnail selection.
                 } else {
                     self.result_highlights = pages;
@@ -456,10 +488,24 @@ impl PdfViewer {
         let follow = match follow {
             // Show the pages that moved or turned.
             Some(page) => self.go_to(page, None),
-            // Otherwise keep the page at the top of the view in view,
-            // wherever it went.
+            // Otherwise keep the reading position smoothly in view.
             None => {
-                if let Some((page, point)) = anchor
+                if let Some((old_page, fx, fy)) = rotate_anchor
+                    && let Some(&new_page) = new_of.get(&old_page)
+                    && self.mode == super::ViewMode::Continuous
+                {
+                    let size = self.info.page_sizes[new_page];
+                    let target = prev_pdf::geometry::Point::new(
+                        (fx * size.width).clamp(0.0, size.width),
+                        (fy * size.height).clamp(0.0, size.height),
+                    );
+                    if let Some((dx, dy)) = self.layout.to_document(new_page, target) {
+                        self.scroll_to(
+                            dx - self.view.width / 2.0,
+                            dy - self.view.height / 2.0,
+                        );
+                    }
+                } else if let Some((page, point)) = anchor
                     && let Some(page) = new_of.get(&page)
                 {
                     self.keep_in_view(*page, point);
@@ -474,7 +520,8 @@ impl PdfViewer {
         };
         self.requests.push(Request::Changed);
         self.requests.push(Request::PagesChanged {
-            follow_thumbnail: !matches!(sent.edit, PageEdit::Reorder(_)),
+            follow_thumbnail: !matches!(sent.edit, PageEdit::Reorder(_) | PageEdit::Rotate { .. }),
+            reload_outline: !is_rotate,
         });
         let search = if self.search.query.trim().is_empty() {
             Task::none()
@@ -566,10 +613,17 @@ impl PdfViewer {
         // Generations carry on for changed pages too, so their tiles never
         // reuse a key.
         moved(&mut self.generations, |old| new_of.get(old).copied());
+        moved(&mut self.geometry_generations, |old| new_of.get(old).copied());
         for page in changed.iter().filter_map(|old| new_of.get(old)) {
-            *self.generations.entry(*page).or_insert(0) += 2;
+            let next_gen = {
+                let entry = self.generations.entry(*page).or_insert(0);
+                *entry += 2;
+                *entry
+            };
+            self.geometry_generations.insert(*page, next_gen);
         }
-        self.markup.clear();
+        moved(&mut self.markup, keep);
+        self.edit.pending_overlays.clear();
         let mut tile_bytes = 0;
         self.tiles = std::mem::take(&mut self.tiles)
             .into_iter()
@@ -612,6 +666,101 @@ impl PdfViewer {
             .collect::<BTreeSet<usize>>();
         new_of
     }
+
+    /// Builds an immediate rotated stand-in for `page` from a sharp cached tile
+    /// when a single tile covers the whole page (avoiding the blurry 200 px
+    /// preview flash on rotation), falling back to rotating the cached preview.
+    fn rotate_cached_standin(
+        &self,
+        page: usize,
+        quarter_turns: i32,
+    ) -> Option<iced::widget::image::Handle> {
+        let size = self.info.page_sizes.get(page)?;
+        let scale = self.render_scale();
+        let (expected_w, expected_h) = prev_pdf::engine::page_pixels(*size, scale);
+        let page_gen = self.generation(page);
+        let sk = super::scale_key(scale);
+        let full_tile = self.tiles.iter().find_map(|(key, (handle, _, _))| {
+            if key.page != page
+                || key.generation != page_gen
+                || key.scale != sk
+                || key.x != 0
+                || key.y != 0
+            {
+                return None;
+            }
+            let iced::widget::image::Handle::Rgba { width, height, .. } = handle else {
+                return None;
+            };
+            (*width + 2 >= expected_w && *height + 2 >= expected_h).then_some(handle)
+        });
+        if let Some(tile) = full_tile {
+            if let Some(rotated) = rotate_preview_handle_capped(tile, quarter_turns, 1200) {
+                return Some(rotated);
+            }
+        }
+        let preview = self.previews.get(&page)?;
+        rotate_preview_handle(preview, quarter_turns)
+    }
+}
+
+/// Rotates an RGBA image handle by `quarter_turns` (clockwise), downsampling
+/// uniformly by an integer stride when its longest edge exceeds `max_edge` so
+/// crisp stand-ins rotate in ~1 ms without allocating multi-megabyte buffers.
+fn rotate_preview_handle_capped(
+    handle: &iced::widget::image::Handle,
+    quarter_turns: i32,
+    max_edge: usize,
+) -> Option<iced::widget::image::Handle> {
+    let iced::widget::image::Handle::Rgba {
+        width,
+        height,
+        pixels,
+        ..
+    } = handle
+    else {
+        return None;
+    };
+    let (w, h) = (*width as usize, *height as usize);
+    if w == 0 || h == 0 || pixels.len() < w * h * 4 {
+        return None;
+    }
+    let longest = w.max(h);
+    let stride = if longest > max_edge && max_edge > 0 {
+        longest.div_ceil(max_edge)
+    } else {
+        1
+    };
+    if stride == 1 {
+        return rotate_preview_handle(handle, quarter_turns);
+    }
+    let turns = quarter_turns.rem_euclid(4);
+    let sw = w.div_ceil(stride);
+    let sh = h.div_ceil(stride);
+    let (out_w, out_h) = if turns % 2 == 1 { (sh, sw) } else { (sw, sh) };
+    let src = pixels.as_ref();
+    let mut dst = vec![0u8; out_w * out_h * 4];
+    for sy in 0..sh {
+        let y = (sy * stride).min(h - 1);
+        for sx in 0..sw {
+            let x = (sx * stride).min(w - 1);
+            let (nx, ny) = match turns {
+                0 => (sx, sy),
+                1 => (sh - 1 - sy, sx),
+                2 => (sw - 1 - sx, sh - 1 - sy),
+                3 => (sy, sw - 1 - sx),
+                _ => unreachable!(),
+            };
+            let s = (y * w + x) * 4;
+            let d = (ny * out_w + nx) * 4;
+            dst[d..d + 4].copy_from_slice(&src[s..s + 4]);
+        }
+    }
+    Some(iced::widget::image::Handle::from_rgba(
+        out_w as u32,
+        out_h as u32,
+        dst,
+    ))
 }
 
 /// Rotates an in-memory RGBA thumbnail preview by `quarter_turns` (clockwise)

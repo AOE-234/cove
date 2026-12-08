@@ -165,11 +165,11 @@ impl Prev {
                 ui::styled(error, Type::BodyMedium).style(style::error_text),
             ));
         }
-        let version = "0.10";
+        let version = "0.11";
         let build = prev::fl!(
             "settings-version",
             version = version,
-            build = concat!("Build 10 · ", env!("COVE_BUILT_DATE"))
+            build = concat!("Build 11 · ", env!("COVE_BUILT_DATE"))
         );
         let footer = container(ui::styled(build, Type::BodySmall).style(style::on_surface_variant))
             .padding(iced::Padding {
@@ -288,30 +288,33 @@ impl Prev {
 
     #[cfg(target_os = "macos")]
     pub(super) fn share_customizer_dialog(&self, id: window::Id) -> Element<'_, Message> {
-        use iced::widget::{button, mouse_area, opaque, scrollable, text, toggler};
+        use iced::widget::{button, mouse_area, opaque, text, toggler};
         use prev::share_macos::{AppKind, customizer_entries};
         use prev::ui::reading as bar;
 
-        let entries = customizer_entries(&self.settings.share_apps, &self.settings.share_order);
+        use super::share_reorder::{ShareReorderList, ShareRow};
+
+        let fallback;
+        let entries = if !self.share_customizer_entries.is_empty() {
+            self.share_customizer_entries.as_slice()
+        } else {
+            fallback = customizer_entries(&self.settings.share_apps, &self.settings.share_order);
+            fallback.as_slice()
+        };
         let count = entries.len();
-        let mut list = column![].spacing(4);
-        for (idx, entry) in entries.into_iter().enumerate() {
+        let mut rows = Vec::with_capacity(count);
+        for (idx, entry) in entries.iter().enumerate() {
             let enabled = !self.settings.share_hidden.iter().any(|h| h == &entry.id);
             let icon_el: Element<'_, Message> = if let Some(path) = &entry.app_path {
-                let present = entry.present;
-                iced::widget::lazy((path.clone(), present), |(path, present)| {
-                    if *present && let Some(png) = prev::share_macos::app_icon_png(path) {
-                        return Element::from(
-                            iced::widget::image(iced::widget::image::Handle::from_bytes(png))
-                                .width(20)
-                                .height(20),
-                        );
-                    }
-                    Element::from(
-                        ui::icon::icon(Icon::BrokenImage, 20).style(style::on_surface_variant),
-                    )
-                })
-                .into()
+                if entry.present
+                    && let Some(handle) = prev::share_macos::app_icon_handle(path)
+                {
+                    iced::widget::image(handle).width(20).height(20).into()
+                } else {
+                    ui::icon::icon(Icon::BrokenImage, 20)
+                        .style(style::on_surface_variant)
+                        .into()
+                }
             } else {
                 let sf = entry.sf_symbol.unwrap_or("square.and.arrow.up");
                 container(bar::sf_symbol(
@@ -347,6 +350,12 @@ impl Prev {
                     style::error_text
                 }));
             }
+            let body: Element<'_, Message> = row![icon_el, label_col]
+                .spacing(8)
+                .align_y(Center)
+                .width(Fill)
+                .into();
+
             let move_up = bar::hover(
                 button(
                     container(bar::sf_symbol(
@@ -397,20 +406,8 @@ impl Prev {
                 ),
                 "Move down".to_owned(),
             );
-            let handle = container(bar::sf_symbol(
-                "line.3.horizontal",
-                Icon::Tune,
-                12.0,
-                16,
-                false,
-                bar::SymbolTint::Hint,
-            ))
-            .center_x(18)
-            .center_y(20);
-            let mut r = row![handle, icon_el, label_col, move_up, move_down]
-                .spacing(6)
-                .align_y(Center);
-            if let Some(app_path) = entry.app_path {
+            let mut ctrl_row = row![move_up, move_down].spacing(6).align_y(Center);
+            if let Some(app_path) = &entry.app_path {
                 let remove_btn = bar::hover(
                     button(
                         container(bar::sf_symbol(
@@ -428,10 +425,10 @@ impl Prev {
                     .height(24)
                     .padding(0)
                     .style(|theme, status| bar::choice_style(theme, status, false))
-                    .on_press(Message::RemoveShareApp(app_path)),
+                    .on_press(Message::RemoveShareApp(app_path.clone())),
                     prev::fl!("share-remove-app"),
                 );
-                r = r.push(remove_btn);
+                ctrl_row = ctrl_row.push(remove_btn);
             }
             let entry_id_for_toggle = entry.id.clone();
             let switch = toggler(enabled)
@@ -460,14 +457,12 @@ impl Prev {
                         text_color: None,
                     }
                 });
-            r = r.push(switch);
-            list = list.push(
-                container(r)
-                    .width(Fill)
-                    .height(40)
-                    .padding([4, 8])
-                    .align_y(Center),
-            );
+            ctrl_row = ctrl_row.push(switch);
+            rows.push(ShareRow {
+                id: entry.id.clone(),
+                body,
+                controls: ctrl_row.into(),
+            });
         }
 
         let header = column![
@@ -574,11 +569,13 @@ impl Prev {
             })
         };
 
+        let list_body: Element<'_, Message> =
+            ShareReorderList::new(rows, !self.system_animations, Message::ReorderShare).into();
         let sheet = container(
             column![
                 container(header).padding([18, 20]),
                 divider(),
-                scrollable(container(list).padding([8, 12])).height(Length::Shrink),
+                list_body,
                 divider(),
                 container(footer).padding([0, 20]),
             ]
@@ -703,6 +700,18 @@ impl Prev {
         } else {
             prev::fl!("settings-animations-reduced")
         };
+        let cove_tone_row = (colors == ColorChoice::Cove).then(|| {
+            let tone = self.settings.cove_tone;
+            let tone_btn = |label: &str, value: prev_store::settings::CoveTone| {
+                ui::button(Kind::Tonal, label)
+                    .selected(tone == value)
+                    .on_press(Message::CoveToneSelected(value))
+            };
+            component::connected(vec![
+                tone_btn("Warm Cream", prev_store::settings::CoveTone::WarmCream),
+                tone_btn("Soft Stone", prev_store::settings::CoveTone::SoftStone),
+            ])
+        });
         let content = column![
             component::connected(vec![
                 choice(
@@ -730,6 +739,7 @@ impl Prev {
             column![ui::aligned(
                 ui::styled(accent_note, Type::BodyMedium).style(style::on_surface_variant)
             ),]
+            .extend(cove_tone_row.map(Element::from))
             .extend(swatches.map(Element::from))
             .spacing(8),
             component::section(prev::fl!("settings-windows")),

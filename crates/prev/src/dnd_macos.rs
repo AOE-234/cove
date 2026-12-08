@@ -504,12 +504,17 @@ fn over_window(
                 }
                 slot.borrow().is_some()
             });
-            if has_chosen && dragging_info_for(surface).file_count == 0 {
+            // Only probe `payload_info` once per drag surface (`Phase::Entered`
+            // or lazy first `Updated` when `CHOSEN` was empty) so 120 Hz mouse
+            // updates never re-query `NSPasteboard` or `NSURL::filePathURL()`.
+            let already_probed = SURFACE_DRAGS
+                .read()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .as_ref()
+                .is_some_and(|map| map.contains_key(&surface));
+            if has_chosen && !already_probed {
                 let chosen = CHOSEN.with(|slot| slot.borrow().clone());
-                let drag_info = payload_info(&pasteboard, chosen.as_deref());
-                if drag_info.file_count > 0 {
-                    set_surface_drag(surface, drag_info);
-                }
+                set_surface_drag(surface, payload_info(&pasteboard, chosen.as_deref()));
             }
             let (x, y) = local(window, info);
             emit(DragEvent::Moved { surface, x, y });
@@ -1004,6 +1009,24 @@ pub fn start_drag(drag: Drag) -> bool {
             })
         }
     });
+    let file_icon = if picture.is_none() {
+        drag.data
+            .iter()
+            .filter(|(mime, _)| mime == URI_LIST_MIME)
+            .flat_map(|(_, bytes)| crate::dnd::parse_uri_list(&String::from_utf8_lossy(bytes)))
+            .find_map(|uri| {
+                let url = NSURL::URLWithString(&NSString::from_str(&uri))?;
+                if !url.isFileURL() {
+                    return None;
+                }
+                let path = url.path()?;
+                let icon = objc2_app_kit::NSWorkspace::sharedWorkspace().iconForFile(&path);
+                icon.setSize(NSSize::new(48.0, 48.0));
+                Some(icon)
+            })
+    } else {
+        None
+    };
     let dragging: Vec<Retained<NSDraggingItem>> = items
         .iter()
         .enumerate()
@@ -1012,8 +1035,8 @@ pub fn start_drag(drag: Drag) -> bool {
                 NSDraggingItem::alloc(),
                 ProtocolObject::from_ref(&**item),
             );
-            let (frame, contents) = match &picture {
-                Some(picture) if index == 0 => {
+            let (frame, contents) = match (&picture, &file_icon) {
+                (Some(picture), _) if index == 0 => {
                     let size = picture.image.size();
                     let (hot_x, hot_y) = picture.hotspot;
                     let y = if view.isFlipped() {
@@ -1024,6 +1047,18 @@ pub fn start_drag(drag: Drag) -> bool {
                     (
                         NSRect::new(NSPoint::new(point.x - hot_x, y), size),
                         Some(&*picture.image as &AnyObject),
+                    )
+                }
+                (None, Some(icon)) if index == 0 => {
+                    let size = icon.size();
+                    let y = if view.isFlipped() {
+                        point.y - size.height / 2.0
+                    } else {
+                        point.y - size.height / 2.0
+                    };
+                    (
+                        NSRect::new(NSPoint::new(point.x - size.width / 2.0, y), size),
+                        Some(&**icon as &AnyObject),
                     )
                 }
                 _ => (NSRect::new(point, NSSize::new(1.0, 1.0)), None),

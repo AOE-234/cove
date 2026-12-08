@@ -74,7 +74,8 @@ pub struct State {
     font_id: Id,
     pub more: bool,
     pub search: bool,
-    outline: bool,
+    pub(super) outline: bool,
+    pub(super) outline_dirty: bool,
     pub outline_overlay: bool,
     narrow: std::cell::Cell<bool>,
     pub name: Option<Name>,
@@ -88,6 +89,7 @@ pub struct State {
     pub context_rich: Option<(String, super::rich::RichKind, Option<usize>)>,
     pub context_word: bool,
     pending_word_context: bool,
+    context_cleared_selection: Option<Selection>,
     pub selection: Option<Selection>,
     pub hovered_link: Option<(usize, String)>,
     pub pan_mode: bool,
@@ -113,6 +115,7 @@ impl Default for State {
             more: false,
             search: false,
             outline: false,
+            outline_dirty: false,
             outline_overlay: false,
             narrow: std::cell::Cell::new(false),
             name: None,
@@ -126,6 +129,7 @@ impl Default for State {
             context_rich: None,
             context_word: false,
             pending_word_context: false,
+            context_cleared_selection: None,
             selection: None,
             hovered_link: None,
             pan_mode: false,
@@ -159,16 +163,25 @@ struct Layout {
     search_width: f32,
     stepper: bool,
     pan_inline: bool,
+    laser_inline: bool,
     assistant_inline: bool,
     forward_inline: bool,
     share_inline: bool,
     name_width: f32,
 }
 
-fn layout(width: f32, outline: bool, active_search: bool) -> Layout {
+fn layout(
+    width: f32,
+    outline: bool,
+    active_search: bool,
+    editing: bool,
+    laser_active: bool,
+) -> Layout {
     // Follows Opus Spec §4.1 exact responsive collapse breakpoints (down to 420 pt).
     let stepper = width >= 860.;
     let pan_inline = width >= 700.;
+    // Laser stays in the `…` menu by default and only appears on the bar while active.
+    let laser_inline = laser_active && !editing && width >= 520.;
     let assistant_inline = width >= 660.;
     let forward_inline = width >= 560.;
     let share_inline = width >= 480.;
@@ -176,6 +189,7 @@ fn layout(width: f32, outline: bool, active_search: bool) -> Layout {
     let lead = if outline { doc::LEADING } else { 0. };
     let history_w = BACK_BTN + if forward_inline { BACK_BTN } else { 0. } + 6.;
     let right_tools = (if pan_inline { POINTER_SLOT } else { 0. })
+        + (if laser_inline { doc::PITCH } else { 0. })
         + doc::PITCH // Pen always stays on the bar
         + (if assistant_inline { doc::PITCH } else { 0. })
         + (if share_inline { doc::PITCH } else { 0. })
@@ -205,6 +219,7 @@ fn layout(width: f32, outline: bool, active_search: bool) -> Layout {
         search_width,
         stepper,
         pan_inline,
+        laser_inline,
         assistant_inline,
         forward_inline,
         share_inline,
@@ -213,7 +228,7 @@ fn layout(width: f32, outline: bool, active_search: bool) -> Layout {
 }
 
 impl MarkdownWindow {
-    pub fn scroll_key(&self, key: &Key, modifiers: Modifiers) -> Option<Task<Message>> {
+    pub fn scroll_key(&mut self, key: &Key, modifiers: Modifiers) -> Option<Task<Message>> {
         #[cfg(target_os = "macos")]
         if modifiers.control()
             && modifiers.logo()
@@ -231,6 +246,28 @@ impl MarkdownWindow {
             || self.chrome.tips
         {
             return None;
+        }
+        if !modifiers.shift()
+            && !self.chrome.search
+            && self.chrome.font_draft.is_none()
+            && !self.chrome.more
+            && self.chrome.context.is_none()
+            && self.chrome.history_menu.is_none()
+        {
+            match key.as_ref() {
+                Key::Character(ch) if ch.eq_ignore_ascii_case("v") => {
+                    return Some(self.update(Message::SetPanMode(false)));
+                }
+                Key::Character(ch) if ch.eq_ignore_ascii_case("m") => {
+                    return Some(self.update(Message::SetPanMode(true)));
+                }
+                Key::Character(ch) if ch.eq_ignore_ascii_case("l") => {
+                    return Some(self.update(Message::Laser(
+                        crate::pdf::window::laser::Event::Toggle,
+                    )));
+                }
+                _ => {}
+            }
         }
         let page = (self.geometry.viewport - 32.).max(160.);
         let by = match key {
@@ -325,6 +362,7 @@ impl MarkdownWindow {
         if self.chrome.outline {
             let anchor = self.geometry.anchor();
             self.chrome.outline = false;
+            self.chrome.outline_dirty = true;
             return self.restore(anchor);
         }
         Task::none()
@@ -362,6 +400,8 @@ impl MarkdownWindow {
             }
             Message::More(open) => {
                 self.chrome.more = open;
+                self.open_menu.close();
+                self.split_menu.close();
                 self.chrome.name = None;
                 self.chrome.context = None;
                 if open {
@@ -377,6 +417,7 @@ impl MarkdownWindow {
                 } else {
                     let anchor = self.geometry.anchor();
                     self.chrome.outline = !self.chrome.outline;
+                    self.chrome.outline_dirty = true;
                     self.chrome.outline_overlay = false;
                     self.restore(anchor)
                 }
@@ -483,13 +524,19 @@ impl MarkdownWindow {
                     if self.chrome.pending_word_context {
                         self.chrome.pending_word_context = false;
                         self.chrome.context_word = true;
+                        self.chrome.context_cleared_selection = None;
                     } else {
                         self.chrome.context_word = false;
-                        self.chrome.selection = None;
+                        // Hold any cleared selection briefly so a paired
+                        // `RightClickWord` emitted by the inner text widget on
+                        // the same right-click can restore it when the click
+                        // landed inside that highlighted phrase.
+                        self.chrome.context_cleared_selection = self.chrome.selection.take();
                     }
                 } else {
                     self.chrome.context_word = false;
                     self.chrome.pending_word_context = false;
+                    self.chrome.context_cleared_selection = None;
                 }
                 self.chrome.context = point;
                 self.chrome.context_link = None;
@@ -502,11 +549,25 @@ impl MarkdownWindow {
                 offset,
                 plain,
             } => {
-                if let Some(existing) = &self.chrome.selection
+                let prior = self.chrome.selection.take().or_else(|| {
+                    self.chrome
+                        .context
+                        .is_some()
+                        .then(|| self.chrome.context_cleared_selection.take())
+                        .flatten()
+                });
+                self.chrome.context_cleared_selection = None;
+                if let Some(existing) = prior
                     && existing.block == block
-                    && existing.range.contains(&offset)
+                    && (existing.range.contains(&offset)
+                        || (offset == existing.range.end && offset > existing.range.start))
                 {
-                    self.chrome.pending_word_context = true;
+                    self.chrome.selection = Some(existing);
+                    if self.chrome.context.is_some() {
+                        self.chrome.context_word = true;
+                    } else {
+                        self.chrome.pending_word_context = true;
+                    }
                     return Task::none();
                 }
                 if let Some(range) = word_range_at(&plain, offset)
@@ -518,7 +579,11 @@ impl MarkdownWindow {
                         range,
                         text: word.to_owned(),
                     });
-                    self.chrome.pending_word_context = true;
+                    if self.chrome.context.is_some() {
+                        self.chrome.context_word = true;
+                    } else {
+                        self.chrome.pending_word_context = true;
+                    }
                 }
                 Task::none()
             }
@@ -536,6 +601,7 @@ impl MarkdownWindow {
                 Task::none()
             }
             Message::TogglePan => {
+                self.laser.deactivate();
                 self.chrome.pan_mode = !self.chrome.pan_mode;
                 self.chrome.more = false;
                 if self.chrome.pan_mode {
@@ -544,6 +610,7 @@ impl MarkdownWindow {
                 Task::none()
             }
             Message::SetPanMode(pan) => {
+                self.laser.deactivate();
                 self.chrome.pan_mode = pan;
                 self.chrome.more = false;
                 if pan {
@@ -596,6 +663,7 @@ impl MarkdownWindow {
             }
             Message::TextSelected(selection) => {
                 self.chrome.selection = selection;
+                self.chrome.context_cleared_selection = None;
                 self.chrome.pill_dismissed = false;
                 self.chrome.pill_copied = false;
                 Task::none()
@@ -758,7 +826,13 @@ impl MarkdownWindow {
 
     pub(super) fn toolbar(&self, width: f32, tabs: bool) -> Element<'_, Message> {
         let has_headings = self.headings().next().is_some();
-        let layout = layout(width, has_headings, !self.query.is_empty());
+        let layout = layout(
+            width,
+            has_headings,
+            !self.query.is_empty(),
+            self.edit.active,
+            self.laser.active,
+        );
         let narrow = width < OUTLINE_MIN;
         self.chrome.narrow.set(narrow);
         let leading = has_headings.then(|| {
@@ -786,6 +860,7 @@ impl MarkdownWindow {
             doc::subtitle(subtitle_text),
             room,
             Message::Name(self.chrome.name.is_none()),
+            Some(Message::DragTitle),
             self.chrome.name.is_some(),
         );
         let name: Element<'_, Message> = if self.edit.is_dirty() {
@@ -798,7 +873,7 @@ impl MarkdownWindow {
         } else {
             name
         };
-        let name = popover::anchored_popover(
+        let name = popover::anchored_popover_escape(
             name,
             self.name_panel(),
             popover::Placement::Name {
@@ -806,6 +881,7 @@ impl MarkdownWindow {
             },
             true,
             Message::Name(false),
+            Message::EscapeDismiss(Box::new(Message::Name(false))),
         );
         let can_back = !self.back.is_empty();
         let can_forward = !self.forward.is_empty();
@@ -850,7 +926,7 @@ impl MarkdownWindow {
             } else {
                 btn.into()
             };
-            popover::anchored_popover(
+            popover::anchored_popover_escape(
                 btn,
                 (self.chrome.history_menu == Some(is_back)).then(|| self.history_popover(is_back)),
                 popover::Placement::Name {
@@ -858,6 +934,7 @@ impl MarkdownWindow {
                 },
                 true,
                 Message::HistoryMenu(None),
+                Message::EscapeDismiss(Box::new(Message::HistoryMenu(None))),
             )
         };
         let back_btn = history_btn(
@@ -891,7 +968,7 @@ impl MarkdownWindow {
                 self.chrome.search,
                 doc::PITCH,
             );
-            popover::anchored_popover(
+            popover::anchored_popover_escape(
                 tool,
                 self.chrome.search.then(|| {
                     container(self.search_pill(262.))
@@ -902,6 +979,7 @@ impl MarkdownWindow {
                 popover::Placement::Search,
                 true,
                 Message::DismissSearch,
+                Message::EscapeDismiss(Box::new(Message::DismissSearch)),
             )
         } else {
             self.search_pill(layout.search_width)
@@ -913,12 +991,13 @@ impl MarkdownWindow {
             self.chrome.more,
             doc::PITCH,
         );
-        let more = popover::anchored_popover(
+        let more = popover::anchored_popover_escape(
             more,
             self.chrome.more.then(|| self.more(&layout)),
             popover::Placement::DocumentMore,
             true,
             Message::More(false),
+            Message::EscapeDismiss(Box::new(Message::More(false))),
         );
         let mut controls = doc::leading(leading).push(back_btn);
         if let Some(fwd) = forward_btn {
@@ -967,13 +1046,13 @@ impl MarkdownWindow {
                 row![
                     seg_btn(
                         Glyph::Select,
-                        crate::fl!("markup-tool-select"),
+                        format!("{}  V", crate::fl!("markup-tool-select")),
                         !self.chrome.pan_mode,
                         false
                     ),
                     seg_btn(
                         Glyph::Hand,
-                        crate::fl!("reading-move-page"),
+                        format!("{}  M", crate::fl!("reading-move-page")),
                         self.chrome.pan_mode,
                         true
                     ),
@@ -994,6 +1073,33 @@ impl MarkdownWindow {
                 .push(space().width(3))
                 .push(pointer_pill)
                 .push(space().width(3));
+        }
+        if layout.laser_inline {
+            let laser_tip = if self.laser.active {
+                crate::fl!("laser-options")
+            } else {
+                format!("{}  L", crate::fl!("laser-pointer"))
+            };
+            let laser_btn = doc::tool(
+                Glyph::Laser,
+                laser_tip,
+                Some(Message::Laser(crate::pdf::window::laser::Event::Button)),
+                self.laser.active,
+                doc::PITCH,
+            );
+            let laser_control = popover::anchored_popover_escape(
+                laser_btn,
+                self.laser.options_open.then(|| {
+                    crate::pdf::window::laser::options_card(&self.laser).map(Message::Laser)
+                }),
+                popover::Placement::AnchoredCenter { width: 236. },
+                true,
+                Message::Laser(crate::pdf::window::laser::Event::CloseOptions),
+                Message::EscapeDismiss(Box::new(Message::Laser(
+                    crate::pdf::window::laser::Event::CloseOptions,
+                ))),
+            );
+            controls = controls.push(laser_control);
         }
         let edit_key =
             crate::shortcuts::label(Action::EditMarkdown).unwrap_or_else(|| "⌥⌘E".to_owned());
@@ -1377,14 +1483,80 @@ impl MarkdownWindow {
         .padding(2)
         .style(doc::field);
         let has_text = self.has_content();
+        let split_key = crate::shortcuts::label(Action::ToggleSplitView).unwrap_or_default();
         let inspector_key = crate::shortcuts::label(Action::Inspector).unwrap_or_default();
         let export_key = crate::shortcuts::label(Action::Export).unwrap_or_default();
         let print_key = crate::shortcuts::label(Action::Print).unwrap_or_default();
         let settings_key = crate::shortcuts::label(Action::Settings).unwrap_or_default();
+        let split_on = if self.edit.active {
+            self.edit.pane == super::edit::EditPane::Split
+        } else {
+            self.split_active
+        };
+        let split_row = bar::open_menu::split_view_row(
+            &self.split_menu,
+            split_on,
+            self.split_orientation,
+            &split_key,
+            true,
+            9.,
+            Message::SplitMenu,
+        );
+        let laser_active = self.laser.active && !self.edit.active;
+        let laser_row = button(
+            row![
+                container(bar::laser_icon(
+                    15,
+                    if laser_active {
+                        bar::SymbolTint::Active
+                    } else {
+                        bar::SymbolTint::Ink
+                    },
+                ))
+                .width(15)
+                .center_x(15)
+                .center_y(15),
+                text(crate::fl!("laser-pointer"))
+                    .size(12)
+                    .wrapping(text::Wrapping::None)
+                    .style(move |t| text::Style {
+                        color: Some(if laser_active {
+                            bar::accent(t)
+                        } else {
+                            bar::ink(t)
+                        }),
+                    }),
+                space().width(Fill),
+                text("L").size(10.5).style(|t| text::Style {
+                    color: Some(doc::menu_hint(t)),
+                }),
+            ]
+            .spacing(7)
+            .height(Fill)
+            .align_y(Center),
+        )
+        .width(Fill)
+        .height(26)
+        .padding([0, 7])
+        .style(move |t, status| bar::menu_row_style(t, status, laser_active))
+        .on_press_maybe(
+            (!self.edit.active)
+                .then_some(Message::Laser(crate::pdf::window::laser::Event::Toggle)),
+        );
         doc::menu(
             items
                 .push(doc::menu_label(crate::fl!("reading-width-label")))
                 .push(width)
+                .push(doc::divider())
+                .push(split_row)
+                .push(laser_row)
+                .push(bar::open_menu::open_file_row(
+                    &self.open_menu,
+                    &self.recent_files,
+                    true,
+                    9.,
+                    Message::OpenMenu,
+                ))
                 .push(doc::divider())
                 .push(doc::menu_row(
                     Icon::Info,
@@ -1498,10 +1670,25 @@ impl MarkdownWindow {
             })
             .into()
         }));
-        let sidebar = container(scrollable(entries).height(Fill))
-            .width(OUTLINE_WIDTH)
-            .height(Fill)
-            .padding(10);
+        let sidebar = container(crate::pdf::window::reading_scroll::decorate(
+            scrollable(entries)
+                .direction(iced::widget::scrollable::Direction::Vertical(
+                    iced::widget::scrollable::Scrollbar::new()
+                        .width(3)
+                        .scroller_width(3)
+                        .margin(3),
+                ))
+                .height(Fill)
+                .style(|theme, status| {
+                    let mut st = ui::style::scrollbar(theme, status);
+                    crate::pdf::window::reading_scroll::transparent(&mut st);
+                    st
+                }),
+            crate::pdf::window::reading_scroll::Kind::Menu,
+        ))
+        .width(OUTLINE_WIDTH)
+        .height(Fill)
+        .padding(10);
         if width >= OUTLINE_MIN {
             row![sidebar.style(bar::paper), page].height(Fill).into()
         } else {
@@ -1698,6 +1885,12 @@ impl MarkdownWindow {
                     }
                     items = items.push(doc::menu_row(
                         Icon::Search,
+                        crate::fl!("pdf-search-web"),
+                        "",
+                        Some(Message::SearchWebSelected),
+                    ));
+                    items = items.push(doc::menu_row(
+                        Icon::Search,
                         format!("Search “{excerpt}”"),
                         "",
                         Some(Message::SearchSelected),
@@ -1867,7 +2060,8 @@ impl MarkdownWindow {
         .spacing(8)
         .align_y(Center);
 
-        let allow_split = width >= 900.0;
+        let allow_split = width >= 900.0
+            || self.split_orientation == prev_store::settings::SplitOrientation::Horizontal;
         let effective_pane = if !allow_split && self.edit.pane == EditPane::Split {
             EditPane::Source
         } else {
@@ -1888,12 +2082,47 @@ impl MarkdownWindow {
             segs = segs.push(seg(crate::fl!("markdown-split"), EditPane::Split));
         }
         segs = segs.push(seg(crate::fl!("markdown-preview"), EditPane::Preview));
-        let switcher = container(segs).padding(2).style(|t| {
+        let switcher_box = container(segs).padding(2).style(|t| {
             let s = ui::Scheme::of(t);
             container::Style::default()
                 .background(s.tab_well)
                 .border(iced::border::rounded(8))
         });
+        let switcher: Element<'_, Message> = if effective_pane == EditPane::Split {
+            let next = self.split_orientation.toggled();
+            let (sym, tip) = match self.split_orientation {
+                prev_store::settings::SplitOrientation::Vertical => (
+                    "rectangle.split.1x2",
+                    "Switch to Top & Bottom Split",
+                ),
+                prev_store::settings::SplitOrientation::Horizontal => (
+                    "rectangle.split.2x1",
+                    "Switch to Side by Side Split",
+                ),
+            };
+            let flip = bar::hover(
+                button(
+                    container(bar::sf_symbol(
+                        sym,
+                        Icon::TwoPager,
+                        12.0,
+                        14,
+                        false,
+                        bar::SymbolTint::Ink,
+                    ))
+                    .center(24),
+                )
+                .width(26)
+                .height(26)
+                .padding(0)
+                .on_press(Message::SetSplitOrientation(next))
+                .style(|t, status| bar::menu_row_style(t, status, false)),
+                tip.to_owned(),
+            );
+            row![switcher_box, flip].spacing(6).align_y(Center).into()
+        } else {
+            switcher_box.into()
+        };
 
         let done_btn = button(container(text(crate::fl!("reading-done")).size(12)).center_y(24))
             .height(24)
@@ -2016,7 +2245,10 @@ impl MarkdownWindow {
 
     pub(super) fn edit_body<'a>(&'a self, theme: &Theme, width: f32) -> Element<'a, Message> {
         use super::edit::{EditPane, HighlightSettings, MarkdownHighlighter, format_token};
-        let pane = if width < 900.0 && self.edit.pane == EditPane::Split {
+        let pane = if width < 900.0
+            && self.edit.pane == EditPane::Split
+            && self.split_orientation == prev_store::settings::SplitOrientation::Vertical
+        {
             EditPane::Source
         } else {
             self.edit.pane
@@ -2065,21 +2297,42 @@ impl MarkdownWindow {
                 })
         };
         if pane == EditPane::Split {
-            let half = ((width - 1.0) * 0.5).max(240.0);
-            let divider = container(space()).width(1).height(Fill).style(|t| {
-                container::Style::default().background(ui::Scheme::of(t).outline_variant)
-            });
-            row![
-                container(source_col)
-                    .width(iced::Length::FillPortion(1))
-                    .height(Fill),
-                divider,
-                container(self.document(theme, half))
-                    .width(iced::Length::FillPortion(1))
-                    .height(Fill),
-            ]
-            .height(Fill)
-            .into()
+            match self.split_orientation {
+                prev_store::settings::SplitOrientation::Vertical => {
+                    let half = ((width - 1.0) * 0.5).max(240.0);
+                    let divider = container(space()).width(1).height(Fill).style(|t| {
+                        container::Style::default().background(ui::Scheme::of(t).outline_variant)
+                    });
+                    row![
+                        container(source_col)
+                            .width(iced::Length::FillPortion(1))
+                            .height(Fill),
+                        divider,
+                        container(self.document(theme, half))
+                            .width(iced::Length::FillPortion(1))
+                            .height(Fill),
+                    ]
+                    .height(Fill)
+                    .into()
+                }
+                prev_store::settings::SplitOrientation::Horizontal => {
+                    let divider = container(space()).width(Fill).height(1).style(|t| {
+                        container::Style::default().background(ui::Scheme::of(t).outline_variant)
+                    });
+                    column![
+                        container(source_col)
+                            .width(Fill)
+                            .height(iced::Length::FillPortion(1)),
+                        divider,
+                        container(self.document(theme, width))
+                            .width(Fill)
+                            .height(iced::Length::FillPortion(1)),
+                    ]
+                    .width(Fill)
+                    .height(Fill)
+                    .into()
+                }
+            }
         } else {
             source_col.into()
         }
@@ -2316,24 +2569,38 @@ impl MarkdownWindow {
                     ]
                     .spacing(12)
                     .align_y(Center),
-                    scrollable(
-                        container(
-                            text(crate::fl!("reading-markdown-tips"))
-                                .size(13)
-                                .line_height(1.55)
-                                .style(|t| text::Style {
-                                    color: Some(bar::ink(t)),
-                                }),
+                    crate::pdf::window::reading_scroll::decorate(
+                        scrollable(
+                            container(
+                                text(crate::fl!("reading-markdown-tips"))
+                                    .size(13)
+                                    .line_height(1.55)
+                                    .style(|t| text::Style {
+                                        color: Some(bar::ink(t)),
+                                    }),
+                            )
+                            .width(Fill)
+                            .padding([12, 14])
+                            .style(|t| {
+                                container::Style::default()
+                                    .background(ui::Scheme::of(t).chrome)
+                                    .border(iced::border::rounded(10))
+                            }),
                         )
-                        .width(Fill)
-                        .padding([12, 14])
-                        .style(|t| {
-                            container::Style::default()
-                                .background(ui::Scheme::of(t).chrome)
-                                .border(iced::border::rounded(10))
+                        .direction(iced::widget::scrollable::Direction::Vertical(
+                            iced::widget::scrollable::Scrollbar::new()
+                                .width(3)
+                                .scroller_width(3)
+                                .margin(3),
+                        ))
+                        .height(iced::Length::Shrink)
+                        .style(|theme, status| {
+                            let mut st = ui::style::scrollbar(theme, status);
+                            crate::pdf::window::reading_scroll::transparent(&mut st);
+                            st
                         }),
-                    )
-                    .height(iced::Length::Shrink),
+                        crate::pdf::window::reading_scroll::Kind::Menu,
+                    ),
                     container(done).align_right(Fill),
                 ]
                 .spacing(14),

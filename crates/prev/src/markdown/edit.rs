@@ -187,10 +187,10 @@ pub fn atomic_save_markdown(
     expected_identity: Option<&FileIdentity>,
     expected_saved_text: &str,
 ) -> SaveOutcome {
-    if let Some(expected) = expected_identity
-        && expected.require_at(path).is_err()
-    {
-        return SaveOutcome::ExternalConflict;
+    if let Some(expected) = expected_identity {
+        if expected.require_at(path).is_err() {
+            return SaveOutcome::ExternalConflict;
+        }
     }
     // Belt-and-suspenders content check: catch even same-size, same-mtime edits.
     if let Ok(on_disk) = std::fs::read(path) {
@@ -347,15 +347,15 @@ impl Highlighter for MarkdownHighlighter {
                     i = end;
                     continue;
                 }
-            } else if bytes[i] == b'['
-                && let Some(close_bracket) = line[i + 1..].find("](")
-            {
-                let paren_start = i + 1 + close_bracket + 2;
-                if let Some(close_paren) = line[paren_start..].find(')') {
-                    let end = paren_start + close_paren + 1;
-                    spans.push((i..end, TokenKind::Link));
-                    i = end;
-                    continue;
+            } else if bytes[i] == b'[' {
+                if let Some(close_bracket) = line[i + 1..].find("](") {
+                    let paren_start = i + 1 + close_bracket + 2;
+                    if let Some(close_paren) = line[paren_start..].find(')') {
+                        let end = paren_start + close_paren + 1;
+                        spans.push((i..end, TokenKind::Link));
+                        i = end;
+                        continue;
+                    }
                 }
             }
             i += 1;

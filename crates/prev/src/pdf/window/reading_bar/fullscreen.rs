@@ -1,4 +1,5 @@
 //! Expanded controls for a full-screen PDF, using the actual reading column width.
+use super::customize::{FullLayout, HIDE_ORDER, Item, Placement, TargetBar, Zone};
 use super::*;
 use crate::pdf::viewer::ReadingPointer;
 
@@ -6,22 +7,17 @@ use crate::pdf::viewer::ReadingPointer;
 /// hovered halves fill the pill completely edge to edge.
 const BOX_INSET: f32 = 1.;
 const CHOICE_PADDING: f32 = 12.;
+const OUTER_PAD: f32 = 4.;
 const LAYOUT: [Glyph; 2] = [Glyph::OneColumn, Glyph::TwoPages];
 const POINTER: [Glyph; 2] = [Glyph::Select, Glyph::Hand];
-const RIGHT_BEFORE_MORE: [Glyph; 8] = [
-    Glyph::Assistant,
-    Glyph::Width,
-    Glyph::Page,
-    Glyph::RotateLeft,
-    Glyph::Rotate,
-    Glyph::Pen,
-    Glyph::Info,
-    Glyph::Share,
-];
 
-/// The narrowest and widest even gap, ink to ink.
+/// The narrowest and widest even gap in the spacious full-screen tier, ink to ink.
 const GAPS: std::ops::RangeInclusive<u8> = 28..=34;
-/// Search's clear space on each side, ink to ink, at the least.
+/// Narrowest compact full-screen gap for Larger Text MacBook displays (e.g. 16-inch at 1312 pt).
+const COMPACT_GAP_MIN: f32 = 16.;
+/// Narrowest clear space on each side of Search in the compact full-screen tier.
+const COMPACT_SEARCH_CLEAR_MIN: f32 = 22.;
+/// Search's clear space on each side, ink to ink, at the least in the spacious tier.
 const SEARCH_CLEAR: f32 = 65.;
 /// Full-screen Search expands up to this width before adding extra side margin.
 pub(super) const FULLSCREEN_SEARCH_MAX: f32 = 320.;
@@ -42,59 +38,288 @@ fn choice_width(icons: [Glyph; 2], scale: BarScale) -> f32 {
         + scale.points(CHOICE_PADDING)
 }
 
+#[cfg(test)]
 pub(super) struct Spacing {
     pub title_width: f32,
     pub gap: f32,
     pub side: f32,
     pub search_width: f32,
+    #[allow(dead_code)]
+    pub include_laser: bool,
 }
 
-pub(super) fn spacing(width: f32, natural: f32, scale: BarScale) -> Option<Spacing> {
-    let middle = [
-        Glyph::ZoomOut,
-        Glyph::ZoomIn,
-        Glyph::Bookmark,
-        Glyph::Notes,
-        Glyph::Undo,
-        Glyph::Redo,
-    ];
+pub(super) struct FullFit {
+    pub title_width: f32,
+    pub gap: f32,
+    pub side: f32,
+    pub search_width: f32,
+    pub hidden: Vec<Item>,
+}
+
+pub(super) struct FullZones {
+    pub left: Vec<Placement>,
+    pub middle: Vec<Placement>,
+    pub right: Vec<Placement>,
+    pub left_start: f32,
+    pub middle_start: f32,
+    pub right_start: f32,
+}
+
+/// Computes spacing for a fixed visible set of tools on the wide full-screen bar.
+fn spacing_for_layout(
+    width: f32,
+    natural: f32,
+    scale: BarScale,
+    layout: &FullLayout,
+    hidden: &[Item],
+) -> Option<(f32, f32, f32, f32)> {
     debug_assert_eq!(
         Glyph::Bookmark.width_at(scale),
         Glyph::Bookmarked.width_at(scale)
     );
     let boxes = 4. * BOX_INSET + 2. * (choice_width(LAYOUT, scale) + choice_width(POINTER, scale));
-    let icons = LEFT
-        .iter()
-        .chain(&middle)
-        .chain(&RIGHT_BEFORE_MORE)
-        .chain([&Glyph::More]);
-    let ink: f32 = icons.map(|g| g.width_at(scale)).sum();
+    let mut visible_count = 0_usize;
+    let mut ink = Glyph::More.width_at(scale);
+    for item in layout.tools() {
+        if !hidden.contains(&item) {
+            visible_count += 1;
+            ink += item.glyph().width_at(scale);
+        }
+    }
     // Four points at each outer edge. Every free button contributes one
     // gap across its two hit-area margins. Complete the two margins at
     // the heading and boxes, and put one full gap between the boxes.
-    let fixed = 8. + ink + boxes + SEARCH_CAP + 2. * SEARCH_CLEAR;
-    let gap_count = (LEFT.len() + middle.len() + RIGHT_BEFORE_MORE.len() + 1) as f32 + 3.;
-    // Redo and Assistant contribute one gap between them to the clear space.
-    let room = |g: u8| width - fixed - (gap_count - 1.) * f32::from(g);
-    let title_width = natural.min(200.).min(room(*GAPS.start()));
-    if title_width < natural.min(NAME_FIRST) {
+    let base_fixed = 2. * OUTER_PAD + ink + boxes + SEARCH_CAP;
+    let fixed = base_fixed + 2. * SEARCH_CLEAR;
+    let gap_count = (visible_count + 1) as f32 + 3.;
+    let gaps_minus_one = gap_count - 1.;
+    // Middle-end and Right-start contribute one gap between them to the clear space.
+    let room = |g: u8| width - fixed - gaps_minus_one * f32::from(g);
+    let min_title = natural.min(NAME_FIRST);
+    let spacious_title = natural.min(200.).min(room(*GAPS.start()));
+    if spacious_title >= min_title {
+        let widest = GAPS.rev().find(|&g| room(g) >= spacious_title)?;
+        let gap = f32::from(widest);
+        let extra = (room(widest) - spacious_title).max(0.);
+        let grow = extra.min((FULLSCREEN_SEARCH_MAX - SEARCH_CAP).max(0.));
+        let search_width = SEARCH_CAP + grow;
+        let side = SEARCH_CLEAR - gap / 2. + (extra - grow) / 2.;
+        return Some((spacious_title, gap, side, search_width));
+    }
+
+    // Compact full-screen tier for MacBook displays running Larger Text scaling
+    // (such as a 16-inch MacBook Pro at 1312 pt or 1168 pt logical width):
+    // keep every full-screen tool and the full 160 pt Search pill visible by
+    // smoothly compressing icon gaps (16..28 pt) and Search clear space (22..65 pt).
+    let compact_fixed = base_fixed + 2. * COMPACT_SEARCH_CLEAR_MIN;
+    let compact_room = width - compact_fixed - gaps_minus_one * COMPACT_GAP_MIN;
+    let title_width = natural.min(200.).min(compact_room);
+    if title_width < min_title {
         return None;
     }
-    let widest = GAPS.rev().find(|&g| room(g) >= title_width)?;
-    let gap = f32::from(widest);
-    let extra = (room(widest) - title_width).max(0.);
-    let grow = extra.min((FULLSCREEN_SEARCH_MAX - SEARCH_CAP).max(0.));
-    let search_width = SEARCH_CAP + grow;
-    let side = SEARCH_CLEAR - gap / 2. + (extra - grow) / 2.;
-    Some(Spacing {
-        title_width,
-        gap,
-        side,
-        search_width,
-    })
+    let min_budget = gaps_minus_one * COMPACT_GAP_MIN + 2. * COMPACT_SEARCH_CLEAR_MIN;
+    let max_gap = f32::from(*GAPS.start());
+    let max_budget = gaps_minus_one * max_gap + 2. * SEARCH_CLEAR;
+    let spare = (width - base_fixed - title_width).max(min_budget);
+    let blend = ((spare - min_budget) / (max_budget - min_budget)).clamp(0., 1.);
+    let gap = (COMPACT_GAP_MIN + blend * (max_gap - COMPACT_GAP_MIN))
+        .floor()
+        .clamp(COMPACT_GAP_MIN, max_gap);
+    let search_clear = ((spare - gaps_minus_one * gap) / 2.).max(COMPACT_SEARCH_CLEAR_MIN);
+    let side = search_clear - gap / 2.;
+    Some((title_width, gap, side, SEARCH_CAP))
+}
+
+/// Whether `width` is wide enough for the wide full-screen bar (threshold is
+/// anchored to `FullLayout::standard()` with no temporary Laser so adding tools
+/// overflows into `…` rather than swapping back to the ordinary narrow bar).
+pub(super) fn can_expand(width: f32, natural: f32, scale: BarScale) -> bool {
+    spacing_for_layout(width, natural, scale, &FullLayout::standard(), &[]).is_some()
+}
+
+/// Fits a customizable `FullLayout` into the wide full-screen bar.
+/// Falls back (`None`) only below `can_expand`; above that threshold, overflow
+/// items hide one by one in `HIDE_ORDER` (skipping `keep_visible`) into `…`.
+pub(super) fn fit_layout(
+    width: f32,
+    natural: f32,
+    scale: BarScale,
+    layout: &FullLayout,
+    keep_visible: &[Item],
+) -> Option<FullFit> {
+    if !can_expand(width, natural, scale) {
+        return None;
+    }
+    let mut hidden = Vec::new();
+    if let Some((title_width, gap, side, search_width)) =
+        spacing_for_layout(width, natural, scale, layout, &hidden)
+    {
+        return Some(FullFit {
+            title_width,
+            gap,
+            side,
+            search_width,
+            hidden,
+        });
+    }
+    for &item in &HIDE_ORDER {
+        if layout.location(item).is_some() && !keep_visible.contains(&item) {
+            hidden.push(item);
+            if let Some((title_width, gap, side, search_width)) =
+                spacing_for_layout(width, natural, scale, layout, &hidden)
+            {
+                return Some(FullFit {
+                    title_width,
+                    gap,
+                    side,
+                    search_width,
+                    hidden,
+                });
+            }
+        }
+    }
+    // Extreme fallback: hide kept items too only if compact still cannot fit.
+    for &item in &HIDE_ORDER {
+        if layout.location(item).is_some() && !hidden.contains(&item) {
+            hidden.push(item);
+            if let Some((title_width, gap, side, search_width)) =
+                spacing_for_layout(width, natural, scale, layout, &hidden)
+            {
+                return Some(FullFit {
+                    title_width,
+                    gap,
+                    side,
+                    search_width,
+                    hidden,
+                });
+            }
+        }
+    }
+    None
+}
+
+/// Compatibility helper for layout tests exercising standard full-screen spacing.
+#[cfg(test)]
+pub(super) fn spacing(
+    width: f32,
+    natural: f32,
+    scale: BarScale,
+    laser_active: bool,
+) -> Option<Spacing> {
+    let standard = FullLayout::standard();
+    if laser_active {
+        let mut with_laser = standard.clone();
+        insert_middle_before_undo(&mut with_laser, Item::Laser);
+        if let Some((title_width, gap, side, search_width)) =
+            spacing_for_layout(width, natural, scale, &with_laser, &[])
+        {
+            return Some(Spacing {
+                title_width,
+                gap,
+                side,
+                search_width,
+                include_laser: true,
+            });
+        }
+    }
+    spacing_for_layout(width, natural, scale, &standard, &[]).map(
+        |(title_width, gap, side, search_width)| Spacing {
+            title_width,
+            gap,
+            side,
+            search_width,
+            include_laser: false,
+        },
+    )
+}
+
+fn insert_middle_before_undo(layout: &mut FullLayout, item: Item) {
+    let pos = layout
+        .middle
+        .iter()
+        .position(|&i| i == Item::Undo)
+        .unwrap_or(layout.middle.len());
+    layout.middle.insert(pos, item);
+}
+
+pub(super) fn place_full_zones(fit: &FullFit, layout: &FullLayout, scale: BarScale) -> FullZones {
+    let place = |zone: Zone, x: &mut f32| {
+        layout
+            .zone(zone)
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|(_, item)| !fit.hidden.contains(item))
+            .map(|(index, item)| {
+                let width = item.glyph().width_at(scale) + fit.gap;
+                let placement = Placement {
+                    item,
+                    index,
+                    start: *x,
+                    width,
+                };
+                *x += width;
+                placement
+            })
+            .collect()
+    };
+    let mut x = OUTER_PAD;
+    let left_start = x;
+    let left = place(Zone::Left, &mut x);
+    x += fit.gap / 2.;
+    x += fit.title_width;
+    x += fit.gap;
+    x += 2. * BOX_INSET + 2. * choice_width(LAYOUT, scale);
+    x += fit.gap;
+    x += 2. * BOX_INSET + 2. * choice_width(POINTER, scale);
+    x += fit.gap / 2.;
+    let middle_start = x;
+    let middle = place(Zone::Middle, &mut x);
+    x += fit.side;
+    x += fit.search_width;
+    x += fit.side;
+    let right_start = x;
+    let right = place(Zone::Right, &mut x);
+    FullZones {
+        left,
+        middle,
+        right,
+        left_start,
+        middle_start,
+        right_start,
+    }
 }
 
 impl PdfWindow {
+    pub(super) fn full_screen_bar_effective(
+        &self,
+        viewer: &PdfViewer,
+        customizing: bool,
+    ) -> (FullLayout, Vec<Item>) {
+        if customizing {
+            return (self.full_screen_bar.clone(), Vec::new());
+        }
+        let need_temp_laser =
+            self.laser.active && self.full_screen_bar.location(Item::Laser).is_none();
+        let need_temp_note = viewer.edit.tool == crate::pdf::markup::Tool::Note
+            && !self.markup_bar
+            && self.full_screen_bar.location(Item::AddNote).is_none();
+        if !need_temp_laser && !need_temp_note {
+            return (self.full_screen_bar.clone(), Vec::new());
+        }
+        let mut tmp = self.full_screen_bar.clone();
+        let mut keep_visible = Vec::new();
+        if need_temp_note {
+            insert_middle_before_undo(&mut tmp, Item::AddNote);
+            keep_visible.push(Item::AddNote);
+        }
+        if need_temp_laser {
+            insert_middle_before_undo(&mut tmp, Item::Laser);
+            keep_visible.push(Item::Laser);
+        }
+        (tmp, keep_visible)
+    }
+
     pub(super) fn expanded_bar<'a>(
         &'a self,
         viewer: &'a PdfViewer,
@@ -103,46 +328,71 @@ impl PdfWindow {
         page: &str,
         natural: f32,
     ) -> Option<Element<'a, Message>> {
-        let bookmark = if self.bookmarks.iter().any(|b| b.page == viewer.current) {
-            Glyph::Bookmarked
-        } else {
-            Glyph::Bookmark
-        };
-        let middle = [
-            Glyph::ZoomOut,
-            Glyph::ZoomIn,
-            bookmark,
-            Glyph::Notes,
-            Glyph::Undo,
-            Glyph::Redo,
-        ];
         let scale = self.bar_scale();
-        let Spacing {
+        let arranged = self
+            .customizing
+            .as_ref()
+            .filter(|state| state.target == TargetBar::FullScreen);
+        let (bar_layout, keep_visible) = self.full_screen_bar_effective(viewer, arranged.is_some());
+        let fit = fit_layout(width, natural, scale, &bar_layout, &keep_visible)?;
+        let zones = place_full_zones(&fit, &bar_layout, scale);
+        let FullFit {
             title_width,
             gap,
             side,
             search_width,
-        } = spacing(width, natural, scale)?;
+            hidden,
+        } = fit;
         if viewer.reading_pointer.get() == ReadingPointer::Hidden {
             viewer.reading_pointer.set(ReadingPointer::Select);
         }
-        let buttons = |icons: &[Glyph]| {
-            iced::widget::Row::with_children(
-                icons.iter().map(|&g| self.reading_button(viewer, g, gap)),
-            )
+        let render_zone = |placed: Vec<Placement>| {
+            iced::widget::Row::with_children(placed.into_iter().map(|placement| {
+                let glyph = self.ordinary_glyph(viewer, placement.item);
+                match arranged {
+                    Some(state) => {
+                        let button = bar::arranged_glyph(
+                            glyph,
+                            placement.width,
+                            0.,
+                            scale,
+                            bar::Arrangement::Tool {
+                                selected: state.selected == Some(placement.item),
+                                dragging: state.active_drag().is_some(),
+                                source: state
+                                    .active_drag()
+                                    .is_some_and(|drag| drag.item == placement.item),
+                            },
+                        );
+                        #[cfg(test)]
+                        return container(button)
+                            .id(layout_tests::arranged_tool_id(placement.item))
+                            .into();
+                        #[cfg(not(test))]
+                        button
+                    }
+                    None => self.reading_button(viewer, glyph, gap),
+                }
+            }))
             .align_y(Center)
         };
+        let inert = arranged.is_some();
         let choices = |icons: [Glyph; 2]| {
             let width = choice_width(icons, scale);
             let row = iced::widget::Row::with_children(icons.into_iter().map(|g| {
-                bar::boxed_glyph(
-                    g,
-                    tip(g),
-                    self.bar_message(viewer, g),
-                    Self::reading_active(viewer, g),
-                    width,
-                    scale,
-                )
+                let active = Self::reading_active(viewer, g);
+                if inert {
+                    bar::inert_boxed_glyph(g, active, width, scale)
+                } else {
+                    bar::boxed_glyph(
+                        g,
+                        tip(g),
+                        self.bar_message(viewer, g),
+                        active,
+                        width,
+                        scale,
+                    )
+                }
             }))
             .align_y(Center);
             container(row)
@@ -159,26 +409,65 @@ impl PdfWindow {
                         )
                 })
         };
+        let more = if inert {
+            bar::arranged_glyph(
+                Glyph::More,
+                Glyph::More.width_at(scale) + gap,
+                0.,
+                scale,
+                bar::Arrangement::Fixed,
+            )
+        } else {
+            let missing = if self.overflow == Some(Bar::Main) {
+                bar_layout
+                    .tools()
+                    .filter(|item| hidden.contains(item))
+                    .chain(
+                        FullLayout::standard()
+                            .tools()
+                            .filter(|&item| bar_layout.location(item).is_none()),
+                    )
+                    // The permanent rows and layout control already offer these commands.
+                    .filter(|item| {
+                        !matches!(
+                            item,
+                            Item::Undo
+                                | Item::Redo
+                                | Item::RotateLeft
+                                | Item::Bookmark
+                                | Item::OnePage
+                                | Item::TwoPages
+                                | Item::Laser
+                                | Item::AddNote
+                        )
+                    })
+                    .map(|item| self.ordinary_glyph(viewer, item))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            self.more_button(viewer, missing, gap, 0., true)
+        };
         let row = iced::widget::row![
-            buttons(&LEFT),
+            render_zone(zones.left),
             space().width(gap / 2.),
-            self.reading_heading(viewer, name, page, title_width, true, false),
+            self.reading_heading(viewer, name, page, title_width, true, inert),
             space().width(gap),
             choices(LAYOUT),
             space().width(gap),
             choices(POINTER),
             space().width(gap / 2.),
-            buttons(&middle),
+            render_zone(zones.middle),
             space().width(side),
-            iced::widget::opaque(self.reading_search(viewer, search_width, true, false)),
+            iced::widget::opaque(self.reading_search(viewer, search_width, true, inert)),
             space().width(side),
-            buttons(&RIGHT_BEFORE_MORE),
-            self.more_button(viewer, Vec::new(), gap, 0., true)
+            render_zone(zones.right),
+            more
         ]
         .align_y(Center);
         Some(
             container(row)
-                .padding([0., 4.])
+                .padding([0., OUTER_PAD])
                 .height(Fill)
                 .align_y(Center)
                 .into(),

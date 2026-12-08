@@ -2,16 +2,7 @@ use super::*;
 use iced::widget::image;
 
 fn load_fonts() {
-    use std::sync::Once;
-    static FONTS: Once = Once::new();
-    FONTS.call_once(|| {
-        let mut system = iced::advanced::graphics::text::font_system()
-            .write()
-            .unwrap();
-        for font in ui::reading::fonts() {
-            system.load_font(font);
-        }
-    });
+    super::super::place_tests::load_test_fonts();
 }
 
 #[test]
@@ -51,7 +42,7 @@ fn long_names_lose_their_middle_and_keep_their_extension() {
 #[test]
 fn long_folders_keep_their_last_folders() {
     load_fonts();
-    let folder = "~/Documents/Field Studies/Coastal Survey - Hydrology Readings/Station Archive Model Files/Section 4";
+    let folder = "~/Desktop/Study Projects/Course 435 - Biochemistry/Course Folder Model Files/Exam 4";
     let short = leading_ellipsis(folder, 260.0, Type::BodySmall);
     assert!(
         ui::font::measure(&short, Type::BodySmall) <= 260.0,
@@ -59,7 +50,7 @@ fn long_folders_keep_their_last_folders() {
     );
     assert!(short.starts_with("…/"), "{short}");
     assert!(
-        short.ends_with("/Station Archive Model Files/Section 4"),
+        short.ends_with("/Course Folder Model Files/Exam 4"),
         "{short}"
     );
     // A last folder too wide alone keeps its end.
@@ -113,12 +104,15 @@ fn extensions_are_short_and_after_a_name() {
 
 #[test]
 fn search_needs_every_word_in_the_name_or_folder() {
-    let (name, folder) = ("Field Survey Guide.pdf", "~/Documents/Coastal Hydrology");
+    let (name, folder) = (
+        "Exam 4 Study Guide.pdf",
+        "~/Desktop/Nutritional Biochemistry",
+    );
     assert!(matches("", name, folder));
-    assert!(matches("survey", name, folder));
-    assert!(matches("SURVEY guide", name, folder));
-    assert!(matches("  field   hydro ", name, folder));
-    assert!(!matches("field geology", name, folder));
+    assert!(matches("study", name, folder));
+    assert!(matches("STUDY guide", name, folder));
+    assert!(matches("  exam   biochem ", name, folder));
+    assert!(!matches("exam physiology", name, folder));
     assert!(matches("ÉTÉ", "été.png", "~"));
     let recent: Vec<RecentFile> = ["/a/Exam.pdf", "/b/Notes.md", "/exam/photo.png"]
         .into_iter()
@@ -136,25 +130,6 @@ fn search_needs_every_word_in_the_name_or_folder() {
     assert_eq!(names("exam"), ["Exam.pdf", "photo.png"]);
     assert_eq!(names("md"), ["Notes.md"]);
     assert!(names("zebra").is_empty());
-}
-
-fn sample_picture(width: u32, height: u32, band: [u8; 3]) -> ::image::RgbaImage {
-    let mut picture = ::image::RgbaImage::from_pixel(width, height, ::image::Rgba([255; 4]));
-    let margin = width / 10;
-    let step = (height / 40).max(1);
-    for (x, y, pixel) in picture.enumerate_pixels_mut() {
-        let row = y / step;
-        if y < height / 6 {
-            *pixel = ::image::Rgba([band[0], band[1], band[2], 255]);
-        } else if y > height / 4 && y < height - margin && row.is_multiple_of(2) {
-            // Lines of differing length, as paragraphs end.
-            let end = width - margin - (row * 37 % 5) * (width / 12);
-            if x >= margin && x < end {
-                *pixel = ::image::Rgba([150, 150, 150, 255]);
-            }
-        }
-    }
-    picture
 }
 
 #[test]
@@ -205,7 +180,7 @@ fn leading_ellipsis_one_by_one(path: &str, width: f32, style: Type) -> String {
 #[test]
 fn folder_shortening_matches_one_folder_at_a_time() {
     load_fonts();
-    let home = "~/Documents/Field Studies/Coastal Survey - Hydrology Readings/Station Archive Model Files/Section 4";
+    let home = "~/Desktop/Study Projects/Course 435 - Biochemistry/Course Folder Model Files/Exam 4";
     for path in [
         home,
         "/Volumes/Files/Shared/Teaching/2026/Fall/Section 3/Grades",
@@ -434,229 +409,5 @@ fn releasing_a_picture_press_after_it_becomes_a_sheet_never_opens_the_sheet() {
         if opens {
             assert_eq!(matches!(opened[0], Message::StartOpenPicture(..)), press_on);
         }
-    }
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore = "writes nine Retina PNGs to PREV_START_RENDERS"]
-fn draw_start_windows() {
-    use iced::advanced::renderer::Headless;
-    use iced_runtime::user_interface::{Cache, UserInterface};
-    let out = PathBuf::from(std::env::var_os("PREV_START_RENDERS").expect("preview directory"));
-    std::fs::create_dir_all(&out).unwrap();
-    load_fonts();
-    let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
-        ui::font::TEXT,
-        iced::Pixels(ui::font::DEFAULT_SIZE),
-        Some("tiny-skia"),
-    ))
-    .unwrap();
-    let now = SystemTime::now();
-    let samples = [
-        (
-            "/Classes/Anatomy Lab/Lab notes — cranial nerves.pdf",
-            2,
-            Some((188, 244, [151, 87, 63])),
-        ),
-        (
-            "/Pictures/Fieldwork/Coastal survey.png",
-            0,
-            Some((344, 230, [50, 102, 130])),
-        ),
-        ("/Documents/Research/Observations from the lab.md", 0, None),
-        (
-            "/Classes/Biology/Cell structure assignment.pdf",
-            1,
-            Some((188, 244, [42, 99, 86])),
-        ),
-        (
-            "/Pictures/Lab photos/Lab bench setup.png",
-            0,
-            Some((320, 244, [117, 125, 77])),
-        ),
-        ("/Documents/Reference/Field notebook.md", 0, None),
-        (
-            "/Classes/Physics/Lab reference.pdf",
-            1,
-            Some((188, 244, [54, 87, 132])),
-        ),
-    ];
-    let mut previews = Previews::default();
-    let recent: Vec<_> = samples
-        .into_iter()
-        .enumerate()
-        .map(|(index, (path, pages, art))| {
-            let path = PathBuf::from(path);
-            let preview = art.map(|(width, height, band)| {
-                let key = preview::Key::at(&path);
-                let art = if pages == 0 {
-                    ::image::RgbaImage::from_fn(width, height, |x, y| {
-                        let hill = ((x as f64 / 51.0).sin() * 28.0 + 135.0) as u32;
-                        let wave = ((x as f64 / 39.0).cos() * 18.0 + 177.0) as u32;
-                        let [r, g, b] = if y > wave {
-                            [39, 94, 108]
-                        } else if y > hill {
-                            band
-                        } else {
-                            [204, 217, 222]
-                        };
-                        ::image::Rgba([r, g, b, 255])
-                    })
-                } else {
-                    sample_picture(width, height, band)
-                };
-                let _ = previews.want([key.clone()]);
-                let _ = previews.made(
-                    key.clone(),
-                    Some(key.clone()),
-                    preview::Made::Picture(
-                        image::Handle::from_rgba(width, height, art.into_raw()),
-                        None,
-                        pages,
-                    ),
-                    true,
-                );
-                key
-            });
-            RecentFile {
-                path,
-                preview,
-                modified: Some(now - std::time::Duration::from_secs(index as u64 * 86_400)),
-            }
-        })
-        .collect();
-    let windows = BTreeMap::new();
-    let id = window::Id::unique();
-    for (name, dark, empty, view, on, cleared, drop) in [
-        (
-            "start-recents-grid-light",
-            false,
-            false,
-            StartView::Grid,
-            true,
-            false,
-            false,
-        ),
-        (
-            "start-recents-grid-dark",
-            true,
-            false,
-            StartView::Grid,
-            true,
-            false,
-            false,
-        ),
-        (
-            "start-recents-list-light",
-            false,
-            false,
-            StartView::List,
-            true,
-            false,
-            false,
-        ),
-        (
-            "start-recents-list-dark",
-            true,
-            false,
-            StartView::List,
-            true,
-            false,
-            false,
-        ),
-        (
-            "start-recents-previews-off-light",
-            false,
-            false,
-            StartView::Grid,
-            false,
-            false,
-            false,
-        ),
-        (
-            "start-empty-light",
-            false,
-            true,
-            StartView::Grid,
-            true,
-            false,
-            false,
-        ),
-        (
-            "start-empty-dark",
-            true,
-            true,
-            StartView::Grid,
-            true,
-            false,
-            false,
-        ),
-        (
-            "start-cleared-light",
-            false,
-            true,
-            StartView::Grid,
-            true,
-            true,
-            false,
-        ),
-        (
-            "start-drop-ring-dark",
-            true,
-            true,
-            StartView::Grid,
-            true,
-            false,
-            true,
-        ),
-    ] {
-        let size = window_size(usize::from(!empty || cleared));
-        let start = Start {
-            query: if view == StartView::List {
-                "lab".into()
-            } else {
-                String::new()
-            },
-            cleared_here: cleared,
-            ..Start::default()
-        };
-        let body = visuals::page(
-            id,
-            if empty { &[] } else { &recent },
-            Pictures::new(&previews, &windows, on),
-            &start,
-            view,
-            0.0,
-            false,
-        );
-        let view: Element<'_, Message> = if drop {
-            stack![body, drop_ring(true)].into()
-        } else {
-            body
-        };
-        let mut ui = UserInterface::build(view, size, Cache::default(), &mut renderer);
-        if !empty {
-            let mut op = iced::advanced::widget::operation::focusable::focus(start.search.clone());
-            ui.operate(&renderer, &mut op);
-        }
-        let theme = ui::scheme::theme(
-            "Cove Start".into(),
-            Color::from_rgb8(184, 87, 59),
-            dark,
-            true,
-        );
-        ui.draw(
-            &mut renderer,
-            &theme,
-            &Default::default(),
-            iced::mouse::Cursor::Unavailable,
-        );
-        let px = Size::new((size.width * 2.0) as u32, (size.height * 2.0) as u32);
-        let rgba = renderer.screenshot(px, 2.0, theme.palette().background);
-        ::image::RgbaImage::from_raw(px.width, px.height, rgba)
-            .unwrap()
-            .save(out.join(format!("{name}.png")))
-            .unwrap();
     }
 }

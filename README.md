@@ -35,13 +35,23 @@ Cove is a standalone macOS viewer, Markdown reader/editor, and lightweight PDF m
 
 ## Download & Install (macOS Apple Silicon)
 
-1. Download **`Cove-0.10.0-arm64.dmg`** from the [latest GitHub Release](https://github.com/AOE-234/cove/releases/latest).
+1. Download **`Cove-0.11.0-arm64.dmg`** from the [latest GitHub Release](https://github.com/AOE-234/cove/releases/latest).
 2. Open the disk image and drag **Cove.app** into **Applications**.
 3. **First launch:** This build is ad-hoc signed. It has no Apple notarization ticket. On first launch, macOS Gatekeeper may show a warning:
    - Open **System Settings → Privacy & Security**, scroll to the message about **Cove**, and click **Open Anyway**, or
    - Run `xattr -dr com.apple.quarantine /Applications/Cove.app` in Terminal.
 
 Cove bundles a self-contained, decode-only `libheif` for HEIC and AVIF photos (see `Contents/Resources/licenses/` inside the app bundle) and loads macOS system toolbar icons live from AppKit at runtime.
+
+## New in Cove 0.11
+
+- **120 Hz GPU Laser Pointer with Size Control (`Small` / `Medium` / `Large`).** Rebuilt the reading-side Laser Pointer on a single-draw-call smooth curve mesh with twist-free turns, matching software rendering, automatic cursor hiding across PDF, Markdown, Photo, and SVG, clean cursor recovery when switching back from other windows, and a persisted **Size** selector right inside the top-bar Laser Options menu.
+- **Refined Slim Inset Coral Scrollbar & Snappy Retraction.** Restored the calm slim rounded-capsule scrollbar floating cleanly inside its subtle rail across PDF and Markdown with verified WCAG contrast, smooth 2× hover expansion, and crisp retraction the moment your pointer leaves the rail or window.
+- **Full-Screen Toolbar Customization & Clean Top Edge.** Customize your wide full-screen reading bar independently from your windowed bar (`View → Customize Toolbar…`, `⋯` menu, or right-click), and enjoy full-screen reading without the blank white strip beneath the macOS menu bar.
+- **Quick-Access Add Note & Smarter Narrow Markup Bar.** Keep **Add Note (`N`)** always within reach in the PDF reading bar, markup bar, and `⋯` More menu, while narrow windows tuck less-frequent markup tools away before hiding Note or Pen.
+- **Clean File Open & Per-File Sidebar Memory.** Brand-new PDFs and Markdown files open with the sidebar closed so you get maximum reading space immediately, while each file remembers its own open sidebar tab (with accurate post-resize Fit Width zoom and without changing sibling PDFs' folder zoom).
+- **Split View & Separate Circle / Stroke Erasers.** Compare two independently scrollable views side by side or stacked, and switch cleanly between **Circle Eraser (`E`)** and **Stroke Eraser (`X`)**.
+- **Background Focus Safety.** Background Cove windows no longer intercept Force Click, Look Up, or Link Preview while another app is in front, and switching tabs in the background keeps window focus synchronized across every tab.
 
 ## New in Cove 0.10
 
@@ -132,7 +142,7 @@ Cove bundles a self-contained, decode-only `libheif` for HEIC and AVIF photos (s
 
 ## Known Limitations
 
-Cove is an early open-source release. Version 0.10 has a few current limitations.
+Cove is an early open-source release. Version 0.11 has a few current limitations.
 - **Not notarized yet:** macOS requires one-time Gatekeeper approval on first launch (see installation steps above).
 - **Narrow rename race window:** Cove checks file identity both before starting a save and immediately before renaming the new file into place, leaving only the brief OS-level atomic rename window.
 - **Apple Silicon binaries only:** pre-built releases target Apple Silicon (`arm64`) Macs. Intel Macs can build from source.

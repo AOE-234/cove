@@ -69,16 +69,7 @@ fn inspect_geometry(app: &mut App) -> GeometryTree {
 }
 
 fn load_ui_fonts() {
-    use std::sync::Once;
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        let mut system = iced::advanced::graphics::text::font_system()
-            .write()
-            .unwrap();
-        for font in ui::reading::fonts() {
-            system.load_font(font);
-        }
-    });
+    load_test_fonts();
 }
 
 fn held(app: &mut App, opening: Task<Message>) {
@@ -89,7 +80,7 @@ fn held(app: &mut App, opening: Task<Message>) {
 fn markdown_app(width: f32) -> App {
     load_ui_fonts();
     let mut app = App::open_with(
-        "Coastal Survey Notes 01-08.md",
+        "Latin Vocabulary Weeks 01-08.md",
         |path| std::fs::write(path, SAMPLE_MD).unwrap(),
         held,
     );
@@ -147,7 +138,7 @@ fn start_app(width: f32, with_recents: bool) -> App {
     let id = window::Id::unique();
     prev.windows.insert(id, Window::new(tab, size));
     if with_recents {
-        let sample = dir.path().join("Coastal Survey Notes 01-08.md");
+        let sample = dir.path().join("Latin Vocabulary Weeks 01-08.md");
         std::fs::write(&sample, SAMPLE_MD).unwrap();
         #[cfg(target_os = "macos")]
         {
@@ -561,6 +552,43 @@ fn ui_invariant_markdown_drag_selection_survives_cursor_movement_and_multiline_b
         final_text.len() >= 12 && step_lengths.last().copied().unwrap_or(0) > step_lengths[0],
         "Markdown drag selection broke mid-drag! step_lengths={step_lengths:?}, final={final_text:?} \
          (changing document() widget root to Stack on char 1 wipes Rich's drag state!)"
+    );
+
+    // Real right-click inside the highlighted multi-word phrase (where the outer
+    // context wrapper fires Context(Some) before Rich fires RightClickWord) must
+    // preserve the ENTIRE dragged phrase and offer Search with Google for it.
+    let inside = iced::Point::new(start_x + 60., y);
+    md.pointer = mouse::Cursor::Available(inside);
+    let moved = md.pass(&[Event::Mouse(mouse::Event::CursorMoved { position: inside })]);
+    md.deliver(moved);
+    let right_msgs = md.pass(&[Event::Mouse(mouse::Event::ButtonPressed(
+        mouse::Button::Right,
+    ))]);
+    md.deliver(right_msgs);
+    md.settle(vec![]);
+    let md_doc = md.doc();
+    let preserved = md
+        .prev
+        .markdown_mut(md_doc)
+        .unwrap()
+        .selected_text()
+        .unwrap_or_default();
+    assert_eq!(
+        preserved, final_text,
+        "right-clicking inside a highlighted Markdown phrase must keep the full phrase, not shrink to one word"
+    );
+    let search_web_rect = label_bounds(&mut md, &prev::fl!("pdf-search-web"))
+        .expect("Markdown right-click menu on highlighted phrase must show Search with Google");
+    md.pointer = mouse::Cursor::Available(search_web_rect.center());
+    let click_msgs = md.pass(&[
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+    ]);
+    assert!(
+        click_msgs
+            .iter()
+            .any(|m| matches!(m, Message::Markdown(_, M::SearchWebSelected))),
+        "clicking Search with Google must emit SearchWebSelected"
     );
 }
 
@@ -1982,7 +2010,7 @@ fn ui_invariant_every_format_keeps_54pt_bar_clear_for_traffic_lights_and_centers
     assert_bar_54pt_and_clear(&mut pdf, "PDF", "Coastal survey.pdf");
 
     let mut md = markdown_app(1040.);
-    assert_bar_54pt_and_clear(&mut md, "Markdown", "Coastal Survey Notes 01-08.md");
+    assert_bar_54pt_and_clear(&mut md, "Markdown", "Latin Vocabulary Weeks 01-08.md");
 
     let mut photo = photo_app(1040.);
     assert_bar_54pt_and_clear(&mut photo, "Photo", "lab-bench.png");
@@ -2206,7 +2234,7 @@ fn ui_audit_contact_sheet() {
     start.prev.settings.accent_color = Some("#f9a825".to_owned());
     render_with_theme(
         &mut start,
-        custom_yellow,
+        custom_yellow.clone(),
         &out,
         "05-settings-custom-yellow-light.png",
     );
@@ -2586,7 +2614,7 @@ fn ui_audit_contact_sheet() {
         &out,
         "29-pdf-laser-pointer-light.png",
     );
-    render_with_theme(&mut pdf, cove_dark, &out, "30-pdf-laser-pointer-dark.png");
+    render_with_theme(&mut pdf, cove_dark.clone(), &out, "30-pdf-laser-pointer-dark.png");
 
     // 14. Wishes #81 & #82: Markdown narrow 480 pt More menu showing Pointer [Cursor | Hand] + 16 pt
     md.deliver(vec![Message::Markdown(md.doc(), M::ToggleEdit)]);
@@ -2595,9 +2623,340 @@ fn ui_audit_contact_sheet() {
     md.settle(vec![]);
     render_with_theme(
         &mut md,
-        cove_light,
+        cove_light.clone(),
         &out,
         "31-markdown-narrow-more-pointer-light.png",
+    );
+
+    // 15. Wish #98: Tab '+' recents dropdown pinned open in two-tab PDF
+    let mut tabbed = fixture(1100.);
+    let second = tabbed._dir.path().join("Slides.pdf");
+    numbered_packet(&second, &[(612, 792); 2]);
+    tabbed.prev.settings.open_in_tabs = true;
+    let open_task = tabbed.prev.open_paths(vec![second]);
+    tabbed.absorb(open_task);
+    finish(&mut tabbed);
+    let t_win = tabbed.id;
+    let t_doc = tabbed.doc();
+    tabbed.deliver(vec![Message::Strip(
+        t_win,
+        crate::app::tabs::StripMessage::PlusTogglePin(t_doc),
+    )]);
+    tabbed.settle(vec![]);
+    render_with_theme(
+        &mut tabbed,
+        cove_light.clone(),
+        &out,
+        "32-pdf-tab-plus-recents-light.png",
+    );
+    tabbed.deliver(vec![Message::Strip(
+        t_win,
+        crate::app::tabs::StripMessage::PlusClose(t_doc),
+    )]);
+    tabbed.settle(vec![]);
+
+    // 16. Wish #65 / #103: Same-document PDF Split View (Vertical + Horizontal)
+    let mut split_pdf = fixture(1100.);
+    split_pdf.shortcut(Action::ToggleSplitView);
+    split_pdf.settle(vec![]);
+    finish(&mut split_pdf);
+    render_with_theme(
+        &mut split_pdf,
+        cove_light.clone(),
+        &out,
+        "33-pdf-split-view-light.png",
+    );
+    let sp_doc = split_pdf.doc();
+    split_pdf.deliver(vec![Message::Pdf(
+        sp_doc,
+        pdf_window::Message::SetSplitOrientation(prev_store::settings::SplitOrientation::Horizontal),
+    )]);
+    split_pdf.settle(vec![]);
+    finish(&mut split_pdf);
+    render_with_theme(
+        &mut split_pdf,
+        cove_light.clone(),
+        &out,
+        "34-pdf-split-horizontal-light.png",
+    );
+
+    // 17. Wish #103 / #105: Markdown Reading Split View + Glowing Notability Laser Pointer
+    let mut md_split = markdown_app(1100.);
+    let md_doc = md_split.doc();
+    md_split.shortcut(Action::ToggleSplitView);
+    md_split.shortcut(Action::LaserPointer);
+    if let Some(md) = md_split.prev.markdown_mut(md_doc) {
+        md.laser.set_demo_trail(vec![
+            iced::Point::new(260.0, 290.0),
+            iced::Point::new(340.0, 230.0),
+            iced::Point::new(430.0, 210.0),
+            iced::Point::new(515.0, 250.0),
+        ]);
+    }
+    md_split.settle(vec![]);
+    render_with_theme(
+        &mut md_split,
+        cove_light.clone(),
+        &out,
+        "35-markdown-split-and-laser-light.png",
+    );
+
+    // 18. Wish #103 / #105: Photo Split View + Glowing Notability Laser Pointer
+    let mut photo_split = photo_app(1100.);
+    let ph_doc = photo_split.doc();
+    photo_split.shortcut(Action::ToggleSplitView);
+    photo_split.shortcut(Action::LaserPointer);
+    if let Some(images) = photo_split.prev.images_mut(ph_doc) {
+        images.laser.set_demo_trail(vec![
+            iced::Point::new(190.0, 310.0),
+            iced::Point::new(280.0, 250.0),
+            iced::Point::new(380.0, 265.0),
+            iced::Point::new(455.0, 325.0),
+        ]);
+    }
+    photo_split.settle(vec![]);
+    render_with_theme(
+        &mut photo_split,
+        cove_light.clone(),
+        &out,
+        "36-photo-split-and-laser-light.png",
+    );
+
+    // 19. Wish #103 / #105: SVG Horizontal (Top & Bottom) Split View in Dark Mode
+    let mut svg_split = svg_app(1100.);
+    let sv_doc = svg_split.doc();
+    svg_split.deliver(vec![Message::Image(
+        sv_doc,
+        prev::image::window::Message::ToggleSplitOrientation(
+            prev_store::settings::SplitOrientation::Horizontal,
+        ),
+    )]);
+    svg_split.settle(vec![]);
+    render_with_theme(
+        &mut svg_split,
+        cove_dark,
+        &out,
+        "37-svg-split-horizontal-dark.png",
+    );
+
+    // 20. Wish #104: PDF Sidebar Finder Drag Hover (floating cue pill + gliding coral line, zero shift)
+    let mut drag_pdf = fixture(1100.);
+    let dr_doc = drag_pdf.doc();
+    drag_pdf.shortcut(Action::Thumbnails);
+    drag_pdf.settle(vec![]);
+    finish(&mut drag_pdf);
+    if let Some(pdf) = drag_pdf.prev.pdf_mut(dr_doc) {
+        let _ = pdf.drag_over_with_info(
+            Some((120.0, 290.0)),
+            prev::dnd::DragPayloadInfo {
+                file_count: 1,
+                is_single_image: false,
+            },
+        );
+    }
+    drag_pdf.settle(vec![]);
+    render_with_theme(
+        &mut drag_pdf,
+        cove_light.clone(),
+        &out,
+        "38-pdf-sidebar-drag-hover-light.png",
+    );
+
+    // 21. Wish #108: 16-inch MacBook Pro Larger Text (1312 x 848) Fullscreen Toolbar
+    let mut fs_1312 = named_fixture(1312., "Exam 4 Study Guide.pdf");
+    fs_1312.frame(0., Size::new(1312., 848.), true);
+    fs_1312.settle(vec![]);
+    finish(&mut fs_1312);
+    render_with_theme(
+        &mut fs_1312,
+        cove_light.clone(),
+        &out,
+        "39-pdf-fullscreen-1312-light.png",
+    );
+
+    // 22. Wish #109 & #111: More menu with Open File -> Open in New Window -> Recents + Finder
+    let mut open_pdf = fixture(1100.);
+    let op_doc = open_pdf.doc();
+    let sample_md = open_pdf._dir.path().join("Lecture Notes.md");
+    std::fs::write(&sample_md, "# Copper Metabolism\n").unwrap();
+    let sample_png = open_pdf._dir.path().join("Pathway Diagram.png");
+    std::fs::write(&sample_png, []).unwrap();
+    if let Some(p) = open_pdf.prev.pdf_mut(op_doc) {
+        p.set_recent_files(vec![
+            ("Exam 4 Slides.pdf".into(), open_pdf._dir.path().join("Exam 4 Slides.pdf")),
+            ("Lecture Notes.md".into(), sample_md),
+            ("Pathway Diagram.png".into(), sample_png),
+        ]);
+    }
+    open_pdf.deliver(vec![
+        Message::Pdf(op_doc, pdf_window::Message::Overflow(Some(pdf_window::Bar::Main))),
+        Message::Pdf(
+            op_doc,
+            pdf_window::Message::OpenMenu(prev::ui::reading::open_menu::OpenMenuEvent::PinRoot),
+        ),
+        Message::Pdf(
+            op_doc,
+            pdf_window::Message::OpenMenu(prev::ui::reading::open_menu::OpenMenuEvent::PinTarget(
+                prev::ui::reading::open_menu::OpenTarget::NewWindow,
+            )),
+        ),
+    ]);
+    open_pdf.settle(vec![]);
+    render_with_theme(
+        &mut open_pdf,
+        cove_light.clone(),
+        &out,
+        "40-pdf-open-and-split-submenus-light.png",
+    );
+
+    // 23. Wish #107 & #112: Notability crisp solid red dot + moving orb wake + floating pill
+    let mut dot_pdf = fixture(1100.);
+    let dot_doc = dot_pdf.doc();
+    if let Some(p) = dot_pdf.prev.pdf_mut(dot_doc) {
+        p.set_laser_demo_dot(
+            iced::Point::new(560.0, 320.0),
+            vec![
+                iced::Point::new(506.0, 336.0),
+                iced::Point::new(520.0, 330.0),
+                iced::Point::new(535.0, 325.0),
+                iced::Point::new(548.0, 322.0),
+                iced::Point::new(560.0, 320.0),
+            ],
+        );
+    }
+    dot_pdf.settle(vec![]);
+    render_with_theme(
+        &mut dot_pdf,
+        cove_light.clone(),
+        &out,
+        "41-pdf-laser-dot-wake-light.png",
+    );
+
+    // 24. Wish #116: Top-bar Laser Options popover open (Cove Light + Custom Yellow)
+    dot_pdf.deliver(vec![Message::Pdf(
+        dot_doc,
+        P::Laser(prev::pdf::window::laser::Event::SetTail(true)),
+    )]);
+    dot_pdf.deliver(vec![Message::Pdf(
+        dot_doc,
+        P::Laser(prev::pdf::window::laser::Event::Button),
+    )]);
+    dot_pdf.settle(vec![]);
+    render_with_theme(
+        &mut dot_pdf,
+        cove_light.clone(),
+        &out,
+        "42-pdf-laser-options-popover-light.png",
+    );
+    render_with_theme(
+        &mut dot_pdf,
+        custom_yellow.clone(),
+        &out,
+        "43-pdf-laser-options-popover-custom.png",
+    );
+
+    // 25. Wish #119: Reading-bar Add Note -> Note Color popover (Cove Light + Custom Yellow)
+    let mut note_pdf = fixture(1100.);
+    let note_doc = note_pdf.doc();
+    note_pdf.deliver(vec![
+        Message::Pdf(note_doc, P::ReadingAddNoteButton),
+        Message::Pdf(note_doc, P::ReadingAddNoteButton),
+    ]);
+    note_pdf.settle(vec![]);
+    render_with_theme(
+        &mut note_pdf,
+        cove_light.clone(),
+        &out,
+        "44-pdf-reading-note-color-light.png",
+    );
+    render_with_theme(
+        &mut note_pdf,
+        custom_yellow.clone(),
+        &out,
+        "45-pdf-reading-note-color-custom.png",
+    );
+
+    // 26. Wish #120: Stroke Eraser × badge in Markup bar & Eraser Options (Cove + Custom)
+    let mut eraser_pdf = fixture(1100.);
+    let er_doc = eraser_pdf.doc();
+    eraser_pdf.deliver(vec![
+        Message::Pdf(er_doc, P::ToggleMarkupBar),
+        Message::Pdf(
+            er_doc,
+            P::Edit(prev::pdf::viewer::editing::EditMessage::ToolSetting(
+                prev::pdf::viewer::editing::ToolSetting::EraserMode(
+                    prev_store::settings::EraserMode::Object,
+                ),
+                true,
+            )),
+        ),
+        Message::Pdf(
+            er_doc,
+            P::MarkupOption(
+                prev_store::settings::MarkupItem::Eraser,
+                pdf_window::Menu::EraserOptions,
+                false,
+            ),
+        ),
+    ]);
+    eraser_pdf.settle(vec![]);
+    render_with_theme(
+        &mut eraser_pdf,
+        cove_light.clone(),
+        &out,
+        "46-pdf-stroke-eraser-x-light.png",
+    );
+    render_with_theme(
+        &mut eraser_pdf,
+        custom_yellow,
+        &out,
+        "47-pdf-stroke-eraser-x-custom.png",
+    );
+
+    // 27. Wish #115 & #117: Slim Markup ⋯ scrollbar (expanded) + tighter sidebar margin
+    eraser_pdf.deliver(vec![
+        Message::Pdf(er_doc, P::Menu(None)),
+        Message::Pdf(er_doc, P::ShowSidebar(Some(pdf_window::Sidebar::Thumbnails))),
+        Message::Pdf(er_doc, P::Overflow(Some(pdf_window::Bar::Markup))),
+        Message::Pdf(er_doc, P::ToggleMoreShapes),
+    ]);
+    eraser_pdf.settle(vec![]);
+    render_with_theme(
+        &mut eraser_pdf,
+        cove_light.clone(),
+        &out,
+        "48-pdf-markup-more-slim-scrollbar-light.png",
+    );
+
+    // 28. Wish #125: Wide Full-Screen Customize Toolbar (1512 pt, un-dimmed pills)
+    let mut fs_cust = named_fixture(1512., "Exam 4 Study Guide.pdf");
+    fs_cust.frame(0., Size::new(1512., 848.), true);
+    fs_cust.settle(vec![]);
+    finish(&mut fs_cust);
+    fs_cust.deliver(vec![Message::Pdf(
+        fs_cust.doc(),
+        P::Customize(pdf_window::Customize::Open),
+    )]);
+    fs_cust.settle(vec![]);
+    render_with_theme(
+        &mut fs_cust,
+        cove_light.clone(),
+        &out,
+        "49-pdf-fullscreen-customize-1512-light.png",
+    );
+
+    // 29. Wish #127: Reading ⋯ menu with permanent Add Note row below Laser Pointer
+    let mut more_note = fixture(1100.);
+    more_note.deliver(vec![Message::Pdf(
+        more_note.doc(),
+        P::Overflow(Some(pdf_window::Bar::Main)),
+    )]);
+    more_note.settle(vec![]);
+    render_with_theme(
+        &mut more_note,
+        cove_light,
+        &out,
+        "50-pdf-more-menu-add-note-light.png",
     );
 }
 
@@ -2728,9 +3087,19 @@ fn ui_invariant_wishes_78_to_83_markup_sheet_apple_colors_laser_and_markdown() {
     );
     assert_eq!(pdf.pdf().laser_color(), laser::DEFAULT_COLOR);
     assert!(pdf.pdf().laser_tail());
-    // Floating control pill offers Trail and Dot controls
+    // Wish #116: NO floating bottom pill on activation; clicking the active
+    // top-bar Laser button opens the Pen-style Laser Options popover.
+    assert!(
+        label_bounds(&mut pdf, &prev::fl!("laser-trail")).is_none(),
+        "activating Laser must not show a floating bottom pill"
+    );
+    pdf.deliver(vec![Message::Pdf(doc, P::Laser(laser::Event::Button))]);
+    pdf.settle(vec![]);
     assert!(label_bounds(&mut pdf, &prev::fl!("laser-trail")).is_some());
     assert!(label_bounds(&mut pdf, &prev::fl!("laser-dot")).is_some());
+    pdf.deliver(vec![Message::Pdf(doc, P::Laser(laser::Event::CloseOptions))]);
+    pdf.settle(vec![]);
+    assert!(pdf.pdf().laser_active(), "closing popover must leave Laser active");
 
     // Draw a laser trail across the PDF viewport
     pdf.deliver(vec![
@@ -2844,7 +3213,10 @@ fn ui_invariant_council_laser_wheel_custom_swatch_and_overflow_hygiene() {
         mouse_at(app, to, mouse::Event::ButtonReleased(mouse::Button::Left));
     }
 
-    // 1. Laser & Markup strict mutual exclusion in BOTH activation orders
+    // 1. Laser Pointer coexists cleanly with open Markup toolbar (Eli Dec 6 rule):
+    //    opening Markup keeps Laser available, toggling Laser on while Markup is
+    //    open works without mutating the PDF, and toggling Laser off immediately
+    //    returns to Pen drawing.
     let mut app = fixture(950.);
     let doc = app.doc();
     app.shortcut(Action::LaserPointer);
@@ -2853,22 +3225,30 @@ fn ui_invariant_council_laser_wheel_custom_swatch_and_overflow_hygiene() {
     app.settle(vec![]);
     assert!(app.pdf().markup_bar_shown());
     assert!(
-        !app.pdf().laser_active(),
-        "opening Markup must immediately deactivate Laser Pointer"
+        app.pdf().laser_active(),
+        "opening Markup must allow Laser Pointer to remain active"
     );
 
-    // Activating Laser shortcut while Markup is open must NOT activate Laser or swallow Pen ink
+    // Toggling Laser off while Markup is open keeps Markup active and lets Pen draw cleanly.
+    app.shortcut(Action::LaserPointer);
+    app.settle(vec![]);
+    assert!(!app.pdf().laser_active());
+    assert!(app.pdf().markup_bar_shown());
     app.deliver(vec![Message::Pdf(
         doc,
         P::Edit(EditMessage::SetTool(Tool::Draw)),
     )]);
     app.settle(vec![]);
+    // Toggling Laser ON while Markup is open must succeed cleanly.
     app.shortcut(Action::LaserPointer);
     app.settle(vec![]);
     assert!(
-        !app.pdf().laser_active(),
-        "Laser Pointer must never activate over open Markup"
+        app.pdf().laser_active(),
+        "Laser Pointer must activate even when Markup toolbar is open"
     );
+    // Turning Laser back off lets Pen stroke create undoable ink.
+    app.shortcut(Action::LaserPointer);
+    app.settle(vec![]);
     drag(
         &mut app,
         iced::Point::new(500., 320.),
@@ -2877,7 +3257,7 @@ fn ui_invariant_council_laser_wheel_custom_swatch_and_overflow_hygiene() {
     finish(&mut app);
     assert!(
         app.pdf().edits() > 0 && app.pdf().viewer().unwrap().edit.history.can_undo(),
-        "Pen stroke must still create undoable ink after Laser shortcut is pressed in Markup"
+        "Pen stroke must create undoable ink after toggling Laser off in Markup"
     );
 
     // 2. Wheel scrolling over active Laser Pointer scrolls the PDF natively
@@ -3027,7 +3407,7 @@ fn ui_invariant_council_laser_wheel_custom_swatch_and_overflow_hygiene() {
         pill_box
     );
 
-    // 7. Two PDFs in tabs with saved auto-hide-toolbar=true still keep Laser strip & Dot clickable
+    // 7. Two PDFs in tabs with saved auto-hide-toolbar=true still keep Laser popover & Dot clickable
     let mut tabbed = fixture(950.);
     let second = tabbed._dir.path().join("second.pdf");
     numbered_packet(&second, &[(612, 792); 2]);
@@ -3035,18 +3415,23 @@ fn ui_invariant_council_laser_wheel_custom_swatch_and_overflow_hygiene() {
     let open_task = tabbed.prev.open_paths(vec![second]);
     tabbed.absorb(open_task);
     finish(&mut tabbed);
-    let prev_auto = prev::ui::component::floating_bars_enabled();
-    prev::ui::component::set_floating_bars(true);
-    tabbed.deliver(vec![Message::Pdf(
-        tabbed.doc(),
-        P::Laser(prev::pdf::window::laser::Event::SetActive(true)),
-    )]);
+    let _floating_guard = prev::ui::component::scoped_floating_bars(true);
+    tabbed.deliver(vec![
+        Message::Pdf(
+            tabbed.doc(),
+            P::Laser(prev::pdf::window::laser::Event::SetActive(true)),
+        ),
+        Message::Pdf(
+            tabbed.doc(),
+            P::Laser(prev::pdf::window::laser::Event::Button),
+        ),
+    ]);
     tabbed.settle(vec![]);
     let dot_bounds = label_bounds(&mut tabbed, &prev::fl!("laser-dot"))
-        .expect("Laser Dot button must be visible in two-tab floating-bar mode");
+        .expect("Laser Dot button must be visible in two-tab floating-bar popover");
     assert!(
         dot_bounds.y >= 80.0,
-        "Laser strip must sit below floating reading bar + tab strip, got y={}",
+        "Laser Options popover must sit below floating reading bar, got y={}",
         dot_bounds.y
     );
     assert!(tabbed.pdf().laser_tail());
@@ -3068,9 +3453,1613 @@ fn ui_invariant_council_laser_wheel_custom_swatch_and_overflow_hygiene() {
         mouse::Event::ButtonReleased(mouse::Button::Left),
     );
     tabbed.settle(vec![]);
-    prev::ui::component::set_floating_bars(prev_auto);
+    drop(_floating_guard);
     assert!(
         !tabbed.pdf().laser_tail(),
         "Clicking Dot in two-tab floating-bar mode must switch Laser to Dot mode"
     );
+}
+
+fn srgb_channel_linear(c: u8) -> f64 {
+    let v = f64::from(c) / 255.0;
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn wcag_luminance(rgb: [u8; 3]) -> f64 {
+    0.2126 * srgb_channel_linear(rgb[0])
+        + 0.7152 * srgb_channel_linear(rgb[1])
+        + 0.0722 * srgb_channel_linear(rgb[2])
+}
+
+fn wcag_contrast(a: [u8; 3], b: [u8; 3]) -> f64 {
+    let la = wcag_luminance(a);
+    let lb = wcag_luminance(b);
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+fn max_contrast_in_rect(
+    rgba: &[u8],
+    pw: u32,
+    ph: u32,
+    rect: Rectangle,
+    surface_rgb: [u8; 3],
+) -> f64 {
+    let x0 = ((rect.x * 2.0).floor().max(0.0) as u32).min(pw.saturating_sub(1));
+    let y0 = ((rect.y * 2.0).floor().max(0.0) as u32).min(ph.saturating_sub(1));
+    let x1 = ((rect.x + rect.width) * 2.0).ceil().clamp(0.0, pw as f32) as u32;
+    let y1 = ((rect.y + rect.height) * 2.0).ceil().clamp(0.0, ph as f32) as u32;
+    let mut best = 1.0_f64;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let idx = ((y * pw + x) * 4) as usize;
+            let rgb = [rgba[idx], rgba[idx + 1], rgba[idx + 2]];
+            best = best.max(wcag_contrast(rgb, surface_rgb));
+        }
+    }
+    best
+}
+
+fn assert_scene_text_enclosure(app: &mut App, scene: &str) {
+    let geo = inspect_geometry(app);
+    assert!(
+        !geo.text_ancestors.is_empty(),
+        "{scene}: expected visible text in scene"
+    );
+    for (label, bounds, ancestors) in &geo.text_ancestors {
+        if label.trim().is_empty() || bounds.width <= 0.0 || bounds.height <= 0.0 {
+            continue;
+        }
+        // Only check text currently visible inside the window viewport.
+        if bounds.y + bounds.height < 0.0 || bounds.y > app.size.height {
+            continue;
+        }
+        assert!(
+            bounds.x >= -1.0 && bounds.x + bounds.width <= app.size.width + 1.5,
+            "{scene}: text {label:?} at {bounds:?} overflows window width {}",
+            app.size.width
+        );
+        // Tight single-line pill/button/menu-row ancestor check: verify BOTH
+        // horizontal and vertical containment without skipping narrow parents.
+        if let Some(pill) = ancestors.iter().rev().find(|a| {
+            a.height >= 20.0
+                && a.height <= 56.0
+                && a.width >= 20.0
+                && a.width <= app.size.width - 2.0
+        }) {
+            assert!(
+                bounds.x >= pill.x - 1.5
+                    && bounds.x + bounds.width <= pill.x + pill.width + 1.5
+                    && bounds.y >= pill.y - 1.0
+                    && bounds.y + bounds.height <= pill.y + pill.height + 1.0,
+                "{scene}: text {label:?} at {bounds:?} overflows enclosing pill/row {pill:?}"
+            );
+        }
+    }
+}
+
+/// History-mined structural oracle 1 (Wish #87): Every visible text label in
+/// pills, buttons, popovers, sheets, and menus stays cleanly enclosed within
+/// its parent pill/row and window bounds across Start, PDF, Markdown, and Settings.
+#[test]
+fn ui_invariant_universal_pill_button_and_popover_text_enclosure() {
+    load_ui_fonts();
+    ui::motion::set_reduced(true);
+
+    // 1. Start screen
+    let mut start = start_app(1000., true);
+    assert_scene_text_enclosure(&mut start, "Start screen");
+
+    // 2. PDF + Two-Card Drop overlay
+    let mut pdf = fixture(1000.);
+    let pdoc = pdf.doc();
+    pdf.frame(TITLE_BAR, Size::new(1000., 680.), false);
+    finish(&mut pdf);
+    let _ = render_app_rgba(
+        &mut pdf,
+        ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, false, true),
+    );
+    let _ = pdf.prev.pdf_mut(pdoc).unwrap().drag_over_with_info(
+        Some((700.0, 360.0)),
+        prev::dnd::DragPayloadInfo {
+            file_count: 1,
+            is_single_image: false,
+        },
+    );
+    pdf.settle(vec![]);
+    assert_scene_text_enclosure(&mut pdf, "PDF Two-Card Drop overlay");
+    let _ = pdf.prev.pdf_mut(pdoc).unwrap().drag_over(None);
+    pdf.settle(vec![]);
+
+    // 3. PDF More menu
+    pdf.deliver(vec![Message::Pdf(pdoc, P::Overflow(Some(pdf_window::Bar::Main)))]);
+    pdf.settle(vec![]);
+    assert_scene_text_enclosure(&mut pdf, "PDF More menu");
+    pdf.deliver(vec![Message::Pdf(pdoc, P::Overflow(None))]);
+
+    // 4. PDF Markup bar + compact Pen dropdown
+    pdf.deliver(vec![Message::Pdf(pdoc, P::ToggleMarkupBar)]);
+    pdf.deliver(vec![Message::Pdf(
+        pdoc,
+        P::MarkupOption(
+            prev_store::settings::MarkupItem::Pen,
+            pdf_window::Menu::PenOptions,
+            false,
+        ),
+    )]);
+    pdf.settle(vec![]);
+    assert_scene_text_enclosure(&mut pdf, "PDF Pen compact dropdown");
+
+    // 5. PDF Customize Markup Toolbar sheet
+    pdf.deliver(vec![Message::Pdf(pdoc, P::Menu(None))]);
+    pdf.deliver(vec![Message::Pdf(
+        pdoc,
+        P::ArrangeMarkup(pdf_window::MarkupArrange::Open),
+    )]);
+    pdf.settle(vec![]);
+    assert_scene_text_enclosure(&mut pdf, "PDF Customize Markup sheet");
+    pdf.deliver(vec![Message::Pdf(
+        pdoc,
+        P::ArrangeMarkup(pdf_window::MarkupArrange::Done),
+    )]);
+
+    // 6. PDF Cove Tips overlay
+    pdf.deliver(vec![Message::Pdf(pdoc, P::Tips(true))]);
+    pdf.settle(vec![]);
+    assert_scene_text_enclosure(&mut pdf, "PDF Cove Tips");
+
+    // 7. Markdown wide & narrow (480 pt) More menu
+    let mut md = markdown_app(960.);
+    assert_scene_text_enclosure(&mut md, "Markdown wide");
+    md.frame(TITLE_BAR, Size::new(480., 680.), false);
+    md.deliver(vec![Message::Markdown(md.doc(), M::More(true))]);
+    md.settle(vec![]);
+    assert_scene_text_enclosure(&mut md, "Markdown narrow 480pt More menu");
+
+    // 8. Settings window (Appearance)
+    let mut settings = fixture(960.);
+    settings.prev.windows.get_mut(&settings.id).unwrap().settings_open = true;
+    settings.prev.settings_tab = settings_view::SettingsTab::Appearance;
+    settings.settle(vec![]);
+    assert_scene_text_enclosure(&mut settings, "Settings Appearance");
+}
+
+/// History-mined structural oracle 2 (Wish #87): Active/selected controls
+/// (selected Pen swatch ring, Thickness slider thumb, Laser active controls)
+/// achieve WCAG >= 3.0:1 non-text contrast in both Cove Cream and Espresso.
+#[test]
+fn ui_invariant_nontext_selected_swatch_slider_and_sheet_contrast() {
+    load_ui_fonts();
+    ui::motion::set_reduced(true);
+
+    let cove_light = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, false, true);
+    let cove_dark = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, true, true);
+
+    for (mode, theme) in [("Cream", cove_light), ("Espresso", cove_dark)] {
+        let mut pdf = fixture(980.);
+        let doc = pdf.doc();
+        pdf.frame(TITLE_BAR, Size::new(980., 680.), false);
+        finish(&mut pdf);
+
+        // Open Markup + compact Pen dropdown so both active swatch & Thickness slider render.
+        pdf.deliver(vec![Message::Pdf(doc, P::ToggleMarkupBar)]);
+        pdf.deliver(vec![Message::Pdf(
+            doc,
+            P::MarkupOption(
+                prev_store::settings::MarkupItem::Pen,
+                pdf_window::Menu::PenOptions,
+                false,
+            ),
+        )]);
+        pdf.settle(vec![]);
+        let (pw, ph, rgba) = render_app_rgba(&mut pdf, theme.clone());
+        let geo = inspect_geometry(&mut pdf);
+
+        // Locate the Thickness label and sample the slider row right beneath it.
+        let thick = geo
+            .texts
+            .iter()
+            .find(|(t, _)| t == &prev::fl!("markup-section-thickness"))
+            .map(|(_, r)| *r)
+            .expect("Thickness section label visible in Pen dropdown");
+        let surface_y = ((thick.y * 2.0) as u32).min(ph - 1);
+        let surface_x = (((thick.x - 8.0).max(0.0) * 2.0) as u32).min(pw - 1);
+        let idx = ((surface_y * pw + surface_x) * 4) as usize;
+        let popover_surface = [rgba[idx], rgba[idx + 1], rgba[idx + 2]];
+
+        // Slider track + thumb sit strictly below the "Thickness" label (leaving
+        // out the text label above and any right-hand readout text).
+        let slider_band = Rectangle {
+            x: thick.x,
+            y: thick.y + thick.height + 4.0,
+            width: 150.0,
+            height: 24.0,
+        };
+        let slider_contrast = max_contrast_in_rect(&rgba, pw, ph, slider_band, popover_surface);
+        assert!(
+            slider_contrast >= 3.0,
+            "{mode}: Thickness slider handle/track contrast {slider_contrast:.2}:1 must be >= 3.0:1"
+        );
+
+        // Selected Pen swatch is the first swatch slot (leftmost 36×36 pt cell
+        // directly above "Thickness"), isolating the selected swatch itself
+        // rather than scanning across neighboring swatches.
+        let selected_swatch_cell = Rectangle {
+            x: (thick.x - 4.0).max(0.0),
+            y: (thick.y - 42.0).max(0.0),
+            width: 36.0,
+            height: 36.0,
+        };
+        let swatch_contrast =
+            max_contrast_in_rect(&rgba, pw, ph, selected_swatch_cell, popover_surface);
+        assert!(
+            swatch_contrast >= 3.0,
+            "{mode}: Selected Pen swatch contrast {swatch_contrast:.2}:1 must be >= 3.0:1"
+        );
+
+        // Open Laser Options popover and confirm the active Trail pill fill
+        // (sampled strictly outside text glyphs) is visually distinct from Dot and card.
+        pdf.deliver(vec![
+            Message::Pdf(doc, P::Menu(None)),
+            Message::Pdf(doc, P::ToggleMarkupBar),
+            Message::Pdf(doc, P::Laser(prev::pdf::window::laser::Event::SetActive(true))),
+            Message::Pdf(doc, P::Laser(prev::pdf::window::laser::Event::Button)),
+        ]);
+        pdf.settle(vec![]);
+        let (lw, lh, lrgba) = render_app_rgba(&mut pdf, theme);
+        let trail = label_bounds(&mut pdf, &prev::fl!("laser-trail"))
+            .expect("Laser Trail button visible in popover");
+        let dot = label_bounds(&mut pdf, &prev::fl!("laser-dot"))
+            .expect("Laser Dot button visible in popover");
+        let sample_px = |x_pt: f32, y_pt: f32| -> [u8; 3] {
+            let px = ((x_pt * 2.0).round().clamp(0.0, (lw - 1) as f32)) as u32;
+            let py = ((y_pt * 2.0).round().clamp(0.0, (lh - 1) as f32)) as u32;
+            let i = ((py * lw + px) * 4) as usize;
+            [lrgba[i], lrgba[i + 1], lrgba[i + 2]]
+        };
+        // Sample inside the selected Trail pill's left margin (strictly outside text)
+        // vs the unselected Dot pill's left margin (the recessed `tab_well` surface).
+        let trail_fill = sample_px(trail.x - 16.0, trail.center_y());
+        let dot_fill = sample_px(dot.x - 16.0, dot.center_y());
+        let delta = |a: [u8; 3], b: [u8; 3]| -> u16 {
+            u16::from(a[0].abs_diff(b[0]))
+                + u16::from(a[1].abs_diff(b[1]))
+                + u16::from(a[2].abs_diff(b[2]))
+        };
+        assert!(
+            delta(trail_fill, dot_fill) >= 24,
+            "{mode}: Selected Laser Trail pill fill {trail_fill:?} must clearly stand out from unselected Dot well {dot_fill:?}"
+        );
+    }
+}
+
+/// History-mined structural oracle 3 (Wish #87): Mouse-wheel scrolling remains
+/// reachable over active interactive overlays (Laser Pointer in both Trail &
+/// Dot modes, Customize Markup tool & setting cards, and Cove Tips).
+#[test]
+fn ui_invariant_universal_wheel_scroll_reachability_over_overlays() {
+    load_ui_fonts();
+    ui::motion::set_reduced(true);
+
+    fn wheel_at(app: &mut App, p: iced::Point, dy: f32) {
+        app.pointer = mouse::Cursor::Available(p);
+        app.mouse(mouse::Event::CursorMoved { position: p });
+        app.mouse(mouse::Event::WheelScrolled {
+            delta: mouse::ScrollDelta::Pixels { x: 0.0, y: dy },
+        });
+        let messages = std::mem::take(&mut app.ready);
+        app.deliver(messages);
+        app.settle(vec![]);
+    }
+
+    // 1. Laser Pointer over PDF (both Trail and Dot modes)
+    let mut laser_app = fixture(950.);
+    let ldoc = laser_app.doc();
+    laser_app.deliver(vec![Message::Pdf(
+        ldoc,
+        P::Laser(prev::pdf::window::laser::Event::SetActive(true)),
+    )]);
+    laser_app.settle(vec![]);
+    let y0 = laser_app.offset().y;
+    laser_app.wheel(-150.);
+    let y1 = laser_app.offset().y;
+    assert!(y1 > y0, "wheel must scroll PDF while Laser Trail is active ({y0} -> {y1})");
+    laser_app.deliver(vec![Message::Pdf(
+        ldoc,
+        P::Laser(prev::pdf::window::laser::Event::SetTail(false)),
+    )]);
+    laser_app.settle(vec![]);
+    laser_app.wheel(-150.);
+    let y2 = laser_app.offset().y;
+    assert!(y2 > y1, "wheel must scroll PDF while Laser Dot is active ({y1} -> {y2})");
+
+    // 2. Customize Markup sheet over BOTH tool card ("Pen") and setting card ("Pen Colors")
+    let mut sheet = fixture(640.);
+    let sdoc = sheet.doc();
+    sheet.deliver(vec![Message::Pdf(
+        sdoc,
+        P::ArrangeMarkup(pdf_window::MarkupArrange::Open),
+    )]);
+    sheet.settle(vec![]);
+    let sheet_scroller = |app: &mut App| {
+        app.scrollers()
+            .into_iter()
+            .find(|(b, c, _)| b.width > 575. && b.y > 100. && c.height > b.height)
+            .expect("Customize Markup sheet scroller")
+    };
+    let (sb, _, before_pen) = sheet_scroller(&mut sheet);
+    let pen_center = inspect_geometry(&mut sheet)
+        .texts
+        .into_iter()
+        .find(|(t, r)| t == "Pen" && sb.contains(r.center()))
+        .expect("Pen card in Customize Markup")
+        .1
+        .center();
+    wheel_at(&mut sheet, pen_center, -120.);
+    let (sb2, _, after_pen) = sheet_scroller(&mut sheet);
+    assert!(
+        after_pen.y > before_pen.y,
+        "wheel over Pen card must scroll Customize Markup ({} -> {})",
+        before_pen.y,
+        after_pen.y
+    );
+    // Also exercise wheel scroll over a Settings card inside the same sheet.
+    let setting_label = prev::fl!("markup-pin-pen-color");
+    let setting_center = inspect_geometry(&mut sheet)
+        .texts
+        .into_iter()
+        .find(|(t, r)| t == &setting_label && sb2.contains(r.center()))
+        .unwrap_or_else(|| panic!("{setting_label:?} card must be visible in Customize Markup"))
+        .1
+        .center();
+    wheel_at(&mut sheet, setting_center, -120.);
+    let (_, _, after_setting) = sheet_scroller(&mut sheet);
+    assert!(
+        after_setting.y > after_pen.y,
+        "wheel over settings card must keep scrolling Customize Markup ({} -> {})",
+        after_pen.y,
+        after_setting.y
+    );
+
+    // 3. Cove Tips overlay at compact window height MUST present a scrollable body and scroll
+    let mut tips = fixture(920.);
+    tips.frame(TITLE_BAR, Size::new(920., 380.), false);
+    tips.deliver(vec![Message::Pdf(tips.doc(), P::Tips(true))]);
+    tips.settle(vec![]);
+    let (tb, _, before_tips) = tips
+        .scrollers()
+        .into_iter()
+        .find(|(b, c, _)| b.width >= 360. && b.width < 880. && c.height > b.height + 10.)
+        .expect("Cove Tips at 380 pt window height must expose an active vertical scroller");
+    wheel_at(&mut tips, tb.center(), -120.);
+    let after_tips = tips
+        .scrollers()
+        .into_iter()
+        .find(|(b, _, _)| (b.x - tb.x).abs() < 2.0 && (b.width - tb.width).abs() < 2.0)
+        .expect("Cove Tips scroller must remain present after wheel")
+        .2
+        .y;
+    assert!(
+        after_tips > before_tips.y,
+        "wheel over Cove Tips must scroll Tips body ({} -> {})",
+        before_tips.y,
+        after_tips
+    );
+}
+
+#[test]
+fn ui_invariant_waves_3_and_4_tab_plus_share_drag_notes_filter_and_split_view() {
+    // 1. Two-tab PDF: clicking `+` pins the recents dropdown with "Open from Finder…"
+    let mut app = fixture(1100.);
+    let second = app._dir.path().join("Slides.pdf");
+    numbered_packet(&second, &[(612, 792); 2]);
+    app.prev.settings.open_in_tabs = true;
+    let open_task = app.prev.open_paths(vec![second]);
+    app.absorb(open_task);
+    finish(&mut app);
+    let win = app.id;
+    let doc = app.doc();
+    app.deliver(vec![Message::Strip(
+        win,
+        crate::app::tabs::StripMessage::PlusTogglePin(doc),
+    )]);
+    app.settle(vec![]);
+    let geo = inspect_geometry(&mut app);
+    assert!(
+        geo.texts.iter().any(|(t, _)| t.contains("Open from Finder")),
+        "clicking Tab '+' must pin recents menu with 'Open from Finder…'; texts: {:?}",
+        geo.texts.iter().map(|(t, _)| t).collect::<Vec<_>>()
+    );
+    app.deliver(vec![Message::Strip(
+        win,
+        crate::app::tabs::StripMessage::PlusClose(doc),
+    )]);
+    app.settle(vec![]);
+
+    // 2. Customize Share Menu smooth drag reorders entries cleanly
+    let before_order: Vec<String> = prev::share_macos::customizer_entries(
+        &app.prev.settings.share_apps,
+        &app.prev.settings.share_order,
+    )
+    .into_iter()
+    .map(|e| e.id)
+    .collect();
+    if before_order.len() >= 2 {
+        let first_id = before_order[0].clone();
+        app.deliver(vec![
+            Message::ShareDragStart(first_id.clone()),
+            Message::ShareDragMove(100.0),
+            Message::ShareDragMove(130.0),
+            Message::ShareDragEnd,
+        ]);
+        app.settle(vec![]);
+        let after_order: Vec<String> = prev::share_macos::customizer_entries(
+            &app.prev.settings.share_apps,
+            &app.prev.settings.share_order,
+        )
+        .into_iter()
+        .map(|e| e.id)
+        .collect();
+        assert_eq!(
+            after_order[1], first_id,
+            "dragging first Share menu item down 30pt must swap it smoothly to position 1 ({before_order:?} -> {after_order:?})"
+        );
+    }
+
+    // 3. Notes sidebar filter dropdown is present & toggles cleanly once annotations exist
+    let mut make_note = prev_pdf::annotation::Annotation::new(
+        "n1",
+        prev_pdf::annotation::Kind::Note,
+        prev_pdf::geometry::Rect {
+            x0: 40.0,
+            y0: 40.0,
+            x1: 64.0,
+            y1: 64.0,
+        },
+    );
+    make_note.contents = "Review copper uptake".into();
+    app.deliver(vec![Message::Pdf(
+        doc,
+        P::NotesLoaded(0, vec![(0, vec![make_note])]),
+    )]);
+    app.shortcut(Action::NotesSidebar);
+    app.settle(vec![]);
+    app.deliver(vec![Message::Pdf(doc, P::ToggleNoteFilter)]);
+    app.settle(vec![]);
+    let notes_geo = inspect_geometry(&mut app);
+    for label in ["All", "Highlights", "Notes & Text", "Drawings & Shapes"] {
+        assert!(
+            notes_geo.texts.iter().any(|(t, _)| t.starts_with(label)),
+            "Notes filter dropdown must list '{label}'; got {:?}",
+            notes_geo.texts.iter().map(|(t, _)| t).collect::<Vec<_>>()
+        );
+    }
+    app.deliver(vec![Message::Pdf(doc, P::ToggleNoteFilter)]);
+    app.settle(vec![]);
+
+    // 4. Same-document Split View renders cleanly with right-pane page badge
+    app.shortcut(Action::ToggleSplitView);
+    app.settle(vec![]);
+    let split_geo = inspect_geometry(&mut app);
+    let page_badges: Vec<_> = split_geo
+        .texts
+        .iter()
+        .filter(|(t, r)| t.starts_with("Page ") && r.x > 500.0 && r.y > 54.0)
+        .collect();
+    assert!(
+        !page_badges.is_empty(),
+        "Split View must render a secondary pane page badge on the right half"
+    );
+    app.shortcut(Action::ToggleSplitView);
+    app.settle(vec![]);
+}
+
+/// Verifies Wishes #103, #104, and #105 end-to-end across PDF, Markdown, Photo,
+/// and SVG:
+/// - Vertical (Side by Side) and Horizontal (Top & Bottom) Split View in every format
+/// - Persisted `SplitOrientation` synced across tabs
+/// - Notability-style Laser Pointer (`L`) in Markdown, Photo, and SVG with zero mutation
+/// - Zero-shift Finder-to-sidebar drag-hover overlay in PDF
+/// - More menu rows (`Split View`, `Laser Pointer`, `Open File`) centered and cleanly
+///   enclosed across all formats, with `Split View` expanding into `Side by Side` /
+///   `Top & Bottom` and `Open File` expanding into `Open in New Tab` / `Open in New Window`
+///   -> Recents + `Open from Finder…`.
+#[test]
+fn ui_invariant_cross_format_split_laser_and_sidebar_drag_parity() {
+    use prev::pdf::window::Message as P;
+    use prev::ui::reading::open_menu::{OpenMenuEvent, OpenTarget, SplitMenuEvent};
+    use prev_store::settings::SplitOrientation;
+    ui::motion::set_reduced(true);
+    load_ui_fonts();
+
+    // 1. PDF: Combined Split View & Open File submenus + Vertical/Horizontal Split + zero-shift sidebar drag
+    let mut pdf = fixture(1100.);
+    let p_doc = pdf.doc();
+    let recent_md = pdf._dir.path().join("Recent Notes.md");
+    std::fs::write(&recent_md, "# Recent Notes\n").unwrap();
+    if let Some(p) = pdf.prev.pdf_mut(p_doc) {
+        p.set_recent_files(vec![("Recent Notes.md".into(), recent_md.clone())]);
+    }
+    pdf.deliver(vec![Message::Pdf(
+        p_doc,
+        P::Overflow(Some(pdf_window::Bar::Main)),
+    )]);
+    pdf.settle(vec![]);
+    let pdf_more = inspect_geometry(&mut pdf);
+    for label in ["Split View", "Laser Pointer", "Open File"] {
+        assert!(
+            pdf_more.texts.iter().any(|(t, _)| t == label),
+            "PDF More menu must include '{label}'"
+        );
+    }
+    // Hovering Split View reveals Side by Side & Top & Bottom
+    pdf.deliver(vec![Message::Pdf(p_doc, P::SplitMenu(SplitMenuEvent::Pin))]);
+    pdf.settle(vec![]);
+    let split_sub = inspect_geometry(&mut pdf);
+    assert!(
+        split_sub.texts.iter().any(|(t, _)| t == "Side by Side")
+            && split_sub.texts.iter().any(|(t, _)| t == "Top & Bottom"),
+        "PDF Split View submenu must offer Side by Side and Top & Bottom"
+    );
+    // Hovering Open File -> Open in New Window reveals Recents + Open from Finder…
+    pdf.deliver(vec![
+        Message::Pdf(p_doc, P::OpenMenu(OpenMenuEvent::PinRoot)),
+        Message::Pdf(
+            p_doc,
+            P::OpenMenu(OpenMenuEvent::PinTarget(OpenTarget::NewWindow)),
+        ),
+    ]);
+    pdf.settle(vec![]);
+    let open_sub = inspect_geometry(&mut pdf);
+    assert!(
+        open_sub.texts.iter().any(|(t, _)| t == "Open in New Tab")
+            && open_sub.texts.iter().any(|(t, _)| t == "Open in New Window")
+            && open_sub.texts.iter().any(|(t, _)| t == "Recent Notes.md")
+            && open_sub
+                .texts
+                .iter()
+                .any(|(t, _)| t.contains("Open from Finder")),
+        "PDF Open File submenu must cascade to New Tab/New Window -> Recents + Open from Finder…"
+    );
+    pdf.deliver(vec![Message::Pdf(p_doc, P::Overflow(None))]);
+    pdf.deliver(vec![Message::Pdf(
+        p_doc,
+        P::ToggleSplitOrientation(SplitOrientation::Horizontal),
+    )]);
+    pdf.settle(vec![]);
+    assert_eq!(pdf.prev.settings.split_orientation, SplitOrientation::Horizontal);
+    let h_geo = inspect_geometry(&mut pdf);
+    let h_badges: Vec<_> = h_geo
+        .texts
+        .iter()
+        .filter(|(t, r)| t.starts_with("Page ") && r.y > 300.0)
+        .collect();
+    assert!(
+        !h_badges.is_empty(),
+        "Horizontal PDF Split View must place the reference pane badge in the lower half"
+    );
+    pdf.deliver(vec![Message::Pdf(
+        p_doc,
+        P::SetSplitOrientation(SplitOrientation::Vertical),
+    )]);
+    pdf.settle(vec![]);
+    assert_eq!(pdf.prev.settings.split_orientation, SplitOrientation::Vertical);
+    pdf.shortcut(Action::ToggleSplitView);
+    pdf.settle(vec![]);
+
+    // Sidebar Finder drag-hover MUST NOT shift thumbnails or reset scroll offset
+    pdf.shortcut(Action::Thumbnails);
+    pdf.settle(vec![]);
+    let before_drag = inspect_geometry(&mut pdf);
+    let thumb_1_before = before_drag
+        .texts
+        .iter()
+        .find(|(t, r)| t == "1" && r.x < 240.0 && r.y > 90.0)
+        .map(|(_, r)| r.y)
+        .expect("thumbnail 1 label must render in sidebar");
+    if let Some(p) = pdf.prev.pdf_mut(p_doc) {
+        let _ = p.drag_over_with_info(
+            Some((120.0, 260.0)),
+            prev::dnd::DragPayloadInfo {
+                file_count: 1,
+                is_single_image: false,
+            },
+        );
+    }
+    pdf.settle(vec![]);
+    let during_drag = inspect_geometry(&mut pdf);
+    let thumb_1_during = during_drag
+        .texts
+        .iter()
+        .find(|(t, r)| t == "1" && r.x < 240.0 && r.y > 90.0)
+        .map(|(_, r)| r.y)
+        .expect("thumbnail 1 label must stay visible during drag hover");
+    assert!(
+        (thumb_1_before - thumb_1_during).abs() < 0.5,
+        "Finder drag hover over sidebar must NEVER shift thumbnails (before={thumb_1_before}, during={thumb_1_during})"
+    );
+    assert!(
+        during_drag.texts.iter().any(|(t, _)| t.starts_with("Drop ")),
+        "floating insertion cue pill must be visible during drag hover"
+    );
+
+    // 2. Markdown: Reading Split View (Vertical + Horizontal), Edit Horizontal Split
+    //    even at 760 px narrow width, Laser Pointer, and More menu parity.
+    let mut md = markdown_app(1100.);
+    let m_doc = md.doc();
+    md.deliver(vec![Message::Markdown(m_doc, prev::markdown::Message::More(true))]);
+    md.settle(vec![]);
+    let md_more = inspect_geometry(&mut md);
+    for label in ["Split View", "Laser Pointer", "Open File"] {
+        assert!(
+            md_more.texts.iter().any(|(t, _)| t == label),
+            "Markdown More menu must include '{label}'"
+        );
+    }
+    md.deliver(vec![Message::Markdown(
+        m_doc,
+        prev::markdown::Message::SplitMenu(SplitMenuEvent::Pin),
+    )]);
+    md.settle(vec![]);
+    let md_split_sub = inspect_geometry(&mut md);
+    assert!(
+        md_split_sub.texts.iter().any(|(t, _)| t == "Side by Side")
+            && md_split_sub.texts.iter().any(|(t, _)| t == "Top & Bottom"),
+        "Markdown Split View submenu must reveal Side by Side & Top & Bottom"
+    );
+    md.deliver(vec![Message::Markdown(
+        m_doc,
+        prev::markdown::Message::ToggleSplitOrientation(SplitOrientation::Horizontal),
+    )]);
+    md.settle(vec![]);
+    assert!(md.prev.markdown_mut(m_doc).unwrap().split_view_active());
+    assert_eq!(
+        md.prev.markdown_mut(m_doc).unwrap().split_orientation(),
+        SplitOrientation::Horizontal
+    );
+    let md_split_geo = inspect_geometry(&mut md);
+    assert!(
+        md_split_geo
+            .texts
+            .iter()
+            .any(|(t, r)| t == "Reference" && r.y > 300.0),
+        "Markdown Horizontal Split View must render its Reference badge in the lower pane"
+    );
+    md.shortcut(Action::LaserPointer);
+    md.settle(vec![]);
+    assert!(md.prev.markdown_mut(m_doc).unwrap().laser_active());
+    let md_laser_idle = inspect_geometry(&mut md);
+    assert!(
+        !md_laser_idle.texts.iter().any(|(t, _)| t == "Trail"),
+        "Markdown Laser must not draw a floating bottom pill or docked strip"
+    );
+    md.deliver(vec![Message::Markdown(
+        m_doc,
+        prev::markdown::Message::Laser(prev::pdf::window::laser::Event::Button),
+    )]);
+    md.settle(vec![]);
+    let md_laser_geo = inspect_geometry(&mut md);
+    assert!(
+        md_laser_geo.texts.iter().any(|(t, r)| t == "Trail" && r.y < 320.0)
+            && md_laser_geo.texts.iter().any(|(t, _)| t == "Medium")
+            && md_laser_geo.texts.iter().any(|(t, _)| t == "Turn Off Laser"),
+        "Markdown Laser button second click must open top-bar Laser Options popover"
+    );
+    // First Escape closes popover while keeping Laser active; second Escape turns Laser off.
+    md.shortcut(Action::Escape);
+    md.settle(vec![]);
+    assert!(md.prev.markdown_mut(m_doc).unwrap().laser_active());
+    assert!(!md.prev.markdown_mut(m_doc).unwrap().laser.options_open);
+    md.shortcut(Action::Escape);
+    md.settle(vec![]);
+    assert!(!md.prev.markdown_mut(m_doc).unwrap().laser_active());
+
+    // 3. Photo & SVG: Split View (Vertical + Horizontal), Laser Pointer, and More menu parity.
+    for (name, mut app) in [("Photo", photo_app(1100.)), ("SVG", svg_app(1100.))] {
+        let id = app.doc();
+        app.deliver(vec![Message::Image(
+            id,
+            prev::image::window::Message::ToggleOverflow,
+        )]);
+        app.settle(vec![]);
+        let more_geo = inspect_geometry(&mut app);
+        for label in ["Split View", "Laser Pointer", "Open File"] {
+            assert!(
+                more_geo.texts.iter().any(|(t, _)| t == label),
+                "{name} More menu must include '{label}'"
+            );
+        }
+        app.deliver(vec![Message::Image(
+            id,
+            prev::image::window::Message::SplitMenu(SplitMenuEvent::Pin),
+        )]);
+        app.settle(vec![]);
+        let img_split_sub = inspect_geometry(&mut app);
+        assert!(
+            img_split_sub.texts.iter().any(|(t, _)| t == "Side by Side")
+                && img_split_sub.texts.iter().any(|(t, _)| t == "Top & Bottom"),
+            "{name} Split View submenu must reveal Side by Side & Top & Bottom"
+        );
+        app.deliver(vec![Message::Image(
+            id,
+            prev::image::window::Message::ToggleSplitOrientation(SplitOrientation::Vertical),
+        )]);
+        app.settle(vec![]);
+        assert!(app.prev.images_mut(id).unwrap().split_view_active());
+        let split_geo = inspect_geometry(&mut app);
+        assert!(
+            split_geo
+                .texts
+                .iter()
+                .any(|(t, r)| t == "Reference" && r.x > 500.0),
+            "{name} Vertical Split View must render Reference badge on the right pane"
+        );
+        app.deliver(vec![Message::Image(
+            id,
+            prev::image::window::Message::SetSplitOrientation(SplitOrientation::Horizontal),
+        )]);
+        app.settle(vec![]);
+        let h_split_geo = inspect_geometry(&mut app);
+        assert!(
+            h_split_geo
+                .texts
+                .iter()
+                .any(|(t, r)| t == "Reference" && r.y > 300.0),
+            "{name} Horizontal Split View must render Reference badge on the bottom pane"
+        );
+        app.shortcut(Action::LaserPointer);
+        app.settle(vec![]);
+        assert!(app.prev.images_mut(id).unwrap().laser_active());
+        let laser_idle = inspect_geometry(&mut app);
+        assert!(
+            !laser_idle.texts.iter().any(|(t, _)| t == "Trail"),
+            "{name} Laser must not draw a bottom pill or extra top strip"
+        );
+        app.deliver(vec![Message::Image(
+            id,
+            prev::image::window::Message::Laser(prev::pdf::window::laser::Event::Button),
+        )]);
+        app.settle(vec![]);
+        let laser_geo = inspect_geometry(&mut app);
+        assert!(
+            laser_geo.texts.iter().any(|(t, r)| t == "Trail" && r.y < 320.0)
+                && laser_geo.texts.iter().any(|(t, _)| t == "Medium")
+                && laser_geo.texts.iter().any(|(t, _)| t == "Turn Off Laser"),
+            "{name} Laser button second click must open top-bar Laser Options popover"
+        );
+        app.shortcut(Action::Escape);
+        app.settle(vec![]);
+        assert!(app.prev.images_mut(id).unwrap().laser_active());
+        assert!(!app.prev.images_mut(id).unwrap().laser.options_open);
+        app.shortcut(Action::Escape);
+        app.settle(vec![]);
+        assert!(!app.prev.images_mut(id).unwrap().laser_active());
+    }
+}
+
+/// Verifies Wishes #107, #108, #109, #112, and #113:
+/// - #107 Notability solid flat `#EA3323` laser dot (no white center, no outer rings) + Yellow rim
+/// - #108 16-inch MacBook Pro `1312 pt` fullscreen toolbar shows all fullscreen tools
+/// - #109 `Open File -> Open in New Window` opens a second window even when `open_in_tabs = true`
+/// - #112 Laser Pointer uses floating bottom pill with ZERO extra top bar (canvas never shifts)
+/// - #113 PDF page scrollbar thumb renders in Cove's active accent color (not flat grey)
+#[test]
+fn ui_invariant_notability_laser_floating_pill_1312_fullscreen_and_coral_scrollbar() {
+    use prev::pdf::window::Message as P;
+    use prev::ui::reading::open_menu::{OpenMenuEvent, OpenTarget};
+    ui::motion::set_reduced(true);
+    load_ui_fonts();
+    let cove_light = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, false, true);
+
+    // 1. Notability flat solid red dot (center == #EA3323, 9 pt away == untouched background)
+    //    AND zero extra top bar shift when activating Laser Pointer.
+    let mut pdf = fixture(1100.);
+    let p_doc = pdf.doc();
+    let scroller_before = pdf.scroller().0.y;
+    let dot_pt = iced::Point::new(420.0, 260.0);
+    // Capture clean background pixel before activating laser
+    let (bw, bh, bg_rgba) = render_app_rgba(&mut pdf, cove_light.clone());
+    let sample = |w: u32, h: u32, rgba: &[u8], x_pt: f32, y_pt: f32| -> [u8; 3] {
+        let px = ((x_pt * 2.0).round().clamp(0.0, (w - 1) as f32)) as u32;
+        let py = ((y_pt * 2.0).round().clamp(0.0, (h - 1) as f32)) as u32;
+        let i = ((py * w + px) * 4) as usize;
+        [rgba[i], rgba[i + 1], rgba[i + 2]]
+    };
+    let screen_dot_x = dot_pt.x;
+    let screen_dot_y = scroller_before + dot_pt.y;
+    let bg_at_ring = sample(bw, bh, &bg_rgba, screen_dot_x + 9.0, screen_dot_y);
+
+    if let Some(p) = pdf.prev.pdf_mut(p_doc) {
+        p.set_laser_demo_dot(dot_pt, Vec::new());
+    }
+    pdf.settle(vec![]);
+    let scroller_after = pdf.scroller().0.y;
+    assert!(
+        (scroller_after - scroller_before).abs() < 0.5,
+        "Laser Pointer must NOT add an extra top bar or shift document Y (before={scroller_before}, after={scroller_after})"
+    );
+    assert!(
+        label_bounds(&mut pdf, &prev::fl!("laser-dot")).is_none(),
+        "Laser must NOT draw any floating pill at the bottom of the window"
+    );
+
+    let (lw, lh, laser_rgba) = render_app_rgba(&mut pdf, cove_light.clone());
+    let center_px = sample(lw, lh, &laser_rgba, screen_dot_x, screen_dot_y);
+    assert!(
+        center_px[0].abs_diff(0xEA) <= 2
+            && center_px[1].abs_diff(0x33) <= 2
+            && center_px[2].abs_diff(0x23) <= 2,
+        "stationary Notability red dot center must be flat #EA3323 (no white core), got {center_px:?}"
+    );
+    let ring_px = sample(lw, lh, &laser_rgba, screen_dot_x + 9.0, screen_dot_y);
+    assert_eq!(
+        ring_px, bg_at_ring,
+        "pixel 9 pt away from stationary dot must remain untouched background (no concentric rings)"
+    );
+    // Second click on active Laser toolbar button opens top-bar popover (not bottom pill)
+    pdf.deliver(vec![Message::Pdf(
+        p_doc,
+        P::Laser(prev::pdf::window::laser::Event::Button),
+    )]);
+    pdf.settle(vec![]);
+    let dot_pos = label_bounds(&mut pdf, &prev::fl!("laser-dot"))
+        .expect("Laser Options popover must open under the top bar");
+    assert!(
+        dot_pos.y < 320.0,
+        "Laser Options popover must anchor under top toolbar, not bottom (y={})",
+        dot_pos.y
+    );
+    // In Dot mode, Trail length section is hidden cleanly
+    assert!(
+        label_bounds(&mut pdf, &prev::fl!("laser-section-length")).is_none(),
+        "Trail length section must stay hidden in Dot mode"
+    );
+    // Clicking off closes popover while keeping Laser active
+    pdf.deliver(vec![Message::Pdf(
+        p_doc,
+        P::Laser(prev::pdf::window::laser::Event::CloseOptions),
+    )]);
+    pdf.settle(vec![]);
+    assert!(label_bounds(&mut pdf, &prev::fl!("laser-dot")).is_none());
+    assert!(pdf.pdf().laser_active());
+
+    // 2. Wish #113 & #132: Slim inset coral scrollbar thumb over faint 0.11 rail.
+    let thumb_scan_x = 1100.0 - 6.25; // right margin 4.5 + half of 3.5 pt rest width
+    let bg_px = sample(bw, bh, &bg_rgba, 1100.0 - 2.0, scroller_before + 40.0);
+    let bg_color = iced::Color::from_rgb8(bg_px[0], bg_px[1], bg_px[2]);
+    let ink_color = ui::reading::ink(&cove_light);
+    let accent_color = ui::reading::accent(&cove_light);
+    let rail_expected = ui::blend(bg_color, ink_color, 0.11);
+    let rest_a = prev::pdf::window::reading_scroll::rest_alpha(&cove_light);
+    let thumb_expected = ui::blend(rail_expected, accent_color, rest_a);
+    let thumb_rgb = thumb_expected.into_rgba8();
+    let rail_rgb = rail_expected.into_rgba8();
+    let mut thumb_bottom_y = None;
+    for y_step in (scroller_before as u32 + 6)..(scroller_before as u32 + 400) {
+        let px = sample(bw, bh, &bg_rgba, thumb_scan_x, y_step as f32);
+        if px[0].abs_diff(thumb_rgb[0]) <= 3
+            && px[1].abs_diff(thumb_rgb[1]) <= 3
+            && px[2].abs_diff(thumb_rgb[2]) <= 3
+        {
+            thumb_bottom_y = Some(y_step);
+        }
+    }
+    let thumb_end = thumb_bottom_y.unwrap_or_else(|| {
+        panic!(
+            "PDF page scrollbar thumb must render in Cove's soft coral {:?} over the inset rail, not flat grey",
+            &thumb_rgb[..3]
+        )
+    });
+    let (_, thumb_chroma, _) = ui::scheme::oklab_lch(thumb_expected);
+    assert!(
+        thumb_chroma > 0.05,
+        "PDF page scrollbar thumb must stay distinctly tinted (Oklab chroma {thumb_chroma:.4} > 0.05)"
+    );
+    let rail_sample_y = (thumb_end + 100).min(bh - 20) as f32;
+    let rail_px = sample(bw, bh, &bg_rgba, thumb_scan_x, rail_sample_y);
+    assert!(
+        rail_px[0].abs_diff(rail_rgb[0]) <= 3
+            && rail_px[1].abs_diff(rail_rgb[1]) <= 3
+            && rail_px[2].abs_diff(rail_rgb[2]) <= 3,
+        "Wish #132: resting PDF page scrollbar must show the subtle 0.11 rail {:?} below the thumb, got {:?}",
+        &rail_rgb[..3],
+        &rail_px[..3]
+    );
+
+    // 3. 16-inch MacBook Pro 1312 x 848 fullscreen shows ALL fullscreen tools
+    let mut fs = named_fixture(1312., "Exam 4 Study Guide.pdf");
+    fs.frame(0., Size::new(1312., 848.), true);
+    fs.settle(vec![]);
+    finish(&mut fs);
+    assert!(
+        hand_shown(&mut fs),
+        "1312 pt 16-inch MacBook Pro fullscreen must display the expanded fullscreen tools"
+    );
+
+    // 4. Open File -> Open in New Window opens a second window even with open_in_tabs = true
+    let second = pdf._dir.path().join("Second.pdf");
+    numbered_packet(&second, &[(612, 792); 2]);
+    pdf.prev.settings.open_in_tabs = true;
+    let windows_before = pdf.prev.windows.len();
+    pdf.deliver(vec![Message::Pdf(
+        p_doc,
+        P::OpenMenu(OpenMenuEvent::OpenRecent(OpenTarget::NewWindow, second)),
+    )]);
+    finish(&mut pdf);
+    assert_eq!(
+        pdf.prev.windows.len(),
+        windows_before + 1,
+        "Open in New Window must open a separate window even when open_in_tabs is enabled"
+    );
+    // And Open in New Tab adds a tab to the current window cleanly
+    let third = pdf._dir.path().join("Third.pdf");
+    numbered_packet(&third, &[(612, 792); 2]);
+    let tabs_before = pdf.prev.windows[&pdf.id].tabs.len();
+    pdf.deliver(vec![Message::Pdf(
+        p_doc,
+        P::OpenMenu(OpenMenuEvent::OpenRecent(OpenTarget::NewTab, third)),
+    )]);
+    finish(&mut pdf);
+    assert_eq!(
+        pdf.prev.windows[&pdf.id].tabs.len(),
+        tabs_before + 1,
+        "Open in New Tab must open the chosen recent file as a new tab in the current window"
+    );
+}
+
+/// Verifies Wishes #115, #116, #117, #118, #119, and #120 end-to-end:
+/// - #115 Slim 3 pt scrollbars with 9 pt clear right lane in Markup ⋯ & other scrolling popovers
+/// - #116 Laser stays in `…` by default, activates with no bottom pill, top-bar popover on 2nd click
+/// - #117 Tighter sidebar width (232 pt) + SIDE_MARGIN (10 pt) reclaim page reading width
+/// - #118 Real `CursorMoved` pointer hover through `Open File` -> `Open in New Tab` / `New Window`
+///        opens the 3rd-level Recents + `Open from Finder…` submenu cleanly every time
+/// - #119 Reading bar `Add Note` replaces `Notes & Highlights`, opens `Note Color` popover on 2nd
+///        click, Markup defaults omit `Note` (7 tools) while `TOOLS` preserves all 8
+/// - #120 Stroke Eraser (`X`) & Circle Eraser (`E`) names/icons + conflict-free tool letters across
+///        PDF, Markdown, Photo, SVG + strict typing/settings guards + Cove Tips `Tool letters` row
+#[test]
+fn ui_invariant_wishes_115_to_120_popovers_hover_margins_shortcuts_and_scrollbars() {
+    use iced::keyboard::{Key, Modifiers};
+    use iced::mouse;
+    use prev::pdf::markup::{Shape, Tool};
+    use prev::pdf::window::Message as P;
+    use prev_store::settings::{EraserMode, MarkupBar, MarkupItem};
+    ui::motion::set_reduced(true);
+    load_ui_fonts();
+
+    // 1. Wish #115: Expanded Markup ⋯ popover keeps every label and right-aligned
+    //    shortcut (`V`, `⌘Z`, `⇧⌘Z`) clear of the right 9 pt scrollbar lane.
+    let mut pdf = fixture(1100.);
+    let doc = pdf.doc();
+    pdf.deliver(vec![
+        Message::Pdf(doc, P::ToggleMarkupBar),
+        Message::Pdf(doc, P::Overflow(Some(pdf_window::Bar::Markup))),
+        Message::Pdf(doc, P::ToggleMoreShapes),
+    ]);
+    pdf.settle(vec![]);
+    let markup_geo = inspect_geometry(&mut pdf);
+    let panel_right = 1100.0 - 8.0; // outer padding [0, 8]
+    for needle in ["V", "⌘Z", "⇧⌘Z", "More Shapes & Text"] {
+        let (_, r) = markup_geo
+            .texts
+            .iter()
+            .find(|(t, _)| t == needle)
+            .unwrap_or_else(|| panic!("expected '{needle}' inside Markup ⋯ menu"));
+        assert!(
+            r.x + r.width <= panel_right - 9.0 + 0.5,
+            "Wish #115: '{needle}' right edge ({:.1}) overlaps the 9 pt scrollbar lane (limit {:.1})",
+            r.x + r.width,
+            panel_right - 9.0
+        );
+    }
+
+    // 2. Wish #118: Real pointer-hover traversal through `… -> Open File -> Open in New Tab /
+    //    Open in New Window` reveals Recents + `Open from Finder…` and never gets stuck.
+    let recent_md = pdf._dir.path().join("Hover Check.md");
+    std::fs::write(&recent_md, "# Hover Check\n").unwrap();
+    if let Some(p) = pdf.prev.pdf_mut(doc) {
+        p.set_recent_files(vec![("Hover Check.md".into(), recent_md)]);
+    }
+    pdf.deliver(vec![
+        Message::Pdf(doc, P::ToggleMarkupBar),
+        Message::Pdf(doc, P::Overflow(Some(pdf_window::Bar::Main))),
+    ]);
+    pdf.settle(vec![]);
+    let move_to = |app: &mut App, pt: iced::Point| {
+        app.pointer = mouse::Cursor::Available(pt);
+        let msgs = app.pass(&[iced::Event::Mouse(mouse::Event::CursorMoved { position: pt })]);
+        app.deliver(msgs);
+        app.settle(vec![]);
+    };
+    let open_file_r = label_bounds(&mut pdf, "Open File").expect("Open File row visible");
+    move_to(&mut pdf, open_file_r.center());
+    let new_tab_r = label_bounds(&mut pdf, "Open in New Tab")
+        .expect("hovering Open File must open 2nd-level Open in New Tab");
+    let new_win_r = label_bounds(&mut pdf, "Open in New Window")
+        .expect("hovering Open File must open 2nd-level Open in New Window");
+    move_to(&mut pdf, new_win_r.center());
+    assert!(
+        label_bounds(&mut pdf, "Hover Check.md").is_some()
+            && label_bounds(&mut pdf, "Open from Finder…").is_some(),
+        "Wish #118: hovering Open in New Window must reveal 3rd-level Recents + Open from Finder…"
+    );
+    // Move away onto Open in New Tab, leave completely, then re-hover Open in New Window
+    move_to(&mut pdf, new_tab_r.center());
+    assert!(
+        label_bounds(&mut pdf, "Hover Check.md").is_some(),
+        "Wish #118: moving to Open in New Tab must show Recents cleanly"
+    );
+    move_to(&mut pdf, iced::Point::new(120.0, 220.0));
+    move_to(&mut pdf, open_file_r.center());
+    let new_win_r2 = label_bounds(&mut pdf, "Open in New Window")
+        .expect("re-hovering Open File must reopen 2nd-level menu");
+    move_to(&mut pdf, new_win_r2.center());
+    assert!(
+        label_bounds(&mut pdf, "Hover Check.md").is_some()
+            && label_bounds(&mut pdf, "Open from Finder…").is_some(),
+        "Wish #118: re-hovering Open in New Window after leaving must NOT get stuck"
+    );
+    pdf.deliver(vec![Message::Pdf(doc, P::Overflow(None))]);
+    pdf.settle(vec![]);
+
+    // 3. Wish #119 & #127: Reading bar Add Note + Note Color popover + 8-item MarkupBar default
+    assert_eq!(MarkupBar::default().items.len(), 8);
+    assert!(MarkupBar::default().items.contains(&MarkupItem::Note));
+    assert_eq!(MarkupItem::TOOLS.len(), 8);
+    assert!(MarkupItem::TOOLS.contains(&MarkupItem::Note));
+    pdf.deliver(vec![Message::Pdf(doc, P::ReadingAddNoteButton)]);
+    pdf.settle(vec![]);
+    assert_eq!(pdf.pdf().viewer().unwrap().edit.tool, Tool::Note);
+    assert!(
+        !pdf.pdf().markup_bar_shown(),
+        "Wish #119: Add Note from reading bar must keep Markup bar closed"
+    );
+    // Second click opens Note Color popover with Stop Adding Notes
+    pdf.deliver(vec![Message::Pdf(doc, P::ReadingAddNoteButton)]);
+    pdf.settle(vec![]);
+    assert!(
+        label_bounds(&mut pdf, &prev::fl!("reading-note-stop")).is_some(),
+        "Wish #119: second click on Add Note must open Note Color popover with Stop Adding Notes"
+    );
+    pdf.deliver(vec![Message::Pdf(doc, P::StopReadingNote)]);
+    pdf.settle(vec![]);
+    assert_eq!(pdf.pdf().viewer().unwrap().edit.tool, Tool::Select);
+
+    // 4. Wish #120: Unified single-letter tool shortcuts + Eraser modes + guards + Cove Tips
+    let press_key = |app: &mut App, ch: &'static str, mods: Modifiers| {
+        let task = app.prev.update(Message::Key(
+            app.id,
+            Key::Character(ch.into()),
+            mods,
+        ));
+        app.absorb(task);
+        app.settle(vec![]);
+    };
+    // N activates reading-mode Add Note without opening Markup
+    press_key(&mut pdf, "n", Modifiers::empty());
+    assert_eq!(pdf.pdf().viewer().unwrap().edit.tool, Tool::Note);
+    assert!(!pdf.pdf().markup_bar_shown());
+    // V returns to Select
+    press_key(&mut pdf, "v", Modifiers::empty());
+    assert_eq!(pdf.pdf().viewer().unwrap().edit.tool, Tool::Select);
+    // M activates Move (Hand) even in windowed mode; V returns to Select
+    press_key(&mut pdf, "m", Modifiers::empty());
+    assert!(pdf.pdf().viewer().unwrap().hand_active());
+    press_key(&mut pdf, "v", Modifiers::empty());
+    assert!(!pdf.pdf().viewer().unwrap().hand_active());
+    // X opens Markup and selects Stroke Eraser (EraserMode::Object)
+    press_key(&mut pdf, "x", Modifiers::empty());
+    assert!(pdf.pdf().markup_bar_shown());
+    assert_eq!(pdf.pdf().viewer().unwrap().edit.tool, Tool::Eraser);
+    assert_eq!(
+        pdf.pdf().viewer().unwrap().edit.tools.eraser_mode,
+        EraserMode::Object
+    );
+    // E switches to Circle Eraser (EraserMode::Circle)
+    press_key(&mut pdf, "e", Modifiers::empty());
+    assert_eq!(pdf.pdf().viewer().unwrap().edit.tool, Tool::Eraser);
+    assert_eq!(
+        pdf.pdf().viewer().unwrap().edit.tools.eraser_mode,
+        EraserMode::Circle
+    );
+    // P, H, T, S, R switch tools cleanly
+    press_key(&mut pdf, "p", Modifiers::empty());
+    assert_eq!(pdf.pdf().viewer().unwrap().edit.tool, Tool::Draw);
+    press_key(&mut pdf, "h", Modifiers::empty());
+    assert!(matches!(
+        pdf.pdf().viewer().unwrap().edit.tool,
+        Tool::Highlight(_)
+    ));
+    press_key(&mut pdf, "t", Modifiers::empty());
+    assert_eq!(pdf.pdf().viewer().unwrap().edit.tool, Tool::TextBox);
+    press_key(&mut pdf, "s", Modifiers::empty());
+    assert_eq!(
+        pdf.pdf().viewer().unwrap().edit.tool,
+        Tool::Shape(Shape::Rectangle)
+    );
+    press_key(&mut pdf, "r", Modifiers::empty());
+    assert_eq!(pdf.pdf().viewer().unwrap().edit.tool, Tool::Redact);
+    // Shift+P must do nothing
+    press_key(&mut pdf, "P", Modifiers::SHIFT);
+    assert_eq!(pdf.pdf().viewer().unwrap().edit.tool, Tool::Redact);
+    // Settings open blocks single-letter shortcuts
+    pdf.prev.windows.get_mut(&pdf.id).unwrap().settings_open = true;
+    press_key(&mut pdf, "p", Modifiers::empty());
+    assert_eq!(pdf.pdf().viewer().unwrap().edit.tool, Tool::Redact);
+    pdf.prev.windows.get_mut(&pdf.id).unwrap().settings_open = false;
+    // Customize Toolbar and Customize Markup block single-letter shortcuts (Fable Council catch)
+    pdf.deliver(vec![Message::Pdf(
+        doc,
+        P::ArrangeMarkup(pdf_window::MarkupArrange::Open),
+    )]);
+    pdf.settle(vec![]);
+    press_key(&mut pdf, "p", Modifiers::empty());
+    press_key(&mut pdf, "l", Modifiers::empty());
+    assert_eq!(pdf.pdf().viewer().unwrap().edit.tool, Tool::Redact);
+    assert!(!pdf.pdf().laser_active());
+    pdf.deliver(vec![Message::Pdf(
+        doc,
+        P::ArrangeMarkup(pdf_window::MarkupArrange::Done),
+    )]);
+    pdf.deliver(vec![Message::Pdf(
+        doc,
+        P::Customize(prev::pdf::window::Customize::Open),
+    )]);
+    pdf.settle(vec![]);
+    press_key(&mut pdf, "p", Modifiers::empty());
+    press_key(&mut pdf, "l", Modifiers::empty());
+    assert_eq!(pdf.pdf().viewer().unwrap().edit.tool, Tool::Redact);
+    assert!(!pdf.pdf().laser_active());
+    pdf.deliver(vec![Message::Pdf(
+        doc,
+        P::Customize(prev::pdf::window::Customize::Done),
+    )]);
+    pdf.settle(vec![]);
+    // Eraser popover shows Circle Eraser and Stroke Eraser labels
+    pdf.deliver(vec![Message::Pdf(
+        doc,
+        P::MarkupOption(MarkupItem::Eraser, pdf_window::Menu::EraserOptions, false),
+    )]);
+    pdf.settle(vec![]);
+    assert!(label_bounds(&mut pdf, "Circle Eraser").is_some());
+    assert!(label_bounds(&mut pdf, "Stroke Eraser").is_some());
+    // Cove Tips shows the new Tool letters row
+    pdf.deliver(vec![
+        Message::Pdf(doc, P::Menu(None)),
+        Message::Pdf(doc, P::Tips(true)),
+    ]);
+    pdf.settle(vec![]);
+    assert!(
+        label_bounds(&mut pdf, "Tool letters").is_some(),
+        "Wish #120: Cove Tips must display the Tool letters row"
+    );
+
+    // Markdown reading-mode single-letter shortcuts: M Hand, V Select, L Laser (blocked in edit mode)
+    let mut md = markdown_app(1100.);
+    let m_doc = md.doc();
+    press_key(&mut md, "m", Modifiers::empty());
+    assert!(md.prev.markdown_mut(m_doc).unwrap().pan_mode());
+    press_key(&mut md, "v", Modifiers::empty());
+    assert!(!md.prev.markdown_mut(m_doc).unwrap().pan_mode());
+    press_key(&mut md, "l", Modifiers::empty());
+    assert!(md.prev.markdown_mut(m_doc).unwrap().laser_active());
+    // Real widget-captured Escape on Markdown Laser Options closes ONLY the
+    // popover first (keeping Laser active); second Escape turns off Laser.
+    let dispatch_real_escape = |app: &mut App| {
+        app.settle(vec![]);
+        let ev = named_key(keyboard::key::Named::Escape);
+        let mut ui = UserInterface::build(
+            app.prev.view(app.id),
+            app.size,
+            app.cache.take().unwrap_or_default(),
+            &mut app.renderer,
+        );
+        let mut msgs = Vec::new();
+        let (_, statuses) = ui.update(
+            &[ev],
+            app.pointer,
+            &mut app.renderer,
+            &mut clipboard::Null,
+            &mut msgs,
+        );
+        app.cache = Some(ui.into_cache());
+        match statuses.as_slice() {
+            [iced::event::Status::Ignored] => msgs.push(Message::Key(
+                app.id,
+                keyboard::Key::Named(keyboard::key::Named::Escape),
+                Modifiers::empty(),
+            )),
+            [iced::event::Status::Captured] => msgs.push(Message::EscapeCaptured(app.id)),
+            other => panic!("unexpected Escape statuses {other:?}"),
+        }
+        app.deliver(msgs);
+        app.settle(vec![]);
+    };
+    md.deliver(vec![Message::Markdown(
+        m_doc,
+        M::Laser(prev::pdf::window::laser::Event::Button),
+    )]);
+    md.settle(vec![]);
+    assert!(label_bounds(&mut md, "Turn Off Laser").is_some());
+    dispatch_real_escape(&mut md);
+    assert!(
+        label_bounds(&mut md, "Turn Off Laser").is_none(),
+        "first Escape must close Markdown Laser Options"
+    );
+    assert!(
+        md.prev.markdown_mut(m_doc).unwrap().laser_active(),
+        "first Escape on Markdown Laser Options must keep Laser active"
+    );
+    dispatch_real_escape(&mut md);
+    assert!(
+        !md.prev.markdown_mut(m_doc).unwrap().laser_active(),
+        "second Escape must turn off Markdown Laser"
+    );
+
+    // Real widget-captured Escape in PDF one-shot Add Note from Hand (M -> N ->
+    // click -> type -> Escape) must commit the note AND restore Hand without
+    // EscapeCaptured immediately clearing Hand.
+    let mut hand_note = fixture(1100.);
+    press_key(&mut hand_note, "m", Modifiers::empty());
+    assert!(hand_note.pdf().viewer().unwrap().hand_active());
+    press_key(&mut hand_note, "n", Modifiers::empty());
+    assert_eq!(hand_note.pdf().viewer().unwrap().edit.tool, Tool::Note);
+    let place = iced::Point::new(500., 360.);
+    toolbar_click(&mut hand_note, place);
+    assert!(hand_note.pdf().viewer().unwrap().edit.text.is_some());
+    hand_note.deliver(vec![Message::Pdf(
+        hand_note.doc(),
+        P::Edit(prev::pdf::viewer::editing::EditMessage::TextAction(
+            iced::widget::text_editor::Action::Edit(
+                iced::widget::text_editor::Edit::Insert('A'),
+            ),
+        )),
+    )]);
+    hand_note.settle(vec![]);
+    dispatch_real_escape(&mut hand_note);
+    assert!(hand_note.pdf().viewer().unwrap().edit.text.is_none());
+    assert_eq!(hand_note.pdf().viewer().unwrap().edit.tool, Tool::Select);
+    assert!(
+        hand_note.pdf().viewer().unwrap().hand_active(),
+        "Escape finishing one-shot Add Note from Hand must restore Hand"
+    );
+    dispatch_real_escape(&mut hand_note);
+    assert!(
+        !hand_note.pdf().viewer().unwrap().hand_active(),
+        "subsequent Escape after note commit must release Hand"
+    );
+
+    // Wish #122: non-fullscreen default reading bar omits Add Note across all
+    // widths (keeping the compact 8-button default), while pressing N reveals
+    // the active top-bar Add Note button even on narrow 613/712 pt windows, and
+    // full-screen (both 960 pt narrow fallback and 1312 pt wide) shows Add Note
+    // permanently where Notes & Highlights lived.
+    let find_add_note_btn = |app: &mut App| -> Option<iced::Point> {
+        (110..app.size.width as u32).step_by(10).find_map(|x| {
+            let pt = iced::Point::new(x as f32, 27.);
+            app.pointer = mouse::Cursor::Available(pt);
+            app.pass(&[
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+            ])
+            .iter()
+            .any(|m| matches!(m, Message::Pdf(_, P::ReadingAddNoteButton)))
+            .then_some(pt)
+        })
+    };
+    for width in [613., 712., 800., 889., 1100.] {
+        let mut w_pdf = fixture(width);
+        assert!(
+            find_add_note_btn(&mut w_pdf).is_none(),
+            "Wish #122: idle non-fullscreen bar at {width} pt must omit Add Note"
+        );
+        press_key(&mut w_pdf, "n", Modifiers::empty());
+        let btn_pt = find_add_note_btn(&mut w_pdf)
+            .unwrap_or_else(|| panic!("Wish #122: active Add Note button missing after N at {width} pt"));
+        toolbar_click(&mut w_pdf, btn_pt);
+        assert!(
+            label_bounds(&mut w_pdf, &prev::fl!("reading-note-stop")).is_some(),
+            "Wish #122: clicking active Add Note button at {width} pt must open Note Color"
+        );
+        w_pdf.deliver(vec![Message::Pdf(w_pdf.doc(), P::StopReadingNote)]);
+        w_pdf.settle(vec![]);
+        assert!(
+            find_add_note_btn(&mut w_pdf).is_none(),
+            "Wish #122: exiting Add Note at {width} pt must hide temporary top-bar button"
+        );
+    }
+    for width in [960., 1312.] {
+        let mut fs_pdf = fixture(width);
+        fs_pdf.frame(0., Size::new(width, 800.), true);
+        fs_pdf.settle(vec![]);
+        assert!(
+            find_add_note_btn(&mut fs_pdf).is_some(),
+            "Wish #122: full-screen bar at {width} pt must show Add Note while idle"
+        );
+    }
+
+    // Wish #123: Fit Width shortcut (⌥⌘9) works alongside Fit Page (⌘9).
+    assert_eq!(
+        prev::shortcuts::lookup(
+            &Key::Character("9".into()),
+            Modifiers::COMMAND | Modifiers::ALT
+        ),
+        Some(Action::FitWidth)
+    );
+    assert_eq!(
+        prev::shortcuts::label(Action::FitWidth).as_deref(),
+        Some("⌥⌘9")
+    );
+    hand_note.shortcut(Action::ZoomToFit);
+    hand_note.settle(vec![]);
+    assert_eq!(hand_note.pdf().viewer().unwrap().fit, prev::pdf::layout::Fit::Page);
+    hand_note.shortcut(Action::FitWidth);
+    hand_note.settle(vec![]);
+    assert_eq!(hand_note.pdf().viewer().unwrap().fit, prev::pdf::layout::Fit::Width);
+
+    // Wish #124: right-clicking selected text in Markdown shows "Search with Google"
+    // right alongside Look Up and Copy, and builds an RFC 3986 Google search URL.
+    let mut md_web = markdown_app(1100.);
+    let mw_doc = md_web.doc();
+    md_web.deliver(vec![
+        Message::Markdown(
+            mw_doc,
+            M::RightClickWord {
+                block: 0,
+                offset: 0,
+                plain: "Shoreline".into(),
+            },
+        ),
+        Message::Markdown(mw_doc, M::Context(Some(iced::Point::new(360., 260.)))),
+    ]);
+    md_web.settle(vec![]);
+    assert!(
+        label_bounds(&mut md_web, &prev::fl!("pdf-search-web")).is_some(),
+        "Wish #124: Markdown right-click word menu must show Search with Google"
+    );
+    assert_eq!(
+        prev::portal::web_search_url("ATP synthase"),
+        Some("https://www.google.com/search?q=ATP%20synthase".into())
+    );
+}
+
+/// Verifies Wishes #125, #127, #128, #130, and #131 end-to-end:
+/// - #125 Full-screen Customize Toolbar in More menu, View menu, and separate `[reading-bar-full-screen]` preset
+/// - #127 Default 8-tool Markup bar with Note + narrow-width priority keeping Eli's trailing Note visible + permanent `…` Add Note row
+/// - #128 & #131 Laser Size (`Small | Medium | Large`) persistence & Markdown `laser::veil` cursor hiding without blocking wheel scroll
+/// - #130 New files open with sidebar closed (no auto-Contents pop) while previously opened PDFs & Markdown remember their sidebar state
+#[test]
+fn ui_invariant_wishes_125_to_131_fullscreen_customize_note_laser_and_sidebar() {
+    use iced::mouse;
+    use iced_runtime::user_interface::UserInterface;
+    use pdf_window::{Bar, Customize, Message as P, Sidebar};
+    use prev::markdown::Message as M;
+    use prev::pdf::markup::Tool;
+    use prev_store::places::{Places, SavedSidebar};
+    use prev_store::settings::{LaserSize, MarkupBar, MarkupItem};
+
+    // 1. Wish #125: Wide full-screen enables Customize Toolbar everywhere and isolates settings.
+    let mut fs = fixture(1512.);
+    fs.frame(0., Size::new(1512., 848.), true);
+    fs.settle(vec![]);
+    assert!(
+        fs.pdf().can_customize_toolbar(),
+        "Wish #125: View > Customize Toolbar must be enabled in wide full screen"
+    );
+    fs.deliver(vec![Message::Pdf(fs.doc(), P::Overflow(Some(Bar::Main)))]);
+    fs.settle(vec![]);
+    assert!(
+        label_bounds(&mut fs, &prev::fl!("toolbar-customize")).is_some(),
+        "Wish #125: wide full-screen More menu must show Customize Toolbar…"
+    );
+    assert!(
+        label_bounds(&mut fs, &prev::fl!("reading-add-note")).is_some(),
+        "Wish #127: wide full-screen More menu must show permanent Add Note row"
+    );
+    fs.deliver(vec![Message::Pdf(fs.doc(), P::Customize(Customize::Open))]);
+    fs.settle(vec![]);
+    assert!(
+        label_bounds(&mut fs, &prev::fl!("toolbar-customize-title-full-screen")).is_some(),
+        "Wish #125: wide full-screen Customize must display Customize Full-Screen Toolbar title"
+    );
+    assert!(
+        label_bounds(&mut fs, &prev::fl!("toolbar-customize-full-screen-hint")).is_some(),
+        "Wish #125: wide full-screen Customize must explain changes apply only in full screen"
+    );
+
+    // 2. Wish #127: Narrow-width Markup bar hides Redact/Sign/Shape/Text/Eraser/Highlight
+    //    before Note even when Note sits last (Eli's saved prev-dev.toml order).
+    let mut narrow_markup = fixture(500.);
+    let nm_doc = narrow_markup.doc();
+    let elis_markup_order = MarkupBar {
+        items: vec![
+            MarkupItem::Pen,
+            MarkupItem::Eraser,
+            MarkupItem::Highlight,
+            MarkupItem::Text,
+            MarkupItem::Shape,
+            MarkupItem::Sign,
+            MarkupItem::Redact,
+            MarkupItem::Note,
+        ],
+    };
+    narrow_markup.prev.pdf_mut(nm_doc).unwrap().set_markup_layout(elis_markup_order.clone());
+    narrow_markup.deliver(vec![Message::Pdf(nm_doc, P::ToggleMarkupBar)]);
+    narrow_markup.settle(vec![]);
+    // Narrow to 260 pt so several tools overflow into Markup's More menu,
+    // yet Pen + Note still stay on the bar (while Redact overflows)!
+    narrow_markup.frame(TITLE_BAR, Size::new(260., 700.), false);
+    narrow_markup.deliver(vec![Message::Pdf(nm_doc, P::Overflow(Some(Bar::Markup)))]);
+    narrow_markup.settle(vec![]);
+    let redact_in_overflow = label_bounds(&mut narrow_markup, &prev::fl!("markup-tool-redact")).is_some();
+    let note_in_overflow = label_bounds(&mut narrow_markup, &prev::fl!("markup-tool-note")).is_some();
+    assert!(
+        redact_in_overflow && !note_in_overflow,
+        "Wish #127: Eli's trailing Note must stay on narrow Markup bar after Redact hides into overflow (redact_in_overflow={redact_in_overflow}, note_in_overflow={note_in_overflow})"
+    );
+
+    // 3. Wish #127: Permanent Add Note row in windowed More menu toggles active state + one-shot.
+    let mut win_more = fixture(900.);
+    let wm_doc = win_more.doc();
+    win_more.deliver(vec![Message::Pdf(wm_doc, P::Overflow(Some(Bar::Main)))]);
+    win_more.settle(vec![]);
+    let laser_r = label_bounds(&mut win_more, &prev::fl!("laser-pointer")).unwrap();
+    let note_r = label_bounds(&mut win_more, &prev::fl!("reading-add-note")).unwrap();
+    assert!(
+        note_r.y > laser_r.y && (note_r.y - laser_r.y) <= 34.0,
+        "Wish #127: Add Note row ({}) must sit directly below Laser Pointer ({})",
+        note_r.y,
+        laser_r.y
+    );
+    toolbar_click(&mut win_more, note_r.center());
+    assert_eq!(win_more.pdf().viewer().unwrap().edit.tool, Tool::Note);
+    win_more.deliver(vec![Message::Pdf(wm_doc, P::Overflow(Some(Bar::Main)))]);
+    win_more.settle(vec![]);
+    let stop_r = label_bounds(&mut win_more, &prev::fl!("reading-note-stop"))
+        .expect("Wish #127: active Note must switch More row to Stop Adding Notes");
+    toolbar_click(&mut win_more, stop_r.center());
+    assert_eq!(win_more.pdf().viewer().unwrap().edit.tool, Tool::Select);
+
+    // 4. Wish #131 & #128: Laser Size option inside Laser Options + Markdown cursor veil & scroll.
+    let mut md = markdown_app(1100.);
+    let md_doc = md.doc();
+    md.deliver(vec![
+        Message::Markdown(md_doc, M::Laser(prev::pdf::window::laser::Event::Button)),
+        Message::Markdown(md_doc, M::Laser(prev::pdf::window::laser::Event::Button)),
+    ]);
+    md.settle(vec![]);
+    assert!(
+        label_bounds(&mut md, &prev::fl!("laser-section-size")).is_some()
+            && label_bounds(&mut md, &prev::fl!("laser-size-small")).is_some()
+            && label_bounds(&mut md, &prev::fl!("laser-size-large")).is_some(),
+        "Wish #131: Laser Options must expose Size (Small / Medium / Large)"
+    );
+    let large_pt = label_bounds(&mut md, &prev::fl!("laser-size-large"))
+        .unwrap()
+        .center();
+    toolbar_click(&mut md, large_pt);
+    assert_eq!(md.prev.settings.laser_size, LaserSize::Large);
+    assert_eq!(
+        md.prev.markdown_mut(md_doc).unwrap().laser.size,
+        LaserSize::Large
+    );
+    // Close options so Laser is active and unpaused; cursor over Markdown body must be Hidden,
+    // while cursor over toolbar stays visible.
+    md.deliver(vec![Message::Markdown(
+        md_doc,
+        M::Laser(prev::pdf::window::laser::Event::CloseOptions),
+    )]);
+    md.settle(vec![]);
+    let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
+        prev::ui::font::TEXT,
+        iced::Pixels(16.),
+        Some("tiny-skia"),
+    ))
+    .unwrap();
+    let size = Size::new(1100., 700.);
+    let mut ui = UserInterface::build(
+        md.prev.view(md.id),
+        size,
+        iced_runtime::user_interface::Cache::default(),
+        &mut renderer,
+    );
+    let body_cursor = mouse::Cursor::Available(iced::Point::new(500., 360.));
+    let bar_cursor = mouse::Cursor::Available(iced::Point::new(500., 24.));
+    let mut messages = Vec::new();
+    let mut clipboard = iced::advanced::clipboard::Null;
+    let (body_state, _) = ui.update(
+        &[iced::Event::Mouse(mouse::Event::CursorMoved {
+            position: iced::Point::new(500., 360.),
+        })],
+        body_cursor,
+        &mut renderer,
+        &mut clipboard,
+        &mut messages,
+    );
+    if let iced_runtime::user_interface::State::Updated {
+        mouse_interaction, ..
+    } = body_state
+    {
+        assert_eq!(
+            mouse_interaction,
+            mouse::Interaction::Hidden,
+            "Wish #128: active Laser over Markdown body must hide system cursor"
+        );
+    }
+    let (bar_state, _) = ui.update(
+        &[iced::Event::Mouse(mouse::Event::CursorMoved {
+            position: iced::Point::new(500., 24.),
+        })],
+        bar_cursor,
+        &mut renderer,
+        &mut clipboard,
+        &mut messages,
+    );
+    if let iced_runtime::user_interface::State::Updated {
+        mouse_interaction, ..
+    } = bar_state
+    {
+        assert_ne!(
+            mouse_interaction,
+            mouse::Interaction::Hidden,
+            "Wish #128: system cursor must reappear over the toolbar"
+        );
+    }
+
+    // 5. Wish #130: Brand-new PDF with outline stays sidebar-closed; toggling sidebar
+    //    persists per-file in places.toml and restores on reopen.
+    let dir = tempfile::tempdir().unwrap();
+    let places_path = dir.path().join("places.toml");
+    let pdf_a = dir.path().join("lecture-a.pdf");
+    let pdf_b = dir.path().join("lecture-b.pdf");
+    five_pages(&pdf_a);
+    five_pages(&pdf_b);
+    let mut app_a = App::open_pdf("lecture-a.pdf", five_pages);
+    app_a.prev.places = Places::new(Some(places_path.clone()));
+    // Even if OutlineLoaded arrives with non-empty headings, a brand-new PDF stays closed!
+    app_a.deliver(vec![Message::Pdf(
+        app_a.doc(),
+        P::OutlineLoaded(vec![prev_pdf::engine::OutlineItem {
+            title: "Chapter 1".into(),
+            target: Some(prev_pdf::engine::LinkTarget::Page {
+                index: 0,
+                point: None,
+            }),
+            children: Vec::new(),
+        }]),
+    )]);
+    app_a.settle(vec![]);
+    assert_eq!(
+        app_a.pdf().sidebar(),
+        None,
+        "Wish #130: brand-new PDF with outline must open with sidebar closed"
+    );
+    // Opening sidebar marks reading place dirty with SavedSidebar::Thumbnails.
+    app_a.deliver(vec![Message::Pdf(
+        app_a.doc(),
+        P::ShowSidebar(Some(Sidebar::Thumbnails)),
+    )]);
+    app_a.settle(vec![]);
+    let doc_a = app_a.doc();
+    let path_a = app_a.pdf().path().to_path_buf();
+    app_a.prev.flush_place(doc_a, &path_a);
+    let mut disk = Places::new(Some(places_path.clone()));
+    assert_eq!(
+        disk.get(&path_a).and_then(|p| p.sidebar),
+        Some(SavedSidebar::Thumbnails),
+        "Wish #130: closing/flushing must save open sidebar tab in places.toml"
+    );
+    // Reopening with restored place opens Thumbnails; brand-new sibling stays closed.
+    let mut reopened = prev::pdf::window::PdfWindow::open(path_a.clone()).0;
+    reopened.restore_reading_place(disk.get_or_folder_zoom(&path_a));
+    assert_eq!(
+        disk.get_or_folder_zoom(&pdf_b).and_then(|p| p.sidebar),
+        None,
+        "Wish #130: brand-new sibling PDF must not inherit open sidebar"
+    );
+    let _ = reopened;
 }

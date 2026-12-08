@@ -8,7 +8,7 @@ pub mod edit;
 mod find;
 mod links;
 mod position;
-pub(crate) mod rich;
+pub mod rich;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -115,6 +115,7 @@ pub enum Message {
         plain: String,
     },
     SearchSelected,
+    SearchWebSelected,
     CopySelected,
     PillCopy,
     PillCopiedDone(u64),
@@ -188,6 +189,28 @@ pub enum Message {
     /// Prints the document, and the result.
     Print,
     PrintFinished(Result<(), String>),
+    /// Dragging the document title in the reading bar starts a native file drag.
+    DragTitle,
+    /// Toggles same-document Markdown Split View in the current orientation.
+    ToggleSplitView,
+    /// Opens Split View in the chosen orientation, or closes it if already
+    /// open in that exact orientation.
+    ToggleSplitOrientation(prev_store::settings::SplitOrientation),
+    /// Switches Split View between Side by Side (vertical) and Top & Bottom (horizontal).
+    SetSplitOrientation(prev_store::settings::SplitOrientation),
+    /// Dragging the split-view divider.
+    SplitResized(Drag),
+    /// Reading-side Notability-style Laser Pointer events.
+    Laser(crate::pdf::window::laser::Event),
+    /// Cascading `Open File` submenu events inside the `…` (More) menu.
+    OpenMenu(crate::ui::reading::open_menu::OpenMenuEvent),
+    /// Emitted when the user picks a recent file or Finder from `…` -> `Open File`.
+    OpenFileRequest(crate::ui::reading::open_menu::OpenRequest),
+    /// Compact `Split View` submenu events (`Side by Side` / `Top & Bottom`).
+    SplitMenu(crate::ui::reading::open_menu::SplitMenuEvent),
+    /// Popover dismissed via an Escape keypress (suppresses the paired
+    /// `Message::EscapeCaptured` so one Escape press only closes the popover).
+    EscapeDismiss(Box<Message>),
 }
 
 /// The export choices, kept for the next export from the window.
@@ -267,7 +290,21 @@ pub struct MarkdownWindow {
     pub(super) back: Vec<HistoryEntry>,
     pub(super) forward: Vec<HistoryEntry>,
     pending_scroll_y: Option<f32>,
+    drag_started: bool,
     pub(super) edit: edit::EditState,
+    /// Reading-side Split View state (vertical side-by-side or horizontal top/bottom).
+    split_active: bool,
+    split_orientation: prev_store::settings::SplitOrientation,
+    split_ratio: f32,
+    split_drag_start: Option<f32>,
+    split_scroll_id: Id,
+    split_viewport_bounds: Cell<iced::Rectangle>,
+    /// Reading-side Notability-style Laser Pointer state (never mutates file).
+    pub laser: crate::pdf::window::laser::LaserState,
+    open_menu: crate::ui::reading::open_menu::OpenMenuState,
+    split_menu: crate::ui::reading::open_menu::SplitMenuState,
+    recent_files: Vec<(String, PathBuf)>,
+    escape_handled: bool,
 }
 
 impl Drop for MarkdownWindow {
@@ -460,7 +497,19 @@ impl MarkdownWindow {
             back: Vec::new(),
             forward: Vec::new(),
             pending_scroll_y: None,
+            drag_started: false,
             edit: edit::EditState::default(),
+            split_active: false,
+            split_orientation: prev_store::settings::SplitOrientation::default(),
+            split_ratio: 0.5,
+            split_drag_start: None,
+            split_scroll_id: Id::unique(),
+            split_viewport_bounds: Cell::default(),
+            laser: crate::pdf::window::laser::LaserState::default(),
+            open_menu: crate::ui::reading::open_menu::OpenMenuState::default(),
+            split_menu: crate::ui::reading::open_menu::SplitMenuState::default(),
+            recent_files: Vec::new(),
+            escape_handled: false,
         };
         let load = Task::perform(read(path.clone()), |result| {
             Message::Loaded(result.unwrap_or_else(|_| Err(crate::fl!("markdown-reading-stopped"))))
@@ -473,7 +522,76 @@ impl MarkdownWindow {
         std::mem::take(&mut self.effects)
     }
 
+    pub fn take_drag_started(&mut self) -> bool {
+        std::mem::take(&mut self.drag_started)
+    }
+
+    pub fn take_escape_handled(&mut self) -> bool {
+        std::mem::take(&mut self.escape_handled)
+    }
+
     pub fn set_pointer_inside(&mut self, _inside: bool) {}
+
+    pub fn split_view_active(&self) -> bool {
+        self.split_active
+    }
+
+    pub fn split_orientation(&self) -> prev_store::settings::SplitOrientation {
+        self.split_orientation
+    }
+
+    pub fn set_split_orientation_pref(
+        &mut self,
+        orientation: prev_store::settings::SplitOrientation,
+    ) {
+        self.split_orientation = orientation;
+    }
+
+    pub fn set_recent_files(&mut self, recents: Vec<(String, PathBuf)>) {
+        self.recent_files = recents;
+    }
+
+    /// Restores the remembered per-file outline sidebar state (Wish #130).
+    pub fn restore_outline(&mut self, open: bool) {
+        self.chrome.outline = open;
+        self.chrome.outline_dirty = false;
+    }
+
+    pub fn take_outline_change(&mut self) -> Option<bool> {
+        std::mem::take(&mut self.chrome.outline_dirty).then_some(self.chrome.outline)
+    }
+
+    pub fn forget_reading_place(&mut self) {
+        self.chrome.outline_dirty = false;
+    }
+
+    pub fn set_laser_prefs(
+        &mut self,
+        color: [u8; 3],
+        tail: bool,
+        duration: prev_store::settings::LaserTrailDuration,
+        size: prev_store::settings::LaserSize,
+    ) {
+        self.laser.color = color;
+        self.laser.tail = tail;
+        self.laser.duration = duration;
+        self.laser.size = size;
+        if !tail {
+            self.laser.clear_trail();
+        }
+    }
+
+    pub fn laser_active(&self) -> bool {
+        self.laser.active && !self.edit.active
+    }
+
+    pub fn laser_wants_frames(&self) -> bool {
+        !self.edit.active && self.laser.wants_frames()
+    }
+
+    pub fn prune_laser(&mut self, now: std::time::Instant) {
+        self.laser.prune(now);
+    }
 
     pub fn dismiss_selection_pill(&mut self) {
         self.chrome.pill_dismissed = true;
@@ -1046,6 +1164,7 @@ impl MarkdownWindow {
                     return self.sync_preview_from_buffer();
                 }
                 self.edit.active = true;
+                self.laser.deactivate();
                 self.chrome.pan_mode = false;
                 operation::focus(self.edit.editor_id.clone())
             }
@@ -1288,6 +1407,18 @@ impl MarkdownWindow {
             Message::LookUpSelected => self.look_up_selected(),
             #[cfg(target_os = "macos")]
             Message::LookUpWord(word) => self.look_up_word(&word),
+            Message::SearchWebSelected => {
+                self.chrome.context = None;
+                let url = self
+                    .chrome
+                    .selection
+                    .as_ref()
+                    .and_then(|sel| crate::portal::web_search_url(&sel.text));
+                match url {
+                    Some(url) => Task::perform(portal::open_uri(url), Message::UriOpened),
+                    None => Task::none(),
+                }
+            }
             #[cfg(target_os = "macos")]
             Message::RenameInput(_)
             | Message::Rename
@@ -1420,6 +1551,141 @@ impl MarkdownWindow {
                 }
                 Task::none()
             }
+            Message::DragTitle => {
+                if self.chrome.name.is_none() && self.path.exists() {
+                    let disk_mismatch = self
+                        .edit
+                        .disk_identity
+                        .as_ref()
+                        .is_some_and(|id| file_signature(&self.path).as_ref() != Some(id));
+                    if self.has_unsaved_edits()
+                        || self.is_saving()
+                        || self.save_failed()
+                        || disk_mismatch
+                    {
+                        self.notice =
+                            Some("Save your edits before dragging this file.".into());
+                    } else if crate::drag::start(crate::drag::file_data(&self.path), None, false) {
+                        self.drag_started = true;
+                    } else {
+                        self.notice = Some(crate::fl!("drag-start-failed"));
+                    }
+                }
+                Task::none()
+            }
+            Message::ToggleSplitView => {
+                self.chrome.more = false;
+                self.chrome.context = None;
+                if self.edit.active {
+                    let next = if self.edit.pane == edit::EditPane::Split {
+                        edit::EditPane::Source
+                    } else {
+                        edit::EditPane::Split
+                    };
+                    return self.update(Message::SetEditPane(next));
+                }
+                self.split_active = !self.split_active;
+                if !self.split_active {
+                    self.split_drag_start = None;
+                }
+                Task::none()
+            }
+            Message::ToggleSplitOrientation(orientation) => {
+                self.chrome.more = false;
+                self.chrome.context = None;
+                if self.edit.active {
+                    if self.edit.pane == edit::EditPane::Split
+                        && self.split_orientation == orientation
+                    {
+                        return self.update(Message::SetEditPane(edit::EditPane::Source));
+                    }
+                    self.split_orientation = orientation;
+                    return self.update(Message::SetEditPane(edit::EditPane::Split));
+                }
+                if self.split_active && self.split_orientation == orientation {
+                    self.split_active = false;
+                    self.split_drag_start = None;
+                } else {
+                    self.split_orientation = orientation;
+                    self.split_active = true;
+                }
+                Task::none()
+            }
+            Message::SetSplitOrientation(orientation) => {
+                self.split_orientation = orientation;
+                Task::none()
+            }
+            Message::SplitResized(drag) => {
+                match drag {
+                    Drag::Started => {
+                        self.split_drag_start = Some(self.split_ratio);
+                    }
+                    Drag::Moved(delta) => {
+                        let start = self.split_drag_start.unwrap_or(self.split_ratio);
+                        let bounds = self.split_viewport_bounds.get();
+                        let total = match self.split_orientation {
+                            prev_store::settings::SplitOrientation::Vertical => {
+                                bounds.width.max(400.0)
+                            }
+                            prev_store::settings::SplitOrientation::Horizontal => {
+                                bounds.height.max(300.0)
+                            }
+                        };
+                        self.split_ratio = (start + delta / total).clamp(0.25, 0.75);
+                    }
+                    Drag::Ended => {
+                        self.split_drag_start = None;
+                    }
+                }
+                Task::none()
+            }
+            Message::Laser(event) => {
+                self.chrome.more = false;
+                self.open_menu.close();
+                self.split_menu.close();
+                self.chrome.context = None;
+                if self.edit.active
+                    && matches!(
+                        event,
+                        crate::pdf::window::laser::Event::Toggle
+                            | crate::pdf::window::laser::Event::Button
+                            | crate::pdf::window::laser::Event::SetActive(true)
+                    )
+                {
+                    return Task::none();
+                }
+                self.laser.apply(event);
+                Task::none()
+            }
+            Message::EscapeDismiss(inner) => {
+                self.escape_handled = true;
+                self.update(*inner)
+            }
+            Message::OpenMenu(event) => {
+                if !matches!(
+                    event,
+                    crate::ui::reading::open_menu::OpenMenuEvent::LeaveRoot
+                        | crate::ui::reading::open_menu::OpenMenuEvent::LeaveTarget(_)
+                ) {
+                    self.split_menu.close();
+                }
+                if let Some(request) = self.open_menu.apply(event) {
+                    self.chrome.more = false;
+                    self.split_menu.close();
+                    return Task::done(Message::OpenFileRequest(request));
+                }
+                Task::none()
+            }
+            Message::OpenFileRequest(_) => Task::none(),
+            Message::SplitMenu(event) => {
+                if !matches!(event, crate::ui::reading::open_menu::SplitMenuEvent::Leave) {
+                    self.open_menu.close();
+                }
+                if let Some(orientation) = self.split_menu.apply(event) {
+                    return self.update(Message::ToggleSplitOrientation(orientation));
+                }
+                Task::none()
+            }
         }
     }
 
@@ -1465,6 +1731,10 @@ impl MarkdownWindow {
         self.chrome.selection.is_some()
     }
 
+    pub fn selected_text(&self) -> Option<&str> {
+        self.chrome.selection.as_ref().map(|s| s.text.as_str())
+    }
+
     pub fn has_headings(&self) -> bool {
         self.headings().next().is_some()
     }
@@ -1480,6 +1750,7 @@ impl MarkdownWindow {
             Action::ZoomIn => self.update(Message::ZoomIn),
             Action::ZoomOut => self.update(Message::ZoomOut),
             Action::ActualSize | Action::ZoomToFit => self.update(Message::ActualSize),
+            Action::FitWidth => self.update(Message::ToggleFullWidth),
             // The search so far chosen, so typing replaces it.
             Action::Find => self.update(Message::FocusSearch),
             Action::Copy if self.chrome.selection.is_some() => self.update(Message::CopySelected),
@@ -1515,10 +1786,19 @@ impl MarkdownWindow {
             #[cfg(target_os = "macos")]
             Action::RevealInFinder => self.update(Message::RevealFile),
             Action::Tips => self.update(Message::Tips(true)),
+            Action::ToggleSplitView => self.update(Message::ToggleSplitView),
+            Action::LaserPointer if !self.edit.active => {
+                self.update(Message::Laser(crate::pdf::window::laser::Event::Toggle))
+            }
             Action::Export => self.update(Message::Export),
             Action::Print => self.update(Message::Print),
-            // Frontmost modal sheets (Tips, Export) dismiss on a single Escape
-            // before clearing any underlying text selection behind them.
+            // Frontmost popovers/sheets dismiss one step per Escape press.
+            Action::Escape if self.laser.options_open => self.update(Message::Laser(
+                crate::pdf::window::laser::Event::CloseOptions,
+            )),
+            Action::Escape if self.laser.active => self.update(Message::Laser(
+                crate::pdf::window::laser::Event::SetActive(false),
+            )),
             Action::Escape if self.chrome.tips => self.update(Message::Tips(false)),
             Action::Escape if self.export_open() => self.update(Message::ExportCancel),
             Action::Escape if self.selection_pill_visible() => {
@@ -1576,7 +1856,8 @@ impl MarkdownWindow {
         strip: Option<Element<'a, Message>>,
         width: f32,
     ) -> Element<'a, Message> {
-        let overlay_open = self.chrome.more
+        let overlay_open = self.laser.options_open
+            || self.chrome.more
             || self.chrome.name.is_some()
             || self.chrome.context.is_some()
             || self.chrome.history_menu.is_some()
@@ -1601,7 +1882,7 @@ impl MarkdownWindow {
         } else {
             width
         };
-        let body: Element<'_, Message> = match &self.error {
+        let reading_body: Element<'_, Message> = match &self.error {
             Some(error) => container(component::empty_state(
                 Icon::Error,
                 crate::fl!("markdown-read-failed"),
@@ -1611,9 +1892,92 @@ impl MarkdownWindow {
             .height(Fill)
             .style(bar::paper)
             .into(),
+            None if self.split_active => {
+                let first_w = (self.split_ratio.clamp(0.25, 0.75) * 1000.0).round() as u16;
+                let second_w = 1000u16.saturating_sub(first_w).max(1);
+                let content_w = self.reading_page_width(body_width);
+                let split_pane: Element<'_, Message> = match self.split_orientation {
+                    prev_store::settings::SplitOrientation::Vertical => {
+                        let primary_w = (content_w * self.split_ratio).max(220.0);
+                        let secondary_w = (content_w * (1.0 - self.split_ratio)).max(220.0);
+                        let divider = iced::widget::stack![
+                            container(
+                                container(iced::widget::space()).width(1).height(Fill).style(|t| {
+                                    container::Style::default().background(bar::hairline(t))
+                                }),
+                            )
+                            .width(ui::resize::HANDLE_WIDTH)
+                            .height(Fill)
+                            .center_x(ui::resize::HANDLE_WIDTH),
+                            ui::resize::handle(Message::SplitResized),
+                        ]
+                        .width(ui::resize::HANDLE_WIDTH)
+                        .height(Fill);
+                        iced::widget::row![
+                            container(self.document(theme, primary_w))
+                                .width(iced::Length::FillPortion(first_w))
+                                .height(Fill),
+                            divider,
+                            container(self.split_document(theme, secondary_w))
+                                .width(iced::Length::FillPortion(second_w))
+                                .height(Fill),
+                        ]
+                        .width(Fill)
+                        .height(Fill)
+                        .into()
+                    }
+                    prev_store::settings::SplitOrientation::Horizontal => {
+                        let divider = iced::widget::stack![
+                            container(
+                                container(iced::widget::space()).width(Fill).height(1).style(|t| {
+                                    container::Style::default().background(bar::hairline(t))
+                                }),
+                            )
+                            .width(Fill)
+                            .height(ui::resize::HANDLE_WIDTH)
+                            .center_y(ui::resize::HANDLE_WIDTH),
+                            ui::resize::handle(Message::SplitResized).height(),
+                        ]
+                        .width(Fill)
+                        .height(ui::resize::HANDLE_WIDTH);
+                        iced::widget::column![
+                            container(self.document(theme, content_w))
+                                .width(Fill)
+                                .height(iced::Length::FillPortion(first_w)),
+                            divider,
+                            container(self.split_document(theme, content_w))
+                                .width(Fill)
+                                .height(iced::Length::FillPortion(second_w)),
+                        ]
+                        .width(Fill)
+                        .height(Fill)
+                        .into()
+                    }
+                };
+                ui::probe::probe(split_pane, &self.split_viewport_bounds).into()
+            }
             None => self.document(theme, body_width),
         };
-        let body = self.with_outline(body, body_width);
+        let laser_paused = self.laser.options_open
+            || self.chrome.more
+            || self.chrome.name.is_some()
+            || self.chrome.context.is_some()
+            || self.chrome.history_menu.is_some()
+            || self.chrome.tips
+            || self.export_open();
+        let reading_body: Element<'_, Message> = if self.laser.active && !self.edit.active {
+            let stacked: Element<'_, Message> = iced::widget::stack![
+                reading_body,
+                crate::pdf::window::laser::overlay(&self.laser, laser_paused).map(Message::Laser),
+            ]
+            .width(Fill)
+            .height(Fill)
+            .into();
+            crate::pdf::window::laser::veil(stacked, !laser_paused)
+        } else {
+            reading_body
+        };
+        let body = self.with_outline(reading_body, body_width);
         let bar = self.toolbar(width, strip.is_some());
         let mut window = iced::widget::column![bar];
         if let Some(strip) = strip {
@@ -2081,12 +2445,24 @@ impl MarkdownWindow {
             bottom: 32.,
             left: side,
         });
-        let article = container(links::pan_surface(
-            component::scroll(container(page).center_x(Fill))
+        #[cfg(target_os = "macos")]
+        let scroll_view: Element<'_, Message> = crate::pdf::window::reading_scroll::decorate(
+            crate::pdf::window::reading_scroll::page(container(page).center_x(Fill))
                 .id(self.scroll_id.clone())
                 .on_scroll(Message::Scrolled)
                 .width(Fill)
                 .height(Fill),
+            crate::pdf::window::reading_scroll::Kind::Page,
+        );
+        #[cfg(not(target_os = "macos"))]
+        let scroll_view: Element<'_, Message> = component::scroll(container(page).center_x(Fill))
+            .id(self.scroll_id.clone())
+            .on_scroll(Message::Scrolled)
+            .width(Fill)
+            .height(Fill)
+            .into();
+        let article = container(links::pan_surface(
+            scroll_view,
             self.chrome.pan_mode,
             self.chrome.command_held,
             Message::PanBy,
@@ -2099,6 +2475,130 @@ impl MarkdownWindow {
             .markdown_pill_overlay(self.reading_page_width(viewport_width), side, width)
             .unwrap_or_else(|| iced::widget::space().width(0).height(0).into());
         iced::widget::stack![base, pill].into()
+    }
+
+    fn split_document(&self, theme: &Theme, pane_width: f32) -> Element<'_, Message> {
+        let zoom = self.zoom();
+        let side = if pane_width < 520. { 20. } else { 32. };
+        let available = (pane_width - 2. * side).max(160.);
+        let width = if self.full_width {
+            available
+        } else {
+            available.min(MAX_WIDTH * zoom)
+        };
+        let document = self.rendered(theme, "", &self.picture_found, width);
+        let page = container(container(document).max_width(width).width(Fill)).padding(Padding {
+            top: 28.,
+            right: side,
+            bottom: 32.,
+            left: side,
+        });
+        #[cfg(target_os = "macos")]
+        let split_scroll: Element<'_, Message> = crate::pdf::window::reading_scroll::decorate(
+            crate::pdf::window::reading_scroll::page(container(page).center_x(Fill))
+                .id(self.split_scroll_id.clone())
+                .width(Fill)
+                .height(Fill),
+            crate::pdf::window::reading_scroll::Kind::Page,
+        );
+        #[cfg(not(target_os = "macos"))]
+        let split_scroll: Element<'_, Message> = component::scroll(container(page).center_x(Fill))
+            .id(self.split_scroll_id.clone())
+            .width(Fill)
+            .height(Fill)
+            .into();
+        let article = container(split_scroll)
+            .width(Fill)
+            .height(Fill)
+            .style(|t| bar::reading_page(t).color(reading_text(t)));
+        let next = self.split_orientation.toggled();
+        let (flip_symbol, flip_tip) = match self.split_orientation {
+            prev_store::settings::SplitOrientation::Vertical => (
+                "rectangle.split.1x2",
+                "Switch to Top & Bottom Split",
+            ),
+            prev_store::settings::SplitOrientation::Horizontal => (
+                "rectangle.split.2x1",
+                "Switch to Side by Side Split",
+            ),
+        };
+        let flip_btn = bar::hover(
+            iced::widget::button(
+                container(bar::sf_symbol(
+                    flip_symbol,
+                    Icon::TwoPager,
+                    11.5,
+                    13,
+                    false,
+                    bar::SymbolTint::Ink,
+                ))
+                .width(20)
+                .height(20)
+                .center_x(20)
+                .center_y(20),
+            )
+            .padding(0)
+            .style(|t, status| bar::menu_row_style(t, status, false))
+            .on_press(Message::SetSplitOrientation(next)),
+            flip_tip.to_owned(),
+        );
+        let close_btn = bar::hover(
+            iced::widget::button(
+                container(ui::icon::icon(Icon::Close, 13))
+                    .width(20)
+                    .height(20)
+                    .center_x(20)
+                    .center_y(20),
+            )
+            .padding(0)
+            .style(|t, status| bar::menu_row_style(t, status, false))
+            .on_press(Message::ToggleSplitView),
+            "Close Split View".to_owned(),
+        );
+        let badge = container(
+            iced::widget::row![
+                flip_btn,
+                text("Reference")
+                    .size(11.5)
+                    .wrapping(text::Wrapping::None)
+                    .style(|t| text::Style {
+                        color: Some(bar::ink(t)),
+                    }),
+                close_btn,
+            ]
+            .spacing(4)
+            .align_y(iced::Center),
+        )
+        .padding(Padding {
+            top: 3.0,
+            right: 4.0,
+            bottom: 3.0,
+            left: 5.0,
+        })
+        .style(|t| {
+            container::Style::default()
+                .background(bar::paper(t).background.unwrap_or(iced::Color::WHITE.into()))
+                .border(
+                    iced::border::rounded(14)
+                        .width(1.0)
+                        .color(bar::hairline(t)),
+                )
+        });
+        let overlay = container(badge)
+            .width(Fill)
+            .height(Fill)
+            .padding(Padding {
+                top: 10.0,
+                right: 16.0,
+                bottom: 10.0,
+                left: 10.0,
+            })
+            .align_x(iced::Right)
+            .align_y(iced::Top);
+        iced::widget::stack![article, overlay]
+            .width(Fill)
+            .height(Fill)
+            .into()
     }
 
     fn inspector_view(&self) -> Element<'_, Message> {

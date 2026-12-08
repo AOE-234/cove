@@ -318,6 +318,165 @@ impl Engine {
         }
     }
 
+    pub fn draw_mesh(
+        &mut self,
+        mesh: &crate::graphics::Mesh,
+        transformation: Transformation,
+        pixels: &mut tiny_skia::PixmapMut<'_>,
+        layer_bounds: Rectangle,
+    ) {
+        let crate::graphics::Mesh::Solid {
+            buffers,
+            transformation: mesh_transform,
+            clip_bounds,
+        } = mesh
+        else {
+            return;
+        };
+        if buffers.vertices.is_empty() || buffers.indices.len() < 3 {
+            return;
+        }
+        let combined = transformation * *mesh_transform;
+        let Some(clip) = (*clip_bounds * combined).intersection(&layer_bounds)
+        else {
+            return;
+        };
+        let pw = pixels.width() as i32;
+        let ph = pixels.height() as i32;
+        let clip_x0 = (clip.x.floor() as i32).max(0);
+        let clip_y0 = (clip.y.floor() as i32).max(0);
+        let clip_x1 = ((clip.x + clip.width).ceil() as i32).min(pw);
+        let clip_y1 = ((clip.y + clip.height).ceil() as i32).min(ph);
+        if clip_x0 >= clip_x1 || clip_y0 >= clip_y1 {
+            return;
+        }
+
+        let tx = into_transform(combined);
+        let gamma = crate::graphics::color::GAMMA_CORRECTION;
+        let stride = pixels.width() as usize;
+        let data = pixels.pixels_mut();
+
+        let linear_to_srgb = |x: f32| -> f32 {
+            let x = x.clamp(0.0, 1.0);
+            if x <= 0.003_130_8 {
+                x * 12.92
+            } else {
+                1.055 * x.powf(1.0 / 2.4) - 0.055
+            }
+        };
+        let map_pt = |pos: [f32; 2]| -> (f32, f32) {
+            let mut p = tiny_skia::Point::from_xy(pos[0], pos[1]);
+            tx.map_point(&mut p);
+            (p.x, p.y)
+        };
+        let is_top_left = |a: (f32, f32), b: (f32, f32)| -> bool {
+            b.1 < a.1 || (b.1 == a.1 && b.0 > a.0)
+        };
+
+        for tri in buffers.indices.chunks_exact(3) {
+            let Some(v0) = buffers.vertices.get(tri[0] as usize) else {
+                continue;
+            };
+            let Some(v1) = buffers.vertices.get(tri[1] as usize) else {
+                continue;
+            };
+            let Some(v2) = buffers.vertices.get(tri[2] as usize) else {
+                continue;
+            };
+            let p0 = map_pt(v0.position);
+            let mut p1 = map_pt(v1.position);
+            let mut p2 = map_pt(v2.position);
+            let c0 = v0.color.components();
+            let mut c1 = v1.color.components();
+            let mut c2 = v2.color.components();
+
+            let mut area =
+                (p1.0 - p0.0) * (p2.1 - p0.1) - (p1.1 - p0.1) * (p2.0 - p0.0);
+            if area.abs() < 1e-6 {
+                continue;
+            }
+            if area < 0.0 {
+                std::mem::swap(&mut p1, &mut p2);
+                std::mem::swap(&mut c1, &mut c2);
+                area = -area;
+            }
+            let min_x = (p0.0.min(p1.0).min(p2.0).floor() as i32).max(clip_x0);
+            let max_x = (p0.0.max(p1.0).max(p2.0).ceil() as i32).min(clip_x1);
+            let min_y = (p0.1.min(p1.1).min(p2.1).floor() as i32).max(clip_y0);
+            let max_y = (p0.1.max(p1.1).max(p2.1).ceil() as i32).min(clip_y1);
+            if min_x >= max_x || min_y >= max_y {
+                continue;
+            }
+
+            let inv_area = 1.0 / area;
+            // Edges: e0 = p1->p2 (opposite v0), e1 = p2->p0 (opposite v1), e2 = p0->p1 (opposite v2).
+            let tl0 = is_top_left(p1, p2);
+            let tl1 = is_top_left(p2, p0);
+            let tl2 = is_top_left(p0, p1);
+            let dx0 = p2.0 - p1.0;
+            let dy0 = p2.1 - p1.1;
+            let dx1 = p0.0 - p2.0;
+            let dy1 = p0.1 - p2.1;
+            let dx2 = p1.0 - p0.0;
+            let dy2 = p1.1 - p0.1;
+
+            for py in min_y..max_y {
+                let y = py as f32 + 0.5;
+                let row = py as usize * stride;
+                for px in min_x..max_x {
+                    let x = px as f32 + 0.5;
+                    let e0 = dx0 * (y - p1.1) - dy0 * (x - p1.0);
+                    if if tl0 { e0 < 0.0 } else { e0 <= 0.0 } {
+                        continue;
+                    }
+                    let e1 = dx1 * (y - p2.1) - dy1 * (x - p2.0);
+                    if if tl1 { e1 < 0.0 } else { e1 <= 0.0 } {
+                        continue;
+                    }
+                    let e2 = dx2 * (y - p0.1) - dy2 * (x - p0.0);
+                    if if tl2 { e2 < 0.0 } else { e2 <= 0.0 } {
+                        continue;
+                    }
+                    let w0 = e0 * inv_area;
+                    let w1 = e1 * inv_area;
+                    let w2 = e2 * inv_area;
+                    let a = (c0[3] * w0 + c1[3] * w1 + c2[3] * w2).clamp(0.0, 1.0);
+                    if a <= 0.0 {
+                        continue;
+                    }
+                    let mut r = (c0[0] * w0 + c1[0] * w1 + c2[0] * w2).clamp(0.0, 1.0);
+                    let mut g = (c0[1] * w0 + c1[1] * w1 + c2[1] * w2).clamp(0.0, 1.0);
+                    let mut b = (c0[2] * w0 + c1[2] * w1 + c2[2] * w2).clamp(0.0, 1.0);
+                    if gamma {
+                        r = linear_to_srgb(r);
+                        g = linear_to_srgb(g);
+                        b = linear_to_srgb(b);
+                    }
+                    let dst = data[row + px as usize];
+                    let inv_a = 1.0 - a;
+                    let out_a = (a + (f32::from(dst.alpha()) / 255.0) * inv_a)
+                        .clamp(0.0, 1.0);
+                    // `iced_tiny_skia` stores premultiplied BGRA in `tiny_skia::Pixmap`.
+                    let out_b = (b * a + (f32::from(dst.red()) / 255.0) * inv_a)
+                        .clamp(0.0, out_a);
+                    let out_g = (g * a + (f32::from(dst.green()) / 255.0) * inv_a)
+                        .clamp(0.0, out_a);
+                    let out_r = (r * a + (f32::from(dst.blue()) / 255.0) * inv_a)
+                        .clamp(0.0, out_a);
+                    let a8 = (out_a * 255.0).round() as u8;
+                    let b8 = ((out_b * 255.0).round() as u8).min(a8);
+                    let g8 = ((out_g * 255.0).round() as u8).min(a8);
+                    let r8 = ((out_r * 255.0).round() as u8).min(a8);
+                    if let Some(px_color) =
+                        tiny_skia::PremultipliedColorU8::from_rgba(b8, g8, r8, a8)
+                    {
+                        data[row + px as usize] = px_color;
+                    }
+                }
+            }
+        }
+    }
+
     pub fn draw_text(
         &mut self,
         text: &Text,

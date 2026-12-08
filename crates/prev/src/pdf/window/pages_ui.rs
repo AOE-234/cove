@@ -1248,6 +1248,91 @@ fn is_noop_move(pages: &[usize], gap: usize) -> bool {
     pages.len() - 1 == last - first && (first..=last + 1).contains(&gap)
 }
 
+/// Zero-cost O(1) overlay drawing the coral insertion line & dot over the
+/// thumbnail list without invalidating the `lazy` thumbnail widgets when the
+/// hovered gap changes during an external Finder/Desktop file drag or internal
+/// page reorder. Always paints directly on the exact actionable `target_y` so
+/// the visual line, floating cue pill, and drop gap can never disagree.
+pub(super) fn drop_indicator_overlay<'a>(
+    target_y: Option<f32>,
+    width: f32,
+) -> Element<'a, Message> {
+    struct Overlay {
+        target_y: Option<f32>,
+        width: f32,
+    }
+
+    impl iced::advanced::Widget<Message, iced::Theme, iced::Renderer> for Overlay {
+        fn size(&self) -> iced::Size<iced::Length> {
+            iced::Size::new(iced::Length::Fill, iced::Length::Fill)
+        }
+
+        fn layout(
+            &mut self,
+            _: &mut iced::advanced::widget::Tree,
+            _: &iced::Renderer,
+            limits: &iced::advanced::layout::Limits,
+        ) -> iced::advanced::layout::Node {
+            iced::advanced::layout::Node::new(limits.max())
+        }
+
+        fn draw(
+            &self,
+            _: &iced::advanced::widget::Tree,
+            renderer: &mut iced::Renderer,
+            theme: &iced::Theme,
+            _: &iced::advanced::renderer::Style,
+            layout: iced::advanced::Layout<'_>,
+            _: iced::mouse::Cursor,
+            viewport: &iced::Rectangle,
+        ) {
+            use iced::advanced::Renderer as _;
+            let Some(y_offset) = self.target_y else {
+                return;
+            };
+            let bounds = layout.bounds();
+            let line_y = bounds.y + y_offset;
+            if line_y < bounds.y - 6.0 || line_y > bounds.y + bounds.height + 6.0 {
+                return;
+            }
+            let clip = bounds.intersection(viewport).unwrap_or(bounds);
+            let line_w = self.width.min((bounds.width - 16.0).max(20.0));
+            let line_x = bounds.x + (bounds.width - line_w) * 0.5;
+            let line = iced::Rectangle::new(Point::new(line_x, line_y), iced::Size::new(line_w, 3.0));
+            let dot = iced::Rectangle::new(
+                Point::new(line.x - 3.5, line.center_y() - 3.5),
+                iced::Size::new(7.0, 7.0),
+            );
+            let coral = ui::reading::accent(theme);
+            renderer.with_layer(clip, |renderer| {
+                for (rect, radius) in [(line, 1.5), (dot, 3.5)] {
+                    renderer.fill_quad(
+                        iced::advanced::renderer::Quad {
+                            bounds: rect,
+                            border: iced::border::rounded(radius),
+                            ..Default::default()
+                        },
+                        coral,
+                    );
+                }
+            });
+        }
+
+        fn mouse_interaction(
+            &self,
+            _: &iced::advanced::widget::Tree,
+            _: iced::advanced::Layout<'_>,
+            _: iced::mouse::Cursor,
+            _: &iced::Rectangle,
+            _: &iced::Renderer,
+        ) -> iced::mouse::Interaction {
+            iced::mouse::Interaction::None
+        }
+    }
+
+    Element::new(Overlay { target_y, width })
+}
+
 /// The marker fits the existing three-point gap. Its dot paints two points
 /// beyond it so the thumbnail list does not shift while dragging.
 pub(super) fn drop_marker<'a>(shown: bool, width: f32) -> Element<'a, Message> {

@@ -92,7 +92,7 @@ impl ImageWindow {
 
     /// Whether a drop at `x` lands on the sidebar.
     pub fn drops_on_sidebar(&self, x: f32) -> bool {
-        self.sidebar && self.items.len() > 1 && x <= self.sidebar_width.value
+        self.sidebar && self.order.len() > 1 && x <= self.sidebar_width.value
     }
 
     /// Whether pictures dropped at `x` must come as files, saved first if

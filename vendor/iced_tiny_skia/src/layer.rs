@@ -17,6 +17,7 @@ pub struct Layer {
     pub bounds: Rectangle,
     pub quads: Vec<(Quad, Background)>,
     pub primitives: Vec<Item<Primitive>>,
+    pub meshes: Vec<(graphics::Mesh, Transformation)>,
     pub images: Vec<Image>,
     pub text: Vec<Item<Text>>,
 }
@@ -183,6 +184,14 @@ impl Layer {
         self.images.push(svg);
     }
 
+    pub fn draw_mesh(
+        &mut self,
+        mesh: graphics::Mesh,
+        transformation: Transformation,
+    ) {
+        self.meshes.push((mesh, transformation));
+    }
+
     pub fn draw_primitive_group(
         &mut self,
         primitives: Vec<Primitive>,
@@ -285,6 +294,13 @@ impl Layer {
             },
         );
 
+        let meshes = damage::list(
+            &previous.meshes,
+            &current.meshes,
+            |(mesh, transformation)| vec![mesh.clip_bounds() * *transformation],
+            |_, _| false,
+        );
+
         let images = damage::list(
             &previous.images,
             &current.images,
@@ -294,6 +310,7 @@ impl Layer {
 
         damage.extend(text);
         damage.extend(primitives);
+        damage.extend(meshes);
         damage.extend(images);
         damage
     }
@@ -305,6 +322,7 @@ impl Default for Layer {
             bounds: Rectangle::INFINITE,
             quads: Vec::new(),
             primitives: Vec::new(),
+            meshes: Vec::new(),
             text: Vec::new(),
             images: Vec::new(),
         }
@@ -334,6 +352,7 @@ impl graphics::Layer for Layer {
 
         self.quads.clear();
         self.primitives.clear();
+        self.meshes.clear();
         self.text.clear();
         self.images.clear();
     }
@@ -343,7 +362,7 @@ impl graphics::Layer for Layer {
             return 1;
         }
 
-        if !self.primitives.is_empty() {
+        if !self.primitives.is_empty() || !self.meshes.is_empty() {
             return 2;
         }
 
@@ -367,7 +386,7 @@ impl graphics::Layer for Layer {
             return 3;
         }
 
-        if !self.primitives.is_empty() {
+        if !self.primitives.is_empty() || !self.meshes.is_empty() {
             return 2;
         }
 
@@ -381,6 +400,7 @@ impl graphics::Layer for Layer {
     fn merge(&mut self, layer: &mut Self) {
         self.quads.append(&mut layer.quads);
         self.primitives.append(&mut layer.primitives);
+        self.meshes.append(&mut layer.meshes);
         self.text.append(&mut layer.text);
         self.images.append(&mut layer.images);
     }

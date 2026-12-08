@@ -49,6 +49,9 @@ pub struct WidgetInput {
     /// Whether this scroll sample is allowed to trigger Command-scroll zoom
     /// (false during trackpad momentum or gestures that started without Command).
     pub allows_command_zoom: bool,
+    /// Whether this scroll sample originated from a native macOS trackpad pinch
+    /// gesture (which always bypasses plain-scroll zoom cooldowns).
+    pub is_pinch: bool,
 }
 
 pub fn ordered_groups(samples: Vec<MacScrollSample>) -> Vec<Vec<WidgetInput>> {
@@ -61,8 +64,9 @@ pub fn ordered_groups(samples: Vec<MacScrollSample>) -> Vec<Vec<WidgetInput>> {
             WindowEvent::CursorMoved { position, .. } => Some(*position),
             _ => None,
         });
+        let sample_is_pinch = sample.magnification.is_some();
         let sample_allows_zoom =
-            sample.magnification.is_some() || (sample.allows_command_zoom && sample.momentum_phase == 0);
+            sample_is_pinch || (sample.allows_command_zoom && sample.momentum_phase == 0);
         if !events.is_empty()
             && (position != anchor || group_allows_zoom != Some(sample_allows_zoom))
         {
@@ -78,6 +82,7 @@ pub fn ordered_groups(samples: Vec<MacScrollSample>) -> Vec<Vec<WidgetInput>> {
                 event,
                 broadcast,
                 allows_command_zoom: sample_allows_zoom,
+                is_pinch: sample_is_pinch,
             });
         }
     }

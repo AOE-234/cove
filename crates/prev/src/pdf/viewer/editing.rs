@@ -147,6 +147,17 @@ pub(super) enum Creation {
     Redact,
 }
 
+/// A newly finished vector stroke or shape kept painted on the overlay layer
+/// until MuPDF commits the edit and the updated page tiles finish rendering,
+/// preventing the 1–3 frame blink-out flicker on mouse release.
+#[derive(Debug, Clone)]
+pub(super) struct PendingOverlay {
+    pub page: usize,
+    pub order: u64,
+    pub min_generation: Option<u32>,
+    pub annotation: Annotation,
+}
+
 pub struct Editing {
     pub tool: Tool,
     /// Style for new shapes and lines.
@@ -161,6 +172,12 @@ pub struct Editing {
     /// An annotation may still have its previous geometry in the page
     /// snapshot while an edit is waiting for acknowledgement.
     pending_annotations: HashMap<u64, (usize, String)>,
+    /// Pages whose accepted edit deferred tile/thumbnail refresh while a
+    /// subsequent edit for the same page was still in flight, so even if the
+    /// later edit fails or arrives stale, the accepted edit still refreshes.
+    deferred_refresh_pages: std::collections::HashSet<usize>,
+    /// Newly added vector marks kept visible until new page tiles land.
+    pub(super) pending_overlays: Vec<PendingOverlay>,
     pub history: History,
     pub text: Option<TextEdit>,
     /// Wrapping editor buffer for the open sticky note's optional title.
@@ -200,9 +217,9 @@ pub struct Lift {
     original: Rect,
     /// Device pixels per point the images were rendered at.
     scale: f32,
-    pub images: Option<(ImageHandle, ImageHandle)>,
+    pub images: Option<(ImageHandle, Option<ImageHandle>)>,
     /// Keeps the images on the GPU while they are shown.
-    uploaded: Option<(Allocation, Allocation)>,
+    uploaded: Option<(Allocation, Option<Allocation>)>,
     /// Where the annotation went, once let go.
     pub placed: Option<Rect>,
     /// The annotation as its handles reshape it, rendered anew, since its
@@ -350,6 +367,8 @@ impl Default for Editing {
             drag: None,
             circle: None,
             pending_annotations: HashMap::new(),
+            deferred_refresh_pages: std::collections::HashSet::new(),
+            pending_overlays: Vec::new(),
             history: History::default(),
             text: None,
             note_title_content: text_editor::Content::new(),
@@ -456,12 +475,12 @@ pub enum EditMessage {
     LoupeRendered(Box<LoupeRender>),
     /// An area was copied, or could not be.
     Copied(Option<String>),
-    /// The images of an annotation being moved: the page without it, and
-    /// the annotation alone.
-    Lifted(String, Option<(ImageHandle, ImageHandle, Source)>),
+    /// The images of an annotation being moved or circle-erased: the page
+    /// without it, and optionally the annotation alone.
+    Lifted(String, Option<(ImageHandle, Option<ImageHandle>, Source)>),
     /// Those images, now on the GPU, so the first frame that shows them
-    /// draws them both.
-    LiftUploaded(String, Option<(Allocation, Allocation)>),
+    /// draws them together.
+    LiftUploaded(String, Option<(Allocation, Option<Allocation>)>),
     /// A render of an annotation being reshaped.
     Drafted(Box<DraftRender>),
     /// That render, now on the GPU.
@@ -754,11 +773,24 @@ impl PdfViewer {
         })
     }
 
-    fn pending_erase(&self, page: usize, id: &str) -> bool {
+    pub(super) fn pending_erase(&self, page: usize, id: &str) -> bool {
         self.edit
             .pending_annotations
             .values()
             .any(|(p, pending)| *p == page && pending == id)
+    }
+
+    /// Annotations on `page` currently queued for deletion/update on the PDF
+    /// worker so Object Eraser can give immediate 0 ms visual feedback.
+    pub fn pending_erase_annotations(&self, page: usize) -> impl Iterator<Item = &Annotation> {
+        self.markup
+            .get(&page)
+            .into_iter()
+            .flat_map(move |data| {
+                data.annotations
+                    .iter()
+                    .filter(move |annotation| self.pending_erase(page, &annotation.id))
+            })
     }
 
     pub fn eraser_at(&self, x: f32, y: f32) -> Option<(usize, &Annotation)> {
@@ -894,6 +926,20 @@ impl PdfViewer {
                 return Some(Task::batch(tasks));
             }
             Tool::Note => {
+                // Clicking an existing sticky note while Note tool is active selects
+                // and opens it instead of creating a duplicate on top (Eli Dec 6 rule).
+                if let Some((page, point)) = hit {
+                    let slop = markup::HIT_SLOP * self.points_per_pixel().max(1.0);
+                    if let Some(existing) = self.markup.get(&page).and_then(|markup| {
+                        markup::hit_annotation(&markup.annotations, point, slop)
+                            .filter(|annotation| annotation.kind == Kind::Note)
+                            .cloned()
+                    }) {
+                        self.edit.selected = Some((page, existing.id.clone()));
+                        self.open_text(page, &existing);
+                        return Some(Task::batch(tasks));
+                    }
+                }
                 self.edit.selected = None;
                 self.edit.drag = create(Creation::Note);
                 return Some(Task::batch(tasks));
@@ -1029,27 +1075,63 @@ impl PdfViewer {
     /// Renders the page without `annotation`, and `annotation` alone, over
     /// its area at the current zoom.
     fn lift(&mut self, page: usize, annotation: &Annotation) -> Task<PdfMessage> {
+        self.lift_inner(page, annotation, true)
+    }
+
+    /// Lightweight lift for Circle Eraser: renders ONLY the page background
+    /// without `annotation` (skipping `alone` completely) and clips to the
+    /// visible page region so large zoomed-in strokes never stall.
+    pub(super) fn lift_background_only(
+        &mut self,
+        page: usize,
+        annotation: &Annotation,
+    ) -> Task<PdfMessage> {
+        self.lift_inner(page, annotation, false)
+    }
+
+    fn lift_inner(
+        &mut self,
+        page: usize,
+        annotation: &Annotation,
+        render_alone: bool,
+    ) -> Task<PdfMessage> {
         // The same annotation, unchanged, at the same zoom: its images are
         // still good.
-        if let Some(kept) = self.edit.lift_kept.take()
+        if render_alone
+            && let Some(kept) = self.edit.lift_kept.take()
             && kept.circle.is_none()
             && kept.page == page
             && kept.id == annotation.id
             && kept.original == annotation.rect
             && kept.generation == self.generation(page)
             && kept.scale == self.render_scale()
+            && kept
+                .images
+                .as_ref()
+                .is_none_or(|(_, alone)| alone.is_some())
         {
             self.edit.lift = Some(kept);
             return Task::none();
         }
         let margin = lift_margin(annotation);
         let rect = annotation.rect;
-        let area = Rect::new(
+        let mut area = Rect::new(
             rect.x0 - margin,
             rect.y0 - margin,
             rect.x1 + margin,
             rect.y1 + margin,
         );
+        if !render_alone && let Some(visible) = self.visible_on_page(page, DRAFT_SLACK) {
+            let clipped = Rect::new(
+                area.x0.max(visible.x0),
+                area.y0.max(visible.y0),
+                area.x1.min(visible.x1),
+                area.y1.min(visible.y1),
+            );
+            if clipped.width() > 0.0 && clipped.height() > 0.0 {
+                area = clipped;
+            }
+        }
         self.edit.lift = Some(Lift {
             page,
             id: annotation.id.clone(),
@@ -1093,12 +1175,17 @@ impl PdfViewer {
                 let lifted = receiver.await.ok()?.ok()?;
                 let without =
                     pool.render(Arc::clone(&lifted.without), scale, pixels, 1, Ticket::new());
-                let alone = pool.render(lifted.alone, scale, pixels, 1, Ticket::new());
-                let (without, alone) = (without.await.ok()?.ok()?, alone.await.ok()?.ok()?);
                 let handle = |bitmap: Bitmap| {
                     ImageHandle::from_rgba(bitmap.width, bitmap.height, bitmap.pixels)
                 };
-                Some((handle(without), handle(alone), Source(lifted.without)))
+                if render_alone {
+                    let alone = pool.render(lifted.alone, scale, pixels, 1, Ticket::new());
+                    let (without, alone) = (without.await.ok()?.ok()?, alone.await.ok()?.ok()?);
+                    Some((handle(without), Some(handle(alone)), Source(lifted.without)))
+                } else {
+                    let without = without.await.ok()?.ok()?;
+                    Some((handle(without), None, Source(lifted.without)))
+                }
             },
             move |images| PdfMessage::Editing(EditMessage::Lifted(id, images)),
         )
@@ -1117,7 +1204,9 @@ impl PdfViewer {
         if lift.placed.is_none() && !self.moving() {
             return None;
         }
-        let (without, alone) = lift.images.as_ref()?;
+        let (without, Some(alone)) = lift.images.as_ref()? else {
+            return None;
+        };
         let moved = match (&lift.placed, self.preview()) {
             (Some(placed), _) => *placed,
             (None, Some((_, moved))) if moved.id == lift.id => moved.rect,
@@ -1429,8 +1518,46 @@ impl PdfViewer {
         )
     }
 
+    /// Newly finished vector annotations on `page` awaiting updated page tiles.
+    pub fn pending_overlays(&self, page: usize) -> impl Iterator<Item = &Annotation> {
+        self.edit
+            .pending_overlays
+            .iter()
+            .filter(move |overlay| overlay.page == page)
+            .map(|overlay| &overlay.annotation)
+    }
+
+    /// Drops pending vector overlays once the updated page tiles for their
+    /// committed generation have finished rendering.
+    pub(super) fn settle_pending_overlays(&mut self) {
+        if self.edit.pending_overlays.is_empty() {
+            return;
+        }
+        let mut ready_pages: Vec<usize> = self
+            .edit
+            .pending_overlays
+            .iter()
+            .filter_map(|overlay| overlay.min_generation.map(|_| overlay.page))
+            .collect();
+        ready_pages.sort_unstable();
+        ready_pages.dedup();
+        let ready: std::collections::HashSet<usize> = ready_pages
+            .into_iter()
+            .filter(|&page| self.page_tiles_ready(page))
+            .collect();
+        let generations = &self.generations;
+        self.edit.pending_overlays.retain(|overlay| {
+            let Some(min_gen) = overlay.min_generation else {
+                return true;
+            };
+            let current_gen = generations.get(&overlay.page).copied().unwrap_or(0);
+            !(current_gen >= min_gen && ready.contains(&overlay.page))
+        });
+    }
+
     /// Ends the lift once the page shows the annotation in its new place.
     pub(super) fn settle_lift(&mut self) {
+        self.settle_pending_overlays();
         let Some(lift) = &self.edit.lift else {
             return;
         };
@@ -2074,13 +2201,24 @@ impl PdfViewer {
         self.add(page, annotation, None, false)
     }
 
-    fn add(
+    pub(super) fn add(
         &mut self,
         page: usize,
         annotation: Annotation,
         content: Option<StampContent>,
         open_text: bool,
     ) -> Task<PdfMessage> {
+        let keep_overlay = matches!(
+            annotation.kind,
+            Kind::Ink(_)
+                | Kind::Line { .. }
+                | Kind::Square
+                | Kind::Circle
+                | Kind::PolyLine(_)
+                | Kind::Polygon(_)
+                | Kind::Redact
+        );
+        let overlay = keep_overlay.then(|| annotation.clone());
         let entry = self.edit.history.record(Change::Added {
             page,
             annotation: annotation.clone(),
@@ -2098,7 +2236,16 @@ impl PdfViewer {
             open_text,
             ..Sent::plain(self)
         };
-        self.send(page, Edit::Add(annotation, content), sent)
+        let task = self.send(page, Edit::Add(annotation, content), sent);
+        if let Some(annotation) = overlay {
+            self.edit.pending_overlays.push(PendingOverlay {
+                page,
+                order: self.edits_sent,
+                min_generation: None,
+                annotation,
+            });
+        }
+        task
     }
 
     fn change(
@@ -2217,10 +2364,13 @@ impl PdfViewer {
             return Task::none();
         }
         self.edits_in_flight = self.edits_in_flight.saturating_sub(1);
-        self.edit.pending_annotations.remove(&sent.order);
+        let removed_pending = self.edit.pending_annotations.remove(&sent.order);
         let edited = match result {
             Ok(edited) => edited,
             Err(error) => {
+                self.edit
+                    .pending_overlays
+                    .retain(|overlay| overlay.order != sent.order);
                 if self
                     .edit
                     .lift
@@ -2240,6 +2390,9 @@ impl PdfViewer {
                     "markup-change-failed",
                     error = error
                 )));
+                if let Some((page, _)) = removed_pending {
+                    return self.flush_deferred_refresh(page);
+                }
                 return Task::none();
             }
         };
@@ -2252,7 +2405,7 @@ impl PdfViewer {
         self.requests.push(Request::Changed);
         let shown = self.edits_shown.get(&page).copied().unwrap_or(0);
         if sent.epoch != self.epoch || (sent.order != 0 && sent.order < shown) {
-            return Task::none();
+            return self.flush_deferred_refresh(page);
         }
         self.edits_shown.insert(page, sent.order);
         let snapshot = match edited.snapshot {
@@ -2262,12 +2415,21 @@ impl PdfViewer {
                     "markup-change-failed",
                     error = error.describe()
                 )));
-                return Task::none();
+                return self.flush_deferred_refresh(page);
             }
         };
         let display = snapshot.display;
         self.displays.insert(page, Arc::clone(&display));
-        *self.generations.entry(page).or_insert(0) += 1;
+        let next_gen = {
+            let entry = self.generations.entry(page).or_insert(0);
+            *entry += 1;
+            *entry
+        };
+        for overlay in &mut self.edit.pending_overlays {
+            if overlay.order == sent.order {
+                overlay.min_generation = Some(next_gen);
+            }
+        }
         // The page's text is read again from the edited page, so a filled
         // field or a typed note is selected and copied as it now reads.
         self.texts.remove(&page);
@@ -2294,6 +2456,44 @@ impl PdfViewer {
         {
             self.edit.selected = None;
         }
+        // When a rapid multi-stroke erase burst still has newer edits queued
+        // for this exact page, wait for the final one before kicking off
+        // thumbnail + full 2x Retina tile re-renders so swiping across many
+        // marks renders once instead of freezing behind redundant re-renders.
+        // Record the deferred page so even if the later edit fails or arrives
+        // stale, `flush_deferred_refresh` still redraws the accepted change.
+        if self
+            .edit
+            .pending_annotations
+            .values()
+            .any(|(p, _)| *p == page)
+        {
+            self.edit.deferred_refresh_pages.insert(page);
+            return Task::none();
+        }
+        self.edit.deferred_refresh_pages.remove(&page);
+        let preview = self.refresh_preview(page, &display);
+        Task::batch([preview, self.schedule()])
+    }
+
+    /// Runs a deferred thumbnail + tile refresh for `page` once no further
+    /// edits remain pending for it, guaranteeing an earlier accepted edit
+    /// never stays visually stale if a trailing edit errors or arrives stale.
+    fn flush_deferred_refresh(&mut self, page: usize) -> Task<PdfMessage> {
+        if self
+            .edit
+            .pending_annotations
+            .values()
+            .any(|(p, _)| *p == page)
+        {
+            return Task::none();
+        }
+        if !self.edit.deferred_refresh_pages.remove(&page) {
+            return Task::none();
+        }
+        let Some(display) = self.displays.get(&page).cloned() else {
+            return Task::none();
+        };
         let preview = self.refresh_preview(page, &display);
         Task::batch([preview, self.schedule()])
     }
@@ -2626,6 +2826,11 @@ impl PdfViewer {
             }
             EditMessage::Undo | EditMessage::Redo => {
                 self.edit.selected = None;
+                // Drop any in-flight move/circle lifts or pending stroke
+                // overlays immediately so Undo/Redo never flashes stale frames.
+                self.edit.lift = None;
+                self.edit.lift_kept = None;
+                self.edit.pending_overlays.clear();
                 let steps = if matches!(message, EditMessage::Undo) {
                     self.edit.history.undo_action()
                 } else {
@@ -2854,20 +3059,25 @@ impl PdfViewer {
                 {
                     lift.source = Some(source.clone());
                 }
-                // Both go to the GPU before either is shown: a large image
-                // uploaded while drawing would miss its first frame, and the
-                // page without the annotation would show on its own.
+                // Upload to the GPU before showing so the first frame has the
+                // texture ready; circle-erase skips the unused `alone` bitmap.
                 let upload =
                     |handle: ImageHandle| iced_runtime::image::allocate(handle).map(Result::ok);
-                upload(without).then(move |without| {
-                    let id = id.clone();
-                    upload(alone.clone()).map(move |alone| {
+                match alone {
+                    Some(alone) => upload(without).then(move |without| {
+                        let id = id.clone();
+                        upload(alone.clone()).map(move |alone| {
+                            let pair = without.clone().zip(alone).map(|(w, a)| (w, Some(a)));
+                            PdfMessage::Editing(EditMessage::LiftUploaded(id.clone(), pair))
+                        })
+                    }),
+                    None => upload(without).map(move |without| {
                         PdfMessage::Editing(EditMessage::LiftUploaded(
                             id.clone(),
-                            without.clone().zip(alone),
+                            without.map(|w| (w, None)),
                         ))
-                    })
-                })
+                    }),
+                }
             }
             EditMessage::LiftUploaded(id, uploaded) => {
                 // They may arrive after the click that asked for them.
@@ -2875,8 +3085,10 @@ impl PdfViewer {
                     match slot.as_mut() {
                         Some(lift) if lift.id == id && lift.images.is_none() => match uploaded {
                             Some((without, alone)) => {
-                                lift.images =
-                                    Some((without.handle().clone(), alone.handle().clone()));
+                                lift.images = Some((
+                                    without.handle().clone(),
+                                    alone.as_ref().map(|a| a.handle().clone()),
+                                ));
                                 lift.uploaded = Some((without, alone));
                                 break;
                             }

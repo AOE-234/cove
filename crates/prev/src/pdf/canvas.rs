@@ -86,6 +86,21 @@ struct State {
     last_click: Option<Click>,
     modifiers: Modifiers,
     reported_view: Option<Area>,
+    /// Whether the pointer was over the canvas viewport while `Tool::Eraser`
+    /// was active, so leaving the viewport triggers one redraw to clear the ring.
+    eraser_was_over: bool,
+    /// Last document coordinate published during an active `Tool::Eraser` drag,
+    /// coalescing sub-pixel 120 Hz trackpad jitter without dropping cursor redraws.
+    last_eraser_drag: Option<(f32, f32)>,
+    /// Currently hovered sticky note `(page, id)` for crisp hover preview updates.
+    hovered_note: Option<(usize, String)>,
+    /// Timestamp of the last plain (non-Command) or momentum-blocked wheel
+    /// scroll event, acting as a widget-level cooldown guard against accidental
+    /// Command+scroll zoom right after scrolling.
+    last_plain_wheel: Option<std::time::Instant>,
+    /// True after `window::Event::Unfocused` until `Focused` returns; prevents
+    /// background/occluded windows from popping up Look Up or link previews.
+    unfocused: bool,
 }
 
 /// The part of the canvas shown by the enclosing scrollable, in document space.
@@ -115,6 +130,12 @@ pub fn wheel_steps(delta: &ScrollDelta) -> f32 {
     }
 }
 
+/// Cool-down after a plain (non-Command) scroll wheel event during which
+/// continuing wheel ticks (trackpad inertia or smooth-scroll mouse coasting)
+/// will not hijack into Command-scroll zoom. Genuine trackpad pinches bypass
+/// this cooldown via `winit::platform::pinch::pinch_active()`.
+const PLAIN_WHEEL_COOLDOWN: std::time::Duration = std::time::Duration::from_millis(380);
+
 /// Whether the current wheel event is allowed to trigger Command-scroll zoom.
 /// On macOS this returns `false` during trackpad scroll momentum and for
 /// trackpad scroll gestures that began without Command held.
@@ -127,6 +148,49 @@ pub(crate) fn wheel_allows_command_zoom() -> bool {
     {
         true
     }
+}
+
+/// Whether a native macOS trackpad pinch gesture is currently being dispatched.
+pub(crate) fn pinch_active() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        winit::platform::pinch::pinch_active()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
+/// Combines the platform `ScrollZoomGate` with a widget-level plain-scroll
+/// cooldown so pressing `⌘` immediately after trackpad or smooth-scroll mouse
+/// motion never hijacks scrolling into zoom, while genuine trackpad pinches
+/// always zoom immediately.
+pub(crate) fn wheel_zoom_ready(
+    last_plain_wheel: &mut Option<std::time::Instant>,
+    delta: &mouse::ScrollDelta,
+) -> bool {
+    if pinch_active() {
+        *last_plain_wheel = None;
+        return true;
+    }
+    if !wheel_allows_command_zoom() {
+        return false;
+    }
+    // Native trackpad pinches and discrete mouse-wheel clicks arrive as
+    // `ScrollDelta::Lines`, whereas trackpad scrolling and momentum coasting
+    // arrive as `ScrollDelta::Pixels`. Only guard pixel-stream scrolling with
+    // the plain-scroll cooldown so pinching immediately after scrolling works.
+    if matches!(delta, mouse::ScrollDelta::Lines { .. }) {
+        *last_plain_wheel = None;
+        return true;
+    }
+    let now = std::time::Instant::now();
+    if last_plain_wheel.is_some_and(|t| now.saturating_duration_since(t) < PLAIN_WHEEL_COOLDOWN) {
+        *last_plain_wheel = Some(now);
+        return false;
+    }
+    true
 }
 
 /// Checks macOS hardware mouse button state so a missed release can never
@@ -306,15 +370,63 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
         let panning = state.panning.unwrap_or(self.viewer.panning());
         let pointer = state.pointer;
         match event {
+            Event::Window(window::Event::Unfocused) => {
+                state.unfocused = true;
+            }
+            Event::Window(window::Event::Focused) => {
+                state.unfocused = false;
+            }
             Event::Mouse(mouse::Event::CursorMoved { position }) => {
                 state.pointer = Some(*position);
+                let over = cursor.is_over(*viewport);
                 // A pinch zooms only over the page, not lists and sliders.
                 #[cfg(target_os = "macos")]
-                winit::platform::pinch::set_zooms(cursor.is_over(*viewport));
+                winit::platform::pinch::set_zooms(over);
+                // The Eraser hides the OS cursor over pages and draws its own
+                // custom ring/circle in `draw`, so every pointer move must
+                // schedule a redraw or the eraser cursor freezes on screen.
+                if self.viewer.edit.tool == Tool::Eraser {
+                    if over || state.eraser_was_over {
+                        shell.request_redraw();
+                    }
+                    state.eraser_was_over = over;
+                } else if state.eraser_was_over {
+                    state.eraser_was_over = false;
+                    shell.request_redraw();
+                }
+                if matches!(self.viewer.edit.tool, Tool::Select | Tool::Note) {
+                    let hovered = cursor.position_over(*viewport).and_then(|pos| {
+                        let (dx, dy) = to_document(pos);
+                        let (page, pt) = self.viewer.layout.hit(dx, dy)?;
+                        let markup = self.viewer.markup.get(&page)?;
+                        let per_pixel =
+                            1.0 / super::layout::points_to_pixels(self.viewer.layout.zoom);
+                        let note = markup::hit_annotation(
+                            &markup.annotations,
+                            pt,
+                            markup::HIT_SLOP * per_pixel,
+                        )?;
+                        (note.kind == Kind::Note).then(|| (page, note.id.clone()))
+                    });
+                    if hovered != state.hovered_note {
+                        state.hovered_note = hovered;
+                        shell.request_redraw();
+                    }
+                } else if state.hovered_note.is_some() {
+                    state.hovered_note = None;
+                    shell.request_redraw();
+                }
             }
             // Positions from before may be in another scale, or stale.
             Event::Mouse(mouse::Event::CursorLeft) | Event::Window(window::Event::Rescaled(_)) => {
                 state.pointer = None;
+                if state.eraser_was_over {
+                    state.eraser_was_over = false;
+                    shell.request_redraw();
+                }
+                if state.hovered_note.take().is_some() {
+                    shell.request_redraw();
+                }
                 #[cfg(target_os = "macos")]
                 winit::platform::pinch::set_zooms(false);
             }
@@ -349,7 +461,9 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 shell.publish((self.on_message)(PdfMessage::Panning(false)));
             }
             shell.publish((self.on_message)(PdfMessage::CancelPress));
-            if let Some((over, window_at)) = press_point() {
+            if !state.unfocused
+                && let Some((over, window_at)) = press_point()
+            {
                 let (x, y) = to_document(over);
                 if self.viewer.link_at(x, y).is_some() {
                     shell.publish((self.on_message)(PdfMessage::Peek { x, y }));
@@ -404,7 +518,8 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
         // link preview, or starting middle-button auto-scroll.
         //
         #[cfg(target_os = "macos")]
-        if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle)) = event
+        if !state.unfocused
+            && let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle)) = event
             && let Some((over, window_at)) = press_point()
         {
             if self.viewer.peek.is_some() {
@@ -530,6 +645,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                     click::Kind::Triple => 3,
                 };
                 let (x, y) = to_document(position);
+                state.last_eraser_drag = (self.viewer.edit.tool == Tool::Eraser).then_some((x, y));
                 shell.publish((self.on_message)(PdfMessage::Press {
                     x,
                     y,
@@ -538,12 +654,17 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 }));
                 shell.capture_event();
             }
+            // Check hardware mouse-button state BEFORE `if state.pressed` so a
+            // missed release (e.g. macOS Three-Finger Drag) can never leave an
+            // eraser stroke permanently stuck in drag mode.
+            Event::Mouse(mouse::Event::CursorMoved { .. })
+                if self.viewer.eraser_active() && !left_mouse_button_down() =>
+            {
+                state.pressed = false;
+                state.last_eraser_drag = None;
+                shell.publish((self.on_message)(PdfMessage::CancelPress));
+            }
             Event::Mouse(mouse::Event::CursorMoved { .. }) if state.pressed => {
-                if self.viewer.edit.tool == Tool::Eraser && !left_mouse_button_down() {
-                    state.pressed = false;
-                    shell.publish((self.on_message)(PdfMessage::CancelPress));
-                    return;
-                }
                 // The event has window coordinates; the cursor given to this
                 // widget is already moved by the scroll offset. Past the
                 // view's edge the scrollable hands it on as levitating; a
@@ -552,13 +673,15 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                     return;
                 };
                 let (x, y) = to_document(position);
+                if self.viewer.edit.tool == Tool::Eraser {
+                    if let Some((lx, ly)) = state.last_eraser_drag
+                        && (x - lx).hypot(y - ly) < 1.5
+                    {
+                        return;
+                    }
+                    state.last_eraser_drag = Some((x, y));
+                }
                 shell.publish((self.on_message)(PdfMessage::Drag { x, y }));
-            }
-            Event::Mouse(mouse::Event::CursorMoved { .. })
-                if self.viewer.eraser_active() && !left_mouse_button_down() =>
-            {
-                state.pressed = false;
-                shell.publish((self.on_message)(PdfMessage::CancelPress));
             }
             // A drag out of the window took the pointer, and with it the
             // release; the press is over. Finish any active erase cleanly so
@@ -569,6 +692,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 let was_eraser =
                     self.viewer.edit.tool == Tool::Eraser || self.viewer.eraser_active();
                 state.pressed = false;
+                state.last_eraser_drag = None;
                 if was_eraser {
                     shell.publish((self.on_message)(PdfMessage::CancelPress));
                 }
@@ -577,6 +701,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 state.pointer = None;
                 if state.pressed || self.viewer.eraser_active() {
                     state.pressed = false;
+                    state.last_eraser_drag = None;
                     shell.publish((self.on_message)(PdfMessage::CancelPress));
                 }
             }
@@ -584,6 +709,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 if state.pressed || self.viewer.eraser_active() =>
             {
                 state.pressed = false;
+                state.last_eraser_drag = None;
                 if let Some(position) = cursor.land().position() {
                     let (x, y) = to_document(position);
                     shell.publish((self.on_message)(PdfMessage::Release { x, y }));
@@ -597,7 +723,8 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 shell.capture_event();
             }
             Event::Mouse(mouse::Event::WheelScrolled { delta })
-                if state.modifiers.command() && wheel_allows_command_zoom() =>
+                if state.modifiers.command()
+                    && wheel_zoom_ready(&mut state.last_plain_wheel, delta) =>
             {
                 let Some(position) = cursor.position_over(*viewport) else {
                     return;
@@ -614,29 +741,33 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 }
                 shell.capture_event();
             }
-            Event::Mouse(mouse::Event::WheelScrolled { delta })
+            Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
+                if !state.modifiers.command() {
+                    state.last_plain_wheel = Some(std::time::Instant::now());
+                }
                 if self.scroller_reports
                     && self.viewer.wheel_zoom_queued.get()
-                    && cursor.position_over(*viewport).is_some() =>
-            {
-                // Keep this wheel in message order with the zoom. Scrolling
-                // the widget now would move its old layout, then the pending
-                // zoom operation would overwrite that offset.
-                let (dx, dy) = match *delta {
-                    ScrollDelta::Pixels { x, y } => (-x, -y),
-                    // Match Iced's lines-to-pixels conversion and Shift
-                    // handling. macOS already adjusts the axes for Shift.
-                    ScrollDelta::Lines { x, y } => {
-                        let (x, y) = if !cfg!(target_os = "macos") && state.modifiers.shift() {
-                            (y, x)
-                        } else {
-                            (x, y)
-                        };
-                        (-60.0 * x, -60.0 * y)
-                    }
-                };
-                shell.publish((self.on_message)(PdfMessage::ScrollBy { dx, dy }));
-                shell.capture_event();
+                    && cursor.position_over(*viewport).is_some()
+                {
+                    // Keep this wheel in message order with the zoom. Scrolling
+                    // the widget now would move its old layout, then the pending
+                    // zoom operation would overwrite that offset.
+                    let (dx, dy) = match *delta {
+                        ScrollDelta::Pixels { x, y } => (-x, -y),
+                        // Match Iced's lines-to-pixels conversion and Shift
+                        // handling. macOS already adjusts the axes for Shift.
+                        ScrollDelta::Lines { x, y } => {
+                            let (x, y) = if !cfg!(target_os = "macos") && state.modifiers.shift() {
+                                (y, x)
+                            } else {
+                                (x, y)
+                            };
+                            (-60.0 * x, -60.0 * y)
+                        }
+                    };
+                    shell.publish((self.on_message)(PdfMessage::ScrollBy { dx, dy }));
+                    shell.capture_event();
+                }
             }
             Event::Window(window::Event::RedrawRequested(_)) => {}
             _ => {}
@@ -965,6 +1096,13 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             {
                 overlay::circle_ink(&mut frame, ink, &mapping);
             }
+            if viewer.edit.tool == Tool::Eraser
+                && let Some(mapping) = mapping_for(page)
+            {
+                for pending in viewer.pending_erase_annotations(page) {
+                    overlay::eraser_outline(&mut frame, pending, &mapping, accent.scale_alpha(0.45));
+                }
+            }
         }
         let preview = viewer.preview();
         // A moved annotation shows as its own image. Until that is ready it
@@ -990,6 +1128,13 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                     selected.is_some_and(|(at, chosen)| at == *page && chosen.id == mark.id);
                 if mark.kind == Kind::Redact && !chosen {
                     overlay::redaction_outline(&mut frame, mark, &mapping, viewer.device_scale);
+                }
+            }
+        }
+        for &(page, _) in &pages {
+            if let Some(mapping) = mapping_for(page) {
+                for annotation in viewer.pending_overlays(page) {
+                    overlay::paint(&mut frame, annotation, &mapping, viewer.device_scale);
                 }
             }
         }
@@ -1061,14 +1206,17 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                             );
                         }
                     } else if viewer.layout.hit(x, y).is_some() {
+                        let mut hovered_target = false;
                         if let Some((page, annotation)) = viewer.eraser_at(x, y)
                             && let Some(mapping) = mapping_for(page)
                         {
+                            hovered_target = true;
                             overlay::eraser_outline(&mut frame, annotation, &mapping, accent);
                         }
-                        overlay::eraser_object_ring(
+                        overlay::eraser_object_cross(
                             &mut frame,
                             center,
+                            hovered_target,
                             viewer.object_erasing(),
                             accent,
                         );
@@ -2110,9 +2258,324 @@ mod lookup_tests {
             );
         }
     }
+
+    #[test]
+    fn eraser_cursor_move_requests_redraw_and_scroll_cooldown_blocks_accidental_zoom() {
+        use iced::advanced::renderer::Headless;
+        use iced::widget::{container, scrollable};
+        use iced_runtime::user_interface::{Cache, State as UiState, UserInterface};
+
+        let (_dir, mut viewer) = two_page_pdf_with_word();
+        viewer.edit.tool = Tool::Eraser;
+        let window_size = iced::Size::new(800.0, 600.0);
+        let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
+            crate::ui::font::TEXT,
+            iced::Pixels(14.0),
+            Some("tiny-skia"),
+        ))
+        .unwrap();
+
+        fn make_ui<'a>(
+            viewer: &'a PdfViewer,
+            window_size: iced::Size,
+            cache: Cache,
+            renderer: &mut iced::Renderer,
+        ) -> UserInterface<'a, PdfMessage, Theme, iced::Renderer> {
+            let canvas = PageCanvas::new(viewer, |m| m, true);
+            let root: Element<'a, PdfMessage> = container(
+                scrollable(canvas)
+                    .width(iced::Length::Fill)
+                    .height(iced::Length::Fill),
+            )
+            .width(iced::Length::Fill)
+            .height(iced::Length::Fill)
+            .into();
+            UserInterface::build(root, window_size, cache, renderer)
+        }
+
+        let mut cache = Cache::default();
+        let pt1 = iced::Point::new(350.0, 220.0);
+        let pt2 = iced::Point::new(410.0, 280.0);
+
+        // 1. Moving cursor over the page with Eraser active must request a redraw
+        // so the custom eraser circle/ring never freezes while the OS cursor is hidden.
+        let mut ui = make_ui(&viewer, window_size, cache, &mut renderer);
+        let mut messages = Vec::new();
+        let (state, _) = ui.update(
+            &[Event::Mouse(mouse::Event::CursorMoved { position: pt1 })],
+            Cursor::Available(pt1),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        assert!(
+            matches!(
+                state,
+                UiState::Updated {
+                    redraw_request: window::RedrawRequest::NextFrame,
+                    ..
+                }
+            ),
+            "Eraser CursorMoved must request a redraw, got {state:?}"
+        );
+        cache = ui.into_cache();
+
+        // Moving to a second point with Eraser still active must also request redraw.
+        let mut ui = make_ui(&viewer, window_size, cache, &mut renderer);
+        messages.clear();
+        let (state, _) = ui.update(
+            &[Event::Mouse(mouse::Event::CursorMoved { position: pt2 })],
+            Cursor::Available(pt2),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        assert!(
+            matches!(
+                state,
+                UiState::Updated {
+                    redraw_request: window::RedrawRequest::NextFrame,
+                    ..
+                }
+            ),
+            "second Eraser CursorMoved must also request a redraw"
+        );
+        cache = ui.into_cache();
+
+        // 2. Plain scroll immediately followed by pressing Cmd + continuing wheel
+        // ticks (smooth-scroll mouse or trackpad coasting) must NOT hijack into zoom.
+        let mut ui = make_ui(&viewer, window_size, cache, &mut renderer);
+        messages.clear();
+        let (_, _) = ui.update(
+            &[
+                Event::Mouse(mouse::Event::WheelScrolled {
+                    delta: ScrollDelta::Pixels { x: 0.0, y: -12.0 },
+                }),
+                Event::Keyboard(keyboard::Event::ModifiersChanged(Modifiers::COMMAND)),
+                Event::Mouse(mouse::Event::WheelScrolled {
+                    delta: ScrollDelta::Pixels { x: 0.0, y: -10.0 },
+                }),
+            ],
+            Cursor::Available(pt2),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        assert!(
+            !messages
+                .iter()
+                .any(|m| matches!(m, PdfMessage::Zoom(Zoom::By { .. }))),
+            "Cmd pressed immediately after plain scrolling must not trigger accidental zoom: {messages:?}"
+        );
+        let _ = ui.into_cache();
+    }
+
+    #[test]
+    fn eraser_drag_coalesces_subpixel_jitter_while_keeping_cursor_redraws_and_release() {
+        use iced::advanced::renderer::Headless;
+        use iced::widget::{container, scrollable};
+        use iced::{Event, Size, mouse};
+        use iced_runtime::user_interface::{Cache, State as UiState, UserInterface};
+
+        let (_dir, mut viewer) = two_page_pdf_with_word();
+        viewer.edit.tool = Tool::Eraser;
+        let window_size = Size::new(800.0, 600.0);
+        let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
+            crate::ui::font::TEXT,
+            iced::Pixels(14.0),
+            Some("tiny-skia"),
+        ))
+        .unwrap();
+        fn make_ui<'a>(
+            viewer: &'a PdfViewer,
+            window_size: Size,
+            cache: Cache,
+            renderer: &mut iced::Renderer,
+        ) -> UserInterface<'a, PdfMessage, Theme, iced::Renderer> {
+            let canvas = PageCanvas::new(viewer, |m| m, true);
+            let root: Element<'a, PdfMessage> = container(
+                scrollable(canvas)
+                    .width(iced::Length::Fill)
+                    .height(iced::Length::Fill),
+            )
+            .width(iced::Length::Fill)
+            .height(iced::Length::Fill)
+            .into();
+            UserInterface::build(root, window_size, cache, renderer)
+        }
+
+        let start = iced::Point::new(220.0, 200.0);
+        let tiny_jitter = iced::Point::new(220.6, 200.4); // < 1.5 pt: must coalesce Drag publish
+        let real_move = iced::Point::new(236.0, 208.0); // >= 1.5 pt: must publish Drag
+        let end = iced::Point::new(236.5, 208.2); // final release point: must ALWAYS publish Release
+
+        let mut messages = Vec::new();
+        let mut ui = make_ui(&viewer, window_size, Cache::new(), &mut renderer);
+        let _ = ui.update(
+            &[Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))],
+            Cursor::Available(start),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        assert!(
+            messages.iter().any(|m| matches!(m, PdfMessage::Press { .. })),
+            "Eraser press must publish Press"
+        );
+        let mut cache = ui.into_cache();
+
+        // Sub-1.5 pt jitter must request redraw for silky 120 Hz cursor ring WITHOUT
+        // publishing redundant PdfMessage::Drag floods.
+        messages.clear();
+        let mut ui = make_ui(&viewer, window_size, cache, &mut renderer);
+        let (state, _) = ui.update(
+            &[Event::Mouse(mouse::Event::CursorMoved {
+                position: tiny_jitter,
+            })],
+            Cursor::Available(tiny_jitter),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        assert!(
+            !messages.iter().any(|m| matches!(m, PdfMessage::Drag { .. })),
+            "sub-1.5 pt eraser jitter must coalesce without flooding App::view: {messages:?}"
+        );
+        assert!(
+            matches!(
+                state,
+                UiState::Updated {
+                    redraw_request: window::RedrawRequest::NextFrame,
+                    ..
+                }
+            ),
+            "sub-1.5 pt eraser move must still schedule cursor redraw"
+        );
+        cache = ui.into_cache();
+
+        // Real drag >= 1.5 pt publishes Drag cleanly.
+        messages.clear();
+        let mut ui = make_ui(&viewer, window_size, cache, &mut renderer);
+        let _ = ui.update(
+            &[Event::Mouse(mouse::Event::CursorMoved {
+                position: real_move,
+            })],
+            Cursor::Available(real_move),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        assert!(
+            messages.iter().any(|m| matches!(m, PdfMessage::Drag { .. })),
+            "real eraser movement must publish Drag"
+        );
+        cache = ui.into_cache();
+
+        // Release always delivers the exact final point.
+        messages.clear();
+        let mut ui = make_ui(&viewer, window_size, cache, &mut renderer);
+        let _ = ui.update(
+            &[Event::Mouse(mouse::Event::ButtonReleased(
+                mouse::Button::Left,
+            ))],
+            Cursor::Available(end),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        assert!(
+            messages.iter().any(|m| matches!(m, PdfMessage::Release { .. })),
+            "Eraser release must always deliver final Release"
+        );
+        let _ = ui.into_cache();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn unfocused_canvas_drops_force_click_and_middle_click_lookup_and_peek() {
+        use iced::advanced::renderer::Headless;
+        use iced::widget::{container, scrollable};
+        use iced::{Event, Size, mouse};
+        use iced_runtime::user_interface::{Cache, UserInterface};
+
+        let (_dir, viewer) = two_page_pdf_with_word();
+        let window_size = Size::new(800.0, 600.0);
+        let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
+            crate::ui::font::TEXT,
+            iced::Pixels(14.0),
+            Some("tiny-skia"),
+        ))
+        .unwrap();
+        fn make_ui<'a>(
+            viewer: &'a PdfViewer,
+            window_size: Size,
+            cache: Cache,
+            renderer: &mut iced::Renderer,
+        ) -> UserInterface<'a, PdfMessage, Theme, iced::Renderer> {
+            let canvas = PageCanvas::new(viewer, |m| m, true);
+            let root: Element<'a, PdfMessage> = container(
+                scrollable(canvas)
+                    .width(iced::Length::Fill)
+                    .height(iced::Length::Fill),
+            )
+            .width(iced::Length::Fill)
+            .height(iced::Length::Fill)
+            .into();
+            UserInterface::build(root, window_size, cache, renderer)
+        }
+
+        // Move pointer over a word, then lose focus (another app in front of Cove).
+        let over_word = iced::Point::new(140.0, 140.0);
+        let mut messages = Vec::new();
+        let mut ui = make_ui(&viewer, window_size, Cache::new(), &mut renderer);
+        let _ = ui.update(
+            &[
+                Event::Mouse(mouse::Event::CursorMoved {
+                    position: over_word,
+                }),
+                Event::Window(window::Event::Unfocused),
+            ],
+            Cursor::Available(over_word),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        let cache = ui.into_cache();
+
+        let _ = crate::lookup_macos::take_recorded();
+        messages.clear();
+        let mut ui = make_ui(&viewer, window_size, cache, &mut renderer);
+        let force = mouse::Button::Other(winit::platform::force_click::BUTTON);
+        let _ = ui.update(
+            &[
+                Event::Mouse(mouse::Event::ButtonPressed(force)),
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle)),
+            ],
+            Cursor::Available(over_word),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        assert!(
+            crate::lookup_macos::take_recorded().is_empty(),
+            "Wish #133: unfocused PDF canvas must never trigger Dictionary Look Up"
+        );
+        assert!(
+            !messages
+                .iter()
+                .any(|m| matches!(m, PdfMessage::Peek { .. })),
+            "Wish #133: unfocused PDF canvas must never trigger Link Peek"
+        );
+        let _ = ui.into_cache();
+    }
 }
 
 // Cargo's workspace suite also runs the native bridge's gesture-state tests.
 #[cfg(all(test, target_os = "macos"))]
 #[path = "../../../../vendor/winit/src/platform/force_click.rs"]
 mod force_click_tests;
+
+#[cfg(all(test, target_os = "macos"))]
+#[allow(dead_code)]
+#[path = "../../../../vendor/winit/src/platform/pinch.rs"]
+mod pinch_tests;

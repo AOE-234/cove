@@ -169,17 +169,27 @@ pub fn copy_image(bitmap: &Bitmap) -> Result<(), String> {
         .ok_or_else(|| crate::fl!("app-copy-failed"))
 }
 
+/// Copies `bitmap` as a PNG image and, where supported, also writes `path` as
+/// a file URL so Finder and file receivers can paste the file itself.
+#[cfg(not(target_os = "macos"))]
+pub fn copy_image_file(_path: Option<&std::path::Path>, bitmap: &Bitmap) -> Result<(), String> {
+    copy_image(bitmap)
+}
+
 #[cfg(target_os = "macos")]
-pub use mac::{can_paste_markup, copy_image, mark_pages, read};
+pub use mac::{can_paste_markup, copy_image, copy_image_file, mark_pages, read};
 
 /// The macOS general pasteboard, its types named for `choose`: prev's
 /// page marker, images, a copied file's URL and UTF-8 text.
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
 mod mac {
+    use std::path::Path;
+
     use objc2::rc::Retained;
-    use objc2_app_kit::NSPasteboard;
-    use objc2_foundation::{NSData, NSString};
+    use objc2::runtime::ProtocolObject;
+    use objc2_app_kit::{NSPasteboard, NSPasteboardItem};
+    use objc2_foundation::{NSArray, NSData, NSString, NSURL};
     use prev_pdf::engine::Bitmap;
 
     use super::{Clip, PAGES_TYPE, choose, png_bytes};
@@ -250,14 +260,42 @@ mod mac {
         board.setString_forType(&NSString::from_str("pages"), &kind);
     }
 
+    pub(super) fn image_pasteboard_item(
+        path: Option<&Path>,
+        bitmap: &Bitmap,
+    ) -> Result<Retained<NSPasteboardItem>, String> {
+        let png = png_bytes(bitmap)?;
+        let item = NSPasteboardItem::new();
+        let data = NSData::with_bytes(&png);
+        if !item.setData_forType(&data, &NSString::from_str("public.png")) {
+            return Err(crate::fl!("app-copy-failed"));
+        }
+        if let Some(path) = path
+            && path.exists()
+        {
+            let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+            if let Some(abs) = url.absoluteString() {
+                let _ = item.setString_forType(&abs, &NSString::from_str("public.file-url"));
+            }
+        }
+        Ok(item)
+    }
+
     /// Copies `bitmap` as a PNG image, replacing what the pasteboard held.
     pub fn copy_image(bitmap: &Bitmap) -> Result<(), String> {
-        let png = png_bytes(bitmap)?;
+        copy_image_file(None, bitmap)
+    }
+
+    /// Copies `bitmap` as a PNG image and, when `path` exists on disk, also
+    /// includes its `public.file-url` on the same pasteboard item so apps
+    /// expecting pixels paste the PNG while Finder pastes the file itself.
+    pub fn copy_image_file(path: Option<&Path>, bitmap: &Bitmap) -> Result<(), String> {
+        let item = image_pasteboard_item(path, bitmap)?;
         let board = board();
         board.clearContents();
-        let data = NSData::with_bytes(&png);
+        let objects = NSArray::from_slice(&[ProtocolObject::from_ref(&*item)]);
         board
-            .setData_forType(Some(&data), &NSString::from_str("public.png"))
+            .writeObjects(&objects)
             .then_some(())
             .ok_or_else(|| crate::fl!("app-copy-failed"))
     }
@@ -482,5 +520,35 @@ mod tests {
             _ => path.display().to_string().into_bytes(),
         });
         assert!(matches!(clip, Clip::Image(_)));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn copy_image_file_item_carries_both_png_and_file_url() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.png");
+        std::fs::write(&path, png()).unwrap();
+        let bitmap = Bitmap {
+            width: 3,
+            height: 2,
+            pixels: vec![12, 34, 56, 255].repeat(6),
+        };
+        let item = mac::image_pasteboard_item(Some(&path), &bitmap).unwrap();
+        let types: Vec<String> = item.types().iter().map(|t| t.to_string()).collect();
+        assert!(types.iter().any(|t| t == "public.png"), "types: {types:?}");
+        assert!(
+            types.iter().any(|t| t == "public.file-url"),
+            "types: {types:?}"
+        );
+        let url = item
+            .stringForType(&objc2_foundation::NSString::from_str("public.file-url"))
+            .expect("file-url present")
+            .to_string();
+        assert!(url.starts_with("file://") && url.ends_with("photo.png"));
+
+        let pixels_only = mac::image_pasteboard_item(None, &bitmap).unwrap();
+        let only_types: Vec<String> = pixels_only.types().iter().map(|t| t.to_string()).collect();
+        assert!(only_types.iter().any(|t| t == "public.png"));
+        assert!(!only_types.iter().any(|t| t == "public.file-url"));
     }
 }

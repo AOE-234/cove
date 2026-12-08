@@ -16,6 +16,12 @@ use prev::{omarchy, ui};
 pub(crate) enum External {
     OpenPaths(Vec<PathBuf>),
     #[cfg(target_os = "macos")]
+    OpenRecentInNewTab(PathBuf),
+    #[cfg(target_os = "macos")]
+    OpenRecentInNewWindow(PathBuf),
+    #[cfg(target_os = "macos")]
+    OpenFinderInNewWindow,
+    #[cfg(target_os = "macos")]
     RecentsCleared,
     #[cfg(target_os = "macos")]
     SystemQuitRequested,
@@ -187,6 +193,9 @@ fn main() -> iced::Result {
                     External::Control(_)
                         | External::Assistant(_, _)
                         | External::OpenPaths(_)
+                        | External::OpenRecentInNewTab(_)
+                        | External::OpenRecentInNewWindow(_)
+                        | External::OpenFinderInNewWindow
                         | External::SaveForShare
                         | External::SystemQuitRequested
                 ))
@@ -205,7 +214,15 @@ fn main() -> iced::Result {
         prev::share_macos::set_save_handler(|| post(External::SaveForShare));
         prev::share_macos::set_event_handler(|event| post(External::Share(event)));
         prev::recents_macos::set_handler(|event| match event {
-            prev::recents_macos::Event::Open(path) => post(External::OpenPaths(vec![path])),
+            prev::recents_macos::Event::OpenInNewTab(path) => {
+                post(External::OpenRecentInNewTab(path))
+            }
+            prev::recents_macos::Event::OpenInNewWindow(path) => {
+                post(External::OpenRecentInNewWindow(path))
+            }
+            prev::recents_macos::Event::OpenFinderInNewWindow => {
+                post(External::OpenFinderInNewWindow)
+            }
             prev::recents_macos::Event::Cleared => post(External::RecentsCleared),
         });
     }

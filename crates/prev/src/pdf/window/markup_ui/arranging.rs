@@ -80,17 +80,6 @@ impl Fit {
                 docked: false,
             })
             .collect();
-        let labeled: Vec<_> = layout
-            .items
-            .iter()
-            .map(|&item| {
-                if item.parent().is_some() {
-                    capsules::width(item, false)
-                } else {
-                    capsules::tool_pill_width(item, true)
-                }
-            })
-            .collect();
         let measure = |slots: &mut [Slot], named: bool| {
             let mut x = START;
             let mut group = None;
@@ -103,12 +92,10 @@ impl Fit {
                 if position > 0 {
                     x += if slot.docked { 1.0 } else { 2.0 };
                 }
-                slot.width = if slot.compact {
-                    65.0
-                } else if named || parent.is_some() {
-                    labeled[slot.index]
+                slot.width = if parent.is_some() {
+                    capsules::width(slot.item, slot.compact, slot.docked)
                 } else {
-                    capsules::tool_pill_width(slot.item, false)
+                    capsules::tool_pill_width(slot.item, named)
                 };
                 slot.x = x;
                 x += slot.width;
@@ -129,10 +116,28 @@ impl Fit {
                     fits = measure(&mut slots, named);
                 }
             }
+            /// Fixed narrow-width hiding order for Markup tools (Wish #127):
+            /// least-essential tools hide first regardless of saved bar position
+            /// so Note survives narrow widths even when placed at the end.
+            const TOOL_HIDE_ORDER: [Item; 8] = [
+                Item::Redact,
+                Item::Sign,
+                Item::Shape,
+                Item::Text,
+                Item::Eraser,
+                Item::Highlight,
+                Item::Note,
+                Item::Pen,
+            ];
             while !fits && !slots.is_empty() {
                 let index = slots
                     .iter()
                     .rposition(|slot| slot.item.parent().is_some())
+                    .or_else(|| {
+                        TOOL_HIDE_ORDER
+                            .iter()
+                            .find_map(|target| slots.iter().position(|slot| slot.item == *target))
+                    })
                     .unwrap_or(slots.len() - 1);
                 hidden.push(slots.remove(index).item);
                 fits = measure(&mut slots, named);
@@ -264,7 +269,9 @@ fn flow_items(
 
 impl SheetLayout {
     fn compute(size: Size, scroll_y: f32) -> Self {
-        let sheet_w = (size.width - 2.0 * SHEET_MARGIN_X).clamp(260.0, SHEET_MAX_WIDTH);
+        let sheet_w = (size.width - 2.0 * SHEET_MARGIN_X)
+            .min(SHEET_MAX_WIDTH)
+            .max(260.0);
         let sheet_x = ((size.width - sheet_w) / 2.0).max(0.0).floor();
         let inner_width = (sheet_w - 2.0 * PAD_X).max(200.0);
 
@@ -292,12 +299,11 @@ impl SheetLayout {
         let groups_y_start = settings_top + SECTION_HEADING_H + SECTION_GAP;
 
         // First measure each tool's setting group so groups flow and wrap as whole units.
-        type MeasuredGroup = (Item, Vec<(Item, f32)>, f32, f32);
-        let mut measured_groups: Vec<MeasuredGroup> = Vec::new();
+        let mut measured_groups: Vec<(Item, Vec<(Item, f32)>, f32, f32)> = Vec::new();
         for &(tool, settings) in &SETTING_GROUPS {
             let specs: Vec<(Item, f32)> = settings
                 .iter()
-                .map(|&item| (item, (capsules::width(item, false) + 20.0).max(106.0)))
+                .map(|&item| (item, (capsules::width(item, false, false) + 20.0).max(106.0)))
                 .collect();
             let (_, gw, gh) = flow_items(
                 &specs,
@@ -371,7 +377,8 @@ impl SheetLayout {
         );
         let body_content_height = default_well_y + DEFAULT_WELL_H + BODY_BOTTOM_PAD;
 
-        let max_sheet_h = (size.height - HEIGHT - 20.0).clamp(HEADER_H + FOOTER_H + 102.0, 610.0);
+        let max_sheet_h =
+            ((size.height - HEIGHT - 20.0).min(610.0)).max(HEADER_H + FOOTER_H + 102.0);
         let sheet_h = (HEADER_H + 2.0 + body_content_height + FOOTER_H).min(max_sheet_h);
         let body_view_h = (sheet_h - HEADER_H - FOOTER_H - 2.0).max(60.0);
         let max_scroll = (body_content_height - body_view_h).max(0.0);
@@ -444,19 +451,49 @@ fn bar_hit(fit: &Fit, pos: Point) -> Option<Slot> {
         .find(|slot| (slot.x..slot.x + slot.width).contains(&pos.x))
 }
 
-fn target(fit: &Fit, sheet: &SheetLayout, width: f32, pos: Point, count: usize) -> Option<Target> {
-    if (0.0..width).contains(&pos.x) && (0.0..HEIGHT + 6.0).contains(&pos.y) {
-        return Some(Target::Gap(
-            fit.slots
-                .iter()
-                .find(|slot| pos.x < slot.x + slot.width / 2.0)
-                .map_or(count, |slot| slot.index),
-        ));
+/// Computes the drop target, magnetically snapping a dragged tool setting right
+/// beside its parent tool when hovered over or within 22 pt of that parent's
+/// capsule so combining tool + setting feels seamless and intuitive.
+fn magnetic_target(
+    fit: &Fit,
+    sheet: &SheetLayout,
+    width: f32,
+    pos: Point,
+    count: usize,
+    dragging: Option<Item>,
+) -> (Option<Target>, Option<(f32, f32)>) {
+    if (0.0..width).contains(&pos.x) && (0.0..HEIGHT + 10.0).contains(&pos.y) {
+        if let Some(item) = dragging
+            && let Some(parent) = item.parent()
+            && let Some(parent_pos) = fit.slots.iter().position(|slot| slot.item == parent)
+        {
+            let mut end_pos = parent_pos;
+            while end_pos + 1 < fit.slots.len() && fit.slots[end_pos + 1].docked {
+                end_pos += 1;
+            }
+            let group_left = fit.slots[parent_pos].x;
+            let group_right = fit.slots[end_pos].x + fit.slots[end_pos].width;
+            // Magnetic zone covers the parent tool + its docked group +/- 18 pt.
+            if pos.x >= group_left - 18.0 && pos.x <= group_right + 18.0 {
+                let dock_gap = fit.slots[end_pos].index + 1;
+                return (Some(Target::Gap(dock_gap)), Some((group_left, group_right)));
+            }
+        }
+        let gap = fit
+            .slots
+            .iter()
+            .find(|slot| pos.x < slot.x + slot.width / 2.0)
+            .map_or(count, |slot| slot.index);
+        return (Some(Target::Gap(gap)), None);
     }
     if sheet.sheet_rect.contains(pos) {
-        return Some(Target::Sheet);
+        return (Some(Target::Sheet), None);
     }
-    None
+    (None, None)
+}
+
+fn target(fit: &Fit, sheet: &SheetLayout, width: f32, pos: Point, count: usize) -> Option<Target> {
+    magnetic_target(fit, sheet, width, pos, count, None).0
 }
 
 fn dropped(layout: &MarkupBar, item: Item, target: Target) -> MarkupBar {
@@ -492,7 +529,6 @@ impl PdfWindow {
             self.close_overflow();
             self.menu = None;
             self.customizing = None;
-            self.laser.deactivate();
             self.markup_bar = true;
             self.markup_customizing = Some(Arranging::default());
             return self.commit_typing();
@@ -535,7 +571,7 @@ impl PdfWindow {
                     });
                 } else if let Some((item, rect)) = sheet.hit_card(pos) {
                     let ghost_w = if item.parent().is_some() {
-                        capsules::width(item, false)
+                        capsules::width(item, false, false)
                     } else {
                         capsules::tool_pill_width(item, true)
                     };
@@ -585,8 +621,15 @@ impl PdfWindow {
                         }
                         DragSource::Item { item, from_bar } => {
                             if moved {
-                                if let Some(to) =
-                                    target(&fit, &sheet, size.width, pos, layout.items.len())
+                                if let Some(to) = magnetic_target(
+                                    &fit,
+                                    &sheet,
+                                    size.width,
+                                    pos,
+                                    layout.items.len(),
+                                    Some(item),
+                                )
+                                .0
                                 {
                                     match to {
                                         Target::Gap(_) => {
@@ -673,13 +716,18 @@ impl PdfWindow {
             let fit = Fit::new(&self.markup_layout, size.width);
             let sheet = SheetLayout::compute(size, state.scroll_y);
             let active_drag = state.drag.filter(|drag| drag.started);
-            let drag_target = active_drag.and_then(|drag| {
-                target(
+            let dragging_item = active_drag.and_then(|drag| match drag.source {
+                DragSource::Item { item, .. } => Some(item),
+                DragSource::DefaultSet => None,
+            });
+            let (drag_target, _magnetic_span) = active_drag.map_or((None, None), |drag| {
+                magnetic_target(
                     &fit,
                     &sheet,
                     size.width,
                     drag.position,
                     self.markup_layout.items.len(),
+                    dragging_item,
                 )
             });
             let over_strip = matches!(drag_target, Some(Target::Gap(_)));
@@ -693,35 +741,88 @@ impl PdfWindow {
                 ) => Some(item),
                 _ => None,
             });
-            let dragging_item = active_drag.and_then(|drag| match drag.source {
-                DragSource::Item { item, .. } => Some(item),
-                DragSource::DefaultSet => None,
-            });
 
             // 1. Live 40 pt markup strip at the top (y = 0..40)
             let mut strip = Row::new().align_y(Center);
-            for (index, &slot) in fit.slots.iter().enumerate() {
+            let mut slot_iter = fit.slots.iter().enumerate().peekable();
+            while let Some((index, &slot)) = slot_iter.next() {
                 if index > 0 {
-                    strip = strip.push(space().width(if slot.docked { 1.0 } else { 2.0 }));
+                    strip = strip.push(space().width(2.0));
                 }
-                let face = capsules::strip_preview(
-                    self,
-                    slot.item,
-                    viewer,
-                    fit.named,
-                    slot.compact,
-                    slot.width,
-                );
-                let selected = state.selected == Some(slot.item);
-                let pill = iced::widget::mouse_area(container(face).style(move |theme| {
-                    container::Style::default().border(
-                        iced::border::rounded(8.5)
-                            .width(if selected { 1.75 } else { 0.0 })
-                            .color(bar::accent(theme)),
-                    )
-                }))
-                .interaction(mouse::Interaction::Grab);
-                strip = strip.push(pill);
+                if slot.item.parent().is_none()
+                    && slot_iter.peek().is_some_and(|(_, next)| next.docked)
+                {
+                    let mut group = Row::new().align_y(Center).spacing(1);
+                    let parent_face = capsules::strip_preview(
+                        self,
+                        slot.item,
+                        viewer,
+                        fit.named,
+                        slot.compact,
+                        false,
+                        slot.width,
+                    );
+                    let parent_sel = state.selected == Some(slot.item);
+                    group = group.push(
+                        iced::widget::mouse_area(container(parent_face).style(move |theme| {
+                            container::Style::default().border(
+                                iced::border::rounded(8.0)
+                                    .width(if parent_sel { 1.75 } else { 0.0 })
+                                    .color(bar::accent(theme)),
+                            )
+                        }))
+                        .interaction(mouse::Interaction::Grab),
+                    );
+                    while slot_iter.peek().is_some_and(|(_, next)| next.docked) {
+                        let (_, &docked_slot) = slot_iter.next().unwrap();
+                        let dface = capsules::strip_preview(
+                            self,
+                            docked_slot.item,
+                            viewer,
+                            fit.named,
+                            docked_slot.compact,
+                            true,
+                            docked_slot.width,
+                        );
+                        let dsel = state.selected == Some(docked_slot.item);
+                        group = group.push(
+                            iced::widget::mouse_area(container(dface).style(move |theme| {
+                                container::Style::default().border(
+                                    iced::border::rounded(8.0)
+                                        .width(if dsel { 1.75 } else { 0.0 })
+                                        .color(bar::accent(theme)),
+                                )
+                            }))
+                            .interaction(mouse::Interaction::Grab),
+                        );
+                    }
+                    strip = strip.push(
+                        container(group)
+                            .height(30.0)
+                            .align_y(Center)
+                            .style(|theme| capsules::outline(theme, 9.0, true)),
+                    );
+                } else {
+                    let face = capsules::strip_preview(
+                        self,
+                        slot.item,
+                        viewer,
+                        fit.named,
+                        slot.compact,
+                        slot.docked,
+                        slot.width,
+                    );
+                    let selected = state.selected == Some(slot.item);
+                    let pill = iced::widget::mouse_area(container(face).style(move |theme| {
+                        container::Style::default().border(
+                            iced::border::rounded(8.5)
+                                .width(if selected { 1.75 } else { 0.0 })
+                                .color(bar::accent(theme)),
+                        )
+                    }))
+                    .interaction(mouse::Interaction::Grab);
+                    strip = strip.push(pill);
+                }
             }
             let top = container(strip)
                 .width(Fill)
@@ -858,18 +959,26 @@ impl PdfWindow {
             let body_view: Element<'_, Message> = if sheet.body_content_height
                 > sheet.body_rect.height + 1.0
             {
-                scrollable(body_padded)
-                    .height(sheet.body_rect.height)
-                    .width(Fill)
-                    .direction(scrollable::Direction::Vertical(
-                        scrollable::Scrollbar::new()
-                            .width(4)
-                            .scroller_width(4)
-                            .margin(3),
-                    ))
-                    .style(style::scrollbar)
-                    .on_scroll(|vp| Message::ArrangeMarkup(Change::Scroll(vp.absolute_offset().y)))
-                    .into()
+                super::super::reading_scroll::decorate(
+                    scrollable(body_padded)
+                        .height(sheet.body_rect.height)
+                        .width(Fill)
+                        .direction(scrollable::Direction::Vertical(
+                            scrollable::Scrollbar::new()
+                                .width(3)
+                                .scroller_width(3)
+                                .margin(3),
+                        ))
+                        .style(|theme, status| {
+                            let mut st = style::scrollbar(theme, status);
+                            super::super::reading_scroll::transparent(&mut st);
+                            st
+                        })
+                        .on_scroll(|vp| {
+                            Message::ArrangeMarkup(Change::Scroll(vp.absolute_offset().y))
+                        }),
+                    super::super::reading_scroll::Kind::Menu,
+                )
             } else {
                 container(body_padded)
                     .height(sheet.body_rect.height)
@@ -1309,12 +1418,17 @@ impl canvas::Program<Message> for Input<'_> {
         };
         let mut frame = Frame::new(renderer, bounds.size());
         let accent = bar::accent(theme);
-        let target = target(
+        let dragging_item = match drag.source {
+            DragSource::Item { item, .. } => Some(item),
+            DragSource::DefaultSet => None,
+        };
+        let (target, magnetic_span) = magnetic_target(
             &self.fit,
             &self.sheet,
             bounds.width,
             drag.position,
             self.count,
+            dragging_item,
         );
         if let Some(Target::Gap(index)) = target {
             // Live drop-zone ring around the 40 pt markup strip
@@ -1329,6 +1443,20 @@ impl canvas::Program<Message> for Input<'_> {
                     .with_color(accent.scale_alpha(0.75))
                     .with_width(1.5),
             );
+            // Magnetic combine highlight around the parent tool capsule when
+            // dragging one of its settings into its magnetic snap zone.
+            if let Some((left, right)) = magnetic_span {
+                let magnet = Path::rounded_rectangle(
+                    Point::new((left - 3.0).max(4.0), 4.0),
+                    Size::new((right - left + 6.0).max(24.0), HEIGHT - 8.0),
+                    10.0.into(),
+                );
+                frame.fill(&magnet, accent.scale_alpha(0.14));
+                frame.stroke(
+                    &magnet,
+                    Stroke::default().with_color(accent).with_width(2.0),
+                );
+            }
             if matches!(drag.source, DragSource::Item { .. }) {
                 let x = self
                     .fit

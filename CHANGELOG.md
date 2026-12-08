@@ -2,6 +2,20 @@
 
 All notable changes to **Cove** are documented here. Cove builds upon the open-source foundation of [prev](https://github.com/scrambletoolsllc/prev) (v2.4.2).
 
+## 0.11.0 (2026-12-07)
+
+### Laser Pointer, Full-Screen Polish & Scrollbars
+- **120 Hz GPU Laser Pointer & Size Picker:** Rebuilt the reading-side Laser Pointer using a single-draw-call smooth Catmull–Rom curve mesh with twist-free turn clamping, matching `tiny-skia` software rendering, 120 Hz pacing in Markdown, automatic system-cursor hiding across PDF, Markdown, Photo, and SVG, cursor re-hiding when returning from another window, and a persisted **Size** control (`Small` / `Medium` / `Large`) inside the Laser Options popover.
+- **Refined Slim Inset Scrollbar:** Restored the slim rounded-capsule coral scrollbar floating cleanly inside a subtle resting rail across PDF and Markdown (`3.5 pt` resting → `7 pt` hovered, `3 pt` → `6 pt` in menus) with verified WCAG ≥ 3:1 contrast and snappy zero-hold retraction when leaving the rail or window.
+- **Full-Screen Toolbar Customization & Clean Top Edge:** Added independent full-screen reading-bar customization (`[reading-bar-full-screen]`) enabled from `⋯`, `View → Customize Toolbar…`, and toolbar right-click on wide displays; hid the native `NSToolbar` and matched `NSWindow` chrome while in macOS full screen to eliminate the blank white strip beneath the menu bar.
+- **Quick-Access Add Note & Narrow Markup Priority:** Restored **Note** to the default markup bar, added a permanent **Add Note (`N`)** / **Stop Adding Notes** item below **Laser Pointer** in the PDF `⋯` menu, and prioritized hiding less-used markup tools (`Redact → Sign → Shape → Text → Eraser → Highlight → Note → Pen`) at narrow widths.
+
+### Sidebars, Focus Safety, Split View & CI Reliability
+- **Per-File Sidebar Memory:** Brand-new PDFs and Markdown files now open with the sidebar closed; each file remembers its own sidebar tab across sessions, waits for canvas resize before saving Fit Width zoom on PDF sidebar toggles, and keeps Markdown outline entries from affecting sibling PDF folder zoom.
+- **Background Focus Safety:** Guarded macOS Look Up, Force Click, and Link Preview handlers against firing when Cove is not the active frontmost window under the pointer, and synchronized `Focused` / `Unfocused` window events across stashed background tabs so Force Click and scrollbar hover never get stuck.
+- **Split View & Separate Erasers:** Added independently scrollable side-by-side or stacked Split View and dedicated **Circle Eraser (`E`)** and **Stroke Eraser (`X`)** tools.
+- **macOS 15 CI Reliability:** Resolved deterministic tile-cost timing and macOS 15 SF Symbol sizing tolerances in the workspace test suite and skipped CI on docs-only commits.
+
 ## 0.10.0 (2026-12-06)
 
 ### Color System, Start Screen & Everyday Polish

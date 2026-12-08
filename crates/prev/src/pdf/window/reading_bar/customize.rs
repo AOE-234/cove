@@ -1,9 +1,10 @@
 //! Toolbar arrangement and hit geometry, independent of iced widgets.
+use super::fullscreen::{self, FullFit};
 use super::{BarScale, Glyph, LEFT, OrdinaryBar, RIGHT};
 use iced::keyboard::Key;
 use iced::keyboard::key::Named;
 use iced::{Point, Rectangle, Size, Vector};
-use prev_store::settings::ReadingBar;
+use prev_store::settings::{FullScreenBar, ReadingBar};
 
 macro_rules! items {
     ($($item:ident => ($key:literal, $glyph:ident, $label:literal)),+ $(,)?) => {
@@ -18,7 +19,11 @@ macro_rules! items {
             }
 
             pub fn from_key(key: &str) -> Option<Self> {
-                Self::ALL.into_iter().find(|item| key.trim().eq_ignore_ascii_case(item.key()))
+                let key = key.trim();
+                if key.eq_ignore_ascii_case("notes") {
+                    return Some(Self::AddNote);
+                }
+                Self::ALL.into_iter().find(|item| key.eq_ignore_ascii_case(item.key()))
             }
 
             pub fn glyph(self) -> Glyph {
@@ -44,7 +49,7 @@ items! {
     Info => ("info", Info, "toolbar-item-info"),
     Share => ("share", Share, "toolbar-item-share"),
     Bookmark => ("bookmark", Bookmark, "toolbar-item-bookmark"),
-    Notes => ("notes", Notes, "toolbar-item-notes"),
+    AddNote => ("add-note", AddNote, "toolbar-item-add-note"),
     Undo => ("undo", Undo, "toolbar-item-undo"),
     Redo => ("redo", Redo, "toolbar-item-redo"),
     RotateLeft => ("rotate-left", RotateLeft, "toolbar-item-rotate-left"),
@@ -61,7 +66,7 @@ pub(crate) const HIDE_ORDER: [Item; 20] = [
     Item::ZoomIn,
     Item::TwoPages,
     Item::OnePage,
-    Item::Notes,
+    Item::AddNote,
     Item::Redo,
     Item::Undo,
     Item::RotateLeft,
@@ -151,14 +156,16 @@ impl Layout {
     pub(super) fn zone(&self, zone: Zone) -> &[Item] {
         match zone {
             Zone::Left => &self.left,
+            Zone::Middle => &[],
             Zone::Right => &self.right,
         }
     }
 
-    fn zone_mut(&mut self, zone: Zone) -> &mut Vec<Item> {
+    fn zone_mut(&mut self, zone: Zone) -> Option<&mut Vec<Item>> {
         match zone {
-            Zone::Left => &mut self.left,
-            Zone::Right => &mut self.right,
+            Zone::Left => Some(&mut self.left),
+            Zone::Middle => None,
+            Zone::Right => Some(&mut self.right),
         }
     }
 
@@ -182,13 +189,166 @@ impl Layout {
         let mut changed = self.clone();
         let source = self.location(item);
         if let Some((zone, index)) = source {
+            changed.zone_mut(zone)?.remove(index);
+        }
+        if let Target::Gap(gap) = target {
+            let shift = usize::from(
+                source.is_some_and(|(zone, index)| zone == gap.zone && index < gap.index),
+            );
+            let target_zone = changed.zone_mut(gap.zone)?;
+            let at = (gap.index - shift).min(target_zone.len());
+            target_zone.insert(at, item);
+        }
+        (changed != *self).then_some(changed)
+    }
+}
+
+/// Movable tool arrangement for the wide full-screen PDF reading bar (Wish #125).
+/// Kept completely separate from `[reading-bar]` so full-screen edits never disturb
+/// windowed presets and missing settings render pixel-identical to standard full screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FullLayout {
+    pub(super) left: Vec<Item>,
+    pub(super) middle: Vec<Item>,
+    pub(super) right: Vec<Item>,
+}
+
+impl FullLayout {
+    pub(crate) const DEFAULT_LEFT: [Item; 3] = [Item::Sidebar, Item::Back, Item::Forward];
+    pub(crate) const DEFAULT_MIDDLE: [Item; 6] = [
+        Item::ZoomOut,
+        Item::ZoomIn,
+        Item::Bookmark,
+        Item::AddNote,
+        Item::Undo,
+        Item::Redo,
+    ];
+    pub(crate) const DEFAULT_RIGHT: [Item; 8] = [
+        Item::Assistant,
+        Item::FitWidth,
+        Item::FitPage,
+        Item::RotateLeft,
+        Item::RotateRight,
+        Item::MarkUp,
+        Item::Info,
+        Item::Share,
+    ];
+
+    pub fn standard() -> Self {
+        Self {
+            left: Self::DEFAULT_LEFT.to_vec(),
+            middle: Self::DEFAULT_MIDDLE.to_vec(),
+            right: Self::DEFAULT_RIGHT.to_vec(),
+        }
+    }
+
+    pub fn is_standard(&self) -> bool {
+        self.left == Self::DEFAULT_LEFT
+            && self.middle == Self::DEFAULT_MIDDLE
+            && self.right == Self::DEFAULT_RIGHT
+    }
+
+    pub(super) fn tray(&self) -> Vec<Item> {
+        Item::ALL
+            .into_iter()
+            .filter(|&item| {
+                !matches!(item, Item::OnePage | Item::TwoPages) && self.location(item).is_none()
+            })
+            .collect()
+    }
+
+    pub fn from_settings(saved: Option<&FullScreenBar>) -> Self {
+        let Some(saved) = saved else {
+            return Self::standard();
+        };
+        let mut seen = Vec::new();
+        let mut parse = |keys: &[String]| {
+            keys.iter()
+                .filter_map(|key| Item::from_key(key))
+                .filter(|item| !matches!(item, Item::OnePage | Item::TwoPages))
+                .filter(|item| {
+                    if seen.contains(item) {
+                        return false;
+                    }
+                    seen.push(*item);
+                    true
+                })
+                .collect()
+        };
+        Self {
+            left: parse(&saved.left),
+            middle: parse(&saved.middle),
+            right: parse(&saved.right),
+        }
+    }
+
+    pub fn to_settings(&self) -> Option<FullScreenBar> {
+        (!self.is_standard()).then(|| FullScreenBar {
+            left: self.left.iter().map(|item| item.key().to_owned()).collect(),
+            middle: self
+                .middle
+                .iter()
+                .map(|item| item.key().to_owned())
+                .collect(),
+            right: self
+                .right
+                .iter()
+                .map(|item| item.key().to_owned())
+                .collect(),
+        })
+    }
+
+    pub(super) fn zone(&self, zone: Zone) -> &[Item] {
+        match zone {
+            Zone::Left => &self.left,
+            Zone::Middle => &self.middle,
+            Zone::Right => &self.right,
+        }
+    }
+
+    fn zone_mut(&mut self, zone: Zone) -> &mut Vec<Item> {
+        match zone {
+            Zone::Left => &mut self.left,
+            Zone::Middle => &mut self.middle,
+            Zone::Right => &mut self.right,
+        }
+    }
+
+    pub(super) fn location(&self, item: Item) -> Option<(Zone, usize)> {
+        [Zone::Left, Zone::Middle, Zone::Right]
+            .into_iter()
+            .find_map(|zone| {
+                self.zone(zone)
+                    .iter()
+                    .position(|&at| at == item)
+                    .map(|index| (zone, index))
+            })
+    }
+
+    pub(super) fn tools(&self) -> impl Iterator<Item = Item> + '_ {
+        self.left
+            .iter()
+            .chain(&self.middle)
+            .chain(&self.right)
+            .copied()
+    }
+
+    fn apply(&self, item: Item, target: Target) -> Option<Self> {
+        if target == Target::Nowhere || matches!(item, Item::OnePage | Item::TwoPages) {
+            return None;
+        }
+        let mut changed = self.clone();
+        let source = self.location(item);
+        if let Some((zone, index)) = source {
             changed.zone_mut(zone).remove(index);
         }
         if let Target::Gap(gap) = target {
             let shift = usize::from(
                 source.is_some_and(|(zone, index)| zone == gap.zone && index < gap.index),
             );
-            changed.zone_mut(gap.zone).insert(gap.index - shift, item);
+            let target_zone = changed.zone_mut(gap.zone);
+            let at = (gap.index - shift).min(target_zone.len());
+            target_zone.insert(at, item);
         }
         (changed != *self).then_some(changed)
     }
@@ -197,7 +357,15 @@ impl Layout {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Zone {
     Left,
+    Middle,
     Right,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum TargetBar {
+    #[default]
+    Window,
+    FullScreen,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -234,25 +402,46 @@ pub(crate) struct Drag {
 
 #[derive(Debug, Default)]
 pub(crate) struct Customizing {
+    pub target: TargetBar,
     pub drag: Option<Drag>,
     pub selected: Option<Item>,
 }
 
 impl Customizing {
+    pub fn for_target(target: TargetBar) -> Self {
+        Self {
+            target,
+            drag: None,
+            selected: None,
+        }
+    }
+
     pub fn active_drag(&self) -> Option<Drag> {
         self.drag.filter(|drag| drag.started)
     }
 
     pub(super) fn press(&mut self, p: Point, g: &Geometry, layout: &Layout) -> bool {
+        self.press_with(p, g, |item| layout.location(item))
+    }
+
+    pub(super) fn press_full(&mut self, p: Point, g: &Geometry, layout: &FullLayout) -> bool {
+        self.press_with(p, g, |item| layout.location(item))
+    }
+
+    fn press_with(
+        &mut self,
+        p: Point,
+        g: &Geometry,
+        locate: impl Fn(Item) -> Option<(Zone, usize)>,
+    ) -> bool {
         let rect = g
             .tools
             .iter()
             .chain(&g.tiles)
             .find(|(_, rect)| rect.contains(p));
         if let Some(&(item, rect)) = rect {
-            let source = layout
-                .location(item)
-                .map_or(Source::Tray, |(zone, index)| Source::Bar(zone, index));
+            let source =
+                locate(item).map_or(Source::Tray, |(zone, index)| Source::Bar(zone, index));
             self.drag = Some(Drag {
                 item,
                 source,
@@ -313,6 +502,37 @@ impl Customizing {
         None
     }
 
+    pub(super) fn released_full(
+        &mut self,
+        p: Option<Point>,
+        g: &Geometry,
+        window: Size,
+        layout: &FullLayout,
+    ) -> Option<FullLayout> {
+        let drag = self.drag.take()?;
+        let p = p.filter(|p| Rectangle::with_size(window).contains(*p))?;
+        if drag.started {
+            let target = g.target(p, window, drag.source);
+            let changed = layout.apply(drag.item, target)?;
+            if self.selected == Some(drag.item) && target == Target::Tray {
+                self.selected = None;
+            }
+            return Some(changed);
+        }
+        self.selected = Some(drag.item);
+        if drag.source == Source::Tray {
+            return layout.apply(
+                drag.item,
+                Target::Gap(Gap {
+                    zone: Zone::Right,
+                    index: layout.right.len(),
+                    x: 0.,
+                }),
+            );
+        }
+        None
+    }
+
     /// Returns true when Escape should leave customize mode.
     pub fn escape(&mut self) -> bool {
         self.drag.take().is_none_or(|drag| !drag.started)
@@ -336,6 +556,33 @@ impl Customizing {
                 (zone, index + 2)
             }
             Key::Named(Named::ArrowRight) if zone == Zone::Left => (Zone::Right, 0),
+            Key::Named(Named::Backspace | Named::Delete) => {
+                let changed = layout.apply(item, Target::Tray)?;
+                let tools = changed.zone(zone);
+                self.selected = tools.get(index).or_else(|| tools.last()).copied();
+                return Some(changed);
+            }
+            _ => return None,
+        };
+        layout.apply(item, Target::Gap(Gap { zone, index, x: 0. }))
+    }
+
+    pub fn key_full(&mut self, key: &Key, layout: &FullLayout) -> Option<FullLayout> {
+        let item = self.selected?;
+        let (zone, index) = layout.location(item)?;
+        let (zone, index) = match key.as_ref() {
+            Key::Named(Named::ArrowLeft) if index > 0 => (zone, index - 1),
+            Key::Named(Named::ArrowLeft) if zone == Zone::Right => {
+                (Zone::Middle, layout.middle.len())
+            }
+            Key::Named(Named::ArrowLeft) if zone == Zone::Middle => {
+                (Zone::Left, layout.left.len())
+            }
+            Key::Named(Named::ArrowRight) if index + 1 < layout.zone(zone).len() => {
+                (zone, index + 2)
+            }
+            Key::Named(Named::ArrowRight) if zone == Zone::Left => (Zone::Middle, 0),
+            Key::Named(Named::ArrowRight) if zone == Zone::Middle => (Zone::Right, 0),
             Key::Named(Named::Backspace | Named::Delete) => {
                 let changed = layout.apply(item, Target::Tray)?;
                 let tools = changed.zone(zone);
@@ -516,6 +763,77 @@ pub(super) fn geometry(
     }
 }
 
+pub(super) fn full_geometry(
+    width: f32,
+    fit: &FullFit,
+    layout: &FullLayout,
+    scale: BarScale,
+    bar_height: f32,
+) -> Geometry {
+    let zones = fullscreen::place_full_zones(fit, layout, scale);
+    let height = scale.points(26.);
+    let y = (bar_height - height) / 2.;
+    let mut tools = Vec::new();
+    let mut gaps = Vec::new();
+    for (zone, start, placed) in [
+        (Zone::Left, zones.left_start, zones.left),
+        (Zone::Middle, zones.middle_start, zones.middle),
+        (Zone::Right, zones.right_start, zones.right),
+    ] {
+        gaps.push(Gap {
+            zone,
+            index: 0,
+            x: start,
+        });
+        for placement in placed {
+            tools.push((
+                placement.item,
+                Rectangle {
+                    x: placement.start,
+                    y,
+                    width: placement.width,
+                    height,
+                },
+            ));
+            gaps.push(Gap {
+                zone,
+                index: placement.index + 1,
+                x: placement.start + placement.width,
+            });
+        }
+    }
+    let items = layout.tray();
+    let tray = Rectangle {
+        x: 0.,
+        y: bar_height,
+        width,
+        height: tray_height(width, items.len()),
+    };
+    let columns = columns(width);
+    let tiles = items
+        .into_iter()
+        .enumerate()
+        .map(|(index, item)| {
+            (
+                item,
+                Rectangle {
+                    x: SIDE + (index % columns) as f32 * (TILE_WIDTH + TILE_GAP),
+                    y: tray.y + 1. + HEADER + (index / columns) as f32 * (TILE_HEIGHT + TILE_GAP),
+                    width: TILE_WIDTH,
+                    height: TILE_HEIGHT,
+                },
+            )
+        })
+        .collect();
+    Geometry {
+        bar: Rectangle::with_size(Size::new(width, bar_height)),
+        tools,
+        gaps,
+        tray,
+        tiles,
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Customize {
     Open,
@@ -585,9 +903,11 @@ pub(super) mod tests {
         assert_eq!(
             layout.tray(),
             [
-                Bookmark, Notes, Undo, Redo, RotateLeft, ZoomOut, ZoomIn, OnePage, TwoPages, Laser
+                Bookmark, AddNote, Undo, Redo, RotateLeft, ZoomOut, ZoomIn, OnePage, TwoPages, Laser
             ]
         );
+        assert_eq!(Item::from_key("notes"), Some(AddNote));
+        assert_eq!(Item::from_key("add-note"), Some(AddNote));
     }
 
     #[test]
@@ -813,7 +1133,7 @@ pub(super) mod tests {
                 right: vec![],
             },
             Layout {
-                left: vec![Bookmark, ZoomIn, Notes],
+                left: vec![Bookmark, ZoomIn, AddNote],
                 right: vec![ZoomOut, RotateLeft, Undo, Redo, OnePage, TwoPages],
             },
         ]
@@ -854,5 +1174,68 @@ pub(super) mod tests {
             }
             assert_eq!(last, order.len());
         }
+    }
+
+    #[test]
+    fn full_layout_tray_settings_keyboard_and_overflow_behave_cleanly() {
+        let standard = FullLayout::standard();
+        assert!(standard.is_standard());
+        assert!(standard.to_settings().is_none());
+        assert_eq!(
+            standard.tray(),
+            [Laser],
+            "standard full-screen tray must hold only Laser Pointer"
+        );
+
+        // Lenient settings drop unknown keys, duplicates, and one-page / two-pages.
+        let loaded = FullLayout::from_settings(Some(&FullScreenBar {
+            left: vec!["sidebar".into(), "one-page".into(), "bogus".into()],
+            middle: vec!["sidebar".into(), "two-pages".into(), "add-note".into()],
+            right: vec!["laser".into(), "mark-up".into()],
+        }));
+        assert_eq!(loaded.left, [Sidebar]);
+        assert_eq!(loaded.middle, [AddNote]);
+        assert_eq!(loaded.right, [Laser, MarkUp]);
+        assert!(!loaded.tray().contains(&OnePage));
+        assert!(!loaded.tray().contains(&TwoPages));
+
+        // Keyboard stepping crosses Left <-> Middle <-> Right and Delete removes to tray.
+        let mut state = Customizing {
+            target: TargetBar::FullScreen,
+            selected: Some(ZoomOut),
+            drag: None,
+        };
+        let moved_left = state
+            .key_full(&Key::Named(Named::ArrowLeft), &standard)
+            .unwrap();
+        assert_eq!(moved_left.left.last(), Some(&ZoomOut));
+        let back_mid = state
+            .key_full(&Key::Named(Named::ArrowRight), &moved_left)
+            .unwrap();
+        assert_eq!(back_mid.middle.first(), Some(&ZoomOut));
+        state.selected = Some(Redo);
+        let moved_right = state
+            .key_full(&Key::Named(Named::ArrowRight), &standard)
+            .unwrap();
+        assert_eq!(moved_right.right.first(), Some(&Redo));
+        let removed = state
+            .key_full(&Key::Named(Named::Backspace), &moved_right)
+            .unwrap();
+        assert!(removed.tray().contains(&Redo));
+
+        // Overflow: adding Laser on top of standard at the narrowest expanded width
+        // hides overflow tools in HIDE_ORDER rather than dropping back to the narrow bar.
+        let scale = BarScale::Windowed;
+        let first_wide = (1000..1450)
+            .find(|&w| fullscreen::can_expand(w as f32, 100., scale))
+            .unwrap() as f32;
+        let mut crowded = standard.clone();
+        crowded.right.push(Laser);
+        let fit = fullscreen::fit_layout(first_wide, 100., scale, &crowded, &[])
+            .expect("adding tools above standard threshold must stay in wide full screen");
+        assert!(
+            !fit.hidden.is_empty(),
+            "crowded layout at narrowest expanded width should hide overflow items into More"
+        );
     }
 }

@@ -152,7 +152,18 @@ mod tests {
 
     #[test]
     fn second_launch_forwards_paths() {
+        struct SocketCleanup(String);
+        impl Drop for SocketCleanup {
+            fn drop(&mut self) {
+                #[cfg(unix)]
+                {
+                    let _ = std::fs::remove_file(std::path::Path::new("/tmp").join(&self.0));
+                    let _ = std::fs::remove_file(std::env::temp_dir().join(&self.0));
+                }
+            }
+        }
         let name = format!("prev-test-{}", std::process::id());
+        let _cleanup = SocketCleanup(name.clone());
         let Role::Primary(listener) = claim_or_forward(&name, &[]).unwrap() else {
             panic!("first launch must be primary");
         };

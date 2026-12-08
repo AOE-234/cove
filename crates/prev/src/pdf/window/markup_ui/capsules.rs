@@ -26,45 +26,36 @@ pub(super) fn label(item: Item) -> String {
     }
 }
 
-pub(super) fn has_split(item: Item) -> bool {
-    matches!(
-        item,
-        Item::Pen
-            | Item::Eraser
-            | Item::Highlight
-            | Item::Text
-            | Item::Shape
-            | Item::Note
-            | Item::Redact
-    )
+/// Markup tools are clean arrowless pills (Eli Dec 6 rule): click when active
+/// or double-click when inactive to open options.
+pub(super) fn has_split(_item: Item) -> bool {
+    false
 }
 
 pub(super) fn tool_pill_width(item: Item, named: bool) -> f32 {
     if named {
-        let base = (34.0 + ui::font::measure(&label(item), Type::LabelSmall)).ceil();
-        if has_split(item) { base + 14.0 } else { base }
-    } else if has_split(item) {
-        48.0
+        (34.0 + ui::font::measure(&label(item), Type::LabelSmall)).ceil()
     } else {
         34.0
     }
 }
 
-pub(super) fn width(item: Item, compact: bool) -> f32 {
+pub(super) fn width(item: Item, compact: bool, docked: bool) -> f32 {
     if compact {
-        return 65.0;
+        return if docked { 30.0 } else { 52.0 };
     }
-    match item {
-        Item::PenColor | Item::HighlightColor => 155.0,
+    let base: f32 = match item {
+        Item::PenColor | Item::HighlightColor => 142.0,
         Item::PenThickness => 148.0,
-        Item::NoteColor => 172.0,
-        Item::TextColor => 135.0,
+        Item::NoteColor => 164.0,
+        Item::TextColor => 122.0,
         Item::EraserMode => 79.0,
         Item::HighlightStyle => 127.0,
         Item::TextSize => 101.0,
-        Item::RedactFill => 97.0,
+        Item::RedactFill => 104.0,
         _ => unreachable!("pinned setting"),
-    }
+    };
+    if docked { (base - 24.0).max(52.0) } else { base }
 }
 
 fn value_tip(item: Item, value: impl Into<String>) -> String {
@@ -172,17 +163,6 @@ pub(super) fn capsule<'a>(
         && window.markup_option_anchor == Some(item)
         && window.markup_option_in_more == overflow;
     let toggle = Message::MarkupOption(item, menu, overflow);
-    let badge = badge(owner, active, 22.0);
-    let badge = bar::hover(badge, label(item));
-    let caret = || {
-        choice(
-            Glyph::Caret.view(open, 10.0, 16.0),
-            10.0,
-            22.0,
-            false,
-            toggle.clone(),
-        )
-    };
     let mut values = Row::new().align_y(Center).spacing(2);
     let tools = viewer.edit.tools;
     let is_color = color_choices(window, item, viewer);
@@ -238,7 +218,6 @@ pub(super) fn capsule<'a>(
                 ));
             }
         }
-        values = values.push(caret());
     } else {
         let segment = |face, chosen, message, tip| {
             bar::hover(
@@ -388,13 +367,38 @@ pub(super) fn capsule<'a>(
             }
             _ => unreachable!("pinned setting"),
         }
-        if compact {
-            values = values.push(caret());
-        }
     }
-    let face = container(iced::widget::row![badge, values].align_y(Center).spacing(4))
-        .padding(iced::Padding::default().left(3).right(4))
-        .width(width(item, compact))
+    // When docked beside its parent tool, omit the redundant duplicate parent
+    // badge and fuse smoothly behind a clean 1 pt vertical hairline divider.
+    let inner: Element<'a, Message> = if docked {
+        let divider = container(space())
+            .width(1.0)
+            .height(16.0)
+            .style(|theme| container::Style::default().background(options::hairline(theme)));
+        iced::widget::row![divider, values]
+            .align_y(Center)
+            .spacing(5)
+            .into()
+    } else {
+        let lead = if has_popover {
+            bar::hover(
+                button(badge(owner, active, 22.0))
+                    .padding(0)
+                    .style(|_, _| button::Style::default())
+                    .on_press(toggle),
+                label(item),
+            )
+        } else {
+            bar::hover(badge(owner, active, 22.0), label(item))
+        };
+        iced::widget::row![lead, values]
+            .align_y(Center)
+            .spacing(4)
+            .into()
+    };
+    let face = container(inner)
+        .padding(iced::Padding::default().left(if docked { 2 } else { 3 }).right(4))
+        .width(width(item, compact, docked))
         .height(28)
         .align_y(Center)
         .style(move |theme| outline(theme, 8.0, !docked));
@@ -505,7 +509,7 @@ fn srgb_luminance(c: Color) -> f64 {
 fn static_swatch_dot(color: Rgb, chosen: bool, diameter: f32) -> Element<'static, Message> {
     let radius = diameter / 2.0;
     let fill = to_color(color);
-    container(space())
+    let inner = container(space())
         .width(diameter)
         .height(diameter)
         .style(move |theme: &Theme| {
@@ -514,27 +518,33 @@ fn static_swatch_dot(color: Rgb, chosen: bool, diameter: f32) -> Element<'static
             let la = srgb_luminance(fill);
             let lb = srgb_luminance(bg);
             let contrast = (la.max(lb) + 0.05) / (la.min(lb) + 0.05);
-            let (width, ring) = if chosen {
-                (1.75, bar::title(theme))
-            } else if contrast < 3.2 {
-                (
-                    1.25,
-                    if dark {
-                        Color::WHITE.scale_alpha(0.58)
-                    } else {
-                        Color::BLACK.scale_alpha(0.58)
-                    },
-                )
-            } else if dark {
-                (1.0, Color::WHITE.scale_alpha(0.24))
+            // Zero black/dark outlines on unselected color swatches (Eli Dec 6 rule).
+            let (width, ring) = if dark && contrast < 2.2 {
+                (1.0, Color::WHITE.scale_alpha(0.50))
+            } else if !dark && contrast < 1.15 {
+                (0.75, Color::BLACK.scale_alpha(0.14))
             } else {
-                (1.0, Color::BLACK.scale_alpha(0.18))
+                (0.0, Color::TRANSPARENT)
             };
             container::Style::default()
                 .background(fill)
                 .border(iced::border::rounded(radius).width(width).color(ring))
-        })
-        .into()
+        });
+    if chosen {
+        let cell = diameter + 5.0;
+        container(inner)
+            .center(cell)
+            .style(move |theme: &Theme| {
+                container::Style::default().border(
+                    iced::border::rounded(cell / 2.0)
+                        .width(1.5)
+                        .color(bar::title(theme)),
+                )
+            })
+            .into()
+    } else {
+        inner.into()
+    }
 }
 
 /// Real 1:1 non-interactive face of a tool pill (matching the live markup strip).
@@ -646,39 +656,45 @@ pub(super) fn setting_face(
     viewer: &PdfViewer,
     item: Item,
     compact: bool,
+    docked: bool,
 ) -> Element<'static, Message> {
     let owner = Mark::from_item(item.parent().unwrap()).unwrap();
-    let sample = setting_sample_row(window, item, viewer, owner, compact);
+    let sample = setting_sample_row(window, item, viewer, owner, compact, docked);
     container(sample)
-        .padding(iced::Padding::default().left(3).right(4))
-        .width(width(item, compact))
+        .padding(iced::Padding::default().left(if docked { 2 } else { 3 }).right(4))
+        .width(width(item, compact, docked))
         .height(28.0)
         .align_y(Center)
-        .style(|theme| {
+        .style(move |theme| {
             container::Style::default()
-                .background(bar::menu_fill(theme))
+                .background(if docked {
+                    Color::TRANSPARENT
+                } else {
+                    bar::menu_fill(theme)
+                })
                 .color(bar::ink(theme))
                 .border(
                     iced::border::rounded(8.0)
-                        .width(1.0)
+                        .width(if docked { 0.0 } else { 1.0 })
                         .color(options::hairline(theme)),
                 )
         })
         .into()
 }
 
-/// Face rendered inside each customizing-strip slot so tools keep their real
-/// split-pill look and pinned settings show their real 1:1 controls.
+/// Face rendered inside each customizing-strip slot so tools keep their clean
+/// arrowless look and docked settings fuse smoothly beside their parent tool.
 pub(super) fn strip_preview(
     window: &PdfWindow,
     item: Item,
     viewer: &PdfViewer,
     named: bool,
     compact: bool,
+    docked: bool,
     slot_width: f32,
 ) -> Element<'static, Message> {
     if item.parent().is_some() {
-        setting_face(window, viewer, item, compact)
+        setting_face(window, viewer, item, compact, docked)
     } else {
         tool_face(item, viewer, named, slot_width)
     }
@@ -691,7 +707,7 @@ pub(super) fn card_face(
     viewer: &PdfViewer,
 ) -> Element<'static, Message> {
     if item.parent().is_some() {
-        setting_face(window, viewer, item, false)
+        setting_face(window, viewer, item, false, false)
     } else {
         tool_face(item, viewer, true, tool_pill_width(item, true))
     }
@@ -703,26 +719,35 @@ fn setting_sample_row(
     viewer: &PdfViewer,
     owner: Mark,
     compact: bool,
+    docked: bool,
 ) -> Row<'static, Message> {
-    let mut row = Row::new()
-        .spacing(4)
-        .align_y(Center)
-        .push(badge(owner, false, 20.0));
+    let mut row = Row::new().spacing(4).align_y(Center);
+    if docked {
+        row = row.push(
+            container(space())
+                .width(1.0)
+                .height(16.0)
+                .style(|theme| container::Style::default().background(options::hairline(theme))),
+        );
+    } else {
+        row = row.push(badge(owner, false, 20.0));
+    }
     if let Some((swatches, current)) = color_choices(window, item, viewer) {
         if compact {
-            row = row
-                .push(static_swatch_dot(current, false, 13.0))
-                .push(Glyph::Caret.view(false, 9.0, 14.0));
+            row = row.push(container(static_swatch_dot(current, false, 14.0)).center(20.0));
         } else {
-            let mut dots = Row::new().spacing(5).align_y(Center);
+            let mut dots = Row::new().spacing(2).align_y(Center);
             for (_, color) in swatches {
-                dots = dots.push(static_swatch_dot(
-                    color,
-                    color.channels() == current.channels(),
-                    13.0,
-                ));
+                dots = dots.push(
+                    container(static_swatch_dot(
+                        color,
+                        color.channels() == current.channels(),
+                        14.0,
+                    ))
+                    .center(20.0),
+                );
             }
-            row = row.push(dots).push(Glyph::Caret.view(false, 9.0, 14.0));
+            row = row.push(dots);
         }
         return row;
     }
@@ -730,9 +755,7 @@ fn setting_sample_row(
     match item {
         Item::PenThickness => {
             if compact {
-                row = row
-                    .push(Glyph::Width(tools.pen_width).view(false, 14.0, 16.0))
-                    .push(Glyph::Caret.view(false, 9.0, 14.0));
+                row = row.push(Glyph::Width(tools.pen_width).view(false, 14.0, 16.0));
             } else {
                 let ratio = f32::from(options::slider_pos_for_width(tools.pen_width)) / 1000.0;
                 row = row
@@ -760,9 +783,7 @@ fn setting_sample_row(
         }
         Item::EraserMode => {
             if compact {
-                row = row
-                    .push(Glyph::Mode(tools.eraser_mode).view(false, 14.0, 16.0))
-                    .push(Glyph::Caret.view(false, 9.0, 14.0));
+                row = row.push(Glyph::Mode(tools.eraser_mode).view(false, 14.0, 16.0));
             } else {
                 let mut segs = Row::new().spacing(4).align_y(Center);
                 for mode in options::MODES {
@@ -786,13 +807,11 @@ fn setting_sample_row(
         }
         Item::HighlightStyle => {
             if compact {
-                row = row
-                    .push(options::markup_style_face(
-                        viewer.edit.highlight_style(),
-                        false,
-                        13.0,
-                    ))
-                    .push(Glyph::Caret.view(false, 9.0, 14.0));
+                row = row.push(options::markup_style_face(
+                    viewer.edit.highlight_style(),
+                    false,
+                    13.0,
+                ));
             } else {
                 let mut segs = Row::new().spacing(2).align_y(Center);
                 for style in options::STYLES {
@@ -821,9 +840,7 @@ fn setting_sample_row(
         }
         Item::TextSize => {
             if compact {
-                row = row
-                    .push(text(format!("{}", tools.text_size)).size(10.5))
-                    .push(Glyph::Caret.view(false, 9.0, 14.0));
+                row = row.push(text(format!("{}", tools.text_size)).size(10.5));
             } else {
                 row = row
                     .push(container(text("−").size(11)).center(18.0))
@@ -834,36 +851,62 @@ fn setting_sample_row(
         Item::RedactFill => {
             if compact {
                 let (rgb, _) = options::redact_swatch(tools.redact_fill);
-                row = row
-                    .push(container(space()).width(12).height(12).style(move |t| {
-                        container::Style::default()
-                            .background(to_color(rgb))
-                            .border(
-                                iced::border::rounded(3.0)
-                                    .width(1.0)
-                                    .color(bar::ink(t).scale_alpha(0.3)),
-                            )
-                    }))
-                    .push(Glyph::Caret.view(false, 9.0, 14.0));
+                row = row.push(container(space()).width(12).height(12).style(move |t| {
+                    container::Style::default()
+                        .background(to_color(rgb))
+                        .border(
+                            iced::border::rounded(3.0)
+                                .width(1.0)
+                                .color(bar::ink(t).scale_alpha(0.3)),
+                        )
+                }));
             } else {
-                let mut squares = Row::new().spacing(5).align_y(Center);
+                let mut squares = Row::new().spacing(4).align_y(Center);
                 for fill in options::REDACT_FILLS {
                     let (rgb, _) = options::redact_swatch(fill);
                     let chosen = fill == tools.redact_fill;
-                    squares =
-                        squares.push(container(space()).width(13).height(13).style(move |t| {
-                            container::Style::default()
-                                .background(to_color(rgb))
-                                .border(
-                                    iced::border::rounded(3.0)
-                                        .width(if chosen { 1.75 } else { 0.85 })
-                                        .color(if chosen {
-                                            bar::title(t)
-                                        } else {
-                                            bar::ink(t).scale_alpha(0.28)
-                                        }),
-                                )
-                        }));
+                    let fill_color = to_color(rgb);
+                    let inner = container(space()).width(13).height(13).style(move |t: &Theme| {
+                        let dark = t.extended_palette().is_dark;
+                        let bg = bar::menu_fill(t);
+                        let la = srgb_luminance(fill_color);
+                        let lb = srgb_luminance(bg);
+                        let contrast = (la.max(lb) + 0.05) / (la.min(lb) + 0.05);
+                        let border = if !chosen && dark && contrast < 2.2 {
+                            iced::border::rounded(3.0)
+                                .width(1.0)
+                                .color(Color::WHITE.scale_alpha(0.50))
+                        } else if !chosen && !dark && contrast < 1.15 {
+                            iced::border::rounded(3.0)
+                                .width(0.85)
+                                .color(bar::ink(t).scale_alpha(0.24))
+                        } else {
+                            iced::border::rounded(3.0)
+                        };
+                        container::Style::default()
+                            .background(fill_color)
+                            .border(border)
+                    });
+                    let cell: Element<'static, Message> = if chosen {
+                        container(
+                            container(inner)
+                                .padding(1.5)
+                                .style(|t| {
+                                    container::Style::default()
+                                        .background(bar::menu_fill(t))
+                                        .border(
+                                            iced::border::rounded(4.5)
+                                                .width(1.75)
+                                                .color(bar::title(t)),
+                                        )
+                                }),
+                        )
+                        .center(20.0)
+                        .into()
+                    } else {
+                        container(inner).center(20.0).into()
+                    };
+                    squares = squares.push(cell);
                 }
                 row = row.push(squares);
             }

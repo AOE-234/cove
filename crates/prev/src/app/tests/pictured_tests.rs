@@ -414,6 +414,156 @@ fn check_first_draw(old_zoom: bool, change: &str) {
 }
 
 #[test]
+fn reopened_nonzero_page_resolves_first_draw_without_false_toast() {
+    use iced::advanced::renderer::Headless;
+    use iced::advanced::widget::operation;
+    use iced::futures::FutureExt;
+    use iced_runtime::user_interface::UserInterface;
+    use prev::pdf::viewer::PdfMessage;
+
+    // Build a 10-page PDF where Page 0 is completely off-screen when viewing Page 7.
+    let mut objects = vec![b"<< /Type /Catalog /Pages 2 0 R >>".to_vec()];
+    let kids = (3..13)
+        .map(|n| format!("{n} 0 R"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    objects.push(format!("<< /Type /Pages /Kids [{kids}] /Count 10 >>").into_bytes());
+    objects.extend((3..13).map(|_| {
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] >>".to_vec()
+    }));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().canonicalize().unwrap().join("study-guide.pdf");
+    std::fs::write(&path, crate::app::save_tests::fixture::assemble_pdf(&objects)).unwrap();
+    let (mut p, k) = listing(&path);
+    let s = Snapshot {
+        file: k.identity,
+        hash: Some(Sha256::digest(std::fs::read(&path).unwrap()).into()),
+        folders: vec![Identity::of(
+            &std::fs::metadata(path.parent().unwrap()).unwrap(),
+        )],
+    };
+    let _ = p.previews.want([k.clone()]);
+    let _ = p.previews.made(
+        k.clone(),
+        Some(k.clone()),
+        start::preview::Made::Picture(
+            iced::widget::image::Handle::from_rgba(1, 1, vec![10, 20, 30, 255]),
+            s.hash,
+            0,
+        ),
+        true,
+    );
+    let click = click(&mut p, &k, &s);
+    let opening = after_click(&mut p, &k, &s, click);
+    let id = p.tab_showing(&k.path).unwrap();
+    let ready = next(opening, |m| {
+        matches!(m, Message::Pdf(_, pdf_window::Message::Opened(Ok(_))))
+    });
+    let task = p.update(ready);
+    reply(&k.path, true, Some(s.clone()));
+    let mut stream = iced_runtime::task::into_stream(task).unwrap();
+    block_on(async {
+        while let Some(a) = stream.next().await {
+            if let iced_runtime::Action::Output(m @ Message::OpenChecked(_, Stage::Loaded, true)) =
+                a
+            {
+                let _ = p.update(m);
+                return;
+            }
+        }
+        panic!("no S2")
+    });
+    p.recent_previews = false;
+    let _ = p.previews_switched();
+
+    // Jump to restored Page 7 (index 6) so Page 0 is completely off-screen.
+    let _ = p.update(Message::Pdf(
+        id,
+        pdf_window::Message::Viewer(PdfMessage::GoTo {
+            page: 6,
+            point: None,
+        }),
+    ));
+    let (target_y, canvas_id) = match &p.tab(id).unwrap().content {
+        Content::Document(doc) => {
+            let pdf = doc.pdf.as_ref().unwrap();
+            (
+                pdf.viewer().unwrap().layout.page_area(6).unwrap().y,
+                pdf.canvas_id(),
+            )
+        }
+        _ => panic!("expected pdf tab"),
+    };
+    let _ = p.update(Message::Pdf(
+        id,
+        pdf_window::Message::Viewer(PdfMessage::ViewChanged(prev::pdf::layout::Area {
+            x: 0.,
+            y: target_y,
+            width: 800.,
+            height: 700.,
+        })),
+    ));
+    // Deliver pixels ONLY for Page 6 (Page 0 has zero pixels).
+    let pixels = iced::widget::image::Handle::from_rgba(1, 1, vec![10, 20, 30, 255]);
+    let _ = p.update(Message::Pdf(
+        id,
+        pdf_window::Message::Viewer(PdfMessage::PreviewReady(6, 0, Some(pixels))),
+    ));
+
+    let mut renderer = block_on(iced::Renderer::new(
+        ui::font::TEXT,
+        iced::Pixels(16.),
+        Some("tiny-skia"),
+    ))
+    .unwrap();
+    let mut ui = UserInterface::build(
+        p.view(p.locate(id).unwrap().0),
+        Size::new(800., 700.),
+        Default::default(),
+        &mut renderer,
+    );
+    // Scroll the canvas scrollable to Page 6 so the draw viewport matches restored Page 6.
+    let mut op = operation::scrollable::scroll_to(
+        canvas_id,
+        operation::scrollable::AbsoluteOffset {
+            x: Some(0.0),
+            y: Some(target_y),
+        },
+    );
+    ui.operate(&renderer, &mut op);
+    ui.draw(
+        &mut renderer,
+        &iced::Theme::Light,
+        &Default::default(),
+        iced::mouse::Cursor::Unavailable,
+    );
+    drop(ui);
+    while matches!(stream.next().now_or_never(), Some(Some(_))) {}
+    assert_eq!(
+        CHECKS.with_borrow(Vec::len),
+        1,
+        "drawing restored Page 6 must resolve first_draw without timing out into false file-changed toast"
+    );
+    let mut clean = s;
+    clean.folders.clear();
+    reply(&k.path, false, Some(clean));
+    let answer = block_on(async {
+        while let Some(a) = stream.next().await {
+            if let iced_runtime::Action::Output(m @ Message::OpenChecked(_, Stage::Drawn, _)) = a {
+                return m;
+            }
+        }
+        panic!("no S3 on restored page")
+    });
+    assert!(matches!(&answer, Message::OpenChecked(_, Stage::Drawn, true)));
+    let _ = p.update(answer);
+    assert!(
+        p.tab(id).unwrap().preview_notice.is_none(),
+        "reopening an unchanged PDF at Page 7 must never show the file-changed toast"
+    );
+}
+
+#[test]
 fn pictured_and_tile_activations_send_the_same_open_and_load_messages() {
     use iced_runtime::{Action, window::Action as WindowAction};
     let mut traces = Vec::new();

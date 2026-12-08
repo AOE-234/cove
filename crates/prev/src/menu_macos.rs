@@ -106,9 +106,11 @@ const ACTIONS: &[(&str, Action)] = &[
     ("zoom-out", Action::ZoomOut),
     ("actual-size", Action::ActualSize),
     ("zoom-to-fit", Action::ZoomToFit),
+    ("fit-width", Action::FitWidth),
     ("inspector", Action::Inspector),
     ("slideshow", Action::Slideshow),
     ("laser-pointer", Action::LaserPointer),
+    ("split-view", Action::ToggleSplitView),
     ("customize-toolbar", Action::CustomizeToolbar),
     ("first-page", Action::FirstPage),
     ("last-page", Action::LastPage),
@@ -298,11 +300,14 @@ pub fn install() {
             window.set_as_windows_menu_for_nsapp();
             help.set_as_help_menu_for_nsapp();
             MENU.with(|slot| *slot.borrow_mut() = Some(menu));
-            // AppKit's own submenu, after Open…; made anew with the bar.
-            crate::recents_macos::install_menu(
-                &crate::fl!("menu-open-recent"),
+            // Populate File > Open in New Window and File > Open in New Tab hover
+            // submenus with live recent files plus Open from Finder… (replacing the
+            // redundant standalone Open Recent item).
+            crate::recents_macos::install_open_submenus(
+                "Open in New Window",
+                "Open in New Tab",
+                "Open from Finder…",
                 &crate::fl!("menu-clear-recent"),
-                2,
             );
             crate::share_macos::install_menu(&crate::fl!("menu-share"), &crate::fl!("menu-export"));
             set_close_whole_window_visible(false);
@@ -317,8 +322,8 @@ fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
     let mut items = HashMap::new();
     let about = AboutMetadata {
         name: Some("Cove".into()),
-        version: Some("0.10".into()),
-        short_version: Some("Build 10".into()),
+        version: Some("0.11".into()),
+        short_version: Some("Build 11".into()),
         credits: Some(
             "Built on prev by Scramble Tools (AGPL-3.0-or-later)\nhttps://github.com/AOE-234/cove"
                 .into(),
@@ -345,12 +350,22 @@ fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
         ],
     )?;
     let close = item("close", fl!("menu-close"), &mut items);
+    let new_window_menu = Submenu::with_items(
+        "Open in New Window",
+        true,
+        &[&item("new-window", "New Empty Window".to_owned(), &mut items)],
+    )?;
+    let new_tab_menu = Submenu::with_items(
+        "Open in New Tab",
+        true,
+        &[&item("new-tab", "Open from Finder…".to_owned(), &mut items)],
+    )?;
     let file = Submenu::with_items(
         fl!("menu-file"),
         true,
         &[
-            &item("new-window", fl!("menu-new-window"), &mut items),
-            &item("new-tab", fl!("menu-new-tab"), &mut items),
+            &new_window_menu,
+            &new_tab_menu,
             &item("open", fl!("menu-open"), &mut items),
             &item("combine-files", "Combine Files…".to_owned(), &mut items),
             &separator(),
@@ -433,8 +448,10 @@ fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
             &item("zoom-out", fl!("menu-zoom-out"), &mut items),
             &item("actual-size", fl!("menu-actual-size"), &mut items),
             &item("zoom-to-fit", fl!("menu-zoom-to-fit"), &mut items),
+            &item("fit-width", fl!("menu-fit-width"), &mut items),
             &separator(),
             &item("inspector", fl!("menu-inspector"), &mut items),
+            &item("split-view", fl!("menu-split-view"), &mut items),
             &item("slideshow", fl!("menu-slideshow"), &mut items),
             &item("laser-pointer", fl!("laser-pointer"), &mut items),
             &PredefinedMenuItem::fullscreen(Some(&fl!("menu-full-screen"))),
@@ -596,6 +613,7 @@ pub struct MenuState {
     pub inspector: bool,
     pub slideshow: bool,
     pub laser_pointer: bool,
+    pub split_view: bool,
     pub customize_toolbar: bool,
     pub history: bool,
     pub pages: bool,
@@ -637,10 +655,11 @@ impl MenuState {
             "contents" => self.contents,
             "notes" => self.notes,
             "bookmarks" => self.bookmarks,
-            "zoom-in" | "zoom-out" | "actual-size" | "zoom-to-fit" => self.zoom,
+            "zoom-in" | "zoom-out" | "actual-size" | "zoom-to-fit" | "fit-width" => self.zoom,
             "inspector" => self.inspector,
             "slideshow" => self.slideshow,
             "laser-pointer" => self.laser_pointer,
+            "split-view" => self.split_view,
             "customize-toolbar" => self.customize_toolbar,
             "back" | "forward" => self.history,
             "first-page" | "previous-page" | "next-page" | "last-page" => self.pages,

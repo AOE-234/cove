@@ -98,42 +98,19 @@ fn strip_wheel_scrolls_horizontally_and_press_selects_without_a_release() {
 }
 
 #[test]
-#[ignore = "writes the 15 Retina review PNGs"]
-fn tab_previews() {
-    let out = PathBuf::from(std::env::var_os("COVE_TAB_PREVIEWS").unwrap());
-    std::fs::create_dir_all(&out).unwrap();
+fn background_tabs_keep_distinct_save_states_and_mixed_viewer_tabs() {
     ui::motion::set_reduced(true);
-    ui::component::set_floating_bars(false);
-    for font in ui::reading::fonts() {
-        iced::advanced::graphics::text::font_system()
-            .write()
-            .unwrap()
-            .load_font(font);
-    }
+    let _floating = prev::ui::component::scoped_floating_bars(false);
 
     let mut app = named_fixture(800.0, "Exam 4 – Lee.pdf");
     let lee = app.doc();
     let other = add_pdfs(&mut app, &["Exam 4 – Park.pdf", "Field notes – Ruiz.pdf"]);
-    select(&mut app, lee);
-    for width in [420.0, 800.0, 1512.0] {
-        app.frame(TITLE_BAR, Size::new(width, 700.0), false);
-        finish(&mut app);
-        for dark in [false, true] {
-            capture(&mut app, dark, &out, "pdf-tabs");
-        }
-    }
-    app.frame(0.0, FULL_SCREEN, true);
-    finish(&mut app);
-    for dark in [false, true] {
-        capture(&mut app, dark, &out, "pdf-tabs-fullscreen");
-    }
-
-    app.frame(TITLE_BAR, Size::new(800.0, 700.0), false);
     let far = add_pdfs(
         &mut app,
         &["Very long field study review with a steady filename tail – Morgan.pdf"],
     )[0];
     select(&mut app, lee);
+
     let task = app.prev.with_pdf(other[0], |pdf| {
         pdf.update(pdf_window::Message::Edit(
             prev::pdf::viewer::editing::EditMessage::Agent(Box::new(save_tests::note(
@@ -141,8 +118,6 @@ fn tab_previews() {
             ))),
         ))
     });
-    // Enqueue the real engine edit and take the preview before delivering
-    // its success and autosave. Its fixture is in a temporary folder.
     app.absorb(task);
     app.prev
         .pdf_mut(other[1])
@@ -154,43 +129,6 @@ fn tab_previews() {
     ));
     assert_eq!(app.prev.save_state(other[1]), SaveState::Failed);
     assert_eq!(app.prev.save_state(far), SaveState::Saved);
-    for dark in [false, true] {
-        capture(&mut app, dark, &out, "pdf-tabs-badges");
-    }
-
-    let names = [
-        "Exam 4 – Nguyen.pdf",
-        "Exam 4 – Kim.pdf",
-        "Exam 4 – Patel.pdf",
-        "Exam 4 – Fox.pdf",
-        "Exam 4 – Smith.pdf",
-        "Exam 4 – Liu.pdf",
-        "Exam 4 – Chen.pdf",
-        "Exam 4 – Jones.pdf",
-    ];
-    let more = add_pdfs(&mut app, &names);
-    app.frame(TITLE_BAR, Size::new(420.0, 700.0), false);
-    // Scrolled to the middle tab: both edges are clipped and faded while the
-    // active pill stays clear of both 20-pt fades.
-    select(&mut app, more[2]);
-    for dark in [false, true] {
-        let name = if dark {
-            "pdf-tabs-overflow-12-middle-420-dark.png"
-        } else {
-            "pdf-tabs-overflow-12-middle-420-light.png"
-        };
-        reading_image(&mut app, dark).save(out.join(name)).unwrap();
-    }
-    // Scrolled to the last tab: only the left edge is clipped, so no right fade.
-    select(&mut app, *more.last().unwrap());
-    for dark in [false, true] {
-        let name = if dark {
-            "pdf-tabs-overflow-12-420-dark.png"
-        } else {
-            "pdf-tabs-overflow-12-420-light.png"
-        };
-        reading_image(&mut app, dark).save(out.join(name)).unwrap();
-    }
 
     let mut viewer = App::open_with(
         "Coastal survey.png",
@@ -205,21 +143,13 @@ fn tab_previews() {
         },
     );
     let notes = viewer._dir.path().join("Survey notes.md");
-    std::fs::write(&notes, "# Coastal survey\n\nField observations from the south ridge.\n\n## Transect A\n\nWe checked the shoreline at the morning low tide.\n\n- Water was clear across the first 20 metres.\n- Grass covered the dunes above the tide line.\n").unwrap();
+    std::fs::write(&notes, "# Coastal survey\n\nField observations.\n").unwrap();
     viewer.deliver(vec![
         Message::WindowFocused(viewer.id),
         Message::External(External::OpenPaths(vec![notes])),
     ]);
     viewer.frame(TITLE_BAR, Size::new(800.0, 700.0), false);
-    viewer.deliver(vec![Message::ScaleFactor(viewer.id, 2.0)]);
     finish(&mut viewer);
     assert_eq!(viewer.prev.windows[&viewer.id].tabs.len(), 2);
     assert_eq!(viewer.prev.windows[&viewer.id].kind, Kind::Viewer);
-    for dark in [false, true] {
-        capture(&mut viewer, dark, &out, "viewer-tabs");
-    }
-    viewer.deliver(vec![Message::Perform(viewer.id, Action::Settings)]);
-    reading_image(&mut viewer, false)
-        .save(out.join("settings-general-tabs-light.png"))
-        .unwrap();
 }

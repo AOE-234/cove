@@ -32,6 +32,8 @@ pub(crate) mod assistant;
 mod combine_ui;
 #[cfg(all(test, target_os = "macos"))]
 mod place_tests;
+#[cfg(all(test, target_os = "macos"))]
+mod property_tests;
 #[cfg(target_os = "macos")]
 mod preview_open;
 mod previews_switch;
@@ -43,6 +45,8 @@ mod rename_tests;
 #[cfg(all(test, unix))]
 mod save_tests;
 mod settings_view;
+#[cfg(target_os = "macos")]
+mod share_reorder;
 #[path = "ui/tab_keep.rs"]
 mod tab_keep;
 mod tab_open;
@@ -174,6 +178,14 @@ struct ShareWait {
     checking_disk: bool,
 }
 
+#[cfg(all(test, target_os = "macos"))]
+#[derive(Debug, Clone)]
+pub(super) struct ShareDrag {
+    pub entry_id: String,
+    pub last_y: Option<f32>,
+    pub accumulated_dy: f32,
+}
+
 pub struct Prev {
     places: prev_store::places::Places,
     dirty_places: BTreeMap<DocId, reading_places::PendingPlace>,
@@ -184,6 +196,10 @@ pub struct Prev {
     drag_origin: Option<DocId>,
     #[cfg(target_os = "macos")]
     reading_app_picker: bool,
+    #[cfg(all(test, target_os = "macos"))]
+    share_drag: Option<ShareDrag>,
+    #[cfg(target_os = "macos")]
+    share_customizer_entries: Vec<prev::share_macos::ShareEntry>,
     /// Whether Ctrl (Control on macOS) is held, which puts drops in the
     /// window's sidebar: among a document's pages, or with an image
     /// window's images.
@@ -738,6 +754,12 @@ pub enum Message {
     ),
     /// Time to look again at the files of the rows the start windows show.
     StartRecheck,
+    /// Periodic tick to check open PDFs for clean external on-disk replacements.
+    /// Shared 600 ms file-watch ticker for open PDF, Photo, and SVG tabs.
+    PdfWatchTick,
+    /// Shared 60 Hz ticker driving smooth sidebar edge auto-scroll during a
+    /// Finder/Desktop file drag over the PDF page thumbnails.
+    ThumbDragScrollTick,
     /// What that look found: each file's key now, if it has one; for the
     /// list as it was at that generation, in those start windows.
     StartRechecked(
@@ -796,6 +818,14 @@ pub enum Message {
     #[cfg(target_os = "macos")]
     MoveShareEntry(String, i8),
     #[cfg(target_os = "macos")]
+    ReorderShare(usize, usize),
+    #[cfg(all(test, target_os = "macos"))]
+    ShareDragStart(String),
+    #[cfg(all(test, target_os = "macos"))]
+    ShareDragMove(f32),
+    #[cfg(all(test, target_os = "macos"))]
+    ShareDragEnd,
+    #[cfg(target_os = "macos")]
     RestoreShareDefaults,
     #[cfg(not(target_os = "macos"))]
     CornerRadius(f32),
@@ -829,6 +859,7 @@ pub enum Message {
     /// The keyboard layout changed direction.
     KeyboardDirection(Option<bool>),
     ColorChoiceSelected(settings::ColorChoice),
+    CoveToneSelected(settings::CoveTone),
     OutsideControlToggled(bool),
     SettingsTab(settings_view::SettingsTab),
     ModelSettings(assistant::ModelMessage),
@@ -952,6 +983,9 @@ impl Prev {
         prev.settings_unreadable = loaded_failed;
         prev.load_previews_switch(previews_switch::default_path());
         let models = prev.load_models();
+        #[cfg(test)]
+        ui::component::set_floating_bars_for_thread(prev.settings.auto_hide_toolbar);
+        #[cfg(not(test))]
         ui::component::set_floating_bars(prev.settings.auto_hide_toolbar);
         ui::shape::set_surface(prev.settings.corner_radius);
         ui::component::set_floating_transparency(prev.settings.overlay_transparency);
@@ -965,7 +999,19 @@ impl Prev {
             let _ = prev::recents_macos::recent_paths();
         }
         prev.reload_omarchy();
+        let had_paths = !paths.is_empty();
         let task = prev.open_paths(paths);
+        #[cfg(target_os = "macos")]
+        let recents_refresh = if had_paths {
+            prev.refresh_recent_files()
+        } else {
+            Task::none()
+        };
+        #[cfg(not(target_os = "macos"))]
+        let recents_refresh = {
+            let _ = had_paths;
+            Task::none()
+        };
         let system = iced::system::theme().map(Message::SystemTheme);
         // The portal's own answer, in case it came after iced stopped
         // waiting for it.
@@ -980,7 +1026,15 @@ impl Prev {
         let defaults = Task::perform(default_app::move_old_defaults(), |()| Message::Nothing);
         (
             prev,
-            Task::batch([task, system, motion, read_system_accent(), models, defaults]),
+            Task::batch([
+                task,
+                recents_refresh,
+                system,
+                motion,
+                read_system_accent(),
+                models,
+                defaults,
+            ]),
         )
     }
 
@@ -1001,6 +1055,10 @@ impl Prev {
             drag_origin: None,
             #[cfg(target_os = "macos")]
             reading_app_picker: false,
+            #[cfg(all(test, target_os = "macos"))]
+            share_drag: None,
+            #[cfg(target_os = "macos")]
+            share_customizer_entries: Vec::new(),
             control: false,
             windows: BTreeMap::new(),
             next_doc: 0,
@@ -1090,7 +1148,11 @@ impl Prev {
             self.system_mode == iced::theme::Mode::Dark,
         );
         let cove = self.settings.color_choice() == settings::ColorChoice::Cove;
-        self.theme = ui::scheme::theme("Cove".to_owned(), seed, dark, cove);
+        let tone = match self.settings.cove_tone {
+            settings::CoveTone::WarmCream => ui::scheme::CoveTone::WarmCream,
+            settings::CoveTone::SoftStone => ui::scheme::CoveTone::SoftStone,
+        };
+        self.theme = ui::scheme::theme_with_tone("Cove".to_owned(), seed, dark, cove, tone);
     }
 
     #[cfg(test)]
@@ -1109,6 +1171,14 @@ impl Prev {
         if let Some(tools) = self.settings.markup_tools {
             images.set_markup_tools(tools);
         }
+        images.set_split_orientation_pref(self.settings.split_orientation);
+        images.set_laser_prefs(
+            self.settings.laser_color,
+            self.settings.laser_tail,
+            self.settings.laser_trail_duration,
+            self.settings.laser_size,
+        );
+        images.set_recent_files(self.recent_menu_entries());
         let (id, opened) = self.insert_document(
             Content::Document(Document {
                 path,
@@ -1313,7 +1383,11 @@ impl Prev {
             pdf.cancel_customizing();
             pdf.cancel_name_popover_if_not_renaming();
         }
-        if let Some(path) = self.pdf_mut(doc).map(|pdf| pdf.path().to_path_buf()) {
+        if let Some(path) = self
+            .pdf_mut(doc)
+            .map(|pdf| pdf.path().to_path_buf())
+            .or_else(|| self.markdown_mut(doc).map(|md| md.path().to_path_buf()))
+        {
             self.flush_place(doc, &path);
         }
         let saving = self.start_saving(doc);
@@ -1697,12 +1771,22 @@ impl Prev {
             pdf.set_color_prefs(self.color_prefs());
             let _ = pdf.set_live_text_enabled(self.settings.live_text_ocr);
             pdf.set_selection_pill_enabled(self.settings.selection_pill);
-            pdf.set_laser_prefs(self.settings.laser_color, self.settings.laser_tail);
+            pdf.set_split_orientation_pref(self.settings.split_orientation);
+            pdf.set_laser_prefs(
+                self.settings.laser_color,
+                self.settings.laser_tail,
+                self.settings.laser_trail_duration,
+                self.settings.laser_size,
+            );
+            pdf.set_recent_files(self.recent_menu_entries());
             #[cfg(target_os = "macos")]
             let pdf = {
                 let mut pdf = pdf;
                 pdf.set_reading_bar_layout(pdf_window::ReadingBarLayout::from_settings(
                     self.settings.reading_bar.as_ref(),
+                ));
+                pdf.set_full_screen_bar_layout(pdf_window::FullScreenBarLayout::from_settings(
+                    self.settings.reading_bar_full_screen.as_ref(),
                 ));
                 pdf.set_markup_layout(self.settings.markup_bar.clone().unwrap_or_default());
                 pdf
@@ -1727,11 +1811,26 @@ impl Prev {
         }
         if matches!(kind, Ok(Some(FileKind::Markdown))) {
             let (mut document, loading) = MarkdownWindow::open(path.clone());
+            if self.places.enabled()
+                && let Some(place) = self.places.get(&path)
+            {
+                document.restore_outline(
+                    place.sidebar == Some(prev_store::places::SavedSidebar::Outline),
+                );
+            }
             document.set_reading_preferences(
                 self.settings.markdown_text_size,
                 self.settings.markdown_full_width,
             );
             document.set_selection_pill_enabled(self.settings.selection_pill);
+            document.set_split_orientation_pref(self.settings.split_orientation);
+            document.set_laser_prefs(
+                self.settings.laser_color,
+                self.settings.laser_tail,
+                self.settings.laser_trail_duration,
+                self.settings.laser_size,
+            );
+            document.set_recent_files(self.recent_menu_entries());
             let (id, opened) = self.insert_document(
                 Content::Document(Document {
                     path,
@@ -1867,21 +1966,97 @@ impl Prev {
 
     fn strip_action(&mut self, id: window::Id, message: tabs::StripMessage) -> Task<Message> {
         use tabs::StripMessage;
-        let doc = match message {
+        let doc = match &message {
             StripMessage::Select(doc)
             | StripMessage::Close(doc)
             | StripMessage::Context(doc)
             | StripMessage::New(doc)
-            | StripMessage::Scroll(doc, _) => doc,
+            | StripMessage::PlusHover(doc, _)
+            | StripMessage::PlusMenuHover(doc, _)
+            | StripMessage::PlusTogglePin(doc)
+            | StripMessage::PlusClose(doc)
+            | StripMessage::OpenRecent(doc, _)
+            | StripMessage::OpenFinder(doc)
+            | StripMessage::Scroll(doc, _) => *doc,
         };
         if self.locate(doc).is_none_or(|(owner, _)| owner != id) || self.windows[&id].settings_open
         {
             return Task::none();
         }
         match message {
-            StripMessage::Select(_) => self.select(id, doc),
-            StripMessage::Close(_) => self.begin_tab_close(doc, false),
+            StripMessage::Select(_) => {
+                if let Some(window) = self.windows.get_mut(&id) {
+                    window.strip.plus_menu = tabs::PlusMenu::Closed;
+                }
+                self.select(id, doc)
+            }
+            StripMessage::Close(_) => {
+                if let Some(window) = self.windows.get_mut(&id) {
+                    window.strip.plus_menu = tabs::PlusMenu::Closed;
+                }
+                self.begin_tab_close(doc, false)
+            }
             StripMessage::New(_) => self.perform(doc, Action::NewTab),
+            StripMessage::PlusHover(_, over) => {
+                if let Some(window) = self.windows.get_mut(&id) {
+                    window.strip.plus_button_over = over;
+                    if over {
+                        if window.strip.plus_menu == tabs::PlusMenu::Closed {
+                            window.strip.plus_menu = tabs::PlusMenu::Hover;
+                        }
+                    } else if window.strip.plus_menu == tabs::PlusMenu::Hover
+                        && !window.strip.plus_panel_over
+                    {
+                        window.strip.plus_menu = tabs::PlusMenu::Closed;
+                    }
+                }
+                Task::none()
+            }
+            StripMessage::PlusMenuHover(_, over) => {
+                if let Some(window) = self.windows.get_mut(&id) {
+                    window.strip.plus_panel_over = over;
+                    if !over
+                        && window.strip.plus_menu == tabs::PlusMenu::Hover
+                        && !window.strip.plus_button_over
+                    {
+                        window.strip.plus_menu = tabs::PlusMenu::Closed;
+                    }
+                }
+                Task::none()
+            }
+            StripMessage::PlusTogglePin(_) => {
+                if let Some(window) = self.windows.get_mut(&id) {
+                    window.strip.plus_menu = match window.strip.plus_menu {
+                        tabs::PlusMenu::Pinned => tabs::PlusMenu::Closed,
+                        tabs::PlusMenu::Closed | tabs::PlusMenu::Hover => tabs::PlusMenu::Pinned,
+                    };
+                }
+                Task::none()
+            }
+            StripMessage::PlusClose(_) => {
+                if let Some(window) = self.windows.get_mut(&id) {
+                    window.strip.plus_menu = tabs::PlusMenu::Closed;
+                    window.strip.plus_button_over = false;
+                    window.strip.plus_panel_over = false;
+                }
+                Task::none()
+            }
+            StripMessage::OpenRecent(_, path) => {
+                if let Some(window) = self.windows.get_mut(&id) {
+                    window.strip.plus_menu = tabs::PlusMenu::Closed;
+                    window.strip.plus_button_over = false;
+                    window.strip.plus_panel_over = false;
+                }
+                self.open_paths(vec![path])
+            }
+            StripMessage::OpenFinder(_) => {
+                if let Some(window) = self.windows.get_mut(&id) {
+                    window.strip.plus_menu = tabs::PlusMenu::Closed;
+                    window.strip.plus_button_over = false;
+                    window.strip.plus_panel_over = false;
+                }
+                self.perform(doc, Action::NewTab)
+            }
             StripMessage::Scroll(_, offset) => {
                 if self.active(id) == Some(doc) {
                     let strip = &mut self.windows.get_mut(&id).unwrap().strip;
@@ -2056,6 +2231,7 @@ impl Prev {
                 }
             }
         }
+        self.broadcast_recent_files();
         self.start_generation += 1;
         let changed = Task::batch([self.make_previews(), self.fit_start_min_sizes(before)]);
         if arrived {
@@ -2161,6 +2337,7 @@ impl Prev {
         for file in &mut self.recent_files {
             file.preview = None;
         }
+        self.broadcast_recent_files();
         self.start_generation += 1;
         Task::none()
     }
@@ -2314,15 +2491,39 @@ impl Prev {
     }
 
     #[cfg(target_os = "macos")]
+    fn chrome_paint(&self) -> ([f32; 3], bool) {
+        let chrome = ui::Scheme::of(&self.theme).chrome;
+        let dark = self.theme.extended_palette().is_dark;
+        ([chrome.r, chrome.g, chrome.b], dark)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn chrome_signature(&self) -> ([u8; 3], bool) {
+        let ([r, g, b], dark) = self.chrome_paint();
+        let to_u8 = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
+        ([to_u8(r), to_u8(g), to_u8(b)], dark)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn sync_all_window_chrome(&self) -> Task<Message> {
+        let (rgb, dark) = self.chrome_paint();
+        Task::batch(self.windows.keys().copied().map(move |id| {
+            with_live_title_bar(id, move |handle| {
+                prev::title_bar_macos::paint_chrome(handle, rgb, dark);
+                Message::Nothing
+            })
+        }))
+    }
+
+    #[cfg(target_os = "macos")]
     fn sync_title_bar(&self, id: window::Id, measure: bool) -> Task<Message> {
         let Some(window) = self.windows.get(&id) else {
             return Task::none();
         };
         let align = window.integrated_reading_bar() && !window.fullscreen;
-        if !measure && !align {
-            return Task::none();
-        }
+        let (rgb, dark) = self.chrome_paint();
         with_live_title_bar(id, move |handle| {
+            prev::title_bar_macos::paint_chrome(handle, rgb, dark);
             if measure {
                 prev::title_bar_macos::disallow_window_tabbing(handle);
             }
@@ -2351,6 +2552,8 @@ impl Prev {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         #[cfg(target_os = "macos")]
+        let before_chrome = self.chrome_signature();
+        #[cfg(target_os = "macos")]
         let customizing = self.customizing_window();
         #[cfg(target_os = "macos")]
         let check = self.observe_preview_open(&message);
@@ -2359,6 +2562,12 @@ impl Prev {
                 if self.system_terminating && *ticket == self.system_quit_ticket
         );
         let task = self.update_inner(message);
+        #[cfg(target_os = "macos")]
+        let task = if self.chrome_signature() != before_chrome {
+            Task::batch([task, self.sync_all_window_chrome()])
+        } else {
+            task
+        };
         #[cfg(target_os = "macos")]
         let task = {
             let current = self.customizing_window();
@@ -2429,7 +2638,8 @@ impl Prev {
             let rows_changed = rows != self.rows_seen;
             if rows_changed {
                 self.rows_seen = rows;
-                self.start_generation += 1;
+                self.broadcast_recent_files();
+        self.start_generation += 1;
                 if let Some(cancel) = &self.recheck_running {
                     cancel.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
@@ -2737,7 +2947,8 @@ impl Prev {
                         self.recent_files.retain(|file| file.path != target.path);
                         self.previews.forget(&target.path);
                         self.checking_clicks.remove(&target.path);
-                        self.start_generation += 1;
+                        self.broadcast_recent_files();
+        self.start_generation += 1;
                         Task::batch([
                             self.fit_start_min_sizes(before),
                             self.make_previews(),
@@ -2759,6 +2970,59 @@ impl Prev {
                 #[cfg(target_os = "macos")]
                 let next = Task::batch([next, self.make_previews()]);
                 next
+            }
+            Message::PdfWatchTick => {
+                let mut tasks = Vec::new();
+                let pdf_docs: Vec<DocId> = self
+                    .windows
+                    .values()
+                    .flat_map(|window| window.tabs.iter())
+                    .filter_map(|tab| match &tab.content {
+                        Content::Document(Document { pdf: Some(pdf), .. })
+                            if pdf.wants_live_watch() =>
+                        {
+                            Some(tab.id)
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                for doc in pdf_docs {
+                    tasks.push(
+                        self.with_pdf(doc, |pdf| pdf.update(pdf_window::Message::FileChangedOnDisk)),
+                    );
+                }
+                let image_docs: Vec<DocId> = self
+                    .windows
+                    .values()
+                    .flat_map(|window| window.tabs.iter())
+                    .filter_map(|tab| match &tab.content {
+                        Content::Document(Document { images: Some(_), .. }) => Some(tab.id),
+                        _ => None,
+                    })
+                    .collect();
+                for doc in image_docs {
+                    tasks.push(self.with_images(doc, |images| {
+                        images.update(image_window::Message::FileChangedOnDisk)
+                    }));
+                }
+                Task::batch(tasks)
+            }
+            Message::ThumbDragScrollTick => {
+                let docs: Vec<DocId> = self
+                    .windows
+                    .values()
+                    .filter_map(|window| match &window.active_tab().content {
+                        Content::Document(Document { pdf: Some(pdf), .. })
+                            if pdf.wants_thumb_drag_scroll() =>
+                        {
+                            Some(window.active_tab().id)
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                Task::batch(docs.into_iter().map(|doc| {
+                    self.with_pdf(doc, |pdf| pdf.update(pdf_window::Message::ThumbDragScrollTick))
+                }))
             }
             #[cfg(target_os = "macos")]
             Message::StartRecheck => {
@@ -2862,18 +3126,26 @@ impl Prev {
                 self.update_inner(target.open(id))
             }
             Message::EscapeCaptured(id) => {
-                if self
-                    .windows
-                    .get(&id)
-                    .is_some_and(|window| window.settings_open)
-                {
+                if self.windows.get(&id).is_some_and(|window| {
+                    window.settings_open || {
+                        #[cfg(target_os = "macos")]
+                        {
+                            window.share_customizer_open
+                        }
+                        #[cfg(not(target_os = "macos"))]
+                        {
+                            false
+                        }
+                    }
+                }) {
                     return Task::none();
                 }
                 let Some(doc) = self.active(id) else {
                     return Task::none();
                 };
                 if self.pdf_mut(doc).is_some_and(|pdf| {
-                    pdf.cancel_thumbnail_drag()
+                    pdf.take_escape_handled()
+                        || pdf.cancel_thumbnail_drag()
                         || pdf.cancel_note_gesture()
                         || pdf.cancel_bookmark_rename()
                 }) {
@@ -2885,15 +3157,43 @@ impl Prev {
                 }
                 if !self.windows[&id].settings_open
                     && let Some(document) = self.markdown_mut(doc)
-                    && let Some(task) = document.shortcut(Action::Escape)
                 {
-                    return task.map(move |message| Message::Markdown(doc, message));
+                    if document.take_escape_handled() {
+                        return Task::none();
+                    }
+                    if let Some(task) = document.shortcut(Action::Escape) {
+                        return task.map(move |message| Message::Markdown(doc, message));
+                    }
                 }
                 self.start_escape(id)
             }
             #[cfg(target_os = "macos")]
             Message::External(External::SystemQuitRequested) => self.system_quit_requested(),
             Message::External(External::OpenPaths(paths)) => self.open_paths(paths),
+            #[cfg(target_os = "macos")]
+            Message::External(External::OpenRecentInNewTab(path)) => {
+                let target_win = self
+                    .focused
+                    .filter(|id| self.windows.contains_key(id))
+                    .or_else(|| self.windows.keys().next().copied());
+                let from = target_win.map_or(OpenFrom::External, OpenFrom::NewTab);
+                self.open_from(vec![path], from)
+            }
+            #[cfg(target_os = "macos")]
+            Message::External(External::OpenRecentInNewWindow(path)) => {
+                self.open_from(vec![path], OpenFrom::NewWindow)
+            }
+            #[cfg(target_os = "macos")]
+            Message::External(External::OpenFinderInNewWindow) => {
+                let doc = self
+                    .focused
+                    .filter(|id| self.windows.contains_key(id))
+                    .and_then(|id| self.active(id))
+                    .unwrap_or(DocId(0));
+                Task::perform(dialog::open_files(), move |result| {
+                    Message::DialogFinished(OpenFrom::NewWindow, doc, result)
+                })
+            }
             Message::FilesProbed(batch, ready, done) => self.opened_probes(batch, ready, done),
             #[cfg(target_os = "macos")]
             Message::RecentFilesRead(read, found) => {
@@ -2920,6 +3220,7 @@ impl Prev {
                 let Some(window) = self.focused else {
                     return Task::none();
                 };
+                self.refresh_share_customizer_entries();
                 if let Some(w) = self.windows.get_mut(&window) {
                     w.share_customizer_open = true;
                 }
@@ -2927,6 +3228,7 @@ impl Prev {
             }
             #[cfg(target_os = "macos")]
             Message::OpenShareCustomizer(id) => {
+                self.refresh_share_customizer_entries();
                 if let Some(w) = self.windows.get_mut(&id) {
                     w.share_customizer_open = true;
                 }
@@ -2934,6 +3236,10 @@ impl Prev {
             }
             #[cfg(target_os = "macos")]
             Message::CloseShareCustomizer(id) => {
+                #[cfg(test)]
+                {
+                    self.share_drag = None;
+                }
                 if let Some(w) = self.windows.get_mut(&id) {
                     w.share_customizer_open = false;
                 }
@@ -2951,28 +3257,126 @@ impl Prev {
             }
             #[cfg(target_os = "macos")]
             Message::MoveShareEntry(entry_id, delta) => {
-                let entries = prev::share_macos::customizer_entries(
-                    &self.settings.share_apps,
-                    &self.settings.share_order,
-                );
-                let mut order: Vec<String> = entries.into_iter().map(|e| e.id).collect();
-                if let Some(pos) = order.iter().position(|id| id == &entry_id) {
+                if self.share_customizer_entries.is_empty() {
+                    self.refresh_share_customizer_entries();
+                }
+                if let Some(pos) = self
+                    .share_customizer_entries
+                    .iter()
+                    .position(|e| e.id == entry_id)
+                {
                     let target = (pos as isize + delta as isize)
-                        .clamp(0, order.len().saturating_sub(1) as isize)
+                        .clamp(0, self.share_customizer_entries.len().saturating_sub(1) as isize)
                         as usize;
                     if target != pos {
-                        let item = order.remove(pos);
-                        order.insert(target, item);
-                        self.settings.share_order = order;
+                        let item = self.share_customizer_entries.remove(pos);
+                        self.share_customizer_entries.insert(target, item);
+                        self.settings.share_order = self
+                            .share_customizer_entries
+                            .iter()
+                            .map(|e| e.id.clone())
+                            .collect();
                         self.save_settings();
                     }
                 }
                 Task::none()
             }
             #[cfg(target_os = "macos")]
+            Message::ReorderShare(from, to) => {
+                if self.share_customizer_entries.is_empty() {
+                    self.refresh_share_customizer_entries();
+                }
+                let len = self.share_customizer_entries.len();
+                if from < len && to < len && from != to {
+                    let item = self.share_customizer_entries.remove(from);
+                    self.share_customizer_entries.insert(to, item);
+                    self.settings.share_order = self
+                        .share_customizer_entries
+                        .iter()
+                        .map(|e| e.id.clone())
+                        .collect();
+                    self.save_settings();
+                }
+                Task::none()
+            }
+            #[cfg(all(test, target_os = "macos"))]
+            Message::ShareDragStart(entry_id) => {
+                if self.share_customizer_entries.is_empty() {
+                    self.refresh_share_customizer_entries();
+                }
+                self.share_drag = Some(ShareDrag {
+                    entry_id,
+                    last_y: None,
+                    accumulated_dy: 0.0,
+                });
+                Task::none()
+            }
+            #[cfg(all(test, target_os = "macos"))]
+            Message::ShareDragMove(y) => {
+                const ROW_PITCH: f32 = 44.0;
+                const SWAP_THRESHOLD: f32 = 22.0;
+                let Some(drag) = self.share_drag.as_mut() else {
+                    return Task::none();
+                };
+                if let Some(prev_y) = drag.last_y.replace(y) {
+                    drag.accumulated_dy += y - prev_y;
+                }
+                let mut steps: isize = 0;
+                while drag.accumulated_dy >= SWAP_THRESHOLD {
+                    drag.accumulated_dy -= ROW_PITCH;
+                    steps += 1;
+                }
+                while drag.accumulated_dy <= -SWAP_THRESHOLD {
+                    drag.accumulated_dy += ROW_PITCH;
+                    steps -= 1;
+                }
+                if steps != 0 {
+                    let entry_id = drag.entry_id.clone();
+                    if self.share_customizer_entries.is_empty() {
+                        self.refresh_share_customizer_entries();
+                    }
+                    if let Some(pos) = self
+                        .share_customizer_entries
+                        .iter()
+                        .position(|e| e.id == entry_id)
+                    {
+                        let target = (pos as isize + steps)
+                            .clamp(
+                                0,
+                                self.share_customizer_entries.len().saturating_sub(1) as isize,
+                            )
+                            as usize;
+                        if target != pos {
+                            let item = self.share_customizer_entries.remove(pos);
+                            self.share_customizer_entries.insert(target, item);
+                            self.settings.share_order = self
+                                .share_customizer_entries
+                                .iter()
+                                .map(|e| e.id.clone())
+                                .collect();
+                        } else if let Some(drag) = self.share_drag.as_mut() {
+                            drag.accumulated_dy = 0.0;
+                        }
+                    }
+                }
+                Task::none()
+            }
+            #[cfg(all(test, target_os = "macos"))]
+            Message::ShareDragEnd => {
+                if self.share_drag.take().is_some() {
+                    self.save_settings();
+                }
+                Task::none()
+            }
+            #[cfg(target_os = "macos")]
             Message::RestoreShareDefaults => {
+                #[cfg(test)]
+                {
+                    self.share_drag = None;
+                }
                 self.settings.share_order.clear();
                 self.settings.share_hidden.clear();
+                self.refresh_share_customizer_entries();
                 self.save_settings();
                 Task::none()
             }
@@ -3008,6 +3412,7 @@ impl Prev {
                     .into_iter()
                     .filter_map(|path| path.canonicalize().ok())
                 {
+                    prev::share_macos::invalidate_app_icon_cache(&app);
                     if prev::share_macos::app_kind(&app) != prev::share_macos::AppKind::Missing
                         && !apps.iter().any(|stored| {
                             *stored == app
@@ -3021,13 +3426,16 @@ impl Prev {
                     }
                 }
                 self.save_share_apps(apps);
+                self.refresh_share_customizer_entries();
                 Task::none()
             }
             #[cfg(target_os = "macos")]
             Message::RemoveShareApp(path) => {
+                prev::share_macos::invalidate_app_icon_cache(&path);
                 let mut apps = self.settings.share_apps.clone();
                 apps.retain(|app| app != &path);
                 self.save_share_apps(apps);
+                self.refresh_share_customizer_entries();
                 Task::none()
             }
             Message::External(External::Assistant(id, heard)) => self.panel_heard(id, heard),
@@ -3223,6 +3631,11 @@ impl Prev {
             Message::Pdf(id, pdf_window::Message::Open)
             | Message::Image(id, image_window::Message::Open)
             | Message::Markdown(id, markdown::Message::Open) => self.perform(id, Action::Open),
+            Message::Pdf(id, pdf_window::Message::OpenFileRequest(request))
+            | Message::Image(id, image_window::Message::OpenFileRequest(request))
+            | Message::Markdown(id, markdown::Message::OpenFileRequest(request)) => {
+                self.handle_open_file_request(id, request)
+            }
             Message::Pdf(id, pdf_window::Message::ToggleFullscreen)
             | Message::Image(id, image_window::Message::ToggleFullscreen)
             | Message::Markdown(id, markdown::Message::ToggleFullscreen) => {
@@ -3318,6 +3731,25 @@ impl Prev {
                         && let Some(pdf) = &mut document.pdf
                     {
                         pdf.set_reading_bar_layout(layout.clone());
+                    }
+                }
+                Task::none()
+            }
+            #[cfg(target_os = "macos")]
+            Message::Pdf(_, pdf_window::Message::FullScreenBarChanged(layout)) => {
+                self.settings.reading_bar_full_screen = layout.to_settings();
+                if !self.settings_unreadable && self.settings_error.is_none() {
+                    self.save_settings();
+                }
+                for tab in self
+                    .windows
+                    .values_mut()
+                    .flat_map(|window| &mut window.tabs)
+                {
+                    if let Content::Document(document) = &mut tab.content
+                        && let Some(pdf) = &mut document.pdf
+                    {
+                        pdf.set_full_screen_bar_layout(layout.clone());
                     }
                 }
                 Task::none()
@@ -3491,23 +3923,11 @@ impl Prev {
                 let theme = self.theme.clone();
                 self.with_pdf(id, |pdf| pdf.pages_drag_ready(pages, result, &theme))
             }
-            Message::Pdf(_, pdf_window::Message::LaserPrefsChanged(color, tail)) => {
-                self.settings.laser_color = color;
-                self.settings.laser_tail = tail;
-                if !self.settings_unreadable && self.settings_error.is_none() {
-                    self.save_settings();
-                }
-                for tab in self
-                    .windows
-                    .values_mut()
-                    .flat_map(|window| &mut window.tabs)
-                {
-                    if let Content::Document(document) = &mut tab.content
-                        && let Some(pdf) = &mut document.pdf
-                    {
-                        pdf.set_laser_prefs(color, tail);
-                    }
-                }
+            Message::Pdf(
+                _,
+                pdf_window::Message::LaserPrefsChanged(color, tail, duration, size),
+            ) => {
+                self.save_and_broadcast_laser_prefs(color, tail, duration, size);
                 Task::none()
             }
             #[cfg(target_os = "macos")]
@@ -3596,7 +4016,16 @@ impl Prev {
                 {
                     self.stop_closing(id);
                 }
-                self.with_pdf(id, |pdf| pdf.update(message))
+                let new_split_orientation = match &message {
+                    pdf_window::Message::SetSplitOrientation(o)
+                    | pdf_window::Message::ToggleSplitOrientation(o) => Some(*o),
+                    _ => None,
+                };
+                let task = self.with_pdf(id, |pdf| pdf.update(message));
+                if let Some(orientation) = new_split_orientation {
+                    self.save_and_broadcast_split_orientation(orientation);
+                }
+                task
             }
             Message::Image(id, message) => {
                 if matches!(
@@ -3624,7 +4053,36 @@ impl Prev {
                 {
                     self.image_exported(id, result);
                 }
-                self.with_images(id, |images| images.update(message))
+                let new_split_orientation = match &message {
+                    image_window::Message::SetSplitOrientation(o)
+                    | image_window::Message::ToggleSplitOrientation(o) => Some(*o),
+                    _ => None,
+                };
+                let laser_pref_change = match &message {
+                    image_window::Message::Laser(
+                        prev::pdf::window::laser::Event::SetColor(_)
+                        | prev::pdf::window::laser::Event::SetTail(_)
+                        | prev::pdf::window::laser::Event::SetDuration(_)
+                        | prev::pdf::window::laser::Event::SetSize(_),
+                    ) => true,
+                    _ => false,
+                };
+                let task = self.with_images(id, |images| images.update(message));
+                if let Some(orientation) = new_split_orientation {
+                    self.save_and_broadcast_split_orientation(orientation);
+                }
+                if laser_pref_change
+                    && let Some(images) = self.images_mut(id)
+                {
+                    let (c, t, d, s) = (
+                        images.laser.color,
+                        images.laser.tail,
+                        images.laser.duration,
+                        images.laser.size,
+                    );
+                    self.save_and_broadcast_laser_prefs(c, t, d, s);
+                }
+                task
             }
             Message::Markdown(id, message) => {
                 if matches!(
@@ -3647,10 +4105,40 @@ impl Prev {
                         self.stop_closing(id);
                     }
                 }
+                let new_split_orientation = match &message {
+                    markdown::Message::SetSplitOrientation(o)
+                    | markdown::Message::ToggleSplitOrientation(o) => Some(*o),
+                    _ => None,
+                };
+                let laser_pref_change = match &message {
+                    markdown::Message::Laser(
+                        prev::pdf::window::laser::Event::SetColor(_)
+                        | prev::pdf::window::laser::Event::SetTail(_)
+                        | prev::pdf::window::laser::Event::SetDuration(_)
+                        | prev::pdf::window::laser::Event::SetSize(_),
+                    ) => true,
+                    _ => false,
+                };
                 let task = self.update_markdown(id, |document| document.update(message));
+                if let Some(orientation) = new_split_orientation {
+                    self.save_and_broadcast_split_orientation(orientation);
+                }
+                if laser_pref_change
+                    && let Some(doc) = self.markdown_mut(id)
+                {
+                    let (c, t, d, s) = (
+                        doc.laser.color,
+                        doc.laser.tail,
+                        doc.laser.duration,
+                        doc.laser.size,
+                    );
+                    self.save_and_broadcast_laser_prefs(c, t, d, s);
+                }
                 let Some(document) = self.markdown_mut(id) else {
                     return task;
                 };
+                let outline_change = document.take_outline_change();
+                let drag_started = document.take_drag_started();
                 let path = document.path().to_path_buf();
                 let mut paths = Vec::new();
                 let mut close_confirmed = false;
@@ -3659,6 +4147,25 @@ impl Prev {
                         markdown::Effect::OpenPath(p) => paths.push(p),
                         markdown::Effect::CloseConfirmed => close_confirmed = true,
                     }
+                }
+                let place_save = if let Some(open) = outline_change {
+                    self.schedule_place(
+                        id,
+                        prev_store::places::Place {
+                            page: 0,
+                            x: 0.0,
+                            y: 0.0,
+                            zoom: 1.0,
+                            layout: prev_store::places::Layout::Continuous,
+                            sidebar: open.then_some(prev_store::places::SavedSidebar::Outline),
+                            sidebar_only: true,
+                        },
+                    )
+                } else {
+                    Task::none()
+                };
+                if drag_started {
+                    self.drag_origin = Some(id);
                 }
                 if let Some(tab) = self.tab_mut(id)
                     && let Content::Document(document) = &mut tab.content
@@ -3678,7 +4185,7 @@ impl Prev {
                 } else {
                     Task::none()
                 };
-                Task::batch([task, opened, closing])
+                Task::batch([task, place_save, opened, closing])
             }
             Message::SystemTheme(mode) => {
                 // iced reports no preference when the portal is slow to
@@ -3704,6 +4211,14 @@ impl Prev {
                     .values()
                     .map(|window| window.active_tab().id)
                     .collect();
+                for &id in &ids {
+                    if let Some(md) = self.markdown_mut(id) {
+                        md.prune_laser(now);
+                    }
+                    if let Some(images) = self.images_mut(id) {
+                        images.prune_laser(now);
+                    }
+                }
                 Task::batch(
                     ids.into_iter()
                         .map(|id| self.with_pdf(id, |pdf| pdf.bench_frame(now))),
@@ -3748,7 +4263,14 @@ impl Prev {
                         pdf: Some(mut pdf), ..
                     }) = tab.content
                     {
-                        self.flush_place(tab.id, pdf.path());
+                        if let Some(place) = pdf.take_pending_sidebar_place() {
+                            self.dirty_places.remove(&tab.id);
+                            if let Err(error) = self.places.remember(pdf.path(), place) {
+                                eprintln!("Could not save PDF reading place: {error}");
+                            }
+                        } else {
+                            self.flush_place(tab.id, pdf.path());
+                        }
                         let Some(flush) = pdf.flush() else {
                             continue;
                         };
@@ -3951,10 +4473,10 @@ impl Prev {
                     .get(&id)
                     .is_some_and(|window| window.share_customizer_open)
                 {
-                    if matches!(key.as_ref(), Key::Named(keyboard::key::Named::Escape))
-                        && let Some(w) = self.windows.get_mut(&id)
-                    {
-                        w.share_customizer_open = false;
+                    if matches!(key.as_ref(), Key::Named(keyboard::key::Named::Escape)) {
+                        if let Some(w) = self.windows.get_mut(&id) {
+                            w.share_customizer_open = false;
+                        }
                     }
                     return Task::none();
                 }
@@ -4123,6 +4645,9 @@ impl Prev {
             }
             Message::AutoHideToolbarToggled(enabled) => {
                 self.settings.auto_hide_toolbar = enabled;
+                #[cfg(test)]
+                ui::component::set_floating_bars_for_thread(enabled);
+                #[cfg(not(test))]
                 ui::component::set_floating_bars(enabled);
                 self.save_settings();
                 Task::none()
@@ -4325,10 +4850,10 @@ impl Prev {
                         #[cfg(target_os = "macos")]
                         {
                             let rx = prev::color_sampler_macos::start_sample();
-                            Task::perform(
+                            return Task::perform(
                                 async move { rx.await.ok().flatten() },
                                 Message::AccentEyedropperPicked,
-                            )
+                            );
                         }
                         #[cfg(not(target_os = "macos"))]
                         {
@@ -4364,6 +4889,12 @@ impl Prev {
                     self.accent_picker = None;
                 }
                 self.settings.set_color_choice(choice);
+                self.save_settings();
+                self.refresh_theme();
+                Task::none()
+            }
+            Message::CoveToneSelected(tone) => {
+                self.settings.cove_tone = tone;
                 self.save_settings();
                 self.refresh_theme();
                 Task::none()
@@ -4982,7 +5513,6 @@ impl Prev {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn drop_in_targeted(
         &mut self,
         doc: DocId,
@@ -5156,6 +5686,12 @@ impl Prev {
         match action {
             Some(action) => self.shortcut(id, action),
             None => {
+                if self
+                    .locate(id)
+                    .is_some_and(|(window, _)| self.windows[&window].settings_open)
+                {
+                    return Task::none();
+                }
                 let handled = self.pdf_mut(id).and_then(|pdf| pdf.key(&key, modifiers));
                 if let Some(task) = handled {
                     let task = task.map(move |message| Message::Pdf(id, message));
@@ -5199,7 +5735,10 @@ impl Prev {
         }
         #[cfg(target_os = "macos")]
         if action == Action::Escape
-            && let Some(viewer) = self.pdf_mut(id).and_then(|pdf| pdf.viewer())
+            && let Some(pdf) = self.pdf_mut(id)
+            && !pdf.laser_active()
+            && !pdf.menu_open()
+            && let Some(viewer) = pdf.viewer()
         {
             viewer.release_hand();
         }
@@ -5377,7 +5916,8 @@ impl Prev {
                         zoom: ready,
                         inspector: ready,
                         slideshow: ready,
-                        laser_pointer: ready && !pdf.markup_bar_shown(),
+                        laser_pointer: ready,
+                        split_view: ready,
                         customize_toolbar: pdf.can_customize_toolbar(),
                         history: ready,
                         pages: ready,
@@ -5466,6 +6006,92 @@ impl Prev {
                 window::Mode::Windowed
             },
         )
+    }
+
+    #[cfg(target_os = "macos")]
+    fn refresh_share_customizer_entries(&mut self) {
+        self.share_customizer_entries = prev::share_macos::customizer_entries(
+            &self.settings.share_apps,
+            &self.settings.share_order,
+        );
+        for entry in &self.share_customizer_entries {
+            if entry.present
+                && let Some(path) = &entry.app_path
+            {
+                let _ = prev::share_macos::app_icon_handle(path);
+            }
+        }
+    }
+
+    fn recent_menu_entries(&self) -> Vec<(String, PathBuf)> {
+        #[cfg(target_os = "macos")]
+        {
+            self.recent_files
+                .iter()
+                .take(7)
+                .map(|file| {
+                    let name = file
+                        .path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| file.path.display().to_string());
+                    (name, file.path.clone())
+                })
+                .collect()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Vec::new()
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn broadcast_recent_files(&mut self) {
+        let entries = self.recent_menu_entries();
+        for window in self.windows.values_mut() {
+            for tab in &mut window.tabs {
+                if let Content::Document(doc) = &mut tab.content {
+                    if let Some(pdf) = doc.pdf.as_deref_mut() {
+                        pdf.set_recent_files(entries.clone());
+                    }
+                    if let Some(md) = doc.markdown.as_deref_mut() {
+                        md.set_recent_files(entries.clone());
+                    }
+                    if let Some(images) = doc.images.as_deref_mut() {
+                        images.set_recent_files(entries.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    fn handle_open_file_request(
+        &mut self,
+        id: DocId,
+        request: prev::ui::reading::open_menu::OpenRequest,
+    ) -> Task<Message> {
+        use prev::ui::reading::open_menu::{OpenRequest, OpenTarget};
+        let window_id = self.locate(id).map(|(wid, _)| wid);
+        match request {
+            OpenRequest::Recent(OpenTarget::NewTab, path) => {
+                let from = window_id.map_or(OpenFrom::External, OpenFrom::NewTab);
+                self.open_from(vec![path], from)
+            }
+            OpenRequest::Recent(OpenTarget::NewWindow, path) => {
+                self.open_from(vec![path], OpenFrom::NewWindow)
+            }
+            OpenRequest::Finder(OpenTarget::NewTab) => {
+                let from = window_id.map_or(OpenFrom::External, OpenFrom::NewTab);
+                Task::perform(dialog::open_files(), move |result| {
+                    Message::DialogFinished(from, id, result)
+                })
+            }
+            OpenRequest::Finder(OpenTarget::NewWindow) => {
+                Task::perform(dialog::open_files(), move |result| {
+                    Message::DialogFinished(OpenFrom::NewWindow, id, result)
+                })
+            }
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -5585,7 +6211,17 @@ impl Prev {
         // Watchers and save timers are tasks owned by the tabs. Their messages
         // carry DocIds even when a tab is outside the active view.
         let benchmarking = self.windows.values().any(|window| {
-            matches!(&window.active_tab().content, Content::Document(Document { pdf: Some(pdf), .. }) if pdf.wants_frames())
+            match &window.active_tab().content {
+                Content::Document(Document { pdf: Some(pdf), .. }) => pdf.wants_frames(),
+                Content::Document(Document {
+                    markdown: Some(md), ..
+                }) => md.laser_wants_frames(),
+                Content::Document(Document {
+                    images: Some(images),
+                    ..
+                }) => images.laser_wants_frames(),
+                _ => false,
+            }
         });
         let frames = if benchmarking {
             window::frames().map(Message::Frame)
@@ -5602,9 +6238,36 @@ impl Prev {
         };
         #[cfg(not(target_os = "macos"))]
         let recheck = Subscription::none();
+        let pdf_watch = if self.windows.values().any(|window| {
+            window.tabs.iter().any(|tab| {
+                matches!(
+                    &tab.content,
+                    Content::Document(Document { pdf: Some(pdf), .. }) if pdf.wants_live_watch()
+                ) || matches!(
+                    &tab.content,
+                    Content::Document(Document { images: Some(_), .. })
+                )
+            })
+        }) {
+            Subscription::run(pdf_watch_ticks).map(|()| Message::PdfWatchTick)
+        } else {
+            Subscription::none()
+        };
+        let thumb_drag_scroll = if self.windows.values().any(|window| {
+            matches!(
+                &window.active_tab().content,
+                Content::Document(Document { pdf: Some(pdf), .. }) if pdf.wants_thumb_drag_scroll()
+            )
+        }) {
+            Subscription::run(thumb_drag_scroll_ticks).map(|()| Message::ThumbDragScrollTick)
+        } else {
+            Subscription::none()
+        };
         Subscription::batch([
             frames,
             recheck,
+            pdf_watch,
+            thumb_drag_scroll,
             iced::system::theme_changes().map(Message::SystemTheme),
             Subscription::run(portal::accent_changes).map(Message::SystemAccent),
             Subscription::run(crate::external_events).map(Message::External),
@@ -5691,7 +6354,12 @@ impl Prev {
         match &tab.content {
             Content::Document(doc) => {
                 let pdf = doc.pdf.as_deref();
-                prev_frame_timing::pacing_document(id, pdf.is_some() || doc.images.is_some());
+                prev_frame_timing::pacing_document(
+                    id,
+                    pdf.is_some()
+                        || doc.images.is_some()
+                        || doc.markdown.as_deref().is_some_and(|m| m.laser_active()),
+                );
                 prev_frame_timing::document(
                     id,
                     pdf.and_then(PdfWindow::viewer).map(|v| v.page_count()),
@@ -5748,7 +6416,23 @@ impl Prev {
                     },
                 })
                 .collect();
-            tabs::view(&window.strip, pills, window.active)
+            #[cfg(target_os = "macos")]
+            let recents: Vec<(String, PathBuf)> = self
+                .recent_files
+                .iter()
+                .take(7)
+                .map(|file| {
+                    let name = file
+                        .path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| file.path.display().to_string());
+                    (name, file.path.clone())
+                })
+                .collect();
+            #[cfg(not(target_os = "macos"))]
+            let recents: Vec<(String, PathBuf)> = Vec::new();
+            tabs::view(&window.strip, pills, window.active, recents)
                 .map(move |message| prev::ui::Outside::new(Message::Strip(id, message)))
         });
         let body = match &tab.content {
@@ -6331,6 +7015,69 @@ impl Prev {
             }
         }
     }
+
+    fn save_and_broadcast_laser_prefs(
+        &mut self,
+        color: [u8; 3],
+        tail: bool,
+        duration: settings::LaserTrailDuration,
+        size: settings::LaserSize,
+    ) {
+        self.settings.laser_color = color;
+        self.settings.laser_tail = tail;
+        self.settings.laser_trail_duration = duration;
+        self.settings.laser_size = size;
+        if !self.settings_unreadable && self.settings_error.is_none() {
+            self.save_settings();
+        }
+        for tab in self
+            .windows
+            .values_mut()
+            .flat_map(|window| &mut window.tabs)
+        {
+            if let Content::Document(document) = &mut tab.content {
+                if let Some(pdf) = &mut document.pdf {
+                    pdf.set_laser_prefs(color, tail, duration, size);
+                }
+                if let Some(md) = &mut document.markdown {
+                    md.set_laser_prefs(color, tail, duration, size);
+                }
+                if let Some(images) = &mut document.images {
+                    images.set_laser_prefs(color, tail, duration, size);
+                }
+            }
+        }
+    }
+
+    fn save_and_broadcast_split_orientation(&mut self, orientation: settings::SplitOrientation) {
+        self.settings.split_orientation = orientation;
+        if !self.settings_unreadable && self.settings_error.is_none() {
+            self.save_settings();
+        }
+        for tab in self
+            .windows
+            .values_mut()
+            .flat_map(|window| &mut window.tabs)
+        {
+            if let Content::Document(document) = &mut tab.content {
+                if let Some(pdf) = &mut document.pdf
+                    && !pdf.split_view_active()
+                {
+                    pdf.set_split_orientation_pref(orientation);
+                }
+                if let Some(md) = &mut document.markdown
+                    && !md.split_view_active()
+                {
+                    md.set_split_orientation_pref(orientation);
+                }
+                if let Some(images) = &mut document.images
+                    && !images.split_view_active()
+                {
+                    images.set_split_orientation_pref(orientation);
+                }
+            }
+        }
+    }
 }
 
 /// A round button that picks `color` for the scheme, ringed when chosen.
@@ -6340,25 +7087,30 @@ fn accent_swatch<'a>(
     selected: bool,
     replace_target: bool,
 ) -> Element<'a, Message> {
-    let dot = container(space().width(24).height(24)).style(move |theme: &Theme| {
-        let scheme = ui::Scheme::of(theme);
+    // Zero dark outline on unselected accent swatches (Eli Dec 6 rule);
+    // crisp outer selection ring appears ONLY on the selected or target slot.
+    let dot = container(space().width(20).height(20)).style(move |_theme: &Theme| {
         iced::widget::container::Style {
             background: Some(color.into()),
+            border: iced::Border {
+                radius: ui::shape::FULL.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    });
+    let framed = container(dot).center(26).style(move |theme: &Theme| {
+        let scheme = ui::Scheme::of(theme);
+        iced::widget::container::Style {
             border: iced::Border {
                 color: if replace_target {
                     scheme.primary
                 } else if selected {
                     scheme.on_surface
                 } else {
-                    scheme.outline_variant
+                    Color::TRANSPARENT
                 },
-                width: if replace_target {
-                    2.0
-                } else if selected {
-                    3.0
-                } else {
-                    1.0
-                },
+                width: if replace_target || selected { 2.0 } else { 0.0 },
                 radius: ui::shape::FULL.into(),
             },
             ..Default::default()
@@ -6366,7 +7118,7 @@ fn accent_swatch<'a>(
     });
     let hex = color_to_hex(color);
     component::tip(
-        button::custom(ButtonKind::Standard, dot)
+        button::custom(ButtonKind::Standard, framed)
             .size(button::Size::ExtraSmall)
             .width(32)
             .on_press(Message::AccentSlotClicked(index, hex.clone())),
@@ -6555,6 +7307,56 @@ fn recheck_ticks() -> impl iced::futures::Stream<Item = ()> {
                     std::thread::sleep(start::preview::RECHECK);
                     // Ends once the subscription, and with it the
                     // receiver, is gone.
+                    if let Err(error) = sender.try_send(())
+                        && error.is_disconnected()
+                    {
+                        break;
+                    }
+                }
+            });
+        while ticks.next().await.is_some() {
+            if output.send(()).await.is_err() {
+                break;
+            }
+        }
+    })
+}
+
+fn pdf_watch_ticks() -> impl iced::futures::Stream<Item = ()> {
+    iced::stream::channel(1, async |mut output| {
+        use iced::futures::{SinkExt, StreamExt};
+        let (sender, mut ticks) = iced::futures::channel::mpsc::channel(1);
+        let _ = std::thread::Builder::new()
+            .name("prev-pdf-watch-ticks".into())
+            .spawn(move || {
+                let mut sender = sender;
+                loop {
+                    std::thread::sleep(std::time::Duration::from_millis(600));
+                    if let Err(error) = sender.try_send(())
+                        && error.is_disconnected()
+                    {
+                        break;
+                    }
+                }
+            });
+        while ticks.next().await.is_some() {
+            if output.send(()).await.is_err() {
+                break;
+            }
+        }
+    })
+}
+
+fn thumb_drag_scroll_ticks() -> impl iced::futures::Stream<Item = ()> {
+    iced::stream::channel(1, async |mut output| {
+        use iced::futures::{SinkExt, StreamExt};
+        let (sender, mut ticks) = iced::futures::channel::mpsc::channel(1);
+        let _ = std::thread::Builder::new()
+            .name("prev-thumb-drag-scroll".into())
+            .spawn(move || {
+                let mut sender = sender;
+                loop {
+                    std::thread::sleep(std::time::Duration::from_millis(16));
                     if let Err(error) = sender.try_send(())
                         && error.is_disconnected()
                     {

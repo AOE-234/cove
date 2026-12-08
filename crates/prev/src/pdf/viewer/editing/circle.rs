@@ -107,12 +107,21 @@ impl PdfViewer {
                     && cut.page == page
                     && let Some(after) = &cut.after
                 {
+                    let mut changed = false;
                     match make_cut(after) {
                         Result::Unchanged => {}
-                        Result::Trimmed(survivors) => cut.after = Some(*survivors),
-                        Result::Removed => cut.after = None,
+                        Result::Trimmed(survivors) => {
+                            cut.after = Some(*survivors);
+                            changed = true;
+                        }
+                        Result::Removed => {
+                            cut.after = None;
+                            changed = true;
+                        }
                     }
-                    self.paint_circle_cut(cut);
+                    if changed {
+                        self.paint_circle_cut(cut);
+                    }
                 }
                 let hits: Vec<_> = self
                     .markup
@@ -143,7 +152,7 @@ impl PdfViewer {
                     if let Some(previous) = swipe.cut.take() {
                         tasks.push(self.commit_circle_cut(previous));
                     }
-                    tasks.push(self.lift(hit.page, &hit.before));
+                    tasks.push(self.lift_background_only(hit.page, &hit.before));
                     self.paint_circle_cut(&hit);
                     swipe.cut = Some(hit);
                 }
@@ -335,8 +344,15 @@ fn crossing(from: Point, to: Point, a: Point, b: Point, threshold: f64) -> Optio
     let dx = f64::from(to.x) - x;
     let dy = f64::from(to.y) - y;
     let d = |t| distance_xy(x + dx * t, y + dy * t, a, b);
+    let d0 = d(0.0);
+    let d1 = d(1.0);
+    // Distance squared to a line segment is convex along `from..to`, so if both
+    // endpoints are already inside the eraser reach, the entire segment is cut.
+    if d0 <= threshold && d1 <= threshold {
+        return Some((0.0, 1.0));
+    }
     let (mut low, mut high) = (0.0, 1.0);
-    for _ in 0..40 {
+    for _ in 0..24 {
         let delta = (high - low) / 3.0;
         let (left, right) = (low + delta, high - delta);
         if d(left) < d(right) {
@@ -350,7 +366,7 @@ fn crossing(from: Point, to: Point, a: Point, b: Point, threshold: f64) -> Optio
         return None;
     }
     let boundary = |mut outside, mut inside| {
-        for _ in 0..24 {
+        for _ in 0..18 {
             let t = (outside + inside) / 2.0;
             if d(t) > threshold {
                 outside = t;
@@ -360,12 +376,12 @@ fn crossing(from: Point, to: Point, a: Point, b: Point, threshold: f64) -> Optio
         }
         outside
     };
-    let enter = if d(0.0) <= threshold {
+    let enter = if d0 <= threshold {
         0.0
     } else {
         boundary(0.0, middle)
     };
-    let leave = if d(1.0) <= threshold {
+    let leave = if d1 <= threshold {
         1.0
     } else {
         boundary(1.0, middle)

@@ -70,6 +70,25 @@ impl Mark {
         }
     }
 
+    pub(super) fn shortcut_letter(self, viewer: &PdfViewer, image_mode: bool) -> Option<&'static str> {
+        match self {
+            Pen => Some("P"),
+            Eraser => Some(
+                if viewer.edit.tools.eraser_mode == prev_store::settings::EraserMode::Object {
+                    "X"
+                } else {
+                    "E"
+                },
+            ),
+            Highlight if !image_mode => Some("H"),
+            Text => Some("T"),
+            Shape => Some("S"),
+            Note if !image_mode => Some("N"),
+            Redact if !image_mode => Some("R"),
+            _ => None,
+        }
+    }
+
     pub(super) fn glyph(self) -> bar::MarkGlyph {
         match self {
             Pen => bar::MarkGlyph::Pen,
@@ -206,7 +225,8 @@ impl PdfWindow {
             }
             extra = extra.push(super::super::tips::rule());
         }
-        // Quick selection & sketch tools in compact centered rows
+        // Quick selection tools in compact centered rows (Sketch removed per Eli Dec 6:
+        // Pen already handles freehand ink cleanly without redundant clutter).
         extra = extra.push(
             container(options::heading(crate::fl!("markup-more-tools"), 11.0)).padding(
                 iced::Padding {
@@ -232,13 +252,6 @@ impl PdfWindow {
                 "",
                 Tool::Area,
             ),
-            (
-                "scribble.variable",
-                Icon::Gesture,
-                crate::fl!("markup-tool-sketch"),
-                "",
-                Tool::Sketch,
-            ),
         ] {
             extra = extra.push(menu_sf_row(
                 sf,
@@ -252,7 +265,7 @@ impl PdfWindow {
         }
         extra = extra.push(super::super::tips::rule());
 
-        // Progressive disclosure: "More Shapes & Text"
+        // Progressive disclosure: "More Shapes & Text" (height(Fill) centers vertically inside 30 pt button)
         let chevron = if self.markup_more_shapes_open {
             "chevron.down"
         } else {
@@ -260,6 +273,7 @@ impl PdfWindow {
         };
         let disclosure_row = action(
             Row::new()
+                .height(Fill)
                 .align_y(Center)
                 .spacing(10)
                 .push(
@@ -474,11 +488,27 @@ impl PdfWindow {
             .push(ui::popover::popover(
                 more,
                 open.then(|| {
-                    let panel = container(iced::widget::scrollable(extra).height(Length::Shrink))
-                        .width(272.0)
-                        .max_height(520)
-                        .padding(6)
-                        .style(bar::menu_surface);
+                    let scroll = iced::widget::scrollable(container(extra).padding([0, 9]))
+                        .direction(iced::widget::scrollable::Direction::Vertical(
+                            iced::widget::scrollable::Scrollbar::new()
+                                .width(3)
+                                .scroller_width(3)
+                                .margin(3),
+                        ))
+                        .height(Length::Shrink)
+                        .style(|theme, status| {
+                            let mut st = style::scrollbar(theme, status);
+                            super::super::reading_scroll::transparent(&mut st);
+                            st
+                        });
+                    let panel = container(super::super::reading_scroll::decorate(
+                        scroll,
+                        super::super::reading_scroll::Kind::Menu,
+                    ))
+                    .width(272.0)
+                    .max_height(520)
+                    .padding([6, 0])
+                    .style(bar::menu_surface);
                     container(panel).padding([0, 8]).into()
                 }),
                 Message::Overflow(None),
@@ -502,6 +532,12 @@ impl PdfWindow {
         let mark = Mark::from_item(item).unwrap();
         let selected = mark.active(viewer);
         let label = mark.label();
+        let display_label = if mark == Eraser {
+            options::eraser_name(viewer.edit.tools.eraser_mode)
+        } else {
+            label.clone()
+        };
+        let key_letter = mark.shortcut_letter(viewer, self.image_mode);
         let options = mark.options();
         let mut face = Row::new()
             .align_y(Center)
@@ -510,10 +546,19 @@ impl PdfWindow {
         if named {
             face = face.push(text(label.clone()).size(11).wrapping(text::Wrapping::None));
         }
+        if in_more && let Some(letter) = key_letter {
+            face = face.push(iced::widget::space::horizontal()).push(
+                text(letter)
+                    .size(10.5)
+                    .style(|theme| text::Style {
+                        color: Some(bar::paper_hint(theme)),
+                    }),
+            );
+        }
         let message = if let Some((menu, _)) = &legacy {
             Message::Menu((self.menu != Some(*menu)).then_some(*menu))
-        } else if let Some(menu) = options.filter(|_| selected && !in_more) {
-            Message::MarkupOption(item, menu, false)
+        } else if let Some(menu) = options.filter(|_| selected) {
+            Message::MarkupOption(item, menu, in_more)
         } else {
             edit(EditMessage::SetTool(mark.tool(viewer).unwrap()))
         };
@@ -524,61 +569,38 @@ impl PdfWindow {
         }) || legacy
             .as_ref()
             .is_some_and(|(menu, _)| self.menu == Some(*menu));
-        let control: Element<'a, Message> = if let Some(menu) = options.filter(|_| !in_more) {
-            let main_tip = if selected {
-                crate::fl!("markup-options-tip", tool = label.clone())
-            } else {
-                label.clone()
-            };
-            let options_tip = crate::fl!("markup-options-tip", tool = label.clone());
-            ui::bound::Bound::new(
-                mark,
-                options::split_button(
-                    face.into(),
-                    selected,
-                    options_open,
-                    width,
-                    main_tip,
-                    options_tip,
-                    message,
-                    Message::MarkupOption(item, menu, false),
-                ),
-            )
-            .into()
-        } else if !in_more
-            && let Some((menu, _)) = &legacy
-            && mark == Shape
-        {
-            let options_tip = crate::fl!("markup-options-tip", tool = label.clone());
-            ui::bound::Bound::new(
-                mark,
-                options::split_button(
-                    face.into(),
-                    selected,
-                    options_open,
-                    width,
-                    label.clone(),
-                    options_tip,
-                    message,
-                    Message::Menu((self.menu != Some(*menu)).then_some(*menu)),
-                ),
-            )
-            .into()
+        // Clean arrowless pills (Eli Dec 6 rule): single-click inactive selects
+        // tool; clicking active tool (or double-clicking inactive) opens options.
+        let tip = if options.is_some() && selected && !in_more {
+            crate::fl!("markup-options-tip", tool = label.clone())
+        } else if let Some(letter) = key_letter {
+            format!("{display_label}  {letter}")
         } else {
-            let btn = action(container(face).height(30).align_y(Center))
-                .width(width)
-                .height(30)
-                .padding([0, 7])
-                .on_press(message)
-                .style(move |theme, status| {
-                    if in_more {
-                        bar::menu_row_style(theme, status, selected)
-                    } else {
-                        bar::choice_style(theme, status, selected)
-                    }
-                });
-            bar::hover(ui::bound::Bound::new(mark, btn), label)
+            display_label
         };
+        let btn = action(
+            container(face)
+                .width(Fill)
+                .height(30)
+                .align_x(if in_more {
+                    iced::alignment::Horizontal::Left
+                } else {
+                    iced::alignment::Horizontal::Center
+                })
+                .align_y(Center),
+        )
+        .width(if in_more { Length::Fill } else { Length::Fixed(width) })
+        .height(30)
+        .padding([0, 7])
+        .on_press(message)
+        .style(move |theme, status| {
+            if in_more {
+                bar::menu_row_style(theme, status, selected || options_open)
+            } else {
+                bar::choice_style(theme, status, selected || options_open)
+            }
+        });
+        let control: Element<'a, Message> = bar::hover(ui::bound::Bound::new(mark, btn), tip);
         if let Some((menu, items)) = legacy {
             return ui::popover::popover(
                 control,
@@ -601,19 +623,7 @@ impl PdfWindow {
             && self.markup_option_anchor == Some(item)
             && self.markup_option_in_more == in_more;
         let content = || open.then(|| options::popover(self, menu, &viewer.edit));
-        if in_more {
-            let caret = options::choice(
-                options::Glyph::Caret.view(open, 12.0, 16.0),
-                24.,
-                28.,
-                false,
-                Message::MarkupOption(item, menu, true),
-            );
-            let caret = ui::popover::popover(caret, content(), Message::Menu(None));
-            Row::new().align_y(Center).push(control).push(caret).into()
-        } else {
-            ui::popover::popover(control, content(), Message::Menu(None)).into()
-        }
+        ui::popover::popover(control, content(), Message::Menu(None)).into()
     }
 }
 

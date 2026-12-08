@@ -601,7 +601,7 @@ fn coral_count(image: &::image::RgbaImage, region: Rectangle, dark: bool) -> usi
     let expected = if dark {
         [60, 56, 52, 255]
     } else {
-        [232, 227, 220, 255]
+        [230, 223, 213, 255]
     };
     let mut count = 0;
     for y in (2.0 * region.y) as u32..(2.0 * region.y + 2.0 * region.height) as u32 {
@@ -726,7 +726,6 @@ fn marking_strip_exposes_eight_tools_and_the_active_tools_colors() {
         "Highlight",
         "Text",
         "Shape",
-        "Note",
         "Sign",
         "Redact",
     ];
@@ -782,59 +781,4 @@ fn marking_strip_exposes_eight_tools_and_the_active_tools_colors() {
     )]);
     app.settle(vec![]);
     assert!(label_bounds(&mut app, "Redact").is_some());
-}
-
-#[test]
-#[ignore = "writes the eight Package B Retina previews into COVE_PACKAGE_B_PREVIEWS"]
-fn package_b_preview_pngs() {
-    let out = PathBuf::from(std::env::var_os("COVE_PACKAGE_B_PREVIEWS").unwrap());
-    std::fs::create_dir_all(&out).unwrap();
-    load_toolbar_picture_fonts();
-    ui::motion::set_reduced(true);
-    let save = |app: &mut App, dark, name: &str| {
-        app.pointer = mouse::Cursor::Unavailable;
-        reading_image(app, dark)
-            .save(out.join(format!("{name}.png")))
-            .unwrap();
-    };
-    let mut app = survey_window(1160.);
-    app.tell_pdf(PdfMessage::Zoom(prev::pdf::viewer::Zoom::To(0.75)));
-    finish(&mut app);
-    note_at(&mut app, 185., 141.);
-    for (mode, dark) in [("light", false), ("dark", true)] {
-        save(&mut app, dark, &format!("note-pin-and-card-{mode}"));
-    }
-    press_key(&mut app, keyboard::key::Named::Escape, Modifiers::empty());
-    pdf_message(&mut app, pdf_window::Message::ToggleMarkupBar);
-    tool(&mut app, Tool::Eraser);
-    for (mode, dark) in [("light", false), ("dark", true)] {
-        save(&mut app, dark, &format!("markup-strip-eraser-{mode}"));
-    }
-    pdf_message(&mut app, pdf_window::Message::ToggleMarkupBar);
-    preferences(&mut app);
-    app.prev.settings.system_accent = false;
-    app.prev.recent_previews = true;
-    settings_tab(&mut app, settings_view::SettingsTab::Appearance);
-    save(&mut app, false, "settings-appearance-light");
-    app.prev.settings.reading_assistant_app = Some("/Applications/Claude.app".into());
-    settings_tab(&mut app, settings_view::SettingsTab::Assistant);
-    save(&mut app, false, "settings-assistant-app-light");
-    app.prev.settings.assistant_mode = AssistantMode::SidePanel;
-    app.prev.settings.assistant_model = Some("fixture-model".into());
-    app.prev.assistant_models.push(assistant::AssistantModel {
-        id: "fixture-model".into(),
-        provider: "ollama".into(),
-        model: "qwen3.8".into(),
-        address: Some("http://localhost:11434".into()),
-        context: Some(prev_assist::DEFAULT_CONTEXT),
-        name: Some("Qwen 3.8".into()),
-        vision: None,
-        other: Default::default(),
-    });
-    app.prev.model_form.found = assistant::Found::NoServer;
-    save(&mut app, false, "settings-assistant-panel-light");
-    app.prev.windows.get_mut(&app.id).unwrap().settings_open = false;
-    pdf_message(&mut app, pdf_window::Message::OpenReadingAssistant);
-    assert!(assistant_open(&app));
-    save(&mut app, false, "bar-assistant-panel-active-light");
 }

@@ -8,11 +8,13 @@ use iced::widget::scrollable;
 use iced::{Color, Element, Event, Length, Point, Rectangle, Size, Theme, Vector, window};
 
 const ZONE: f32 = 14.;
-const EXPAND: Duration = Duration::from_millis(150);
-const HOLD: Duration = Duration::from_millis(600);
+const ARM: Duration = Duration::from_millis(60);
+const EXPAND: Duration = Duration::from_millis(120);
+const RETRACT: Duration = Duration::from_millis(120);
+const HOLD: Duration = Duration::from_millis(90);
 
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum Kind {
+pub(crate) enum Kind {
     Page,
     Menu,
     Sidebar,
@@ -20,9 +22,8 @@ pub(super) enum Kind {
 impl Kind {
     fn margin(self) -> f32 {
         match self {
-            Self::Page => 5.,
+            Self::Page | Self::Sidebar => 4.5,
             Self::Menu => 3.,
-            Self::Sidebar => 2.,
         }
     }
     fn hit_zone(self) -> f32 {
@@ -33,20 +34,50 @@ impl Kind {
     }
     fn rest(self) -> f32 {
         match self {
-            Self::Page | Self::Menu => 3.,
-            Self::Sidebar => 6.,
+            Self::Page | Self::Sidebar => 3.5,
+            Self::Menu => 3.,
         }
+    }
+    fn wide(self) -> f32 {
+        match self {
+            Self::Page | Self::Sidebar => 7.,
+            Self::Menu => 6.,
+        }
+    }
+    fn inset(self) -> (f32, f32) {
+        match self {
+            Self::Page => (6., 12.),
+            Self::Menu | Self::Sidebar => (6., 6.),
+        }
+    }
+    pub(crate) fn native(self) -> scrollable::Scrollbar {
+        scrollable::Scrollbar::default()
+            .width(self.rest())
+            .scroller_width(self.rest())
+            .margin(self.margin())
     }
 }
 
-pub(super) fn transparent(style: &mut scrollable::Style) {
+pub(crate) fn transparent(style: &mut scrollable::Style) {
     style.vertical_rail.background = None;
     style.vertical_rail.border = Default::default();
     style.vertical_rail.scroller.background = Color::TRANSPARENT.into();
     style.vertical_rail.scroller.border = Default::default();
 }
 
-pub(super) fn decorate<'a, M: 'a>(child: impl Into<Element<'a, M>>, kind: Kind) -> Element<'a, M> {
+pub(crate) fn page<'a, M: 'a>(
+    content: impl Into<Element<'a, M>>,
+) -> scrollable::Scrollable<'a, M> {
+    scrollable(content)
+        .direction(scrollable::Direction::Vertical(Kind::Page.native()))
+        .style(|theme, status| {
+            let mut st = crate::ui::style::scrollbar(theme, status);
+            transparent(&mut st);
+            st
+        })
+}
+
+pub(crate) fn decorate<'a, M: 'a>(child: impl Into<Element<'a, M>>, kind: Kind) -> Element<'a, M> {
     Element::new(ReadingScroll {
         child: child.into(),
         kind,
@@ -83,42 +114,91 @@ struct Motion {
     leave: Option<Instant>,
 }
 impl Motion {
-    fn advance(&mut self, now: Instant, engaged: bool) {
+    fn advance(
+        &mut self,
+        now: Instant,
+        engaged: bool,
+        immediate: bool,
+        hold_after_release: bool,
+        reduced: bool,
+    ) {
         let wanted = if engaged {
             self.leave = None;
             true
         } else if self.wide {
-            now < *self.leave.get_or_insert(now + HOLD)
+            if immediate {
+                self.leave = None;
+                false
+            } else if let Some(deadline) = self.leave {
+                now < deadline
+            } else if self.value >= 1.0 || hold_after_release {
+                let deadline = now + HOLD;
+                self.leave = Some(deadline);
+                now < deadline
+            } else {
+                false
+            }
         } else {
+            self.leave = None;
             false
         };
         if wanted != self.wide {
-            self.start = self.value;
             self.wide = wanted;
-            self.since = Some(now);
             self.leave = None;
+            if reduced {
+                self.value = if self.wide { 1. } else { 0. };
+                self.start = self.value;
+                self.since = None;
+            } else {
+                self.start = self.value;
+                self.since = Some(now);
+            }
         }
         if let Some(since) = self.since {
-            let t =
-                (now.saturating_duration_since(since).as_secs_f32() / EXPAND.as_secs_f32()).min(1.);
-            let target = if self.wide { 1. } else { 0. };
-            self.value = target + (self.start - target) * (1. - t).powi(3);
-            if t >= 1. {
+            if reduced {
+                self.value = if self.wide { 1. } else { 0. };
                 self.since = None;
+            } else {
+                let duration = if self.wide { EXPAND } else { RETRACT };
+                let t = (now.saturating_duration_since(since).as_secs_f32()
+                    / duration.as_secs_f32())
+                .min(1.);
+                let target = if self.wide { 1. } else { 0. };
+                self.value = target + (self.start - target) * (1. - t).powi(3);
+                if t >= 1. {
+                    self.since = None;
+                }
             }
         }
     }
 }
 
-#[derive(Default)]
 struct State {
     offset: f32,
     motion: Motion,
     grabbed: Option<f32>,
+    armed: Option<Instant>,
+    focused: bool,
+    pointer_left: bool,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            offset: 0.0,
+            motion: Motion::default(),
+            grabbed: None,
+            armed: None,
+            focused: true,
+            pointer_left: false,
+        }
+    }
 }
 
 struct Rail {
-    track: Rectangle,
+    kind: Kind,
+    native_track: Rectangle,
+    visual: Rectangle,
     hit: Rectangle,
     native_x: f32,
     native: f32,
@@ -142,15 +222,28 @@ impl Rail {
         if height <= 0. {
             return None;
         }
-        let natural = height * bounds.height / content.height;
-        let native = natural.max(2.).min(height);
-        let thumb = natural.max(32.).min(height);
+        let (top_inset, bottom_inset) = kind.inset();
+        let (vis_top, vis_height) = if height > top_inset + bottom_inset + 1. {
+            (top_inset, height - top_inset - bottom_inset)
+        } else {
+            (0., height)
+        };
+        let natural_native = height * bounds.height / content.height;
+        let native = natural_native.max(2.).min(height);
+        let natural_visual = vis_height * bounds.height / content.height;
+        let thumb = natural_visual.max(32.).min(vis_height);
         let fraction = (offset / (content.height - bounds.height)).clamp(0., 1.);
-        let track = Rectangle {
+        let native_track = Rectangle {
             x: bounds.x + bounds.width - ZONE,
             y: bounds.y,
             width: ZONE,
             height,
+        };
+        let visual = Rectangle {
+            x: native_track.x,
+            y: bounds.y + vis_top,
+            width: ZONE,
+            height: vis_height,
         };
         let hit_width = kind.hit_zone();
         let hit = Rectangle {
@@ -161,30 +254,75 @@ impl Rail {
         };
         let native_x = bounds.x + bounds.width - kind.margin() - kind.rest() / 2.;
         Some(Self {
-            track,
+            kind,
+            native_track,
+            visual,
             hit,
             native_x,
             native,
             thumb,
-            position: track.y + (height - thumb) * fraction,
+            position: visual.y + (vis_height - thumb) * fraction,
         })
+    }
+    /// Pure visual geometry for `(track, thumb, corner_radius)` at expansion `t` in `[0, 1]`.
+    fn geometry(&self, t: f32) -> (Rectangle, Rectangle, f32) {
+        let t = t.clamp(0., 1.);
+        let w = self.kind.rest() + (self.kind.wide() - self.kind.rest()) * t;
+        let track = Rectangle {
+            x: self.visual.x + ZONE - self.kind.margin() - w,
+            width: w,
+            ..self.visual
+        };
+        let thumb = Rectangle {
+            y: self.position,
+            height: self.thumb,
+            ..track
+        };
+        (track, thumb, w / 2.)
     }
     /// Give iced the equivalent point on its native thumb. Pressing anywhere
     /// on the extended thumb grabs it in place, including in very long PDFs.
     fn native_cursor(&self, y: f32, grab: f32) -> Cursor {
-        let travel = self.track.height - self.thumb;
+        let travel = self.visual.height - self.thumb;
         let fraction = if travel > 0. {
-            (y - self.track.y - grab * self.thumb) / travel
+            (y - self.visual.y - grab * self.thumb) / travel
         } else {
             0.
         };
         Cursor::Available(Point::new(
             self.native_x,
-            self.track.y
+            self.native_track.y
                 + self.native / 2.
-                + fraction.clamp(0., 1.) * (self.track.height - self.native),
+                + fraction.clamp(0., 1.) * (self.native_track.height - self.native),
         ))
     }
+}
+
+/// Softest resting thumb alpha in `[0.72, 0.80, 0.88, 1.0]` whose blended
+/// colour over the 0.11 rail clears WCAG 3.0:1 on both `chrome` and
+/// `surface_container_low`.
+pub fn rest_alpha(theme: &Theme) -> f32 {
+    let scheme = crate::ui::Scheme::of(theme);
+    let ink = crate::ui::reading::ink(theme);
+    let accent = crate::ui::reading::accent(theme);
+    for alpha in [0.72_f32, 0.80, 0.88, 1.0] {
+        let over_chrome = crate::ui::blend(
+            crate::ui::blend(scheme.chrome, ink, 0.11),
+            accent,
+            alpha,
+        );
+        let over_low = crate::ui::blend(
+            crate::ui::blend(scheme.surface_container_low, ink, 0.11),
+            accent,
+            alpha,
+        );
+        if crate::ui::scheme::contrast_ratio(over_chrome, scheme.chrome) >= 3.0
+            && crate::ui::scheme::contrast_ratio(over_low, scheme.surface_container_low) >= 3.0
+        {
+            return alpha;
+        }
+    }
+    1.0
 }
 
 impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
@@ -246,7 +384,34 @@ impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
             _ => Instant::now(),
         };
         let rail = Rail::from_layout(layout, state.offset, self.kind);
-        let over = rail.as_ref().is_some_and(|g| cursor.is_over(g.hit));
+        let mut immediate = false;
+        match event {
+            Event::Window(window::Event::Unfocused) => {
+                state.focused = false;
+                state.grabbed = None;
+                state.armed = None;
+                immediate = true;
+            }
+            Event::Window(window::Event::Focused) => {
+                state.focused = true;
+            }
+            Event::Mouse(mouse::Event::CursorLeft) => {
+                state.pointer_left = true;
+                state.armed = None;
+                immediate = true;
+            }
+            Event::Mouse(
+                mouse::Event::CursorEntered
+                | mouse::Event::CursorMoved { .. }
+                | mouse::Event::ButtonPressed(_),
+            ) => {
+                state.pointer_left = false;
+            }
+            _ => {}
+        }
+        let over = state.focused
+            && !state.pointer_left
+            && rail.as_ref().is_some_and(|g| cursor.is_over(g.hit));
         let mut input = cursor;
         if let Some(g) = &rail
             && let Some(p) = cursor.position()
@@ -270,19 +435,44 @@ impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
                 _ => {}
             }
         }
+        let mut released_drag = false;
         if matches!(
             event,
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
-                | Event::Window(window::Event::Unfocused)
         ) {
-            state.grabbed = None;
+            released_drag = state.grabbed.take().is_some();
         }
+        let mut arm_deadline = None;
+        let hover_engaged = if over {
+            let started = *state.armed.get_or_insert(now);
+            let ready_at = started + ARM;
+            if now >= ready_at {
+                true
+            } else {
+                arm_deadline = Some(ready_at);
+                false
+            }
+        } else {
+            state.armed = None;
+            false
+        };
+        let engaged = state.grabbed.is_some() || hover_engaged;
         let previous = state.motion.value;
-        state.motion.advance(now, over || state.grabbed.is_some());
+        state.motion.advance(
+            now,
+            engaged,
+            immediate || !state.focused || state.pointer_left,
+            released_drag,
+            crate::ui::motion::reduced(),
+        );
         if state.motion.since.is_some() || previous != state.motion.value {
             shell.request_redraw();
-        }
-        if let Some(deadline) = state.motion.leave {
+        } else if let Some(deadline) = match (state.motion.leave, arm_deadline) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        } {
             shell.request_redraw_at(deadline);
         }
         let child = self.child.as_widget_mut();
@@ -317,54 +507,47 @@ impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
         let Some(g) = Rail::from_layout(layout, state.offset, self.kind) else {
             return;
         };
-        let Some(clip) = g.track.intersection(viewport) else {
+        let Some(clip) = g.native_track.intersection(viewport) else {
             return;
         };
         if self.kind == Kind::Menu {
             menu_fades(r, theme, layout, state.offset, viewport);
         }
         let t = state.motion.value;
-        let w = self.kind.rest() + (9. - self.kind.rest()) * t;
-        let track = Rectangle {
-            x: g.track.x + ZONE - self.kind.margin() - w,
-            width: w,
-            ..g.track
-        };
+        let (track, thumb_rect, radius) = g.geometry(t);
         let quad = |bounds| renderer::Quad {
             bounds,
-            border: iced::border::rounded(5),
+            border: iced::border::rounded(radius),
             ..Default::default()
         };
         r.with_layer(clip, |r| {
             let ink = crate::ui::reading::ink(theme);
-            if t > 0. {
-                r.fill_quad(quad(track), ink.scale_alpha(0.06 * t));
+            let rail_alpha = match self.kind {
+                Kind::Page => {
+                    0.11 + 0.05 * t + if state.grabbed.is_some() { 0.02 } else { 0. }
+                }
+                Kind::Menu | Kind::Sidebar => 0.11 * t,
+            };
+            if rail_alpha > 0. {
+                r.fill_quad(quad(track), ink.scale_alpha(rail_alpha));
             }
-            let thumb = match self.kind {
+            let thumb: iced::Background = match self.kind {
                 Kind::Page | Kind::Menu => {
-                    crate::ui::reading::tone(theme, 0xc2c6ce, 0x4e525a).into()
+                    let base = rest_alpha(theme);
+                    let alpha = base + (1. - base) * t;
+                    crate::ui::reading::accent(theme).scale_alpha(alpha).into()
                 }
                 Kind::Sidebar => {
-                    crate::ui::style::scrollbar(
-                        theme,
-                        scrollable::Status::Active {
-                            is_horizontal_scrollbar_disabled: true,
-                            is_vertical_scrollbar_disabled: false,
-                        },
-                    )
-                    .vertical_rail
-                    .scroller
-                    .background
+                    let scheme = crate::ui::Scheme::of(theme);
+                    let alpha = if state.grabbed.is_some() {
+                        0.70
+                    } else {
+                        0.35 + 0.20 * t
+                    };
+                    crate::ui::faded(scheme.on_surface_variant, alpha).into()
                 }
             };
-            r.fill_quad(
-                quad(Rectangle {
-                    y: g.position,
-                    height: g.thumb,
-                    ..track
-                }),
-                thumb,
-            );
+            r.fill_quad(quad(thumb_rect), thumb);
         });
     }
     fn mouse_interaction(
@@ -464,24 +647,23 @@ mod tests {
     use iced::widget::{scrollable, space};
     use iced::{Pixels, mouse::Event as MouseEvent};
 
-    #[test]
-    fn the_native_offset_stays_put_on_hover_and_the_extended_thumb_drags_without_jumping() {
-        let renderer = iced::futures::executor::block_on(iced::Renderer::new(
+    fn test_renderer() -> iced::Renderer {
+        iced::futures::executor::block_on(iced::Renderer::new(
             crate::ui::font::TEXT,
             Pixels(16.),
             Some("tiny-skia"),
         ))
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn the_native_offset_stays_put_on_hover_and_the_extended_thumb_drags_without_jumping() {
+        let renderer = test_renderer();
         for kind in [Kind::Page, Kind::Sidebar] {
             let native = scrollable(space().width(180).height(4381. * 792.))
                 .width(200)
                 .height(300)
-                .direction(scrollable::Direction::Vertical(
-                    scrollable::Scrollbar::default()
-                        .width(kind.rest())
-                        .scroller_width(kind.rest())
-                        .margin(kind.margin()),
-                ));
+                .direction(scrollable::Direction::Vertical(kind.native()));
             let mut widget = ReadingScroll::<()> {
                 child: native.into(),
                 kind,
@@ -516,17 +698,23 @@ mod tests {
             let outside = Cursor::Available(Point::new(100., 27.));
             let now = Instant::now();
             let redraw = |t| Event::Window(window::Event::RedrawRequested(t));
+
+            // Arming starts at `now` and stays at 0 until ARM (60 ms) elapses.
             assert_eq!(send(&mut widget, &mut tree, redraw(now), edge), (0., 0.));
+            assert_eq!(
+                send(&mut widget, &mut tree, redraw(now + ARM), edge),
+                (0., 0.)
+            );
             let (offset, partial) = send(
                 &mut widget,
                 &mut tree,
-                redraw(now + Duration::from_millis(75)),
+                redraw(now + ARM + Duration::from_millis(60)),
                 edge,
             );
             assert_eq!(offset, 0.);
-            assert!(partial > 0.5 && partial < 1.);
+            assert!(partial > 0.5 && partial < 1., "partial={partial}");
             assert_eq!(
-                send(&mut widget, &mut tree, redraw(now + EXPAND), edge),
+                send(&mut widget, &mut tree, redraw(now + ARM + EXPAND), edge),
                 (0., 1.)
             );
             assert_eq!(Rail::from_layout(layout, 0., kind).unwrap().thumb, 32.);
@@ -577,10 +765,251 @@ mod tests {
             );
             send(&mut widget, &mut tree, redraw(deadline), outside);
             assert_eq!(
-                send(&mut widget, &mut tree, redraw(deadline + EXPAND), outside),
+                send(&mut widget, &mut tree, redraw(deadline + RETRACT), outside),
                 (moved, 0.)
+            );
+            // Regression check: losing focus while pointer remains parked on the
+            // right rail must retract all the way to 0 across subsequent redraws
+            // and never snap back to 1.0 until focus returns.
+            let t_hover = deadline + RETRACT + Duration::from_millis(50);
+            send(&mut widget, &mut tree, redraw(t_hover), edge);
+            send(&mut widget, &mut tree, redraw(t_hover + ARM), edge);
+            assert_eq!(
+                send(&mut widget, &mut tree, redraw(t_hover + ARM + EXPAND), edge).1,
+                1.
+            );
+            let t_unfocus = t_hover + ARM + EXPAND + Duration::from_millis(20);
+            send(
+                &mut widget,
+                &mut tree,
+                Event::Window(window::Event::Unfocused),
+                edge,
+            );
+            let mid_retract = send(
+                &mut widget,
+                &mut tree,
+                redraw(t_unfocus + Duration::from_millis(16)),
+                edge,
+            )
+            .1;
+            assert!(
+                mid_retract < 1.0,
+                "redraw 16 ms after Unfocused must keep retracting, not re-hover: {mid_retract}"
+            );
+            assert_eq!(
+                send(
+                    &mut widget,
+                    &mut tree,
+                    redraw(t_unfocus + RETRACT + Duration::from_millis(20)),
+                    edge
+                )
+                .1,
+                0.,
+                "scrollbar must finish retracting to rest width while unfocused"
+            );
+            // Focus returning with pointer still on edge arms and expands smoothly again.
+            send(
+                &mut widget,
+                &mut tree,
+                Event::Window(window::Event::Focused),
+                edge,
+            );
+            let t_refocus = t_unfocus + RETRACT + Duration::from_millis(40);
+            send(&mut widget, &mut tree, redraw(t_refocus), edge);
+            send(&mut widget, &mut tree, redraw(t_refocus + ARM), edge);
+            assert_eq!(
+                send(
+                    &mut widget,
+                    &mut tree,
+                    redraw(t_refocus + ARM + EXPAND),
+                    edge
+                )
+                .1,
+                1.
             );
             assert_eq!(bounds, layout.bounds());
         }
+    }
+
+    #[test]
+    fn wish_132_arming_brush_partial_leave_cursor_left_geometry_and_drag_extents() {
+        let renderer = test_renderer();
+        let native = scrollable(space().width(180).height(3000.))
+            .width(200)
+            .height(300)
+            .direction(scrollable::Direction::Vertical(Kind::Page.native()));
+        let mut widget = ReadingScroll::<()> {
+            child: native.into(),
+            kind: Kind::Page,
+        };
+        let mut tree = Tree::new(&widget as &dyn Widget<(), Theme, iced::Renderer>);
+        let node = widget.layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, Size::new(200., 300.)),
+        );
+        let layout = Layout::new(&node);
+        let bounds = layout.bounds();
+        let edge = Cursor::Available(Point::new(193., 80.));
+        let outside = Cursor::Available(Point::new(100., 80.));
+        let redraw = |t| Event::Window(window::Event::RedrawRequested(t));
+        let send = |widget: &mut ReadingScroll<'_, ()>,
+                    tree: &mut Tree,
+                    event: Event,
+                    cursor: Cursor| {
+            widget.update(
+                tree,
+                &event,
+                layout,
+                cursor,
+                &renderer,
+                &mut clipboard::Null,
+                &mut Shell::new(&mut vec![]),
+                &bounds,
+            );
+            let state = tree.state.downcast_ref::<State>();
+            (state.offset, state.motion.value, state.motion.leave)
+        };
+
+        // (a) 40 ms brush past the hit zone: value stays 0 and no leave deadline is set.
+        let t0 = Instant::now();
+        assert_eq!(send(&mut widget, &mut tree, redraw(t0), edge).1, 0.);
+        assert_eq!(
+            send(
+                &mut widget,
+                &mut tree,
+                redraw(t0 + Duration::from_millis(40)),
+                outside
+            ),
+            (0., 0., None)
+        );
+        assert_eq!(
+            send(
+                &mut widget,
+                &mut tree,
+                redraw(t0 + Duration::from_millis(120)),
+                outside
+            ),
+            (0., 0., None)
+        );
+
+        // (b) Leaving at 80 ms dwell (mid-expansion): retracts immediately with no hold
+        // and reaches 0 by +RETRACT.
+        let t1 = t0 + Duration::from_millis(200);
+        send(&mut widget, &mut tree, redraw(t1), edge);
+        send(&mut widget, &mut tree, redraw(t1 + ARM), edge);
+        let (_, partial, _) = send(
+            &mut widget,
+            &mut tree,
+            redraw(t1 + Duration::from_millis(80)),
+            edge,
+        );
+        assert!(partial > 0. && partial < 1., "partial={partial}");
+        let leave_at = t1 + Duration::from_millis(80);
+        let (_, _, leave_deadline) = send(&mut widget, &mut tree, redraw(leave_at), outside);
+        assert!(
+            leave_deadline.is_none(),
+            "incomplete expansion must retract immediately with no hold"
+        );
+        assert_eq!(
+            send(&mut widget, &mut tree, redraw(leave_at + RETRACT), outside).1,
+            0.
+        );
+
+        // (c) CursorLeft while fully wide: retracts to 0 by +RETRACT with no hold.
+        let t2 = leave_at + RETRACT + Duration::from_millis(50);
+        send(&mut widget, &mut tree, redraw(t2), edge);
+        send(&mut widget, &mut tree, redraw(t2 + ARM), edge);
+        assert_eq!(
+            send(&mut widget, &mut tree, redraw(t2 + ARM + EXPAND), edge).1,
+            1.
+        );
+        let left_at = t2 + ARM + EXPAND + Duration::from_millis(10);
+        send(
+            &mut widget,
+            &mut tree,
+            Event::Mouse(MouseEvent::CursorLeft),
+            edge,
+        );
+        // Immediately drive retraction from `left_at` (actual Instant::now() inside CursorLeft
+        // is <= left_at + small delta; advance generously by RETRACT + 50ms from now).
+        let after_left = Instant::now() + RETRACT + Duration::from_millis(50);
+        assert!(
+            tree.state.downcast_ref::<State>().motion.leave.is_none(),
+            "CursorLeft must bypass HOLD"
+        );
+        assert_eq!(send(&mut widget, &mut tree, redraw(after_left), edge).1, 0.);
+        let _ = left_at;
+
+        // (d) Pure geometry: top at bounds.y + 6 at offset 0, bottom at bounds.y + h - 12 at max,
+        // and corner radius is w / 2 at every expansion fraction.
+        let rail_top = Rail::from_layout(layout, 0., Kind::Page).unwrap();
+        let (track0, thumb0, rad0) = rail_top.geometry(0.);
+        assert!((track0.y - (bounds.y + 6.)).abs() < 1e-3);
+        assert!((thumb0.y - (bounds.y + 6.)).abs() < 1e-3);
+        assert!((track0.width - 3.5).abs() < 1e-3);
+        assert!((rad0 - 1.75).abs() < 1e-3);
+        assert!((track0.x + track0.width - (bounds.x + bounds.width - 4.5)).abs() < 1e-3);
+        let (track1, _, rad1) = rail_top.geometry(1.);
+        assert!((track1.width - 7.).abs() < 1e-3);
+        assert!((rad1 - 3.5).abs() < 1e-3);
+        assert!((track1.x + track1.width - (bounds.x + bounds.width - 4.5)).abs() < 1e-3);
+
+        let max_offset = 3000. - 300.;
+        let rail_bot = Rail::from_layout(layout, max_offset, Kind::Page).unwrap();
+        let (_, thumb_bot, _) = rail_bot.geometry(0.);
+        assert!(
+            ((thumb_bot.y + thumb_bot.height) - (bounds.y + bounds.height - 12.)).abs() < 1e-3,
+            "bottom {} vs {}",
+            thumb_bot.y + thumb_bot.height,
+            bounds.y + bounds.height - 12.
+        );
+
+        // (e) Dragging to the visible top gives offset 0; dragging to the visible bottom gives max.
+        let drag_x = 193.;
+        let top_grab = Point::new(drag_x, thumb0.y + thumb0.height * 0.5);
+        send(
+            &mut widget,
+            &mut tree,
+            Event::Mouse(MouseEvent::CursorEntered),
+            Cursor::Available(top_grab),
+        );
+        send(
+            &mut widget,
+            &mut tree,
+            Event::Mouse(MouseEvent::ButtonPressed(mouse::Button::Left)),
+            Cursor::Available(top_grab),
+        );
+        let bot_y = bounds.y + bounds.height - 12. - thumb0.height * 0.5;
+        let (at_bottom, _, _) = send(
+            &mut widget,
+            &mut tree,
+            Event::Mouse(MouseEvent::CursorMoved {
+                position: Point::new(drag_x, bot_y),
+            }),
+            Cursor::Available(Point::new(drag_x, bot_y)),
+        );
+        assert!(
+            (at_bottom - max_offset).abs() < 1.0,
+            "drag to visible bottom must reach max offset {max_offset}, got {at_bottom}"
+        );
+        let (back_top, _, _) = send(
+            &mut widget,
+            &mut tree,
+            Event::Mouse(MouseEvent::CursorMoved {
+                position: top_grab,
+            }),
+            Cursor::Available(top_grab),
+        );
+        assert!(
+            back_top.abs() < 1.0,
+            "drag back to visible top must reach offset 0, got {back_top}"
+        );
+        send(
+            &mut widget,
+            &mut tree,
+            Event::Mouse(MouseEvent::ButtonReleased(mouse::Button::Left)),
+            Cursor::Available(top_grab),
+        );
     }
 }

@@ -105,21 +105,16 @@ pub(super) fn color_cell<'a>(
             let la = relative_luminance(fill);
             let lb = relative_luminance(bg);
             let contrast = (la.max(lb) + 0.05) / (la.min(lb) + 0.05);
-            // Guarantee >= 3:1 WCAG non-text contrast for light swatches on Cream
-            // (e.g., Apple Yellow) and dark swatches on Espresso (e.g., Apple Black).
-            let (border_w, ring_color) = if contrast < 3.2 {
-                (
-                    1.25,
-                    if dark {
-                        Color::WHITE.scale_alpha(0.58)
-                    } else {
-                        Color::BLACK.scale_alpha(0.58)
-                    },
-                )
-            } else if dark {
-                (1.0, Color::WHITE.scale_alpha(0.24))
+            // Unselected color swatches have NO black/dark outline (Eli Dec 6
+            // rule). Only when a swatch would otherwise vanish into its menu
+            // surface (pure-black dot on Espresso dark surface, or pure-white
+            // fill on light surface) add a delicate surface-contrasting rim.
+            let (border_w, ring_color) = if dark && contrast < 2.2 {
+                (1.0, Color::WHITE.scale_alpha(0.50))
+            } else if !dark && contrast < 1.15 {
+                (0.75, Color::BLACK.scale_alpha(0.14))
             } else {
-                (1.0, Color::BLACK.scale_alpha(0.18))
+                (0.0, Color::TRANSPARENT)
             };
             container::Style::default().background(fill).border(
                 iced::border::rounded(if square { 3.0 } else { diameter / 2.0 })

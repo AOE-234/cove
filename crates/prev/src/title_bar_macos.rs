@@ -133,6 +133,49 @@ pub fn align_reading_buttons(handle: WindowHandle<'_>) {
     }
 }
 
+/// Keep `NSWindow`'s backing color and light/dark appearance aligned with Cove's
+/// active toolbar chrome (`ui::Scheme::of(theme).chrome`) so AppKit's full-screen
+/// reveal strip and window borders match Paper, Soft Stone, Espresso, System, or
+/// Custom themes instead of showing a blank white strip.
+pub fn paint_chrome(handle: WindowHandle<'_>, rgb: [f32; 3], dark: bool) {
+    use objc2_app_kit::{
+        NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
+        NSColor, NSColorSpace,
+    };
+
+    let Some(window) = content_view(handle).and_then(NSView::window) else {
+        return;
+    };
+    let [r, g, b] = rgb.map(|c| f64::from(c.clamp(0.0, 1.0)));
+    let needs_color = window
+        .backgroundColor()
+        .colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())
+        .is_none_or(|cur| {
+            (cur.redComponent() - r).abs() > 0.002
+                || (cur.greenComponent() - g).abs() > 0.002
+                || (cur.blueComponent() - b).abs() > 0.002
+                || (cur.alphaComponent() - 1.0).abs() > 0.002
+        });
+    if needs_color {
+        let color = NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, 1.0);
+        window.setBackgroundColor(Some(&color));
+    }
+
+    let wanted_name = unsafe {
+        if dark {
+            NSAppearanceNameDarkAqua
+        } else {
+            NSAppearanceNameAqua
+        }
+    };
+    let needs_appearance = window
+        .appearance()
+        .is_none_or(|cur| &*cur.name() != wanted_name);
+    if needs_appearance && let Some(appearance) = NSAppearance::appearanceNamed(wanted_name) {
+        window.setAppearance(Some(&appearance));
+    }
+}
+
 /// Suspend native window moves while Cove is arranging toolbar items.
 pub fn set_movable(handle: WindowHandle<'_>, movable: bool) {
     if let Some(window) = content_view(handle).and_then(NSView::window) {

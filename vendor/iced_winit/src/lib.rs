@@ -802,6 +802,7 @@ async fn run_instance<P>(
                             let allows_zoom = batch
                                 .first()
                                 .map_or(true, |input| input.allows_command_zoom);
+                            let is_pinch = batch.iter().any(|input| input.is_pinch);
                             let mut converted = Vec::with_capacity(batch.len());
                             let mut broadcast = Vec::with_capacity(batch.len());
                             for input in batch {
@@ -819,6 +820,7 @@ async fn run_instance<P>(
                             gesture_groups.push((
                                 window.state.cursor(),
                                 allows_zoom,
+                                is_pinch,
                                 converted,
                                 broadcast,
                             ));
@@ -1006,10 +1008,11 @@ async fn run_instance<P>(
                         let mut widgets_stale = false;
                         #[cfg(target_os = "macos")]
                         if pass != Pass::Ordinary {
-                            for (anchor, allows_zoom, inputs, broadcast) in
+                            for (anchor, allows_zoom, is_pinch, inputs, broadcast) in
                                 gesture_groups.drain(..)
                             {
                                 winit::platform::pinch::set_wheel_zoom_allowed(allows_zoom);
+                                winit::platform::pinch::set_pinch_active(is_pinch);
                                 let (input_state, statuses) = interface.update(
                                     &inputs,
                                     anchor,
@@ -1037,6 +1040,7 @@ async fn run_instance<P>(
                                 }
                             }
                             winit::platform::pinch::set_wheel_zoom_allowed(true);
+                            winit::platform::pinch::set_pinch_active(false);
                         }
                         let state = loop {
                             let message_count = messages.len();
@@ -1307,7 +1311,12 @@ async fn run_instance<P>(
                             #[cfg(not(target_os = "macos"))]
                             winit::event::WindowEvent::MouseWheel { .. }
                             | winit::event::WindowEvent::PinchGesture { .. } => prev_frame_timing::input(id),
-                            winit::event::WindowEvent::Focused(true) => prev_frame_timing::focus(id),
+                            winit::event::WindowEvent::Focused(true) => {
+                                prev_frame_timing::focus(id);
+                                if window.mouse_interaction == mouse::Interaction::Hidden {
+                                    window.raw.set_cursor_visible(false);
+                                }
+                            }
                             winit::event::WindowEvent::Focused(false)
                             | winit::event::WindowEvent::Occluded(true) => prev_frame_timing::blur(id),
                             _ => {}

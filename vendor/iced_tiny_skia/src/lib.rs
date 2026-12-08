@@ -158,6 +158,22 @@ impl Renderer {
                     render_span.finish();
                 }
 
+                if !layer.meshes.is_empty() {
+                    let render_span = debug::render(debug::Primitive::Triangle);
+
+                    for (mesh, transformation) in &layer.meshes {
+                        self.engine.draw_mesh(
+                            mesh,
+                            Transformation::scale(scale_factor)
+                                * *transformation,
+                            pixels,
+                            layer_bounds,
+                        );
+                    }
+
+                    render_span.finish();
+                }
+
                 if !layer.images.is_empty() {
                     let render_span = debug::render(debug::Primitive::Image);
 
@@ -369,12 +385,13 @@ impl graphics::geometry::Renderer for Renderer {
 }
 
 impl graphics::mesh::Renderer for Renderer {
-    fn draw_mesh(&mut self, _mesh: graphics::Mesh) {
-        log::warn!("iced_tiny_skia does not support drawing meshes");
+    fn draw_mesh(&mut self, mesh: graphics::Mesh) {
+        let (layer, transformation) = self.layers.current_mut();
+        layer.draw_mesh(mesh, transformation);
     }
 
     fn draw_mesh_cache(&mut self, _cache: iced_graphics::mesh::Cache) {
-        log::warn!("iced_tiny_skia does not support drawing meshes");
+        log::warn!("iced_tiny_skia does not support drawing cached meshes");
     }
 }
 

@@ -84,6 +84,7 @@ pub enum OpenFrom {
     Window(window::Id),
     Start(window::Id),
     NewTab(window::Id),
+    NewWindow,
     Strip(window::Id),
 }
 
@@ -178,7 +179,7 @@ impl Prev {
             | OpenFrom::NewTab(id)
             | OpenFrom::Strip(id)
             | OpenFrom::Start(id) => Some(id),
-            OpenFrom::External => None,
+            OpenFrom::External | OpenFrom::NewWindow => None,
         };
         let start = match from {
             OpenFrom::Start(id) => Some(id),
@@ -195,7 +196,8 @@ impl Prev {
         if self.quit_in_progress() || paths.is_empty() {
             return Task::none();
         }
-        let prefer_tabs = self.settings.open_in_tabs || matches!(from, OpenFrom::NewTab(_));
+        let prefer_tabs = !matches!(from, OpenFrom::NewWindow)
+            && (self.settings.open_in_tabs || matches!(from, OpenFrom::NewTab(_)));
         let target = |kind| {
             if let Some(id) = strip {
                 return self.tab_target(id, kind).then_some(id);

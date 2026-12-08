@@ -169,15 +169,7 @@ impl Film {
         // The interface's own fonts, as the app has them, loaded before
         // the first frame: loaded by another test part way through, they
         // would change the toolbar from one frame to the next.
-        static FONTS: std::sync::Once = std::sync::Once::new();
-        FONTS.call_once(|| {
-            let mut system = iced::advanced::graphics::text::font_system()
-                .write()
-                .unwrap();
-            for font in ui::font::files() {
-                system.load_font(font);
-            }
-        });
+        load_test_fonts();
         let app = App::open_with(
             "banded.pdf",
             |path| banded(path, sizes),
@@ -243,7 +235,7 @@ impl Film {
                 quiet = Instant::now();
                 continue;
             }
-            if quiet.elapsed() > Duration::from_millis(120) && self.sharp() {
+            if quiet.elapsed() > Duration::from_millis(40) && self.sharp() {
                 return;
             }
             assert!(
@@ -698,100 +690,208 @@ fn check_chrome(film: &Film, what: &str) {
 /// drawn, page 3 is under the middle of the view, at the place it was,
 /// sharp or standing in for itself; and nothing around the pages moves
 /// once the window has its size.
-#[test]
-fn every_frame_through_full_screen_shows_the_page_being_read() {
-    for (order, renders) in [
-        ("together", false),
-        ("size first", false),
-        ("strip first", false),
-        ("ramp, strip at start", false),
-        ("ramp, strip at end", true),
-        ("size first", true),
-    ] {
-        let film = film_letter(order, renders, false);
-        let what = format!("{order}, renders along the way {renders}");
-        check_pages(&film, &what);
-        check_chrome(&film, &what);
-    }
+fn check_letter_fullscreen(order: &str, renders: bool) {
+    let film = film_letter(order, renders, false);
+    let what = format!("{order}, renders along the way {renders}");
+    check_pages(&film, &what);
+    check_chrome(&film, &what);
 }
 
-/// With the page sidebar open, going into full screen and out leaves it
-/// where it is: it does not vanish for a frame and slide in again from the
-/// edge, as if just opened, as it did when every widget started afresh.
 #[test]
-fn the_page_sidebar_stays_in_place_through_full_screen() {
-    for order in ["together", "size first", "strip first"] {
-        let film = film_letter(order, false, true);
-        check_chrome(&film, order);
-        check_pages(&film, order);
-    }
+fn fullscreen_shows_page_together() {
+    check_letter_fullscreen("together", false);
+}
+
+#[test]
+fn fullscreen_shows_page_size_first() {
+    check_letter_fullscreen("size first", false);
+}
+
+#[test]
+fn fullscreen_shows_page_strip_first() {
+    check_letter_fullscreen("strip first", false);
+}
+
+#[test]
+fn fullscreen_shows_page_ramp_strip_at_start() {
+    check_letter_fullscreen("ramp, strip at start", false);
+}
+
+#[test]
+fn fullscreen_shows_page_ramp_strip_at_end_with_renders() {
+    check_letter_fullscreen("ramp, strip at end", true);
+}
+
+#[test]
+fn fullscreen_shows_page_size_first_with_renders() {
+    check_letter_fullscreen("size first", true);
+}
+
+fn check_sidebar_fullscreen(order: &str) {
+    let film = film_letter(order, false, true);
+    check_chrome(&film, order);
+    check_pages(&film, order);
+}
+
+#[test]
+fn page_sidebar_stays_in_place_fullscreen_together() {
+    check_sidebar_fullscreen("together");
+}
+
+#[test]
+fn page_sidebar_stays_in_place_fullscreen_size_first() {
+    check_sidebar_fullscreen("size first");
+}
+
+#[test]
+fn page_sidebar_stays_in_place_fullscreen_strip_first() {
+    check_sidebar_fullscreen("strip first");
 }
 
 const A4: (f32, f32) = (595.0, 842.0);
 const LANDSCAPE: (f32, f32) = (792.0, 612.0);
+const MIXED_PACKET: [(f32, f32); 10] = [
+    LETTER, LETTER, LETTER, LETTER, A4, LETTER, LANDSCAPE, LETTER, LETTER, LETTER,
+];
+const LANDSCAPE_PACKET: [(f32, f32); 6] = [LETTER, LETTER, LETTER, LANDSCAPE, LETTER, LETTER];
 
-/// The reviewer's cases that the installed build sent back to page 1:
-/// pages of different widths (one A4 sheet in a Letter packet, a landscape
-/// page among portrait ones) at Fit Width, and Letter pages zoomed in to
-/// 300% and scrolled sideways. Into full screen and out, in each order the
-/// window's size and title bar may come in, every frame shows paper, the
-/// page being read in the middle, at the place it was read.
-#[test]
-fn mixed_widths_and_zoomed_in_views_keep_their_page_in_every_frame() {
-    use prev::pdf::viewer::Zoom;
-    let mixed = [
-        LETTER, LETTER, LETTER, LETTER, A4, LETTER, LANDSCAPE, LETTER, LETTER, LETTER,
-    ];
-    let landscape = [LETTER, LETTER, LETTER, LANDSCAPE, LETTER, LETTER];
-    type LayoutCase<'a> = (&'a str, &'a [(f32, f32)], usize, Option<Zoom>, f32);
-    let cases: [LayoutCase<'_>; 3] = [
-        (
-            "an A4 and a landscape page among Letter pages",
-            &mixed,
-            5,
-            None,
-            0.0,
-        ),
-        (
-            "a landscape page among portrait ones",
-            &landscape,
-            2,
-            None,
-            0.0,
-        ),
-        (
-            "Letter pages at 300% scrolled sideways",
-            &[LETTER; 6],
-            2,
-            Some(Zoom::To(3.0)),
-            150.0,
-        ),
-    ];
-    for (case, sizes, page, zoom, x) in cases {
-        for order in ["together", "size first", "strip first"] {
-            let what = format!("{case}, {order}");
-            let mut film = Film::open(&format!("{case}-{order}").replace([' ', ','], ""), sizes);
-            film.settle = 2;
-            if let Some(zoom) = zoom {
-                film.app.tell_pdf(PdfMessage::Zoom(zoom));
-            }
-            film.app.tell_pdf(PdfMessage::GoTo {
-                page,
-                point: Some(Point::new(x, 150.0)),
-            });
-            film.release("read");
-            assert!(
-                film.app.pdf().place_to_keep().is_some(),
-                "{what}: the place may not be kept"
-            );
-            if zoom.is_some() {
-                assert!(film.app.offset().x > 0.0, "{what}: not scrolled sideways");
-            }
-            film.into_and_out(order, false);
-            check_pages(&film, &what);
-            assert_eq!(film.shots[film.start].page, Some(page), "{what}");
-        }
+fn check_mixed_or_zoomed_fullscreen(
+    case: &str,
+    sizes: &[(f32, f32)],
+    page: usize,
+    zoom: Option<prev::pdf::viewer::Zoom>,
+    x: f32,
+    order: &str,
+) {
+    let what = format!("{case}, {order}");
+    let mut film = Film::open(&format!("{case}-{order}").replace([' ', ','], ""), sizes);
+    film.settle = 2;
+    if let Some(zoom) = zoom {
+        film.app.tell_pdf(PdfMessage::Zoom(zoom));
     }
+    film.app.tell_pdf(PdfMessage::GoTo {
+        page,
+        point: Some(Point::new(x, 150.0)),
+    });
+    film.release("read");
+    assert!(
+        film.app.pdf().place_to_keep().is_some(),
+        "{what}: the place may not be kept"
+    );
+    if zoom.is_some() {
+        assert!(film.app.offset().x > 0.0, "{what}: not scrolled sideways");
+    }
+    film.into_and_out(order, false);
+    check_pages(&film, &what);
+    assert_eq!(film.shots[film.start].page, Some(page), "{what}");
+}
+
+#[test]
+fn mixed_a4_and_landscape_keeps_page_fullscreen_together() {
+    check_mixed_or_zoomed_fullscreen(
+        "an A4 and a landscape page among Letter pages",
+        &MIXED_PACKET,
+        5,
+        None,
+        0.0,
+        "together",
+    );
+}
+
+#[test]
+fn mixed_a4_and_landscape_keeps_page_fullscreen_size_first() {
+    check_mixed_or_zoomed_fullscreen(
+        "an A4 and a landscape page among Letter pages",
+        &MIXED_PACKET,
+        5,
+        None,
+        0.0,
+        "size first",
+    );
+}
+
+#[test]
+fn mixed_a4_and_landscape_keeps_page_fullscreen_strip_first() {
+    check_mixed_or_zoomed_fullscreen(
+        "an A4 and a landscape page among Letter pages",
+        &MIXED_PACKET,
+        5,
+        None,
+        0.0,
+        "strip first",
+    );
+}
+
+#[test]
+fn landscape_among_portrait_keeps_page_fullscreen_together() {
+    check_mixed_or_zoomed_fullscreen(
+        "a landscape page among portrait ones",
+        &LANDSCAPE_PACKET,
+        2,
+        None,
+        0.0,
+        "together",
+    );
+}
+
+#[test]
+fn landscape_among_portrait_keeps_page_fullscreen_size_first() {
+    check_mixed_or_zoomed_fullscreen(
+        "a landscape page among portrait ones",
+        &LANDSCAPE_PACKET,
+        2,
+        None,
+        0.0,
+        "size first",
+    );
+}
+
+#[test]
+fn landscape_among_portrait_keeps_page_fullscreen_strip_first() {
+    check_mixed_or_zoomed_fullscreen(
+        "a landscape page among portrait ones",
+        &LANDSCAPE_PACKET,
+        2,
+        None,
+        0.0,
+        "strip first",
+    );
+}
+
+#[test]
+fn zoomed_300_sideways_keeps_page_fullscreen_together() {
+    check_mixed_or_zoomed_fullscreen(
+        "Letter pages at 300% scrolled sideways",
+        &[LETTER; 6],
+        2,
+        Some(prev::pdf::viewer::Zoom::To(3.0)),
+        150.0,
+        "together",
+    );
+}
+
+#[test]
+fn zoomed_300_sideways_keeps_page_fullscreen_size_first() {
+    check_mixed_or_zoomed_fullscreen(
+        "Letter pages at 300% scrolled sideways",
+        &[LETTER; 6],
+        2,
+        Some(prev::pdf::viewer::Zoom::To(3.0)),
+        150.0,
+        "size first",
+    );
+}
+
+#[test]
+fn zoomed_300_sideways_keeps_page_fullscreen_strip_first() {
+    check_mixed_or_zoomed_fullscreen(
+        "Letter pages at 300% scrolled sideways",
+        &[LETTER; 6],
+        2,
+        Some(prev::pdf::viewer::Zoom::To(3.0)),
+        150.0,
+        "strip first",
+    );
 }
 
 #[test]

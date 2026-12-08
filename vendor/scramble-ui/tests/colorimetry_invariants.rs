@@ -5,7 +5,7 @@
 //! Accents / all 11 Custom swatches. No subjective judgment, no visual crops.
 
 use iced::Color;
-use scramble_ui::scheme::{COVE_SEED, DEFAULT_SEED, Scheme};
+use scramble_ui::scheme::{COVE_SEED, CoveTone, DEFAULT_SEED, Scheme};
 
 const CUSTOM_SWATCHES: [(&str, Color); 11] = [
     ("Blue", DEFAULT_SEED),
@@ -88,11 +88,19 @@ fn all_schemes() -> Vec<(String, bool, bool, Scheme)> {
     for dark in [false, true] {
         let mode = if dark { "Dark" } else { "Light" };
         out.push((
-            format!("Cove ({mode})"),
+            format!("Cove Warm Cream ({mode})"),
             dark,
             true,
-            Scheme::new(COVE_SEED, dark, true),
+            Scheme::new_with_tone(COVE_SEED, dark, true, CoveTone::WarmCream),
         ));
+        if !dark {
+            out.push((
+                "Cove Soft Stone (Light)".to_owned(),
+                false,
+                true,
+                Scheme::new_with_tone(COVE_SEED, false, true, CoveTone::SoftStone),
+            ));
+        }
         for (name, seed) in MACOS_SYSTEM_ACCENTS {
             out.push((
                 format!("System:{name} ({mode})"),

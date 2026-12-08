@@ -89,12 +89,12 @@ pub(super) fn glyph_mask(glyph: Glyph, scale: BarScale) -> Option<&'static [u8]>
         Glyph::ZoomIn => (17, "plus.magnifyingglass", 42.5, 67),
         Glyph::SearchTool => (18, "magnifyingglass", 38.25, 69),
         Glyph::ClearSearch => (19, "xmark.circle.fill", 28.0, 69),
-        Glyph::Laser => (20, "laser.burst", 38.5, 67),
-        Glyph::Sidebar
+        Glyph::AddNote => (20, "note.text.badge.plus", 38.25, 67),
+        Glyph::Laser
+        | Glyph::Sidebar
         | Glyph::Rotate
         | Glyph::Pen
         | Glyph::More
-        | Glyph::Notes
         | Glyph::RotateLeft => return None,
     };
     let slot = match scale {
@@ -122,23 +122,87 @@ pub(super) fn glyph_mask(glyph: Glyph, scale: BarScale) -> Option<&'static [u8]>
         .as_deref()
 }
 
+/// Clears a small circular knockout at the bottom-right of a square alpha mask
+/// and stamps a crisp anti-aliased `×` badge (Stroke Eraser, Wish #120).
+fn stamp_x_badge(mask: &mut [u8]) {
+    if mask.len() < 2 {
+        return;
+    }
+    let w = usize::from(mask[0]);
+    let h = usize::from(mask[1]);
+    if w == 0 || w != h || mask.len() != 2 + w * h {
+        return;
+    }
+    let side = w as f32;
+    let unit = side / 15.0; // 15 pt reference box
+    let cx = 12.0 * unit;
+    let cy = 12.0 * unit;
+    let clear_r = 3.75 * unit;
+    let arm = 2.25 * unit;
+    let half_w = 0.70 * unit; // 1.4 pt stroke with round caps
+
+    let dist_segment = |px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32| -> f32 {
+        let (vx, vy) = (bx - ax, by - ay);
+        let (wx, wy) = (px - ax, py - ay);
+        let len2 = vx * vx + vy * vy;
+        let t = if len2 > 0.0 {
+            ((wx * vx + wy * vy) / len2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (wx - t * vx).hypot(wy - t * vy)
+    };
+
+    let pixels = &mut mask[2..];
+    for py in 0..h {
+        for px in 0..w {
+            let mut keep_sum = 0.0_f32;
+            let mut cross_sum = 0.0_f32;
+            for sy in 0..4 {
+                for sx in 0..4 {
+                    let fx = px as f32 + (sx as f32 + 0.5) * 0.25;
+                    let fy = py as f32 + (sy as f32 + 0.5) * 0.25;
+                    if (fx - cx).hypot(fy - cy) >= clear_r {
+                        keep_sum += 1.0;
+                    }
+                    let d1 = dist_segment(fx, fy, cx - arm, cy - arm, cx + arm, cy + arm);
+                    let d2 = dist_segment(fx, fy, cx - arm, cy + arm, cx + arm, cy - arm);
+                    if d1.min(d2) <= half_w {
+                        cross_sum += 1.0;
+                    }
+                }
+            }
+            let keep = keep_sum / 16.0;
+            let cross = cross_sum / 16.0;
+            let base = f32::from(pixels[py * w + px]) * keep;
+            let out = base.max(cross * 255.0).round().clamp(0.0, 255.0) as u8;
+            pixels[py * w + px] = out;
+        }
+    }
+}
+
 /// Look up or rasterize a markup-strip SF Symbol mask (30x30 Retina square).
 pub(super) fn mark_mask(mark: MarkGlyph) -> Option<&'static [u8]> {
-    let (slot, name) = match mark {
-        MarkGlyph::Pen => (0, "pencil"),
-        MarkGlyph::Eraser => (7, "eraser"),
-        MarkGlyph::EraserObject => (8, "eraser.line.dashed"),
-        MarkGlyph::Highlight => (1, "highlighter"),
-        MarkGlyph::Text => (2, "textformat"),
-        MarkGlyph::Shape => (3, "square.on.circle"),
-        MarkGlyph::Note => (4, "note.text"),
-        MarkGlyph::Sign => (5, "signature"),
-        MarkGlyph::Redact => (6, "rectangle.fill"),
+    let (slot, name, badge_x) = match mark {
+        MarkGlyph::Pen => (0, "pencil", false),
+        MarkGlyph::Eraser => (7, "eraser", false),
+        MarkGlyph::EraserObject => (8, "eraser", true),
+        MarkGlyph::Highlight => (1, "highlighter", false),
+        MarkGlyph::Text => (2, "textformat", false),
+        MarkGlyph::Shape => (3, "square.on.circle", false),
+        MarkGlyph::Note => (4, "note.text", false),
+        MarkGlyph::Sign => (5, "signature", false),
+        MarkGlyph::Redact => (6, "rectangle.fill", false),
     };
     MARK_CACHE[slot]
         .get_or_init(|| {
             let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-            render_centered_square_mask(name, 13.0, SymbolWeight::Regular, MARK_SIDE, 14.0)
+            let mut mask =
+                render_centered_square_mask(name, 13.0, SymbolWeight::Regular, MARK_SIDE, 14.0)?;
+            if badge_x {
+                stamp_x_badge(&mut mask);
+            }
+            Some(mask)
         })
         .as_deref()
 }
@@ -175,6 +239,54 @@ pub(crate) fn tinted_sf_symbol(
     tinted_sf_symbol_weighted(name, point, side_pt, false, color)
 }
 
+pub(crate) fn tinted_stroke_eraser_symbol(
+    point: f64,
+    side_pt: usize,
+    color: iced::Color,
+) -> Option<iced::widget::image::Handle> {
+    use std::collections::HashMap;
+    static EXTRA: OnceLock<Mutex<HashMap<(u32, usize), Option<Vec<u8>>>>> = OnceLock::new();
+    let cache = EXTRA.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = ((point * 10.0).round() as u32, side_pt);
+    let side_px = side_pt * 2;
+    let mask = {
+        let mut map = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = map.get(&key) {
+            existing.clone()
+        } else {
+            let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let mut rendered = render_centered_square_mask(
+                "eraser",
+                point,
+                SymbolWeight::Regular,
+                side_px,
+                side_pt as f64,
+            );
+            if let Some(mask) = rendered.as_mut() {
+                stamp_x_badge(mask);
+            }
+            map.insert(key, rendered.clone());
+            rendered
+        }
+    }?;
+    if mask.len() < 2 {
+        return None;
+    }
+    let w = u32::from(mask[0]);
+    let h = u32::from(mask[1]);
+    let pixels = &mask[2..];
+    if pixels.len() != (w as usize) * (h as usize) {
+        return None;
+    }
+    let [r, g, b, a] = color.into_rgba8();
+    let mut rgba = Vec::with_capacity(pixels.len() * 4);
+    for &alpha in pixels {
+        let out_a = ((u16::from(alpha) * u16::from(a) + 127) / 255) as u8;
+        rgba.extend_from_slice(&[r, g, b, out_a]);
+    }
+    Some(iced::widget::image::Handle::from_rgba(w, h, rgba))
+}
+
 pub(crate) fn tinted_sf_symbol_medium(
     name: &'static str,
     point: f64,
@@ -192,8 +304,8 @@ fn tinted_sf_symbol_weighted(
     color: iced::Color,
 ) -> Option<iced::widget::image::Handle> {
     use std::collections::HashMap;
-    type ExtraCache = HashMap<(&'static str, u32, usize, bool), Option<Vec<u8>>>;
-    static EXTRA: OnceLock<Mutex<ExtraCache>> = OnceLock::new();
+    static EXTRA: OnceLock<Mutex<HashMap<(&'static str, u32, usize, bool), Option<Vec<u8>>>>> =
+        OnceLock::new();
     let cache = EXTRA.get_or_init(|| Mutex::new(HashMap::new()));
     let key = (name, (point * 10.0).round() as u32, side_pt, medium);
     let side_px = side_pt * 2;
@@ -514,6 +626,7 @@ mod tests {
             Glyph::Hand,
             Glyph::ZoomOut,
             Glyph::ZoomIn,
+            Glyph::AddNote,
         ] {
             for (scale, height) in [
                 (BarScale::Standard, STANDARD_HEIGHT),

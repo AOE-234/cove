@@ -3,10 +3,10 @@
 use iced::widget::{
     Row, button, column, container, mouse_area, row, scrollable, space, stack, text,
 };
-use iced::{Center, Color, Element, Fill, Theme};
+use iced::{Center, Color, Element, Fill, Length, Theme};
 
 use super::{self as bar, BarScale, Glyph};
-use crate::ui::Icon;
+use crate::ui::{Icon, style};
 
 pub const HEIGHT: f32 = 54.;
 #[cfg(target_os = "macos")]
@@ -98,11 +98,13 @@ pub fn heading<'a, M: Clone + 'a>(
     subtitle: Element<'a, M>,
     width: f32,
     on_press: M,
+    on_drag: Option<M>,
     active: bool,
 ) -> Element<'a, M> {
     let font = bar::name_font();
-    let name = bar::fit_name(name, |s| measure(s, 15., font).ceil() + 1. <= width);
-    let label = text(name)
+    let fitted = bar::fit_name(name, |s| measure(s, 15., font).ceil() + 1. <= width);
+    let shortened = fitted != name;
+    let label = text(fitted)
         .size(15)
         .font(font)
         .wrapping(text::Wrapping::None)
@@ -113,12 +115,15 @@ pub fn heading<'a, M: Clone + 'a>(
         .padding(0)
         .style(|_, _| button::Style::default())
         .on_press(on_press);
-    let tile: Element<'a, M> = two_lines.into();
+    let tile = bar::title_drag(two_lines.into(), (!active).then_some(on_drag).flatten());
     #[cfg(target_os = "macos")]
     let tile = bar::title_tile(tile, active, SCALE);
-    #[cfg(not(target_os = "macos"))]
-    let _ = active;
-    container(tile).width(width).clip(true).into()
+    let boxed: Element<'a, M> = container(tile).width(width).clip(true).into();
+    if shortened && !active {
+        bar::hover(boxed, name.to_owned())
+    } else {
+        boxed
+    }
 }
 
 pub fn subtitle<'a, M: 'a>(label: String) -> Element<'a, M> {
@@ -162,8 +167,29 @@ pub fn field(theme: &Theme) -> container::Style {
 }
 
 pub fn menu<'a, M: Clone + 'a>(content: iced::widget::Column<'a, M>) -> Element<'a, M> {
-    container(scrollable(container(content.width(236)).padding([9, 0])).width(Fill))
-        .padding([0, 9])
+    let scroll = scrollable(container(content.width(236)).padding([9, 9]))
+        .direction(iced::widget::scrollable::Direction::Vertical(
+            iced::widget::scrollable::Scrollbar::new()
+                .width(3)
+                .scroller_width(3)
+                .margin(3),
+        ))
+        .height(Length::Shrink)
+        .width(Fill)
+        .style(|theme, status| {
+            let mut st = style::scrollbar(theme, status);
+            #[cfg(target_os = "macos")]
+            crate::pdf::window::reading_scroll::transparent(&mut st);
+            st
+        });
+    #[cfg(target_os = "macos")]
+    let body: Element<'a, M> = crate::pdf::window::reading_scroll::decorate(
+        scroll,
+        crate::pdf::window::reading_scroll::Kind::Menu,
+    );
+    #[cfg(not(target_os = "macos"))]
+    let body: Element<'a, M> = scroll.into();
+    container(body)
         .width(super::popover::MORE_WIDTH)
         .style(bar::menu_surface)
         .into()
@@ -555,7 +581,27 @@ pub fn sheet<'a, M: Clone + 'a>(
     ]
     .align_y(Center)
     .padding([8, 12]);
-    let content = scrollable(container(content).padding([4, 12])).height(Fill);
+    let scroll = scrollable(container(content).padding([4, 12]))
+        .direction(iced::widget::scrollable::Direction::Vertical(
+            iced::widget::scrollable::Scrollbar::new()
+                .width(3)
+                .scroller_width(3)
+                .margin(3),
+        ))
+        .height(Fill)
+        .style(|theme, status| {
+            let mut st = style::scrollbar(theme, status);
+            #[cfg(target_os = "macos")]
+            crate::pdf::window::reading_scroll::transparent(&mut st);
+            st
+        });
+    #[cfg(target_os = "macos")]
+    let content: Element<'a, M> = crate::pdf::window::reading_scroll::decorate(
+        scroll,
+        crate::pdf::window::reading_scroll::Kind::Menu,
+    );
+    #[cfg(not(target_os = "macos"))]
+    let content: Element<'a, M> = scroll.into();
     crate::ui::resize::on_left_edge(
         container(column![header, content])
             .width(width)

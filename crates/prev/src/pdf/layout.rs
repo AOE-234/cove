@@ -5,6 +5,9 @@ use prev_pdf::geometry::{PixelRect, Point, Size};
 
 pub const PAGE_GAP: f32 = 12.0;
 pub const MARGIN: f32 = 16.0;
+/// Tighter horizontal margin beside the sidebar and right scrollbar (leaves a 2 pt gap
+/// clear of the resting 4.5–8 pt page scrollbar while reclaiming reading width).
+pub const SIDE_MARGIN: f32 = 10.0;
 pub const TOP_MARGIN: f32 = 0.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -183,7 +186,7 @@ pub(super) fn zoom_for(
             };
             // Half a pixel short, so rounding cannot make the pages a hair
             // wider than the view, which would show a horizontal scrollbar.
-            let width_zoom = (viewport.width - 2.0 * MARGIN - gaps - FIT_SLACK).max(1.0)
+            let width_zoom = (viewport.width - 2.0 * SIDE_MARGIN - gaps - FIT_SLACK).max(1.0)
                 / points_to_pixels(1.0)
                 / widest.max(1.0);
             if fit == Fit::Width {
@@ -241,11 +244,11 @@ pub(super) fn layout_for(
     for row in &rows {
         content_width = content_width.max(row_width(row));
     }
-    let content_width = content_width.max(viewport.width - 2.0 * MARGIN);
+    let content_width = content_width.max(viewport.width - 2.0 * SIDE_MARGIN);
 
     for row in &rows {
         let height = row.iter().map(|index| scaled(*index).1).fold(0.0, f32::max);
-        let mut x = MARGIN + (content_width - row_width(row)) / 2.0;
+        let mut x = SIDE_MARGIN + (content_width - row_width(row)) / 2.0;
         for &index in row {
             let (width, page_height) = scaled(index);
             pages[index] = Some(Area {
@@ -268,7 +271,7 @@ pub(super) fn layout_for(
     Layout {
         zoom,
         pages,
-        content: Size::new(content_width + 2.0 * MARGIN, content_height),
+        content: Size::new(content_width + 2.0 * SIDE_MARGIN, content_height),
     }
 }
 
@@ -587,7 +590,7 @@ mod tests {
         );
         assert_eq!(
             layout.content.width,
-            1056.0 + 2.0 * MARGIN,
+            1056.0 + 2.0 * SIDE_MARGIN,
             "widest page plus margins"
         );
     }
@@ -599,7 +602,10 @@ mod tests {
         let width = resolve_zoom(Fit::Width, ViewMode::Continuous, &sizes, 0, viewport);
         let page = resolve_zoom(Fit::Page, ViewMode::Continuous, &sizes, 0, viewport);
         let fitted = layout(ViewMode::Continuous, &sizes, 0, width, viewport);
-        assert!((fitted.page_area(0).unwrap().width - (1000.0 - 2.0 * MARGIN)).abs() < 0.5);
+        assert!(
+            (fitted.page_area(0).unwrap().width - (1000.0 - 2.0 * SIDE_MARGIN - FIT_SLACK)).abs()
+                < 0.01
+        );
         let fitted = layout(ViewMode::Continuous, &sizes, 0, page, viewport);
         assert!(fitted.page_area(0).unwrap().height <= 800.0 - TOP_MARGIN - MARGIN + 0.5);
         assert!(page < width);

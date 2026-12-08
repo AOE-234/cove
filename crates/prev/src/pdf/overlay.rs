@@ -311,27 +311,50 @@ pub fn eraser_circle(
     );
 }
 
-pub fn eraser_object_ring(frame: &mut Frame, center: iced::Point, pressed: bool, accent: Color) {
-    let radius = 8.0;
-    if pressed {
-        frame.fill(&Path::circle(center, radius), accent.scale_alpha(0.10));
-    }
+/// Non-circle Stroke Eraser cursor (Wish #120): four diagonal arms with a clear
+/// center gap marking the exact hit point, haloed in white so it reads clearly
+/// over both light paper and dark scans. Switches to full accent over a stroke.
+pub fn eraser_object_cross(
+    frame: &mut Frame,
+    center: iced::Point,
+    hovered_target: bool,
+    pressed: bool,
+    accent: Color,
+) {
+    let (inner, outer) = if pressed { (1.0, 4.0) } else { (1.25, 4.5) };
+    let arms = Path::new(|path| {
+        for (sx, sy) in [(-1.0_f32, -1.0_f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+            path.move_to(iced::Point::new(
+                center.x + sx * inner,
+                center.y + sy * inner,
+            ));
+            path.line_to(iced::Point::new(
+                center.x + sx * outer,
+                center.y + sy * outer,
+            ));
+        }
+    });
     frame.stroke(
-        &Path::circle(center, radius),
-        Stroke::default()
-            .with_width(1.0)
-            .with_color(Color::WHITE.scale_alpha(0.90)),
-    );
-    frame.stroke(
-        &Path::circle(center, radius - 1.0),
+        &arms,
         Stroke {
-            line_dash: LineDash {
-                segments: &[3.0, 2.5],
-                offset: 0,
-            },
+            line_cap: LineCap::Round,
             ..Stroke::default()
-                .with_width(1.0)
-                .with_color(Color::from_rgba8(0x1C, 0x1E, 0x21, 0.75))
+                .with_width(3.5)
+                .with_color(Color::WHITE.scale_alpha(0.92))
+        },
+    );
+    let ink_color = if hovered_target || pressed {
+        accent
+    } else {
+        Color::from_rgba8(0x1C, 0x1E, 0x21, 0.85)
+    };
+    frame.stroke(
+        &arms,
+        Stroke {
+            line_cap: LineCap::Round,
+            ..Stroke::default()
+                .with_width(if pressed { 2.0 } else { 1.5 })
+                .with_color(ink_color)
         },
     );
 }

@@ -53,6 +53,9 @@ pub struct Settings {
         deserialize_with = "lenient_colors"
     )]
     pub colors: Option<ColorChoice>,
+    /// Light-mode surface warmth when `colors` is `Cove` (Warm Cream default or Soft Stone).
+    #[serde(default, skip_serializing_if = "CoveTone::is_default")]
+    pub cove_tone: CoveTone,
     /// The color picked for the scheme, as "#RRGGBB", used when the system
     /// accent is off or the system has none; prev's blue when unset.
     pub accent_color: Option<String>,
@@ -126,6 +129,13 @@ pub struct Settings {
         deserialize_with = "lenient_reading_bar"
     )]
     pub reading_bar: Option<ReadingBar>,
+    /// Tools on the wide full-screen PDF reading bar, by zone and name.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_full_screen_bar"
+    )]
+    pub reading_bar_full_screen: Option<FullScreenBar>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -151,11 +161,93 @@ pub struct Settings {
     #[serde(default = "default_true")]
     pub selection_pill: bool,
     /// Laser pointer color (RGB). Reading-side pointing only; never changes PDFs.
-    #[serde(default = "default_laser_color")]
+    #[serde(default = "default_laser_color", deserialize_with = "deserialize_laser_color")]
     pub laser_color: [u8; 3],
     /// Whether the laser pointer draws a fading trail (true) or a dot only (false).
     #[serde(default = "default_true")]
     pub laser_tail: bool,
+    /// How long the laser pointer trail lingers before fading out completely.
+    #[serde(default)]
+    pub laser_trail_duration: LaserTrailDuration,
+    /// Laser pointer size (scales dot radius, wake width, and trail width).
+    #[serde(default)]
+    pub laser_size: LaserSize,
+    /// Preferred Split View layout across PDF, Markdown, Photo, and SVG
+    /// (`vertical` = side by side, `horizontal` = top and bottom).
+    #[serde(default, skip_serializing_if = "SplitOrientation::is_default")]
+    pub split_orientation: SplitOrientation,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SplitOrientation {
+    #[default]
+    Vertical,
+    Horizontal,
+}
+
+impl SplitOrientation {
+    fn is_default(&self) -> bool {
+        *self == Self::Vertical
+    }
+
+    pub const fn toggled(self) -> Self {
+        match self {
+            Self::Vertical => Self::Horizontal,
+            Self::Horizontal => Self::Vertical,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LaserTrailDuration {
+    Short,
+    #[default]
+    Medium,
+    Long,
+}
+
+impl LaserTrailDuration {
+    pub const ALL: [Self; 3] = [Self::Short, Self::Medium, Self::Long];
+
+    pub const fn millis(self) -> u64 {
+        match self {
+            Self::Short => 700,
+            Self::Medium => 1500,
+            Self::Long => 3000,
+        }
+    }
+
+    pub const fn duration(self) -> std::time::Duration {
+        std::time::Duration::from_millis(self.millis())
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LaserSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl LaserSize {
+    pub const ALL: [Self; 3] = [Self::Small, Self::Medium, Self::Large];
+
+    /// Visual scale multiplier relative to the default Medium laser (`6.0 pt` dot radius).
+    pub const fn scale(self) -> f32 {
+        match self {
+            Self::Small => 0.75,
+            Self::Medium => 1.0,
+            Self::Large => 1.4,
+        }
+    }
+
+    pub const fn dot_radius(self) -> f32 {
+        6.0 * self.scale()
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -188,8 +280,20 @@ fn default_true() -> bool {
     true
 }
 
+const LEGACY_LASER_RED: [u8; 3] = [0xFF, 0x2D, 0x20];
+const NOTABILITY_LASER_RED: [u8; 3] = [0xEA, 0x33, 0x23];
+
 fn default_laser_color() -> [u8; 3] {
-    [0xFF, 0x45, 0x3A]
+    NOTABILITY_LASER_RED
+}
+
+fn deserialize_laser_color<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[u8; 3], D::Error> {
+    let rgb = <[u8; 3]>::deserialize(d)?;
+    Ok(if rgb == LEGACY_LASER_RED {
+        NOTABILITY_LASER_RED
+    } else {
+        rgb
+    })
 }
 
 impl Default for Settings {
@@ -208,6 +312,7 @@ impl Default for Settings {
             input_language: SYSTEM_LANGUAGE.to_owned(),
             system_accent: true,
             colors: None,
+            cove_tone: CoveTone::default(),
             accent_color: None,
             auto_hide_toolbar: false,
             corner_radius: DEFAULT_CORNER_RADIUS,
@@ -231,6 +336,7 @@ impl Default for Settings {
             custom_swatches: std::collections::BTreeMap::new(),
             palette_overrides: std::collections::BTreeMap::new(),
             reading_bar: None,
+            reading_bar_full_screen: None,
             markup_tools: None,
             markup_bar: None,
             markdown_text_size: 16,
@@ -239,6 +345,9 @@ impl Default for Settings {
             selection_pill: true,
             laser_color: default_laser_color(),
             laser_tail: true,
+            laser_trail_duration: LaserTrailDuration::default(),
+            laser_size: LaserSize::default(),
+            split_orientation: SplitOrientation::default(),
         }
     }
 }
@@ -257,6 +366,20 @@ pub enum ColorChoice {
     Cove,
     System,
     Custom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CoveTone {
+    #[default]
+    WarmCream,
+    SoftStone,
+}
+
+impl CoveTone {
+    fn is_default(&self) -> bool {
+        *self == Self::WarmCream
+    }
 }
 
 impl Settings {
@@ -284,6 +407,15 @@ impl Settings {
 #[serde(default, rename_all = "kebab-case")]
 pub struct ReadingBar {
     pub left: Vec<String>,
+    pub right: Vec<String>,
+}
+
+/// The wide full-screen PDF reading bar's arrangement. An absent table means standard.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct FullScreenBar {
+    pub left: Vec<String>,
+    pub middle: Vec<String>,
     pub right: Vec<String>,
 }
 
@@ -322,6 +454,35 @@ fn lenient_reading_bar<'de, D: serde::Deserializer<'de>>(
         left: names(left),
         right: names(right),
     }))
+}
+
+fn lenient_full_screen_bar<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<FullScreenBar>, D::Error> {
+    let value = Option::<toml::Value>::deserialize(deserializer)?;
+    let Some(toml::Value::Table(table)) = value else {
+        return Ok(None);
+    };
+    let (left, middle, right) = (
+        table.get("left").and_then(toml::Value::as_array),
+        table.get("middle").and_then(toml::Value::as_array),
+        table.get("right").and_then(toml::Value::as_array),
+    );
+    let names = |values: Option<&Vec<toml::Value>>| {
+        values
+            .into_iter()
+            .flatten()
+            .filter_map(toml::Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    };
+    Ok(
+        (left.is_some() || middle.is_some() || right.is_some()).then(|| FullScreenBar {
+            left: names(left),
+            middle: names(middle),
+            right: names(right),
+        }),
+    )
 }
 
 /// Whether prev asks before an agent's tool of each kind runs. Signing,
@@ -919,5 +1080,17 @@ mod markdown_preferences {
             assert_eq!(invalid.markdown_text_size, 16);
             assert!(!invalid.markdown_full_width);
         }
+    }
+
+    #[test]
+    fn migrates_legacy_laser_red_to_notability_red_and_preserves_other_colors() {
+        let legacy: Settings = toml::from_str("laser-color = [255, 45, 32]\n").unwrap();
+        assert_eq!(legacy.laser_color, [0xEA, 0x33, 0x23]);
+
+        let green: Settings = toml::from_str("laser-color = [40, 205, 65]\n").unwrap();
+        assert_eq!(green.laser_color, [0x28, 0xCD, 0x41]);
+
+        let default_settings: Settings = toml::from_str("").unwrap();
+        assert_eq!(default_settings.laser_color, [0xEA, 0x33, 0x23]);
     }
 }

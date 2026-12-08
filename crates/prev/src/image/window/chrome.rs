@@ -100,6 +100,7 @@ enum Tool {
     Fit,
     Rotate,
     Play,
+    Laser,
     Markup,
     Backdrop,
     Grid,
@@ -115,24 +116,38 @@ impl Tool {
     }
 }
 
-fn layout(width: f32, filmstrip: bool, svg: bool, animated: bool) -> (Vec<Tool>, Vec<Tool>, f32) {
+fn layout(
+    width: f32,
+    filmstrip: bool,
+    svg: bool,
+    animated: bool,
+    laser_active: bool,
+) -> (Vec<Tool>, Vec<Tool>, f32) {
     let leading = if filmstrip { doc::LEADING } else { 0. };
     let fixed = doc::TRAFFIC_LIGHT_ROOM + leading + 8. + 2. * doc::PITCH + doc::END;
     let mut tools = if svg {
-        vec![Tool::Fit, Tool::Backdrop, Tool::Grid]
+        let mut tools = vec![Tool::Fit, Tool::Backdrop, Tool::Grid];
+        if laser_active {
+            tools.push(Tool::Laser);
+        }
+        tools
     } else {
         let mut tools = vec![Tool::Fit];
         if animated {
             tools.push(Tool::Play);
         }
-        tools.extend([Tool::Rotate, Tool::Markup]);
+        tools.push(Tool::Rotate);
+        if laser_active {
+            tools.push(Tool::Laser);
+        }
+        tools.push(Tool::Markup);
         tools
     };
     let mut hidden = Vec::new();
     let hide_order: &[_] = if svg {
-        &[Tool::Grid, Tool::Fit, Tool::Backdrop]
+        &[Tool::Grid, Tool::Fit, Tool::Backdrop, Tool::Laser]
     } else {
-        &[Tool::Rotate, Tool::Fit, Tool::Play, Tool::Markup]
+        &[Tool::Rotate, Tool::Fit, Tool::Play, Tool::Markup, Tool::Laser]
     };
     let mut room = width - fixed - tools.iter().map(|tool| tool.width()).sum::<f32>();
     for tool in hide_order {
@@ -214,6 +229,7 @@ impl ImageWindow {
     pub(super) fn update_chrome(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::StartCrop => {
+                self.laser.deactivate();
                 self.overflow_open = false;
                 self.chrome.context = None;
                 if self.can_edit_current() && !self.marked() {
@@ -314,14 +330,17 @@ impl ImageWindow {
                 }
                 return Task::none();
             }
-            Message::Copied(result) => {
+            Message::Copied(file_path, result) => {
                 self.notice = result
                     .and_then(|frame| {
-                        crate::paste::copy_image(&prev_pdf::engine::Bitmap {
-                            width: frame.width,
-                            height: frame.height,
-                            pixels: frame.pixels,
-                        })
+                        crate::paste::copy_image_file(
+                            file_path.as_deref(),
+                            &prev_pdf::engine::Bitmap {
+                                width: frame.width,
+                                height: frame.height,
+                                pixels: frame.pixels,
+                            },
+                        )
                     })
                     .err();
             }
@@ -529,6 +548,39 @@ impl ImageWindow {
                 editable.then_some(Message::Edit(Edit::RotateLeft)),
                 false,
             ),
+            Tool::Laser => {
+                let tip = if self.laser.active {
+                    crate::fl!("laser-options")
+                } else {
+                    format!("{}  L", crate::fl!("laser-pointer"))
+                };
+                if hidden {
+                    return bar::boxed_glyph(
+                        Glyph::Laser,
+                        tip,
+                        Some(Message::Laser(crate::pdf::window::laser::Event::Toggle)),
+                        self.laser.active,
+                        doc::PITCH,
+                        bar::BarScale::Standard,
+                    );
+                }
+                let btn = doc::tool(
+                    Glyph::Laser,
+                    tip,
+                    Some(Message::Laser(crate::pdf::window::laser::Event::Button)),
+                    self.laser.active,
+                    doc::PITCH,
+                );
+                return popover::anchored_popover(
+                    btn,
+                    self.laser.options_open.then(|| {
+                        crate::pdf::window::laser::options_card(&self.laser).map(Message::Laser)
+                    }),
+                    popover::Placement::AnchoredCenter { width: 236. },
+                    true,
+                    Message::Laser(crate::pdf::window::laser::Event::CloseOptions),
+                );
+            }
             Tool::Markup => (
                 Glyph::Pen,
                 crate::fl!("reading-markup"),
@@ -598,9 +650,9 @@ impl ImageWindow {
 
     pub(super) fn toolbar_at(&self, width: f32) -> Element<'_, Message> {
         let svg = self.is_svg();
-        let multiple = self.items.len() > 1;
+        let multiple = self.order.len() > 1;
         let frames = self.shown().map_or(0, |shown| shown.image.frames.len());
-        let (tools, hidden, room) = layout(width, multiple, svg, frames > 1);
+        let (tools, hidden, room) = layout(width, multiple, svg, frames > 1, self.laser.active);
         let leading = multiple.then(|| {
             doc::tool(
                 Glyph::Sidebar,
@@ -619,6 +671,7 @@ impl ImageWindow {
             self.detail_line(room, frames),
             room,
             Message::Named(self.chrome.name.is_none()),
+            Some(Message::DragTitle),
             self.chrome.name.is_some(),
         );
         let name = popover::anchored_popover(
@@ -676,12 +729,12 @@ impl ImageWindow {
                 .map_or_else(String::new, |ext| ext.to_string_lossy().to_uppercase()),
         };
         let mut details = Vec::new();
-        let has_position = self.items.len() > 1;
+        let has_position = self.order.len() > 1;
         if has_position {
             details.push(crate::fl!(
                 "image-position",
                 current = (self.photo_position() + 1),
-                total = self.items.len()
+                total = self.order.len()
             ));
         }
         let declared_size = !self.is_svg()
@@ -985,7 +1038,66 @@ impl ImageWindow {
         let assistant = Message::OpenReadingAssistant;
         #[cfg(not(target_os = "macos"))]
         let assistant = Message::ToggleAssistant;
+        let split_key = crate::shortcuts::label(Action::ToggleSplitView).unwrap_or_default();
+        let split_active = !self.marked() && self.split_pane.is_some();
+        let split_row = bar::open_menu::split_view_row(
+            &self.split_menu,
+            split_active,
+            self.split_orientation,
+            &split_key,
+            true,
+            9.,
+            Message::SplitMenu,
+        );
+        let laser_active = self.laser.active;
+        let laser_row = button(
+            row![
+                container(bar::laser_icon(
+                    15,
+                    if laser_active {
+                        bar::SymbolTint::Active
+                    } else {
+                        bar::SymbolTint::Ink
+                    },
+                ))
+                .width(15)
+                .center_x(15)
+                .center_y(15),
+                text(crate::fl!("laser-pointer"))
+                    .size(12)
+                    .wrapping(text::Wrapping::None)
+                    .style(move |t| text::Style {
+                        color: Some(if laser_active {
+                            bar::accent(t)
+                        } else {
+                            bar::ink(t)
+                        }),
+                    }),
+                space().width(Fill),
+                text("L").size(10.5).style(|t| text::Style {
+                    color: Some(doc::menu_hint(t)),
+                }),
+            ]
+            .spacing(7)
+            .height(Fill)
+            .align_y(Center),
+        )
+        .width(Fill)
+        .height(26)
+        .padding([0, 7])
+        .style(move |t, status| bar::menu_row_style(t, status, laser_active))
+        .on_press(Message::Laser(crate::pdf::window::laser::Event::Toggle));
         menu = menu
+            .push(split_row)
+            .push(laser_row)
+            .push(bar::open_menu::open_file_row(
+                &self.open_menu,
+                &self.recent_files,
+                true,
+                9.,
+                Message::OpenMenu,
+            ))
+            .push(doc::divider())
             .push(doc::menu_row(
                 Icon::SmartToy,
                 crate::fl!("assistant-title"),
@@ -1191,6 +1303,9 @@ impl ImageWindow {
         } else {
             Task::none()
         };
+        let file_path = self
+            .item_matches_clean_disk_file(index)
+            .then(|| self.items[index].path.clone());
         let drawn = if let Some(svg) = self
             .item_shown(index)
             .and_then(|shown| shown.image.svg.clone())
@@ -1203,8 +1318,9 @@ impl ImageWindow {
                     svg.render(scale)
                         .map_err(|error| crate::i18n::Describe::describe(&error))
                 }),
-                |result| {
+                move |result| {
                     Message::Copied(
+                        file_path,
                         result.unwrap_or_else(|_| Err(crate::fl!("image-loading-stopped"))),
                     )
                 },
@@ -1212,7 +1328,7 @@ impl ImageWindow {
         } else if let Some(frame) = self.printed_frame_at(index) {
             Task::perform(
                 self.marked_frame(index, frame, crate::fl!("image-loading-stopped")),
-                Message::Copied,
+                move |result| Message::Copied(file_path, result),
             )
         } else {
             Task::none()

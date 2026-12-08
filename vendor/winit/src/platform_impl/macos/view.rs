@@ -662,6 +662,13 @@ declare_class!(
         #[method(otherMouseDown:)]
         fn other_mouse_down(&self, event: &NSEvent) {
             trace_scope!("otherMouseDown:");
+            let mtm = MainThreadMarker::from(self);
+            let window = self.window();
+            if !unsafe { NSApplication::sharedApplication(mtm).isActive() }
+                || !window_under_pointer(&window)
+            {
+                return;
+            }
             self.mouse_motion(event);
             self.mouse_click(event, ElementState::Pressed);
         }
@@ -748,6 +755,7 @@ declare_class!(
 
             self.begin_scroll(event, delta, None, allows_zoom);
             if self.ivars().captured.borrow().is_none() {
+                crate::platform::pinch::set_pinch_active(false);
                 crate::platform::pinch::set_wheel_zoom_allowed(allows_zoom);
             }
             self.motion(event, true);
@@ -799,6 +807,7 @@ declare_class!(
                 true,
             );
             if self.ivars().captured.borrow().is_none() {
+                crate::platform::pinch::set_pinch_active(true);
                 crate::platform::pinch::set_wheel_zoom_allowed(true);
             }
             self.motion(event, true);
@@ -850,6 +859,11 @@ declare_class!(
         fn pressure_change_with_event(&self, event: &NSEvent) {
             trace_scope!("pressureChangeWithEvent:");
 
+            if !self.window_active_for_lookup() {
+                self.cancel_force_click();
+                return;
+            }
+
             self.queue_event(WindowEvent::TouchpadPressure {
                 device_id: DEVICE_ID,
                 pressure: unsafe { event.pressure() },
@@ -867,10 +881,15 @@ declare_class!(
 
         // Three-finger tap and mouse-utility "Look Up" actions arrive via
         // `quickLookWithEvent:` on macOS; route them through the same Look Up
-        // trigger as Force Click at the event's pointer location.
+        // trigger as Force Click at the event's pointer location, but only
+        // while this app is active and this window is key and unobstructed.
         #[method(quickLookWithEvent:)]
         fn quick_look_with_event(&self, event: &NSEvent) {
             trace_scope!("quickLookWithEvent:");
+            if !self.window_active_for_lookup() {
+                self.cancel_force_click();
+                return;
+            }
             self.mouse_motion(event);
             self.force_event(ElementState::Pressed);
         }
@@ -1078,6 +1097,13 @@ impl WinitView {
         let mut gesture = self.ivars().force_click.get();
         gesture.cancel();
         self.ivars().force_click.set(gesture);
+    }
+
+    fn window_active_for_lookup(&self) -> bool {
+        let mtm = MainThreadMarker::from(self);
+        let window = self.window();
+        let active = unsafe { NSApplication::sharedApplication(mtm).isActive() };
+        active && window.isKeyWindow() && window_under_pointer(&window)
     }
 
     fn force_event(&self, state: ElementState) {
