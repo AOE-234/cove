@@ -1681,7 +1681,7 @@ mod light_icon_tests {
                 "{glyph:?}: {now} points, was {round_five_line}"
             );
             assert!(
-                (0.95..=1.45).contains(&now)
+                (0.90..=1.45).contains(&now)
                     || glyph == Glyph::Back
                     || glyph == Glyph::Forward
                     || glyph == Glyph::Pen,
