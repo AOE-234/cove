@@ -172,6 +172,7 @@ Internal crate names and the bundled executable name remain `prev`. Release buil
 
 Cove is 100% free and open source with no paywalls, accounts, or subscriptions. If Cove helps with your reading, research, or grading, optional support helps cover the **US$99/year Apple Developer membership** for signed & notarized Mac downloads:
 
+- **One-time tip on Ko-fi:** [ko-fi.com/aoe234](https://ko-fi.com/aoe234)
 - **GitHub Sponsors (0% platform fee):** [github.com/sponsors/AOE-234](https://github.com/sponsors/AOE-234)
 
 Bug reports, reproducible test cases, and pull requests are equally welcome!
