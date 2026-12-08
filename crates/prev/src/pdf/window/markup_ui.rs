@@ -9,7 +9,7 @@ mod capsules;
 #[cfg(target_os = "macos")]
 mod marking_row;
 #[cfg(target_os = "macos")]
-mod options;
+pub(super) mod options;
 pub(in crate::pdf) mod palette;
 
 use crate::ui::dir::{column, row};
@@ -130,6 +130,7 @@ pub enum Menu {
     HighlightOptions,
     TextOptions,
     NoteOptions,
+    ReadingNoteOptions,
     RedactOptions,
 }
 
@@ -326,7 +327,7 @@ fn text_run_bar<'a>() -> Element<'a, Message> {
     ]
     .spacing(2)
     .align_y(Center);
-    for (color, _) in SWATCHES.iter() {
+    for (color, _) in SWATCHES.iter().take(8) {
         bar = bar.push(component::swatch(
             Some(to_color(*color)),
             false,
@@ -422,11 +423,15 @@ impl PdfWindow {
                     self.markup_customizing = None;
                 }
                 self.markup_bar = !self.markup_bar;
+                self.reading_note_oneshot = false;
+                #[cfg(target_os = "macos")]
+                {
+                    self.note_return_pointer = None;
+                }
                 if !self.page_tools_pinned {
                     self.menu = None;
                 }
                 if self.markup_bar {
-                    self.laser.deactivate();
                     let signatures = if self.signatures.is_empty() {
                         load_signatures()
                     } else {
@@ -514,10 +519,10 @@ impl PdfWindow {
                         #[cfg(target_os = "macos")]
                         {
                             let rx = crate::color_sampler_macos::start_sample();
-                            Task::perform(
+                            return Task::perform(
                                 async move { rx.await.ok().flatten() },
                                 Message::ColorEyedropperPicked,
-                            )
+                            );
                         }
                         #[cfg(not(target_os = "macos"))]
                         {
@@ -566,6 +571,19 @@ impl PdfWindow {
                 Task::none()
             }
             Message::Edit(message) => {
+                if let EditMessage::SetTool(tool) = message {
+                    self.laser.deactivate();
+                    if let Tool::Shape(shape) = tool {
+                        self.last_shape = shape;
+                    }
+                    if tool != Tool::Note {
+                        self.reading_note_oneshot = false;
+                        #[cfg(target_os = "macos")]
+                        {
+                            self.note_return_pointer = None;
+                        }
+                    }
+                }
                 // Choosing from a menu closes it, except for styles, which
                 // stay open to try a few.
                 if matches!(
@@ -757,10 +775,10 @@ impl PdfWindow {
                         #[cfg(target_os = "macos")]
                         {
                             let rx = crate::color_sampler_macos::start_sample();
-                            Task::perform(
+                            return Task::perform(
                                 async move { rx.await.ok().flatten() },
                                 Message::ColorEyedropperPicked,
-                            )
+                            );
                         }
                         #[cfg(not(target_os = "macos"))]
                         {
@@ -1229,6 +1247,7 @@ impl PdfWindow {
             Entry::swatches(
                 SWATCHES
                     .iter()
+                    .take(8)
                     .map(|(color, _)| {
                         swatch(
                             Some(*color),
@@ -1973,7 +1992,7 @@ impl PdfWindow {
     }
 
     pub(super) fn notes_view<'a>(&'a self, viewer: &'a PdfViewer) -> Element<'a, Message> {
-        let notes: Vec<_> = self
+        let all_notes: Vec<_> = self
             .notes
             .iter()
             .flat_map(|(page, notes)| {
@@ -1983,14 +2002,20 @@ impl PdfWindow {
                     .map(move |note| (*page, note))
             })
             .collect();
-        let count = notes.len();
-        if count == 0 && self.note_folders.is_empty() {
+        let total_count = all_notes.len();
+        if total_count == 0 && self.note_folders.is_empty() {
             return component::empty_state(
                 Icon::StickyNote,
                 crate::fl!("markup-notes-empty"),
                 crate::fl!("markup-notes-empty-hint"),
             );
         }
+        let notes: Vec<_> = all_notes
+            .iter()
+            .copied()
+            .filter(|(_, note)| self.note_filter.matches(&note.kind))
+            .collect();
+        let shown_count = notes.len();
         let card = |page, annotation: &'a Annotation| {
             let id = annotation.id.clone();
             let expanded = self.expanded_notes.contains(&(page, id.clone()));
@@ -2018,6 +2043,9 @@ impl PdfWindow {
                     note.named && folder.notes.contains(&note.id) && filed.insert(note.id.as_str())
                 })
                 .collect();
+            if self.note_filter != super::NoteFilter::All && entries.is_empty() {
+                continue;
+            }
             rows = rows.push(self.note_folder_header(folder, entries.len()));
             if !folder.collapsed {
                 rows = rows.extend(entries.into_iter().map(|(page, note)| {
@@ -2034,17 +2062,150 @@ impl PdfWindow {
                 .filter(|(_, note)| !note.named || !filed.contains(note.id.as_str()))
                 .map(|(page, note)| card(page, note)),
         );
+        if shown_count == 0 && self.note_filter != super::NoteFilter::All {
+            let clear_filter = iced::widget::button(
+                container(text("Show All").size(12))
+                    .padding([4, 10])
+                    .align_y(Center),
+            )
+            .padding(0)
+            .on_press(Message::SetNoteFilter(super::NoteFilter::All))
+            .style(|theme, status| bar::choice_style(theme, status, false));
+            rows = rows.push(
+                container(
+                    column![
+                        text(format!("No {} on this PDF", self.note_filter.label().to_lowercase()))
+                            .size(12)
+                            .style(|t| text::Style {
+                                color: Some(bar::paper_hint(t)),
+                            }),
+                        clear_filter,
+                    ]
+                    .spacing(8)
+                    .align_x(Center),
+                )
+                .width(Fill)
+                .padding([24, 12])
+                .center_x(Fill),
+            );
+        }
         if let Some(target) = self.note_drop_outside_folder() {
             rows = rows.push(target);
         }
+        let filter_label = if self.note_filter == super::NoteFilter::All {
+            format!("All ({total_count})")
+        } else {
+            format!("{} ({shown_count})", self.note_filter.label())
+        };
+        let filter_trigger = iced::widget::button(
+            row![
+                text(filter_label)
+                    .size(11.5)
+                    .font(iced::Font {
+                        weight: iced::font::Weight::Medium,
+                        ..ui::font::TEXT
+                    }),
+                space::horizontal(),
+                bar::sf_symbol(
+                    "chevron.down",
+                    Icon::ExpandMore,
+                    9.5,
+                    12,
+                    true,
+                    bar::SymbolTint::Hint,
+                ),
+            ]
+            .width(Fill)
+            .height(Fill)
+            .spacing(6)
+            .align_y(Center),
+        )
+        .width(Fill)
+        .height(26)
+        .padding([0, 8])
+        .on_press(Message::ToggleNoteFilter)
+        .style(|theme, status| {
+            let s = Scheme::of(theme);
+            let bg = match status {
+                iced::widget::button::Status::Pressed => s.pressed,
+                iced::widget::button::Status::Hovered => s.hover,
+                _ => bar::field(theme),
+            };
+            iced::widget::button::Style {
+                background: Some(bg.into()),
+                text_color: bar::title(theme),
+                border: iced::border::rounded(7)
+                    .width(1.0)
+                    .color(bar::hairline(theme)),
+                ..Default::default()
+            }
+        });
+        let filter_menu = self.note_filter_open.then(|| {
+            let mut menu_col = column![].spacing(2).width(196);
+            for option in super::NoteFilter::ALL {
+                let count_for = all_notes
+                    .iter()
+                    .filter(|(_, note)| option.matches(&note.kind))
+                    .count();
+                let active = self.note_filter == option;
+                let check: Element<'_, Message> = if active {
+                    bar::sf_symbol(
+                        "checkmark",
+                        Icon::Check,
+                        11.0,
+                        14,
+                        true,
+                        bar::SymbolTint::Active,
+                    )
+                } else {
+                    space().width(14).into()
+                };
+                let item_row = iced::widget::button(
+                    row![
+                        container(check).center_x(16).center_y(16),
+                        text(option.label()).size(12.5),
+                        space::horizontal(),
+                        text(format!("{count_for}")).size(11).style(|t| text::Style {
+                            color: Some(bar::paper_hint(t)),
+                        }),
+                    ]
+                    .height(Fill)
+                    .spacing(6)
+                    .align_y(Center),
+                )
+                .width(Fill)
+                .height(28)
+                .padding([0, 8])
+                .style(move |theme, status| bar::menu_row_style(theme, status, active))
+                .on_press(Message::SetNoteFilter(option));
+                menu_col = menu_col.push(item_row);
+            }
+            container(menu_col)
+                .padding(5)
+                .style(bar::menu_surface)
+                .into()
+        });
+        let filter_bar = container(ui::popover::popover(
+            filter_trigger,
+            filter_menu,
+            Message::ToggleNoteFilter,
+        ))
+        .width(Fill)
+        .padding(iced::Padding {
+            top: 6.0,
+            right: 12.0,
+            bottom: 2.0,
+            left: 12.0,
+        });
         let list =
             self.sidebar_scroll(component::scroll(rows.padding(12).width(Fill)).height(Fill));
         column![
             sidebar_clear::header(
-                crate::fl!("markup-notes-count", count = count),
+                crate::fl!("markup-notes-count", count = total_count),
                 (!self.image_mode).then(|| self.note_folder_button()),
-                (!self.image_mode && count > 0).then_some(Message::ClearNotes)
+                (!self.image_mode && total_count > 0).then_some(Message::ClearNotes)
             ),
+            filter_bar,
             list,
         ]
         .into()
@@ -2239,46 +2400,36 @@ const NOTE_CARD_HEIGHT: f32 = 196.0;
 
 fn note_key(
     press: text_editor::KeyPress,
-    colors_open: bool,
+    _colors_open: bool,
 ) -> Option<text_editor::Binding<Message>> {
     use iced::keyboard::{Key, Modifiers, key::Named};
     use text_editor::{Binding, Status};
-    if matches!(press.status, Status::Focused { .. })
-        && (press.modifiers == Modifiers::LOGO && press.key == Key::Named(Named::Enter)
-            || press.modifiers.is_empty() && press.key == Key::Named(Named::Escape))
-    {
-        let action = if colors_open && press.key == Key::Named(Named::Escape) {
-            EditMessage::ToggleNoteColors
-        } else {
-            EditMessage::CommitText
-        };
-        return Some(Binding::Custom(edit(action)));
-    }
-    if matches!(press.status, Status::Focused { .. })
-        && press.modifiers == Modifiers::SHIFT
-        && press.key == Key::Named(Named::Tab)
-    {
-        return Some(Binding::Custom(Message::FocusNoteTitle));
+    if matches!(press.status, Status::Focused { .. }) {
+        if press.modifiers == Modifiers::LOGO && press.key == Key::Named(Named::Enter) {
+            return Some(Binding::Custom(edit(EditMessage::CommitText)));
+        }
+        if press.modifiers.is_empty() && press.key == Key::Named(Named::Escape) {
+            return Some(Binding::Custom(Message::EscapeNoteEdit));
+        }
+        if press.modifiers == Modifiers::SHIFT && press.key == Key::Named(Named::Tab) {
+            return Some(Binding::Custom(Message::FocusNoteTitle));
+        }
     }
     Binding::from_key_press(press)
 }
 
 fn note_title_key(
     press: text_editor::KeyPress,
-    colors_open: bool,
+    _colors_open: bool,
 ) -> Option<text_editor::Binding<Message>> {
     use iced::keyboard::{Key, Modifiers, key::Named};
     use text_editor::{Binding, Status};
     if matches!(press.status, Status::Focused { .. }) {
-        if (press.modifiers == Modifiers::LOGO && press.key == Key::Named(Named::Enter))
-            || (press.modifiers.is_empty() && press.key == Key::Named(Named::Escape))
-        {
-            let action = if colors_open && press.key == Key::Named(Named::Escape) {
-                EditMessage::ToggleNoteColors
-            } else {
-                EditMessage::CommitText
-            };
-            return Some(Binding::Custom(edit(action)));
+        if press.modifiers == Modifiers::LOGO && press.key == Key::Named(Named::Enter) {
+            return Some(Binding::Custom(edit(EditMessage::CommitText)));
+        }
+        if press.modifiers.is_empty() && press.key == Key::Named(Named::Escape) {
+            return Some(Binding::Custom(Message::EscapeNoteEdit));
         }
         if (press.modifiers.is_empty() && press.key == Key::Named(Named::Enter))
             || (press.modifiers.is_empty() && press.key == Key::Named(Named::Tab))
@@ -2688,7 +2839,12 @@ pub(super) fn note_entry<'a>(
             .align_y(Center),
         )
         .on_press(Message::ShowAnnotation(page, id.clone()))
-        .padding([2, 6])
+        .padding(iced::Padding {
+            top: 2.0,
+            right: 6.0,
+            bottom: 2.0,
+            left: 0.0,
+        })
         .style(move |theme, status| {
             show_chevron.set(status != iced::widget::button::Status::Active);
             let mut style = sidebar_cards::control_style(theme, status, true);

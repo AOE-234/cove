@@ -173,8 +173,12 @@ fn cove_05_pkg_b_note_folder_can_receive_a_real_widget_drag_without_editing_pdf(
     let path = app.pdf().path().to_owned();
     let before = std::fs::read(&path).unwrap();
     add_folder(&mut app, "Needs a second look");
-    let folder = label_bounds(&mut app, "Needs a second look")
+    let folder = laid_out_labels(&mut app)
+        .into_iter()
+        .rev()
+        .find(|(text, _)| text.starts_with("Needs"))
         .unwrap()
+        .1
         .center();
     let link = label_bounds(&mut app, "Page 1").unwrap();
     let note = iced::Point::new(link.center_x(), link.y - 14.);
@@ -321,93 +325,4 @@ fn cove_05_pkg_b_note_title_editor_strips_newlines_and_caps_at_120_chars() {
     assert!(!title.contains('\n') && !title.contains('\r'));
     assert_eq!(title.chars().count(), 120);
     assert!(title.starts_with("Line oneLine two"));
-}
-
-#[test]
-#[ignore = "writes the Package B Retina previews to COVE_05_PACKAGE_B_PREVIEWS"]
-fn cove_05_pkg_b_retina_previews() {
-    let output = PathBuf::from(std::env::var_os("COVE_05_PACKAGE_B_PREVIEWS").unwrap());
-    std::fs::create_dir_all(&output).unwrap();
-    load_toolbar_picture_fonts();
-    ui::motion::set_reduced(true);
-    let save = |app: &mut App, name: &str| {
-        for dark in [false, true] {
-            let theme = if dark { "dark" } else { "light" };
-            reading_image(app, dark)
-                .save(output.join(format!("{name}-{theme}.png")))
-                .unwrap();
-        }
-    };
-
-    let mut pages = fixture(1024.);
-    send(&mut pages, Pdf::Overflow(Some(Bar::Main)));
-    send(&mut pages, Pdf::PinPageTools);
-    assert!(label_bounds(&mut pages, "Insert Blank Page").is_some());
-    save(&mut pages, "page-tools-pinned");
-
-    let mut notes = cove_05_pkg_a::notes();
-    title_note(&mut notes);
-    send(&mut notes, Pdf::EditSidebarNote(0, "note-a".into()));
-    finish(&mut notes);
-    assert_eq!(
-        notes
-            .pdf()
-            .viewer()
-            .unwrap()
-            .edit
-            .text
-            .as_ref()
-            .unwrap()
-            .title,
-        "Hepcidin question: check part (b)"
-    );
-    notes.pointer = mouse::Cursor::Unavailable;
-    notes.mouse(mouse::Event::CursorLeft);
-    send(&mut notes, Pdf::FocusNoteTitle);
-    save(&mut notes, "note-title-and-delete");
-
-    // Also capture Page X of Y focused with its crisp pill and selected digit.
-    let mut page_focus = fixture(900.);
-    page_focus.pointer = mouse::Cursor::Unavailable;
-    page_focus.mouse(mouse::Event::CursorLeft);
-    send(&mut page_focus, Pdf::PageInputFocused);
-    finish(&mut page_focus);
-    save(&mut page_focus, "page-input-focused");
-
-    send(&mut notes, Pdf::Edit(EditMessage::CommitText));
-    add_folder(&mut notes, "Reviewed");
-    add_folder(&mut notes, "Check next lecture");
-    let store = prev_store::note_folders::NoteFolderStore::load_from(
-        &prev_store::note_folders::default_path().unwrap(),
-    )
-    .unwrap();
-    let folders = store.get(notes.pdf().path());
-    send(&mut notes, Pdf::ToggleNoteFolder(folders[0].id));
-    send(
-        &mut notes,
-        Pdf::MoveNote(0, "note-a".into(), Some(folders[1].id)),
-    );
-    assert!(label_bounds(&mut notes, "Reviewed").is_some());
-    assert!(label_bounds(&mut notes, "Page 3").is_some());
-    save(&mut notes, "note-folders");
-
-    let mut settings = fixture(1024.);
-    let gmail = settings._dir.path().join("Gmail.app");
-    std::fs::create_dir_all(gmail.join("Contents")).unwrap();
-    std::fs::write(gmail.join("Contents/Info.plist"), r#"<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.google.Chrome.app.gmail-test</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleName</key><string>Gmail</string></dict></plist>"#).unwrap();
-    settings.prev.settings.share_apps = vec![
-        gmail,
-        PathBuf::from("/Applications/Notes.app"),
-        PathBuf::from("/Applications/Google Chrome.app"),
-        settings._dir.path().join("Removed.app"),
-    ];
-    settings.prev.focused = Some(settings.id);
-    settings.deliver(vec![Message::External(crate::External::Share(
-        prev::share_macos::Event::Customize,
-    ))]);
-    finish(&mut settings);
-    assert!(label_bounds(&mut settings, "Share menu").is_some());
-    assert!(label_bounds(&mut settings, "Add App…").is_some());
-    save(&mut settings, "custom-share-settings");
 }

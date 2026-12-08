@@ -33,8 +33,23 @@ pub enum StripMessage {
     Select(DocId),
     Close(DocId),
     Context(DocId),
+    #[allow(dead_code)]
     New(DocId),
+    PlusHover(DocId, bool),
+    PlusMenuHover(DocId, bool),
+    PlusTogglePin(DocId),
+    PlusClose(DocId),
+    OpenRecent(DocId, std::path::PathBuf),
+    OpenFinder(DocId),
     Scroll(DocId, f32),
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum PlusMenu {
+    #[default]
+    Closed,
+    Hover,
+    Pinned,
 }
 
 #[derive(Debug, Default)]
@@ -44,6 +59,9 @@ pub(super) struct Strip {
     appeared: Option<Instant>,
     pub bounds: Cell<Option<Rectangle>>,
     pub over: Cell<bool>,
+    pub plus_menu: PlusMenu,
+    pub plus_button_over: bool,
+    pub plus_panel_over: bool,
     names: RefCell<HashMap<DocId, ShownName>>,
     pressed: Cell<Option<Press>>,
 }
@@ -192,10 +210,21 @@ fn close_at(pill: Rectangle) -> Rectangle {
     rect(pill.x + 4.0, pill.y + 4.0, 16.0, 16.0)
 }
 
-pub(super) fn view(strip: &Strip, pills: Vec<Pill>, active: usize) -> Element<'_, StripMessage> {
+pub(super) fn view(
+    strip: &Strip,
+    pills: Vec<Pill>,
+    active: usize,
+    recents: Vec<(String, std::path::PathBuf)>,
+) -> Element<'_, StripMessage> {
     container(responsive(move |size| {
         let geometry = Geometry::new(size.width, pills.len(), active, strip);
-        Element::new(Row::new(strip, pills.clone(), active, geometry))
+        Element::new(Row::new(
+            strip,
+            pills.clone(),
+            active,
+            geometry,
+            recents.clone(),
+        ))
     }))
     .width(Fill)
     .height(HEIGHT)
@@ -219,6 +248,7 @@ enum Press {
 #[derive(Default)]
 struct Pointer {
     modifiers: keyboard::Modifiers,
+    over_plus: bool,
 }
 
 struct Row<'a> {
@@ -230,7 +260,13 @@ struct Row<'a> {
 }
 
 impl<'a> Row<'a> {
-    fn new(strip: &'a Strip, pills: Vec<Pill>, active: usize, geometry: Geometry) -> Self {
+    fn new(
+        strip: &'a Strip,
+        pills: Vec<Pill>,
+        active: usize,
+        geometry: Geometry,
+        recents: Vec<(String, std::path::PathBuf)>,
+    ) -> Self {
         let mut children = Vec::with_capacity(2 * pills.len() + 1);
         for (index, pill) in pills.iter().enumerate() {
             let active = index == active;
@@ -266,11 +302,17 @@ impl<'a> Row<'a> {
             };
             children.push(Element::from(ui::bound::Bound::new(pill.doc, badge)));
         }
-        let hint = prev::shortcuts::label(prev::shortcuts::Action::NewTab).map_or_else(
-            || prev::fl!("menu-new-tab"),
-            |shortcut| prev::fl!("tab-open-tooltip", shortcut = shortcut),
+        let active_doc = pills[active].doc;
+        let plus_open = strip.plus_menu != PlusMenu::Closed;
+        let plus_menu = plus_open.then(|| plus_recents_menu(active_doc, &recents));
+        children.push(
+            ui::popover::popover(
+                symbol(false),
+                plus_menu,
+                StripMessage::PlusClose(active_doc),
+            )
+            .into(),
         );
-        children.push(bar::hover_after(symbol(false), hint, 500));
         Self {
             strip,
             geometry,
@@ -312,6 +354,141 @@ fn symbol<'a>(failed: bool) -> Element<'a, StripMessage> {
         .center_x(size)
         .center_y(size)
         .into()
+}
+
+/// Compact recents dropdown anchored beneath the Tab `+` button (appears on
+/// hover and stays pinned open when clicked, with an `"Open from Finder…"` row).
+fn plus_recents_menu<'a>(
+    doc: DocId,
+    recents: &[(String, std::path::PathBuf)],
+) -> Element<'a, StripMessage> {
+    use iced::widget::{Column, Row as IcedRow, button, mouse_area};
+    use iced::{Alignment, Padding};
+
+    let mut items = Column::new().spacing(2).width(248);
+    if !recents.is_empty() {
+        items = items.push(
+            container(
+                label("Recent Files")
+                    .size(11.0)
+                    .font(iced::Font {
+                        weight: iced::font::Weight::Semibold,
+                        ..ui::font::TEXT
+                    })
+                    .style(|t| iced::widget::text::Style {
+                        color: Some(bar::paper_hint(t)),
+                    }),
+            )
+            .padding(Padding {
+                top: 4.0,
+                right: 8.0,
+                bottom: 4.0,
+                left: 8.0,
+            }),
+        );
+        for (name, path) in recents.iter().take(7) {
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            let sf = match ext.as_str() {
+                "pdf" => "doc.richtext",
+                "md" | "markdown" | "txt" => "doc.text",
+                "svg" | "png" | "jpg" | "jpeg" | "webp" | "heic" | "gif" | "tiff" => "photo",
+                _ => "doc",
+            };
+            let display_name = bar::fit_tab_name(name, |candidate| {
+                measure(candidate, ui::font::TEXT) <= 198.0
+            });
+            let row = button(
+                IcedRow::new()
+                    .height(Fill)
+                    .spacing(8)
+                    .align_y(Alignment::Center)
+                    .push(
+                        container(bar::sf_symbol(
+                            sf,
+                            ui::Icon::Draft,
+                            13.0,
+                            16,
+                            false,
+                            bar::SymbolTint::Ink,
+                        ))
+                        .center_x(16)
+                        .center_y(16),
+                    )
+                    .push(
+                        label(display_name)
+                            .size(12.5)
+                            .shaping(text::Shaping::Advanced)
+                            .wrapping(text::Wrapping::None),
+                    ),
+            )
+            .width(Fill)
+            .height(28)
+            .padding([0, 8])
+            .style(|theme, status| bar::menu_row_style(theme, status, false))
+            .on_press(StripMessage::OpenRecent(doc, path.clone()));
+            items = items.push(row);
+        }
+        items = items.push(
+            container(space())
+                .width(Fill)
+                .height(1)
+                .padding([4, 0])
+                .style(|theme| container::Style::default().background(bar::hairline(theme))),
+        );
+    }
+
+    let finder_label = if cfg!(target_os = "macos") {
+        "Open from Finder…"
+    } else {
+        "Open File…"
+    };
+    let shortcut = prev::shortcuts::label(prev::shortcuts::Action::NewTab).unwrap_or_default();
+    let finder_row = button(
+        IcedRow::new()
+            .height(Fill)
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .push(
+                container(bar::sf_symbol(
+                    "folder",
+                    ui::Icon::FolderOpen,
+                    13.0,
+                    16,
+                    false,
+                    bar::SymbolTint::Ink,
+                ))
+                .center_x(16)
+                .center_y(16),
+            )
+            .push(label(finder_label).size(12.5))
+            .push(space::horizontal())
+            .push(label(shortcut).size(10.5).style(|t| iced::widget::text::Style {
+                color: Some(bar::paper_hint(t)),
+            })),
+    )
+    .width(Fill)
+    .height(30)
+    .padding([0, 8])
+    .style(|theme, status| bar::menu_row_style(theme, status, false))
+    .on_press(StripMessage::OpenFinder(doc));
+    items = items.push(finder_row);
+
+    let panel = container(items).padding(6).style(bar::menu_surface);
+    // Small top padding bridges the gap between `+` and the card so moving the
+    // cursor straight down from `+` into the recents list never drops hover.
+    mouse_area(container(panel).padding(Padding {
+        top: 2.0,
+        right: 6.0,
+        bottom: 0.0,
+        left: 0.0,
+    }))
+    .on_enter(StripMessage::PlusMenuHover(doc, true))
+    .on_exit(StripMessage::PlusMenuHover(doc, false))
+    .into()
 }
 
 fn measure(content: &str, font: iced::Font) -> f32 {
@@ -517,13 +694,17 @@ impl Widget<StripMessage, Theme, iced::Renderer> for Row<'_> {
         } else {
             children.by_ref().take(self.pills.len() * 2).for_each(drop);
         }
-        if hit == Some(Hit::Plus) {
+        if hit == Some(Hit::Plus) || self.strip.plus_menu != PlusMenu::Closed {
             quad(
                 renderer,
                 self.geometry.plus(at),
                 7.0,
-                bar::tab_hover(theme, held == Some(Press::Plus(self.active_doc())))
-                    .scale_alpha(opacity),
+                bar::tab_hover(
+                    theme,
+                    held == Some(Press::Plus(self.active_doc()))
+                        || self.strip.plus_menu == PlusMenu::Pinned,
+                )
+                .scale_alpha(opacity),
             );
         }
         if let Some(((widget, state), layout)) = children.next() {
@@ -574,10 +755,15 @@ impl Widget<StripMessage, Theme, iced::Renderer> for Row<'_> {
             Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
                 state.modifiers = *modifiers
             }
-            Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft)
-                if was_over || position.is_some() =>
-            {
-                shell.request_redraw();
+            Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
+                let now_plus = hit == Some(Hit::Plus);
+                if now_plus != state.over_plus {
+                    state.over_plus = now_plus;
+                    publish = Some(StripMessage::PlusHover(self.active_doc(), now_plus));
+                }
+                if was_over || position.is_some() {
+                    shell.request_redraw();
+                }
             }
             Event::Mouse(mouse::Event::WheelScrolled { delta }) if position.is_some() => {
                 let (x, y, factor) = match *delta {
@@ -629,7 +815,7 @@ impl Widget<StripMessage, Theme, iced::Renderer> for Row<'_> {
                             Some(StripMessage::Close(doc))
                         }
                         (Some(Hit::Plus), Press::Plus(doc)) if self.active_doc() == doc => {
-                            Some(StripMessage::New(doc))
+                            Some(StripMessage::PlusTogglePin(doc))
                         }
                         _ => None,
                     };

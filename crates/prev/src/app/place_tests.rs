@@ -118,6 +118,20 @@ impl Held {
     }
 }
 
+/// Loads the app's interface and reading fonts once for the whole test binary
+/// so parallel tests never mutate the global `font_system()` mid-frame.
+pub(super) fn load_test_fonts() {
+    static FONTS: std::sync::Once = std::sync::Once::new();
+    FONTS.call_once(|| {
+        let mut system = iced::advanced::graphics::text::font_system()
+            .write()
+            .unwrap();
+        for font in ui::font::files().into_iter().chain(ui::reading::fonts()) {
+            system.load_font(font);
+        }
+    });
+}
+
 impl App {
     /// Opens `name`, written by `write` into a new folder, as prev opens a
     /// file, in a window with a title bar.
@@ -145,6 +159,7 @@ impl App {
     }
 
     fn open_with(name: &str, write: impl FnOnce(&Path), load: fn(&mut App, Task<Message>)) -> Self {
+        load_test_fonts();
         super::save_tests::isolate_stores();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(name);
@@ -192,7 +207,7 @@ impl App {
         let started = Instant::now();
         // Nothing comes until the file is read.
         let mut last = None::<Instant>;
-        while last.is_none_or(|last| last.elapsed() < Duration::from_millis(700)) {
+        while last.is_none_or(|last| last.elapsed() < Duration::from_millis(200)) {
             assert!(
                 started.elapsed() < Duration::from_secs(30),
                 "the file never loaded"
@@ -591,7 +606,7 @@ fn a_press_on_a_pdf_before_full_screen_follows_no_link_after() {
             page: 0,
             point: None,
         });
-        let at = iced::Point::new(630.6667, 170.66667);
+        let at = iced::Point::new(500.6667, 170.66667);
         let link = |app: &mut App| {
             let (x, y) = app.in_view(at);
             app.pdf().viewer().unwrap().link_at(x, y)
@@ -2470,7 +2485,7 @@ fn reading_place_zoom_with_no_rounding_report() {
         }),
     ]);
     assert_eq!(app.pdf().viewer().unwrap().layout.zoom, 2.0);
-    assert_eq!(app.offset(), Vector::new(366.0, 3916.0));
+    assert_eq!(app.offset(), Vector::new(360.0, 3916.0));
     assert_eq!(printed_numbers(&app.copied()), [2]);
 }
 
@@ -2492,7 +2507,7 @@ fn reading_place_clamped_page_down_keeps_the_choice_for_zoom() {
         factor: 1.5,
         anchor: (450.0, 600.0),
     }));
-    assert_eq!(app.offset(), Vector::new(166.0, 1768.0));
+    assert_eq!(app.offset(), Vector::new(160.0, 1768.0));
     assert_eq!(printed_numbers(&app.copied()), [2]);
 }
 
@@ -3253,7 +3268,8 @@ mod display_pacing {
             &mut app.renderer,
         );
         for group in ordered_groups(samples) {
-            let allows_zoom = group.first().is_none_or(|e| e.allows_command_zoom);
+            let allows_zoom = group.first().map_or(true, |e| e.allows_command_zoom);
+            let is_pinch = group.iter().any(|e| e.is_pinch);
             let mut inputs = Vec::new();
             for event in group {
                 if let Some(input) = iced_winit::conversion::window_event(
@@ -3268,6 +3284,7 @@ mod display_pacing {
                 }
             }
             winit::platform::pinch::set_wheel_zoom_allowed(allows_zoom);
+            winit::platform::pinch::set_pinch_active(is_pinch);
             let _ = ui.update(
                 &inputs,
                 app.pointer,
@@ -3277,6 +3294,7 @@ mod display_pacing {
             );
         }
         winit::platform::pinch::set_wheel_zoom_allowed(true);
+        winit::platform::pinch::set_pinch_active(false);
         let _ = ui.update(
             std::slice::from_ref(&redraw),
             app.pointer,
@@ -3421,6 +3439,160 @@ mod display_pacing {
             assert!(queue.drain().is_empty());
         }
     }
+}
+
+/// Toggling the PDF sidebar in Fit Width changes the canvas width on the next
+/// layout pass; the reading place persisted to `places.toml` must record the
+/// post-resize zoom shown on screen rather than the stale pre-resize zoom.
+#[test]
+fn sidebar_toggle_saves_post_resize_fit_width_zoom() {
+    let mut app = App::open("links.pdf", |path| {
+        std::fs::write(path, pdf_fixtures::navigation_fixture()).unwrap()
+    });
+    app.prev.places = prev_store::places::Places::new(Some(app._dir.path().join("places.toml")));
+    let path = app.pdf().path().to_path_buf();
+    let doc = app.doc();
+    app.settle(vec![]);
+
+    let toggle = |app: &mut App, sidebar: Option<pdf_window::Sidebar>| {
+        app.deliver(vec![Message::Pdf(
+            doc,
+            pdf_window::Message::ShowSidebar(sidebar),
+        )]);
+        app.settle(vec![]);
+        app.settle(vec![]);
+        let shown = app.pdf().viewer().unwrap().layout.zoom;
+        app.prev.flush_place(doc, &path);
+        let saved = app.prev.places.get(&path).expect("saved place");
+        (shown, saved.zoom, saved.sidebar)
+    };
+
+    let (open_shown, open_saved, open_sidebar) =
+        toggle(&mut app, Some(pdf_window::Sidebar::Thumbnails));
+    assert_eq!(open_sidebar, Some(prev_store::places::SavedSidebar::Thumbnails));
+    assert!(
+        (open_shown - open_saved).abs() < 0.001,
+        "opening sidebar saved stale zoom {open_saved:.4} instead of on-screen {open_shown:.4}"
+    );
+
+    let (switch_shown, switch_saved, switch_sidebar) =
+        toggle(&mut app, Some(pdf_window::Sidebar::Bookmarks));
+    assert_eq!(switch_sidebar, Some(prev_store::places::SavedSidebar::Bookmarks));
+    assert!(
+        (switch_shown - switch_saved).abs() < 0.001,
+        "switching sidebar tab saved stale zoom {switch_saved:.4} instead of on-screen {switch_shown:.4}"
+    );
+
+    let (close_shown, close_saved, close_sidebar) = toggle(&mut app, None);
+    assert_eq!(close_sidebar, None);
+    assert!(
+        (close_shown - close_saved).abs() < 0.001,
+        "closing sidebar saved stale zoom {close_saved:.4} instead of on-screen {close_shown:.4}"
+    );
+    assert!(
+        (close_shown - open_shown).abs() > 0.05,
+        "test precondition: Fit Width zoom must actually change when toggling the sidebar ({open_shown:.4} vs {close_shown:.4})"
+    );
+}
+
+/// Switching tabs while a window is unfocused (and later refocusing or staying
+/// unfocused) must keep every stashed tab's widget focus state in sync with
+/// the window so Force Click neither stays dead after refocusing nor leaks
+/// through while unfocused.
+#[cfg(target_os = "macos")]
+#[test]
+fn background_tab_switch_syncs_window_focus_for_force_click() {
+    use iced::futures::executor::block_on;
+
+    fn find_link(app: &mut App) -> iced::Point {
+        for y in (100..760).step_by(3) {
+            for x in (40..1100).step_by(6) {
+                let p = iced::Point::new(x as f32, y as f32);
+                let (vx, vy) = app.in_view(p);
+                if app.pdf().viewer().unwrap().link_at(vx, vy).is_some() {
+                    return p;
+                }
+            }
+        }
+        panic!("no link on screen");
+    }
+
+    fn try_force_peek(app: &mut App) -> bool {
+        let force = mouse::Button::Other(winit::platform::force_click::BUTTON);
+        app.tell_pdf(PdfMessage::GoTo {
+            page: 0,
+            point: None,
+        });
+        let at = find_link(app);
+        app.pointer = mouse::Cursor::Available(at);
+        app.mouse(mouse::Event::CursorMoved { position: at });
+        let got = app.mouse(mouse::Event::ButtonPressed(force));
+        app.mouse(mouse::Event::ButtonReleased(force));
+        app.tell_pdf(PdfMessage::Unpeek);
+        kinds(&got).iter().any(|k| k.contains("Peek"))
+    }
+
+    let mut app = App::open("links.pdf", |path| {
+        std::fs::write(path, pdf_fixtures::navigation_fixture()).unwrap()
+    });
+    let first = app.doc();
+    let links = block_on(app.pdf().viewer().unwrap().handle.links(0))
+        .unwrap()
+        .unwrap();
+    app.tell_pdf(PdfMessage::LinksReady(0, links));
+    app.shortcut(Action::ActualSize);
+    assert!(try_force_peek(&mut app), "baseline Force Click must peek");
+
+    // 1. Window loses focus -> second tab opens and activates in background ->
+    //    window regains focus -> switching back to first tab must work immediately.
+    app.settle(vec![Event::Window(iced::window::Event::Unfocused)]);
+    let other = app._dir.path().join("other.pdf");
+    std::fs::write(&other, pdf_fixtures::navigation_fixture()).unwrap();
+    let (second, task) = app
+        .prev
+        .open_file_in(other, Ok(Some(FileKind::Pdf)), Some(app.id));
+    app.absorb(task);
+    app.deliver(vec![Message::Strip(
+        app.id,
+        tabs::StripMessage::Select(second),
+    )]);
+    app.settle(vec![]);
+    assert_eq!(app.doc(), second);
+    app.settle(vec![Event::Window(iced::window::Event::Focused)]);
+    app.deliver(vec![Message::Strip(
+        app.id,
+        tabs::StripMessage::Select(first),
+    )]);
+    app.settle(vec![]);
+    assert_eq!(app.doc(), first);
+    assert!(
+        try_force_peek(&mut app),
+        "Force Click on first tab must work after refocusing while on another tab"
+    );
+
+    // 2. Reverse direction: switch to second tab while focused -> window loses
+    //    focus -> switch back to first tab while still unfocused -> Force Click
+    //    must stay blocked until Focused returns.
+    app.deliver(vec![Message::Strip(
+        app.id,
+        tabs::StripMessage::Select(second),
+    )]);
+    app.settle(vec![]);
+    app.settle(vec![Event::Window(iced::window::Event::Unfocused)]);
+    app.deliver(vec![Message::Strip(
+        app.id,
+        tabs::StripMessage::Select(first),
+    )]);
+    app.settle(vec![]);
+    assert!(
+        !try_force_peek(&mut app),
+        "Force Click on stashed tab must stay blocked while window is unfocused"
+    );
+    app.settle(vec![Event::Window(iced::window::Event::Focused)]);
+    assert!(
+        try_force_peek(&mut app),
+        "Force Click must resume once window regains focus"
+    );
 }
 
 mod reading_bar_tests;

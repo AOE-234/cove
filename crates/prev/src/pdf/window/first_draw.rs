@@ -109,35 +109,42 @@ impl Widget<Message, Theme, Renderer> for Observed<'_> {
             height: viewport.height,
         };
         let viewer = self.viewer;
-        let Some(page) = viewer
-            .layout
-            .page_area(0)
-            .filter(|page| page.intersects(&view))
-        else {
+        let visible = viewer.layout.visible_pages(&view);
+        if visible.is_empty() {
             return;
-        };
-        // Match the canvas's three pixel sources. In particular, a scale
-        // change before the first draw can leave only an old zoom tile.
-        let tiles = visible_tiles(&page, &view, viewer.device_scale);
-        let painted = !tiles.is_empty()
-            && (viewer.previews.contains_key(&0)
-                || tiles
-                    .iter()
-                    .any(|tile| viewer.tile(&viewer.tile_key(0, tile)).is_some())
-                || viewer.stand_in_tiles(0).iter().any(|(pixels, scale, _)| {
-                    let device = viewer.device_scale.max(0.01);
-                    let snap = |point: f32, shift: f32| {
-                        ((point - shift) * device).round() / device + shift
-                    };
-                    let unit = viewer.render_scale() / viewer.device_scale / scale;
-                    Rectangle {
-                        x: snap(bounds.x + page.x, view.x) + pixels.x as f32 * unit,
-                        y: snap(bounds.y + page.y, view.y) + pixels.y as f32 * unit,
-                        width: pixels.width as f32 * unit,
-                        height: pixels.height as f32 * unit,
-                    }
-                    .intersects(viewport)
-                }));
+        }
+        // Match the canvas's three pixel sources across whichever page(s) the
+        // opened window actually displays (page 0 on fresh opens, or a restored
+        // reading page such as page 42 of 59).
+        let painted = visible.into_iter().any(|page_index| {
+            let Some(page) = viewer
+                .layout
+                .page_area(page_index)
+                .filter(|page| page.intersects(&view))
+            else {
+                return false;
+            };
+            let tiles = visible_tiles(&page, &view, viewer.device_scale);
+            !tiles.is_empty()
+                && (viewer.previews.contains_key(&page_index)
+                    || tiles
+                        .iter()
+                        .any(|tile| viewer.tile(&viewer.tile_key(page_index, tile)).is_some())
+                    || viewer.stand_in_tiles(page_index).iter().any(|(pixels, scale, _)| {
+                        let device = viewer.device_scale.max(0.01);
+                        let snap = |point: f32, shift: f32| {
+                            ((point - shift) * device).round() / device + shift
+                        };
+                        let unit = viewer.render_scale() / viewer.device_scale / scale;
+                        Rectangle {
+                            x: snap(bounds.x + page.x, view.x) + pixels.x as f32 * unit,
+                            y: snap(bounds.y + page.y, view.y) + pixels.y as f32 * unit,
+                            width: pixels.width as f32 * unit,
+                            height: pixels.height as f32 * unit,
+                        }
+                        .intersects(viewport)
+                    }))
+        });
         if painted && let Some(sender) = self.watch.0.borrow_mut().take() {
             let _ = sender.send(());
         }

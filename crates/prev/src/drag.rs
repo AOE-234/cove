@@ -499,6 +499,13 @@ mod tests {
 
     #[test]
     fn drag_files_keep_safe_names_and_do_not_replace_another_drag() {
+        struct CleanDrag;
+        impl Drop for CleanDrag {
+            fn drop(&mut self) {
+                clean_up();
+            }
+        }
+        let _cleanup = CleanDrag;
         assert_eq!(sanitize("page/one:two\0\n\t.pdf"), "page-one-two---.pdf");
         for invalid in ["", " ", ".", ".."] {
             assert_eq!(sanitize(invalid), "Untitled");

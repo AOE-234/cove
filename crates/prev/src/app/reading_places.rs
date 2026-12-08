@@ -37,15 +37,22 @@ impl Prev {
             .dirty_places
             .get(&doc)
             .is_some_and(|pending| pending.ticket == ticket)
-            && let Some(path) = self.pdf_mut(doc).map(|pdf| pdf.path().to_path_buf())
+            && let Some(path) = self
+                .pdf_mut(doc)
+                .map(|pdf| pdf.path().to_path_buf())
+                .or_else(|| self.markdown_mut(doc).map(|md| md.path().to_path_buf()))
         {
             self.flush_place(doc, &path);
         }
     }
 
     pub(super) fn flush_place(&mut self, doc: DocId, path: &Path) {
-        if let Some(pending) = self.dirty_places.remove(&doc)
-            && let Err(error) = self.places.remember(path, pending.place)
+        let pending_sidebar = self
+            .pdf_mut(doc)
+            .and_then(PdfWindow::take_pending_sidebar_place);
+        let queued = self.dirty_places.remove(&doc).map(|pending| pending.place);
+        if let Some(place) = pending_sidebar.or(queued)
+            && let Err(error) = self.places.remember(path, place)
         {
             eprintln!("Could not save PDF reading place: {error}");
         }
@@ -63,6 +70,11 @@ impl Prev {
         {
             if let Content::Document(Document { pdf: Some(pdf), .. }) = &mut tab.content {
                 pdf.forget_reading_place();
+            } else if let Content::Document(Document {
+                markdown: Some(md), ..
+            }) = &mut tab.content
+            {
+                md.forget_reading_place();
             }
         }
         if let Err(error) = self.places.clear() {

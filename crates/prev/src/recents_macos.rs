@@ -34,7 +34,9 @@ use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSSize, NSString, NSURL,
 use crate::menu_macos::native::{file_menu, file_url, menu_item, show_image};
 
 pub enum Event {
-    Open(PathBuf),
+    OpenInNewTab(PathBuf),
+    OpenInNewWindow(PathBuf),
+    OpenFinderInNewWindow,
     Cleared,
 }
 
@@ -42,8 +44,9 @@ type Handler = Box<dyn Fn(Event) + Send>;
 static HANDLER: Mutex<Option<Handler>> = Mutex::new(None);
 
 thread_local! {
-    /// The Open Recent menu's delegate; the menu holds it weakly.
-    static DELEGATE: RefCell<Option<Retained<RecentMenu>>> = const { RefCell::new(None) };
+    /// Delegates for File > Open in New Window and File > Open in New Tab;
+    /// each NSMenu holds its delegate weakly.
+    static DELEGATES: RefCell<Vec<Retained<RecentMenu>>> = const { RefCell::new(Vec::new()) };
 }
 
 /// How many recent files prev asks AppKit to keep, for the start window's
@@ -392,12 +395,20 @@ fn titles(paths: &[PathBuf]) -> Vec<String> {
         .collect()
 }
 
+struct RecentMenuIvars {
+    new_window: bool,
+    open_finder_label: String,
+    clear_label: String,
+    preserved_item: Option<Retained<NSMenuItem>>,
+}
+
 define_class!(
-    /// Fills File > Open Recent as it opens, and answers its items.
+    /// Fills File > Open in New Window and File > Open in New Tab hover submenus
+    /// with recent files plus Open from Finder… as each submenu opens.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "PrevRecentMenu"]
-    #[ivars = String]
+    #[ivars = RecentMenuIvars]
     struct RecentMenu;
 
     unsafe impl NSObjectProtocol for RecentMenu {}
@@ -419,8 +430,20 @@ define_class!(
                 return;
             };
             let path = url_path(&url);
+            let event = if self.ivars().new_window {
+                Event::OpenInNewWindow(path)
+            } else {
+                Event::OpenInNewTab(path)
+            };
             if let Some(handler) = &*HANDLER.lock().unwrap_or_else(|e| e.into_inner()) {
-                handler(Event::Open(path));
+                handler(event);
+            }
+        }
+
+        #[unsafe(method(openFinderInNewWindow:))]
+        fn open_finder_in_new_window(&self, _item: &NSMenuItem) {
+            if let Some(handler) = &*HANDLER.lock().unwrap_or_else(|e| e.into_inner()) {
+                handler(Event::OpenFinderInNewWindow);
             }
         }
 
@@ -435,14 +458,12 @@ define_class!(
 );
 
 impl RecentMenu {
-    /// The newest [`MENU_LIMIT`] recent files, each with its icon, then
-    /// Clear Menu, which is dimmed when there are none. Files that share a
-    /// name show their folder too, as Preview's do.
+    /// Lists the newest [`MENU_LIMIT`] recent files (with file icons and folder
+    /// disambiguation), followed by Open from Finder… (plus New Empty Window ⌘N
+    /// in the New Window submenu) and Clear Menu.
     fn fill(&self, menu: &NSMenu) {
         let mtm = self.mtm();
         menu.removeAllItems();
-        // Ensure persisted recents are re-seeded into AppKit after an update,
-        // and omit moved or deleted files so File > Open Recent never shows dead entries.
         let merged = recent_paths();
         let paths: Vec<(Retained<NSURL>, PathBuf)> = menu_entries(
             merged
@@ -473,37 +494,71 @@ impl RecentMenu {
         if !paths.is_empty() {
             menu.addItem(&NSMenuItem::separatorItem(mtm));
         }
-        let action = (!paths.is_empty()).then_some(sel!(clearRecent:));
-        let clear = menu_item(mtm, self.ivars(), action);
+        if self.ivars().new_window {
+            let finder = menu_item(
+                mtm,
+                &self.ivars().open_finder_label,
+                Some(sel!(openFinderInNewWindow:)),
+            );
+            unsafe { finder.setTarget(Some(self)) };
+            menu.addItem(&finder);
+        }
+        if let Some(preserved) = &self.ivars().preserved_item {
+            menu.addItem(preserved);
+        }
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
+        let has_recents = !paths.is_empty();
+        let action = has_recents.then_some(sel!(clearRecent:));
+        let clear = menu_item(mtm, &self.ivars().clear_label, action);
         if action.is_some() {
             unsafe { clear.setTarget(Some(self)) };
         }
+        // muda disables autoenablesItems on submenus, so explicitly disable
+        // Clear Menu whenever the displayed recents list is empty.
+        clear.setEnabled(has_recents);
         menu.addItem(&clear);
     }
 }
 
-/// Puts File > Open Recent after the item at `after` in the File menu,
-/// the menu bar's second, after the app menu. Call it after the menu bar
-/// is installed.
-pub fn install_menu(title: &str, clear: &str, after: isize) {
+/// Attaches live Recents + Open from Finder… delegates to File > Open in New Window
+/// and File > Open in New Tab, replacing the redundant standalone Open Recent menu.
+pub fn install_open_submenus(
+    new_window_title: &str,
+    new_tab_title: &str,
+    open_finder: &str,
+    clear: &str,
+) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
     let Some(file) = file_menu(mtm) else {
         return;
     };
-    let delegate: Retained<RecentMenu> = {
-        let this = RecentMenu::alloc(mtm).set_ivars(clear.to_owned());
-        unsafe { msg_send![super(this), init] }
-    };
-    let recent = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(title));
-    recent.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-    // A first fill, so the menu shows as having items before it opens.
-    delegate.fill(&recent);
-    let item = menu_item(mtm, title, None);
-    item.setSubmenu(Some(&recent));
-    file.insertItem_atIndex(&item, after + 1);
-    DELEGATE.with(|slot| *slot.borrow_mut() = Some(delegate));
+    let mut installed = Vec::with_capacity(2);
+    for (title, new_window) in [(new_window_title, true), (new_tab_title, false)] {
+        let Some(submenu) = file
+            .itemWithTitle(&NSString::from_str(title))
+            .and_then(|item| item.submenu())
+        else {
+            continue;
+        };
+        let preserved_item = (submenu.numberOfItems() > 0)
+            .then(|| submenu.itemAtIndex(0))
+            .flatten();
+        let delegate: Retained<RecentMenu> = {
+            let this = RecentMenu::alloc(mtm).set_ivars(RecentMenuIvars {
+                new_window,
+                open_finder_label: open_finder.to_owned(),
+                clear_label: clear.to_owned(),
+                preserved_item,
+            });
+            unsafe { msg_send![super(this), init] }
+        };
+        submenu.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        delegate.fill(&submenu);
+        installed.push(delegate);
+    }
+    DELEGATES.with(|slot| *slot.borrow_mut() = installed);
 }
 
 #[cfg(test)]

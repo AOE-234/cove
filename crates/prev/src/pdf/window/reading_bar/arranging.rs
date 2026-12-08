@@ -1,5 +1,7 @@
 //! The tray and the input layer above the reading column.
-use super::customize::{self, BOTTOM, Customize, HEADER, SIDE, TILE_GAP, TILE_HEIGHT, TILE_WIDTH};
+use super::customize::{
+    self, BOTTOM, Customize, FullLayout, HEADER, SIDE, TILE_GAP, TILE_HEIGHT, TILE_WIDTH, TargetBar,
+};
 use super::*;
 use iced::advanced::{
     Clipboard, Layout as WidgetLayout, Renderer as _, Shell, Widget, layout, renderer, widget::Tree,
@@ -18,7 +20,12 @@ impl PdfWindow {
             let search = self.search_dropdown(false);
             self.page_input = None;
             self.page_input_from = None;
-            self.customizing = Some(Default::default());
+            let target = if self.expanded_bar_shown.get() {
+                TargetBar::FullScreen
+            } else {
+                TargetBar::Window
+            };
+            self.customizing = Some(customize::Customizing::for_target(target));
             return Task::batch([
                 search,
                 unfocus_widget(self.page_input_id.clone()),
@@ -29,6 +36,9 @@ impl PdfWindow {
             self.customizing = None;
             return Task::none();
         }
+        let Some(target) = self.customizing.as_ref().map(|state| state.target) else {
+            return Task::none();
+        };
         let input = match &event {
             Customize::Press(_, width)
             | Customize::Move(_, width, _)
@@ -36,58 +46,119 @@ impl PdfWindow {
                 let Some(viewer) = self.viewer() else {
                     return Task::none();
                 };
-                let Some(fit) = self.arrangement_fit(viewer, *width) else {
+                let geometry = match target {
+                    TargetBar::Window => self.arrangement_fit(viewer, *width).map(|fit| {
+                        customize::geometry(
+                            *width,
+                            &fit,
+                            &self.reading_bar,
+                            self.bar_scale(),
+                            self.reading_bar_height(),
+                        )
+                    }),
+                    TargetBar::FullScreen => {
+                        self.arrangement_full_fit(viewer, *width).map(|fit| {
+                            customize::full_geometry(
+                                *width,
+                                &fit,
+                                &self.full_screen_bar,
+                                self.bar_scale(),
+                                self.reading_bar_height(),
+                            )
+                        })
+                    }
+                };
+                let Some(geometry) = geometry else {
                     self.customizing = None;
                     return Task::none();
                 };
-                Some(customize::geometry(
-                    *width,
-                    &fit,
-                    &self.reading_bar,
-                    self.bar_scale(),
-                    self.reading_bar_height(),
-                ))
+                Some(geometry)
             }
             _ => None,
         };
         let Some(state) = &mut self.customizing else {
             return Task::none();
         };
-        let changed = match event {
-            Customize::Press(point, _) => {
-                state.press(point, input.as_ref().unwrap(), &self.reading_bar);
-                None
-            }
-            Customize::Move(point, _, size) => {
-                state.moved(point, input.as_ref().unwrap(), size);
-                None
-            }
-            Customize::Release(point, _, size) => {
-                state.released(point, input.as_ref().unwrap(), size, &self.reading_bar)
-            }
-            Customize::Leave => {
-                state.left_window();
-                None
-            }
-            Customize::Key(key) => {
-                if state.drag.is_some() {
-                    None
+        match target {
+            TargetBar::Window => {
+                let changed = match event {
+                    Customize::Press(point, _) => {
+                        state.press(point, input.as_ref().unwrap(), &self.reading_bar);
+                        None
+                    }
+                    Customize::Move(point, _, size) => {
+                        state.moved(point, input.as_ref().unwrap(), size);
+                        None
+                    }
+                    Customize::Release(point, _, size) => {
+                        state.released(point, input.as_ref().unwrap(), size, &self.reading_bar)
+                    }
+                    Customize::Leave => {
+                        state.left_window();
+                        None
+                    }
+                    Customize::Key(key) => {
+                        if state.drag.is_some() {
+                            None
+                        } else {
+                            state.key(&key, &self.reading_bar)
+                        }
+                    }
+                    Customize::Reset => {
+                        state.drag = None;
+                        state.selected = None;
+                        (!self.reading_bar.is_standard()).then(Layout::standard)
+                    }
+                    Customize::Open | Customize::Done => unreachable!(),
+                };
+                if let Some(layout) = changed {
+                    self.reading_bar = layout.clone();
+                    Task::done(Message::ReadingBarChanged(layout))
                 } else {
-                    state.key(&key, &self.reading_bar)
+                    Task::none()
                 }
             }
-            Customize::Reset => {
-                state.drag = None;
-                state.selected = None;
-                (!self.reading_bar.is_standard()).then(Layout::standard)
+            TargetBar::FullScreen => {
+                let changed = match event {
+                    Customize::Press(point, _) => {
+                        state.press_full(point, input.as_ref().unwrap(), &self.full_screen_bar);
+                        None
+                    }
+                    Customize::Move(point, _, size) => {
+                        state.moved(point, input.as_ref().unwrap(), size);
+                        None
+                    }
+                    Customize::Release(point, _, size) => state.released_full(
+                        point,
+                        input.as_ref().unwrap(),
+                        size,
+                        &self.full_screen_bar,
+                    ),
+                    Customize::Leave => {
+                        state.left_window();
+                        None
+                    }
+                    Customize::Key(key) => {
+                        if state.drag.is_some() {
+                            None
+                        } else {
+                            state.key_full(&key, &self.full_screen_bar)
+                        }
+                    }
+                    Customize::Reset => {
+                        state.drag = None;
+                        state.selected = None;
+                        (!self.full_screen_bar.is_standard()).then(FullLayout::standard)
+                    }
+                    Customize::Open | Customize::Done => unreachable!(),
+                };
+                if let Some(layout) = changed {
+                    self.full_screen_bar = layout.clone();
+                    Task::done(Message::FullScreenBarChanged(layout))
+                } else {
+                    Task::none()
+                }
             }
-            Customize::Open | Customize::Done => unreachable!(),
-        };
-        if let Some(layout) = changed {
-            self.reading_bar = layout.clone();
-            Task::done(Message::ReadingBarChanged(layout))
-        } else {
-            Task::none()
         }
     }
 
@@ -99,15 +170,26 @@ impl PdfWindow {
             return space().into();
         };
         iced::widget::responsive(move |size| {
-            let geometry = self.arrangement_fit(viewer, size.width).map(|fit| {
-                customize::geometry(
-                    size.width,
-                    &fit,
-                    &self.reading_bar,
-                    self.bar_scale(),
-                    self.reading_bar_height(),
-                )
-            });
+            let geometry = match state.target {
+                TargetBar::Window => self.arrangement_fit(viewer, size.width).map(|fit| {
+                    customize::geometry(
+                        size.width,
+                        &fit,
+                        &self.reading_bar,
+                        self.bar_scale(),
+                        self.reading_bar_height(),
+                    )
+                }),
+                TargetBar::FullScreen => self.arrangement_full_fit(viewer, size.width).map(|fit| {
+                    customize::full_geometry(
+                        size.width,
+                        &fit,
+                        &self.full_screen_bar,
+                        self.bar_scale(),
+                        self.reading_bar_height(),
+                    )
+                }),
+            };
             let ghost = state.active_drag().map(|drag| {
                 let glyph = self.ordinary_glyph(viewer, drag.item);
                 let width = glyph.width_at(BarScale::Windowed) + 14.;
@@ -135,12 +217,22 @@ impl PdfWindow {
             return space().into();
         };
         iced::widget::responsive(move |size| {
-            let Some(fit) = self.arrangement_fit(viewer, size.width) else {
-                return space().into();
+            let (overflow, items) = match state.target {
+                TargetBar::Window => {
+                    let Some(fit) = self.arrangement_fit(viewer, size.width) else {
+                        return space().into();
+                    };
+                    (!fit.hidden.is_empty(), self.reading_bar.tray())
+                }
+                TargetBar::FullScreen => {
+                    let Some(fit) = self.arrangement_full_fit(viewer, size.width) else {
+                        return space().into();
+                    };
+                    (!fit.hidden.is_empty(), self.full_screen_bar.tray())
+                }
             };
             let drag = state.active_drag();
             let target = drag.is_some_and(|drag| drag.target == customize::Target::Tray);
-            let items = self.reading_bar.tray();
             let photo = BarScale::Windowed;
             let mut tiles = iced::widget::Column::new().spacing(TILE_GAP);
             if items.is_empty() {
@@ -212,7 +304,7 @@ impl PdfWindow {
             };
             container(iced::widget::column![
                 hairline(),
-                self.tray_header(size.width, target, !fit.hidden.is_empty()),
+                self.tray_header(state.target, size.width, target, overflow),
                 area,
                 hairline(),
             ])
@@ -225,17 +317,34 @@ impl PdfWindow {
         .into()
     }
 
-    fn tray_header(&self, width: f32, target: bool, overflow: bool) -> Element<'_, Message> {
-        let title = crate::fl!("toolbar-customize-title");
+    fn tray_header(
+        &self,
+        bar_target: TargetBar,
+        width: f32,
+        target: bool,
+        overflow: bool,
+    ) -> Element<'_, Message> {
+        let full_screen = bar_target == TargetBar::FullScreen;
+        let title = if full_screen {
+            crate::fl!("toolbar-customize-title-full-screen")
+        } else {
+            crate::fl!("toolbar-customize-title")
+        };
         let main = if target {
             crate::fl!("toolbar-customize-drop-hint")
+        } else if full_screen {
+            crate::fl!("toolbar-customize-full-screen-hint")
         } else {
             crate::fl!("toolbar-customize-hint")
         };
         let extra = crate::fl!("toolbar-customize-overflow-hint");
         let reset = crate::fl!("toolbar-reset");
         let done = crate::fl!("toolbar-done");
-        let reset_enabled = !self.reading_bar.is_standard();
+        let reset_enabled = if full_screen {
+            !self.full_screen_bar.is_standard()
+        } else {
+            !self.reading_bar.is_standard()
+        };
         let done_width = measure(&done, 12.5, semibold()).ceil() + 32.;
         let reset_width = measure(&reset, 12.5, ui::font::TEXT).ceil() + 20.;
         let spare = width
@@ -304,10 +413,11 @@ impl PdfWindow {
             border: iced::border::rounded(14.),
             ..Default::default()
         });
-        let reset_tip = if reset_enabled {
-            crate::fl!("toolbar-reset-tip")
-        } else {
-            crate::fl!("toolbar-reset-standard-tip")
+        let reset_tip = match (full_screen, reset_enabled) {
+            (true, true) => crate::fl!("toolbar-reset-full-screen-tip"),
+            (true, false) => crate::fl!("toolbar-reset-full-screen-standard-tip"),
+            (false, true) => crate::fl!("toolbar-reset-tip"),
+            (false, false) => crate::fl!("toolbar-reset-standard-tip"),
         };
         // Keep the buttons reachable when there is no room for the heading.
         let buttons = iced::widget::row![bar::hover(reset, reset_tip), done]

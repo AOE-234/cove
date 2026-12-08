@@ -14,24 +14,30 @@ pub const MAX_REGION_PIXELS: u64 = 12 * 1024 * 1024;
 /// Longest side allowed for explicit SVG export renders.
 pub const MAX_EXPORT_SIDE: u32 = 8192;
 
-fn demultiply_pixmap(pixmap: &tiny_skia::Pixmap) -> Vec<u8> {
-    let raw = pixmap.data();
-    let mut out = Vec::with_capacity(raw.len());
-    for chunk in raw.as_chunks::<4>().0 {
+fn demultiply_pixmap(pixmap: tiny_skia::Pixmap) -> Vec<u8> {
+    let mut data = pixmap.take();
+    for chunk in data.chunks_exact_mut(4) {
         let a = chunk[3];
         if a == 0 {
-            out.extend_from_slice(&[0, 0, 0, 0]);
-        } else if a == 255 {
-            out.extend_from_slice(chunk);
-        } else {
-            let alpha = f32::from(a) / 255.0;
-            let r = (f32::from(chunk[0]) / alpha).round().clamp(0.0, 255.0) as u8;
-            let g = (f32::from(chunk[1]) / alpha).round().clamp(0.0, 255.0) as u8;
-            let b = (f32::from(chunk[2]) / alpha).round().clamp(0.0, 255.0) as u8;
-            out.extend_from_slice(&[r, g, b, a]);
+            chunk[0] = 0;
+            chunk[1] = 0;
+            chunk[2] = 0;
+        } else if a < 255 {
+            let a32 = u32::from(a);
+            let half = a32 >> 1;
+            chunk[0] = ((u32::from(chunk[0]) * 255 + half) / a32).min(255) as u8;
+            chunk[1] = ((u32::from(chunk[1]) * 255 + half) / a32).min(255) as u8;
+            chunk[2] = ((u32::from(chunk[2]) * 255 + half) / a32).min(255) as u8;
         }
     }
-    out
+    data
+}
+
+/// Shared empty font database for path-only SVGs (such as LaTeX math) that
+/// contain no `<text>` elements, avoiding a full system-font scan.
+fn empty_fonts() -> Arc<usvg::fontdb::Database> {
+    static EMPTY: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
+    Arc::clone(EMPTY.get_or_init(|| Arc::new(usvg::fontdb::Database::new())))
 }
 
 /// System fonts, loaded once for text in SVGs.
@@ -105,21 +111,28 @@ impl Svg {
                 "SVG contains unsupported foreignObject".into(),
             ));
         }
-        let options = usvg::Options {
-            resources_dir: None,
-            fontdb: fonts(),
-            image_href_resolver: usvg::ImageHrefResolver {
-                resolve_data: Box::new(|_, _, _| None),
-                resolve_string: Box::new(|_, _| None),
-            },
-            ..usvg::Options::default()
-        };
         let parsing = usvg::roxmltree::ParsingOptions {
             allow_dtd: false,
             ..Default::default()
         };
         let document = usvg::roxmltree::Document::parse_with_options(xml, parsing)
             .map_err(|error| DecodeError::Invalid(error.to_string()))?;
+        let needs_fonts = document.descendants().any(|node| {
+            node.is_element()
+                && node
+                    .tag_name()
+                    .name()
+                    .eq_ignore_ascii_case("text")
+        });
+        let options = usvg::Options {
+            resources_dir: None,
+            fontdb: if needs_fonts { fonts() } else { empty_fonts() },
+            image_href_resolver: usvg::ImageHrefResolver {
+                resolve_data: Box::new(|_, _, _| None),
+                resolve_string: Box::new(|_, _| None),
+            },
+            ..usvg::Options::default()
+        };
         let root = document.root_element();
         let declares_size = ["width", "height"].into_iter().all(|key| {
             root.attribute(key)
@@ -183,7 +196,7 @@ impl Svg {
         Ok(Frame {
             width: pixel_width,
             height: pixel_height,
-            pixels: demultiply_pixmap(&pixmap),
+            pixels: demultiply_pixmap(pixmap),
             delay: Duration::ZERO,
         })
     }
@@ -215,7 +228,7 @@ impl Svg {
         Ok(Frame {
             width,
             height,
-            pixels: demultiply_pixmap(&pixmap),
+            pixels: demultiply_pixmap(pixmap),
             delay: Duration::ZERO,
         })
     }
@@ -256,7 +269,7 @@ impl Svg {
         Ok(Frame {
             width: target_width,
             height: target_height,
-            pixels: demultiply_pixmap(&pixmap),
+            pixels: demultiply_pixmap(pixmap),
             delay: Duration::ZERO,
         })
     }
@@ -274,7 +287,7 @@ impl Svg {
         let frame = self.render(scale).ok()?;
         let mut weighted_lum = 0.0f64;
         let mut total_alpha = 0.0f64;
-        for px in frame.pixels.as_chunks::<4>().0 {
+        for px in frame.pixels.chunks_exact(4) {
             let a = f64::from(px[3]) / 255.0;
             if a <= 0.01 {
                 continue;

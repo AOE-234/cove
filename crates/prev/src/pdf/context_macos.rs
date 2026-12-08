@@ -72,6 +72,7 @@ pub(super) enum Command {
     CopyArea,
     CropSelection,
     LookUp,
+    SearchWeb,
     Highlight,
     Underline,
     Strikethrough,
@@ -103,6 +104,7 @@ impl Command {
             Self::Copy | Self::CopyArea => crate::fl!("menu-copy"),
             Self::CropSelection => crate::fl!("pdf-context-crop-selection"),
             Self::LookUp => crate::fl!("pdf-look-up", text = excerpt(text)),
+            Self::SearchWeb => crate::fl!("pdf-search-web"),
             Self::Highlight => crate::fl!("markup-tool-highlight"),
             Self::Underline => crate::fl!("markup-style-underline"),
             Self::Strikethrough => crate::fl!("markup-style-strikethrough"),
@@ -175,6 +177,7 @@ fn entries(
     if !area && text == SelectedText::Ready {
         entries.extend([
             Item(LookUp, true),
+            Item(SearchWeb, true),
             Item(Highlight, true),
             Item(Underline, true),
             Item(Strikethrough, true),
@@ -264,6 +267,7 @@ fn word_entries(viewer: &PdfViewer, link: bool, copy_link: bool) -> (String, Vec
     let mut entries = vec![
         Item(Copy, true),
         Item(LookUp, true),
+        Item(SearchWeb, true),
         Divider,
         Item(Highlight, true),
         Item(Underline, true),
@@ -751,6 +755,7 @@ mod tests {
                 vec![
                     Item(Copy, true),
                     Item(LookUp, true),
+                    Item(SearchWeb, true),
                     Item(Highlight, true),
                     Item(Underline, true),
                     Item(Strikethrough, true),
@@ -786,6 +791,7 @@ mod tests {
                 vec![
                     Item(Copy, true),
                     Item(LookUp, true),
+                    Item(SearchWeb, true),
                     Item(Highlight, true),
                     Item(Underline, true),
                     Item(Strikethrough, true),
@@ -842,6 +848,7 @@ mod tests {
             [
                 Item(Copy, true),
                 Item(LookUp, true),
+                Item(SearchWeb, true),
                 Item(Highlight, true),
                 Item(Underline, true),
                 Item(Strikethrough, true),
@@ -881,6 +888,7 @@ mod tests {
         assert!(text.is_empty());
         assert!(entries.contains(&Item(Copy, true)));
         assert!(!entries.contains(&Item(LookUp, true)));
+        assert!(!entries.contains(&Item(SearchWeb, true)));
         assert!(!entries.contains(&Item(Highlight, true)));
     }
 
@@ -934,7 +942,7 @@ mod tests {
             for link in [false, true] {
                 let (text, entries) = page_entries(&viewer, link, false);
                 assert!(text.is_empty(), "{editor}");
-                for command in [Copy, LookUp, Highlight] {
+                for command in [Copy, LookUp, SearchWeb, Highlight] {
                     assert!(
                         !entries
                             .iter()
@@ -995,6 +1003,7 @@ mod tests {
             vec![
                 Item(Copy, true),
                 Item(LookUp, true),
+                Item(SearchWeb, true),
                 Divider,
                 Item(Highlight, true),
                 Item(Underline, true),
@@ -1007,6 +1016,7 @@ mod tests {
             vec![
                 Item(Copy, true),
                 Item(LookUp, true),
+                Item(SearchWeb, true),
                 Divider,
                 Item(Highlight, true),
                 Item(Underline, true),

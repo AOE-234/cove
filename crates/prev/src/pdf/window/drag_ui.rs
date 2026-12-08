@@ -42,9 +42,11 @@ pub struct CanvasDropHover {
 /// during a file/page drag so users can drop directly between specific pages.
 const LEFT_EDGE_SIDEBAR_TRIGGER: f32 = 56.0;
 /// Top/bottom edge band inside the thumbnails viewport that auto-scrolls the
-/// page list while dragging a file over it.
-const THUMB_DRAG_SCROLL_ZONE: f32 = 44.0;
-const THUMB_DRAG_SCROLL_STEP: f32 = 22.0;
+/// page list smoothly while dragging a file over it.
+const THUMB_DRAG_SCROLL_ZONE: f32 = 56.0;
+const THUMB_DRAG_SCROLL_MIN_STEP: f32 = 2.5;
+const THUMB_DRAG_SCROLL_MAX_STEP: f32 = 14.0;
+const THUMB_DRAG_SCROLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(14);
 
 const DROP_FOOTER_GAP: f32 = 14.0;
 const DROP_FOOTER_HEIGHT: f32 = 30.0;
@@ -160,6 +162,7 @@ impl PdfWindow {
             self.drop_hover = None;
             self.thumb_drag_y = None;
             self.thumb_scroll_target = None;
+            self.last_thumb_scroll_at = None;
             self.canvas_drop_hover = None;
             self.right_drop_card_bounds.set(iced::Rectangle::default());
             if let Some(prev) = self.drag_prev_sidebar.take() {
@@ -171,6 +174,7 @@ impl PdfWindow {
             self.drop_hover = None;
             self.thumb_drag_y = None;
             self.thumb_scroll_target = None;
+            self.last_thumb_scroll_at = None;
             self.canvas_drop_hover = None;
             return Task::none();
         }
@@ -179,7 +183,8 @@ impl PdfWindow {
         // the sidebar was closed or showing another tab.
         let left_edge_min_y = self.canvas_bounds.get().y.max(54.0);
         if self.sidebar != Some(super::Sidebar::Thumbnails)
-            && (0.0..=LEFT_EDGE_SIDEBAR_TRIGGER).contains(&x)
+            && x >= 0.0
+            && x <= LEFT_EDGE_SIDEBAR_TRIGGER
             && y >= left_edge_min_y
             && !(self.markup_bar && info.is_single_image)
         {
@@ -194,12 +199,63 @@ impl PdfWindow {
         if on_thumbs.is_some() {
             self.thumb_drag_y = Some(y);
             self.canvas_drop_hover = None;
-            return self.auto_scroll_thumbnails_for_drag(y);
+            // Rate-limit mouse-move triggered scroll steps so 120 Hz trackpad
+            // wiggles never stack multiple jumps; continuous 60 Hz subscription
+            // ticks keep scrolling smoothly even while holding the cursor still.
+            if self
+                .last_thumb_scroll_at
+                .is_none_or(|at| at.elapsed() >= THUMB_DRAG_SCROLL_INTERVAL)
+            {
+                return self.auto_scroll_thumbnails_for_drag(y);
+            }
+            return Task::none();
         }
         self.thumb_drag_y = None;
         self.thumb_scroll_target = None;
+        self.last_thumb_scroll_at = None;
         self.update_canvas_drop_hover_with_info(Some((x, y)), info);
         Task::none()
+    }
+
+    /// Velocity-proportional scroll step (in logical pt per 16 ms tick) when
+    /// hovering inside the top or bottom edge band of the thumbnails list.
+    fn thumb_drag_scroll_delta(&self, y: f32) -> f32 {
+        let bounds = self.effective_thumbnails_bounds();
+        let top_edge = bounds.y + THUMB_DRAG_SCROLL_ZONE;
+        let bottom_edge = bounds.y + bounds.height - THUMB_DRAG_SCROLL_ZONE;
+        let step = |depth: f32| {
+            let t = depth.clamp(0.0, 1.0).powf(1.4);
+            THUMB_DRAG_SCROLL_MIN_STEP
+                + (THUMB_DRAG_SCROLL_MAX_STEP - THUMB_DRAG_SCROLL_MIN_STEP) * t
+        };
+        if y < top_edge {
+            -step((top_edge - y) / THUMB_DRAG_SCROLL_ZONE)
+        } else if y > bottom_edge {
+            step((y - bottom_edge) / THUMB_DRAG_SCROLL_ZONE)
+        } else {
+            0.0
+        }
+    }
+
+    /// Whether the app should drive smooth 60 Hz auto-scroll ticks while a
+    /// dragged file hovers in the top or bottom edge zone of the sidebar.
+    pub fn wants_thumb_drag_scroll(&self) -> bool {
+        self.drop_hover.is_some()
+            && self
+                .thumb_drag_y
+                .is_some_and(|y| self.thumb_drag_scroll_delta(y).abs() > 0.0)
+    }
+
+    /// Advances smooth edge auto-scroll by one 60 Hz tick while dragging a file
+    /// near the top or bottom edge of the Pages thumbnail sidebar.
+    pub fn tick_thumb_drag_scroll(&mut self) -> Task<Message> {
+        let Some(y) = self.thumb_drag_y else {
+            return Task::none();
+        };
+        if self.drop_hover.is_none() {
+            return Task::none();
+        }
+        self.auto_scroll_thumbnails_for_drag(y)
     }
 
     /// Nudges the Pages thumbnail list up or down while a drag hovers near the
@@ -211,14 +267,12 @@ impl PdfWindow {
     /// moves, so the insertion marker and release gap always agree.
     fn auto_scroll_thumbnails_for_drag(&mut self, y: f32) -> Task<Message> {
         let bounds = self.effective_thumbnails_bounds();
-        let delta = if y < bounds.y + THUMB_DRAG_SCROLL_ZONE {
-            -THUMB_DRAG_SCROLL_STEP
-        } else if y > bounds.y + bounds.height - THUMB_DRAG_SCROLL_ZONE {
-            THUMB_DRAG_SCROLL_STEP
-        } else {
+        let delta = self.thumb_drag_scroll_delta(y);
+        if delta.abs() < 0.01 {
             self.thumb_scroll_target = None;
+            self.last_thumb_scroll_at = None;
             return Task::none();
-        };
+        }
         let Some(viewer) = self.viewer() else {
             return Task::none();
         };
@@ -236,6 +290,7 @@ impl PdfWindow {
             return Task::none();
         }
         self.thumb_scroll_target = Some(next);
+        self.last_thumb_scroll_at = Some(std::time::Instant::now());
         iced::widget::operation::scroll_to(
             self.thumbnails_id.clone(),
             iced::widget::scrollable::AbsoluteOffset {
@@ -251,6 +306,7 @@ impl PdfWindow {
         let hovered_gap = self.drop_hover.take();
         let last_thumb_y = self.thumb_drag_y.take();
         self.thumb_scroll_target = None;
+        self.last_thumb_scroll_at = None;
         let overlay_hover = self.canvas_drop_hover.take();
         let right_card = self.right_card_rect();
         self.right_drop_card_bounds.set(iced::Rectangle::default());
@@ -931,7 +987,7 @@ impl PdfWindow {
         Task::none()
     }
 
-    fn start_drag(
+    pub(super) fn start_drag(
         &mut self,
         data: Vec<(String, Vec<u8>)>,
         icon: Option<drag::Icon>,

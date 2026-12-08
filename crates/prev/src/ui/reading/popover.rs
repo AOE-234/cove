@@ -18,9 +18,17 @@ pub(crate) enum Placement {
     Name { bar_bottom: f32 },
     More { page_tools: bool },
     PageTools { left: bool, pinned: bool },
+    Submenu {
+        left: bool,
+        pinned: bool,
+        width: f32,
+        inset: f32,
+    },
     DocumentMore,
     Search,
     Context(Point),
+    /// Centered below the anchor button with a 6 pt gap and 8 pt window-edge margin.
+    AnchoredCenter { width: f32 },
 }
 
 pub(crate) const MORE_WIDTH: f32 = 254.;
@@ -33,6 +41,7 @@ pub(crate) struct NamePopover<'a, M> {
     placement: Placement,
     dismissible: bool,
     on_dismiss: M,
+    on_escape: Option<M>,
 }
 
 pub(crate) fn anchored_popover<'a, M: Clone + 'a>(
@@ -48,6 +57,25 @@ pub(crate) fn anchored_popover<'a, M: Clone + 'a>(
         placement,
         dismissible,
         on_dismiss,
+        on_escape: None,
+    })
+}
+
+pub(crate) fn anchored_popover_escape<'a, M: Clone + 'a>(
+    anchor: impl Into<Element<'a, M>>,
+    content: Option<Element<'a, M>>,
+    placement: Placement,
+    dismissible: bool,
+    on_dismiss: M,
+    on_escape: M,
+) -> Element<'a, M> {
+    Element::new(NamePopover {
+        anchor: anchor.into(),
+        content,
+        placement,
+        dismissible,
+        on_dismiss,
+        on_escape: Some(on_escape),
     })
 }
 
@@ -193,6 +221,7 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, iced::Renderer> for NamePopover<'a, M> 
             placement: self.placement,
             dismissible: self.dismissible,
             on_dismiss: self.on_dismiss.clone(),
+            on_escape: self.on_escape.clone(),
         })))
     }
 }
@@ -204,6 +233,7 @@ struct NamePopoverOverlay<'a, 'b, M> {
     placement: Placement,
     dismissible: bool,
     on_dismiss: M,
+    on_escape: Option<M>,
 }
 
 impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay<'_, '_, M> {
@@ -230,6 +260,20 @@ impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay
                     (bounds.width - MORE_WIDTH + OVERLAP).max(0.)
                 };
                 layout::Limits::new(Size::new(width, 0.), Size::new(width, bounds.height))
+            }
+            Placement::Submenu { width, .. } => {
+                let width = width.min((bounds.width - 16.).max(0.));
+                layout::Limits::new(
+                    Size::new(width, 0.),
+                    Size::new(width, (bounds.height - 16.).max(0.)),
+                )
+            }
+            Placement::AnchoredCenter { width } => {
+                let width = width.min((bounds.width - 16.).max(0.));
+                layout::Limits::new(
+                    Size::new(width, 0.),
+                    Size::new(width, (bounds.height - 66.).max(0.)),
+                )
             }
         };
         let node = self
@@ -283,6 +327,30 @@ impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay
                 };
                 Point::new(x.clamp(0., max_x), self.anchor.y.clamp(0., max_y))
             }
+            Placement::Submenu { left, inset, .. } => {
+                let x = if left {
+                    self.anchor.x - inset - size.width + OVERLAP
+                } else {
+                    self.anchor.x + self.anchor.width + inset - OVERLAP
+                };
+                Point::new(x.clamp(0., max_x), self.anchor.y.clamp(0., max_y))
+            }
+            Placement::AnchoredCenter { .. } => {
+                let inset = if bounds.width >= size.width + 16. {
+                    8.
+                } else {
+                    0.
+                };
+                let centered = self.anchor.x + (self.anchor.width - size.width) / 2.0;
+                let right_limit = (max_x - inset).max(inset);
+                let below = self.anchor.y + self.anchor.height + POPOVER_BAR_GAP;
+                let y = if below <= max_y {
+                    below
+                } else {
+                    (self.anchor.y - size.height - POPOVER_BAR_GAP).max(0.)
+                };
+                Point::new(centered.clamp(inset, right_limit), y)
+            }
         };
         node.move_to(position)
     }
@@ -322,20 +390,28 @@ impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay
         shell: &mut Shell<'_, M>,
     ) {
         let bounds = layout.bounds();
-        if let Placement::PageTools { left, pinned } = self.placement {
-            // Cover the gap only at row height so moving to an adjacent
-            // More row still dismisses a hover-open panel.
+        let submenu_flyout = match self.placement {
+            Placement::PageTools { left, pinned } | Placement::Submenu { left, pinned, .. } => {
+                Some((left, pinned))
+            }
+            _ => None,
+        };
+        if let Some((left, pinned)) = submenu_flyout {
+            // Span the full vertical overlap between the anchor row and the
+            // flyout card so moving diagonally toward any submenu row stays open.
             let bridge_x = if left {
                 bounds.x + bounds.width
             } else {
                 self.anchor.x + self.anchor.width
             };
             let other_x = if left { self.anchor.x } else { bounds.x };
+            let bridge_top = self.anchor.y.min(bounds.y);
+            let bridge_bottom = (self.anchor.y + self.anchor.height).max(bounds.y + bounds.height);
             let bridge = Rectangle {
                 x: bridge_x.min(other_x),
-                y: self.anchor.y,
+                y: bridge_top,
                 width: (other_x - bridge_x).abs(),
-                height: self.anchor.height,
+                height: (bridge_bottom - bridge_top).max(self.anchor.height),
             };
             if !pinned
                 && matches!(
@@ -349,7 +425,28 @@ impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay
                 shell.publish(self.on_dismiss.clone());
             }
             // The parent More overlay owns outside presses and Escape.
-            if !cursor.is_over(bounds) || matches!(event, Event::Keyboard(_)) {
+            // Still notify inner MouseAreas with Cursor::Unavailable on outside
+            // mouse moves so row hover state resets cleanly instead of getting
+            // stuck when returning to Open in New Tab / Open in New Window.
+            if !cursor.is_over(bounds) {
+                if matches!(
+                    event,
+                    Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft)
+                ) {
+                    self.content.as_widget_mut().update(
+                        self.tree,
+                        event,
+                        layout,
+                        Cursor::Unavailable,
+                        renderer,
+                        clipboard,
+                        shell,
+                        &bounds,
+                    );
+                }
+                return;
+            }
+            if matches!(event, Event::Keyboard(_)) {
                 return;
             }
         }
@@ -386,7 +483,12 @@ impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay
                 ..
             }) => {
                 if self.dismissible {
-                    shell.publish(self.on_dismiss.clone());
+                    let msg = self
+                        .on_escape
+                        .as_ref()
+                        .unwrap_or(&self.on_dismiss)
+                        .clone();
+                    shell.publish(msg);
                 }
                 shell.capture_event();
                 return;
@@ -421,7 +523,11 @@ impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay
             .content
             .as_widget()
             .mouse_interaction(self.tree, layout, cursor, &bounds, renderer);
-        if matches!(self.placement, Placement::PageTools { .. }) && cursor.is_over(bounds) {
+        if matches!(
+            self.placement,
+            Placement::PageTools { .. } | Placement::Submenu { .. }
+        ) && cursor.is_over(bounds)
+        {
             interaction.max(mouse::Interaction::Idle)
         } else {
             interaction

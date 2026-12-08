@@ -41,19 +41,24 @@
 #![allow(unsafe_code)]
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::ptr;
+use std::sync::{Mutex, OnceLock};
 
-use objc2::rc::Retained;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSBitmapImageFileType, NSBitmapImageRep, NSImage, NSMenu, NSMenuDelegate,
-    NSMenuItem, NSRunningApplication, NSSharingService, NSSharingServiceNameComposeEmail,
+    NSApplication, NSBitmapImageFileType, NSBitmapImageRep, NSCompositingOperation,
+    NSDeviceRGBColorSpace, NSGraphicsContext, NSImage, NSMenu, NSMenuDelegate, NSMenuItem,
+    NSRunningApplication, NSSharingService, NSSharingServiceNameComposeEmail,
     NSSharingServiceNameComposeMessage, NSSharingServiceNameSendViaAirDrop, NSWorkspace,
     NSWorkspaceOpenConfiguration,
 };
 use objc2_foundation::{
-    NSArray, NSBundle, NSDictionary, NSError, NSFileManager, NSSize, NSString, NSURL,
+    NSArray, NSBundle, NSDictionary, NSError, NSFileManager, NSPoint, NSRect, NSSize, NSString,
+    NSURL,
 };
 
 use crate::menu_macos::native::{file_menu, file_url, menu_item, show_image};
@@ -210,10 +215,10 @@ pub fn service_id(service: &NSSharingService) -> String {
     let preferred = preferred_services();
     const KNOWN: [&str; 3] = ["airdrop", "mail", "messages"];
     for (idx, known) in preferred.iter().enumerate() {
-        if **known == *service
-            && let Some(id) = KNOWN.get(idx)
-        {
-            return (*id).to_owned();
+        if **known == *service {
+            if let Some(id) = KNOWN.get(idx) {
+                return (*id).to_owned();
+            }
         }
     }
     format!("service:{}", service.title())
@@ -279,7 +284,7 @@ pub fn customizer_entries(apps: &[PathBuf], order: &[String]) -> Vec<ShareEntry>
     entries
 }
 
-pub fn order_entries<T>(entries: &mut [T], order: &[String])
+pub fn order_entries<T>(entries: &mut Vec<T>, order: &[String])
 where
     T: ShareKeyed,
 {
@@ -735,6 +740,110 @@ pub fn app_name(path: &Path) -> String {
 
 fn app_icon(path: &Path) -> Retained<NSImage> {
     NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(&path.to_string_lossy()))
+}
+
+fn app_icon_cache() -> &'static Mutex<HashMap<PathBuf, Option<iced::widget::image::Handle>>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, Option<iced::widget::image::Handle>>>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Drops any cached Retina app icon handle for `path` (e.g. when removed or re-added).
+pub fn invalidate_app_icon_cache(path: &Path) {
+    if let Ok(mut map) = app_icon_cache().lock() {
+        map.remove(path);
+    }
+}
+
+/// Rasterizes an app's macOS icon once at 40x40 px (20x20 pt at 2x Retina) and
+/// caches the RGBA `image::Handle` in memory so reordering rows never encodes
+/// 1024 px PNGs or hits disk on the main thread.
+pub fn app_icon_handle(path: &Path) -> Option<iced::widget::image::Handle> {
+    if let Some(cached) = app_icon_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(path)
+    {
+        return cached.clone();
+    }
+    let rendered = render_app_icon_rgba(path, 40);
+    app_icon_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(path.to_path_buf(), rendered.clone());
+    rendered
+}
+
+fn render_app_icon_rgba(path: &Path, side_px: usize) -> Option<iced::widget::image::Handle> {
+    autoreleasepool(|_| {
+        let icon = app_icon(path);
+        let bytes_per_row = side_px.checked_mul(4)?;
+        // SAFETY: Passing null planes lets AppKit allocate and own the RGBA buffer.
+        let rep = unsafe {
+            NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+                NSBitmapImageRep::alloc(),
+                ptr::null_mut(),
+                side_px as isize,
+                side_px as isize,
+                8,
+                4,
+                true,
+                false,
+                NSDeviceRGBColorSpace,
+                bytes_per_row as isize,
+                32,
+            )
+        }?;
+        let data = rep.bitmapData();
+        if data.is_null() {
+            return None;
+        }
+        let bpr = usize::try_from(rep.bytesPerRow()).ok()?;
+        let total = bpr.checked_mul(side_px)?;
+        // SAFETY: `rep` owns `bpr * side_px` writable bytes at `data`.
+        unsafe {
+            std::slice::from_raw_parts_mut(data, total).fill(0);
+        }
+        let side_pt = side_px as f64 / 2.0;
+        rep.setSize(NSSize::new(side_pt, side_pt));
+        let ctx = NSGraphicsContext::graphicsContextWithBitmapImageRep(&rep)?;
+        NSGraphicsContext::saveGraphicsState_class();
+        NSGraphicsContext::setCurrentContext(Some(&ctx));
+        icon.drawInRect_fromRect_operation_fraction(
+            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(side_pt, side_pt)),
+            NSRect::ZERO,
+            NSCompositingOperation::SourceOver,
+            1.0,
+        );
+        ctx.flushGraphics();
+        NSGraphicsContext::restoreGraphicsState_class();
+
+        // SAFETY: `rep` owns `bpr * side_px` initialized premultiplied RGBA bytes.
+        let raw = unsafe { std::slice::from_raw_parts(data, total) };
+        let mut rgba = Vec::with_capacity(side_px * side_px * 4);
+        for y in 0..side_px {
+            let row = &raw[y * bpr..y * bpr + side_px * 4];
+            for px in row.chunks_exact(4) {
+                let a = px[3];
+                if a == 0 {
+                    rgba.extend_from_slice(&[0, 0, 0, 0]);
+                } else if a == 255 {
+                    rgba.extend_from_slice(px);
+                } else {
+                    let a16 = u16::from(a);
+                    let unpremul = |c: u8| -> u8 {
+                        ((u16::from(c) * 255 + a16 / 2) / a16).min(255) as u8
+                    };
+                    rgba.extend_from_slice(&[unpremul(px[0]), unpremul(px[1]), unpremul(px[2]), a]);
+                }
+            }
+        }
+        Some(iced::widget::image::Handle::from_rgba(
+            side_px as u32,
+            side_px as u32,
+            rgba,
+        ))
+    })
 }
 
 pub fn app_icon_png(path: &Path) -> Option<Vec<u8>> {

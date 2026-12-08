@@ -525,8 +525,10 @@ pub enum Message {
     BarPressed,
     Tips(bool),
     CopyImage,
-    Copied(Result<Frame, String>),
+    Copied(Option<PathBuf>, Result<Frame, String>),
     CopySvg,
+    DragTitle,
+    TrashCurrent,
     Save,
     Context(Option<iced::Point>),
     FilmstripContext(Option<(usize, iced::Point)>),
@@ -585,6 +587,46 @@ pub enum Message {
     SidebarReleased,
     /// A picture from the markup was saved to join the images.
     PictureSaved(Option<PathBuf>),
+    /// Toggles same-document Photo/SVG Split View in the current orientation.
+    ToggleSplitView,
+    /// Opens Split View in the chosen orientation, or closes it if already
+    /// open in that exact orientation.
+    ToggleSplitOrientation(prev_store::settings::SplitOrientation),
+    /// Switches Split View between Side by Side (vertical) and Top & Bottom (horizontal).
+    SetSplitOrientation(prev_store::settings::SplitOrientation),
+    /// Dragging the divider between primary and split reference panes.
+    SplitResized(Drag),
+    /// Canvas events from the read-only Split View reference pane.
+    SplitCanvas(CanvasEvent),
+    /// Reading-side Notability-style Laser Pointer events (never mutates file).
+    Laser(pdf_window::laser::Event),
+    /// Periodic disk-change check for automatic live reload of clean Photos/SVGs.
+    FileChangedOnDisk,
+    /// Background reload for live file-watch completed.
+    LiveReloaded(usize, u64, Result<LoadedImage, String>),
+    /// Cascading `Open File` submenu events inside the `…` (More) menu.
+    OpenMenu(crate::ui::reading::open_menu::OpenMenuEvent),
+    /// Emitted when the user picks a recent file or Finder from `…` -> `Open File`.
+    OpenFileRequest(crate::ui::reading::open_menu::OpenRequest),
+    /// Compact `Split View` submenu events (`Side by Side` / `Top & Bottom`).
+    SplitMenu(crate::ui::reading::open_menu::SplitMenuEvent),
+}
+
+/// Read-only secondary viewport for same-document Photo/SVG Split View.
+struct SplitImagePane {
+    fit: Fit,
+    view: (f32, f32, f32, f32),
+    scroll_id: Id,
+}
+
+impl SplitImagePane {
+    fn new(width: f32, height: f32) -> Self {
+        Self {
+            fit: Fit::Fit,
+            view: (0.0, 0.0, width.max(160.0), height.max(160.0)),
+            scroll_id: Id::unique(),
+        }
+    }
 }
 
 /// An export waiting for the user to confirm a name whose extension does
@@ -712,6 +754,29 @@ pub struct ImageWindow {
     /// Locked image fraction under the pointer `(screen_anchor, fraction)` so
     /// multi-tick zooming across fit bounds never drifts away from the cursor.
     zoom_anchor: Option<((f32, f32), (f32, f32))>,
+    /// Exact Trash path returned by macOS `trashItemAtURL`, recorded only in
+    /// unit tests so tests clean up exclusively their own temporary file.
+    #[cfg(test)]
+    last_trashed_path: Option<PathBuf>,
+    /// Optional read-only secondary reference pane for Photo/SVG Split View.
+    split_pane: Option<SplitImagePane>,
+    split_orientation: prev_store::settings::SplitOrientation,
+    split_ratio: f32,
+    split_drag_start: Option<f32>,
+    split_bounds: std::cell::Cell<iced::Rectangle>,
+    /// Reading-side Notability-style Laser Pointer state (never mutates file).
+    pub laser: pdf_window::laser::LaserState,
+    /// Monotonic counter guarding background live-reload replies against stale swaps.
+    live_reload_generation: u64,
+    live_reload_in_flight: bool,
+    /// Number of open native Save dialogs spawned by Export, so background
+    /// file-watch reloads never invalidate the item's load id before Save lands.
+    export_picker_open: usize,
+    /// Number of in-flight raster/SVG exports writing from this window.
+    exports_running: usize,
+    open_menu: crate::ui::reading::open_menu::OpenMenuState,
+    split_menu: crate::ui::reading::open_menu::SplitMenuState,
+    recent_files: Vec<(String, PathBuf)>,
 }
 
 /// Uploads `handle` to the GPU, then yields the allocation that keeps it
@@ -1010,6 +1075,21 @@ impl ImageWindow {
             markup_tools: prev_store::settings::MarkupTools::default(),
             pending_scroll_to: None,
             zoom_anchor: None,
+            #[cfg(test)]
+            last_trashed_path: None,
+            split_pane: None,
+            split_orientation: prev_store::settings::SplitOrientation::default(),
+            split_ratio: 0.5,
+            split_drag_start: None,
+            split_bounds: std::cell::Cell::default(),
+            laser: pdf_window::laser::LaserState::default(),
+            live_reload_generation: 0,
+            live_reload_in_flight: false,
+            export_picker_open: 0,
+            exports_running: 0,
+            open_menu: crate::ui::reading::open_menu::OpenMenuState::default(),
+            split_menu: crate::ui::reading::open_menu::SplitMenuState::default(),
+            recent_files: Vec::new(),
         };
         let task = window.load_next();
         (window, task)
@@ -1034,6 +1114,255 @@ impl ImageWindow {
     /// Whether this window is browsing a folder discovered from a single open.
     pub fn folder_browsing(&self) -> bool {
         self.folder_browsing
+    }
+
+    pub fn split_view_active(&self) -> bool {
+        self.split_pane.is_some()
+    }
+
+    pub fn split_orientation(&self) -> prev_store::settings::SplitOrientation {
+        self.split_orientation
+    }
+
+    pub fn set_split_orientation_pref(
+        &mut self,
+        orientation: prev_store::settings::SplitOrientation,
+    ) {
+        self.split_orientation = orientation;
+    }
+
+    pub fn set_recent_files(&mut self, recents: Vec<(String, PathBuf)>) {
+        self.recent_files = recents;
+    }
+
+    pub fn set_laser_prefs(
+        &mut self,
+        color: [u8; 3],
+        tail: bool,
+        duration: prev_store::settings::LaserTrailDuration,
+        size: prev_store::settings::LaserSize,
+    ) {
+        self.laser.color = color;
+        self.laser.tail = tail;
+        self.laser.duration = duration;
+        self.laser.size = size;
+        if !tail {
+            self.laser.clear_trail();
+        }
+    }
+
+    pub fn laser_active(&self) -> bool {
+        self.laser.active
+    }
+
+    pub fn laser_wants_frames(&self) -> bool {
+        self.laser.wants_frames()
+    }
+
+    pub fn prune_laser(&mut self, now: Instant) {
+        self.laser.prune(now);
+    }
+
+    /// Whether the current Photo/SVG can safely reload from disk without
+    /// discarding any user edit, pending save/metadata change, or active dialog.
+    pub(super) fn can_live_reload_current(&self) -> bool {
+        let index = self.current;
+        let Some(item) = self.items.get(index) else {
+            return false;
+        };
+        if !self.item_decoded(index)
+            || self.item_is_early_preview(index)
+            || self.item_is_marked(index)
+            || self.saves_running.iter().any(|&(i, _)| i == index)
+            || self.pending_filmstrip_edits.iter().any(|(i, _, _)| *i == index)
+            || self.restoring.is_some_and(|(i, _)| i == index)
+            || self.save_failed
+            || self.has_unsaved_metadata()
+            || self.metadata_running > 0
+            || self.cropping
+            || self.export_dialog_open()
+            || self.export_picker_open > 0
+            || self.exports_running > 0
+            || self.pending_export.is_some()
+            || self.chrome.name.is_some()
+            || self.chrome.revert.is_some()
+            || self.close_prompt
+            || self.unsaved_prompt
+        {
+            return false;
+        }
+        #[cfg(target_os = "macos")]
+        if self.chrome.rename_target.is_some() {
+            return false;
+        }
+        if let ItemState::Loaded(shown) = &item.state
+            && let Some(editor) = shown.editor.as_ref()
+            && !editor.is_saved()
+        {
+            return false;
+        }
+        true
+    }
+
+    fn check_disk_change(&mut self) -> Task<Message> {
+        if self.live_reload_in_flight || !self.can_live_reload_current() {
+            return Task::none();
+        }
+        let index = self.current;
+        let item = &self.items[index];
+        let changed = item
+            .known_revision
+            .as_ref()
+            .is_some_and(|rev| !rev.matches(&item.path));
+        if !changed || !item.path.is_file() {
+            return Task::none();
+        }
+        self.live_reload_generation = self.live_reload_generation.wrapping_add(1).max(1);
+        let generation = self.live_reload_generation;
+        self.live_reload_in_flight = true;
+        let (path, source) = (item.path.clone(), item.source);
+        Task::perform(spawn(move || load(&path, source)), move |result| {
+            Message::LiveReloaded(
+                index,
+                generation,
+                result.unwrap_or_else(|_| Err(crate::fl!("image-loading-stopped"))),
+            )
+        })
+    }
+
+    fn finish_live_reload(
+        &mut self,
+        index: usize,
+        generation: u64,
+        result: Result<LoadedImage, String>,
+    ) -> Task<Message> {
+        if generation != self.live_reload_generation {
+            return Task::none();
+        }
+        self.live_reload_in_flight = false;
+        if index != self.current || !self.can_live_reload_current() {
+            return Task::none();
+        }
+        let Ok(mut image) = result else {
+            return Task::none();
+        };
+        let mut reduced = Task::none();
+        let Some(item) = self.items.get_mut(index) else {
+            return Task::none();
+        };
+        item.thumbnail = Some(image.thumbnail.clone());
+        item.thumbnail_early = false;
+        item.size = Some((image.width, image.height));
+        item.known_revision = image.revision.clone();
+        let load_id = next_load();
+        item.load = load_id;
+        let copy = image.reduced.take();
+        let mut shown = Box::new(Shown::new(image));
+        if let Some((level, handle)) = copy {
+            shown.reduced = Some((level, handle.clone()));
+            shown.levels_pending.insert(level);
+            reduced = allocate(handle, move |allocation| {
+                Message::LevelAllocated(index, load_id, 0, level, allocation)
+            });
+        }
+        item.state = ItemState::Loaded(shown);
+        item.early = None;
+        self.frame = 0;
+        self.next_frame = None;
+        Task::batch([reduced, self.schedule(), self.restart_animation()])
+    }
+
+    fn open_split_view(
+        &mut self,
+        orientation: prev_store::settings::SplitOrientation,
+    ) -> Task<Message> {
+        self.overflow_open = false;
+        self.chrome.context = None;
+        self.split_orientation = orientation;
+        if self.split_pane.is_none() {
+            let w = match orientation {
+                prev_store::settings::SplitOrientation::Vertical => {
+                    (self.view.2 * (1.0 - self.split_ratio)).max(160.0)
+                }
+                prev_store::settings::SplitOrientation::Horizontal => self.view.2.max(160.0),
+            };
+            let h = match orientation {
+                prev_store::settings::SplitOrientation::Vertical => self.view.3.max(160.0),
+                prev_store::settings::SplitOrientation::Horizontal => {
+                    (self.view.3 * (1.0 - self.split_ratio)).max(160.0)
+                }
+            };
+            self.split_pane = Some(SplitImagePane::new(w, h));
+        }
+        Task::none()
+    }
+
+    fn toggle_split_view(&mut self) -> Task<Message> {
+        self.overflow_open = false;
+        self.chrome.context = None;
+        if self.split_pane.is_some() {
+            self.split_pane = None;
+            self.split_drag_start = None;
+            return Task::none();
+        }
+        self.open_split_view(self.split_orientation)
+    }
+
+    fn split_canvas_event(&mut self, event: CanvasEvent) -> Task<Message> {
+        let Some((w, h)) = self
+            .items
+            .get(self.current)
+            .and_then(|item| item.size)
+            .or_else(|| self.last_shown.as_ref().map(|(_, s)| *s))
+        else {
+            return Task::none();
+        };
+        let size = (w as f32, h as f32);
+        let Some(pane) = self.split_pane.as_mut() else {
+            return Task::none();
+        };
+        match event {
+            CanvasEvent::ViewChanged {
+                x,
+                y,
+                width,
+                height,
+            } => {
+                pane.view = (x, y, width, height);
+                Task::none()
+            }
+            CanvasEvent::ZoomBy { factor, anchor } => {
+                let current_zoom = view::resolve_zoom(pane.fit, size, (pane.view.2, pane.view.3));
+                let next_zoom = (current_zoom * factor).clamp(view::MIN_ZOOM, view::MAX_ZOOM);
+                let old_place = view::place(size, current_zoom, (pane.view.2, pane.view.3));
+                let new_place = view::place(size, next_zoom, (pane.view.2, pane.view.3));
+                let frac = view::image_fraction(
+                    &old_place,
+                    pane.view.0 + anchor.0,
+                    pane.view.1 + anchor.1,
+                );
+                pane.fit = Fit::Zoom(next_zoom);
+                let content_pt = view::fraction_to_content(&new_place, frac);
+                let max_x = (new_place.content.0 - pane.view.2).max(0.0);
+                let max_y = (new_place.content.1 - pane.view.3).max(0.0);
+                let target_x = (content_pt.0 - anchor.0).clamp(0.0, max_x);
+                let target_y = (content_pt.1 - anchor.1).clamp(0.0, max_y);
+                pane.view.0 = target_x;
+                pane.view.1 = target_y;
+                operation::scroll_to(
+                    pane.scroll_id.clone(),
+                    scrollable::AbsoluteOffset {
+                        x: Some(target_x),
+                        y: Some(target_y),
+                    },
+                )
+            }
+            CanvasEvent::Pan { dx, dy } => operation::scroll_by(
+                pane.scroll_id.clone(),
+                scrollable::AbsoluteOffset { x: dx, y: dy },
+            ),
+            CanvasEvent::Selection(_) | CanvasEvent::Tick(_) => Task::none(),
+        }
     }
 
     /// Paths explicitly opened or visited by the user, excluding unvisited
@@ -1077,7 +1406,7 @@ impl ImageWindow {
     }
 
     pub fn paths(&self) -> impl Iterator<Item = &Path> {
-        self.items.iter().map(|item| item.path.as_path())
+        self.order.iter().map(|&index| self.items[index].path.as_path())
     }
 
     /// The image shown, for agents: where it is in the window, its size,
@@ -1105,7 +1434,7 @@ impl ImageWindow {
         };
         Some(ShownImage {
             index: self.current,
-            count: self.items.len(),
+            count: self.order.len(),
             width,
             height,
             frames: shown.image.frames.len().max(1),
@@ -1465,7 +1794,7 @@ impl ImageWindow {
     /// and behind in the direction of travel so arrow-key switches draw crisp
     /// on the very first frame.
     fn prefetch_fitted(&mut self) -> Task<Message> {
-        if self.items.len() <= 1 {
+        if self.order.len() <= 1 {
             return Task::none();
         }
         let neighbors = self.fitted_neighbors();
@@ -2137,7 +2466,107 @@ impl ImageWindow {
                 self.sidebar_released();
                 Task::none()
             }
+            Message::DragTitle => {
+                if self.chrome.name.is_none()
+                    && let Some(item) = self.items.get(self.current)
+                    && item.path.exists()
+                {
+                    if !self.item_matches_clean_disk_file(self.current) {
+                        self.notice = Some(
+                            "Finish saving edits or wait for this photo to load before dragging its file."
+                                .into(),
+                        );
+                    } else {
+                        let icon = item.thumbnail.as_ref().and_then(crate::drag::icon_from_handle);
+                        if crate::drag::start(crate::drag::file_data(&item.path), icon, false) {
+                            self.drag_started = true;
+                        } else {
+                            self.notice = Some(crate::fl!("image-drag-failed"));
+                        }
+                    }
+                }
+                Task::none()
+            }
+            Message::TrashCurrent => self.trash_current(),
             Message::PictureSaved(path) => self.picture_saved(path),
+            Message::ToggleSplitView => self.toggle_split_view(),
+            Message::ToggleSplitOrientation(orientation) => {
+                if self.split_pane.is_some() && self.split_orientation == orientation {
+                    self.toggle_split_view()
+                } else {
+                    self.open_split_view(orientation)
+                }
+            }
+            Message::SetSplitOrientation(orientation) => {
+                self.split_orientation = orientation;
+                Task::none()
+            }
+            Message::SplitResized(drag) => {
+                match drag {
+                    Drag::Started => {
+                        self.split_drag_start = Some(self.split_ratio);
+                    }
+                    Drag::Moved(delta) => {
+                        let start = self.split_drag_start.unwrap_or(self.split_ratio);
+                        let bounds = self.split_bounds.get();
+                        let total = match self.split_orientation {
+                            prev_store::settings::SplitOrientation::Vertical => {
+                                bounds.width.max(400.0)
+                            }
+                            prev_store::settings::SplitOrientation::Horizontal => {
+                                bounds.height.max(300.0)
+                            }
+                        };
+                        self.split_ratio = (start + delta / total).clamp(0.25, 0.75);
+                    }
+                    Drag::Ended => {
+                        self.split_drag_start = None;
+                    }
+                }
+                Task::none()
+            }
+            Message::SplitCanvas(event) => self.split_canvas_event(event),
+            Message::Laser(event) => {
+                self.overflow_open = false;
+                self.open_menu.close();
+                self.split_menu.close();
+                self.chrome.context = None;
+                self.laser.apply(event);
+                Task::none()
+            }
+            Message::OpenMenu(event) => {
+                if !matches!(
+                    event,
+                    crate::ui::reading::open_menu::OpenMenuEvent::LeaveRoot
+                        | crate::ui::reading::open_menu::OpenMenuEvent::LeaveTarget(_)
+                ) {
+                    self.split_menu.close();
+                }
+                if let Some(request) = self.open_menu.apply(event) {
+                    self.overflow_open = false;
+                    self.split_menu.close();
+                    return Task::done(Message::OpenFileRequest(request));
+                }
+                Task::none()
+            }
+            Message::OpenFileRequest(_) => Task::none(),
+            Message::SplitMenu(event) => {
+                if !matches!(event, crate::ui::reading::open_menu::SplitMenuEvent::Leave) {
+                    self.open_menu.close();
+                }
+                if self.marked() {
+                    self.split_menu.close();
+                    return Task::none();
+                }
+                if let Some(orientation) = self.split_menu.apply(event) {
+                    return self.update(Message::ToggleSplitOrientation(orientation));
+                }
+                Task::none()
+            }
+            Message::FileChangedOnDisk => self.check_disk_change(),
+            Message::LiveReloaded(index, generation, result) => {
+                self.finish_live_reload(index, generation, result)
+            }
             Message::Edit(edit) => {
                 self.chrome.context = None;
                 self.chrome.filmstrip_context = None;
@@ -2282,7 +2711,7 @@ impl ImageWindow {
             | Message::Named(_)
             | Message::Tips(_)
             | Message::CopyImage
-            | Message::Copied(_)
+            | Message::Copied(_, _)
             | Message::CopySvg
             | Message::Save
             | Message::Context(_)
@@ -2443,6 +2872,8 @@ impl ImageWindow {
                 self.chrome.name = None;
                 self.chrome.context = None;
                 self.overflow_open = !self.overflow_open;
+                self.open_menu.close();
+                self.split_menu.close();
                 Task::none()
             }
             Message::ExportMenu(open) => {
@@ -2462,6 +2893,8 @@ impl ImageWindow {
             }
             Message::CloseOverflow => {
                 self.overflow_open = false;
+                self.open_menu.close();
+                self.split_menu.close();
                 Task::none()
             }
             Message::SidebarResized(drag) => {
@@ -2481,6 +2914,7 @@ impl ImageWindow {
                 self.export()
             }
             Message::ExportTargetFor(index, load, result) => {
+                self.export_picker_open = self.export_picker_open.saturating_sub(1);
                 if index != self.current || self.items[index].load != load {
                     return Task::none();
                 }
@@ -2621,6 +3055,7 @@ impl ImageWindow {
                 Task::none()
             }
             Message::Exported(index, generation, result) => {
+                self.exports_running = self.exports_running.saturating_sub(1);
                 self.exported(index, generation, result);
                 Task::none()
             }
@@ -2674,13 +3109,46 @@ impl ImageWindow {
                 self.items[index].size = None;
             }
         }
-        self.fit = Fit::Fit;
+        // Preserve user zoom across folder browsing instead of resetting to Fit.
         self.pending_scroll_to = None;
         self.zoom_anchor = None;
+        let clamp_view = if self.fit != Fit::Fit {
+            if let Some(placement) = self.placement() {
+                let x = self
+                    .view
+                    .0
+                    .clamp(0.0, (placement.content.0 - self.view.2).max(0.0));
+                let y = self
+                    .view
+                    .1
+                    .clamp(0.0, (placement.content.1 - self.view.3).max(0.0));
+                self.view.0 = x;
+                self.view.1 = y;
+                operation::scroll_to(
+                    self.canvas_id.clone(),
+                    scrollable::AbsoluteOffset {
+                        x: Some(x),
+                        y: Some(y),
+                    },
+                )
+            } else {
+                self.view.0 = 0.0;
+                self.view.1 = 0.0;
+                operation::scroll_to(
+                    self.canvas_id.clone(),
+                    scrollable::AbsoluteOffset {
+                        x: Some(0.0),
+                        y: Some(0.0),
+                    },
+                )
+            }
+        } else {
+            Task::none()
+        };
         let frames = self.restart_animation();
         // Sidebar entries share one height, so scrolling proportionally keeps
         // the current one fully in view.
-        let fraction = self.photo_position() as f32 / (self.items.len() - 1).max(1) as f32;
+        let fraction = self.photo_position() as f32 / (self.order.len().saturating_sub(1)).max(1) as f32;
         let follow = operation::snap_to(
             self.sidebar_id.clone(),
             scrollable::RelativeOffset {
@@ -2690,6 +3158,7 @@ impl ImageWindow {
         );
         Task::batch([
             commit,
+            clamp_view,
             self.load_next(),
             self.schedule(),
             follow,
@@ -3658,6 +4127,13 @@ impl ImageWindow {
         });
         let index = self.current;
         let load = self.items[index].load;
+        self.export_picker_open += 1;
+        // Cancel any in-flight live reload so it cannot race with the native
+        // save picker and replace `item.load` before Save returns.
+        if self.live_reload_in_flight {
+            self.live_reload_generation = self.live_reload_generation.wrapping_add(1).max(1);
+            self.live_reload_in_flight = false;
+        }
         Task::perform(
             dialog::save_file_with_menus(crate::fl!("export-title"), name, folder, Vec::new()),
             move |result| Message::ExportTargetFor(index, load, result),
@@ -3683,9 +4159,11 @@ impl ImageWindow {
                     "Choose a different file name so your SVG file is not replaced by an image."
                         .to_owned();
                 self.notice = Some(err.clone());
+                self.exports_running += 1;
                 return Task::done(Message::Exported(index, None, Err(err)));
             }
             let bg = svg_background.unwrap_or(editor::SvgBackground::Transparent);
+            self.exports_running += 1;
             return Task::perform(
                 spawn(move || {
                     let (w, h) = match exact_size {
@@ -3736,6 +4214,7 @@ impl ImageWindow {
         }
         let original = self.items[index].path.clone();
         let PendingExport { path, format, .. } = pending;
+        self.exports_running += 1;
         Task::perform(
             spawn(move || {
                 let frame = frame.draw();
@@ -3943,7 +4422,121 @@ impl ImageWindow {
     }
 
     pub fn has_multiple(&self) -> bool {
-        self.items.len() > 1
+        self.order.len() > 1
+    }
+
+    /// Whether the photo at `index` is fully decoded, has no pending, unsaved,
+    /// or unexported pixel, markup, or metadata edits, and still matches the
+    /// exact on-disk file identity recorded when Cove decoded it.
+    pub(super) fn item_matches_clean_disk_file(&self, index: usize) -> bool {
+        let Some(item) = self.items.get(index) else {
+            return false;
+        };
+        if !self.item_decoded(index)
+            || self.item_is_early_preview(index)
+            || self.item_is_marked(index)
+            || self.saves_running.iter().any(|&(i, _)| i == index)
+            || self.pending_filmstrip_edits.iter().any(|(i, _, _)| *i == index)
+            || self.restoring.is_some_and(|(i, _)| i == index)
+            || self.save_failed
+        {
+            return false;
+        }
+        // Any edit not saved back into `item.path` — even an unwritable format
+        // (e.g. GIF) already exported to a separate file — means the pixels on
+        // screen no longer match `item.path` on disk.
+        if let ItemState::Loaded(shown) = &item.state
+            && let Some(editor) = shown.editor.as_ref()
+            && !editor.is_saved()
+        {
+            return false;
+        }
+        if index == self.current && (self.has_unsaved_metadata() || self.metadata_running > 0) {
+            return false;
+        }
+        item.known_revision
+            .as_ref()
+            .is_some_and(|rev| rev.matches(&item.path))
+    }
+
+    fn trash_current(&mut self) -> Task<Message> {
+        let index = self.current;
+        if self.order.is_empty()
+            || index >= self.items.len()
+            || self.chrome.name.is_some()
+            || self.export_dialog_open()
+            || self.chrome.revert.is_some()
+            || self.close_prompt
+            || self.cropping
+            || self.item_is_marked(index)
+            || self.is_early_preview()
+        {
+            return Task::none();
+        }
+        #[cfg(target_os = "macos")]
+        if self.chrome.rename_target.is_some() {
+            return Task::none();
+        }
+        if !self.item_decoded(index) {
+            self.notice = Some("Wait for this photo to finish loading before moving it to Trash.".into());
+            return Task::none();
+        }
+        if !self.item_matches_clean_disk_file(index) {
+            let changed_on_disk = self.items[index]
+                .known_revision
+                .as_ref()
+                .is_none_or(|rev| !rev.matches(&self.items[index].path));
+            self.notice = Some(if changed_on_disk {
+                "This file changed on disk, so Cove did not move it to Trash.".into()
+            } else {
+                "Finish saving or exporting edits before moving this photo to Trash.".into()
+            });
+            return Task::none();
+        }
+        let path = self.items[index].path.clone();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("photo")
+            .to_owned();
+        let trashed_url = match trash_file(&path) {
+            Ok(url) => url,
+            Err(error) => {
+                self.notice = Some(format!("Could not move {name} to Trash: {error}"));
+                return Task::none();
+            }
+        };
+        #[cfg(test)]
+        {
+            self.last_trashed_path = trashed_url;
+        }
+        #[cfg(not(test))]
+        let _ = trashed_url;
+        let pos = self
+            .order
+            .iter()
+            .position(|&i| i == index)
+            .unwrap_or(0);
+        self.order.retain(|&i| i != index);
+        self.items[index].state = ItemState::Waiting;
+        self.items[index].thumbnail = None;
+        self.items[index].fitted = None;
+        self.items[index].markup = None;
+        self.chrome.context = None;
+        self.chrome.filmstrip_context = None;
+        self.overflow_open = false;
+        self.inspector = None;
+        self.selection = None;
+        self.selecting = false;
+        self.last_shown = None;
+        if self.order.is_empty() {
+            self.closing = true;
+            return Task::none();
+        }
+        let next = self.order[pos.min(self.order.len() - 1)];
+        let task = self.select(next);
+        self.notice = Some(format!("Moved {name} to Trash"));
+        task
     }
 
     pub fn can_save_current(&self) -> bool {
@@ -4018,10 +4611,14 @@ impl ImageWindow {
             #[cfg(target_os = "macos")]
             Action::RevealInFinder => self.update(Message::RevealFile),
             Action::Tips => self.update(Message::Tips(true)),
+            Action::ToggleSplitView if !self.marked() => self.update(Message::ToggleSplitView),
+            Action::LaserPointer => {
+                self.update(Message::Laser(pdf_window::laser::Event::Toggle))
+            }
             Action::ZoomIn => self.update(Message::ZoomIn),
             Action::ZoomOut => self.update(Message::ZoomOut),
             Action::ActualSize => self.update(Message::ActualSize),
-            Action::ZoomToFit => self.update(Message::FitToWindow),
+            Action::ZoomToFit | Action::FitWidth => self.update(Message::FitToWindow),
             Action::HideSidebar => {
                 self.sidebar = false;
                 Task::none()
@@ -4042,6 +4639,12 @@ impl ImageWindow {
             Action::AdjustColor => self.update(Message::TogglePanel(Panel::AdjustColor)),
             Action::Inspector => self.update(Message::TogglePanel(Panel::Inspector)),
             Action::Export => self.export(),
+            Action::Escape if self.laser.options_open => {
+                self.update(Message::Laser(pdf_window::laser::Event::CloseOptions))
+            }
+            Action::Escape if self.laser.active => {
+                self.update(Message::Laser(pdf_window::laser::Event::SetActive(false)))
+            }
             Action::Escape if self.export_dialog_open() => self.update(Message::ExportCancel),
             Action::Escape if self.overflow_open => {
                 self.overflow_open = false;
@@ -4079,6 +4682,22 @@ impl ImageWindow {
         {
             return Some(self.update(Message::Save));
         }
+        if modifiers.command()
+            && !modifiers.shift()
+            && !modifiers.alt()
+            && matches!(key.as_ref(), Key::Named(Named::Backspace | Named::Delete))
+            && !self.export_dialog_open()
+            && self.chrome.name.is_none()
+            && self.chrome.revert.is_none()
+            && !self.chrome.tips
+            && !self.overflow_open
+            && !self.close_prompt
+            && !self.cropping
+            && !self.marked()
+            && self.panel != Some(Panel::Inspector)
+        {
+            return Some(self.update(Message::TrashCurrent));
+        }
         if modifiers.control() || modifiers.alt() || modifiers.logo() {
             return None;
         }
@@ -4093,6 +4712,16 @@ impl ImageWindow {
         }
         match key.as_ref() {
             Key::Named(Named::Enter) if self.cropping => Some(self.update(Message::ApplyCrop)),
+            Key::Character(ch)
+                if ch.eq_ignore_ascii_case("l")
+                    && !modifiers.shift()
+                    && !self.cropping
+                    && !self
+                        .markup()
+                        .is_some_and(|m| m.window.is_typing_pdf_edit()) =>
+            {
+                Some(self.update(Message::Laser(pdf_window::laser::Event::Toggle)))
+            }
             Key::Character(ch)
                 if self.is_svg() && ch.eq_ignore_ascii_case("b") && !self.cropping =>
             {
@@ -4162,7 +4791,8 @@ impl ImageWindow {
         strip: Option<Element<'a, Message>>,
         width: f32,
     ) -> Element<'a, Message> {
-        let overlay_open = self.overflow_open
+        let overlay_open = self.laser.options_open
+            || self.overflow_open
             || self.chrome.name.is_some()
             || self.chrome.context.is_some()
             || self.chrome.filmstrip_context.is_some()
@@ -4191,7 +4821,7 @@ impl ImageWindow {
                 strip,
             );
         }
-        let canvas: Element<'_, Message> =
+        let primary_canvas: Element<'_, Message> =
             match &self.items[self.current].state {
                 ItemState::Failed(error) => component::empty_state(
                     Icon::BrokenImage,
@@ -4236,6 +4866,195 @@ impl ImageWindow {
                     None => component::empty_state(Icon::Image, crate::fl!("image-opening"), ""),
                 },
             };
+        let canvas: Element<'_, Message> = if let Some(pane) = self.split_pane.as_ref()
+            && let Some((w, h)) = self
+                .items
+                .get(self.current)
+                .and_then(|item| item.size)
+                .or_else(|| self.last_shown.as_ref().map(|(_, s)| *s))
+        {
+            let size = (w as f32, h as f32);
+            let zoom_view = if pane.fit == Fit::Fit {
+                ((pane.view.2 - 48.).max(1.), (pane.view.3 - 48.).max(1.))
+            } else {
+                (pane.view.2, pane.view.3)
+            };
+            let zoom = view::resolve_zoom(pane.fit, size, zoom_view);
+            let split_placement = view::place(size, zoom, (pane.view.2, pane.view.3));
+            let split_scroll: Element<'_, Message> = scroll(
+                ImageCanvas::new(
+                    self.display_handle(),
+                    split_placement,
+                    self.next_frame,
+                    Message::SplitCanvas,
+                )
+                .svg(self.is_svg())
+                .pixel_grid(self.chrome.pixel_grid)
+                .shadow(!self.transparent() && self.backdrop() != chrome::Backdrop::Check)
+                .device_scale(self.device_scale),
+            )
+            .id(pane.scroll_id.clone())
+            .direction(Direction::Both {
+                vertical: component::thin_scrollbar(),
+                horizontal: component::thin_scrollbar(),
+            })
+            .style(style::scrollbar)
+            .width(Fill)
+            .height(Fill)
+            .into();
+            let next = self.split_orientation.toggled();
+            let (flip_symbol, flip_tip) = match self.split_orientation {
+                prev_store::settings::SplitOrientation::Vertical => (
+                    "rectangle.split.1x2",
+                    "Switch to Top & Bottom Split",
+                ),
+                prev_store::settings::SplitOrientation::Horizontal => (
+                    "rectangle.split.2x1",
+                    "Switch to Side by Side Split",
+                ),
+            };
+            let flip_btn = ui::reading::hover(
+                iced::widget::button(
+                    container(ui::reading::sf_symbol(
+                        flip_symbol,
+                        Icon::TwoPager,
+                        11.5,
+                        13,
+                        false,
+                        ui::reading::SymbolTint::Ink,
+                    ))
+                    .width(20)
+                    .height(20)
+                    .center_x(20)
+                    .center_y(20),
+                )
+                .padding(0)
+                .style(|t, status| ui::reading::menu_row_style(t, status, false))
+                .on_press(Message::SetSplitOrientation(next)),
+                flip_tip.to_owned(),
+            );
+            let close_btn = ui::reading::hover(
+                iced::widget::button(
+                    container(ui::icon::icon(Icon::Close, 13))
+                        .width(20)
+                        .height(20)
+                        .center_x(20)
+                        .center_y(20),
+                )
+                .padding(0)
+                .style(|t, status| ui::reading::menu_row_style(t, status, false))
+                .on_press(Message::ToggleSplitView),
+                "Close Split View".to_owned(),
+            );
+            let badge = container(
+                iced::widget::row![
+                    flip_btn,
+                    iced::widget::text("Reference")
+                        .size(11.5)
+                        .wrapping(iced::widget::text::Wrapping::None)
+                        .style(|t| iced::widget::text::Style {
+                            color: Some(ui::reading::ink(t)),
+                        }),
+                    close_btn,
+                ]
+                .spacing(4)
+                .align_y(iced::Center),
+            )
+            .padding(iced::Padding {
+                top: 3.0,
+                right: 4.0,
+                bottom: 3.0,
+                left: 5.0,
+            })
+            .style(|t| {
+                container::Style::default()
+                    .background(
+                        ui::reading::paper(t)
+                            .background
+                            .unwrap_or(iced::Color::WHITE.into()),
+                    )
+                    .border(
+                        iced::border::rounded(14)
+                            .width(1.0)
+                            .color(ui::reading::hairline(t)),
+                    )
+            });
+            let badge_overlay = container(badge)
+                .width(Fill)
+                .height(Fill)
+                .padding(iced::Padding {
+                    top: 10.0,
+                    right: 16.0,
+                    bottom: 10.0,
+                    left: 10.0,
+                })
+                .align_x(iced::Right)
+                .align_y(iced::Top);
+            let split_pane_el = iced::widget::stack![split_scroll, badge_overlay]
+                .width(Fill)
+                .height(Fill);
+            let first_w = (self.split_ratio.clamp(0.25, 0.75) * 1000.0).round() as u16;
+            let second_w = 1000u16.saturating_sub(first_w).max(1);
+            let split_layout: Element<'_, Message> = match self.split_orientation {
+                prev_store::settings::SplitOrientation::Vertical => {
+                    let divider = iced::widget::stack![
+                        container(
+                            container(space()).width(1).height(Fill).style(|t| {
+                                container::Style::default().background(ui::reading::hairline(t))
+                            }),
+                        )
+                        .width(ui::resize::HANDLE_WIDTH)
+                        .height(Fill)
+                        .center_x(ui::resize::HANDLE_WIDTH),
+                        ui::resize::handle(Message::SplitResized),
+                    ]
+                    .width(ui::resize::HANDLE_WIDTH)
+                    .height(Fill);
+                    iced::widget::row![
+                        container(primary_canvas)
+                            .width(iced::Length::FillPortion(first_w))
+                            .height(Fill),
+                        divider,
+                        container(split_pane_el)
+                            .width(iced::Length::FillPortion(second_w))
+                            .height(Fill),
+                    ]
+                    .width(Fill)
+                    .height(Fill)
+                    .into()
+                }
+                prev_store::settings::SplitOrientation::Horizontal => {
+                    let divider = iced::widget::stack![
+                        container(
+                            container(space()).width(Fill).height(1).style(|t| {
+                                container::Style::default().background(ui::reading::hairline(t))
+                            }),
+                        )
+                        .width(Fill)
+                        .height(ui::resize::HANDLE_WIDTH)
+                        .center_y(ui::resize::HANDLE_WIDTH),
+                        ui::resize::handle(Message::SplitResized).height(),
+                    ]
+                    .width(Fill)
+                    .height(ui::resize::HANDLE_WIDTH);
+                    iced::widget::column![
+                        container(primary_canvas)
+                            .width(Fill)
+                            .height(iced::Length::FillPortion(first_w)),
+                        divider,
+                        container(split_pane_el)
+                            .width(Fill)
+                            .height(iced::Length::FillPortion(second_w)),
+                    ]
+                    .width(Fill)
+                    .height(Fill)
+                    .into()
+                }
+            };
+            ui::probe::probe(split_layout, &self.split_bounds).into()
+        } else {
+            primary_canvas
+        };
         self.frame_view(canvas, None, space().into(), side, strip)
     }
 
@@ -4256,7 +5075,7 @@ impl ImageWindow {
         let bottom = markup_bar.is_some();
         let canvas = self.with_canvas_chrome(canvas);
         let mut content = iced::widget::Row::new().height(Fill);
-        if self.sidebar && self.items.len() > 1 && !self.chrome.narrow.get() {
+        if self.sidebar && self.order.len() > 1 && !self.chrome.narrow.get() {
             content = content.push(
                 container(self.sidebar_view())
                     .clip(true)
@@ -4266,7 +5085,7 @@ impl ImageWindow {
             );
         }
         let canvas =
-            if self.chrome.narrow.get() && self.chrome.filmstrip_overlay && self.items.len() > 1 {
+            if self.chrome.narrow.get() && self.chrome.filmstrip_overlay && self.order.len() > 1 {
                 iced::widget::stack![
                     mouse_area(canvas).on_press(Message::ToggleSidebar),
                     container(self.sidebar_view())
@@ -4278,6 +5097,28 @@ impl ImageWindow {
             } else {
                 canvas
             };
+        let laser_paused = self.laser.options_open
+            || self.overflow_open
+            || self.chrome.name.is_some()
+            || self.chrome.context.is_some()
+            || self.chrome.filmstrip_context.is_some()
+            || self.chrome.tips
+            || self.export_dialog_open()
+            || self.pending_export.is_some()
+            || self.close_prompt
+            || self.unsaved_prompt;
+        let canvas = if self.laser.active {
+            let stacked: Element<'_, Message> = iced::widget::stack![
+                canvas,
+                pdf_window::laser::overlay(&self.laser, laser_paused).map(Message::Laser),
+            ]
+            .width(Fill)
+            .height(Fill)
+            .into();
+            pdf_window::laser::veil(stacked, !laser_paused)
+        } else {
+            canvas
+        };
         content = content.push(canvas);
         let mut window = iced::widget::column![self.toolbar()];
         if let Some(strip) = strip {
@@ -4831,6 +5672,27 @@ fn meta_value(value: &metadata::Value) -> String {
     }
 }
 
+/// Moves `path` to the system Trash safely (never permanently unlinking).
+/// Returns the resulting Trash URL path when reported by macOS.
+#[cfg(target_os = "macos")]
+fn trash_file(path: &Path) -> Result<Option<PathBuf>, String> {
+    use objc2::rc::Retained;
+    use objc2_foundation::{NSFileManager, NSString, NSURL};
+    let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+    let mut trashed: Option<Retained<NSURL>> = None;
+    NSFileManager::defaultManager()
+        .trashItemAtURL_resultingItemURL_error(&url, Some(&mut trashed))
+        .map_err(|error| error.localizedDescription().to_string())?;
+    Ok(trashed
+        .and_then(|u| u.path())
+        .map(|p| PathBuf::from(p.to_string())))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn trash_file(_path: &Path) -> Result<Option<PathBuf>, String> {
+    Err("Move to Trash is not available on this platform.".into())
+}
+
 #[cfg(test)]
 mod meta_tests {
     use prev_image::metadata::{ColorSpace, FlashMode, Label, Value};
@@ -4860,6 +5722,296 @@ mod meta_tests {
         assert_eq!(
             meta_value(&Value::ColorSpace(ColorSpace::Other(7))),
             "Other (7)"
+        );
+    }
+
+    #[test]
+    fn photo_folder_navigation_preserves_zoom_and_trash_respects_safety_guards() {
+        use super::*;
+        let dir = tempfile::tempdir().unwrap();
+        let make_png = |name: &str, rgba: [u8; 4]| {
+            let p = dir.path().join(name);
+            let img = image::RgbaImage::from_pixel(4, 4, image::Rgba(rgba));
+            img.save(&p).unwrap();
+            p
+        };
+        let p1 = make_png("cove-unit-a.png", [255, 0, 0, 255]);
+        let p2 = make_png("cove-unit-b.png", [0, 255, 0, 255]);
+        let (mut win, _) = ImageWindow::open(vec![
+            (p1.clone(), Source::Raster(prev_image::ImageFormat::Png)),
+            (p2.clone(), Source::Raster(prev_image::ImageFormat::Png)),
+        ]);
+        win.fit = Fit::Zoom(1.75);
+        let _ = win.select(1);
+        assert_eq!(win.current, 1);
+        assert_eq!(
+            win.fit,
+            Fit::Zoom(1.75),
+            "folder browsing must preserve explicit user zoom"
+        );
+
+        // 1. Unloaded photo MUST refuse Trash (never act on previous last_shown frame).
+        let _ = win.update(Message::TrashCurrent);
+        assert!(p2.exists(), "unloaded photo must not be trashed");
+        assert_eq!(win.order.len(), 2);
+
+        // Decode p2 cleanly so it is live on screen with verified disk revision.
+        let decoded = load(&p2, Source::Raster(prev_image::ImageFormat::Png));
+        let _ = win.update(Message::Loaded(1, win.items[1].load, decoded));
+        assert!(win.item_matches_clean_disk_file(1));
+
+        // 2. Unsaved metadata caption (even with Inspector panel closed!) MUST block Trash & file URL.
+        win.panel = None;
+        win.inspector = Some(Inspector {
+            index: 1,
+            details: Details::default(),
+            writable_xmp: true,
+            versions: Vec::new(),
+            keywords: String::new(),
+            description: "Unsaved student caption".into(),
+        });
+        assert!(!win.item_matches_clean_disk_file(1));
+        let _ = win.update(Message::TrashCurrent);
+        assert!(p2.exists(), "unsaved caption must block Trash");
+        win.inspector = None;
+
+        // 3. Unexported GIF rotation (unwritable format) MUST block Trash & file URL.
+        let gif_path = dir.path().join("cove-unit.gif");
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([20, 40, 60, 255]))
+            .save(&gif_path)
+            .unwrap();
+        let (mut gif_win, _) = ImageWindow::open(vec![(
+            gif_path.clone(),
+            Source::Raster(prev_image::ImageFormat::Gif),
+        )]);
+        let loaded_gif = load(&gif_path, Source::Raster(prev_image::ImageFormat::Gif));
+        let _ = gif_win.update(Message::Loaded(0, gif_win.items[0].load, loaded_gif));
+        assert!(gif_win.item_matches_clean_disk_file(0));
+        let _ = gif_win.update(Message::Edit(Edit::RotateRight));
+        assert!(
+            !gif_win.item_matches_clean_disk_file(0),
+            "unexported GIF rotation must block Trash and file-url copy"
+        );
+        let _ = gif_win.update(Message::TrashCurrent);
+        assert!(gif_path.exists(), "unexported GIF edit must not be trashed");
+
+        // 3b. Exporting that rotated GIF to a separate PNG still leaves the
+        // original GIF unrotated on disk — Copy Image, Title Drag, and Trash
+        // must still refuse to hand off or delete the mismatched original.
+        let generation = gif_win
+            .item_shown(0)
+            .and_then(|s| s.editor.as_ref())
+            .map(|e| e.generation);
+        let exported_png = dir.path().join("cove-unit-exported.png");
+        gif_win.exported(0, generation, Ok(exported_png));
+        assert!(
+            !gif_win.item_matches_clean_disk_file(0),
+            "GIF exported to another path must still NOT match the original disk file"
+        );
+        let _ = gif_win.update(Message::TrashCurrent);
+        assert!(
+            gif_path.exists(),
+            "original GIF must not be trashed while edited pixels are shown"
+        );
+
+        // 4. External file replacement MUST block Trash & file URL copy.
+        let replacement = make_png("cove-unit-b-replacement.png", [0, 0, 255, 255]);
+        std::fs::rename(&replacement, &p2).unwrap();
+        assert!(
+            !win.item_matches_clean_disk_file(1),
+            "replaced file must fail clean-disk check"
+        );
+        let _ = win.update(Message::TrashCurrent);
+        assert!(p2.exists(), "replaced file must never be trashed");
+
+        // 5. Re-decode verified clean file -> Trash moves ONLY this exact file safely,
+        // and cleanup deletes ONLY the exact URL returned by NSFileManager.
+        #[cfg(target_os = "macos")]
+        {
+            let fresh = load(&p2, Source::Raster(prev_image::ImageFormat::Png));
+            let _ = win.update(Message::Loaded(1, win.items[1].load, fresh));
+            assert!(win.item_matches_clean_disk_file(1));
+            let _ = win.update(Message::TrashCurrent);
+            assert!(!p2.exists(), "verified clean photo must move to Trash");
+            assert_eq!(win.order.len(), 1);
+            assert_eq!(win.current, 0);
+            assert!(!win.has_multiple());
+            let exact_trashed = win
+                .last_trashed_path
+                .take()
+                .expect("macOS trashItemAtURL must return the exact trashed URL");
+            assert!(exact_trashed.exists(), "exact trashed file must exist in Trash");
+            std::fs::remove_file(&exact_trashed).unwrap();
+        }
+    }
+
+    #[test]
+    fn photo_and_svg_split_view_laser_and_live_file_watch_reload_safety() {
+        use super::*;
+        use prev_store::settings::{LaserTrailDuration, SplitOrientation};
+        let dir = tempfile::tempdir().unwrap();
+
+        // 1. Raster PNG: Split View (Vertical + Horizontal + resize + independent zoom),
+        //    Laser Pointer (toggle, Trail/Dot, duration, Escape, zero edit dirtying),
+        //    and Live File-Watch Reload (clean reloads, dirty/dialog strictly blocked).
+        let png_path = dir.path().join("sample-photo.png");
+        image::RgbaImage::from_pixel(32, 24, image::Rgba([180, 90, 60, 255]))
+            .save(&png_path)
+            .unwrap();
+        let (mut win, _) = ImageWindow::open(vec![(
+            png_path.clone(),
+            Source::Raster(prev_image::ImageFormat::Png),
+        )]);
+        let loaded = load(&png_path, Source::Raster(prev_image::ImageFormat::Png));
+        let _ = win.update(Message::Loaded(0, win.items[0].load, loaded));
+        assert_eq!(win.items[0].size, Some((32, 24)));
+
+        // Split View Vertical -> Horizontal -> resize -> independent split zoom -> close
+        assert!(!win.split_view_active());
+        let _ = win.update(Message::ToggleSplitOrientation(SplitOrientation::Vertical));
+        assert!(win.split_view_active());
+        assert_eq!(win.split_orientation(), SplitOrientation::Vertical);
+        let _ = win.update(Message::SetSplitOrientation(SplitOrientation::Horizontal));
+        assert_eq!(win.split_orientation(), SplitOrientation::Horizontal);
+        win.split_bounds.set(iced::Rectangle::new(
+            iced::Point::ORIGIN,
+            iced::Size::new(800.0, 600.0),
+        ));
+        let _ = win.update(Message::SplitResized(Drag::Started));
+        let _ = win.update(Message::SplitResized(Drag::Moved(60.0)));
+        let _ = win.update(Message::SplitResized(Drag::Ended));
+        assert!((win.split_ratio - 0.6).abs() < 0.01);
+        let _ = win.update(Message::SplitCanvas(CanvasEvent::ZoomBy {
+            factor: 2.0,
+            anchor: (100.0, 100.0),
+        }));
+        assert!(matches!(win.split_pane.as_ref().unwrap().fit, Fit::Zoom(_)));
+        let _ = win.update(Message::ToggleSplitOrientation(SplitOrientation::Horizontal));
+        assert!(!win.split_view_active());
+
+        // Laser Pointer works cleanly without marking the photo edited
+        assert!(!win.laser_active());
+        let _ = win.shortcut(Action::LaserPointer);
+        assert!(win.laser_active());
+        let _ = win.update(Message::Laser(pdf_window::laser::Event::SetDuration(
+            LaserTrailDuration::Long,
+        )));
+        assert_eq!(win.laser.duration, LaserTrailDuration::Long);
+        assert!(!win.edited(), "Laser Pointer must never dirty a photo");
+        let _ = win.shortcut(Action::Escape);
+        assert!(!win.laser_active());
+
+        // Clean external replacement triggers live reload and updates dimensions cleanly
+        let replacement = dir.path().join("sample-photo-v2.png");
+        image::RgbaImage::from_pixel(64, 40, image::Rgba([40, 120, 180, 255]))
+            .save(&replacement)
+            .unwrap();
+        std::fs::rename(&replacement, &png_path).unwrap();
+        assert!(win.can_live_reload_current());
+        let reload_task = win.update(Message::FileChangedOnDisk);
+        assert!(win.live_reload_in_flight);
+        drop(reload_task);
+        let reloaded = load(&png_path, Source::Raster(prev_image::ImageFormat::Png));
+        let _ = win.update(Message::LiveReloaded(0, win.live_reload_generation, reloaded));
+        assert!(!win.live_reload_in_flight);
+        assert_eq!(win.items[0].size, Some((64, 40)));
+
+        // Dirty rotation or crop mode or Export dialog strictly blocks live reload
+        let _ = win.update(Message::Edit(Edit::RotateRight));
+        assert!(
+            !win.can_live_reload_current(),
+            "dirty pixel edit must strictly block live file-watch reload"
+        );
+
+        // 2. Vector SVG: Split View, Laser Pointer, Clean Live Reload, and Disk Mismatch Safety
+        let svg_path = dir.path().join("diagram.svg");
+        std::fs::write(
+            &svg_path,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="#c45334"/></svg>"##,
+        )
+        .unwrap();
+        let (mut svg_win, _) = ImageWindow::open(vec![(svg_path.clone(), Source::Svg)]);
+        let svg_loaded = load(&svg_path, Source::Svg);
+        let _ = svg_win.update(Message::Loaded(0, svg_win.items[0].load, svg_loaded));
+        assert!(svg_win.is_svg());
+        assert!(svg_win.item_matches_clean_disk_file(0));
+        let _ = svg_win.update(Message::ToggleSplitOrientation(SplitOrientation::Horizontal));
+        assert!(svg_win.split_view_active());
+        assert_eq!(svg_win.split_orientation(), SplitOrientation::Horizontal);
+        let _ = svg_win.shortcut(Action::LaserPointer);
+        assert!(svg_win.laser_active());
+
+        // Replace SVG on disk -> live reload updates dimensions seamlessly
+        let svg_v2 = dir.path().join("diagram-v2.svg");
+        std::fs::write(
+            &svg_v2,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160"><circle cx="120" cy="80" r="60" fill="#2a5865"/></svg>"##,
+        )
+        .unwrap();
+        std::fs::rename(&svg_v2, &svg_path).unwrap();
+        assert!(!svg_win.item_matches_clean_disk_file(0));
+        assert!(svg_win.can_live_reload_current());
+        let _ = svg_win.update(Message::FileChangedOnDisk);
+        assert!(svg_win.live_reload_in_flight);
+        let svg_reloaded = load(&svg_path, Source::Svg);
+        let _ = svg_win.update(Message::LiveReloaded(
+            0,
+            svg_win.live_reload_generation,
+            svg_reloaded,
+        ));
+        assert_eq!(svg_win.items[0].size, Some((240, 160)));
+        assert!(svg_win.item_matches_clean_disk_file(0));
+
+        // 3. Opening the native Export picker must defer background live reload
+        //    so a disk replacement while Save is open cannot invalidate `item.load`
+        //    and silently drop the accepted ExportTargetFor response.
+        let load_before_export = svg_win.items[0].load;
+        let _ = svg_win.update(Message::Export);
+        assert!(svg_win.export_dialog_open());
+        let _ = svg_win.update(Message::ExportChoose);
+        assert_eq!(svg_win.export_picker_open, 1);
+        assert!(
+            !svg_win.can_live_reload_current(),
+            "open native Export save picker must defer live reload"
+        );
+        let svg_v3 = dir.path().join("diagram-v3.svg");
+        std::fs::write(
+            &svg_v3,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><rect width="300" height="200" fill="#222222"/></svg>"##,
+        )
+        .unwrap();
+        std::fs::rename(&svg_v3, &svg_path).unwrap();
+        let _ = svg_win.update(Message::FileChangedOnDisk);
+        assert!(
+            !svg_win.live_reload_in_flight,
+            "watch tick must not start live reload while native Export picker is open"
+        );
+        assert_eq!(svg_win.items[0].load, load_before_export);
+        let out_png = dir.path().join("exported-from-svg.png");
+        let export_task = svg_win.update(Message::ExportTargetFor(
+            0,
+            load_before_export,
+            Ok(Some((out_png, Vec::new()))),
+        ));
+        assert_eq!(svg_win.export_picker_open, 0);
+        assert_eq!(
+            svg_win.exports_running, 1,
+            "accepted Save from native picker must start the export task"
+        );
+        assert!(
+            !svg_win.can_live_reload_current(),
+            "in-flight export must keep deferring live reload until completion"
+        );
+        drop(export_task);
+        let _ = svg_win.update(Message::Exported(
+            0,
+            None,
+            Ok(dir.path().join("exported-from-svg.png")),
+        ));
+        assert_eq!(svg_win.exports_running, 0);
+        assert!(
+            svg_win.can_live_reload_current(),
+            "live reload must resume cleanly once Export finishes"
         );
     }
 }

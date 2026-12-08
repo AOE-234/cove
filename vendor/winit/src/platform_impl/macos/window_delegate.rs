@@ -123,6 +123,10 @@ pub(crate) struct State {
     is_simple_fullscreen: Cell<bool>,
     saved_style: Cell<Option<NSWindowStyleMask>>,
     is_borderless_game: Cell<bool>,
+    /// True when the unified `NSToolbar` used for windowed traffic-light
+    /// alignment was hidden upon entering full screen so hovering the top
+    /// edge does not drop down an empty 54-pt toolbar strip.
+    toolbar_hidden_for_fullscreen: Cell<bool>,
 }
 
 declare_class!(
@@ -210,6 +214,12 @@ declare_class!(
             trace_scope!("windowDidBecomeKey:");
             // TODO: center the cursor if the window had mouse grab when it
             // lost focus
+            // Re-apply hidden cursor when returning to a window whose active
+            // tool (e.g. Laser Pointer) hides the system pointer (Wish #128).
+            if !self.view().cursor_visible() {
+                self.window().invalidateCursorRectsForView(&self.view());
+            }
+            self.apply_cursor_now();
             self.queue_event(WindowEvent::Focused(true));
         }
 
@@ -261,6 +271,7 @@ declare_class!(
         fn window_will_exit_fullscreen(&self, _: Option<&AnyObject>) {
             trace_scope!("windowWillExitFullScreen:");
 
+            self.restore_toolbar_from_fullscreen();
             self.ivars().in_fullscreen_transition.set(true);
         }
 
@@ -290,6 +301,7 @@ declare_class!(
             trace_scope!("windowDidEnterFullScreen:");
             self.ivars().initial_fullscreen.set(false);
             self.ivars().in_fullscreen_transition.set(false);
+            self.hide_toolbar_for_fullscreen();
             if let Some(target_fullscreen) = self.ivars().target_fullscreen.take() {
                 self.set_fullscreen(target_fullscreen);
             }
@@ -335,6 +347,9 @@ declare_class!(
             trace_scope!("windowDidFailToEnterFullScreen:");
             self.ivars().in_fullscreen_transition.set(false);
             self.ivars().target_fullscreen.replace(None);
+            if !self.window().styleMask().contains(NSWindowStyleMask::FullScreen) {
+                self.restore_toolbar_from_fullscreen();
+            }
             if self.ivars().initial_fullscreen.get() {
                 unsafe {
                     self.window().performSelector_withObject_afterDelay(
@@ -346,6 +361,18 @@ declare_class!(
             } else {
                 self.restore_state_from_fullscreen();
                 self.emit_view_resized_event();
+            }
+        }
+
+        #[method(windowDidFailToExitFullScreen:)]
+        fn window_did_fail_to_exit_fullscreen(&self, _: Option<&AnyObject>) {
+            trace_scope!("windowDidFailToExitFullScreen:");
+            self.ivars().in_fullscreen_transition.set(false);
+            self.ivars().target_fullscreen.replace(None);
+            if self.window().styleMask().contains(NSWindowStyleMask::FullScreen) {
+                self.hide_toolbar_for_fullscreen();
+            } else {
+                self.restore_toolbar_from_fullscreen();
             }
         }
 
@@ -791,6 +818,7 @@ impl WindowDelegate {
             is_simple_fullscreen: Cell::new(false),
             saved_style: Cell::new(None),
             is_borderless_game: Cell::new(attrs.platform_specific.borderless_game),
+            toolbar_hidden_for_fullscreen: Cell::new(false),
         });
         let delegate: Retained<WindowDelegate> = unsafe { msg_send_id![super(delegate), init] };
 
@@ -1175,6 +1203,22 @@ impl WindowDelegate {
         buttons
     }
 
+    fn apply_cursor_now(&self) {
+        let view = self.view();
+        if super::view::window_under_pointer(self.window()) {
+            let mouse = unsafe { self.window().mouseLocationOutsideOfEventStream() };
+            let point = view.convertPoint_fromView(mouse, None);
+            let size = view.bounds().size;
+            if (0.0..=size.width).contains(&point.x) && (0.0..=size.height).contains(&point.y) {
+                if view.cursor_visible() {
+                    unsafe { view.cursor_icon().set() };
+                } else {
+                    unsafe { super::cursor::invisible_cursor().set() };
+                }
+            }
+        }
+    }
+
     pub fn set_cursor(&self, cursor: Cursor) {
         let view = self.view();
 
@@ -1184,19 +1228,14 @@ impl WindowDelegate {
         };
 
         if view.cursor_icon() != cursor {
-            view.set_cursor_icon(cursor.clone());
+            view.set_cursor_icon(cursor);
             self.window().invalidateCursorRectsForView(&view);
         }
         // AppKit applies cursor rects only when the mouse moves, and not at
         // all while a button is held, so a cursor changed by a key or a
         // press would wait; set it now when the pointer is over the view.
-        if view.cursor_visible() && super::view::window_under_pointer(self.window()) {
-            let mouse = unsafe { self.window().mouseLocationOutsideOfEventStream() };
-            let point = view.convertPoint_fromView(mouse, None);
-            let size = view.bounds().size;
-            if (0.0..=size.width).contains(&point.x) && (0.0..=size.height).contains(&point.y) {
-                unsafe { cursor.set() };
-            }
+        if view.cursor_visible() {
+            self.apply_cursor_now();
         }
     }
 
@@ -1219,8 +1258,9 @@ impl WindowDelegate {
     pub fn set_cursor_visible(&self, visible: bool) {
         let view = self.view();
         let state_changed = view.set_cursor_visible(visible);
-        if state_changed {
+        if state_changed || !visible {
             self.window().invalidateCursorRectsForView(&view);
+            self.apply_cursor_now();
         }
     }
 
@@ -1301,10 +1341,31 @@ impl WindowDelegate {
         }
     }
 
+    fn hide_toolbar_for_fullscreen(&self) {
+        let toolbar: *mut AnyObject = unsafe { msg_send![&*self.window(), toolbar] };
+        if !toolbar.is_null() {
+            let visible: bool = unsafe { msg_send![toolbar, isVisible] };
+            if visible {
+                let _: () = unsafe { msg_send![toolbar, setVisible: false] };
+                self.ivars().toolbar_hidden_for_fullscreen.set(true);
+            }
+        }
+    }
+
+    fn restore_toolbar_from_fullscreen(&self) {
+        if self.ivars().toolbar_hidden_for_fullscreen.replace(false) {
+            let toolbar: *mut AnyObject = unsafe { msg_send![&*self.window(), toolbar] };
+            if !toolbar.is_null() {
+                let _: () = unsafe { msg_send![toolbar, setVisible: true] };
+            }
+        }
+    }
+
     /// This is called when the window is exiting fullscreen, whether by the
     /// user clicking on the green fullscreen button or programmatically by
     /// `toggleFullScreen:`
     pub(crate) fn restore_state_from_fullscreen(&self) {
+        self.restore_toolbar_from_fullscreen();
         self.ivars().fullscreen.replace(None);
 
         let maximized = self.ivars().maximized.get();

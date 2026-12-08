@@ -161,8 +161,12 @@ Copied from crates.io and wired in with `[patch.crates-io]` in the root
   tracks its own Force Click gesture using `src/platform/force_click.rs`.
   Since iced drops pressure events, winit sends a reserved mouse button
   in that window after the cursor location. Losing focus or leaving the
-  window disarms the gesture. A forced release uses the reserved button
-  as well so it cannot follow a link after opening its preview.
+  window disarms the gesture. `pressureChangeWithEvent:`, `quickLookWithEvent:`,
+  and `otherMouseDown:` require the app to be active and this window to be
+  unobstructed (and key for Force Click / Quick Look) so background Cove
+  windows never pop up Look Up or link previews through another frontmost app.
+  A forced release uses the reserved button as well so it cannot follow a
+  link after opening its preview.
 
 - `src/platform_impl/macos/view/display_link.rs` and
   `src/platform/macos/pacing.rs` add a display link for the active PDF or
@@ -177,6 +181,18 @@ Copied from crates.io and wired in with `[patch.crates-io]` in the root
   Real key and mouse events, native menu commands and the drag hook flush
   pending movement before handling the new input. The presence of
   `PREV_DISABLE_FRAME_PACING` keeps ordinary event-driven redraws.
+
+- `src/platform_impl/macos/window_delegate.rs`: hides an attached visible
+  `NSToolbar` in `windowDidEnterFullScreen:` and restores it in
+  `windowWillExitFullScreen:` (and transition-failure paths) so full-screen
+  top-edge menu bar reveal shows only the compact macOS title strip rather
+  than an empty 54-pt toolbar slab, while keeping windowed traffic lights
+  centered from the first frame of the exit animation.
+- `src/platform_impl/macos/window_delegate.rs` and `vendor/iced_winit/src/lib.rs`:
+  adds `apply_cursor_now()` called from `set_cursor`, `set_cursor_visible`, and
+  `windowDidBecomeKey:` (and re-applies hidden cursor state on `Focused(true)`
+  in `iced_winit`) so returning from another window while Laser Pointer is
+  active never leaves a stuck system arrow cursor visible.
 
 The full diff is `winit.patch` (`diff -ruN` of `src/` and `Cargo.toml`
 against the crates.io release).
@@ -206,4 +222,8 @@ The software renderer drew a quad's shadow across the edge of its layer.
 The page's shadow could therefore cover the reading bar above the scroller.
 In `src/engine.rs`, the shadow uses the layer's existing clipping mask when
 its own bounds extend beyond the layer. The page fill keeps its own bounds
-check. Compare this file with the crates.io release when updating iced.
+check. `src/layer.rs`, `src/lib.rs`, and `src/engine.rs` also rasterize
+`Mesh::Solid` vertex-colored triangles (using top-left fill rules and
+linear-to-sRGB premultiplied BGRA blending) so mesh-rendered overlays like
+the Laser Pointer wake and trail match the GPU path in software rendering.
+Compare these files with the crates.io release when updating iced.

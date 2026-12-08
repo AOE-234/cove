@@ -10,7 +10,7 @@ use objc2::msg_send;
 use objc2::rc::Retained;
 #[cfg(not(test))]
 use objc2::runtime::{AnyClass, AnyObject};
-use objc2_app_kit::NSApplication;
+use objc2_app_kit::{NSApplication, NSEvent, NSWindow};
 #[cfg(not(test))]
 use objc2_foundation::{NSPoint, NSString};
 
@@ -29,10 +29,26 @@ pub(crate) fn take_recorded() -> Vec<RecordedLookup> {
 }
 
 /// Live pointer position in the key window's content view (points from its top left).
+/// Returns `None` unless Cove is active, the key window is visible, and the
+/// pointer is unobstructed over that window.
 pub fn pointer_in_key_window() -> Option<(f64, f64)> {
     let mtm = MainThreadMarker::new()?;
     let app = NSApplication::sharedApplication(mtm);
+    if !app.isActive() {
+        return None;
+    }
     let window = app.keyWindow()?;
+    if !window.isVisible() {
+        return None;
+    }
+    let hit = NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(
+        NSEvent::mouseLocation(),
+        0,
+        mtm,
+    );
+    if hit != window.windowNumber() {
+        return None;
+    }
     let view = window.contentView()?;
     let at = view.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
     Some((at.x, at.y))
@@ -56,7 +72,16 @@ pub fn show(word: &str, at: (f64, f64), size: f64) {
             return;
         };
         let app = NSApplication::sharedApplication(mtm);
-        let Some(view) = app.keyWindow().and_then(|window| window.contentView()) else {
+        if !app.isActive() {
+            return;
+        }
+        let Some(window) = app.keyWindow() else {
+            return;
+        };
+        if !window.isVisible() {
+            return;
+        }
+        let Some(view) = window.contentView() else {
             return;
         };
         let (Some(font_class), Some(dictionary_class), Some(string_class)) = (

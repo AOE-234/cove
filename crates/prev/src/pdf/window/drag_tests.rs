@@ -657,15 +657,15 @@ fn overlapping_pdf_drops_preserve_their_gaps_in_both_completion_orders() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn expanded_fullscreen_blocks_markup_toolbar_context_menu() {
+fn expanded_fullscreen_allows_toolbar_context_menus() {
     let (_dir, mut window) = crate::pdf::window::tests::open_test_pdf();
     let _ = window.update(Message::ToggleMarkupBar);
     window.set_fullscreen(true);
     window.set_pointer_inside(true);
     let _row = window.toolbar_at(window.viewer().unwrap(), 2500.0);
     assert!(window.expanded_bar_shown.get());
-    assert!(!window.toolbar_context_available());
-    assert!(!window.markup_toolbar_context_available());
+    assert!(window.toolbar_context_available());
+    assert!(window.markup_toolbar_context_available());
 }
 
 #[test]
@@ -999,4 +999,107 @@ fn edge_scroll_hover_and_release_at_same_point_inserts_into_displayed_gap() {
         288,
         "incoming page must land at displayed gap {displayed_gap}"
     );
+}
+
+#[test]
+fn sidebar_file_drag_edge_scroll_scales_smoothly_and_never_jumps_offset() {
+    use iced::futures::{StreamExt, executor::block_on};
+    use prev_pdf::geometry::Size;
+
+    fn drain(window: &mut PdfWindow, task: iced::Task<Message>) {
+        let mut queue = vec![task];
+        while let Some(next) = queue.pop() {
+            if let Some(mut stream) = iced_runtime::task::into_stream(next) {
+                while let Some(action) = block_on(stream.next()) {
+                    if let iced_runtime::Action::Output(message) = action {
+                        queue.push(window.update(message));
+                    }
+                }
+            }
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let host = dir.path().join("sixty.pdf");
+    let bitmap = Bitmap {
+        width: 1,
+        height: 1,
+        pixels: vec![120, 140, 160, 255],
+    };
+    let first = prev_pdf::image_page_document(&bitmap, Size::new(612.0, 792.0)).unwrap();
+    let mut doc = MupdfEngine.open_bytes(&first).unwrap();
+    for i in 1..60 {
+        doc.insert_blank_page(i, Size::new(612.0, 792.0)).unwrap();
+    }
+    std::fs::write(&host, doc.copy_whole().unwrap()).unwrap();
+
+    let (mut window, open_task) = PdfWindow::open(host);
+    let opened = test_output(open_task);
+    let ready = window.update(opened);
+    drain(&mut window, ready);
+
+    window.sidebar = Some(Sidebar::Thumbnails);
+    window.thumbnails_bounds.set(iced::Rectangle {
+        x: 0.0,
+        y: 92.0,
+        width: 240.0,
+        height: 608.0,
+    });
+    window.canvas_bounds.set(iced::Rectangle {
+        x: 240.0,
+        y: 54.0,
+        width: 760.0,
+        height: 646.0,
+    });
+    window.thumbnails_view = (200.0, 608.0);
+
+    let pdf_drag = crate::dnd::DragPayloadInfo {
+        file_count: 1,
+        is_single_image: false,
+    };
+
+    // Middle of sidebar: hovering shows an exact gap, does NOT trigger edge scroll,
+    // and NEVER mutates thumbnails_view.0.
+    let _ = window.drag_over_with_info(Some((120.0, 360.0)), pdf_drag);
+    assert!(window.dragging_gap().is_some());
+    assert!(!window.wants_thumb_drag_scroll());
+    assert_eq!(window.thumbnails_view.0, 200.0);
+
+    // Just inside the bottom 56 pt edge zone (y = 650, bottom = 700, depth = 6/56):
+    // gentle slow precision step (< 6 pt), NOT a harsh 22 pt jump.
+    let _ = window.drag_over_with_info(Some((120.0, 650.0)), pdf_drag);
+    assert!(window.wants_thumb_drag_scroll());
+    let gentle_target = window
+        .thumb_scroll_target
+        .expect("edge hover must schedule a smooth scroll target");
+    let gentle_step = gentle_target - 200.0;
+    assert!(
+        gentle_step > 2.0 && gentle_step < 6.0,
+        "inner edge scroll step should be gentle, got {gentle_step}"
+    );
+    assert_eq!(
+        window.thumbnails_view.0, 200.0,
+        "auto-scroll must never mutate thumbnails_view ahead of ThumbnailsScrolled"
+    );
+
+    // Deeper near bottom edge (y = 698): faster smooth cruise step (> gentle_step, <= 14 pt).
+    window.thumb_scroll_target = None;
+    window.last_thumb_scroll_at = None;
+    let _ = window.drag_over_with_info(Some((120.0, 698.0)), pdf_drag);
+    let fast_target = window.thumb_scroll_target.unwrap();
+    let fast_step = fast_target - 200.0;
+    assert!(
+        fast_step > gentle_step && fast_step <= 14.1,
+        "outer edge step ({fast_step}) must exceed inner step ({gentle_step}) and stay bounded"
+    );
+
+    // Continuous 60 Hz tick advances smoothly even while cursor stays stationary.
+    let _ = window.update(Message::ThumbDragScrollTick);
+    let ticked_target = window.thumb_scroll_target.unwrap();
+    assert!(ticked_target > fast_target);
+
+    // Leaving sidebar clears all drag state cleanly.
+    let _ = window.drag_over_with_info(None, pdf_drag);
+    assert!(!window.wants_thumb_drag_scroll());
+    assert!(window.dragging_gap().is_none());
 }

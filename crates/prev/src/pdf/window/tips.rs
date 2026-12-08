@@ -217,6 +217,7 @@ fn tips_list() -> Element<'static, Message> {
                 key(Action::Forward)
             ),
             tip!("tips-zoom", "tips-zoom-body", ZoomIn),
+            tip!("tips-tool-letters", "tips-tool-letters-body", Edit),
         ],
     );
     let moving = section(
@@ -263,6 +264,9 @@ fn tips_list() -> Element<'static, Message> {
         .into();
     let scroll = scrollable(container(items).padding([16, 24]))
         .id(Id::new("cove-tips-list"))
+        .direction(iced::widget::scrollable::Direction::Vertical(
+            reading_scroll::Kind::Page.native(),
+        ))
         .height(Length::Shrink)
         .style(|t, status| {
             let mut style = style::scrollbar(t, status);

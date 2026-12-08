@@ -88,14 +88,42 @@ fn bar<'a, Message: 'a>(
 
 static FLOATING_BARS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+thread_local! {
+    static FLOATING_BARS_THREAD: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
 /// Makes document windows float their toolbars over the content and hide
 /// them while the pointer is outside the window.
 pub fn set_floating_bars(floating: bool) {
     FLOATING_BARS.store(floating, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Overrides [`floating_bars_enabled`] on the current thread only, keeping
+/// parallel tests isolated from one another.
+pub fn set_floating_bars_for_thread(floating: bool) {
+    FLOATING_BARS_THREAD.with(|cell| cell.set(Some(floating)));
+}
+
+/// Restores the current thread's floating-bars override when dropped.
+pub struct FloatingBarsGuard(Option<bool>);
+
+impl Drop for FloatingBarsGuard {
+    fn drop(&mut self) {
+        FLOATING_BARS_THREAD.with(|cell| cell.set(self.0));
+    }
+}
+
+/// Temporarily overrides [`floating_bars_enabled`] on the current thread until
+/// the returned guard drops.
+pub fn scoped_floating_bars(floating: bool) -> FloatingBarsGuard {
+    let previous = FLOATING_BARS_THREAD.with(|cell| cell.replace(Some(floating)));
+    FloatingBarsGuard(previous)
+}
+
 pub fn floating_bars_enabled() -> bool {
-    FLOATING_BARS.load(std::sync::atomic::Ordering::Relaxed)
+    FLOATING_BARS_THREAD
+        .with(|cell| cell.get())
+        .unwrap_or_else(|| FLOATING_BARS.load(std::sync::atomic::Ordering::Relaxed))
 }
 
 /// How see-through floating bars are, 0 (opaque) to 0.9, from the
@@ -841,26 +869,45 @@ pub fn swatch<'a, Message: Clone + 'a>(
     selected: bool,
     message: Message,
 ) -> Element<'a, Message> {
-    let dot = container(Space::new().width(20).height(20)).style(move |theme: &Theme| {
+    let dot = container(Space::new().width(18).height(18)).style(move |theme: &Theme| {
         let scheme = Scheme::of(theme);
+        let (border_width, border_color) = if color.is_none() {
+            (1.0, scheme.outline_variant)
+        } else {
+            (0.0, iced::Color::TRANSPARENT)
+        };
         iced::widget::container::Style {
             background: color.map(iced::Background::Color),
             border: iced::Border {
-                color: if selected {
-                    scheme.primary
-                } else {
-                    scheme.outline_variant
-                },
-                width: if selected { 3.0 } else { 1.0 },
+                color: border_color,
+                width: border_width,
                 radius: shape::FULL.into(),
             },
             ..Default::default()
         }
     });
-    let content: Element<'a, Message> = match color {
+    let inner: Element<'a, Message> = match color {
         Some(_) => dot.into(),
-        None => stack![dot, container(icon::icon(Icon::Close, 16)).center(20)].into(),
+        None => stack![dot, container(icon::icon(Icon::Close, 14)).center(18)].into(),
     };
+    let content: Element<'a, Message> = container(inner)
+        .center(24)
+        .style(move |theme: &Theme| {
+            let scheme = Scheme::of(theme);
+            iced::widget::container::Style {
+                border: iced::Border {
+                    color: if selected {
+                        scheme.on_surface
+                    } else {
+                        iced::Color::TRANSPARENT
+                    },
+                    width: if selected { 2.0 } else { 0.0 },
+                    radius: shape::FULL.into(),
+                },
+                ..Default::default()
+            }
+        })
+        .into();
     button::custom(Kind::Standard, content)
         .size(button::Size::ExtraSmall)
         .unpadded()

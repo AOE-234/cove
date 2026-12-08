@@ -429,16 +429,47 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use interprocess::local_socket::{GenericNamespaced, ToNsName};
     use serde_json::json;
 
-    /// A name of its own for each test, as tests run side by side.
-    fn test_name(test: &str) -> Address {
-        Address::named(
-            format!("prev-test-{}-{test}", std::process::id())
-                .to_ns_name::<GenericNamespaced>()
-                .unwrap(),
-        )
+    /// An isolated socket address for a single test, cleaned up on drop so
+    /// test runs never leave stale `prev-test-*` sockets in `/tmp`.
+    struct TestAddress {
+        #[cfg(unix)]
+        _dir: tempfile::TempDir,
+        address: Address,
+    }
+
+    impl TestAddress {
+        fn new(test: &str) -> Self {
+            #[cfg(unix)]
+            {
+                use interprocess::local_socket::{GenericFilePath, ToFsName};
+                let dir = tempfile::Builder::new()
+                    .prefix("cove-ctl-")
+                    .tempdir_in("/tmp")
+                    .unwrap();
+                let file = dir.path().join(format!("{test}.sock"));
+                let address = Address {
+                    name: file.clone().to_fs_name::<GenericFilePath>().unwrap(),
+                    file: Some(file),
+                };
+                Self { _dir: dir, address }
+            }
+            #[cfg(not(unix))]
+            {
+                use interprocess::local_socket::{GenericNamespaced, ToNsName};
+                let address = Address::named(
+                    format!("prev-test-{}-{test}", std::process::id())
+                        .to_ns_name::<GenericNamespaced>()
+                        .unwrap(),
+                );
+                Self { address }
+            }
+        }
+
+        fn address(&self) -> Address {
+            self.address.clone()
+        }
     }
 
     fn echo(call: Call) {
@@ -458,8 +489,9 @@ mod tests {
 
     #[test]
     fn calls_are_answered_in_order_on_one_connection() {
-        serve(test_name("order"), echo).unwrap();
-        let mut client = Client::connect(&test_name("order")).unwrap();
+        let addr = TestAddress::new("order");
+        serve(addr.address(), echo).unwrap();
+        let mut client = Client::connect(&addr.address()).unwrap();
         for n in 0..5 {
             let answer = client.call("echo", json!({ "n": n })).unwrap();
             assert_eq!(answer, Ok(json!({ "n": n })));
@@ -480,16 +512,17 @@ mod tests {
 
     #[test]
     fn calls_from_other_threads_are_answered() {
+        let addr = TestAddress::new("thread");
         // The app answers later, from another thread, as iced does.
-        serve(test_name("thread"), |call| {
+        serve(addr.address(), |call| {
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(20));
                 call.reply(Ok(json!("later")));
             });
         })
         .unwrap();
-        let mut first = Client::connect(&test_name("thread")).unwrap();
-        let mut second = Client::connect(&test_name("thread")).unwrap();
+        let mut first = Client::connect(&addr.address()).unwrap();
+        let mut second = Client::connect(&addr.address()).unwrap();
         assert_eq!(first.call("a", Value::Null).unwrap(), Ok(json!("later")));
         assert_eq!(second.call("b", Value::Null).unwrap(), Ok(json!("later")));
     }
@@ -533,8 +566,9 @@ mod tests {
 
     #[test]
     fn notes_come_before_the_answer() {
-        serve(test_name("notes"), echo).unwrap();
-        let mut client = Client::connect(&test_name("notes")).unwrap();
+        let addr = TestAddress::new("notes");
+        serve(addr.address(), echo).unwrap();
+        let mut client = Client::connect(&addr.address()).unwrap();
         let mut notes = Vec::new();
         let answer = client
             .call_noting("slow", Value::Null, &mut |method, params| {

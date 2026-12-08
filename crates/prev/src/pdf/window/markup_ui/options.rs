@@ -212,7 +212,6 @@ pub(super) fn redact_swatch(fill: RedactFill) -> (Rgb, String) {
 pub(super) enum Glyph {
     Width(f32),
     Mode(EraserMode),
-    Caret,
     Squiggly,
 }
 
@@ -239,97 +238,6 @@ impl Glyph {
         .height(height)
         .into()
     }
-}
-
-/// Side-by-side split capsule for markup tools with options:
-/// `[glyph / label segment] [1 pt gap] [13×30 disclosure chevron segment]`.
-/// Replaces the old cramped corner `v` overlay.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn split_button<'a>(
-    face: Element<'a, Message>,
-    selected: bool,
-    open: bool,
-    width: f32,
-    main_tip: String,
-    options_tip: String,
-    main_msg: Message,
-    options_msg: Message,
-) -> Element<'a, Message> {
-    let main_width = (width - 14.0).max(28.0);
-    let main_btn = bar::hover(
-        button(
-            container(face)
-                .width(Fill)
-                .height(30)
-                .align_x(Center)
-                .align_y(Center),
-        )
-        .width(main_width)
-        .height(30)
-        .padding([0, 7])
-        .on_press(main_msg)
-        .style(move |theme, status| split_segment_style(theme, status, selected, true)),
-        main_tip,
-    );
-    let chevron_tint = if selected || open {
-        bar::SymbolTint::Active
-    } else {
-        bar::SymbolTint::AlphaInk(0.62)
-    };
-    let chevron_glyph = bar::sf_symbol(
-        "chevron.down",
-        Icon::ExpandMore,
-        8.5,
-        11,
-        true,
-        chevron_tint,
-    );
-    let caret_btn = bar::hover(
-        button(
-            container(chevron_glyph)
-                .width(13)
-                .height(30)
-                .center_x(13)
-                .center_y(30),
-        )
-        .width(13)
-        .height(30)
-        .padding(0)
-        .on_press(options_msg)
-        .style(move |theme, status| split_segment_style(theme, status, selected || open, false)),
-        options_tip,
-    );
-    Row::new()
-        .align_y(Center)
-        .spacing(1)
-        .push(main_btn)
-        .push(caret_btn)
-        .into()
-}
-
-fn split_segment_style(
-    theme: &Theme,
-    status: button::Status,
-    selected: bool,
-    left: bool,
-) -> button::Style {
-    let mut style = bar::choice_style(theme, status, selected);
-    style.border.radius = if left {
-        iced::border::Radius {
-            top_left: 8.0,
-            top_right: 2.0,
-            bottom_right: 2.0,
-            bottom_left: 8.0,
-        }
-    } else {
-        iced::border::Radius {
-            top_left: 2.0,
-            top_right: 8.0,
-            bottom_right: 8.0,
-            bottom_left: 2.0,
-        }
-    };
-    style
 }
 
 struct Drawing {
@@ -374,17 +282,6 @@ impl canvas::Program<Message> for Drawing {
                 &Path::line(at(-6.5, 0.0), at(6.5, 0.0)),
                 stroke.with_width(width.min(3.5)),
             ),
-            Glyph::Caret => {
-                let (width, height) = if self.corner { (2.5, 1.5) } else { (4.0, 2.5) };
-                frame.stroke(
-                    &Path::new(|path| {
-                        path.move_to(at(-width, -height));
-                        path.line_to(at(0.0, height));
-                        path.line_to(at(width, -height));
-                    }),
-                    stroke.with_width(if self.corner { 1.0 } else { 1.6 }),
-                );
-            }
             Glyph::Mode(EraserMode::Object) => frame.stroke(
                 &Path::new(|path| {
                     path.move_to(at(-5.5, 2.0));
@@ -455,7 +352,7 @@ pub(super) fn display_palette(style: TextMarkup) -> &'static palette::Swatches {
     }
 }
 
-fn colors<'a>(
+pub(in crate::pdf::window) fn colors<'a>(
     window: &'a PdfWindow,
     palette_id: super::ColorPalette,
     swatches: &palette::Swatches,
@@ -483,8 +380,7 @@ fn colors<'a>(
                         && palette::note_index(current).is_some_and(|i| i == index)
                         && color.channels() == default_color.channels()));
             let ring_color_override = replace_mode;
-
-            if note {
+            let dot = if note {
                 palette::color_cell(
                     move |theme| palette::note_dot(color, theme),
                     selected || ring_color_override,
@@ -505,7 +401,8 @@ fn colors<'a>(
                     Message::MarkupSwatchClicked(palette_id, index, color),
                     name.into(),
                 )
-            }
+            };
+            dot
         })
         .collect();
 
@@ -565,7 +462,7 @@ fn colors<'a>(
     grid.into()
 }
 
-pub(super) fn popover<'a>(
+pub(in crate::pdf::window) fn popover<'a>(
     window: &'a PdfWindow,
     menu: Menu,
     editing: &Editing,
@@ -706,20 +603,63 @@ pub(super) fn popover<'a>(
                 )))
                 .push(hint(crate::fl!("markup-note-color-hint")));
         }
+        Menu::ReadingNoteOptions => {
+            let divider = container(space())
+                .width(Fill)
+                .height(1.0)
+                .style(|theme| container::Style::default().background(bar::hairline(theme)));
+            let stop_row = button(
+                Row::new()
+                    .height(Fill)
+                    .align_y(Center)
+                    .spacing(7)
+                    .push(bar::sf_symbol(
+                        "xmark",
+                        Icon::Close,
+                        11.0,
+                        15,
+                        true,
+                        bar::SymbolTint::Ink,
+                    ))
+                    .push(text(crate::fl!("reading-note-stop")).size(12.0))
+                    .push(iced::widget::space::horizontal())
+                    .push(text("Esc").size(10.5).style(|theme| text::Style {
+                        color: Some(bar::paper_hint(theme)),
+                    })),
+            )
+            .width(Fill)
+            .height(28.0)
+            .padding([0, 7])
+            .style(|theme, status| bar::menu_row_style(theme, status, false))
+            .on_press(Message::StopReadingNote);
+            panel = panel
+                .push(color_section(colors(
+                    window,
+                    super::ColorPalette::Note,
+                    &palette::NOTES,
+                    editing.note_color(),
+                    4,
+                    true,
+                )))
+                .push(hint(crate::fl!("markup-note-color-hint")))
+                .push(divider)
+                .push(stop_row);
+        }
         Menu::EraserOptions => {
             let tools = editing.tools;
             let modes = MODES.into_iter().map(|mode| {
                 let chosen = mode == tools.eraser_mode;
-                let (sf_name, fallback) = match mode {
-                    EraserMode::Circle => ("eraser", Icon::Delete),
-                    EraserMode::Object => ("eraser.line.dashed", Icon::Delete),
-                };
                 let tint = if chosen {
                     bar::SymbolTint::Active
                 } else {
                     bar::SymbolTint::Ink
                 };
-                let glyph = bar::sf_symbol(sf_name, fallback, 20.0, 24, false, tint);
+                let glyph = match mode {
+                    EraserMode::Circle => {
+                        bar::sf_symbol("eraser", Icon::Delete, 20.0, 24, false, tint)
+                    }
+                    EraserMode::Object => bar::stroke_eraser_icon(20.0, 24, tint),
+                };
                 let face = iced::widget::column![
                     glyph,
                     text(eraser_name(mode))
@@ -871,7 +811,11 @@ pub(super) fn popover<'a>(
         292.0
     } else if matches!(
         menu,
-        Menu::EraserOptions | Menu::PenOptions | Menu::HighlightOptions | Menu::NoteOptions
+        Menu::EraserOptions
+            | Menu::PenOptions
+            | Menu::HighlightOptions
+            | Menu::NoteOptions
+            | Menu::ReadingNoteOptions
     ) {
         248.0
     } else {

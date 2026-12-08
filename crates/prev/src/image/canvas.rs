@@ -199,6 +199,10 @@ struct State {
     resize: Option<(Rect, markup::Handle, (f32, f32))>,
     modifiers: Modifiers,
     reported: Option<(f32, f32, f32, f32)>,
+    /// Timestamp of the last plain (non-Command) or blocked wheel scroll event,
+    /// used as a widget-level cooldown guard against accidental Command+scroll
+    /// zoom during trackpad or smooth-scroll mouse momentum coasting.
+    last_plain_wheel: Option<Instant>,
 }
 
 impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message> {
@@ -353,19 +357,23 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
             Event::Mouse(mouse::Event::WheelScrolled { .. }) if state.panning => {
                 shell.capture_event();
             }
-            Event::Mouse(mouse::Event::WheelScrolled { delta })
-                if state.modifiers.command() && crate::pdf::canvas::wheel_allows_command_zoom() =>
-            {
-                let Some(position) = cursor.position_over(*viewport) else {
-                    return;
-                };
-                let lines = crate::pdf::canvas::wheel_steps(delta);
-                if lines != 0.0 {
-                    let anchor = (position.x - viewport.x, position.y - viewport.y);
-                    let factor = LINE_SCROLL_ZOOM.powf(lines);
-                    shell.publish((self.on_event)(CanvasEvent::ZoomBy { factor, anchor }));
+            Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
+                if state.modifiers.command()
+                    && crate::pdf::canvas::wheel_zoom_ready(&mut state.last_plain_wheel, delta)
+                {
+                    let Some(position) = cursor.position_over(*viewport) else {
+                        return;
+                    };
+                    let lines = crate::pdf::canvas::wheel_steps(delta);
+                    if lines != 0.0 {
+                        let anchor = (position.x - viewport.x, position.y - viewport.y);
+                        let factor = LINE_SCROLL_ZOOM.powf(lines);
+                        shell.publish((self.on_event)(CanvasEvent::ZoomBy { factor, anchor }));
+                    }
+                    shell.capture_event();
+                } else if !state.modifiers.command() {
+                    state.last_plain_wheel = Some(Instant::now());
                 }
-                shell.capture_event();
             }
             _ => {}
         }

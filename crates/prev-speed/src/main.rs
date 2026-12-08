@@ -93,6 +93,7 @@ fn main() {
         #[cfg(target_os = "macos")]
         Some("metal-memory") => scroll::memory::run(&dir(), rounds(2, 384), rounds(3, 8)),
         Some("tiles") => tiles(&dir(), rounds(2, 7)),
+        Some("laser") => laser_bench(),
         Some("text") => text_order(&dir(), rounds(2, 9)),
         Some("reading") => reading(&dir(), rounds(2, 9)),
         Some("paging") => paging(&dir()),
@@ -156,6 +157,7 @@ fn main() {
         Some("heic") => heic(&dir(), rounds(2, 5)),
         Some("outline") => outline(&dir(), rounds(2, 9)),
         Some("fonts") => fonts(),
+        Some("markdown") => markdown_bench(rounds(2, 5)),
         Some("pinch") => {
             let threads = rounds(2, 14);
             for file in ["packet-300.pdf", "scans-20.pdf"] {
@@ -172,6 +174,76 @@ fn main() {
 
 fn engine() -> Arc<dyn Engine> {
     Arc::new(MupdfEngine)
+}
+
+fn markdown_bench(rounds: usize) {
+    use prev::markdown::rich::{RichKey, RichKind, RichOutput, collect_keys, render_rich};
+    const DOC: &str = r#"# Metabolism & Transport Study Guide
+
+## Overview
+
+Cellular transport balances passive gradients and ATP-driven pumps across lipid bilayers.
+
+| Transporter | Location | Cofactor | Notes |
+| --- | --- | --- | --- |
+| CTR1 | Plasma membrane | Cu(I) | High-affinity uptake |
+| ATP7A | Trans-Golgi | ATP | Systemic export |
+| ATP7B | Hepatocyte Golgi | ATP | Biliary excretion |
+
+```rust
+fn flux(gradient: f64, conductance: f64) -> f64 {
+    -conductance * gradient
+}
+```
+
+```mermaid
+flowchart LR
+    Blood[Portal Blood] --> CTR1[CTR1 Uptake]
+    CTR1 --> ATOX1[ATOX1 Chaperone]
+    ATOX1 --> ATP7B[ATP7B Golgi Pump]
+    ATP7B --> CP[Ceruloplasmin]
+```
+
+```math
+\Delta G = \Delta G^\circ + RT \ln \frac{[C]^c[D]^d}{[A]^a[B]^b}
+```
+"#;
+    let mut parse_ms = Vec::new();
+    let mut mermaid_ms = Vec::new();
+    let mut latex_ms = Vec::new();
+    let mut total_ms = Vec::new();
+    for round in 0..=rounds {
+        let t_total = Instant::now();
+        let t_parse = Instant::now();
+        let items: Vec<_> = iced::widget::markdown::parse(DOC).collect();
+        let mut keys = Vec::<RichKey>::new();
+        collect_keys(&items, false, 16, &mut keys);
+        let dt_parse = ms(t_parse.elapsed());
+
+        let mut dt_mermaid = 0.0;
+        let mut dt_latex = 0.0;
+        for key in &keys {
+            let t = Instant::now();
+            let out = render_rich(key);
+            assert!(matches!(out, RichOutput::Ready { .. }), "rich render failed: {out:?}");
+            let dt = ms(t.elapsed());
+            match key.kind {
+                RichKind::Mermaid => dt_mermaid += dt,
+                RichKind::Math => dt_latex += dt,
+            }
+        }
+        let dt_total = ms(t_total.elapsed());
+        if round > 0 {
+            parse_ms.push(dt_parse);
+            mermaid_ms.push(dt_mermaid);
+            latex_ms.push(dt_latex);
+            total_ms.push(dt_total);
+        }
+    }
+    println!("markdown parse:       {}", summary(&parse_ms));
+    println!("mermaid render:       {}", summary(&mermaid_ms));
+    println!("latex render:         {}", summary(&latex_ms));
+    println!("rich markdown total:  {}", summary(&total_ms));
 }
 
 fn open(path: &Path) -> (DocumentHandle, DocumentInfo) {
@@ -621,6 +693,53 @@ fn render_preview(pool: &RenderPool, display: Arc<dyn PageDisplay>) -> Bitmap {
         Ticket::new(),
     )))
     .expect("preview")
+}
+
+fn laser_bench() {
+    // 5-second, 120 Hz, ~2,000 pt/s Long-trail figure-eight drag (Opus #128 spec: p99 <= 0.5 ms).
+    let base = Instant::now();
+    let mut trail: Vec<(iced::Point, Instant)> = Vec::new();
+    let mut wake: Vec<(iced::Point, Instant)> = Vec::new();
+    let mut times_ms = Vec::with_capacity(600);
+    let mut max_tris = 0_usize;
+    let lifetime = Duration::from_secs(3);
+    let wake_life = Duration::from_millis(160);
+    for frame in 0..600_u64 {
+        let now = base + Duration::from_micros(frame * 8_333);
+        let t = frame as f32 * (1.0 / 120.0);
+        // Figure-eight at ~2,000 pt/s peak speed across a 1728 x 1070 screen.
+        let omega = 3.2_f32;
+        let pos = iced::Point::new(
+            864.0 + 460.0 * (omega * t).sin(),
+            535.0 + 260.0 * (2.0 * omega * t).sin(),
+        );
+        trail.push((pos, now));
+        if trail.len() > 768 {
+            trail.remove(0);
+        }
+        trail.retain(|(_, ts)| now.saturating_duration_since(*ts) < lifetime);
+        wake.push((pos, now));
+        if wake.len() > 48 {
+            wake.remove(0);
+        }
+        wake.retain(|(_, ts)| now.saturating_duration_since(*ts) < wake_life);
+
+        let started = Instant::now();
+        let (_, tris) = prev::pdf::window::laser::benchmark_frame_mesh(&trail, &wake, pos, now);
+        let took_ms = ms(started.elapsed());
+        max_tris = max_tris.max(tris);
+        // Skip first 10 frames of warm-up.
+        if frame >= 10 {
+            times_ms.push(took_ms);
+        }
+    }
+    times_ms.sort_by(f64::total_cmp);
+    let p50 = times_ms[times_ms.len() / 2];
+    let p99 = times_ms[(times_ms.len() * 99) / 100];
+    let max = *times_ms.last().unwrap_or(&0.0);
+    println!(
+        "laser 5s Long-trail figure-eight (120 Hz): p50 {p50:.3} ms, p99 {p99:.3} ms, max {max:.3} ms (max {max_tris} tris, 1 mesh + 1 quad/frame)"
+    );
 }
 
 fn fonts() {

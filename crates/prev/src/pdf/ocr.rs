@@ -285,7 +285,7 @@ mod macos {
                 let handler = handler
                     .ok_or_else(|| "Could not initialize VNImageRequestHandler".to_owned())?;
 
-                let req_ref: &AnyObject = &req;
+                let req_ref: &AnyObject = &*req;
                 let requests: Retained<NSArray<AnyObject>> = NSArray::from_slice(&[req_ref]);
                 let mut err: *mut NSError = ptr::null_mut();
                 let ok: Bool = msg_send![&*handler, performRequests: &*requests, error: &mut err];
@@ -321,8 +321,8 @@ mod macos {
                     }
 
                     // Line fallback quad from the observation's own four corners.
-                    let obs_quad = rect_observation_quad(&obs, &map_pt);
-                    let chars = build_line_chars(&candidate, &text_str, obs_quad, &map_pt);
+                    let obs_quad = rect_observation_quad(&*obs, &map_pt);
+                    let chars = build_line_chars(&*candidate, &text_str, obs_quad, &map_pt);
                     if let Some(bounds) = chars
                         .iter()
                         .map(|ch| ch.quad.bounds())
@@ -451,7 +451,7 @@ mod macos {
                 unsafe { msg_send![candidate, boundingBoxForRange: range, error: &mut err] };
             if let Some(box_obs) = box_obs {
                 // SAFETY: `boundingBoxForRange:error:` returns a `VNRectangleObservation`.
-                run.quad = Some(unsafe { rect_observation_quad(&box_obs, map_pt) });
+                run.quad = Some(unsafe { rect_observation_quad(&*box_obs, map_pt) });
             }
         }
 

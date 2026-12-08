@@ -17,6 +17,20 @@ pub enum Layout {
     TwoPages,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SavedSidebar {
+    Thumbnails,
+    Contents,
+    Bookmarks,
+    Notes,
+    Outline,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Place {
     pub page: usize,
@@ -26,6 +40,13 @@ pub struct Place {
     pub zoom: f32,
     #[serde(default)]
     pub layout: Layout,
+    /// Remembered sidebar state for this exact file (`None` = closed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar: Option<SavedSidebar>,
+    /// True for formats (such as Markdown) that persist only per-file sidebar
+    /// state in `places.toml` and must never override sibling PDF folder zoom.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub sidebar_only: bool,
 }
 
 impl Place {
@@ -124,13 +145,20 @@ impl Places {
         self.entries()
             .documents
             .iter()
-            .find(|entry| entry.path.parent() == Some(folder))
+            .find(|entry| {
+                entry.path.parent() == Some(folder)
+                    && !entry.place.sidebar_only
+                    && entry.place.sidebar != Some(SavedSidebar::Outline)
+            })
             .map(|entry| Place {
                 page: 0,
                 x: 0.0,
                 y: 0.0,
                 zoom: entry.place.zoom,
                 layout: entry.place.layout,
+                // Brand-new files inherit folder zoom/layout only — never force the sidebar open.
+                sidebar: None,
+                sidebar_only: false,
             })
     }
 
@@ -194,6 +222,8 @@ mod tests {
             y: 123.5,
             zoom: 1.25,
             layout: Layout::TwoPages,
+            sidebar: None,
+            sidebar_only: false,
         }
     }
 
@@ -312,6 +342,8 @@ mod tests {
             y: 220.0,
             zoom: 1.45,
             layout: Layout::Continuous,
+            sidebar: Some(SavedSidebar::Contents),
+            sidebar_only: false,
         };
         places.remember(&reading_a, saved_a).unwrap();
 
@@ -324,9 +356,83 @@ mod tests {
                 y: 0.0,
                 zoom: 1.45,
                 layout: Layout::Continuous,
+                sidebar: None,
+                sidebar_only: false,
             })
         );
         assert_eq!(places.get_or_folder_zoom(&other_folder), None);
         assert_eq!(places.get(&reading_b), None);
+    }
+
+    #[test]
+    fn markdown_outline_in_same_folder_never_overwrites_pdf_folder_zoom() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("places.toml");
+        let mut places = Places::new(Some(store.clone()));
+
+        let pdf_a = PathBuf::from("/course/week3/lecture-1.pdf");
+        let notes = PathBuf::from("/course/week3/notes.md");
+        let pdf_b = PathBuf::from("/course/week3/lecture-2.pdf");
+
+        places
+            .remember(
+                &pdf_a,
+                Place {
+                    page: 2,
+                    x: 0.0,
+                    y: 40.0,
+                    zoom: 1.5,
+                    layout: Layout::TwoPages,
+                    sidebar: None,
+                    sidebar_only: false,
+                },
+            )
+            .unwrap();
+        // Opening and later closing a Markdown outline in the same folder saves
+        // sidebar-only state and must not reset the folder's 150% PDF zoom.
+        places
+            .remember(
+                &notes,
+                Place {
+                    page: 0,
+                    x: 0.0,
+                    y: 0.0,
+                    zoom: 1.0,
+                    layout: Layout::Continuous,
+                    sidebar: Some(SavedSidebar::Outline),
+                    sidebar_only: true,
+                },
+            )
+            .unwrap();
+        let mut reloaded = Places::new(Some(store.clone()));
+        assert_eq!(
+            reloaded.get(&notes).and_then(|p| p.sidebar),
+            Some(SavedSidebar::Outline)
+        );
+        let inherited = reloaded.get_or_folder_zoom(&pdf_b).unwrap();
+        assert_eq!(inherited.zoom, 1.5);
+        assert_eq!(inherited.layout, Layout::TwoPages);
+        assert_eq!(inherited.sidebar, None);
+
+        // Even after closing the Markdown outline (sidebar: None), sidebar_only keeps PDF zoom intact.
+        reloaded
+            .remember(
+                &notes,
+                Place {
+                    page: 0,
+                    x: 0.0,
+                    y: 0.0,
+                    zoom: 1.0,
+                    layout: Layout::Continuous,
+                    sidebar: None,
+                    sidebar_only: true,
+                },
+            )
+            .unwrap();
+        let mut reloaded2 = Places::new(Some(store));
+        assert_eq!(reloaded2.get(&notes).and_then(|p| p.sidebar), None);
+        let inherited2 = reloaded2.get_or_folder_zoom(&pdf_b).unwrap();
+        assert_eq!(inherited2.zoom, 1.5);
+        assert_eq!(inherited2.layout, Layout::TwoPages);
     }
 }

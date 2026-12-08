@@ -121,7 +121,36 @@ impl Neutrals {
     }
 }
 
+/// Light-mode neutral paper tone for the Cove theme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CoveTone {
+    /// Signature warm editorial cream (`#F6F2EC` bars / `#F2EDE6` surface).
+    #[default]
+    WarmCream,
+    /// Lighter crisp stone (`#F9F7F4` bars / `#F4F1ED` surface).
+    SoftStone,
+}
+
 const COVE_LIGHT: Neutrals = Neutrals {
+    surface: rgb(0xF2, 0xED, 0xE6),
+    low: rgb(0xFA, 0xF6, 0xF0),
+    bars: rgb(0xF6, 0xF2, 0xEC),
+    high: rgb(0xFF, 0xFF, 0xFF),
+    menu: rgb(0xFF, 0xFF, 0xFF),
+    field: rgb(0xEC, 0xE6, 0xDD),
+    tool_sel: rgb(0xE6, 0xDF, 0xD5),
+    hover: rgb(0xED, 0xE7, 0xDF),
+    pressed: rgb(0xE2, 0xDB, 0xD0),
+    hairline: rgb(0xE0, 0xD9, 0xCE),
+    outline: rgb(0xB8, 0xAF, 0xA2),
+    tab_well: rgb(0xEA, 0xE4, 0xDB),
+    title: rgb(0x1F, 0x1C, 0x19),
+    ink: rgb(0x58, 0x50, 0x48),
+    hint: rgb(0x66, 0x5E, 0x55),
+    disabled: rgb(0xA2, 0x99, 0x8E),
+};
+
+const COVE_SOFT_STONE: Neutrals = Neutrals {
     surface: rgb(0xF4, 0xF1, 0xED),
     low: rgb(0xFB, 0xF9, 0xF6),
     bars: rgb(0xF9, 0xF7, 0xF4),
@@ -132,11 +161,11 @@ const COVE_LIGHT: Neutrals = Neutrals {
     hover: rgb(0xEE, 0xEA, 0xE4),
     pressed: rgb(0xE4, 0xDE, 0xD6),
     hairline: rgb(0xE2, 0xDD, 0xD5),
-    outline: rgb(0xBA, 0xB2, 0xA8),
+    outline: rgb(0xB7, 0xB1, 0xA8),
     tab_well: rgb(0xEC, 0xE8, 0xE2),
     title: rgb(0x1F, 0x1C, 0x19),
-    ink: rgb(0x5A, 0x53, 0x4C),
-    hint: rgb(0x66, 0x5F, 0x57),
+    ink: rgb(0x57, 0x50, 0x49),
+    hint: rgb(0x64, 0x5D, 0x56),
     disabled: rgb(0xA3, 0x9B, 0x92),
 };
 
@@ -221,7 +250,7 @@ fn wcag_luminance(c: Color) -> f64 {
         + 0.0722 * srgb_to_linear(f64::from(c.b))
 }
 
-fn contrast_ratio(a: Color, b: Color) -> f64 {
+pub fn contrast_ratio(a: Color, b: Color) -> f64 {
     let la = wcag_luminance(a);
     let lb = wcag_luminance(b);
     let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
@@ -412,12 +441,17 @@ fn argb(color: Color) -> Argb {
 
 impl Scheme {
     pub fn new(seed: Color, dark: bool, cove: bool) -> Self {
+        Self::new_with_tone(seed, dark, cove, CoveTone::WarmCream)
+    }
+
+    pub fn new_with_tone(seed: Color, dark: bool, cove: bool, tone: CoveTone) -> Self {
         let seed = if cove { COVE_SEED } else { seed };
-        let neutrals = match (cove, dark) {
-            (true, false) => &COVE_LIGHT,
-            (true, true) => &COVE_DARK,
-            (false, false) => &NEUTRAL_LIGHT,
-            (false, true) => &NEUTRAL_DARK,
+        let neutrals = match (cove, dark, tone) {
+            (true, false, CoveTone::WarmCream) => &COVE_LIGHT,
+            (true, false, CoveTone::SoftStone) => &COVE_SOFT_STONE,
+            (true, true, _) => &COVE_DARK,
+            (false, false, _) => &NEUTRAL_LIGHT,
+            (false, true, _) => &NEUTRAL_DARK,
         };
         let roles = derive_accent(seed, dark, cove, neutrals);
 
@@ -434,7 +468,11 @@ impl Scheme {
         } else {
             rgb(0xC4, 0x28, 0x1C)
         };
-        let on_error = if dark { neutrals.surface } else { Color::WHITE };
+        let on_error = if dark {
+            neutrals.surface
+        } else {
+            Color::WHITE
+        };
 
         Self {
             dark,
@@ -604,7 +642,18 @@ fn remember(schemes: &mut Vec<(Key, Scheme)>, key: Key, scheme: Scheme) {
 
 /// An iced theme whose colors come from the Cove/Oklab scheme for `seed`.
 pub fn theme(name: String, seed: Color, dark: bool, cove: bool) -> Theme {
-    let scheme = Scheme::new(seed, dark, cove);
+    theme_with_tone(name, seed, dark, cove, CoveTone::WarmCream)
+}
+
+/// Like [`theme`], with an explicit [`CoveTone`] for Cove's light mode.
+pub fn theme_with_tone(
+    name: String,
+    seed: Color,
+    dark: bool,
+    cove: bool,
+    tone: CoveTone,
+) -> Theme {
+    let scheme = Scheme::new_with_tone(seed, dark, cove, tone);
     let palette = scheme.palette();
     let k = key(&palette);
     SCHEMES.with_borrow_mut(|schemes| {
@@ -663,14 +712,14 @@ mod tests {
         assert_ne!(Scheme::new(DEFAULT_SEED, true, false).primary, dark.primary);
 
         let light = Scheme::new(DEFAULT_SEED, false, true);
-        assert_eq!(light.surface, rgb(0xF4, 0xF1, 0xED));
-        assert_eq!(light.surface_container, rgb(0xF9, 0xF7, 0xF4));
-        assert_eq!(light.primary, rgb(0xA3, 0x44, 0x28));
+        assert_eq!(light.surface, rgb(0xF2, 0xED, 0xE6));
+        assert_eq!(light.surface_container, rgb(0xF6, 0xF2, 0xEC));
+        assert_eq!(light.primary, rgb(0xA0, 0x41, 0x25));
         assert_eq!(light.filled, rgb(0xB8, 0x57, 0x3B));
         assert_eq!(light.secondary, rgb(0xB8, 0x57, 0x3B));
         assert_eq!(light.on_secondary, Color::WHITE);
         assert_eq!(light.secondary_container, rgb(0xFF, 0xE2, 0xDA));
-        assert_eq!(light.outline_variant, rgb(0xE2, 0xDD, 0xD5));
+        assert_eq!(light.outline_variant, rgb(0xE0, 0xD9, 0xCE));
         assert_ne!(
             Scheme::new(DEFAULT_SEED, false, false).primary,
             light.primary

@@ -116,6 +116,14 @@ struct TileCost {
 }
 
 impl TileCost {
+    fn record(&self, took: Duration) {
+        use std::sync::atomic::Ordering;
+        let first = self.drawn.fetch_add(1, Ordering::Relaxed) == 0;
+        if took > if first { SLOW_FIRST_TILE } else { SLOW_TILE } {
+            self.slow.store(true, Ordering::Relaxed);
+        }
+    }
+
     /// Whether the page's tiles are slow, cheap, or not yet known.
     fn slow(&self) -> Option<bool> {
         use std::sync::atomic::Ordering;
@@ -141,14 +149,9 @@ impl PageDisplay for Timed {
     }
 
     fn render(&self, scale: f32, area: PixelRect) -> prev_pdf::engine::Result<Bitmap> {
-        use std::sync::atomic::Ordering;
         let started = Instant::now();
         let bitmap = self.display.render(scale, area);
-        let took = started.elapsed();
-        let first = self.cost.drawn.fetch_add(1, Ordering::Relaxed) == 0;
-        if took > if first { SLOW_FIRST_TILE } else { SLOW_TILE } {
-            self.cost.slow.store(true, Ordering::Relaxed);
-        }
+        self.cost.record(started.elapsed());
         bitmap
     }
 
@@ -368,6 +371,7 @@ pub enum Request {
     /// and notes need loading again.
     PagesChanged {
         follow_thumbnail: bool,
+        reload_outline: bool,
     },
     Notice(String),
     /// Selected text or an area is being dragged out of the document.
@@ -410,6 +414,7 @@ pub(super) enum ReadingPointer {
     Hidden,
     Select,
     Hand,
+    KeyHand,
 }
 
 #[cfg(target_os = "macos")]
@@ -527,6 +532,10 @@ pub struct PdfViewer {
     pub markup: HashMap<usize, PageMarkup>,
     markup_requested: HashSet<usize>,
     generations: HashMap<usize, u32>,
+    /// Minimum safe tile generation per page after a geometry-changing edit
+    /// (such as Rotate or Crop) so multi-step Undo fallback never blends
+    /// pre-rotation tiles onto a rotated page.
+    geometry_generations: HashMap<usize, u32>,
     pub edit: Editing,
     shift: bool,
     /// Kept here rather than in the canvas, whose state is made anew when
@@ -556,6 +565,10 @@ pub struct PdfViewer {
     /// An area outlined for a moment, as an agent points at it: its page,
     /// rectangle in page points and number.
     pub pointed: Option<(usize, Rect, u64)>,
+    /// When true (e.g., secondary Split View reference pane), disables all
+    /// annotation, form-field, and page mutations while keeping scroll, zoom,
+    /// links, and text selection/copy fully active.
+    pub read_only: bool,
 }
 
 impl Drop for PdfViewer {
@@ -584,6 +597,83 @@ impl PdfViewer {
     /// far, in FIFO channel order.
     pub fn edits_sent(&self) -> u64 {
         self.edits_sent
+    }
+
+    /// Shared render pool, so a split-view pane shares workers with the primary
+    /// viewer instead of spawning a second pool.
+    pub fn render_pool(&self) -> Arc<RenderPool> {
+        Arc::clone(&self.pool)
+    }
+
+    /// Refreshes this viewer (used by a split-view reference pane) after the
+    /// primary viewer edits annotations or restructures pages on the shared
+    /// `DocumentHandle`.
+    pub fn sync_external_mutation(&mut self, info: DocumentInfo) -> Task<PdfMessage> {
+        self.epoch = self.epoch.wrapping_add(1);
+        self.info = info;
+        if self.info.page_sizes.is_empty() {
+            return Task::none();
+        }
+        self.current = self.current.min(self.info.page_sizes.len() - 1);
+        for (ticket, _) in self.tiles_in_flight.drain().map(|(_, v)| v) {
+            ticket.cancel();
+        }
+        self.serial_in_flight.clear();
+        self.ahead_in_flight.clear();
+        self.displays.clear();
+        self.displays_requested.clear();
+        self.previews.clear();
+        self.previews_requested.clear();
+        self.previews_stale.clear();
+        self.tiles.clear();
+        self.tile_bytes = 0;
+        for page in 0..self.info.page_sizes.len() {
+            let entry = self.generations.entry(page).or_insert(0);
+            *entry = entry.wrapping_add(1);
+        }
+        self.relayout(self.current);
+        let max_x = (self.layout.content.width - self.view.width).max(0.0);
+        let max_y = (self.layout.content.height - self.view.height).max(0.0);
+        self.view.x = self.view.x.clamp(0.0, max_x);
+        self.view.y = self.view.y.clamp(0.0, max_y);
+        self.schedule()
+    }
+
+    /// Restores view mode, fit, page, and clamped scroll offset seamlessly
+    /// after an automatic on-disk PDF reload.
+    pub fn restore_live_place(
+        &mut self,
+        mode: ViewMode,
+        fit: Fit,
+        page: usize,
+        view: Area,
+    ) -> Task<PdfMessage> {
+        self.mode = mode;
+        self.fit = fit;
+        let last = self.info.page_sizes.len().saturating_sub(1);
+        let clamped_page = page.min(last);
+        self.current = clamped_page;
+        if view.width > 1.0 && view.height > 1.0 {
+            self.view.width = view.width;
+            self.view.height = view.height;
+        }
+        self.relayout(clamped_page);
+        let max_x = (self.layout.content.width - self.view.width).max(0.0);
+        let max_y = (self.layout.content.height - self.view.height).max(0.0);
+        let (x, y) = if clamped_page != page {
+            self.layout
+                .page_area(clamped_page)
+                .map(|area| (area.x.clamp(0.0, max_x), area.y.clamp(0.0, max_y)))
+                .unwrap_or((0.0, 0.0))
+        } else {
+            (view.x.clamp(0.0, max_x), view.y.clamp(0.0, max_y))
+        };
+        let from_origin = (self.view.x, self.view.y);
+        self.view.x = x;
+        self.view.y = y;
+        self.pending_scroll_to = Some((from_origin, (x, y)));
+        self.requests.push(Request::ScrollTo { x, y });
+        self.schedule()
     }
 
     pub fn new(handle: DocumentHandle, info: DocumentInfo, pool: Arc<RenderPool>) -> Self {
@@ -680,6 +770,7 @@ impl PdfViewer {
             markup: HashMap::new(),
             markup_requested: HashSet::new(),
             generations: HashMap::new(),
+            geometry_generations: HashMap::new(),
             edit: Editing::default(),
             shift: false,
             command: false,
@@ -695,6 +786,7 @@ impl PdfViewer {
             page_changes_in_flight: 0,
             selected_pages: std::collections::BTreeSet::new(),
             pointed: None,
+            read_only: false,
         }
     }
 
@@ -722,7 +814,10 @@ impl PdfViewer {
     pub fn hand_active(&self) -> bool {
         #[cfg(target_os = "macos")]
         {
-            self.reading_pointer.get() == ReadingPointer::Hand
+            matches!(
+                self.reading_pointer.get(),
+                ReadingPointer::Hand | ReadingPointer::KeyHand
+            )
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -762,19 +857,40 @@ impl PdfViewer {
         layout::points_to_pixels(self.layout.zoom) * self.device_scale
     }
 
-    /// The tile, or the one from before the page last changed while the
-    /// new one renders.
+    /// The tile, or the freshest cached tile at the same `(page, scale, x, y)`
+    /// from before recent in-place edits (never crossing a geometry-changing
+    /// edit like Rotate/Crop) so rapid `Cmd+Z` bursts stay razor-sharp instead
+    /// of flashing blurry low-res previews.
     pub fn tile(&self, key: &TileKey) -> Option<&Handle> {
+        if let Some((handle, _, _)) = self.tiles.get(key) {
+            return Some(handle);
+        }
+        let floor = self.geometry_generations.get(&key.page).copied().unwrap_or(0);
+        if key.generation <= floor {
+            return None;
+        }
+        let previous = TileKey {
+            generation: key.generation - 1,
+            ..*key
+        };
+        if let Some((handle, _, _)) = self.tiles.get(&previous) {
+            return Some(handle);
+        }
+        if key.generation <= floor + 1 {
+            return None;
+        }
         self.tiles
-            .get(key)
-            .or_else(|| {
-                let previous = TileKey {
-                    generation: key.generation.checked_sub(1)?,
-                    ..*key
-                };
-                self.tiles.get(&previous)
+            .iter()
+            .filter(|(other, _)| {
+                other.page == key.page
+                    && other.scale == key.scale
+                    && other.x == key.x
+                    && other.y == key.y
+                    && other.generation >= floor
+                    && other.generation < key.generation
             })
-            .map(|(handle, _, _)| handle)
+            .max_by_key(|(other, _)| other.generation)
+            .map(|(_, (handle, _, _))| handle)
     }
 
     /// Tiles of `page` drawn at other zooms, which stand in while the
@@ -1752,6 +1868,10 @@ impl PdfViewer {
         self.reading_place_change.take()
     }
 
+    pub(super) fn current_reading_place(&self) -> Option<prev_store::places::Place> {
+        self.reading_place()
+    }
+
     fn reading_place(&self) -> Option<prev_store::places::Place> {
         use prev_store::places::{Layout, Place};
         let (page, point) = self.here()?;
@@ -1765,6 +1885,8 @@ impl PdfViewer {
                 ViewMode::SinglePage => Layout::SinglePage,
                 ViewMode::TwoPages => Layout::TwoPages,
             },
+            sidebar: None,
+            sidebar_only: false,
         })
     }
 
@@ -2127,14 +2249,26 @@ impl PdfViewer {
             self.tile_share.is_none() && !self.layout.visible_pages(&self.view).contains(&key.page);
         let unwanted = background || (unasked && (old_zoom || no_room));
         if let Some((handle, bytes)) = result.filter(|_| !unwanted) {
-            // The page's previous look is no longer needed here.
-            if let Some(previous) = key.generation.checked_sub(1)
-                && let Some((_, old_bytes, _)) = self.tiles.remove(&TileKey {
-                    generation: previous,
-                    ..key
-                })
-            {
-                self.tile_bytes -= old_bytes;
+            // Older generations of this exact tile are no longer needed once
+            // a fresher generation arrives.
+            if key.generation > 0 {
+                let stale: Vec<TileKey> = self
+                    .tiles
+                    .keys()
+                    .copied()
+                    .filter(|other| {
+                        other.page == key.page
+                            && other.scale == key.scale
+                            && other.x == key.x
+                            && other.y == key.y
+                            && other.generation < key.generation
+                    })
+                    .collect();
+                for old_key in stale {
+                    if let Some((_, old_bytes, _)) = self.tiles.remove(&old_key) {
+                        self.tile_bytes -= old_bytes;
+                    }
+                }
             }
             self.use_clock += 1;
             // A tile drawn ahead and not yet seen, or one no longer asked
@@ -2694,7 +2828,9 @@ impl PdfViewer {
             self.edit.drag = Some(editing::Drag::Out { start: (x, y), out });
             return Task::none();
         }
-        if let Some(task) = self.editing_press(x, y, clicks) {
+        if !self.read_only
+            && let Some(task) = self.editing_press(x, y, clicks)
+        {
             return task;
         }
         self.text_press(x, y, clicks)
@@ -2720,7 +2856,7 @@ impl PdfViewer {
     }
 
     fn drag(&mut self, x: f32, y: f32) {
-        if self.editing_drag(x, y) {
+        if !self.read_only && self.editing_drag(x, y) {
             return;
         }
         if let Some((press_x, press_y)) = self.press
@@ -2744,7 +2880,9 @@ impl PdfViewer {
     }
 
     fn release(&mut self, x: f32, y: f32) -> Task<PdfMessage> {
-        if let Some(task) = self.editing_release(x, y) {
+        if !self.read_only
+            && let Some(task) = self.editing_release(x, y)
+        {
             return task;
         }
         let was_click = self.press.is_some() && !self.dragged;
@@ -3641,22 +3779,18 @@ mod tests {
         };
         let cheap = Arc::new(TileCost::default());
         assert_eq!(cheap.slow(), None);
-        timed(&cheap, Duration::from_millis(3))
-            .render(1.0, area)
-            .unwrap();
+        // Use deterministic durations so virtualized CI runners do not turn
+        // a 3 ms sleep into > SLOW_FIRST_TILE under load.
+        cheap.record(Duration::from_millis(3));
         assert_eq!(cheap.slow(), None, "a first tile loading fonts");
         timed(&cheap, Duration::ZERO).render(1.0, area).unwrap();
         assert_eq!(cheap.slow(), Some(false));
         let scan = Arc::new(TileCost::default());
-        timed(&scan, Duration::ZERO).render(1.0, area).unwrap();
-        timed(&scan, Duration::from_millis(12))
-            .render(1.0, area)
-            .unwrap();
+        scan.record(Duration::ZERO);
+        scan.record(Duration::from_millis(12));
         assert_eq!(scan.slow(), Some(true));
         let big = Arc::new(TileCost::default());
-        timed(&big, Duration::from_millis(30))
-            .render(1.0, area)
-            .unwrap();
+        big.record(Duration::from_millis(30));
         assert_eq!(big.slow(), Some(true));
         // A scanned page's first tile takes some 9 ms: found at once.
         let scanned = Arc::new(TileCost::default());
@@ -4860,6 +4994,163 @@ mod tests {
                 .iter()
                 .any(|r| matches!(r, Request::DragOut(editing::Outgoing::Area(0, _)))),
             "Area tool should still drag out its chosen region"
+        );
+    }
+
+    #[test]
+    fn pen_stroke_keeps_pending_overlay_and_undo_uses_multi_gen_tile_fallback() {
+        use crate::pdf::layout::visible_tiles;
+        use crate::pdf::viewer::editing::EditMessage;
+
+        let (_dir, mut viewer) = navigation_pdf();
+        let view = Area {
+            x: 0.0,
+            y: 0.0,
+            width: 800.0,
+            height: 600.0,
+        };
+        let _ = viewer.update(PdfMessage::ViewChanged(view));
+        let page_area = viewer.layout.page_area(0).unwrap();
+        let tile = visible_tiles(&page_area, &view, viewer.device_scale)[0];
+        let base_key = viewer.tile_key(0, &tile);
+        let handle = Handle::from_rgba(1, 1, vec![255, 255, 255, 255]);
+        let _ = viewer.update(PdfMessage::TileReady(
+            base_key,
+            Ticket::new(),
+            Some((handle.clone(), 4)),
+        ));
+        assert!(viewer.tile(&base_key).is_some());
+
+        // Drawing and releasing a pen stroke must retain a pending vector overlay
+        // until the edit is acknowledged and new page tiles arrive (zero flicker).
+        viewer.edit.tool = crate::pdf::markup::Tool::Draw;
+        let p0 = viewer.layout.to_document(0, Point::new(80.0, 100.0)).unwrap();
+        let p1 = viewer.layout.to_document(0, Point::new(160.0, 140.0)).unwrap();
+        let _ = viewer.update(PdfMessage::Press {
+            x: p0.0,
+            y: p0.1,
+            clicks: 1,
+            link: None,
+        });
+        let _ = viewer.update(PdfMessage::Drag { x: p1.0, y: p1.1 });
+        let _ = viewer.update(PdfMessage::Release { x: p1.0, y: p1.1 });
+        assert_eq!(
+            viewer.pending_overlays(0).count(),
+            1,
+            "finished pen stroke must stay painted via pending overlay until tiles update"
+        );
+
+        // Simulate two rapid generation increments (e.g. rapid Cmd+Z undo burst)
+        // before intermediate tiles render: `tile()` must still fall back to the
+        // crisp cached generation-0 tile instead of flashing a blurry preview.
+        *viewer.generations.entry(0).or_insert(0) += 3;
+        let newer_key = TileKey {
+            generation: viewer.generation(0),
+            ..base_key
+        };
+        assert!(
+            viewer.tile(&newer_key).is_some(),
+            "rapid multi-step Undo must fall back to freshest pre-edit crisp tile"
+        );
+
+        // Undo must clear pending overlays immediately so stale marks never linger.
+        let _ = viewer.update(PdfMessage::Editing(EditMessage::Undo));
+        assert_eq!(
+            viewer.pending_overlays(0).count(),
+            0,
+            "Undo must clear pending overlays immediately"
+        );
+        assert!(viewer.edit.lift.is_none());
+
+        // After a geometry change (e.g. Rotate), pre-rotation tiles must NOT be
+        // reused across the geometry boundary.
+        viewer.geometry_generations.insert(0, newer_key.generation);
+        assert!(
+            viewer.tile(&newer_key).is_none(),
+            "tile fallback must never cross a geometry-changing edit boundary"
+        );
+    }
+
+    #[test]
+    fn coalesced_erase_flushes_deferred_refresh_when_trailing_edit_errors() {
+        use iced::futures::{StreamExt, executor::block_on};
+        use prev_pdf::annotation::{Annotation, Kind};
+        use prev_pdf::geometry::Rect;
+
+        let (_dir, mut viewer) = navigation_pdf();
+        let view = Area {
+            x: 0.0,
+            y: 0.0,
+            width: 800.0,
+            height: 600.0,
+        };
+        let _ = viewer.update(PdfMessage::ViewChanged(view));
+
+        // Add three ink strokes cleanly via the real worker.
+        let add_and_drain = |viewer: &mut PdfViewer, id: &str, y: f32| {
+            let mut ann = Annotation::new(
+                id,
+                Kind::Ink(vec![vec![Point::new(50.0, y), Point::new(150.0, y)]]),
+                Rect::new(48.0, y - 4.0, 152.0, y + 4.0),
+            );
+            ann.style.line_width = 2.0;
+            let task = viewer.add(0, ann, None, false);
+            if let Some(mut stream) = iced_runtime::task::into_stream(task) {
+                while let Some(action) = block_on(stream.next()) {
+                    if let iced_runtime::Action::Output(msg) = action {
+                        let _ = viewer.update(msg);
+                    }
+                }
+            }
+        };
+        add_and_drain(&mut viewer, "stroke-a", 120.0);
+        add_and_drain(&mut viewer, "stroke-b", 180.0);
+        add_and_drain(&mut viewer, "stroke-c", 240.0);
+        viewer.previews_requested.clear();
+
+        let next_output = |task: iced::Task<PdfMessage>| {
+            let mut stream = iced_runtime::task::into_stream(task).unwrap();
+            while let Some(action) = block_on(stream.next()) {
+                if let iced_runtime::Action::Output(msg) = action {
+                    return msg;
+                }
+            }
+            panic!("expected output message from task")
+        };
+
+        // 1. Queue TWO removals on page 0 concurrently: first succeeds (deferred),
+        //    second fails with a worker error -> deferred refresh MUST flush!
+        let first_task = viewer.remove_annotation(0, "stroke-a");
+        let second_task = viewer.remove_annotation(0, "nonexistent-stroke-id");
+        let first_msg = next_output(first_task);
+        let _ = viewer.update(first_msg);
+        assert!(
+            !viewer.previews_requested.contains(&0),
+            "first edit should defer refresh while trailing edit on page 0 is still in flight"
+        );
+        let second_msg = next_output(second_task);
+        let _ = viewer.update(second_msg);
+        assert!(
+            viewer.previews_requested.contains(&0),
+            "trailing worker error must flush the deferred thumbnail/tile refresh for page 0"
+        );
+
+        // 2. Queue TWO removals and deliver their replies in REVERSE order:
+        //    second arrives first (defers), stale first arrives second -> MUST flush!
+        viewer.previews_requested.clear();
+        let rev_a = viewer.remove_annotation(0, "stroke-b");
+        let rev_b = viewer.remove_annotation(0, "stroke-c");
+        let msg_a = next_output(rev_a);
+        let msg_b = next_output(rev_b);
+        let _ = viewer.update(msg_b);
+        assert!(
+            !viewer.previews_requested.contains(&0),
+            "out-of-order newer reply defers while older edit on page 0 is still tracked"
+        );
+        let _ = viewer.update(msg_a);
+        assert!(
+            viewer.previews_requested.contains(&0),
+            "stale out-of-order reply must flush the deferred thumbnail/tile refresh for page 0"
         );
     }
 }

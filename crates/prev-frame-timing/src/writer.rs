@@ -637,15 +637,16 @@ mod tests {
 
     #[test]
     fn ruby_reader_ignores_an_unterminated_final_row() {
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/scroll-frames.rb");
+        if !script.is_file() {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(FILE);
         let complete = header("abc1234") + &data("abc1234", 1);
         let read = || {
             let output = std::process::Command::new("ruby")
-                .arg(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/../../tools/scroll-frames.rb"
-                ))
+                .arg(&script)
                 .arg(&path)
                 .output()
                 .unwrap();

@@ -91,16 +91,48 @@ impl Actions {
 }
 
 pub(super) fn control_style(theme: &Theme, status: button::Status, visible: bool) -> button::Style {
+    let dark = theme.extended_palette().is_dark;
+    let s = crate::ui::Scheme::of(theme);
+    let (background, border_color, border_width, text_color) = if !visible {
+        (None, Color::TRANSPARENT, 0.0, Color::TRANSPARENT)
+    } else {
+        match status {
+            button::Status::Pressed => (
+                Some(bar::pressed_fill(theme).into()),
+                if dark {
+                    Color::WHITE.scale_alpha(0.18)
+                } else {
+                    bar::hairline(theme)
+                },
+                1.0,
+                bar::title(theme),
+            ),
+            button::Status::Hovered => (
+                Some(
+                    if dark {
+                        s.surface_container_highest
+                    } else {
+                        Color::WHITE
+                    }
+                    .into(),
+                ),
+                if dark {
+                    Color::WHITE.scale_alpha(0.18)
+                } else {
+                    bar::hairline(theme)
+                },
+                1.0,
+                bar::title(theme),
+            ),
+            _ => (None, Color::TRANSPARENT, 0.0, bar::ink(theme)),
+        }
+    };
     button::Style {
-        background: (visible
-            && matches!(status, button::Status::Hovered | button::Status::Pressed))
-        .then(|| bar::field(theme).into()),
-        text_color: if visible {
-            bar::ink(theme)
-        } else {
-            Color::TRANSPARENT
-        },
-        border: iced::border::rounded(6),
+        background,
+        text_color,
+        border: iced::border::rounded(6)
+            .width(border_width)
+            .color(border_color),
         ..Default::default()
     }
 }
