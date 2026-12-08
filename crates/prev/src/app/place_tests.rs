@@ -206,8 +206,13 @@ impl App {
             .collect();
         let started = Instant::now();
         // Nothing comes until the file is read.
+        let quiet_limit = if std::env::var_os("CI").is_some() {
+            Duration::from_millis(600)
+        } else {
+            Duration::from_millis(200)
+        };
         let mut last = None::<Instant>;
-        while last.is_none_or(|last| last.elapsed() < Duration::from_millis(200)) {
+        while last.is_none_or(|last| last.elapsed() < quiet_limit) {
             assert!(
                 started.elapsed() < Duration::from_secs(30),
                 "the file never loaded"

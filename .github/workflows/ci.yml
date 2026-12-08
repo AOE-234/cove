@@ -22,10 +22,11 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Install qpdf for PDF validation tests
+        run: brew install qpdf
+
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
-        with:
-          save-if: "true"
 
       - name: Check workspace tests
         env:

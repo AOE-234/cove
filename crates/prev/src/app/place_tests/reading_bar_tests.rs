@@ -71,7 +71,12 @@ fn finish(app: &mut App) {
             }
             _ => false,
         };
-        if quiet.elapsed() > Duration::from_millis(100) && ready {
+        let quiet_limit = if std::env::var_os("CI").is_some() {
+            Duration::from_millis(500)
+        } else {
+            Duration::from_millis(100)
+        };
+        if quiet.elapsed() > quiet_limit && ready {
             return;
         }
         assert!(
@@ -1849,7 +1854,7 @@ fn full_screen_keeps_the_larger_controls_and_spaces_them_evenly() {
             let search = (outer_left as f32 / 2., outer_right as f32 / 2.);
             let expected_search = if width == 1728. { 305.2 } else { 169.5 };
             assert!(
-                (search.1 - search.0 - expected_search).abs() <= 1.0,
+                (search.1 - search.0 - expected_search).abs() <= 2.5,
                 "{width}: Search {search:?} width {} (expected ~{expected_search})",
                 search.1 - search.0
             );

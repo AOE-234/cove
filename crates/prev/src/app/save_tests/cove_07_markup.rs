@@ -444,6 +444,14 @@ fn eraser_release_and_window_unfocus_both_return_to_idle_and_stop_erasing() {
             .iter()
             .any(|a| matches!(&a.kind, Kind::Ink(paths) if paths.len() == 2))
     });
+    assert!(driver.run_until(WAIT, |d| {
+        d.pdf(id)
+            .unwrap()
+            .viewer()
+            .unwrap()
+            .annotation(0, "ink")
+            .is_some_and(|a| matches!(&a.kind, Kind::Ink(paths) if paths.len() == 2))
+    }));
     // Send a Drag over the remaining left half of ink without pressing again — must do nothing!
     let (hx, hy) = point(&driver, id, 65., 140.);
     view(&mut driver, id, PdfMessage::Drag { x: hx, y: hy });
