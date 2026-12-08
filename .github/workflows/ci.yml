@@ -22,8 +22,8 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Install qpdf and poppler for PDF validation tests
-        run: brew install qpdf poppler
+      - name: Install qpdf, poppler, and libheif for PDF & HEIC tests
+        run: brew install qpdf poppler libheif
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
