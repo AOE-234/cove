@@ -24,10 +24,13 @@ jobs:
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
+        with:
+          save-if: "true"
 
       - name: Check workspace tests
         env:
           LIBCLANG_PATH: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib
+          RUST_TEST_THREADS: "4"
         run: |
           mkdir -p /private/tmp/cove-ci-tmp
           TMPDIR=/private/tmp/cove-ci-tmp cargo test --workspace --locked
