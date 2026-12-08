@@ -72,7 +72,7 @@ fn finish(app: &mut App) {
             _ => false,
         };
         let quiet_limit = if std::env::var_os("CI").is_some() {
-            Duration::from_millis(500)
+            Duration::from_millis(250)
         } else {
             Duration::from_millis(100)
         };
