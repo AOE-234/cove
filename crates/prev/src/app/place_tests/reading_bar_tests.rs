@@ -327,7 +327,7 @@ fn reading_menu_and_marking_strip_deliver_their_named_commands() {
         prev::fl!("markup-tool-redact"),
         P::Edit(E::SetTool(Tool::Redact))
     );
-    // Note moved to the reading toolbar (Wish #119) while staying available in Markup Customize & More.
+    // Note moved to the reading toolbar while staying available in Markup Customize & More.
     app.deliver(vec![Message::Pdf(app.doc(), P::ReadingAddNoteButton)]);
     app.settle(vec![]);
     assert_eq!(app.pdf().viewer().unwrap().edit.tool, Tool::Note);
@@ -933,6 +933,18 @@ fn fullscreen_hand_drags_the_page_and_select_restores_text_and_links() {
     )]);
     app.settle(vec![]);
     assert!(!app.pdf().viewer().unwrap().hand_active());
+    // The drag below selects from the first page's text. `finish` stops after
+    // a short quiet spell, and on a busy machine that text can still be on its
+    // way, so wait on the text itself; the limit only reports one that never
+    // loads.
+    let started = Instant::now();
+    while !app.pdf().viewer().unwrap().texts.contains_key(&0) {
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "the first page's text never loaded"
+        );
+        finish(&mut app);
+    }
     let start = reading_point(&mut app, 74., 87.);
     let end = reading_point(&mut app, 187., 87.);
     move_pointer(&mut app, start);
@@ -1535,7 +1547,7 @@ fn standard_and_overflow_menu_commands_share_the_same_row_pitch() {
     }
 }
 
-const LEHNINGER: &str = "David L. Nelson, Michael M. Cox, Aaron A. Hoskins - Lehninger Principles of Biochemistry, Eighth Edition.pdf";
+const LONG_TITLE: &str = "Daniel P. Whitby, Marion T. Ashe, Harold A. Quill - Thorne Principles of Coastal Geology, Eighth Edition.pdf";
 
 fn bar_paper(dark: bool) -> [u8; 3] {
     if dark {
@@ -1665,7 +1677,7 @@ fn page_line_gaps(app: &mut App, dark: bool) -> (f32, f32, f32) {
 fn polished_reading_bar_measures_right_in_its_own_pixels() {
     load_test_fonts();
     let find = prev::shortcuts::label(Action::Find).unwrap();
-    for name in ["Coastal survey.pdf", LEHNINGER] {
+    for name in ["Coastal survey.pdf", LONG_TITLE] {
         let mut app = named_fixture(900., name);
         for width in [613., 900., 1512.] {
             app.frame(TITLE_BAR, Size::new(width, 700.), false);
@@ -1862,8 +1874,7 @@ fn full_screen_keeps_the_larger_controls_and_spaces_them_evenly() {
                 "{width}: Search {search:?} width {} (expected ~{expected_search})",
                 search.1 - search.0
             );
-            // The name and page line sit before Search. Requested 8 Dec: "there is
-            // not equal space between title search and the tools", so the
+            // The name and page line sit before Search, and the
             // space before the name, between it and Search, and after Search
             // is the same.
             let ahead: Vec<_> = runs.iter().filter(|r| r.1 <= search.0).collect();
@@ -2444,11 +2455,35 @@ fn a_hairline_appears_under_the_bar_once_the_page_scrolls_beneath_it() {
     }
 }
 
+/// `finish` stops after a short quiet spell; on a busy machine the pages in
+/// view may not be drawn at the current zoom by then, so a pixel check would
+/// read a page still on its way. This waits on the drawing itself; the limit
+/// only reports pages that never finish.
+fn finish_sharp(app: &mut App) {
+    let started = Instant::now();
+    loop {
+        finish(app);
+        let viewer = app.pdf().viewer().unwrap();
+        if viewer
+            .layout
+            .visible_pages(&viewer.view)
+            .into_iter()
+            .all(|page| viewer.page_tiles_ready(page))
+        {
+            return;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "the pages in view were never drawn"
+        );
+    }
+}
+
 #[test]
 fn the_hairline_stays_hidden_in_the_margin_above_the_first_page() {
     let mut app = fixture(900.);
     app.tell_pdf(PdfMessage::Zoom(prev::pdf::viewer::Zoom::To(0.8)));
-    finish(&mut app);
+    finish_sharp(&mut app);
     app.pointer = mouse::Cursor::Unavailable;
     let top = app.pdf().viewer().unwrap().view.y;
     let canvas = app.scroller().0;
@@ -2457,6 +2492,8 @@ fn the_hairline_stays_hidden_in_the_margin_above_the_first_page() {
         delta: mouse::ScrollDelta::Pixels { x: 0., y: top },
     });
     app.pointer = mouse::Cursor::Unavailable;
+    assert_eq!(app.pdf().viewer().unwrap().view.y, 0.);
+    finish_sharp(&mut app);
     assert_eq!(app.pdf().viewer().unwrap().view.y, 0.);
     assert!(margin_edge_ratio(&mut app, false).abs() < 0.01);
     assert!(page_edge_ratio(&mut app).abs() < 0.01);
@@ -2750,7 +2787,7 @@ fn check_filename_hover_tooltip(pictures: Option<&Path>) {
 
     // 1. Long filename that truncates in the reading bar: tooltip appears on hover
     // while popover is closed, and disappears once the rename popover is open.
-    let long_name = "David L. Nelson, Michael M. Cox, Aaron A. Hoskins - Lehninger Principles of Biochemistry, Eighth Edition.pdf";
+    let long_name = "Daniel P. Whitby, Marion T. Ashe, Harold A. Quill - Thorne Principles of Coastal Geology, Eighth Edition.pdf";
     let mut long = named_fixture(900., long_name);
     let (shown, title_bounds) = laid_out_labels(&mut long)
         .into_iter()
@@ -2932,18 +2969,18 @@ fn expanded_fullscreen_leaves_windowed_customizing_and_offers_fullscreen_customi
         !app.pdf().is_customizing(),
         "entering wide full screen must leave windowed customizing"
     );
-    // Wide full-screen More menu keeps Customize Toolbar… available (Wish #125).
+    // Wide full-screen More menu keeps Customize Toolbar… available.
     toolbar_click(&mut app, iced::Point::new(1492., 27.));
     assert!(label_bounds(&mut app, "Page layout").is_some());
     assert!(
         label_bounds(&mut app, "Customize Toolbar…").is_some(),
-        "Wish #125: wide full-screen More menu must offer Customize Toolbar…"
+        "Wide full-screen More menu must offer Customize Toolbar…"
     );
     toolbar_click_label(&mut app, "Customize Toolbar…");
     assert!(app.pdf().is_customizing());
     assert!(
         label_bounds(&mut app, &prev::fl!("toolbar-customize-title-full-screen")).is_some(),
-        "Wish #125: wide full-screen Customize must open the Full-Screen Toolbar tray"
+        "Wide full-screen Customize must open the Full-Screen Toolbar tray"
     );
     // Clicking Laser Pointer in the full-screen tray adds it only to full_screen_bar,
     // leaving reading_bar_layout() and [reading-bar] completely untouched.
@@ -2976,7 +3013,7 @@ mod tips_tests;
 
 fn search_fixture(width: f32, height: f32) -> App {
     let mut app = App::open_with(
-        "Exam 4 Study Guide.pdf",
+        "Week 4 Field Guide.pdf",
         |path| {
             let mut objects = vec![
                 b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
@@ -2986,7 +3023,7 @@ fn search_fixture(width: f32, height: f32) -> App {
                 b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_vec(),
             ];
             let mut body = String::from(
-                "BT /F1 30 Tf 72 722 Td (Exam 4 Study Guide) Tj /F1 17 Tf 0 -33 Td (Carbohydrate metabolism) Tj ET\n",
+                "BT /F1 30 Tf 72 722 Td (Week 4 Field Guide) Tj /F1 17 Tf 0 -33 Td (Tide pools and estuaries) Tj ET\n",
             );
             for (line, heading) in [
                 "What does glucose supply to a cell?",

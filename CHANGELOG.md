@@ -2,10 +2,17 @@
 
 All notable changes to **Cove** are listed here. Cove is built on [prev](https://github.com/scrambletoolsllc/prev) (v2.4.2) and [MuPDF](https://mupdf.com).
 
-## 0.12.0 (2026-12-08)
+## 0.12.1 (2026-12-08)
+
+*`v0.12.0` was tagged without a download after a test-timing failure in GitHub Actions; `0.12.1` is the first downloadable `0.12` release and includes all `0.12` changes.*
 
 ### Release & Distribution
-- **GitHub Actions builds with signed provenance:** Release `.dmg` downloads are now built by GitHub from the tagged public source and ship with a `.sha256` checksum sidecar and a GitHub build-provenance attestation (`gh attestation verify Cove-0.12.0-arm64.dmg -R AOE-234/cove`). *(Earlier `v0.11.0` downloads were built locally.)*
+- **GitHub Actions builds with signed provenance:** Release `.dmg` downloads are now built by GitHub from the tagged public source and ship with a `.sha256` checksum sidecar and a GitHub build-provenance attestation (`gh attestation verify Cove-0.12.1-arm64.dmg -R AOE-234/cove`). *(Earlier `v0.11.0` downloads were built locally.)*
+
+### Reading, Zoom & Page Layout
+- **Centred-then-pointer zoom:** When you pinch or use `⌘ + Scroll` on a PDF (or on a photo you are marking up), the page stays centred while it fits the reading area, then zooms smoothly around the pointer once it fills the width. Keyboard zoom (`⌘+` / `⌘−`) and zoom buttons still zoom around the centre, and photo and SVG windows still zoom into the point under the pointer.
+- **PDF page centring:** With the sidebar open, PDF pages sit centred between the sidebar and the scroll bar's resting track. With the sidebar closed, pages match Apple Preview's placement—centred in the window with a slightly wider strip on the right for the scroll bar. In both layouts, pages never shift sideways when the scroll bar widens under the pointer.
+- **Mixed-width PDF pages and Fit Width:** In a PDF with a few wider pages, the document opens at its usual page width instead of shrinking every page to the widest one; pages stay centred as you scroll, a wider page arrives centred too, and no sideways scroll bar appears while the pages on screen fit. In Continuous and Two Pages, Fit Width fits the page (or pair) in view when you press it, keeps that zoom while you scroll, and fits the page in view again if you resize the window or toggle the sidebar.
 
 ### Reading Bar, Full Screen & Markup
 - **Window dragging across every format:** Drag any empty part of the top bar to move the window in PDF, Markdown, Photo, SVG, and the Start screen (fixing cases where dragging the top bar would not move the window).
@@ -14,7 +21,8 @@ All notable changes to **Cove** are listed here. Cove is built on [prev](https:/
 - **Centred Mark up row:** The labelled Mark up tool row is now centred, with **More (`⋯`)** at the right edge.
 - **Sticky Add Note:** Clicking **Add Note** keeps note-placement mode on until you turn it off, instead of switching back after one note.
 - **Eraser highlight option:** Circle Eraser and Stroke Eraser can now erase text highlights when you turn on **Also erase highlights** in Eraser Options (off by default, so normal ink erasing leaves highlights alone). Partial highlight erasing preserves untouched highlight ends and restores cleanly on Undo.
-- **Cleaner Laser Pointer behaviour:** Separate laser drags stay separate instead of connecting across the page, and dragging with the Laser Pointer no longer selects text underneath.
+- **Laser Pointer fixes and new icon:** Separate laser drags stay separate instead of connecting across the page, dragging with the Laser Pointer no longer selects text underneath, and the Laser Pointer uses a new pointer-pen-and-beam icon across the toolbars, the **More (`⋯`)** menu, and **Customize Toolbar**.
+- **Scroll bar works with the Laser Pointer on:** You can point at and drag the scroll bar while the Laser Pointer is on—in PDFs (including both Split View panes and a zoomed page's bottom scroll bar), Markdown, photos, and SVGs. A press that starts on the scroll bar keeps the arrow pointer until you release and never draws a Laser dot or trail, even if the drag drifts off the bar.
 - **Simpler Eraser and Markup menus:** Eraser Options now shows two flat rows with a check mark on the active eraser and one switch below a divider. In the Notes sidebar, **New Folder…** and **Delete All…** live inside a **Markup Actions** menu, and **Bookmarks** uses a matching **Bookmark Actions** menu with clearer labels (**Bookmark This Page**, **Remove Bookmark from This Page**).
 
 ### Search, Rename & Panels
@@ -31,12 +39,12 @@ All notable changes to **Cove** are listed here. Cove is built on [prev](https:/
 - **Photo & SVG safety fixes:** Dragging a picture into Downloads can never overwrite an existing file with the same name. Opening Markup on a very large photo shows `Preparing photo…` until ready. Exporting an SVG with light marks on a transparent background preserves transparency instead of baking in the dark viewer backdrop.
 
 ### Visual Polish & Settings
-- **Warm-coral scroll bar:** A slim warm-coral scroll bar rests on a faint rail and grows to a wider 9 pt bar when you point at it, with the same look shared by the sidebar and Markdown contents.
+- **Warm-coral scroll bar:** A slim warm-coral scroll bar rests on a faint rail and widens to 9 pt when you point at it while keeping the same colour, in PDF and Markdown views as well as the sidebar and Markdown contents.
 - **Consistent tooltips and typography:** Unified tooltip spacing, warm dark-mode tooltips across all views (including sidebar tabs), and matched text sizes across popovers, Share rows, and photo filmstrip names.
 - **Settings fixes:** Dark-mode Soft Stone paper-tone labels stay legible, language dropdowns show clear borders, long storage paths truncate in the middle instead of mid-letter, disabled permission switches dim when Outside Control is off, and confusing phrasing in Share and preview settings was rewritten.
 
-### Known issues
-- The scroll bar cannot be dragged while the Laser Pointer is on. To work around this, turn the Laser off or scroll with the trackpad.
-- The scroll bar's colour is still being fine-tuned, and a warmer shade will come in the next version.
+### Tests
+- **Reliable test timing:** Markup save, full-screen selection, and reading-bar rendering tests now wait for in-flight window updates and page renders before asserting, so `cargo test` passes reliably on slower machines. How Cove saves and renders did not change.
+- **Isolated test folders:** `cargo test` runs keep settings, saved versions, signatures, bookmarks, recent files, and caches in a temporary folder of their own, and fail immediately if a test tries to touch `~/Library/Application Support/prev` or `prev-dev`. Normal app builds are unchanged.
 
 For earlier versions, see [GitHub Releases](https://github.com/AOE-234/cove/releases).

@@ -20,7 +20,7 @@ fn start_window_at(prev: &mut Prev, size: Size, at: iced::Point) -> window::Id {
 fn a_file_opened_from_start_keeps_the_start_windows_frame() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("Lab notes.md");
-    std::fs::write(&path, "# Lab notes\n\nGlycolysis.\n").unwrap();
+    std::fs::write(&path, "# Lab notes\n\nTide pools.\n").unwrap();
     let mut prev = Prev::with_settings(Settings::default(), None, None, None);
     let maximised = Size::new(1920.0, 1050.0);
     let corner = iced::Point::new(0.0, 25.0);

@@ -10,7 +10,7 @@
 
 <p align="center">
   <strong><a href="https://github.com/AOE-234/cove/releases/latest">Download Cove for Apple Silicon Mac (.dmg)</a></strong><br />
-  <sub>v0.12.0 · Apple Silicon (M1 or newer) · macOS 15 or later</sub><br />
+  <sub>v0.12.1 · Apple Silicon (M1 or newer) · macOS 15 or later</sub><br />
   <sub>Built by GitHub from the public source, with a signed provenance record and SHA-256 checksum.</sub>
 </p>
 
@@ -43,14 +43,14 @@ xattr -dr com.apple.quarantine /Applications/Cove.app
 
 ### Verifying your download
 
-Starting with `v0.12.0`, releases are built by GitHub from the public source, with a signed provenance record and a matching `.sha256` file. *(The earlier `v0.11.0` download was built locally and does not exactly match its public tag.)*
+Starting with `v0.12.1`, releases are built by GitHub from the public source, with a signed provenance record and a matching `.sha256` file. *(The earlier `v0.11.0` download was built locally and does not exactly match its public tag.)*
 
 ```bash
 # Check the SHA-256 checksum
-shasum -a 256 -c Cove-0.12.0-arm64.dmg.sha256
+shasum -a 256 -c Cove-0.12.1-arm64.dmg.sha256
 
 # Verify the GitHub build-provenance attestation
-gh attestation verify Cove-0.12.0-arm64.dmg -R AOE-234/cove
+gh attestation verify Cove-0.12.1-arm64.dmg -R AOE-234/cove
 ```
 
 ### Privacy
@@ -65,7 +65,7 @@ In detail: Cove reads and edits local documents on your Mac and includes no buil
 
 ### Compared to Apple Preview
 - **Tabs and split view:** Open multiple documents as tabs in one window, or split one PDF into two independently scrolled panes side by side or stacked.
-- **Pointer-anchored zoom without trackpad drift:** `⌘ + Scroll` zooms into the exact point under your cursor. If you press `⌘` right after a trackpad swipe, leftover scroll momentum will not accidentally zoom the page.
+- **Zoom without trackpad drift:** `⌘ + Scroll` keeps a PDF page centered while it fits the reading area, then follows your pointer once the page fills it. If you press `⌘` right after a trackpad swipe, leftover scroll momentum will not accidentally zoom the page.
 - **Markdown and SVG support:** Opens `.md` files with an outline sidebar, live `Source` / `Split` / `Preview` editing, offline Mermaid diagrams, and LaTeX math. Opens `.svg` files with Retina-sharp tiled zoom, four background choices (Warm, White, Dark, Checkerboard), a pixel grid at 600%+, and PNG/JPEG/WebP export.
 - **Safer saving and page deletion:** Every PDF save is re-opened and checked for readability, encryption consistency, and page count before replacing the original. If another program overwrites an open PDF, photo, or Markdown file on disk, Cove stops saving to that path so you can keep your edits via **Export a Copy** without overwriting the newer file. Deleting pages requires `⌘⌫` on selected thumbnails; plain Backspace only removes text or a selected annotation.
 - **Everyday reading details:** Middle-click, Force Click, or press `⌃⌘D` on a word to open macOS Dictionary directly over that word (including rotated PDF pages and Markdown). Drag a PDF onto an open window to either open it in a new tab or append its pages, or drop it between thumbnails in the Pages sidebar. Use the Circle Eraser (`E`) to trim part of a pen stroke without removing the whole line, or turn on the reading-side Laser Pointer (`L`) to point during a talk without modifying the file.
@@ -96,7 +96,7 @@ In detail: Cove reads and edits local documents on your Mac and includes no buil
 
 ## Changelog
 
-See [`CHANGELOG.md`](CHANGELOG.md) for the 0.12.0 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
+See [`CHANGELOG.md`](CHANGELOG.md) for the 0.12.1 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
 
 ## Funding Goal
 

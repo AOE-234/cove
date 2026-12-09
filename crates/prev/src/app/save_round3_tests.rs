@@ -1,5 +1,5 @@
 //! The third round on saving: each test is one of the reproductions in
-//! "Review of the saving fixes, round 2 (2f5c582)", made part of the
+//! "Review of the saving fixes, round 2", made part of the
 //! suite. Every file is a disposable one in a temporary folder; no window
 //! is shown, nothing is printed and nothing is shared.
 

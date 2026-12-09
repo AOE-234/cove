@@ -54,6 +54,10 @@ pub struct Peek {
 /// visible pages' sharp tiles, which start at 16.
 const TEXT_PRIORITY: u32 = 1024;
 const ZOOM_STEP: f32 = 1.25;
+/// How far, in logical pixels, pages may pass the view's edge and still
+/// count as fitting, or the view stop short of where a zoom asked it to
+/// be and still count as there: float error, not a real difference.
+const FITS_SLACK: f32 = 0.01;
 /// Logical pixels inside the view's edge where a drag starts scrolling.
 const EDGE_ZONE: f32 = 6.0;
 /// Pixels scrolled per step for each pixel the pointer is into that zone
@@ -76,7 +80,7 @@ const STAND_IN_ZOOMS: usize = 3;
 const ZOOM_STILL: Duration = Duration::from_millis(60);
 /// A tile of a page slower than this to draw, after the page's first, marks
 /// the page as one whose tiles are worth drawing side by side, as a
-/// scanned page's are (some 20 ms each on an M5 Pro, against half a
+/// scanned page's are (some 20 ms each on a recent Apple Silicon Mac, against half a
 /// millisecond for a typed page's).
 const SLOW_TILE: Duration = Duration::from_millis(4);
 /// The same for the page's first tile, which may also load its fonts: a
@@ -551,6 +555,15 @@ pub struct PdfViewer {
     /// multi-tick zooming across fit-width clamps or margins never drifts away
     /// from the exact point under the mouse cursor.
     zoom_anchor: Option<((f32, f32), usize, Point)>,
+    /// After the pages' column widened or narrowed under a
+    /// scroll, the x the scroller may still report until it takes the move
+    /// that keeps the pages in place, and the x it was asked to move to.
+    across_scroll: Option<(f32, f32)>,
+    /// The page, or the pair it is in, that Fit Width and Fit
+    /// Page fit in continuous and two-page views: the page in view when
+    /// the reader chose the fit or the view last changed size. `None`
+    /// until then, which fits the document's usual page width.
+    fit_page: Option<usize>,
     #[cfg(target_os = "macos")]
     pub(super) reading_pointer: std::cell::Cell<ReadingPointer>,
     /// A drag begun by Hand alone must stop if its toolbar choice disappears.
@@ -636,6 +649,7 @@ impl PdfViewer {
         let max_y = (self.layout.content.height - self.view.height).max(0.0);
         self.view.x = self.view.x.clamp(0.0, max_x);
         self.view.y = self.view.y.clamp(0.0, max_y);
+        self.settle_across();
         self.schedule()
     }
 
@@ -673,6 +687,7 @@ impl PdfViewer {
         self.view.y = y;
         self.pending_scroll_to = Some((from_origin, (x, y)));
         self.requests.push(Request::ScrollTo { x, y });
+        self.settle_across();
         self.schedule()
     }
 
@@ -777,6 +792,8 @@ impl PdfViewer {
             wheel_zoom_queued: std::cell::Cell::new(false),
             pending_scroll_to: None,
             zoom_anchor: None,
+            across_scroll: None,
+            fit_page: None,
             #[cfg(target_os = "macos")]
             reading_pointer: std::cell::Cell::new(ReadingPointer::Hidden),
             #[cfg(target_os = "macos")]
@@ -1016,14 +1033,34 @@ impl PdfViewer {
                 .is_some_and(|page| page.bottom() - view.y >= 1.0)
     }
 
+    /// Reading pages centre between the sidebar and the scroll bar's track
+    /// while the sidebar is open, and where Preview puts them
+    /// while it is closed. Photos and slides keep their own
+    /// placement. The window says which before each message, so the resize
+    /// that opening or closing the sidebar brings lays the pages out anew.
+    pub(super) fn set_beside_sidebar(&mut self, beside: bool) {
+        if self.placement != layout::Placement::Centered {
+            self.placement = if beside {
+                layout::Placement::Reading
+            } else {
+                layout::Placement::ReadingAlone
+            };
+        }
+    }
+
     fn relayout(&mut self, page: usize) {
         let viewport = size_of(&self.view);
+        let fitted = match self.mode {
+            ViewMode::SinglePage => None,
+            ViewMode::Continuous | ViewMode::TwoPages => self.fit_page,
+        };
         let zoom = layout::zoom_for(
             self.placement,
             self.fit,
             self.mode,
             &self.info.page_sizes,
             page,
+            fitted,
             viewport,
         );
         self.layout = layout::layout_for(
@@ -1034,6 +1071,35 @@ impl PdfViewer {
             zoom,
             viewport,
         );
+        // The pages the view reaches now. A scroll that follows centres
+        // them again for where it goes: see `scroll_to`.
+        let shown = self.layout.shown(&self.view);
+        self.layout.centre_across(Some(shown));
+    }
+
+    /// Keeps the pages' column as wide as the widest row the
+    /// view reaches down to, as it scrolls up and down, and moves the view
+    /// sideways with the pages, so they stay where they were on screen.
+    /// Narrow pages centred in the view stay centred as a wide page comes
+    /// into view, and the wide page is centred over them; once it leaves,
+    /// the view cannot scroll sideways and they are centred.
+    fn settle_across(&mut self) {
+        let shown = self.layout.shown(&self.view);
+        let moved = self.layout.centre_across(Some(shown));
+        if moved == 0.0 {
+            return;
+        }
+        let stale = self.view.x;
+        self.view = self.clamped_view(self.view.x + moved, self.view.y);
+        self.requests.push(Request::ScrollTo {
+            x: self.view.x,
+            y: self.view.y,
+        });
+        if let Some((from, _)) = self.pending_scroll_to {
+            self.pending_scroll_to = Some((from, (self.view.x, self.view.y)));
+        } else {
+            self.across_scroll = Some((stale, self.view.x));
+        }
     }
 
     pub fn update(&mut self, message: PdfMessage) -> Task<PdfMessage> {
@@ -1063,6 +1129,7 @@ impl PdfViewer {
         let before_place = reading_input.then(|| self.reading_place()).flatten();
         let restoring = self.place_to_restore.is_some();
         let task = self.handle_message(message);
+        self.settle_across();
         let cause = std::mem::take(&mut self.page_cause);
         self.settle_page(cause, previous);
         if reading_input && !restoring {
@@ -1365,7 +1432,16 @@ impl PdfViewer {
             && ((from.0 - to.0).abs() > 1.5 || (from.1 - to.1).abs() > 1.5)
     }
 
-    fn apply_view_changed(&mut self, view: Area) -> Task<PdfMessage> {
+    fn apply_view_changed(&mut self, mut view: Area) -> Task<PdfMessage> {
+        // Reports queued before the scroller took the move `settle_across`
+        // asked for still carry the x from before it.
+        if let Some((stale, asked)) = self.across_scroll {
+            if (view.x - stale).abs() <= 0.5 && (view.x - asked).abs() > 0.5 {
+                view.x = asked;
+            } else {
+                self.across_scroll = None;
+            }
+        }
         if let Some(place) = self.place_to_restore.take()
             && place.page < self.page_count()
         {
@@ -1392,6 +1468,11 @@ impl PdfViewer {
     /// (or the page start in single page modes) in place.
     fn keep_position(&mut self, keep_left: bool) {
         self.page_cause = PageChangeCause::Relaid(Some(self.current));
+        // A fit chosen by the reader fits the page in view in the new
+        // space, as choosing it again there would.
+        if self.fit_page.is_some() {
+            self.fit_page = Some(self.current);
+        }
         let anchor = self.layout.hit_nearest(self.view.x, self.view.y);
         self.relayout(self.current);
         if let Some((page, point)) = anchor {
@@ -1515,8 +1596,17 @@ impl PdfViewer {
         }
     }
 
+    /// Scrolls to `x`, `y` in the layout as it is, after centring the
+    /// pages for the rows the view will reach there.
     fn scroll_to(&mut self, x: f32, y: f32) {
-        self.view = self.clamped_view(x, y);
+        let top = self.clamped_view(self.view.x, y).y;
+        let shown = self.layout.shown(&Area {
+            y: top,
+            ..self.view
+        });
+        let moved = self.layout.centre_across(Some(shown));
+        self.across_scroll = None;
+        self.view = self.clamped_view(x + moved, y);
         self.requests.push(Request::ScrollTo {
             x: self.view.x,
             y: self.view.y,
@@ -1653,41 +1743,169 @@ impl PdfViewer {
             Zoom::By { factor, anchor } => (Fit::Zoom(self.layout.zoom * factor), anchor),
             Zoom::To(zoom) => (Fit::Zoom(zoom), center),
         };
-        let before = if pointer_zoom {
-            match self.zoom_anchor {
-                Some((prev_anchor, page, point))
-                    if (prev_anchor.0 - anchor.0).hypot(prev_anchor.1 - anchor.1) <= 2.5
-                        && page < self.page_count() =>
-                {
-                    Some((page, point))
-                }
-                _ => {
-                    let sampled = self
-                        .layout
-                        .anchor_nearest(self.view.x + anchor.0, self.view.y + anchor.1);
-                    self.zoom_anchor = sampled.map(|(page, point)| (anchor, page, point));
-                    sampled
-                }
-            }
-        } else {
-            self.zoom_anchor = None;
-            self.layout
-                .anchor_nearest(self.view.x + anchor.0, self.view.y + anchor.1)
+        let held = self.zoom_anchor.take().filter(|&(prev_anchor, page, _)| {
+            pointer_zoom
+                && (prev_anchor.0 - anchor.0).hypot(prev_anchor.1 - anchor.1) <= 2.5
+                && page < self.page_count()
+        });
+        let before = match held {
+            Some((_, page, point)) => Some((page, point)),
+            None => self
+                .layout
+                .anchor_nearest(self.view.x + anchor.0, self.view.y + anchor.1),
         };
+        let fitted = (self.fits_across(), self.fits_down());
+        let zoomed_from = self.layout.zoom;
         let from_origin = self
             .pending_scroll_to
             .map_or((self.view.x, self.view.y), |(from, _)| from);
         self.fit = fit;
+        // Fit Width and Fit Page fit the page in view: the one
+        // the page number names, across the middle of the reading space.
+        if matches!(fit, Fit::Width | Fit::Page) {
+            self.fit_page = Some(self.current);
+        }
         self.relayout(self.current);
-        if let Some((page, point)) = before
-            && let Some((x, y)) = self.layout.to_document(page, point)
-        {
-            self.scroll_to(x - anchor.0, y - anchor.1);
-            if pointer_zoom {
-                self.pending_scroll_to = Some((from_origin, (self.view.x, self.view.y)));
+        if let Some((page, point)) = before {
+            let point = self.past_fitting(page, point, anchor, fitted, zoomed_from);
+            if let Some((x, y)) = self.layout.to_document(page, point) {
+                let wanted = (x - anchor.0, y - anchor.1);
+                self.scroll_to(wanted.0, wanted.1);
+                if pointer_zoom {
+                    self.pending_scroll_to = Some((from_origin, (self.view.x, self.view.y)));
+                    let point = self.still_under(page, point, anchor, wanted);
+                    self.zoom_anchor = Some((anchor, page, point));
+                }
             }
         }
         Task::batch([self.schedule(), timer])
+    }
+
+    /// Whether the pages fit across the view, so they sit centred in it.
+    fn fits_across(&self) -> bool {
+        self.layout.content.width <= self.view.width + FITS_SLACK
+    }
+
+    /// Whether the pages fit down the view, so it cannot scroll down.
+    fn fits_down(&self) -> bool {
+        self.layout.content.height <= self.view.height + FITS_SLACK
+    }
+
+    /// Pages that fit across the view stay centred as they zoom,
+    /// and follow the pointer only once they no longer fit. A step that
+    /// takes them from fitting to not fitting therefore zooms around the
+    /// point that was under the pointer at the zoom where they just filled
+    /// the view, as if the step had been split there. So the page leaves the
+    /// centre with no jump, and wherever the steps of a pinch fall, it ends
+    /// in the same place. The same holds down the view, for pages short
+    /// enough to fit it.
+    ///
+    /// Across, what counts is the rows the view reaches down to
+    /// after the step, as only they set how wide the pages' column is. So
+    /// in a book of narrow pages with a few wide ones, the narrow pages stay
+    /// centred until they fill the view themselves. If the step brings into
+    /// view a page that was already too wide at the zoom before it, as
+    /// zooming out can, the view centres it over the pages that fitted, as
+    /// scrolling to it does. This centres the pages' column for that view.
+    fn past_fitting(
+        &mut self,
+        page: usize,
+        mut point: Point,
+        anchor: (f32, f32),
+        fitted: (bool, bool),
+        zoomed_from: f32,
+    ) -> Point {
+        let viewport = size_of(&self.view);
+        let filling = |viewer: &Self, zoom: f32, shown: Option<std::ops::Range<usize>>| {
+            let mut layout = layout::layout_for(
+                viewer.placement,
+                viewer.mode,
+                &viewer.info.page_sizes,
+                viewer.current,
+                zoom,
+                viewport,
+            );
+            layout.centre_across(shown);
+            layout
+                .page_area(page)
+                .map(|area| (area, layout::points_to_pixels(zoom)))
+        };
+        // While pages fit, the view sits at the start of that axis.
+        if fitted.1
+            && !self.fits_down()
+            && let Some(zoom) = layout::fits_down_until(
+                self.placement,
+                self.mode,
+                &self.info.page_sizes,
+                self.current,
+                viewport.height,
+            )
+            && let Some((area, scale)) = filling(self, zoom, None)
+        {
+            point.y = (anchor.1 - area.y) / scale;
+        }
+        // Down first: where the view lands down the pages decides which
+        // rows it shows, and so how wide their column is.
+        let Some((_, y)) = self.layout.to_document(page, point) else {
+            return point;
+        };
+        let top = self.clamped_view(self.view.x, y - anchor.1).y;
+        let shown = Some(self.layout.shown(&Area {
+            y: top,
+            ..self.view
+        }));
+        self.layout.centre_across(shown.clone());
+        if fitted.0
+            && !self.fits_across()
+            && let Some(zoom) = layout::fits_across_until(
+                self.placement,
+                self.mode,
+                &self.info.page_sizes,
+                self.current,
+                viewport.width,
+                shown.clone(),
+            )
+        {
+            if zoomed_from <= zoom * 1.001 {
+                if let Some((area, scale)) = filling(self, zoom, shown) {
+                    point.x = (anchor.0 - area.x) / scale;
+                }
+            } else if let Some(area) = self.layout.page_area(page) {
+                let middle = (self.layout.content.width - self.view.width) / 2.0;
+                let scale = layout::points_to_pixels(self.layout.zoom);
+                point.x = (middle + anchor.0 - area.x) / scale;
+            }
+        }
+        point
+    }
+
+    /// The point of `page` the next step of a pinch zooms around: `point`,
+    /// unless the view could not scroll to keep it under the pointer, as
+    /// when the pages fit or the view is at an edge. Then it is the point
+    /// that is under the pointer now, so the pinch goes on from where the
+    /// page is rather than catching up with a point the pointer left.
+    fn still_under(
+        &self,
+        page: usize,
+        point: Point,
+        anchor: (f32, f32),
+        wanted: (f32, f32),
+    ) -> Point {
+        let Some(area) = self.layout.page_area(page) else {
+            return point;
+        };
+        let scale = layout::points_to_pixels(self.layout.zoom);
+        let under = |view: f32, anchor: f32, start: f32, held: f32, wanted: f32| {
+            if (view - wanted).abs() > FITS_SLACK {
+                (view + anchor - start) / scale
+            } else {
+                held
+            }
+        };
+        Point::new(
+            under(self.view.x, anchor.0, area.x, point.x, wanted.0),
+            under(self.view.y, anchor.1, area.y, point.y, wanted.1),
+        )
     }
 
     /// Sends [`PdfMessage::ZoomStill`] after `wait`, unless one is already
@@ -1739,7 +1957,7 @@ impl PdfViewer {
             self.relayout(self.current);
         }
         let mut point = point.unwrap_or_default();
-        if self.placement == layout::Placement::Reading {
+        if self.placement != layout::Placement::Centered {
             // With no top inset, a link to the exact bottom edge would hide its
             // own page. Leave one logical point of paper under the bar.
             let last = self.info.page_sizes[page].height
@@ -1767,6 +1985,9 @@ impl PdfViewer {
         self.navigate_to(page);
         if let Some(fit) = fit {
             self.fit = fit;
+            if matches!(fit, Fit::Width | Fit::Page) {
+                self.fit_page = Some(page);
+            }
         }
         self.relayout(page);
         if let Some((x, y)) = self.layout.to_document(page, point) {
@@ -4358,7 +4579,7 @@ mod tests {
         );
     }
 
-    /// Review finding 10: once the view has rested, the band drawn ahead
+    /// Once the view has rested, the band drawn ahead
     /// falls back to one screen, whatever speed the last flick had.
     #[test]
     fn the_band_ahead_shrinks_at_rest() {
@@ -4378,7 +4599,7 @@ mod tests {
         );
     }
 
-    /// Review finding 8: tiles asked for and not yet arrived count toward
+    /// Tiles asked for and not yet arrived count toward
     /// the three quarters that may be drawn ahead, so arrivals cannot carry
     /// the window past it.
     #[test]
@@ -4403,7 +4624,7 @@ mod tests {
         viewer.tile_bytes = 0;
     }
 
-    /// Review finding 9: giving back memory never takes the only picture a
+    /// Giving back memory never takes the only picture a
     /// page in view has while its own tiles are missing; a tile of a page
     /// out of view still goes.
     #[test]
@@ -4457,7 +4678,7 @@ mod tests {
         }
     }
 
-    /// Review finding 7: a text Copy waiting for a page's text copies what
+    /// A text Copy waiting for a page's text copies what
     /// was selected when it was asked for, not what is selected later.
     #[test]
     fn a_waiting_copy_copies_what_was_selected_then() {
@@ -4503,7 +4724,7 @@ mod tests {
         assert_eq!(copied.as_deref(), Some("PAGE ONE"));
     }
 
-    /// Review finding 7: a Copy waiting for the text of a page out of view
+    /// A Copy waiting for the text of a page out of view
     /// that is edited meanwhile reads the edited page and finishes.
     #[test]
     fn a_waiting_copy_finishes_after_its_page_is_edited() {
@@ -4675,7 +4896,7 @@ mod tests {
         assert_eq!(annotations[0].contents, "FINAL GRADE");
     }
 
-    /// Review finding 6: two edits' replies arriving in reverse order leave
+    /// Two edits' replies arriving in reverse order leave
     /// the page, and its selectable text, as the later edit made it.
     #[test]
     fn edit_replies_in_reverse_leave_the_later_edit_shown() {
@@ -4707,7 +4928,7 @@ mod tests {
         assert_eq!(viewer.markup[&0].annotations[0].contents, "FINAL GRADE");
     }
 
-    /// Review finding 6: a parse of a page from before an edit, arriving
+    /// A parse of a page from before an edit, arriving
     /// after it, does not put the page's earlier look and text back.
     #[test]
     fn a_late_parse_does_not_undo_an_edit() {
@@ -4748,7 +4969,7 @@ mod tests {
         assert!(selected.contains("FINAL GRADE"), "selected: {selected:?}");
     }
 
-    /// Review finding 12: a preview drawn before an edit, arriving after
+    /// A preview drawn before an edit, arriving after
     /// it, does not replace the edited page's thumbnail.
     #[test]
     fn a_preview_from_before_an_edit_is_not_kept() {
@@ -4780,7 +5001,7 @@ mod tests {
         assert_eq!(viewer.previews[&0].id(), new.id());
     }
 
-    /// Review finding 12: a tile no longer asked for that arrives anyway,
+    /// A tile no longer asked for that arrives anyway,
     /// as a cancelled tile drawn ahead after the scroll turned, is the
     /// first to go when memory runs short.
     #[test]
@@ -5157,3 +5378,9 @@ mod tests {
 
 #[cfg(test)]
 mod wishlist_tests;
+
+#[cfg(test)]
+mod zoom_tests;
+
+#[cfg(test)]
+mod mixed_widths_tests;

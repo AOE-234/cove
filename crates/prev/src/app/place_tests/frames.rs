@@ -160,7 +160,7 @@ pub(super) struct Film {
     clock: Instant,
 }
 
-/// A frame of the MacBook's 120 Hz display.
+/// A frame of a 120 Hz display.
 const FRAME: Duration = Duration::from_nanos(8_333_333);
 
 impl Film {

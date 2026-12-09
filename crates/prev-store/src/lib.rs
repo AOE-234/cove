@@ -9,3 +9,6 @@ pub mod recents;
 pub mod settings;
 pub mod signatures;
 pub mod versions;
+
+#[cfg(all(test, target_os = "macos"))]
+mod real_folder_tests;

@@ -8,10 +8,10 @@ use iced::widget::scrollable;
 use iced::{Color, Element, Event, Length, Point, Rectangle, Size, Theme, Vector, window};
 
 /// A pointer this close to the right edge widens a page or sidebar bar, at once.
-const ZONE: f32 = 22.;
+pub(crate) const ZONE: f32 = 22.;
 /// A press this close to the right edge takes hold of the bar. Farther in it
 /// still reaches the page, so the wider `ZONE` takes no clicks from it.
-const GRAB: f32 = 14.;
+pub(crate) const GRAB: f32 = 14.;
 const EXPAND: Duration = Duration::from_millis(120);
 const RETRACT: Duration = Duration::from_millis(120);
 const HOLD: Duration = Duration::from_millis(90);
@@ -46,8 +46,7 @@ impl Kind {
     }
     fn wide(self) -> f32 {
         match self {
-            // The user, wish #149: "i like the now without crowding the page and
-            // then a for the bigger" -- rest stays 3.5, hovered grows to 9.
+            // The resting bar stays 3.5 pt; hovered, it grows to 9 pt.
             Self::Page | Self::Sidebar => 9.,
             Self::Menu => 6.,
         }
@@ -305,23 +304,26 @@ impl Rail {
     }
 }
 
-/// How strongly the window's ink tints the warm rail behind a page or sidebar
-/// thumb: 11% at rest, 16% widened and 18% while dragged, as in 0.11 (the user,
-/// wish #146: "i liked the scroll bar once again ... can we make it look like
-/// that"). Menus draw no rail at rest and 11% widened.
-pub fn rail_strength(kind: Kind, widened: f32, dragged: bool) -> f32 {
+/// The scroll bar keeps one warm look, slim or widened. Measured from a
+/// reference screenshot in light Cove: a faint warm rail #E3DFD7 on the #F5F2EC paper,
+/// and a light warm coral thumb #B77663, the same whether the bar is slim or
+/// widened. The rail is the window's chrome with 12% of its ink, at rest,
+/// widened and while dragged alike, so pointing at the bar never darkens it.
+/// Menus draw no rail at rest and 11% widened.
+pub const RAIL_STRENGTH: f32 = 0.12;
+
+/// How strongly the window's ink tints the rail behind a thumb.
+pub fn rail_strength(kind: Kind, widened: f32, _dragged: bool) -> f32 {
     match kind {
-        Kind::Page | Kind::Sidebar => {
-            0.11 + 0.05 * widened + if dragged { 0.02 } else { 0. }
-        }
+        Kind::Page | Kind::Sidebar => RAIL_STRENGTH,
         Kind::Menu => 0.11 * widened,
     }
 }
 
 /// The rail's colour. A page or sidebar rail is solid: the window's chrome
-/// tinted by `rail_strength`, so the thumb keeps the same contrast whether a
-/// white page, a dark picture or the grey gutter lies under the bar. A menu
-/// rail stays a see-through tint over the menu.
+/// tinted by `rail_strength`, so the thumb looks the same whether a white
+/// page, a dark picture or the grey gutter lies under the bar. A menu rail
+/// stays a see-through tint over the menu.
 pub fn rail(theme: &Theme, kind: Kind, widened: f32, dragged: bool) -> Color {
     let scheme = crate::ui::Scheme::of(theme);
     let ink = crate::ui::reading::ink(theme);
@@ -332,70 +334,54 @@ pub fn rail(theme: &Theme, kind: Kind, widened: f32, dragged: bool) -> Color {
     }
 }
 
-/// Softest resting thumb alpha in `[0.72, 0.80, 0.88, 1.0]` whose blended
-/// colour over the 0.11 rail clears WCAG 3.0:1 on both `chrome` and
-/// `surface_container_low`. These are 0.11's values, the look in the user's
-/// screenshot for wish #146 (a soft coral thumb in a warm rail).
+/// The page and sidebar thumb's coral over its rail, the same at rest,
+/// widened and dragged (never darker or browner when pointed at).
+/// In light mode it starts from 0.66, which on Cove's rail gives the
+/// measured #B77663; dark mode keeps its warm coral from 0.72. It takes the
+/// first alpha whose thumb reaches WCAG 3:1 (the contrast that keeps a
+/// control's shape readable) against the bare chrome and the reading surface
+/// beside the bar, and in dark mode against white paper zoomed under it.
+///
+/// Against its own faint rail, the light thumb measures 2.7:1, below the
+/// 3:1 an earlier version darkened the widened thumb to reach. Reaching 3:1
+/// there would need a darker, browner thumb (the look this change undid) or a rail
+/// about a third as strong (#EFEAE4, no longer the chosen track), so the chosen look
+/// wins and that ratio is reported, not raised.
 pub fn rest_alpha(theme: &Theme) -> f32 {
-    let scheme = crate::ui::Scheme::of(theme);
-    let ink = crate::ui::reading::ink(theme);
-    let accent = crate::ui::reading::accent(theme);
-    for alpha in [0.72_f32, 0.80, 0.88, 1.0] {
-        let over_chrome = crate::ui::blend(
-            crate::ui::blend(scheme.chrome, ink, 0.11),
-            accent,
-            alpha,
-        );
-        let over_low = crate::ui::blend(
-            crate::ui::blend(scheme.surface_container_low, ink, 0.11),
-            accent,
-            alpha,
-        );
-        if crate::ui::scheme::contrast_ratio(over_chrome, scheme.chrome) >= 3.0
-            && crate::ui::scheme::contrast_ratio(over_low, scheme.surface_container_low) >= 3.0
-        {
-            return alpha;
-        }
-    }
-    1.0
-}
-
-/// The widened (hovered or dragged) page or sidebar thumb: the softest alpha,
-/// no softer than at rest, in `[rest, 0.80, 0.88, 1.0]` whose colour on the
-/// widened and dragged rails reaches WCAG 3.0:1 against that rail (the colour
-/// right beside it), and in dark mode also against white paper zoomed under
-/// the bar. It stays in the resting thumb's warm coral family instead of
-/// darkening to the full accent (the user, wish #146: "currently when expanded it
-/// it dark and i want it a nice warm like this").
-pub fn wide_alpha(theme: &Theme) -> f32 {
     use crate::ui::scheme::contrast_ratio;
-    let dark = crate::ui::Scheme::of(theme).dark;
+    let scheme = crate::ui::Scheme::of(theme);
     let accent = crate::ui::reading::accent(theme);
-    let rest = rest_alpha(theme);
-    [rest, 0.80, 0.88, 1.0]
-        .into_iter()
-        .filter(|&alpha| alpha >= rest)
+    let under = rail(theme, Kind::Page, 0., false);
+    let tries: &[f32] = if scheme.dark {
+        &[0.72, 0.80, 0.88, 1.0]
+    } else {
+        &[0.66, 0.72, 0.80, 0.88, 1.0]
+    };
+    tries
+        .iter()
+        .copied()
         .find(|&alpha| {
-            [false, true].into_iter().all(|dragged| {
-                let under = rail(theme, Kind::Page, 1., dragged);
-                let thumb = crate::ui::blend(under, accent, alpha);
-                contrast_ratio(thumb, under) >= 3.0
-                    && (!dark || contrast_ratio(thumb, Color::WHITE) >= 3.0)
-            })
+            let thumb = crate::ui::blend(under, accent, alpha);
+            contrast_ratio(thumb, scheme.chrome) >= 3.0
+                && contrast_ratio(thumb, scheme.surface_container_low) >= 3.0
+                && (!scheme.dark || contrast_ratio(thumb, Color::WHITE) >= 3.0)
         })
         .unwrap_or(1.0)
+}
+
+/// The widened (hovered or dragged) thumb's alpha: the resting one, so the
+/// bar only grows and keeps its colour.
+pub fn wide_alpha(theme: &Theme) -> f32 {
+    rest_alpha(theme)
 }
 
 /// The thumb's alpha over its rail at widening `t` in `[0, 1]`.
 pub fn thumb_alpha(theme: &Theme, kind: Kind, widened: f32, dragged: bool) -> f32 {
     let t = if dragged { 1. } else { widened.clamp(0., 1.) };
     match kind {
-        Kind::Page | Kind::Sidebar => {
-            let rest = rest_alpha(theme);
-            rest + (wide_alpha(theme) - rest) * t
-        }
+        Kind::Page | Kind::Sidebar => rest_alpha(theme),
         // Menus keep their own slim bar: a light coral thumb at rest that
-        // turns full coral when widened (wish #136).
+        // turns full coral when widened.
         Kind::Menu => {
             let rest = if crate::ui::Scheme::of(theme).dark {
                 0.60
@@ -739,6 +725,16 @@ mod tests {
         .unwrap()
     }
 
+    /// PDF pages centre against the page bar's resting track, so
+    /// the room they leave must match where that track really sits.
+    #[test]
+    fn pdf_pages_leave_room_for_the_resting_track() {
+        assert_eq!(
+            Kind::Page.margin() + Kind::Page.rest(),
+            crate::pdf::layout::BAR_RESERVE
+        );
+    }
+
     #[test]
     fn the_native_offset_stays_put_on_hover_and_the_extended_thumb_drags_without_jumping() {
         let renderer = test_renderer();
@@ -783,7 +779,7 @@ mod tests {
             let redraw = |t| Event::Window(window::Event::RedrawRequested(t));
 
             // Widening starts the moment the pointer is in the zone and eases
-            // over EXPAND (Wish #136: no wait).
+            // over EXPAND (no wait).
             assert_eq!(send(&mut widget, &mut tree, redraw(now), edge), (0., 0.));
             let (offset, partial) = send(
                 &mut widget,
@@ -904,7 +900,7 @@ mod tests {
     }
 
     #[test]
-    fn wish_132_brush_partial_leave_cursor_left_geometry_and_drag_extents() {
+    fn brush_partial_leave_cursor_left_geometry_and_drag_extents() {
         let renderer = test_renderer();
         let native = scrollable(space().width(180).height(3000.))
             .width(200)
@@ -1081,7 +1077,7 @@ mod tests {
     }
 
     #[test]
-    fn wish_136_the_pointer_widens_the_bar_from_22_points_and_presses_there_reach_the_page() {
+    fn the_pointer_widens_the_bar_from_22_points_and_presses_there_reach_the_page() {
         use iced::widget::mouse_area;
         let renderer = test_renderer();
         // (kind, widens at this distance from the edge, not at this one)
@@ -1172,14 +1168,18 @@ mod tests {
         }
     }
 
-    /// Wish #149, the user: "i like the now without crowding the page and then a
-    /// for the bigger". He picked, from real-size pictures, today's resting
-    /// bar ("now") and the 9-point hovered bar ("a for the bigger"). This pins
-    /// both widths, the margin from the window edge, the hover and grab
-    /// zones, and the light and dark Cove colours of rail and thumb as they
-    /// were when he chose them.
+    /// The chosen resting bar and 9-point hovered bar. This pins
+    /// both widths, the margin from the window edge, and the hover and grab
+    /// zones.
+    ///
+    /// The colours are pinned to a reference
+    /// screenshot: in light Cove a #B77663 thumb on a #E3DFD7 rail, measured
+    /// here as #B77762 on #E3DFD8, the same at rest and widened. Dark Cove
+    /// keeps its warm coral, also unchanged when widened. Against its own
+    /// rail the light thumb is 2.72:1; against the paper beside the bar it is
+    /// 3.24:1.
     #[test]
-    fn wish_149_pins_the_resting_bar_and_the_9_point_hovered_bar() {
+    fn pins_the_resting_bar_and_the_9_point_hovered_bar() {
         for kind in [Kind::Page, Kind::Sidebar] {
             assert_eq!(kind.rest(), 3.5, "rest stays as it is now");
             assert_eq!(kind.wide(), 9., "hovered grows to 9 pt");
@@ -1219,15 +1219,27 @@ mod tests {
             }
         }
         assert_eq!(seen, PINNED_149);
+        // The reference screenshot, light mode: within one step of each channel.
+        let rgb = |hex: u32| [(hex >> 16) as u8, (hex >> 8) as u8, hex as u8];
+        for (pinned, measured) in [(seen[0].1, rgb(0xE3DFD7)), (seen[0].2, rgb(0xB77663))] {
+            assert!(
+                (0..3).all(|c| pinned[c].abs_diff(measured[c]) <= 1),
+                "{pinned:?} is not the measured {measured:?}"
+            );
+        }
+        for (_, rest_rail, rest_thumb, wide_rail, wide_thumb) in seen {
+            assert_eq!(rest_rail, wide_rail, "pointing at the bar keeps its rail");
+            assert_eq!(rest_thumb, wide_thumb, "pointing at the bar keeps its thumb");
+        }
     }
 
     #[rustfmt::skip]
     // (dark, resting rail, resting thumb, hovered rail, hovered thumb) for
     // the page bar, then the sidebar bar, in light and dark Cove.
     const PINNED_149: [(bool, [u8; 4], [u8; 4], [u8; 4], [u8; 4]); 4] = [
-        (false, [229, 224, 218, 255], [179, 110, 88, 255], [221, 216, 210, 255], [172, 95, 72, 255]),
-        (false, [229, 224, 218, 255], [179, 110, 88, 255], [221, 216, 210, 255], [172, 95, 72, 255]),
-        (true, [53, 50, 47, 255], [189, 115, 92, 255], [61, 57, 54, 255], [191, 117, 94, 255]),
-        (true, [53, 50, 47, 255], [189, 115, 92, 255], [61, 57, 54, 255], [191, 117, 94, 255]),
+        (false, [227, 223, 216, 255], [183, 119, 98, 255], [227, 223, 216, 255], [183, 119, 98, 255]),
+        (false, [227, 223, 216, 255], [183, 119, 98, 255], [227, 223, 216, 255], [183, 119, 98, 255]),
+        (true, [55, 51, 49, 255], [190, 115, 93, 255], [55, 51, 49, 255], [190, 115, 93, 255]),
+        (true, [55, 51, 49, 255], [190, 115, 93, 255], [55, 51, 49, 255], [190, 115, 93, 255]),
     ];
 }

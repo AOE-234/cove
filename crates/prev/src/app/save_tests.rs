@@ -17,20 +17,17 @@ use prev_pdf::annotation::{Annotation, Field, Kind, new_id};
 use prev_pdf::engine::Engine;
 use prev_pdf::geometry::Rect;
 use prev_pdf::mupdf_engine::MupdfEngine;
-use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 /// Version history, signatures and bookmarks go to a folder of the
 /// tests' own, not the user's.
 pub(super) fn isolate_stores() {
-    static STORES: OnceLock<PathBuf> = OnceLock::new();
-    let root = STORES.get_or_init(|| tempfile::tempdir().unwrap().keep());
-    prev_store::paths::set_locations(prev_store::paths::Locations {
-        signatures: root.join("signatures"),
-        versions: root.join("versions"),
-        bookmarks: root.join("bookmarks.toml"),
-        note_folders: root.join("note-folders.toml"),
-    });
+    // Test builds already keep these in a folder of their own (see
+    // prev_store::paths::ISOLATED_FOR_TESTS); this undoes any test that
+    // pointed them somewhere else.
+    prev_store::paths::set_locations(
+        prev_store::paths::Locations::defaults().expect("test builds have their own folders"),
+    );
 }
 
 /// prev, with the tasks it has started running as iced runs them.
@@ -511,8 +508,8 @@ fn has_grade(path: &Path) -> bool {
 }
 
 /// Close, Quit, Export, Share or Print chosen in the moment after the
-/// document took a grade and before the window heard (review of
-/// 103a162, finding 2): the grade is in the file, the copy and the
+/// document took a grade and before the window heard (from a
+/// review): the grade is in the file, the copy and the
 /// printout all the same, whether the window hears in the meantime or
 /// never does.
 #[test]

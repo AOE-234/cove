@@ -5,13 +5,13 @@ use super::premium_c_pictures::notes_app;
 use super::*;
 
 const HEADINGS: [&str; 7] = [
-    "Biochemistry Lab Notes",
-    "1. Cellular Bioenergetics & Thermodynamics",
-    "1.1 Phosphoryl Transfer Potential",
-    "2. Lipid Metabolism",
-    "2.1 Palmitate Oxidation and the Carnitine Shuttle",
-    "3. Nitrogen Metabolism",
-    "3.1 Urea Cycle Regulation",
+    "Coastal Watershed Survey Lab Notes",
+    "1. Sediment Transport & Shoreline Dynamics",
+    "1.1 Longshore Current Measurement",
+    "2. Tidal Inundation",
+    "2.1 Salt Marsh Accretion and the Sediment Budgets",
+    "3. Groundwater Seepage",
+    "3.1 Beach Cusp Formations",
 ];
 
 /// C1: every contents row shows its heading's own text (at least the first

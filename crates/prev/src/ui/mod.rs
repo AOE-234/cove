@@ -43,7 +43,7 @@ pub mod style {
 
 /// scramble-ui's popovers, each owning the pointer over its surface, as Cove's
 /// reading-bar popovers do, so the page beneath (an eraser or the laser) can
-/// never hide the pointer over an open menu (wish #143).
+/// never hide the pointer over an open menu.
 pub mod popover {
     pub use scramble_ui::popover::*;
 

@@ -73,6 +73,8 @@ impl SignatureStore {
 
     /// Stores a PNG under `description`.
     pub fn add(&self, description: &str, png: &[u8]) -> io::Result<Signature> {
+        // Before anything is made, even the folder.
+        paths::refuse_real_folder_in_tests(&self.folder);
         std::fs::create_dir_all(&self.folder)?;
         let mut index = self.index();
         let created = SystemTime::now()
@@ -98,6 +100,7 @@ impl SignatureStore {
     }
 
     pub fn remove(&self, signature: &Signature) -> io::Result<()> {
+        paths::refuse_real_folder_in_tests(&self.folder);
         let mut index = self.index();
         index.signatures.retain(|kept| kept.file != signature.file);
         self.save_index(&index)?;

@@ -1,4 +1,4 @@
-//! Wish #147: the Markdown bar's Cursor and Hand buttons draw their icons at
+//! The Markdown bar's Cursor and Hand buttons draw their icons at
 //! the symbols' own proportions, never squashed into a box of another shape.
 //! Measured on the drawn 2× window. Synthetic files only.
 
@@ -160,7 +160,7 @@ fn keep_pictures(frame: &Frame, pair: (u32, u32, u32, u32), name: &str) {
 
 /// The Cursor and Hand icons in the Markdown bar keep the width-to-height
 /// ratio and size of their symbols, chosen or not, in a window and in full
-/// screen, light and dark (wish #147: "the hands on the md are stretched").
+/// screen, light and dark.
 #[test]
 fn ui_invariant_markdown_cursor_and_hand_keep_their_proportions() {
     ui::motion::set_reduced(true);

@@ -1,4 +1,4 @@
-//! Wish #143: the pointer vanished over the ⋯ More menu.
+//! The pointer vanished over the ⋯ More menu.
 //!
 //! A popover took every click over its surface but answered for the pointer
 //! only over its clickable rows. Over headings, dividers, gaps and greyed-out
@@ -260,7 +260,7 @@ fn pointer_map(app: &mut App) -> Vec<(iced::Point, mouse::Interaction)> {
 /// Over the open menus' cards the pointer is a visible arrow; everywhere
 /// else (the page paper around them included) it is exactly what the window
 /// showed there before any menu opened. The one exception is the Laser,
-/// which stands down while a menu is open (wish #94): there the page shows
+/// which stands down while a menu is open: there the page shows
 /// what it shows with the Laser off (`laser_off`), never a menu's arrow.
 fn assert_only_menus_take_the_pointer(
     app: &mut App,
@@ -347,8 +347,8 @@ fn pdf_scene(eraser: bool, laser: bool) -> (App, Vec<(iced::Point, mouse::Intera
 const PDF_SCENES: [(&str, bool, bool); 2] = [("PDF, Eraser chosen", true, false), ("PDF, Laser on", false, true)];
 
 /// Clicks reach the menu under the pointer at every depth, whichever
-/// submenu is open: the reviewer's hold on 7870e20 (a click on More's Page
-/// Tools row was lost while Open File → Open in New Tab was open).
+/// submenu is open. An earlier version lost a click on More's Page
+/// Tools row while Open File → Open in New Tab was open.
 #[test]
 fn ui_invariant_clicks_reach_every_level_of_chained_submenus() {
     load_ui_fonts();

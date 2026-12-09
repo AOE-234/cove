@@ -161,7 +161,10 @@ pub struct Settings {
     #[serde(default = "default_true")]
     pub selection_pill: bool,
     /// Laser pointer color (RGB). Reading-side pointing only; never changes PDFs.
-    #[serde(default = "default_laser_color", deserialize_with = "deserialize_laser_color")]
+    #[serde(
+        default = "default_laser_color",
+        deserialize_with = "deserialize_laser_color"
+    )]
     pub laser_color: [u8; 3],
     /// Whether the laser pointer draws a fading trail (true) or a dot only (false).
     #[serde(default = "default_true")]
@@ -650,6 +653,8 @@ impl Settings {
     }
 
     pub fn save_to(&self, path: &Path) -> io::Result<()> {
+        // Before anything is made, even the folder.
+        paths::refuse_real_folder_in_tests(path);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }

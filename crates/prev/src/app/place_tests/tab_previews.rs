@@ -102,9 +102,9 @@ fn background_tabs_keep_distinct_save_states_and_mixed_viewer_tabs() {
     ui::motion::set_reduced(true);
     let _floating = prev::ui::component::scoped_floating_bars(false);
 
-    let mut app = named_fixture(800.0, "Exam 4 – Lee.pdf");
+    let mut app = named_fixture(800.0, "Unit 4 – Lee.pdf");
     let lee = app.doc();
-    let other = add_pdfs(&mut app, &["Exam 4 – Park.pdf", "Field notes – Ruiz.pdf"]);
+    let other = add_pdfs(&mut app, &["Unit 4 – Park.pdf", "Field notes – Ruiz.pdf"]);
     let far = add_pdfs(
         &mut app,
         &["Very long field study review with a steady filename tail – Morgan.pdf"],

@@ -164,8 +164,7 @@ pub fn name_font() -> iced::Font {
 }
 
 /// Clear space around a file name's ink when its plate shows (hover, press or
-/// the open rename card). The user, wish #145: "see how there isnt equal space on
-/// both sides". Left equals right around the outermost ink of both lines; top
+/// the open rename card). Left equals right around the outermost ink of both lines; top
 /// (to the name's cap top) equals bottom (from the second line's baseline).
 /// The same in every format.
 pub(crate) const PLATE_X: f32 = 6.;
@@ -892,112 +891,146 @@ pub fn mask_image<'a, M: 'a>(mask: &'static [u8]) -> Element<'a, M> {
     Element::new(Mask(mask, Some(1.)))
 }
 
-/// Sleek minimalist vector Laser Pointer icon (angled stylus wand + crisp
-/// pinpoint emitter dot + delicate outer pulse arc), rendered at 2× Retina via
-/// 4×4 supersampled SDF so it matches Cove's stroke weight cleanly without the
-/// cartoon `laser.burst` starburst.
-fn rasterize_laser_mask(w: usize, h: usize, glyph_side: f32, cy_px: f32) -> Vec<u8> {
+/// The four places the Laser picture appears: Standard bar, Windowed (PDF)
+/// bar, and the 15 pt and 18 pt square tiles (Laser strip, ⋯ menu tray).
+#[derive(Clone, Copy)]
+enum LaserSlot {
+    Standard,
+    Windowed,
+    Small15,
+    Small18,
+}
+
+impl LaserSlot {
+    /// (mask width px, mask height px, drawing box px, centre row px)
+    fn frame(self) -> (usize, usize, f32, f32) {
+        match self {
+            Self::Standard => (34, 52, 28.0, 26.0),
+            Self::Windowed => (46, 70, 36.0, 35.0),
+            Self::Small15 => (30, 30, 25.0, 15.0),
+            Self::Small18 => (36, 36, 30.0, 18.0),
+        }
+    }
+}
+
+/// The chosen Laser picture (option C), as a 2×
+/// Retina alpha mask. The bar masks keep only their drawn width, like the
+/// system-symbol masks beside them, so the bar spaces the Laser by its ink.
+fn laser_mask(slot: LaserSlot) -> &'static [u8] {
+    use std::sync::OnceLock;
+    static CACHE: [OnceLock<Vec<u8>>; 4] = [const { OnceLock::new() }; 4];
+    CACHE[slot as usize]
+        .get_or_init(|| {
+            let (w, h, side, cy) = slot.frame();
+            // Drawn about a tenth larger than the drawing box so its ink
+            // matches the 34 to 38 px Light symbols beside it.
+            let mask = rasterize_sdf(w, h, side * 1.12, cy, laser_beam);
+            match slot {
+                LaserSlot::Standard | LaserSlot::Windowed => trim_sides(&mask),
+                LaserSlot::Small15 | LaserSlot::Small18 => mask,
+            }
+        })
+        .as_slice()
+}
+
+fn laser_glyph_mask(scale: BarScale) -> &'static [u8] {
+    match scale {
+        BarScale::Standard => laser_mask(LaserSlot::Standard),
+        BarScale::Windowed => laser_mask(LaserSlot::Windowed),
+    }
+}
+
+/// Stroke half-width in drawing-box units (the box spans -1..1), matched to
+/// the Light SF Symbols beside the Laser.
+const LASER_STROKE: f32 = 0.062;
+
+fn sd_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    let (vx, vy) = (bx - ax, by - ay);
+    let (wx, wy) = (px - ax, py - ay);
+    let len2 = vx * vx + vy * vy;
+    let t = if len2 > 0.0 {
+        ((wx * vx + wy * vy) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (wx - t * vx).hypot(wy - t * vy)
+}
+
+/// The Laser picture: a slim outlined pointer pen at the lower left shines a
+/// short beam onto a small solid dot at the upper right.
+fn laser_beam(x: f32, y: f32) -> f32 {
+    // Pointer body: an outlined capsule on the 45° diagonal.
+    let body_r = 0.17;
+    let body = (sd_segment(x, y, -0.74, 0.74, -0.22, 0.22) - body_r).abs() - LASER_STROKE;
+    // Beam with a clear gap at each end.
+    let beam = sd_segment(x, y, 0.04, -0.04, 0.33, -0.33) - LASER_STROKE;
+    let dot = (x - 0.60).hypot(y + 0.60) - 0.22;
+    body.min(beam).min(dot)
+}
+
+/// Draws a shape given as a signed distance (negative inside, in drawing-box
+/// units) into a 2× Retina alpha mask with 8×8 supersampling.
+fn rasterize_sdf(
+    w: usize,
+    h: usize,
+    glyph_side: f32,
+    cy_px: f32,
+    shape: fn(f32, f32) -> f32,
+) -> Vec<u8> {
     let mut out = Vec::with_capacity(2 + w * h);
     out.push(w as u8);
     out.push(h as u8);
     let cx = w as f32 * 0.5;
     let half = glyph_side * 0.5;
-    // Normalized coordinates in [-1, 1] × [-1, 1] (y down).
-    let dist_segment = |px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32| -> f32 {
-        let (vx, vy) = (bx - ax, by - ay);
-        let (wx, wy) = (px - ax, py - ay);
-        let len2 = vx * vx + vy * vy;
-        let t = if len2 > 0.0 {
-            ((wx * vx + wy * vy) / len2).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let (dx, dy) = (wx - t * vx, wy - t * vy);
-        (dx * dx + dy * dy).sqrt()
-    };
-    let (dot_x, dot_y) = (0.44_f32, -0.44_f32);
-    let dot_r = 0.21_f32;
-    let arc_r = 0.42_f32;
-    let arc_half_w = 0.068_f32;
-    let wand_half_w = 0.088_f32;
-    let (wa_x, wa_y) = (-0.64_f32, 0.64_f32);
-    let (wb_x, wb_y) = (0.04_f32, -0.04_f32);
-    // Subtle collar notch near tip of the wand.
-    let (ca_x, ca_y) = (-0.22_f32, 0.02_f32);
-    let (cb_x, cb_y) = (-0.02_f32, 0.22_f32);
-
+    const N: usize = 8;
     for py in 0..h {
         for px in 0..w {
-            let mut sum = 0.0_f32;
-            for sy in 0..4 {
-                for sx in 0..4 {
-                    let fx = (px as f32 + (sx as f32 + 0.5) * 0.25 - cx) / half;
-                    let fy = (py as f32 + (sy as f32 + 0.5) * 0.25 - cy_px) / half;
-                    let d_wand = dist_segment(fx, fy, wa_x, wa_y, wb_x, wb_y) - wand_half_w;
-                    let d_collar = dist_segment(fx, fy, ca_x, ca_y, cb_x, cb_y) - 0.052;
-                    let d_dot = ((fx - dot_x).hypot(fy - dot_y)) - dot_r;
-                    // Delicate 130° outer pulse arc around upper-right of emitter dot
-                    // (centered at angle -45°, i.e. top-right diagonal).
-                    let dx = fx - dot_x;
-                    let dy = fy - dot_y;
-                    let r = dx.hypot(dy);
-                    let ang = dy.atan2(dx); // -PI/4 is top-right
-                    let mut diff = ang + std::f32::consts::FRAC_PI_4;
-                    while diff > std::f32::consts::PI {
-                        diff -= std::f32::consts::TAU;
-                    }
-                    while diff < -std::f32::consts::PI {
-                        diff += std::f32::consts::TAU;
-                    }
-                    let span = 1.08_f32; // ~62° half-angle
-                    let d_arc = if diff.abs() <= span {
-                        (r - arc_r).abs() - arc_half_w
-                    } else {
-                        let cap_ang = -std::f32::consts::FRAC_PI_4 + diff.signum() * span;
-                        let ex = dot_x + arc_r * cap_ang.cos();
-                        let ey = dot_y + arc_r * cap_ang.sin();
-                        (fx - ex).hypot(fy - ey) - arc_half_w
-                    };
-                    let d = d_wand.min(d_collar).min(d_dot).min(d_arc);
-                    if d <= 0.0 {
-                        sum += 1.0;
+            let mut sum = 0usize;
+            for sy in 0..N {
+                for sx in 0..N {
+                    let fx = (px as f32 + (sx as f32 + 0.5) / N as f32 - cx) / half;
+                    let fy = (py as f32 + (sy as f32 + 0.5) / N as f32 - cy_px) / half;
+                    if shape(fx, fy) <= 0.0 {
+                        sum += 1;
                     }
                 }
             }
-            out.push(((sum / 16.0) * 255.0).round().clamp(0.0, 255.0) as u8);
+            out.push(((sum as f32 / (N * N) as f32) * 255.0).round() as u8);
         }
     }
     out
 }
 
-fn laser_glyph_mask(scale: BarScale) -> &'static [u8] {
-    use std::sync::OnceLock;
-    static STANDARD: OnceLock<Vec<u8>> = OnceLock::new();
-    static WINDOWED: OnceLock<Vec<u8>> = OnceLock::new();
-    match scale {
-        BarScale::Standard => STANDARD
-            .get_or_init(|| rasterize_laser_mask(34, 52, 28.0, 26.0))
-            .as_slice(),
-        BarScale::Windowed => WINDOWED
-            .get_or_init(|| rasterize_laser_mask(46, 70, 36.0, 35.0))
-            .as_slice(),
+/// Drops fully clear columns at each side, as the system-symbol masks do,
+/// so the bar spaces the Laser by its ink like its neighbours.
+fn trim_sides(mask: &[u8]) -> Vec<u8> {
+    let (w, h) = (usize::from(mask[0]), usize::from(mask[1]));
+    let alpha = &mask[2..];
+    let used = |x: usize| (0..h).any(|y| alpha[y * w + x] > 8);
+    let (Some(x0), Some(x1)) = ((0..w).find(|&x| used(x)), (0..w).rfind(|&x| used(x))) else {
+        return mask.to_vec();
+    };
+    let nw = x1 + 1 - x0;
+    let mut out = vec![nw as u8, h as u8];
+    for y in 0..h {
+        out.extend_from_slice(&alpha[y * w + x0..=y * w + x1]);
     }
+    out
+}
+
+/// The Laser picture's mask at the Windowed (PDF) bar size and at the 18 pt
+/// tile size, for its pin test.
+pub fn laser_pin_masks() -> (&'static [u8], &'static [u8]) {
+    (laser_mask(LaserSlot::Windowed), laser_mask(LaserSlot::Small18))
 }
 
 /// Square minimalist Laser Pointer icon sized to `side_pt` logical points,
 /// tinted with `tint` (for the Laser control strip and Overflow menu).
 pub fn laser_icon<'a, M: 'a>(side_pt: usize, tint: SymbolTint) -> Element<'a, M> {
-    use std::sync::OnceLock;
-    static SMALL_15: OnceLock<Vec<u8>> = OnceLock::new();
-    static SMALL_18: OnceLock<Vec<u8>> = OnceLock::new();
     let mask: &'static [u8] = if side_pt <= 15 {
-        SMALL_15
-            .get_or_init(|| rasterize_laser_mask(30, 30, 25.0, 15.0))
-            .as_slice()
+        laser_mask(LaserSlot::Small15)
     } else {
-        SMALL_18
-            .get_or_init(|| rasterize_laser_mask(36, 36, 30.0, 18.0))
-            .as_slice()
+        laser_mask(LaserSlot::Small18)
     };
     container(Element::new(Mask(mask, None)))
         .width(side_pt as f32)

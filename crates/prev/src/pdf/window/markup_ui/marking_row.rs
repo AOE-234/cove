@@ -249,7 +249,7 @@ impl PdfWindow {
             }
             extra = extra.push(super::super::tips::rule());
         }
-        // Quick selection tools in compact centered rows (Sketch removed per the 6 Dec review:
+        // Quick selection tools in compact centered rows (Sketch removed:
         // Pen already handles freehand ink cleanly without redundant clutter).
         extra = extra.push(
             container(options::heading(crate::fl!("markup-more-tools"), 11.0)).padding(
@@ -507,10 +507,9 @@ impl PdfWindow {
             false,
             17.,
         );
-        // Wish #146 (the user: "bring back the old but keep centered" and "id
-        // still have the ... at the edge"): the tools sit centred in the
+        // The tools sit centred in the
         // window and More stays alone at the right edge. The overflow rule is
-        // 5431ed0's, so the same tools show at every width; if the centred
+        // the earlier row's, so the same tools show at every width; if the centred
         // tools would reach into the room that rule keeps for More, they slide
         // left only as far as needed and never cover it.
         let left = arranging::centred_start(width, fit.span());
@@ -603,7 +602,7 @@ impl PdfWindow {
         }) || legacy
             .as_ref()
             .is_some_and(|(menu, _)| self.menu == Some(*menu));
-        // Clean arrowless pills (design rule, 6 Dec): single-click inactive selects
+        // Clean arrowless pills: single-click inactive selects
         // tool; clicking active tool (or double-clicking inactive) opens options.
         let tip = if options.is_some() && selected && !in_more {
             // Say the current setting and how to change it: "Pen · 2 pt ·

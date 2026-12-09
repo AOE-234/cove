@@ -357,7 +357,7 @@
       <div class="header-tools">
         <button class="theme-btn" id="themeToggle" type="button" aria-describedby="themeHint">Light</button>
         <span id="themeHint" hidden>Switch to dark theme</span>
-        <a class="header-cta" id="headerCta" href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.12.0-arm64.dmg" tabindex="-1" aria-hidden="true">Download</a>
+        <a class="header-cta" id="headerCta" href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.12.1-arm64.dmg" tabindex="-1" aria-hidden="true">Download</a>
       </div>
     </div>
   </header>
@@ -370,19 +370,19 @@
       <p class="lead">Open long PDFs in tabs, fill out and return forms, read or edit Markdown with offline diagrams and math, and step through folders of photos and SVGs.</p>
 
       <div class="download" id="download">
-        <a class="download-button" id="heroDownload" href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.12.0-arm64.dmg">
+        <a class="download-button" id="heroDownload" href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.12.1-arm64.dmg">
           <svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3v10m0 0-4-4m4 4 4-4M4 16.5h12"/></svg>
           Download for Mac (.dmg)
         </a>
         <p class="release-meta">
-          <span>v0.12.0</span>
+          <span>v0.12.1</span>
           <span>Apple Silicon (M1 or newer)</span>
           <span>macOS 15 or later</span>
-          <a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.12.0-arm64.dmg.sha256">SHA-256</a>
+          <a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.12.1-arm64.dmg.sha256">SHA-256</a>
           <a href="https://github.com/AOE-234/cove/blob/main/CHANGELOG.md">Changelog</a>
           <a href="https://github.com/AOE-234/cove">Source code</a>
         </p>
-        <p class="provenance">Built by GitHub from the public source, with a signed provenance record. Verify with:<code tabindex="0">gh attestation verify Cove-0.12.0-arm64.dmg -R AOE-234/cove</code>Note: earlier v0.11.0 downloads were built locally and do not exactly match the public tag.</p>
+        <p class="provenance">Built by GitHub from the public source, with a signed provenance record. Verify with:<code tabindex="0">gh attestation verify Cove-0.12.1-arm64.dmg -R AOE-234/cove</code>Note: earlier v0.11.0 downloads were built locally and do not exactly match the public tag.</p>
       </div>
       </div>
 
@@ -424,7 +424,7 @@
           <article class="flow" aria-labelledby="flow-pdf">
             <div class="flow-copy">
               <h3 id="flow-pdf">PDF reading, markup, and forms</h3>
-              <p>Open multiple PDFs in tabs, or use Split View to read two pages of the same document side by side. Hold <kbd>⌘</kbd> and scroll to zoom straight into the spot under your cursor without leftover trackpad momentum accidentally zooming the page. Fill forms, sign, highlight, add notes, draw with a pen, trim part of a stroke with the Circle Eraser (<kbd>E</kbd>), or point during a talk with the Laser Pointer (<kbd>L</kbd>) without touching the file.</p>
+              <p>Open multiple PDFs in tabs, or use Split View to read two pages of the same document side by side. Hold <kbd>⌘</kbd> and scroll to zoom: the page stays centered while it fits the reading area and follows your pointer once it fills the width, without leftover trackpad momentum zooming by mistake. Fill forms, sign, highlight, add notes, draw with a pen, trim part of a stroke with the Circle Eraser (<kbd>E</kbd>), or point during a talk with the Laser Pointer (<kbd>L</kbd>) without touching the file.</p>
             </div>
             <figure>
               <img class="window img-light" src="screenshots/cove-reading-bar-hero.png" alt="Cove PDF window showing Coastal survey.pdf with the reading bar, page thumbnails sidebar, and an interactive form field." width="2400" height="1400" loading="lazy" decoding="async">
@@ -576,7 +576,7 @@
           </table>
         </div>
         <ul class="takeaways">
-          <li><strong>Coming from Apple Preview?</strong> New files open as tabs in one window by default without changing macOS window-tab settings, and you get Split View, Markdown and SVG support, <kbd>⌘</kbd> + Scroll zoom right into the spot under your pointer (without trackpad momentum zooming by mistake), a circle eraser that trims ink instead of deleting whole strokes, and protection against overwriting files changed by another app.</li>
+          <li><strong>Coming from Apple Preview?</strong> New files open as tabs in one window by default without changing macOS window-tab settings, and you get Split View, Markdown and SVG support, <kbd>⌘</kbd> + Scroll zoom that stays centered while a page fits and follows your pointer once it fills the reading area (without trackpad momentum zooming by mistake), a circle eraser that trims ink instead of deleting whole strokes, and protection against overwriting files changed by another app.</li>
           <li><strong>Coming from Skim?</strong> Annotations and filled form fields save directly inside the PDF rather than in macOS extended attributes, so Windows, iPad, and Apple Preview users see them without an extra export step. Cove also opens Markdown files, photos, and SVGs in the same app.</li>
           <li><strong>Comparing with PDF Expert or PDFgear?</strong> Cove is open source with no accounts or paid tiers, but it does not rewrite existing PDF body text in place. If you need to edit original PDF paragraphs like a word processor, PDF Expert or PDFgear is a better fit.</li>
         </ul>
@@ -587,7 +587,7 @@
       <div class="wrap">
         <h2 id="shortcuts-title">Handy shortcuts</h2>
         <dl class="shortcuts">
-          <div><dt><kbd>⌘</kbd> + Scroll</dt><dd>Zoom into the exact spot under your pointer</dd></div>
+          <div><dt><kbd>⌘</kbd> + Scroll</dt><dd>Zoom in or out (stays centered while the page fits, then follows your pointer)</dd></div>
           <div><dt>Middle-click or <kbd>⌃⌘D</kbd></dt><dd>Open macOS Dictionary Look Up on a word</dd></div>
           <div><dt><kbd>L</kbd></dt><dd>Toggle the Laser Pointer</dd></div>
           <div><dt><kbd>E</kbd> / <kbd>X</kbd></dt><dd>Switch between Circle Eraser and Stroke Eraser</dd></div>
@@ -611,11 +611,11 @@
     <section class="section" id="changelog" aria-labelledby="changelog-title">
       <div class="wrap">
         <div class="section-head">
-          <h2 id="changelog-title">What’s new in 0.12.0</h2>
-          <p>Read the 0.12.0 release notes in the changelog, or browse GitHub Releases for earlier versions.</p>
+          <h2 id="changelog-title">What’s new in 0.12.1</h2>
+          <p>Read the 0.12.1 release notes in the changelog, or browse GitHub Releases for earlier versions.</p>
         </div>
         <div class="link-row">
-          <a href="https://github.com/AOE-234/cove/blob/main/CHANGELOG.md">Read 0.12.0 changelog</a>
+          <a href="https://github.com/AOE-234/cove/blob/main/CHANGELOG.md">Read 0.12.1 changelog</a>
           <a href="https://github.com/AOE-234/cove/releases">Earlier releases on GitHub</a>
         </div>
       </div>

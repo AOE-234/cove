@@ -8,20 +8,53 @@ pub const MARGIN: f32 = 16.0;
 /// Tighter horizontal margin beside the sidebar and right scrollbar (leaves a 2 pt gap
 /// clear of the resting 4.5–8 pt page scrollbar while reclaiming reading width).
 pub const SIDE_MARGIN: f32 = 10.0;
+/// The
+/// page scroll bar's resting track sits 4.5 pt in from the right edge and is
+/// 3.5 pt wide, so reading pages end 8 pt short of the edge: they centre
+/// between the sidebar (or the window's left edge) and the track, and a page
+/// scrolled to its right end stops `SIDE_MARGIN` clear of the track. The
+/// resting track, not the widened one, so a bar widening under the pointer
+/// never moves a page. Photos and slides ([`Placement::Centered`]) keep the
+/// whole width.
+pub const BAR_RESERVE: f32 = 8.0;
+/// With the sidebar closed, pages sit where Preview puts them. Preview,
+/// measured on a Mac
+/// with scroll bars always shown, centres a page in the window less a
+/// 17.5 point strip at the right for its scroll bar. With the sidebar
+/// closed, reading pages leave the same strip.
+pub const PREVIEW_RESERVE: f32 = 17.5;
 pub const TOP_MARGIN: f32 = 0.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Placement {
+    /// Reading pages beside the open sidebar.
     Reading,
+    /// Reading pages with the sidebar closed.
+    ReadingAlone,
     Centered,
 }
 
 impl Placement {
     pub(super) fn top_margin(self) -> f32 {
         match self {
-            Self::Reading => TOP_MARGIN,
+            Self::Reading | Self::ReadingAlone => TOP_MARGIN,
             Self::Centered => MARGIN,
         }
+    }
+
+    /// The width at the right that pages leave to the scroll bar's track.
+    pub(super) fn bar_reserve(self) -> f32 {
+        match self {
+            Self::Reading => BAR_RESERVE,
+            Self::ReadingAlone => PREVIEW_RESERVE,
+            Self::Centered => 0.0,
+        }
+    }
+
+    /// The width pages are centred in and fitted to: the view less the side
+    /// margins and the scroll bar's track.
+    pub(super) fn reading_width(self, viewport_width: f32) -> f32 {
+        viewport_width - 2.0 * SIDE_MARGIN - self.bar_reserve()
     }
 }
 
@@ -115,7 +148,34 @@ pub struct Layout {
     /// Page rectangles in document space; empty for pages not shown.
     pub pages: Vec<Option<Area>>,
     pub content: Size,
+    /// The rows of pages, top to bottom.
+    rows: Vec<Row>,
+    /// The width rows are centred in while they fit: see
+    /// [`Placement::reading_width`].
+    reading_width: f32,
+    bar_reserve: f32,
+    /// The width the rows are centred in now: the reading width, or more
+    /// while a row wider than it is shown. See [`Layout::centre_across`].
+    column: f32,
+    /// Whether the rows differ in width, so the column can change.
+    mixed: bool,
+    /// The widest row's width.
+    widest: f32,
 }
+
+/// One row of pages: a page, or a pair in [`ViewMode::TwoPages`].
+#[derive(Debug, Clone, PartialEq)]
+struct Row {
+    pages: std::ops::Range<usize>,
+    top: f32,
+    bottom: f32,
+    /// The pages side by side and the gaps between them.
+    width: f32,
+}
+
+/// Rows within this much of the reading width count as fitting it, so
+/// float error at an exact fit never widens the pages' column.
+const COLUMN_SLACK: f32 = 0.01;
 
 /// The pages shown for `current`: just that page, or in `TwoPages` mode
 /// the pair containing it. Its right page may be past the last page.
@@ -137,25 +197,46 @@ pub fn resolve_zoom(
     current: usize,
     viewport: Size,
 ) -> f32 {
-    zoom_for(Placement::Reading, fit, mode, sizes, current, viewport)
+    zoom_for(
+        Placement::Reading,
+        fit,
+        mode,
+        sizes,
+        current,
+        None,
+        viewport,
+    )
 }
 
+/// The zoom that fits `fit` into the viewport. Continuous and two-page
+/// views fit the page, or pair, `fitted` (the one in
+/// view), or with `None` the document's usual page width.
+/// A single page view fits `current`, the page it shows.
 pub(super) fn zoom_for(
     placement: Placement,
     fit: Fit,
     mode: ViewMode,
     sizes: &[Size],
     current: usize,
+    fitted: Option<usize>,
     viewport: Size,
 ) -> f32 {
+    let fitted = fitted.filter(|page| *page < sizes.len());
+    let current = fitted.unwrap_or(current);
     let zoom = match fit {
         Fit::Zoom(zoom) => zoom,
         Fit::Width | Fit::Page => {
             // The widest row in points, and the gaps in it, which stay
             // the same number of pixels at any zoom.
             let (widest, gaps, tallest) = match mode {
+                // The document's usual page width, not its widest,
+                // so a few wide pages never shrink every other page to fit
+                // them. They scroll sideways while they are in view.
                 ViewMode::Continuous => (
-                    sizes.iter().map(|size| size.width).fold(0.0, f32::max),
+                    match fitted {
+                        Some(page) => sizes[page].width,
+                        None => usual_width(sizes.iter().map(|size| size.width)),
+                    },
                     0.0,
                     sizes.get(current).map_or(0.0, |size| size.height),
                 ),
@@ -178,22 +259,37 @@ pub(super) fn zoom_for(
                         .filter_map(|index| sizes.get(index))
                         .map(|size| size.height)
                         .fold(0.0, f32::max);
-                    // Wide enough for a full pair, even beside a last page
-                    // shown alone.
+                    // The usual width of a full pair, even beside a last
+                    // page shown alone or a pair with a wide page in it.
                     let gap = if sizes.len() > 1 { PAGE_GAP } else { 0.0 };
-                    (pair_width(left).max(pair_width(0)), gap, height)
+                    let full_pairs = (0..sizes.len().saturating_sub(1))
+                        .step_by(2)
+                        .map(pair_width);
+                    let usual = if sizes.len() > 1 {
+                        usual_width(full_pairs)
+                    } else {
+                        pair_width(left)
+                    };
+                    // The pair fitted, unless it is a last page
+                    // alone, which keeps the size of the pairs before it.
+                    let full = right.is_some_and(|right| right < sizes.len());
+                    let width = match fitted {
+                        Some(_) if full => pair_width(left),
+                        _ => usual,
+                    };
+                    (width, gap, height)
                 }
             };
             // Half a pixel short, so rounding cannot make the pages a hair
             // wider than the view, which would show a horizontal scrollbar.
-            let width_zoom = (viewport.width - 2.0 * SIDE_MARGIN - gaps - FIT_SLACK).max(1.0)
+            let width_zoom = (placement.reading_width(viewport.width) - gaps - FIT_SLACK).max(1.0)
                 / points_to_pixels(1.0)
                 / widest.max(1.0);
             if fit == Fit::Width {
                 width_zoom
             } else {
                 let spare = match placement {
-                    Placement::Reading => TOP_MARGIN + MARGIN + FIT_SLACK,
+                    Placement::Reading | Placement::ReadingAlone => TOP_MARGIN + MARGIN + FIT_SLACK,
                     Placement::Centered => 2.0 * MARGIN,
                 };
                 let height_zoom =
@@ -203,6 +299,97 @@ pub(super) fn zoom_for(
         }
     };
     zoom.clamp(MIN_ZOOM, MAX_ZOOM)
+}
+
+/// The width most pages, or pairs, have: the most common one, and the
+/// wider of two equally common. Zero when there are none.
+fn usual_width(widths: impl Iterator<Item = f32>) -> f32 {
+    let mut counts: std::collections::HashMap<i64, (usize, f32)> = Default::default();
+    for width in widths {
+        // Hundredths of a point, so float noise in a page box is one width.
+        let entry = counts
+            .entry((width * 100.0).round() as i64)
+            .or_insert((0, width));
+        entry.0 += 1;
+    }
+    counts
+        .into_values()
+        .max_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)))
+        .map_or(0.0, |(_, width)| width)
+}
+
+/// The pages of each row [`layout_for`] lays out, in order.
+fn row_ranges(
+    mode: ViewMode,
+    len: usize,
+    current: usize,
+) -> impl Iterator<Item = std::ops::Range<usize>> {
+    let (step, start, end) = match mode {
+        ViewMode::Continuous => (1, 0, len),
+        ViewMode::TwoPages => (2, 0, len),
+        ViewMode::SinglePage if len == 0 => (1, 0, 0),
+        ViewMode::SinglePage => {
+            let page = current.min(len - 1);
+            (1, page, page + 1)
+        }
+    };
+    (start..end)
+        .step_by(step)
+        .map(move |first| first..(first + step).min(end))
+}
+
+/// The zoom at which the widest row of pages exactly fills the width
+/// between the side margins and the scroll bar's track. Below it the pages
+/// fit across the view and [`layout_for`] centres them; above it they are
+/// wider than the view. Only rows with a page in `shown` count, as only
+/// they set how wide the pages' column is (see [`Layout::centre_across`]);
+/// `None` counts every row. `None` when no page is shown.
+pub(super) fn fits_across_until(
+    placement: Placement,
+    mode: ViewMode,
+    sizes: &[Size],
+    current: usize,
+    viewport_width: f32,
+    shown: Option<std::ops::Range<usize>>,
+) -> Option<f32> {
+    row_ranges(mode, sizes.len(), current)
+        .filter(|row| {
+            shown
+                .as_ref()
+                .is_none_or(|shown| row.start < shown.end && shown.start < row.end)
+        })
+        .filter_map(|row| {
+            let points: f32 = sizes[row.clone()].iter().map(|size| size.width).sum();
+            let gaps = PAGE_GAP * (row.len() - 1) as f32;
+            (points > 0.0).then(|| {
+                (placement.reading_width(viewport_width) - gaps).max(0.0)
+                    / points_to_pixels(1.0)
+                    / points
+            })
+        })
+        .reduce(f32::min)
+}
+
+/// The zoom at which the pages exactly fill the height of the view, with
+/// the margins [`layout_for`] puts above and below them. `None` when no
+/// page is shown.
+pub(super) fn fits_down_until(
+    placement: Placement,
+    mode: ViewMode,
+    sizes: &[Size],
+    current: usize,
+    viewport_height: f32,
+) -> Option<f32> {
+    let (mut points, mut rows) = (0.0, 0usize);
+    for row in row_ranges(mode, sizes.len(), current) {
+        points += sizes[row]
+            .iter()
+            .map(|size| size.height)
+            .fold(0.0, f32::max);
+        rows += 1;
+    }
+    let fixed = placement.top_margin() + MARGIN + PAGE_GAP * rows.saturating_sub(1) as f32;
+    (points > 0.0).then(|| (viewport_height - fixed).max(0.0) / points_to_pixels(1.0) / points)
 }
 
 pub fn layout(mode: ViewMode, sizes: &[Size], current: usize, zoom: f32, viewport: Size) -> Layout {
@@ -223,7 +410,7 @@ pub(super) fn layout_for(
         (size.width * scale, size.height * scale)
     };
     let mut pages = vec![None; sizes.len()];
-    let mut content_width: f32 = 0.0;
+    let mut layout_rows = Vec::new();
     let mut y = placement.top_margin();
 
     let rows: Vec<Vec<usize>> = match mode {
@@ -241,23 +428,25 @@ pub(super) fn layout_for(
         row.iter().map(|index| scaled(*index).0).sum::<f32>()
             + PAGE_GAP * row.len().saturating_sub(1) as f32
     };
-    for row in &rows {
-        content_width = content_width.max(row_width(row));
-    }
-    let content_width = content_width.max(viewport.width - 2.0 * SIDE_MARGIN);
 
     for row in &rows {
         let height = row.iter().map(|index| scaled(*index).1).fold(0.0, f32::max);
-        let mut x = SIDE_MARGIN + (content_width - row_width(row)) / 2.0;
         for &index in row {
             let (width, page_height) = scaled(index);
             pages[index] = Some(Area {
-                x,
+                x: 0.0,
                 y: y + (height - page_height) / 2.0,
                 width,
                 height: page_height,
             });
-            x += width + PAGE_GAP;
+        }
+        if let (Some(&first), Some(&last)) = (row.first(), row.last()) {
+            layout_rows.push(Row {
+                pages: first..last + 1,
+                top: y,
+                bottom: y + height,
+                width: row_width(row),
+            });
         }
         y += height + PAGE_GAP;
     }
@@ -268,16 +457,104 @@ pub(super) fn layout_for(
             area.y = area.y.max((viewport.height - area.height) / 2.0);
         }
     }
-    Layout {
+    let mut layout = Layout {
         zoom,
         pages,
-        content: Size::new(content_width + 2.0 * SIDE_MARGIN, content_height),
-    }
+        content: Size::new(0.0, content_height),
+        rows: layout_rows,
+        reading_width: placement.reading_width(viewport.width),
+        bar_reserve: placement.bar_reserve(),
+        column: f32::NAN,
+        mixed: false,
+        widest: 0.0,
+    };
+    layout.widest = layout.rows.iter().map(|row| row.width).fold(0.0, f32::max);
+    // A last page alone in two-page view is no wider than the pairs, so
+    // it leaves the column as wide as they are.
+    let full = layout
+        .rows
+        .iter()
+        .map(|row| row.pages.len())
+        .max()
+        .unwrap_or(0);
+    let mut full_rows = layout.rows.iter().filter(|row| row.pages.len() == full);
+    let first = full_rows.next().map_or(0.0, |row| row.width);
+    layout.mixed = full_rows.any(|row| (row.width - first).abs() > COLUMN_SLACK);
+    layout.centre_across(None);
+    layout
 }
 
 impl Layout {
     pub fn page_area(&self, index: usize) -> Option<Area> {
         self.pages.get(index).copied().flatten()
+    }
+
+    /// The pages in the rows `view` reaches down to, top to bottom, whatever
+    /// it shows sideways. Empty when it reaches no row, as in a gap.
+    pub(super) fn shown(&self, view: &Area) -> std::ops::Range<usize> {
+        let (top, bottom) = (view.y, view.bottom());
+        let first = self.rows.partition_point(|row| row.bottom <= top);
+        let end = self.rows.partition_point(|row| row.top < bottom);
+        if first < end {
+            self.rows[first].pages.start..self.rows[end - 1].pages.end
+        } else {
+            0..0
+        }
+    }
+
+    /// Centres the rows in a column as wide as the widest row
+    /// with a page in `shown` (`None`: every row), and no narrower than the
+    /// reading width. So the view scrolls sideways only while a page wider
+    /// than it is shown: in a book of narrow pages with a few wide ones,
+    /// the narrow pages fit and sit centred, and a wide page in view is
+    /// centred over them. Returns how far every row moved right, so a view
+    /// moved by as much keeps the pages where they were on screen.
+    ///
+    /// Where rows differ in width, the column grows by whole pixels on each
+    /// side: iced draws pages at whole-pixel scroll offsets, so a view moved
+    /// by a fraction would move the pages on screen by a hair. Pages all of
+    /// one width keep the column exactly as wide as they are.
+    pub(super) fn centre_across(&mut self, shown: Option<std::ops::Range<usize>>) -> f32 {
+        let widest = match (self.mixed, shown) {
+            (true, Some(shown)) => {
+                // Only the rows with a page in `shown`, found by halving.
+                let first = self
+                    .rows
+                    .partition_point(|row| row.pages.end <= shown.start);
+                let end = self.rows.partition_point(|row| row.pages.start < shown.end);
+                self.rows[first..end.max(first)]
+                    .iter()
+                    .map(|row| row.width)
+                    .fold(0.0, f32::max)
+            }
+            _ => self.widest,
+        };
+        let spare = widest - self.reading_width;
+        let column = if !self.mixed {
+            widest.max(self.reading_width)
+        } else if spare > 2.0 * COLUMN_SLACK {
+            self.reading_width + 2.0 * (spare / 2.0 - COLUMN_SLACK).ceil()
+        } else {
+            self.reading_width
+        };
+        if column == self.column {
+            return 0.0;
+        }
+        let moved = if self.column.is_nan() {
+            0.0
+        } else {
+            (column - self.column) / 2.0
+        };
+        self.column = column;
+        self.content.width = column + 2.0 * SIDE_MARGIN + self.bar_reserve;
+        for row in &self.rows {
+            let mut x = SIDE_MARGIN + (column - row.width) / 2.0;
+            for area in self.pages[row.pages.clone()].iter_mut().flatten() {
+                area.x = x;
+                x += area.width + PAGE_GAP;
+            }
+        }
+        moved
     }
 
     /// Pages overlapping `view`, nearest to its centre first.
@@ -590,8 +867,8 @@ mod tests {
         );
         assert_eq!(
             layout.content.width,
-            1056.0 + 2.0 * SIDE_MARGIN,
-            "widest page plus margins"
+            1056.0 + 2.0 * SIDE_MARGIN + BAR_RESERVE,
+            "widest page plus margins and the scroll bar's track"
         );
     }
 
@@ -603,7 +880,9 @@ mod tests {
         let page = resolve_zoom(Fit::Page, ViewMode::Continuous, &sizes, 0, viewport);
         let fitted = layout(ViewMode::Continuous, &sizes, 0, width, viewport);
         assert!(
-            (fitted.page_area(0).unwrap().width - (1000.0 - 2.0 * SIDE_MARGIN - FIT_SLACK)).abs()
+            (fitted.page_area(0).unwrap().width
+                - (1000.0 - 2.0 * SIDE_MARGIN - BAR_RESERVE - FIT_SLACK))
+                .abs()
                 < 0.01
         );
         let fitted = layout(ViewMode::Continuous, &sizes, 0, page, viewport);
@@ -613,6 +892,207 @@ mod tests {
             resolve_zoom(Fit::Zoom(100.0), ViewMode::Continuous, &sizes, 0, viewport),
             MAX_ZOOM
         );
+    }
+
+    /// The zoom at which pages stop fitting is exactly where the
+    /// layout first grows past the view, across and down, in every mode,
+    /// with pages of mixed sizes and an odd last page alone in a pair.
+    #[test]
+    fn pages_stop_fitting_exactly_where_the_layout_passes_the_view() {
+        let sizes = [LETTER, LANDSCAPE, LETTER, Size::new(300.0, 500.0), LETTER];
+        let viewport = Size::new(1100.0, 760.0);
+        for placement in [Placement::Reading, Placement::Centered] {
+            for mode in [
+                ViewMode::Continuous,
+                ViewMode::TwoPages,
+                ViewMode::SinglePage,
+            ] {
+                for current in [0, 1, 3, 4] {
+                    let at = |zoom| layout_for(placement, mode, &sizes, current, zoom, viewport);
+                    let across =
+                        fits_across_until(placement, mode, &sizes, current, viewport.width, None)
+                            .unwrap();
+                    let fits = at(across * 0.999);
+                    let fills = at(across);
+                    let passes = at(across * 1.001);
+                    let case = format!("{mode:?} page {current}");
+                    assert!(fits.content.width <= viewport.width + 0.01, "{case}");
+                    assert!(
+                        (fills.content.width - viewport.width).abs() < 0.01,
+                        "{case}"
+                    );
+                    assert!(passes.content.width > viewport.width + 0.01, "{case}");
+                    let down =
+                        fits_down_until(placement, mode, &sizes, current, viewport.height).unwrap();
+                    let fits = at(down * 0.999);
+                    let fills = at(down);
+                    let passes = at(down * 1.001);
+                    assert!(fits.content.height <= viewport.height + 0.01, "{case}");
+                    assert!(
+                        (fills.content.height - viewport.height).abs() < 0.01,
+                        "{case}: {} tall",
+                        fills.content.height
+                    );
+                    assert!(passes.content.height > viewport.height + 0.01, "{case}");
+                }
+            }
+        }
+        assert_eq!(
+            fits_across_until(
+                Placement::Reading,
+                ViewMode::Continuous,
+                &[],
+                0,
+                900.0,
+                None
+            ),
+            None
+        );
+        assert_eq!(
+            fits_down_until(Placement::Reading, ViewMode::SinglePage, &[], 0, 700.0),
+            None
+        );
+    }
+
+    /// The space from the sidebar (or the window's left edge) to the
+    /// pages equals the space from the pages to the scroll bar's resting
+    /// track, 4.5 + 3.5 pt in from the right edge, in every mode. The view
+    /// here is the reading pane, so its left edge is the sidebar's edge
+    /// when the sidebar is open; the widths are a 1512 pt
+    /// screen's, windowed and full screen, with the 232 pt sidebar open.
+    ///
+    /// With the sidebar closed the space
+    /// right of the pages is Preview's 17.5 pt more than the space left of
+    /// them, as Preview leaves it.
+    #[test]
+    fn narrow_pages_centre_between_the_sidebar_and_the_scroll_bar_track() {
+        const SIDEBAR: f32 = 232.0;
+        let sizes = [LETTER, LETTER, LETTER, LETTER];
+        for (screen, window) in [("windowed", 1200.0), ("full screen", 1512.0)] {
+            for (sidebar, pane, placement, right_strip) in [
+                (
+                    "sidebar open",
+                    window - SIDEBAR,
+                    Placement::Reading,
+                    4.5 + 3.5,
+                ),
+                (
+                    "sidebar closed",
+                    window,
+                    Placement::ReadingAlone,
+                    PREVIEW_RESERVE,
+                ),
+            ] {
+                let viewport = Size::new(pane, 860.0);
+                let track = pane - right_strip;
+                for mode in [
+                    ViewMode::Continuous,
+                    ViewMode::SinglePage,
+                    ViewMode::TwoPages,
+                ] {
+                    // About 15% of the window wide, like the user's page.
+                    let zoom = 0.15 * window / points_to_pixels(1.0) / LETTER.width;
+                    let layout = layout_for(placement, mode, &sizes, 0, zoom, viewport);
+                    let left = layout.page_area(0).unwrap();
+                    let right = match mode {
+                        ViewMode::TwoPages => layout.page_area(1).unwrap(),
+                        _ => left,
+                    };
+                    let case = format!("{screen}, {sidebar}, {mode:?}");
+                    assert!(
+                        (left.x - (track - right.right())).abs() < 0.01,
+                        "{case}: {:.2} to the page, {:.2} from it to the track",
+                        left.x,
+                        track - right.right()
+                    );
+                    assert_eq!(
+                        layout.content.width, pane,
+                        "{case}: nothing to scroll sideways"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A page wider than the reading area scrolls to both edges,
+    /// and at the right end it stops a full side margin clear of the
+    /// resting scroll bar track, so the track never covers it.
+    #[test]
+    fn a_wide_page_scrolls_clear_of_the_scroll_bar_track() {
+        let viewport = Size::new(900.0, 700.0);
+        let layout = layout(ViewMode::Continuous, &[LETTER], 0, 2.0, viewport);
+        let page = layout.page_area(0).unwrap();
+        assert_eq!(page.x, SIDE_MARGIN, "the left edge scrolls into view");
+        let scrolled = layout.content.width - viewport.width;
+        let right_on_screen = page.right() - scrolled;
+        let track = viewport.width - 4.5 - 3.5;
+        assert!(
+            (track - right_on_screen - SIDE_MARGIN).abs() < 0.01,
+            "scrolled right, the page ends {SIDE_MARGIN} pt short of the track: {}",
+            track - right_on_screen
+        );
+    }
+
+    /// In a book of portrait pages with a few wide ones, Fit
+    /// Width fits the portrait pages, and the pages' column is as wide as
+    /// the widest row the view reaches. It widens and narrows by whole
+    /// pixels on each side, so a view moved by as much keeps the pages put
+    /// on screen though iced scrolls by whole pixels.
+    #[test]
+    fn the_column_follows_the_rows_in_view_by_whole_pixels() {
+        let wide = Size::new(960.0, 792.0);
+        let mut sizes = vec![LETTER; 9];
+        sizes[4] = wide;
+        let viewport = Size::new(1280.0, 860.0);
+        let reading = Placement::Reading.reading_width(viewport.width);
+        let fit = resolve_zoom(Fit::Width, ViewMode::Continuous, &sizes, 0, viewport);
+        let mut layout = layout(ViewMode::Continuous, &sizes, 0, fit, viewport);
+        assert!((layout.page_area(0).unwrap().width - (reading - FIT_SLACK)).abs() < 0.01);
+        assert!(layout.content.width > viewport.width, "every row counts");
+        for zoom in [fit, fit * 0.7, fit * 0.85] {
+            layout = super::layout(ViewMode::Continuous, &sizes, 0, zoom, viewport);
+            let mut view = Area {
+                width: viewport.width,
+                height: viewport.height,
+                ..Area::default()
+            };
+            layout.centre_across(Some(layout.shown(&view)));
+            let narrow = layout.content.width;
+            assert_eq!(narrow, viewport.width, "{zoom}: portrait pages fit");
+            view.y = layout.page_area(4).unwrap().y - viewport.height / 2.0;
+            let moved = layout.centre_across(Some(layout.shown(&view)));
+            let grown = layout.content.width - narrow;
+            let spare = wide.width * points_to_pixels(zoom) - reading;
+            assert_eq!(moved.fract(), 0.0, "{zoom}: moved {moved}");
+            assert_eq!(grown, 2.0 * moved);
+            assert!(grown >= spare && grown < spare + 2.0, "{zoom}: {grown}");
+            view.y = layout.page_area(7).unwrap().y;
+            assert_eq!(layout.centre_across(Some(layout.shown(&view))), -moved);
+            assert_eq!(layout.content.width, narrow);
+        }
+        // Pages all of one width keep the column exactly as wide as they are.
+        let uniform = super::layout(ViewMode::Continuous, &[LETTER; 3], 0, 2.0, viewport);
+        assert_eq!(
+            uniform.content.width,
+            LETTER.width * points_to_pixels(2.0) + 2.0 * SIDE_MARGIN + BAR_RESERVE
+        );
+    }
+
+    /// Photos and slides have no reading scroll bar beside them, so they
+    /// stay centred in the whole width.
+    #[test]
+    fn photos_and_slides_stay_centred_in_the_whole_width() {
+        let viewport = Size::new(1000.0, 700.0);
+        let layout = layout_for(
+            Placement::Centered,
+            ViewMode::SinglePage,
+            &[LETTER],
+            0,
+            0.3,
+            viewport,
+        );
+        let page = layout.page_area(0).unwrap();
+        assert!((page.x - (viewport.width - page.right())).abs() < 0.01);
     }
 
     /// The gap between a pair stays 12 pixels at any zoom, so fitting

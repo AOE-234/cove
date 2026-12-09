@@ -105,7 +105,7 @@ fn name_lead(gap: f32, side: f32) -> f32 {
     gap + side - NAME_SPACE
 }
 
-/// The user (8 Dec): the clear space from the middle tools to the name, from the
+/// The clear space from the middle tools to the name, from the
 /// name to Search, and from Search to the right-hand tools is equal, ink to
 /// ink. The three spaces share the room the spacing leaves; Search keeps its
 /// width. `bearing` is the name's box left of its ink and `slack` the part

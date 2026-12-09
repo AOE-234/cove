@@ -298,8 +298,7 @@ fn toolbar<'a>(
         .min((width - 340.0).max(180.0));
     let mut layers = stack![drag_layer, sides];
     if show_recents && width >= 560.0 {
-        // Wish #145 (the user: "please make sure all versions and everything is
-        // equally spaced"): Search sits centred between the Cove mark's ink
+        // Search sits centred between the Cove mark's ink
         // and the view switch's edge, so the space before it equals the
         // space after it.
         let mark_end = left_pad

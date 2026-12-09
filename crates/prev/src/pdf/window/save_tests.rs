@@ -44,14 +44,12 @@ fn form_pdf() -> Vec<u8> {
 
 /// Version history and the rest go to a folder of the tests' own.
 pub(in crate::pdf) fn isolate_stores() {
-    static STORES: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    let root = STORES.get_or_init(|| tempfile::tempdir().unwrap().keep());
-    prev_store::paths::set_locations(prev_store::paths::Locations {
-        signatures: root.join("signatures"),
-        versions: root.join("versions"),
-        bookmarks: root.join("bookmarks.toml"),
-        note_folders: root.join("note-folders.toml"),
-    });
+    // Test builds already keep these in a folder of their own (see
+    // prev_store::paths::ISOLATED_FOR_TESTS); this undoes any test that
+    // pointed them somewhere else.
+    prev_store::paths::set_locations(
+        prev_store::paths::Locations::defaults().expect("test builds have their own folders"),
+    );
 }
 
 fn name_field(path: &std::path::Path) -> prev_pdf::annotation::Field {

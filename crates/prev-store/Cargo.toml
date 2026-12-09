@@ -15,3 +15,15 @@ toml = "1"
 
 [dev-dependencies]
 tempfile = "3"
+# Its own test files and documentation examples are built against the
+# library as an ordinary dependency, without `cfg(test)`; this turns the
+# test-only folders on for them too.
+prev-store = { path = ".", features = ["isolated-test-folders"] }
+
+[features]
+# Test builds only: settings, version history, signatures, bookmarks, recents
+# and caches go to a folder of the tests' own under the temporary folder,
+# never the person's real prev folders (see `paths::ISOLATED_FOR_TESTS`).
+# Turned on by the dev-dependencies of the crates that test with prev-store,
+# which Cargo uses for `cargo test` but never for `cargo build`.
+isolated-test-folders = []

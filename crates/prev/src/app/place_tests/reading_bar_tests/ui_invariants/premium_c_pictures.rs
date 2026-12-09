@@ -6,26 +6,26 @@
 
 use super::*;
 
-pub(super) const NOTES_MD: &str = "# Biochemistry Lab Notes\n\n\
-Opening paragraph about the lab.\n\n\
-## 1. Cellular Bioenergetics & Thermodynamics\n\n\
+pub(super) const NOTES_MD: &str = "# Coastal Watershed Survey Lab Notes\n\n\
+Opening paragraph about the bay.\n\n\
+## 1. Sediment Transport & Shoreline Dynamics\n\n\
 Free energy $\\Delta G^{\\circ\\prime}$ is about $-30.5\\ \\text{kJ}\\cdot\\text{mol}^{-1}$ for ATP.\n\n\
-### 1.1 Phosphoryl Transfer Potential\n\n\
+### 1.1 Longshore Current Measurement\n\n\
 | Compound | $\\Delta G^{\\circ\\prime}$ |\n| --- | --- |\n| ATP | $-30.5$ |\n\n\
 ```python\n\
-rate = vmax * s / (km * (1 + i / ki) + s)  # optional competitive inhibition term for the enzyme kinetics lab, with a long comment\n\
+rate = vmax * s / (km * (1 + i / ki) + s)  # optional sediment retention term for the coastal flume trial lab, with a long comment\n\
 ```\n\n\
-## 2. Lipid Metabolism\n\n\
-### 2.1 Palmitate Oxidation and the Carnitine Shuttle\n\n\
+## 2. Tidal Inundation\n\n\
+### 2.1 Salt Marsh Accretion and the Sediment Budgets\n\n\
 Text.\n\n\
-## 3. Nitrogen Metabolism\n\n\
-### 3.1 Urea Cycle Regulation\n\n\
+## 3. Groundwater Seepage\n\n\
+### 3.1 Beach Cusp Formations\n\n\
 Water is $H_2O$ and area is $x^2$.\n";
 
 pub(super) fn notes_app(width: f32) -> App {
     load_ui_fonts();
     let mut app = App::open_with(
-        "Biochemistry Lab Notes.md",
+        "Field Survey Lab Notes.md",
         |path| std::fs::write(path, NOTES_MD).unwrap(),
         held,
     );
@@ -79,7 +79,7 @@ fn start_with_drawing(width: f32) -> App {
     })
     .save(&photo)
     .unwrap();
-    let notes = dir.join("Biochemistry Lab Notes.md");
+    let notes = dir.join("Field Survey Lab Notes.md");
     std::fs::write(&notes, NOTES_MD).unwrap();
     // The test app starts with previews off; the frames show them on.
     start.prev.recent_previews = true;

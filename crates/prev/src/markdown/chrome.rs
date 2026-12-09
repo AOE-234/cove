@@ -1203,7 +1203,7 @@ impl MarkdownWindow {
         doc::bar(controls, drag, self.geometry.y > 0. && !tabs)
     }
 
-    /// Wish #145: the clear space from Back or Forward to the name, from the
+    /// The clear space from Back or Forward to the name, from the
     /// name to Search, and from Search to the next control is equal, ink to
     /// ink. The last space fills what is left.
     fn name_spaces(&self, width: f32, layout: &Layout, fit: &doc::HeadingFit) -> [f32; 3] {
@@ -2835,12 +2835,12 @@ mod outline_label_tests {
     }
 
     const HEADINGS: [(&str, u8); 6] = [
-        ("Biochemistry Lab Notes", 1),
-        ("1. Cellular Bioenergetics & Thermodynamics", 2),
-        ("1.1 Phosphoryl Transfer Potential", 3),
-        ("2.1 Palmitate Oxidation and the Carnitine Shuttle", 3),
-        ("3. Nitrogen Metabolism", 2),
-        ("3.1 Urea Cycle Regulation", 3),
+        ("Coastal Watershed Survey Lab Notes", 1),
+        ("1. Sediment Transport & Shoreline Dynamics", 2),
+        ("1.1 Longshore Current Measurement", 3),
+        ("2.1 Salt Marsh Accretion and the Sediment Budgets", 3),
+        ("3. Groundwater Seepage", 2),
+        ("3.1 Beach Cusp Formations", 3),
     ];
 
     /// Numbered headings keep their own text at every sidebar width: cut only
@@ -2879,8 +2879,8 @@ mod outline_label_tests {
         // A wide list shows the short headings whole.
         let indent = 2. * 14. + 10.;
         assert_eq!(
-            outline_label("3.1 Urea Cycle Regulation", indent, ui::font::TEXT, 280.),
-            "3.1 Urea Cycle Regulation"
+            outline_label("3.1 Beach Cusp Formations", indent, ui::font::TEXT, 280.),
+            "3.1 Beach Cusp Formations"
         );
     }
 

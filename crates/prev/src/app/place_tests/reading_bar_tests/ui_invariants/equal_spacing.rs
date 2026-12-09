@@ -1,6 +1,5 @@
-//! Wish #145. The user, 8 Dec: "this space is still failing see how there isnt
-//! equal space on both sides. please make sure all versions and everything
-//! is equally spaced i am sick of this constantly happening".
+//! Every top bar spaces the file name evenly, in every format and at
+//! every width.
 //!
 //! Measured on drawn 2× pixels in every top bar that shows a file name: the
 //! clear space from the last control before the name to the name, from the
@@ -52,7 +51,7 @@ const WIDTHS: [f32; 7] = [420., 760., 1000., 1312., 1512., 1728., 1920.];
 const STEMS: [&str; 3] = [
     "Draft",
     "Field Trial",
-    "David L. Nelson, Michael M. Cox, Aaron A. Hoskins - Lehninger Principles of Biochemistry, Eighth Edition",
+    "Daniel P. Whitby, Marion T. Ashe, Harold A. Quill - Thorne Principles of Coastal Geology, Eighth Edition",
 ];
 
 fn open(format: Format, stem: &str) -> App {

@@ -1,4 +1,4 @@
-//! Headless end-to-end tests for simple rename from the name popover (wish #38).
+//! Headless end-to-end tests for simple rename from the name popover.
 //! Every test checks the real files on disk with `qpdf --check`, `pdftotext`,
 //! inode comparison, and a fresh `MupdfEngine::open`.
 
@@ -411,7 +411,7 @@ fn external_replacement_before_return_is_refused_and_replacement_stays_untouched
 
 #[test]
 fn case_only_rename_on_case_insensitive_volume_updates_spelling_and_keeps_inode() {
-    let (dir, old) = pdf_in_folder("quiz.pdf", "Biochemistry quiz one");
+    let (dir, old) = pdf_in_folder("quiz.pdf", "Geography quiz one");
     let root = std::fs::canonicalize(dir.path()).unwrap();
     let new = root.join("Quiz.pdf");
     let ino_before = inode_of(&old);
@@ -431,7 +431,7 @@ fn case_only_rename_on_case_insensitive_volume_updates_spelling_and_keeps_inode(
         .collect();
     assert_eq!(entries, ["Quiz.pdf"]);
     assert_eq!(inode_of(&new), ino_before);
-    verify_pdf_on_disk(&new, "Biochemistry quiz one");
+    verify_pdf_on_disk(&new, "Geography quiz one");
     assert_eq!(driver.prev.title(id), "Quiz.pdf");
 
     // Editing and saving after a case-only rename writes cleanly to Quiz.pdf.
@@ -445,7 +445,7 @@ fn case_only_rename_on_case_insensitive_volume_updates_spelling_and_keeps_inode(
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     assert_eq!(entries_after, ["Quiz.pdf"]);
-    verify_pdf_on_disk(&new, "Biochemistry quiz one");
+    verify_pdf_on_disk(&new, "Geography quiz one");
 }
 
 #[test]
@@ -1622,7 +1622,7 @@ fn reviewer_redaction_after_reopen() {
     check_later_redaction(true);
 }
 
-// Written independently in review: a default SVG
+// A default SVG
 // export must keep a see-through shape visible (JPEG) and see-through (PNG).
 #[test]
 fn svg_cutout_survives_jpeg_and_switching_back_to_png() {

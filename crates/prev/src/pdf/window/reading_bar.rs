@@ -255,8 +255,7 @@ impl OrdinaryBar {
         }
     }
 
-    /// The user, wish #145: "please make sure all versions and everything is
-    /// equally spaced". The clear space from the last tool before the name
+    /// The clear space from the last tool before the name
     /// to the name, from the name to Search (or its icon), and from Search to
     /// the first control after it are equal, ink to ink. `ink` is where the
     /// heading's ink starts and ends in its box. Tools count their symbols,
@@ -542,7 +541,7 @@ impl PdfWindow {
     }
 
     /// The ordinary bar as drawn: what fits, then equal spaces around the
-    /// name and Search (wish #145).
+    /// name and Search.
     #[allow(clippy::too_many_arguments)]
     fn ordinary_fit(
         &self,
@@ -769,7 +768,7 @@ impl PdfWindow {
                     StatusAttach::Below,
                 ))
             } else if compact {
-                // Wish #145: the Search icon sits where Search does, with the
+                // The Search icon sits where Search does, with the
                 // same equal spaces beside it.
                 if arranged.is_some() {
                     bar::arranged_glyph(
@@ -1773,8 +1772,8 @@ fn ink(s: &str, px: f32, font: iced::Font) -> Option<(f32, f32)> {
     bar::text_ink(s, px, font)
 }
 
-/// The file name: 15 points in the PDF window and full screen (the user asked
-/// for it smaller than the straight 1.35 scale), semibold.
+/// The file name: 15 points in the PDF window and full screen (smaller than
+/// the straight 1.35 scale), semibold.
 fn name_size(scale: BarScale) -> f32 {
     match scale {
         BarScale::Standard => 12.5,
@@ -1857,7 +1856,7 @@ mod layout_tests {
     fn long_names_keep_their_first_and_last_graphemes_and_pdf_extension() {
         load_fonts();
         let font = semibold();
-        let name = "David L. Nelson, Michael M. Cox, Aaron A. Hoskins - Lehninger Principles of Biochemistry, Eighth Edition.pdf";
+        let name = "Daniel P. Whitby, Marion T. Ashe, Harold A. Quill - Thorne Principles of Coastal Geology, Eighth Edition.pdf";
         for room in [59., 84., 100., 200., 240., 320.] {
             let shown = fit_text(name, 12.5, room);
             let (start, end) = shown.split_once('…').unwrap();
@@ -1885,7 +1884,7 @@ mod layout_tests {
         }
     }
     const SHORT: &str = "Coastal survey.pdf";
-    const LONG: &str = "David L. Nelson, Michael M. Cox, Aaron A. Hoskins - Lehninger Principles of Biochemistry, Eighth Edition.pdf";
+    const LONG: &str = "Daniel P. Whitby, Marion T. Ashe, Harold A. Quill - Thorne Principles of Coastal Geology, Eighth Edition.pdf";
     pub(super) fn arranged_tool_id(item: Item) -> Id {
         Id::from(format!("test-arranged-tool-{}", item.key()))
     }
@@ -1996,7 +1995,7 @@ mod layout_tests {
                                 .last()
                                 .map_or(gaps.right_start, |p| p.start + p.width);
                             // The Search icon now sits before the right-hand
-                            // tools (wish #145), inside `right_start`.
+                            // tools, inside `right_start`.
                             let end = right
                                 + Glyph::More.width_at(scale)
                                 + row.gap
@@ -2017,8 +2016,7 @@ mod layout_tests {
         }
     }
 
-    /// The user, wish #145: "please make sure all versions and everything is
-    /// equally spaced". With a name whose ink fills its box, the spaces from
+    /// With a name whose ink fills its box, the spaces from
     /// the last left tool to the name, from the name to Search (or its icon)
     /// and from Search to the next control are equal, ink to ink.
     fn assert_even(row: &OrdinaryBar, at: &str) {
@@ -2052,7 +2050,7 @@ mod layout_tests {
             assert_eq!(row.title_width, 89_f32.min(natural));
             let left_end = zones.left.last().map(|p| p.start + p.width).unwrap();
             assert!((left_end - 198.).abs() <= 2., "left_end={left_end}");
-            // Wish #145: the Search icon sits beside the name with equal
+            // The Search icon sits beside the name with equal
             // spaces; More still ends the bar at 361.
             assert!(zones.right.is_empty());
             assert!(
@@ -2141,7 +2139,7 @@ mod layout_tests {
                 let old = previous_fit(width, false, scale, natural, 69., &layout);
                 assert_eq!(row.hidden, old.hidden, "{width}");
                 // What fits is unchanged. Where the free room goes is the
-                // equal-spacing rule of wish #145, not the old split.
+                // equal-spacing rule, not the old split.
                 for (a, b) in [
                     (row.title_width, old.title_width),
                     (row.search_width, old.search_width),
@@ -2337,7 +2335,7 @@ mod layout_tests {
     fn the_name_keeps_its_last_word_and_changes_in_one_place() {
         load_fonts();
         for (name, tail) in [
-            ("Exam 4 Study Guide.pdf", "Guide.pdf"),
+            ("Week 4 Field Guide.pdf", "Guide.pdf"),
             (SHORT, "survey.pdf"),
             (LONG, "Edition.pdf"),
             ("Scan_20261204_0001.pdf", "0001.pdf"),
@@ -2384,8 +2382,8 @@ mod layout_tests {
                 }
             }
         }
-        assert_eq!(fit_text("Exam 4 Study Guide.pdf", 15., 89.), "E…uide.pdf");
-        assert_eq!(fit_text("Exam 4 Study Guide.pdf", 15., 98.), "E…Guide.pdf");
+        assert_eq!(fit_text("Week 4 Field Guide.pdf", 15., 89.), "W…uide.pdf");
+        assert_eq!(fit_text("Week 4 Field Guide.pdf", 15., 98.), "W…Guide.pdf");
     }
 
     #[test]
@@ -2438,7 +2436,7 @@ mod layout_tests {
         use iced::advanced::text::{self, Paragraph as _};
         load_fonts();
         let size = name_size(BarScale::Windowed);
-        let shown = fit_text("Exam 4 Study Guide for the Spring Semester.pdf", size, 110.);
+        let shown = fit_text("Week 4 Field Guide for the Spring Semester.pdf", size, 110.);
         assert!(
             shown.contains('\u{2026}') && !shown.contains("..."),
             "{shown}"
@@ -2558,7 +2556,7 @@ mod layout_tests {
         );
         // A 16-inch MacBook Pro (1312 pt logical) gets every fullscreen tool,
         // full untruncated document title, and full 160 pt Search pill.
-        let guide_natural = name_width("Exam 4 Study Guide.pdf", name_size(scale)).ceil();
+        let guide_natural = name_width("Week 4 Field Guide.pdf", name_size(scale)).ceil();
         let at_1312 = fullscreen::spacing(1312., guide_natural, scale, false)
             .expect("1312 pt 16-inch MacBook Pro must show expanded fullscreen tools");
         assert_eq!(at_1312.title_width, guide_natural.min(200.));
@@ -2624,10 +2622,7 @@ mod layout_tests {
         assert!(at_2100.side + at_2100.gap / 2. > 65.);
     }
 
-    /// The user (8 Dec): "why the heck is the title not centered here?", "so much
-    /// white space on the left of the title compared to no space between it
-    /// and search" and "there is not equal space between title search and
-    /// the tools". In full screen the clear space from the middle tools to the
+    /// In full screen the clear space from the middle tools to the
     /// name, from the name to Search, and from Search to the right-hand tools
     /// is equal, ink to ink, at every width and name length, Laser on or off.
     #[test]
@@ -2635,7 +2630,7 @@ mod layout_tests {
         load_fonts();
         let scale = BarScale::Windowed;
         for width in [1312., 1512., 1728., 1920., 2560.] {
-            for name in [SHORT, "Exam 4 Study Guide.pdf", LONG] {
+            for name in [SHORT, "Week 4 Field Guide.pdf", LONG] {
                 let natural = name_width(name, name_size(scale)).ceil().max(floor(scale));
                 for laser in [false, true] {
                     let mut layout = customize::FullLayout::standard();
@@ -2674,7 +2669,7 @@ mod layout_tests {
         load_fonts();
         let scale = BarScale::Windowed;
         for width in [1312., 1512., 1728.] {
-            for name in [SHORT, "Exam 4 Study Guide.pdf", LONG] {
+            for name in [SHORT, "Week 4 Field Guide.pdf", LONG] {
                 let natural = name_width(name, name_size(scale)).ceil().max(floor(scale));
                 for laser in [false, true] {
                     let mut layout = customize::FullLayout::standard();

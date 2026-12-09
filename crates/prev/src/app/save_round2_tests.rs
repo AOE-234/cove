@@ -1,5 +1,5 @@
 //! The second round on saving: each test is one of the reproductions in
-//! "Review of the saving fixes (1c1c7ac)", made part of the suite, plus
+//! "Review of the saving fixes", made part of the suite, plus
 //! the ordinary flows that review found holding. Every file is a
 //! disposable one in a temporary folder; no window is shown.
 
@@ -201,7 +201,7 @@ fn all_notes(path: &Path) -> Vec<String> {
         .collect()
 }
 
-// Finding 1: a failed write to the original is never tried again, by
+// A failed write to the original is never tried again, by
 // anything, and nothing prev writes there opens with pages missing.
 
 /// Close with a note while the folder cannot be written: the window stays
@@ -365,7 +365,7 @@ fn the_document_thread_never_writes_again_after_a_failed_write() {
     assert_eq!(notes_on_disk(&copy), ["Grade"]);
 }
 
-// Finding 2: a whole-document export never changes the original's
+// A whole-document export never changes the original's
 // password, nor what a later write puts in it.
 
 /// A protected form, exported whole; then the name typed, the field left
@@ -478,7 +478,7 @@ fn a_copys_password_never_reaches_the_original() {
     }
 }
 
-// Finding 4: a slow write never holds up the window.
+// A slow write never holds up the window.
 
 /// The version-history step of a write is held for three seconds (a slow
 /// disk); meanwhile an ordinary event, which refreshes what the window
@@ -536,7 +536,7 @@ fn a_slow_write_never_holds_up_the_window() {
     assert_eq!(notes_on_disk(&path), ["Slow grade"]);
 }
 
-// Finding 5: a colour change made with the keyboard never holds up Close
+// A colour change made with the keyboard never holds up Close
 // or Quit.
 
 /// An arrow key on a colour slider changes the colour without a release;
@@ -701,7 +701,7 @@ fn export_a_copy_holds_every_page_whatever_is_selected() {
     assert!(std::fs::read(&path).unwrap() == before);
 }
 
-// Finding 3, Print: what is printed is the document shown, edits
+// Print: what is printed is the document shown, edits
 // included, not the file on disk.
 
 fn printed_copy(driver: &mut Driver, id: window::Id) -> (tempfile::TempDir, PathBuf) {
@@ -806,7 +806,7 @@ fn a_repaired_file_still_saves() {
     assert!(!MupdfEngine.open(&path).unwrap().was_repaired());
 }
 
-// What held on 1c1c7ac, kept.
+// A case an earlier version got wrong, kept.
 
 /// A note, a highlight, a checked box, a page turn and a name being typed
 /// (left in its field, or Tab pressed after it), then Close, Quit, Share

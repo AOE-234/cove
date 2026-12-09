@@ -42,6 +42,8 @@ impl NoteFolderStore {
     }
 
     pub fn save_to(&self, path: &Path) -> io::Result<()> {
+        // Before anything is made, even the folder.
+        paths::refuse_real_folder_in_tests(path);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }

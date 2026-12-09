@@ -71,6 +71,7 @@ fn path_bytes(path: &Path) -> Vec<u8> {
 
 impl VersionStore {
     pub fn new(root: PathBuf) -> Self {
+        paths::refuse_real_folder_in_tests(&root);
         Self { root }
     }
 
@@ -185,6 +186,7 @@ impl VersionStore {
         previous_paths: &[PathBuf],
     ) -> io::Result<()> {
         let ledger = self.cleanup_ledger(document)?;
+        paths::refuse_real_folder_in_tests(&ledger);
         if previous_paths.is_empty() {
             return match std::fs::remove_file(ledger) {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),

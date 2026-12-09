@@ -10,7 +10,10 @@ use ::image::RgbImage;
 use std::process::Command;
 
 /// Written by Apple PDFKit with the same two-line highlight at 35% and 80%:
-/// the opacity is an ExtGState inside the appearance, with no /CA.
+/// the opacity is an ExtGState inside the appearance, with no /CA. One edit
+/// since: the page's Helvetica, which PDFKit kept inline, is now its own
+/// object 10 (MuPDF can crash comparing inline fonts while a
+/// parallel test's document closes). The highlight objects are as written.
 const PDFKIT_35: &[u8] = include_bytes!("pdfkit-highlight-35.pdf");
 const PDFKIT_80: &[u8] = include_bytes!("pdfkit-highlight-80.pdf");
 const ID: &str = "mac-highlight";
@@ -170,6 +173,9 @@ fn check_trim(
     let Kind::Markup { quads, .. } = &live.kind else {
         panic!("not a markup")
     };
+    // The window holds as many pieces as the file; zip alone would stop at
+    // the shorter list and miss a missing piece.
+    assert_eq!(quads.len(), file.quads.len() / 8, "{label}: live pieces");
     for (q, numbers) in quads.iter().zip(file.quads.chunks(8)) {
         for (point, pair) in [q.ul, q.ur, q.ll, q.lr].iter().zip(numbers.chunks(2)) {
             assert!((f64::from(point.x) - pair[0]).abs() < 1e-3, "{label}");

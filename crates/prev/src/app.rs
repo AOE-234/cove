@@ -46,6 +46,8 @@ mod reading_places;
 mod rename_tests;
 #[cfg(all(test, unix))]
 mod save_tests;
+#[cfg(all(test, target_os = "macos"))]
+mod real_folder_tests;
 mod settings_view;
 #[cfg(target_os = "macos")]
 mod share_reorder;
@@ -7259,7 +7261,7 @@ fn accent_swatch<'a>(
     selected: bool,
     replace_target: bool,
 ) -> Element<'a, Message> {
-    // Zero dark outline on unselected accent swatches (design rule, 6 Dec);
+    // Zero dark outline on unselected accent swatches;
     // crisp outer selection ring appears ONLY on the selected or target slot.
     let dot = container(space().width(20).height(20)).style(move |_theme: &Theme| {
         iced::widget::container::Style {
@@ -7974,7 +7976,7 @@ mod tests {
         assert!(prev.recent_previews_error.is_some());
     }
 
-    /// The reviewer's case (f579b0a, finding 5), through Settings: on, the
+    /// A reviewer's case, through Settings: on, the
     /// folder made unreadable, then off. Off could not be saved, and it is
     /// not known what the next launch will read, so the switch stays on and
     /// Settings says so. With the folder readable again, the switch and
@@ -8007,7 +8009,7 @@ mod tests {
 
     /// Settings files from before, modern and legacy, with a
     /// `recent-previews` key of every odd kind, load exactly as they do
-    /// without it (the settings code is 2fb9840's, byte for byte), never
+    /// without it (the settings code is the earlier build's, byte for byte), never
     /// turn the switch on, and a legacy file is left as it was.
     #[test]
     fn old_settings_files_with_a_previews_key_load_as_before() {
@@ -8069,7 +8071,7 @@ printing = true
                 let written = if legacy { &old } else { &modern };
                 std::fs::write(written, &text).unwrap();
                 let loaded = Settings::load_or_create(&modern, Some(&old));
-                // 2fb9840 itself refuses this one in prev.toml: its check
+                // The earlier build itself refuses this one in prev.toml: its check
                 // for keys missing from the file reads the file as a plain
                 // table, which takes the key for a broken date. prev then
                 // starts with the defaults and says so in Settings. No
