@@ -12,6 +12,9 @@ use ui::font::TEXT;
 use super::*;
 
 const RING_INSET: f32 = 5.0;
+/// Room beside the recent files for their scroll bar: its 6-point width,
+/// 2-point margins on each side and 2 points to spare.
+const BAR_ROOM: f32 = 12.0;
 
 #[derive(Clone, Copy)]
 struct Palette {
@@ -114,6 +117,14 @@ fn box_style(fill: impl Into<Background>, border: Border, shadow: Shadow) -> con
         .shadow(shadow)
 }
 
+/// A recent file's name is fitted and drawn at the 14 pt title style in
+/// both Grid and List, so it keeps its size when the view changes.
+pub(crate) const NAME_SIZE: f32 = 14.0;
+/// The grid's two-line name: line height in points.
+pub(crate) const GRID_NAME_LINE: f32 = 17.0;
+/// Space between a Grid card's name and its date and folder line.
+pub(crate) const GRID_CAPTION_GAP: f32 = 6.0;
+
 fn label<'a>(
     s: impl Into<String>,
     size: f32,
@@ -205,7 +216,7 @@ fn bottom_open_capsule(id: window::Id) -> Element<'static, Message> {
                 16.0,
             ))
     });
-    component::tip(wrapped, action_tip(Action::Open))
+    bar::hover(wrapped, action_tip(Action::Open))
 }
 
 fn toolbar<'a>(
@@ -227,7 +238,7 @@ fn toolbar<'a>(
     ]
     .spacing(7)
     .align_y(Center);
-    let settings = component::tip(
+    let settings = bar::hover(
         button(
             container(icon::icon(Icon::Settings, 16))
                 .center_x(30)
@@ -265,9 +276,13 @@ fn toolbar<'a>(
     };
 
     let sides = container(
-        row![brand, space().width(Fill), iced::widget::opaque(right)]
-            .width(Fill)
-            .align_y(Center),
+        row![
+            brand,
+            space().width(Fill),
+            ui::drag_region::no_drag(iced::widget::opaque(right)),
+        ]
+        .width(Fill)
+        .align_y(Center),
     )
     .padding(Padding {
         left: left_pad,
@@ -283,12 +298,27 @@ fn toolbar<'a>(
         .min((width - 340.0).max(180.0));
     let mut layers = stack![drag_layer, sides];
     if show_recents && width >= 560.0 {
-        let centered_search = container(iced::widget::opaque(search(
+        // Wish #145 (the user: "please make sure all versions and everything is
+        // equally spaced"): Search sits centred between the Cove mark's ink
+        // and the view switch's edge, so the space before it equals the
+        // space after it.
+        let mark_end = left_pad
+            + 20.0
+            + 7.0
+            + bar::text_ink("Cove", 15.0, bar::name_font()).map_or(36.0, |(_, right)| right);
+        let controls = width - 10.0 - 30.0 - 8.0 - 60.0;
+        let shift = (mark_end + controls) / 2.0 - width / 2.0;
+        let centered_search = container(ui::drag_region::no_drag(iced::widget::opaque(search(
             id,
             start,
             selected,
             search_width,
-        )))
+        ))))
+        .padding(Padding {
+            left: (2.0 * shift).max(0.0),
+            right: (-2.0 * shift).max(0.0),
+            ..Padding::ZERO
+        })
         .width(Fill)
         .height(Fill)
         .center_x(Fill)
@@ -381,6 +411,8 @@ fn search<'a>(
     width: f32,
 ) -> Element<'a, Message> {
     let typed = !start.query.is_empty();
+    let focused = start.search_focused;
+    let ringed = focused && start.search_engaged;
     let mut field = text_input(&prev::fl!("app-start-filter"), &start.query)
         .id(start.search.clone())
         .on_input(move |query| Message::StartQuery(id, query))
@@ -393,7 +425,6 @@ fn search<'a>(
             if !typed {
                 style.value = bar::accent(theme);
             }
-            style.selection = bar::accent(theme).scale_alpha(0.27);
             style
         });
     if let Some(target) = selected {
@@ -404,6 +435,12 @@ fn search<'a>(
             target,
         ));
     }
+    let field = ui::text_field::watch_focus_and_press(
+        field,
+        focused,
+        move |on| Message::StartSearchFocus(id, on),
+        Message::StartSearchEngaged(id),
+    );
     let mut contents = row![icon::icon(Icon::Search, 16), field]
         .spacing(7)
         .align_y(Center);
@@ -416,7 +453,7 @@ fn search<'a>(
         .padding(0)
         .on_press(Message::StartQuery(id, String::new()))
         .style(|theme, status| chrome_button(theme, status, 5.0, true));
-        contents = contents.push(component::tip(clear, prev::fl!("app-start-clear-filter")));
+        contents = contents.push(bar::hover(clear, prev::fl!("app-start-clear-filter")));
     } else if width >= 200.0
         && let Some(keys) = shortcuts::label(Action::Find)
     {
@@ -432,7 +469,7 @@ fn search<'a>(
             ..Padding::ZERO
         })
         .style(move |theme| {
-            let (width, color) = if typed {
+            let (width, color) = if ringed {
                 (2.0, bar::search_focus_ring(theme))
             } else {
                 (1.0, bar::search_outline(theme))
@@ -448,7 +485,7 @@ fn search<'a>(
 fn view_switch(id: window::Id, view: StartView) -> Element<'static, Message> {
     let segment = |choice, glyph, title| {
         let selected = choice == view;
-        component::tip(
+        bar::hover(
             button(container(icon::icon(glyph, 14)).center_x(28).center_y(24))
                 .padding(0)
                 .on_press(Message::StartView(id, choice))
@@ -634,11 +671,15 @@ pub(super) fn page<'a>(
                 } else {
                     SCROLL_BOTTOM
                 };
+                // The scroll bar floats over the content's right edge, so the
+                // content keeps `BAR_ROOM` clear there, taken from the side
+                // margin: the cards stay where they were and the bar sits
+                // beside the right column instead of over it.
                 let scroll = component::scroll(container(rows).width(Fill).padding(Padding {
                     top: grid_top,
                     bottom: grid_bottom,
                     left: inset,
-                    right: inset,
+                    right: inset + BAR_ROOM,
                 }))
                 .id(start.scroll.clone())
                 .width(Fill)
@@ -647,7 +688,12 @@ pub(super) fn page<'a>(
                 container(
                     sensor(scroll).on_resize(move |size| Message::StartViewport(id, size.height)),
                 )
-                .padding([0.0, SIDE - RING_INSET])
+                .padding(Padding {
+                    top: 0.0,
+                    bottom: 0.0,
+                    left: SIDE - RING_INSET,
+                    right: SIDE - RING_INSET - BAR_ROOM,
+                })
                 .into()
             };
             column![
@@ -858,7 +904,7 @@ fn recent_target<'a>(
     } else {
         file.path.to_string_lossy().into_owned()
     };
-    component::tip(tile, tip)
+    bar::hover(tile, tip)
 }
 
 struct RecentPress {
@@ -1009,17 +1055,20 @@ fn cover_tile<'a>(
     let content = column![
         tray,
         space().height(5),
+        // The name takes the lines it needs (at most two), so the date and
+        // folder line sits GRID_CAPTION_GAP below it rather than below an
+        // empty second line.
         container(
-            label(name, 13.5, Weight::Medium)
-                .line_height(text::LineHeight::Absolute(17.0.into()))
+            label(name, NAME_SIZE, Weight::Medium)
+                .line_height(text::LineHeight::Absolute(GRID_NAME_LINE.into()))
                 .wrapping(text::Wrapping::WordOrGlyph)
                 .style(tint(|p| p.title))
         )
         .width(width)
-        .height(34)
+        .max_height(2.0 * GRID_NAME_LINE)
         .padding([0, 2])
         .clip(true),
-        space().height(3),
+        space().height(GRID_CAPTION_GAP),
         container(caption)
             .width(width)
             .height(15)
@@ -1059,7 +1108,7 @@ fn list_row<'a>(
     .center_y(44);
     let available = (width - 194.0).max(0.0);
     let name = fitted(file.name(), available, Type::TitleSmall, Cut::Middle);
-    let kind_text = kind.name();
+    let kind_text = kind.name_of(&file.path);
     let folder = fitted(
         file.folder(),
         (available - 12.0 - ui::font::measure(&kind_text, Type::BodySmall)).max(0.0),
@@ -1067,18 +1116,23 @@ fn list_row<'a>(
         Cut::Start,
     );
     let date = file.date();
+    // The selected row keeps its date, in the stronger secondary ink so it
+    // reads at 4.5:1 or better on the selection, beside the Return key.
+    let date = label(date, 12.0, Weight::Normal)
+        .wrapping(text::Wrapping::None)
+        .style(tint(if selected { |p: Palette| p.ink } else { |p: Palette| p.hint }));
     let tail: Element<'_, Message> = if selected {
-        keycap("↩".into(), true)
-    } else {
-        label(date, 12.0, Weight::Normal)
-            .wrapping(text::Wrapping::None)
-            .style(tint(|p| p.hint))
+        row![date, keycap("↩".into(), true)]
+            .spacing(8)
+            .align_y(Center)
             .into()
+    } else {
+        date.into()
     };
     let content = row![
         slot,
         column![
-            label(name, 14.0, Weight::Medium)
+            label(name, NAME_SIZE, Weight::Medium)
                 .style(tint(|p| p.title))
                 .wrapping(text::Wrapping::None),
             row![
@@ -1236,6 +1290,9 @@ fn cover_object<'a>(
             (_, true) => 2.0,
             _ => 3.0,
         };
+        // A drawing is shown on the paper, as the filmstrip shows it; its
+        // clear parts would otherwise take the tray's colour.
+        let drawing = is_svg(&file.path);
         let picture = object(
             image(picture.handle.clone())
                 .width(size.width)
@@ -1243,7 +1300,13 @@ fn cover_object<'a>(
                 .border_radius(radius),
             size,
             radius,
-            |_| Color::TRANSPARENT.into(),
+            move |theme| {
+                if drawing {
+                    paper_color(theme).into()
+                } else {
+                    Color::TRANSPARENT.into()
+                }
+            },
             mini,
             hover,
         );
@@ -1278,7 +1341,7 @@ fn cover_object<'a>(
             let contents = designed_label(
                 Icon::Image,
                 if mini { 16.0 } else { 30.0 },
-                "PHOTO".into(),
+                kind.name_of(&file.path).to_uppercase(),
                 mini,
             );
             object(

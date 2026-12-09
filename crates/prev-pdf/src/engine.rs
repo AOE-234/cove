@@ -166,6 +166,7 @@ pub trait Document {
     fn lift_annotation(&self, page: usize, id: &str) -> Result<Lifted>;
     /// The annotation with `annotation.id`, as `annotation` has it, alone
     /// on a transparent page: how it looks while its handles are dragged.
+    /// Text markup previews include the underlying page for PDF blending.
     /// The document is not changed. `fresh` starts again from the
     /// annotation as the document has it, as each drag must.
     fn draft_annotation(

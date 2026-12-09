@@ -511,6 +511,7 @@ settings-animations-note = Kayan çubuklar ve paneller, büyüyen iletişim kutu
 settings-animations-reduced = Sistem hareketin azaltılmasını istediğinde kapalıdır.
 settings-recent-previews = Son dosyaların önizlemelerini göster
 settings-recent-previews-note = Başlangıç penceresinde her son PDF veya görüntünün küçük bir resmi; ayrı, kısıtlanmış bir yardımcı tarafından yapılır. Kapalıyken satırlar türlerinin kutucuğunu gösterir ve hiçbir son dosya okunmaz.
+settings-tone-light-only = Used in light mode.
 settings-corner-radius = Köşe yarıçapı
 settings-corner-radius-note = İletişim kutuları ve yüzen araç çubuğu için.
 # $radius is a whole number of pixels.
@@ -1012,6 +1013,7 @@ app-start-kind-photos = Photos
 app-start-kind-markdown = Markdown
 app-start-type-pdf = PDF
 app-start-type-photo = Photo
+app-start-type-svg = SVG
 app-start-type-markdown = Markdown
 app-start-type-other = File
 app-start-drop-cue = Drop files anywhere to open

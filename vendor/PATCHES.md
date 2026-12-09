@@ -117,9 +117,19 @@ Copied from crates.io and wired in with `[patch.crates-io]` in the root
   the Command key press, the one that chose the item or, when it was
   chosen with the mouse, one made for it; without this, the menu's key
   equivalents would keep those keys from prev's text fields.
-- `src/platform_impl/macos/view.rs`: the client view returns false from
-  `mouseDownCanMoveWindow`. The unified title bar leaves tool and text drags
-  to Cove. Empty reading-bar space still starts AppKit's native window drag.
+- `src/platform_impl/macos/view.rs`, `window_delegate.rs`, and
+  `src/platform/macos.rs`: `WinitView::mouseDownCanMoveWindow` returns true
+  while the window opts into native title-bar dragging (ordinary non-fullscreen
+  movable windows), and `set_title_bar_drag_regions` places transparent
+  `WinitNoDragView` subviews (`mouseDownCanMoveWindow == false`,
+  `acceptsFirstResponder == true`, bouncing first responder and forwarding
+  pointer events back to `WinitView`) over interactive top-bar controls and the
+  band below the 54-pt reading bar. AppKit / WindowServer then moves the window
+  natively from empty bar space without relying on deferred
+  `performWindowDragWithEvent:` calls, while tool clicks, text drags, and
+  filename drag-out stay with Cove. `WinitView::mouseDown:` also records a
+  monotonic left-press sequence `(windowNumber, seq, clickCount)` for reliable
+  title-bar double-click actions.
 - `src/platform_impl/macos/view.rs` and `window_delegate.rs`: an always-active
   tracking area delivers movement over an exposed unfocused window. Both
   movement and direct cursor updates check that AppKit reports this window

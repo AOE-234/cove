@@ -486,6 +486,7 @@ settings-animations-note = 滑动的栏和面板、展开的对话框以及有�
 settings-animations-reduced = 系统要求减弱动态效果时关闭。
 settings-recent-previews = 显示最近文件的预览
 settings-recent-previews-note = 在开始窗口中为每个最近的 PDF 或图像显示一张小图，由单独的受限辅助进程生成。关闭时，各行只显示其类型的图块，不读取任何最近文件。
+settings-tone-light-only = Used in light mode.
 settings-corner-radius = 圆角半径
 settings-corner-radius-note = 用于对话框和浮动工具栏。
 # $radius is a whole number of pixels.
@@ -984,6 +985,7 @@ app-start-kind-photos = Photos
 app-start-kind-markdown = Markdown
 app-start-type-pdf = PDF
 app-start-type-photo = Photo
+app-start-type-svg = SVG
 app-start-type-markdown = Markdown
 app-start-type-other = File
 app-start-drop-cue = Drop files anywhere to open

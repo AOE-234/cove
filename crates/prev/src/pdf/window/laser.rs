@@ -73,6 +73,57 @@ pub enum Event {
     Leave,
 }
 
+/// Oldest stroke first. A press always adds its own first point, even if it
+/// lands on the end of the previous stroke.
+#[derive(Debug, Clone, Default)]
+struct Trail {
+    strokes: VecDeque<Vec<(Point, Instant)>>,
+}
+
+impl Trail {
+    fn len(&self) -> usize {
+        self.strokes.iter().map(Vec::len).sum()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.strokes.is_empty()
+    }
+
+    fn clear(&mut self) {
+        self.strokes.clear();
+    }
+
+    fn push(&mut self, pos: Point, now: Instant, new_stroke: bool) {
+        if new_stroke || self.strokes.is_empty() {
+            self.strokes.push_back(vec![(pos, now)]);
+        } else if let Some(stroke) = self.strokes.back_mut() {
+            if stroke.last().is_some_and(|(last, _)| last.distance(pos) < MIN_STEP) {
+                return;
+            }
+            stroke.push((pos, now));
+        }
+
+        if self.len() > MAX_TRAIL_POINTS {
+            let oldest = self.strokes.front_mut().unwrap();
+            oldest.remove(0);
+            if oldest.is_empty() {
+                self.strokes.pop_front();
+            }
+        }
+    }
+
+    fn prune(&mut self, now: Instant, lifetime: Duration) {
+        self.strokes.retain_mut(|stroke| {
+            stroke.retain(|(_, ts)| now.saturating_duration_since(*ts) < lifetime);
+            !stroke.is_empty()
+        });
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &[(Point, Instant)]> {
+        self.strokes.iter().map(Vec::as_slice)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct LaserState {
     pub active: bool,
@@ -83,7 +134,7 @@ pub struct LaserState {
     pub size: LaserSize,
     pub cursor: Option<Point>,
     pub dragging: bool,
-    pub trail: Vec<(Point, Instant)>,
+    trail: Trail,
     /// Deterministic moving orb wake samples for screenshot captures and tests.
     demo_wake: Vec<(Point, Instant)>,
     /// Incremented whenever programmatic state resets (clear/deactivate/tail off)
@@ -104,7 +155,7 @@ impl Default for LaserState {
             size: LaserSize::default(),
             cursor: None,
             dragging: false,
-            trail: Vec::new(),
+            trail: Trail::default(),
             demo_wake: Vec::new(),
             clear_seq: 0,
             frozen_now: None,
@@ -133,8 +184,7 @@ impl LaserState {
             return;
         }
         let lifetime = self.trail_lifetime();
-        self.trail
-            .retain(|(_, ts)| now.saturating_duration_since(*ts) < lifetime);
+        self.trail.prune(now, lifetime);
     }
 
     pub fn deactivate(&mut self) {
@@ -156,21 +206,8 @@ impl LaserState {
         self.clear_seq = self.clear_seq.wrapping_add(1);
     }
 
-    pub fn push_point(&mut self, pos: Point, now: Instant) {
-        if !self.tail {
-            return;
-        }
-        self.frozen_now = None;
-        if let Some((last, _)) = self.trail.last()
-            && last.distance(pos) < MIN_STEP
-        {
-            return;
-        }
-        self.trail.push((pos, now));
-        if self.trail.len() > MAX_TRAIL_POINTS {
-            let extra = self.trail.len() - MAX_TRAIL_POINTS;
-            self.trail.drain(0..extra);
-        }
+    pub fn trail_len(&self) -> usize {
+        self.trail.len()
     }
 
     /// Sets a realistic tapered curve plus a frozen moving orb wake for
@@ -190,7 +227,8 @@ impl LaserState {
             return;
         }
         let span_ms = (self.trail_lifetime().as_millis() as f32 * 0.72).max(200.0);
-        for (i, pt) in points.iter().copied().enumerate() {
+        let mut stroke = Vec::with_capacity(count.min(MAX_TRAIL_POINTS));
+        for (i, pt) in points.iter().copied().enumerate().skip(count.saturating_sub(MAX_TRAIL_POINTS)) {
             let frac = if count <= 1 {
                 0.0
             } else {
@@ -200,8 +238,9 @@ impl LaserState {
             let ts = now
                 .checked_sub(Duration::from_millis(age_ms))
                 .unwrap_or(now);
-            self.trail.push((pt, ts));
+            stroke.push((pt, ts));
         }
+        self.trail.strokes.push_back(stroke);
         let wake_start = count.saturating_sub(8);
         let wake_slice = &points[wake_start..];
         let wake_n = wake_slice.len();
@@ -217,7 +256,7 @@ impl LaserState {
                 .unwrap_or(now);
             self.demo_wake.push((pt, ts));
         }
-        self.cursor = self.trail.last().map(|(p, _)| *p);
+        self.cursor = points.last().copied();
     }
 
     /// Sets a deterministic Dot-mode laser pointer (stationary when `wake_points`
@@ -308,14 +347,17 @@ impl LaserState {
                 let now = Instant::now();
                 self.cursor = Some(pos);
                 self.dragging = true;
-                self.push_point(pos, now);
+                self.frozen_now = None;
+                if self.tail {
+                    self.trail.push(pos, now, true);
+                }
                 false
             }
             Event::Move(pos) => {
                 let now = Instant::now();
                 self.cursor = Some(pos);
-                if self.dragging {
-                    self.push_point(pos, now);
+                if self.dragging && self.tail {
+                    self.trail.push(pos, now, false);
                 }
                 self.prune(now);
                 false
@@ -716,7 +758,7 @@ fn append_contiguous_strip<const K: usize>(
         rho[i] = r;
     }
 
-    // Exact per-side safe offset caps: combine Opus's 0.9 * rho inner-side
+    // Exact per-side safe offset caps: combine the 0.9 * rho inner-side
     // curvature clamp with exact segment non-inversion limits so every sub-quad
     // preserves strictly positive signed area on U-turns, zigzags, and circles.
     let mut pos_limit = vec![f32::INFINITY; n];
@@ -919,6 +961,24 @@ pub fn build_frame_mesh(
     size: LaserSize,
     now: Instant,
 ) -> mesh::Indexed<SolidVertex2D> {
+    build_strokes_mesh(
+        std::iter::once(trail_src), wake_src, cursor_pos, dragging, tail_enabled,
+        lifetime, rgb_bytes, size, now,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_strokes_mesh<'a>(
+    strokes: impl Iterator<Item = &'a [(Point, Instant)]>,
+    wake_src: &[(Point, Instant)],
+    cursor_pos: Option<Point>,
+    dragging: bool,
+    tail_enabled: bool,
+    lifetime: Duration,
+    rgb_bytes: [u8; 3],
+    size: LaserSize,
+    now: Instant,
+) -> mesh::Indexed<SolidVertex2D> {
     let mut buffers = mesh::Indexed {
         vertices: Vec::new(),
         indices: Vec::new(),
@@ -928,12 +988,13 @@ pub fn build_frame_mesh(
     let lifetime_s = lifetime.as_secs_f32().max(0.05);
 
     // 1. Trail ribbon (6 vertices per sample: glow -> core -> glow).
-    if tail_enabled && !trail_src.is_empty() {
+    let mut strokes = strokes.filter(|_| tail_enabled).peekable();
+    while let Some(trail_src) = strokes.next() {
         let mut raw: Vec<(Point, f32)> = trail_src
             .iter()
             .map(|&(pt, ts)| (pt, now.saturating_duration_since(ts).as_secs_f32()))
             .collect();
-        if dragging && let Some(pos) = cursor_pos {
+        if dragging && strokes.peek().is_none() && let Some(pos) = cursor_pos {
             match raw.last_mut() {
                 Some((last_pt, last_age)) if last_pt.distance(pos) < 0.25 => {
                     *last_pt = pos;
@@ -1023,7 +1084,7 @@ pub fn relative_luminance(rgb: [u8; 3]) -> f32 {
 struct LaserOverlayState {
     cursor: Option<Point>,
     dragging: bool,
-    trail: Vec<(Point, Instant)>,
+    trail: Trail,
     wake: VecDeque<(Point, Instant)>,
     seen_clear_seq: u64,
 }
@@ -1047,22 +1108,6 @@ impl LaserOverlayState {
         }
     }
 
-    fn push_point(&mut self, pos: Point, now: Instant, tail: bool) {
-        if !tail {
-            return;
-        }
-        if let Some((last, _)) = self.trail.last()
-            && last.distance(pos) < MIN_STEP
-        {
-            return;
-        }
-        self.trail.push((pos, now));
-        if self.trail.len() > MAX_TRAIL_POINTS {
-            let extra = self.trail.len() - MAX_TRAIL_POINTS;
-            self.trail.drain(0..extra);
-        }
-    }
-
     fn push_wake(&mut self, pos: Point, now: Instant) {
         if let Some((last, _)) = self.wake.back()
             && last.distance(pos) < WAKE_MIN_STEP
@@ -1077,8 +1122,7 @@ impl LaserOverlayState {
     }
 
     fn prune(&mut self, now: Instant, lifetime: Duration) {
-        self.trail
-            .retain(|(_, ts)| now.saturating_duration_since(*ts) < lifetime);
+        self.trail.prune(now, lifetime);
         self.prune_wake(now);
     }
 
@@ -1102,6 +1146,8 @@ struct LaserOverlay<'a> {
     /// True while a menu, popover, or sheet is open over the page: restores
     /// the normal system cursor and lets clicks go straight to the popover.
     paused: bool,
+    #[cfg(target_os = "macos")]
+    pinch_zoom: bool,
 }
 
 impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
@@ -1140,10 +1186,33 @@ impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
         use iced::Event::{Mouse, Window};
         let local = tree.state.downcast_mut::<LaserOverlayState>();
         local.sync(self.state.clear_seq, self.state.tail, self.paused);
+        let bounds = layout.bounds();
+        // A popover can dismiss itself and pass the same press down the stack.
+        // Pausing hides the laser, but the document still belongs to it.
+        let page_gesture = match event {
+            Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::ButtonReleased(_)) =>
+                cursor.land().position().is_none_or(|p| bounds.contains(p)),
+            Mouse(mouse::Event::CursorMoved { position }) => bounds.contains(*position),
+            iced::Event::Touch(touch) => {
+                use iced::touch::Event::*;
+                let (FingerPressed { position, .. } | FingerMoved { position, .. }
+                    | FingerLifted { position, .. } | FingerLost { position, .. }) = touch;
+                bounds.contains(*position)
+            }
+            _ => false,
+        };
+        // The PDF and image canvases normally arm native pinch zoom on hover.
+        // They do not see a move consumed here, so retain that routing.
+        #[cfg(target_os = "macos")]
+        if page_gesture && matches!(event, Mouse(mouse::Event::CursorMoved { .. })) {
+            winit::platform::pinch::set_zooms(self.pinch_zoom && cursor.is_over(bounds));
+        }
+        if page_gesture {
+            shell.capture_event();
+        }
         if self.paused {
             return;
         }
-        let bounds = layout.bounds();
         let lifetime = self.state.trail_lifetime();
         let origin = Vector::new(bounds.x, bounds.y);
         match event {
@@ -1154,9 +1223,11 @@ impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
                 let now = Instant::now();
                 local.cursor = Some(pos);
                 local.dragging = true;
+                if self.state.tail {
+                    local.wake.clear();
+                    local.trail.push(pos, now, true);
+                }
                 local.push_wake(pos, now);
-                local.push_point(pos, now, self.state.tail);
-                shell.capture_event();
                 shell.request_redraw();
             }
             Mouse(mouse::Event::CursorMoved { position }) => {
@@ -1165,12 +1236,11 @@ impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
                     let pos = *position - origin;
                     local.cursor = Some(pos);
                     local.push_wake(pos, now);
-                    if local.dragging {
-                        local.push_point(pos, now, self.state.tail);
+                    if local.dragging && self.state.tail {
+                        local.trail.push(pos, now, false);
                     }
                     local.prune(now, lifetime);
-                    // Request redraw directly without capturing or publishing:
-                    // zero view-rebuild lag and native scrolling stays uninterrupted.
+                    // Repaint without rebuilding the document view.
                     shell.request_redraw();
                 } else if local.cursor.take().is_some() || local.dragging {
                     local.dragging = false;
@@ -1225,7 +1295,7 @@ impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
         let (trail_src, wake_src, cursor_pos, dragging, now) = if use_local {
             local_wake_vec = local.wake.iter().copied().collect();
             (
-                local.trail.as_slice(),
+                &local.trail,
                 local_wake_vec.as_slice(),
                 local.cursor,
                 local.dragging,
@@ -1233,7 +1303,7 @@ impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
             )
         } else {
             (
-                self.state.trail.as_slice(),
+                &self.state.trail,
                 self.state.demo_wake.as_slice(),
                 self.state.cursor,
                 self.state.dragging,
@@ -1241,8 +1311,8 @@ impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
             )
         };
 
-        let buffers = build_frame_mesh(
-            trail_src,
+        let buffers = build_strokes_mesh(
+            trail_src.iter(),
             wake_src,
             cursor_pos,
             dragging,
@@ -1459,7 +1529,7 @@ fn options_hairline(theme: &Theme) -> Color {
 
 fn section_heading<'a>(label: String) -> Element<'a, Event> {
     text(label)
-        .size(11.0)
+        .size(bar::MENU_HEADING_SIZE)
         .font(iced::Font {
             weight: iced::font::Weight::Semibold,
             ..ui::font::TEXT
@@ -1524,7 +1594,7 @@ fn segment_button<'a>(
     message: Event,
 ) -> Element<'a, Event> {
     let btn = button(
-        container(text(label).size(11.5).font(iced::Font {
+        container(text(label).size(bar::MENU_OPTION_SIZE).font(iced::Font {
             weight: iced::font::Weight::Medium,
             ..ui::font::TEXT
         }))
@@ -1650,7 +1720,7 @@ pub fn options_card<'a>(state: &'a LaserState) -> Element<'a, Event> {
             .push(bar::laser_icon(15, bar::SymbolTint::Ink))
             .push(text(crate::fl!("laser-turn-off")).size(12.0))
             .push(iced::widget::space::horizontal())
-            .push(text("L").size(10.5).style(|theme| text::Style {
+            .push(text("L").size(bar::MENU_SHORTCUT_SIZE).style(|theme| text::Style {
                 color: Some(bar::paper_hint(theme)),
             })),
     )
@@ -1677,10 +1747,21 @@ pub fn options_card<'a>(state: &'a LaserState) -> Element<'a, Event> {
 
 /// Shared transparent laser drawing overlay for PDF, Markdown, Photo, and SVG.
 pub fn overlay<'a>(state: &'a LaserState, paused: bool) -> Element<'a, Event> {
+    overlay_with_pinch_zoom(state, paused, false)
+}
+
+pub(crate) fn overlay_with_pinch_zoom(
+    state: &LaserState, paused: bool, _pinch_zoom: bool,
+) -> Element<'_, Event> {
     if !state.active {
         return space().into();
     }
-    Element::new(LaserOverlay { state, paused })
+    Element::new(LaserOverlay {
+        state,
+        paused,
+        #[cfg(target_os = "macos")]
+        pinch_zoom: _pinch_zoom,
+    })
 }
 
 impl PdfWindow {
@@ -1711,7 +1792,7 @@ impl PdfWindow {
         if !self.laser.active || self.image_mode {
             return space().into();
         }
-        overlay(&self.laser, self.laser_paused_by_overlay()).map(Message::Laser)
+        overlay_with_pinch_zoom(&self.laser, self.laser_paused_by_overlay(), true).map(Message::Laser)
     }
 }
 
@@ -1753,6 +1834,61 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn separate_laser_strokes_leave_a_gap_and_expire_independently() {
+        let mut laser = LaserState::default();
+        laser.apply(Event::Toggle);
+        for x in [20., 260.] {
+            laser.apply(Event::Press(Point::new(x, 80.)));
+            laser.apply(Event::Move(Point::new(x + 40., 80.)));
+            laser.apply(Event::Release);
+        }
+
+        // Fix the sample ages so this also checks expiration without sleeping.
+        let now = Instant::now();
+        let lifetime = laser.trail_lifetime();
+        for (index, stroke) in laser.trail.strokes.iter_mut().enumerate() {
+            for (_, ts) in stroke {
+                *ts = if index == 0 { now - lifetime / 2 } else { now };
+            }
+        }
+        let mesh_at = |laser: &LaserState, at| build_strokes_mesh(
+            laser.trail.iter(), &[], laser.cursor, laser.dragging, laser.tail,
+            lifetime, laser.color, laser.size, at,
+        );
+        let mesh = mesh_at(&laser, now);
+        let xs: Vec<_> = mesh.vertices.iter().map(|v| v.position[0]).collect();
+        assert!(xs.iter().any(|&x| x <= 60.) && xs.iter().any(|&x| x >= 260.));
+        assert!(xs.iter().all(|&x| x <= 60. || x >= 260.));
+        for tri in mesh.indices.chunks_exact(3) {
+            assert!(tri.iter().all(|&i| xs[i as usize] <= 60.)
+                || tri.iter().all(|&i| xs[i as usize] >= 260.));
+        }
+        laser.prune(now + lifetime / 2);
+        let later = mesh_at(&laser, now + lifetime / 2);
+        assert!(!later.indices.is_empty());
+        assert!(later.vertices.iter().all(|v| v.position[0] >= 260.));
+        laser.prune(now + lifetime);
+        assert!(mesh_at(&laser, now + lifetime).indices.is_empty());
+        assert!(!laser.wants_frames());
+    }
+
+    #[test]
+    fn repeated_laser_presses_share_one_point_budget() {
+        let mut laser = LaserState::default();
+        laser.apply(Event::Toggle);
+        let point = Point::new(4., 8.);
+        for _ in 0..MAX_TRAIL_POINTS + 12 {
+            laser.apply(Event::Press(point));
+            laser.apply(Event::Move(Point::new(10., 8.)));
+            laser.apply(Event::Release);
+        }
+        assert_eq!(laser.trail_len(), MAX_TRAIL_POINTS);
+        assert_eq!(laser.trail.strokes.len(), MAX_TRAIL_POINTS / 2);
+        laser.apply(Event::SetTail(false));
+        assert!(laser.trail.is_empty());
     }
 
     #[test]

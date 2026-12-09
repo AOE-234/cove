@@ -183,29 +183,162 @@ pub fn set_movable(handle: WindowHandle<'_>, movable: bool) {
     }
 }
 
-/// AppKit's click count lets a double-click take the user's configured
-/// title-bar action without also starting a window drag on that press.
+/// Facts about a left-button press used to decide whether an empty top-bar
+/// press should run the system title-bar double-click action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BarPressFacts {
+    pub window: isize,
+    pub seq: u64,
+    pub clicks: isize,
+}
+
+/// Decides whether an empty top-bar press should invoke the system title-bar
+/// double-click action (Zoom, Minimize, or None). Window dragging itself is
+/// owned natively by AppKit / WindowServer via `WinitView::mouseDownCanMoveWindow`
+/// and transparent non-draggable control views, avoiding deferred
+/// `performWindowDragWithEvent:` races.
+pub fn should_double_click_bar(
+    window: isize,
+    full_screen: bool,
+    current_down: Option<BarPressFacts>,
+    last_press: Option<BarPressFacts>,
+    last_handled_seq: Option<u64>,
+) -> Option<u64> {
+    if full_screen {
+        return None;
+    }
+    let press = last_press
+        .filter(|p| p.window == window)
+        .or_else(|| current_down.filter(|p| p.window == window))?;
+    if press.clicks == 2 && last_handled_seq != Some(press.seq) {
+        Some(press.seq)
+    } else {
+        None
+    }
+}
+
+thread_local! {
+    static LAST_DOUBLE_CLICK_SEQ: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// A double-click on empty bar space runs the user's configured System Settings
+/// title-bar action (Zoom, Minimize, or None) once, even if a trackpad pressure
+/// event or button release arrived before this callback ran. Single-click drags
+/// are handled natively by AppKit / WindowServer without calling
+/// `performWindowDragWithEvent:`.
 pub fn reading_bar_pressed(handle: WindowHandle<'_>) {
     use objc2_app_kit::{NSEventType, NSWindowStyleMask};
     let Some(window) = content_view(handle).and_then(NSView::window) else {
         return;
     };
-    let Some(event) = window.currentEvent() else {
-        return;
-    };
-    let kind = event.r#type();
-    if window.styleMask().contains(NSWindowStyleMask::FullScreen)
-        || !matches!(
-            kind,
-            NSEventType::LeftMouseDown | NSEventType::LeftMouseDragged
-        )
-        || event.windowNumber() != window.windowNumber()
-    {
-        return;
-    }
-    if kind == NSEventType::LeftMouseDown && event.clickCount() == 2 {
+    let current_down = window.currentEvent().and_then(|event| {
+        (event.r#type() == NSEventType::LeftMouseDown).then(|| BarPressFacts {
+            window: event.windowNumber(),
+            seq: event.eventNumber().cast_unsigned() as u64,
+            clicks: event.clickCount(),
+        })
+    });
+    let last_press = winit::platform::macos::last_left_press().map(|(win, seq, clicks)| {
+        BarPressFacts {
+            window: win,
+            seq,
+            clicks,
+        }
+    });
+    let last_handled = LAST_DOUBLE_CLICK_SEQ.with(std::cell::Cell::get);
+    if let Some(seq) = should_double_click_bar(
+        window.windowNumber(),
+        window.styleMask().contains(NSWindowStyleMask::FullScreen),
+        current_down,
+        last_press,
+        last_handled,
+    ) {
+        LAST_DOUBLE_CLICK_SEQ.with(|slot| slot.set(Some(seq)));
         double_clicked(handle);
-    } else {
-        window.performWindowDragWithEvent(&event);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BarPressFacts, should_double_click_bar};
+
+    #[test]
+    fn double_click_fires_even_after_current_event_is_replaced_by_pressure_or_up() {
+        let press = BarPressFacts {
+            window: 42,
+            seq: 7,
+            clicks: 2,
+        };
+        assert_eq!(
+            should_double_click_bar(42, false, None, Some(press), None),
+            Some(7)
+        );
+    }
+
+    #[test]
+    fn double_click_deduplicates_same_press_and_allows_next_double_click_to_unzoom() {
+        let first = BarPressFacts {
+            window: 42,
+            seq: 7,
+            clicks: 2,
+        };
+        assert_eq!(
+            should_double_click_bar(42, false, Some(first), Some(first), Some(7)),
+            None
+        );
+        let second = BarPressFacts {
+            window: 42,
+            seq: 9,
+            clicks: 2,
+        };
+        assert_eq!(
+            should_double_click_bar(42, false, Some(second), Some(second), Some(7)),
+            Some(9)
+        );
+    }
+
+    #[test]
+    fn single_click_triple_click_other_window_and_fullscreen_do_not_zoom() {
+        let single = BarPressFacts {
+            window: 42,
+            seq: 1,
+            clicks: 1,
+        };
+        let triple = BarPressFacts {
+            window: 42,
+            seq: 2,
+            clicks: 3,
+        };
+        let double = BarPressFacts {
+            window: 42,
+            seq: 3,
+            clicks: 2,
+        };
+        let other_window = BarPressFacts {
+            window: 99,
+            seq: 4,
+            clicks: 2,
+        };
+        assert_eq!(
+            should_double_click_bar(42, false, Some(single), Some(single), None),
+            None
+        );
+        assert_eq!(
+            should_double_click_bar(42, false, Some(triple), Some(triple), None),
+            None
+        );
+        assert_eq!(
+            should_double_click_bar(42, true, Some(double), Some(double), None),
+            None
+        );
+        assert_eq!(
+            should_double_click_bar(42, false, None, Some(other_window), None),
+            None
+        );
+        // Falls back to current_down on the target window when last_press was on another window.
+        assert_eq!(
+            should_double_click_bar(42, false, Some(double), Some(other_window), None),
+            Some(3)
+        );
     }
 }

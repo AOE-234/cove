@@ -626,6 +626,15 @@ pub fn set_document(target: Option<(usize, &Path, ShareStatus)>) {
     });
 }
 
+/// Lists the services in the Share submenu `menu` now, as AppKit does when
+/// it opens, so its size is known before it is placed.
+pub fn refresh_menu(menu: &NSMenu) {
+    let Some(delegate) = DELEGATE.with_borrow(|slot| slot.clone()) else {
+        return;
+    };
+    delegate.fill(menu);
+}
+
 /// Present the same service menu with a rendered photo as its attachment.
 pub fn present_photo_copy(surface: usize, path: &Path, folder: std::sync::Arc<tempfile::TempDir>) {
     // Release the thread-local borrow while AppKit tracks the pop-up so its
@@ -642,7 +651,10 @@ pub fn present_photo_copy(surface: usize, path: &Path, folder: std::sync::Arc<te
         .replace(Some((surface, path.to_owned(), ShareStatus::default())));
     state.photo_folders.borrow_mut().push(folder);
     state.photo_copy.set(true);
-    crate::menu_macos::present_share_menu(surface);
+    crate::menu_macos::present_share_menu(
+        surface,
+        Some(crate::title_bar_macos::PDF_BAR_HEIGHT),
+    );
     state.photo_copy.set(false);
     state.document.replace(previous);
     state.listed_url.replace(None);

@@ -2961,7 +2961,7 @@ impl PdfViewer {
     }
 
     /// Viewport-local geometry of the current mouse-made selection for
-    /// placing Opus's floating selection pill (margin rail or horizontal fallback).
+    /// placing the floating selection pill (margin rail or horizontal fallback).
     pub fn selection_pill_geometry(&self) -> Option<SelectionPillGeometry> {
         let selection = self.selection?;
         if !self.selection_by_mouse || self.press.is_some() {

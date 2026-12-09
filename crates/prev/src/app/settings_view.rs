@@ -165,11 +165,11 @@ impl Prev {
                 ui::styled(error, Type::BodyMedium).style(style::error_text),
             ));
         }
-        let version = "0.11";
+        let version = "0.12";
         let build = prev::fl!(
             "settings-version",
             version = version,
-            build = concat!("Build 11 · ", env!("COVE_BUILT_DATE"))
+            build = concat!("Build 12 · ", env!("COVE_BUILT_DATE"))
         );
         let footer = container(ui::styled(build, Type::BodySmall).style(style::on_surface_variant))
             .padding(iced::Padding {
@@ -189,7 +189,7 @@ impl Prev {
         let settings_scroll = component::scroll(container(content).padding(iced::Padding {
             top: 16.,
             right: 24.,
-            bottom: 8.,
+            bottom: 20.,
             left: 24.,
         }))
         .height(Fill)
@@ -202,6 +202,12 @@ impl Prev {
                 left: 24.0,
             }),
             settings_scroll,
+            // A hairline over the version footer, so text scrolled under it
+            // reads as continuing rather than cut off.
+            container(space().height(1))
+                .width(Fill)
+                .style(|theme| container::Style::default()
+                    .background(ui::Scheme::of(theme).outline_variant)),
             footer,
         ])
         .width(Length::Fixed(520.0))
@@ -275,7 +281,7 @@ impl Prev {
             ]
             .spacing(2)
             .width(Fill),
-            ui::button(Kind::Tonal, prev::fl!("toolbar-customize"))
+            ui::button(Kind::Tonal, prev::fl!("settings-share-customize"))
                 .on_press(Message::OpenShareCustomizer(id)),
         ]
         .spacing(12)
@@ -330,21 +336,19 @@ impl Prev {
                 .into()
             };
             let detail = match entry.kind {
-                Some(AppKind::Web) => {
-                    Some(prev::fl!("settings-share-web", app = entry.label.as_str()))
-                }
+                Some(AppKind::Web) => Some(prev::fl!("settings-share-web-short")),
                 Some(AppKind::Browser) => Some(prev::fl!("settings-share-browser")),
                 Some(AppKind::Missing) => Some(prev::fl!("settings-share-missing")),
                 _ => None,
             };
-            let mut label_col = column![text(entry.label.clone()).size(13.5).style(|theme| {
+            let mut label_col = column![text(entry.label.clone()).size(14).style(|theme| {
                 text::Style {
                     color: Some(ui::Scheme::of(theme).on_surface),
                 }
             })]
             .width(Fill);
             if let Some(detail) = detail {
-                label_col = label_col.push(text(detail).size(11).style(if entry.present {
+                label_col = label_col.push(text(detail).size(12).style(if entry.present {
                     style::on_surface_variant
                 } else {
                     style::error_text
@@ -618,6 +622,7 @@ impl Prev {
     /// Light or dark, colors, and how windows look and move.
     fn appearance_settings(&self) -> iced::widget::Column<'_, Message> {
         let appearance = self.settings.appearance;
+        let dark = self.theme.extended_palette().is_dark;
         let choice = |glyph: Icon, label: String, value: Appearance| {
             ui::with_icon(Kind::Tonal, glyph, label)
                 .selected(appearance == value)
@@ -685,7 +690,6 @@ impl Prev {
                     Message::AccentPickerAction,
                 ));
             }
-            let dark = self.theme.extended_palette().is_dark;
             let derived = ui::Scheme::new(chosen, dark, false).primary;
             if ui::scheme::oklab_delta_e(chosen, derived) > 0.02 {
                 block = block.push(ui::aligned(
@@ -702,6 +706,11 @@ impl Prev {
         };
         let cove_tone_row = (colors == ColorChoice::Cove).then(|| {
             let tone = self.settings.cove_tone;
+            if dark {
+                // The paper tone only shows in light mode: dimmed here, with
+                // a note, but still changeable, to set it ahead of time.
+                return light_only_tones(tone);
+            }
             let tone_btn = |label: &str, value: prev_store::settings::CoveTone| {
                 ui::button(Kind::Tonal, label)
                     .selected(tone == value)
@@ -1320,7 +1329,7 @@ fn assistant_choice<'a>(
             }))
     });
     let description = column![
-        ui::styled(label, Type::TitleSmall).size(13.5),
+        ui::styled(label, Type::TitleSmall),
         ui::styled(detail, Type::BodySmall).style(style::on_surface_variant),
     ]
     .width(Fill);
@@ -1429,4 +1438,213 @@ pub(super) fn scroll_to_share_section(id: window::Id) -> iced::Task<Message> {
             },
         )
     })
+}
+
+/// The text field a storage row types into, to focus when its shown path
+/// is clicked.
+pub(super) fn storage_input_id(storage: super::Storage) -> iced::widget::Id {
+    iced::widget::Id::from(format!("settings-storage-{storage:?}"))
+}
+
+/// A storage row's path, not being typed: in a box like the text field's,
+/// shortened in the middle to fit, with the full path on hover. A click
+/// types into it.
+pub(super) fn shown_storage_path<'a>(
+    label: String,
+    path: String,
+    storage: super::Storage,
+) -> Element<'a, Message> {
+    use iced::widget::{button, responsive, text};
+    let full = path.clone();
+    let body = responsive(move |size| {
+        // The box's 16-point padding on each side and its border.
+        let room = (size.width - 34.0).max(0.0);
+        let shown = fit_path(&path, |s| ui::font::measure(s, Type::BodyLarge) <= room);
+        column![
+            ui::styled(label.clone(), Type::BodySmall).style(style::on_surface_variant),
+            ui::styled(shown, Type::BodyLarge).wrapping(text::Wrapping::None),
+        ]
+        .spacing(1)
+        .padding([7, 16])
+        .into()
+    });
+    let field = button(container(body).height(56))
+        .width(Fill)
+        .padding(0)
+        .on_press(Message::StorageEdit(storage))
+        .style(|theme, status| {
+            let scheme = ui::Scheme::of(theme);
+            button::Style {
+                background: None,
+                text_color: scheme.on_surface,
+                border: iced::border::rounded(4).width(1).color(
+                    if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+                        scheme.on_surface
+                    } else {
+                        scheme.outline
+                    },
+                ),
+                ..Default::default()
+            }
+        });
+    component::tip(field, full)
+}
+
+/// `path` as it fits by `fits`, shortened in the middle, never at its end
+/// (shared with the PDF Inspector).
+pub(super) use prev::info::fit_path;
+
+/// A pop-up button's 1-point edge on a Settings card: the hint colour
+/// blended 80% over the card, at least 3:1 against it in light and dark.
+/// (The pop-up's own fill matched the card, 1.00:1, so it did not show.)
+pub(super) fn field_edge(theme: &iced::Theme) -> iced::Color {
+    let scheme = ui::Scheme::of(theme);
+    let (hint, card) = (scheme.hint, scheme.chrome);
+    let mix = |a: f32, b: f32| a * 0.8 + b * 0.2;
+    iced::Color::from_rgb(
+        mix(hint.r, card.r),
+        mix(hint.g, card.g),
+        mix(hint.b, card.b),
+    )
+}
+
+/// A Settings pop-up button with a visible 1-point edge.
+pub(super) fn edged_popup<'a>(popup: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    container(popup)
+        .width(Fill)
+        .style(|theme| {
+            container::Style::default()
+                .border(iced::border::rounded(20).width(1).color(field_edge(theme)))
+        })
+        .into()
+}
+
+#[cfg(test)]
+mod premium_c_tests {
+    use super::*;
+
+    #[test]
+    fn storage_paths_shorten_in_the_middle_never_at_the_end() {
+        let path = "~/Library/Application Support/prev-dev/signatures";
+        let by = |most: usize| move |s: &str| s.chars().count() <= most;
+        assert_eq!(fit_path(path, by(80)), path);
+        assert_eq!(fit_path(path, by(42)), "~/Library/…/prev-dev/signatures");
+        assert_eq!(fit_path(path, by(30)), "~/Library/…/signatures");
+        assert_eq!(fit_path(path, by(15)), "~/…/signatures");
+        let tiny = fit_path(path, by(10));
+        assert!(tiny.contains('…') && tiny.chars().count() <= 10, "{tiny:?}");
+        for most in 4..60 {
+            let shown = fit_path(path, by(most));
+            // The end of the path is always there: never cut mid-letter.
+            assert!(shown == path || shown.contains('…'), "{most}: {shown:?}");
+            assert!(!shown.ends_with('…'), "{most}: {shown:?}");
+        }
+    }
+
+    fn contrast(a: iced::Color, b: iced::Color) -> f32 {
+        let l = |c: iced::Color| {
+            let f = |v: f32| {
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
+        };
+        let (x, y) = (l(a) + 0.05, l(b) + 0.05);
+        x.max(y) / x.min(y)
+    }
+
+    #[test]
+    fn settings_popups_and_dark_segments_have_a_visible_edge() {
+        use prev::ui::scheme::{COVE_SEED, DEFAULT_SEED, theme};
+        for (cove, seed) in [(true, COVE_SEED), (false, DEFAULT_SEED)] {
+            for dark in [false, true] {
+                let t = theme("Check".into(), seed, dark, cove);
+                let scheme = ui::Scheme::of(&t);
+                let edge = contrast(field_edge(&t), scheme.chrome);
+                assert!(edge >= 3.0, "pop-up edge cove={cove} dark={dark}: {edge:.2}");
+                if dark {
+                    let well = scheme.surface_container_highest;
+                    let chosen = prev::ui::reading::chosen_segment_edge(&t);
+                    let segment = contrast(chosen, well);
+                    assert!(segment >= 3.0, "segment edge cove={cove}: {segment:.2}");
+                }
+            }
+        }
+    }
+}
+
+/// The Cove paper tone choice in dark mode, where it does not show: the
+/// two choices dimmed, still changeable so the tone can be set ahead of
+/// time, with a note saying where it is used.
+fn light_only_tones<'a>(tone: prev_store::settings::CoveTone) -> Element<'a, Message> {
+    use iced::widget::button;
+    use prev_store::settings::CoveTone;
+    // Same shape as the light-mode connected pair (40 points tall, 16-point
+    // sides, 20-point outer and 8-point inner corners, fully round when
+    // chosen), in quieter colours.
+    let choice = |label: &'static str, value: CoveTone, first: bool| {
+        let chosen = tone == value;
+        let (outer, inner) = (20., if chosen { 20. } else { 8. });
+        let radius = if first {
+            iced::border::Radius::default()
+                .top_left(outer)
+                .bottom_left(outer)
+                .top_right(inner)
+                .bottom_right(inner)
+        } else {
+            iced::border::Radius::default()
+                .top_left(inner)
+                .bottom_left(inner)
+                .top_right(outer)
+                .bottom_right(outer)
+        };
+        button(
+            container(ui::styled(label, Type::LabelLarge))
+                .center_y(40)
+                .padding([0, 16]),
+        )
+        .height(40)
+        .padding(0)
+        .on_press(Message::CoveToneSelected(value))
+        .style(move |theme, status| {
+            let scheme = ui::Scheme::of(theme);
+            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            // Only the fill and edge are dimmed. The label keeps the
+            // secondary text colour at full strength, so it stays at least
+            // 4.5:1 on every fill below, chosen or not.
+            let (fill, edge) = if chosen {
+                (scheme.primary.scale_alpha(0.2), scheme.primary.scale_alpha(0.5))
+            } else if hovered {
+                (scheme.hover, iced::Color::TRANSPARENT)
+            } else {
+                (scheme.secondary_container.scale_alpha(0.45), iced::Color::TRANSPARENT)
+            };
+            button::Style {
+                background: Some(fill.into()),
+                text_color: scheme.on_surface_variant,
+                border: iced::Border {
+                    radius,
+                    width: if chosen { 1. } else { 0. },
+                    color: edge,
+                },
+                ..Default::default()
+            }
+        })
+    };
+    column![
+        row![
+            choice("Warm Cream", CoveTone::WarmCream, true),
+            choice("Soft Stone", CoveTone::SoftStone, false),
+        ]
+        .spacing(2),
+        ui::aligned(
+            ui::styled(prev::fl!("settings-tone-light-only"), Type::BodySmall)
+                .style(style::on_surface_variant)
+        ),
+    ]
+    .spacing(6)
+    .into()
 }

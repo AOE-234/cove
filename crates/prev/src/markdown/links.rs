@@ -22,7 +22,7 @@ pub fn pointing<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> El
 }
 
 /// Wraps the Markdown reading page so Pan mode (or holding ⌘) shows open/closed
-/// hand cursors and drags to scroll smoothly (Opus Spec §4.3).
+/// hand cursors and drags to scroll smoothly (design spec §4.3).
 pub fn pan_surface<'a, Message: 'a>(
     content: impl Into<Element<'a, Message>>,
     pan_mode: bool,

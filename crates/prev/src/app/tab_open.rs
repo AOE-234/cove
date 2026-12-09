@@ -333,6 +333,14 @@ impl Prev {
         let mut tasks = Vec::new();
         let mut first = None;
         let mut opened_window = false;
+        // Window geometry only: the first window opened in place of the Start
+        // window takes its size and place (see `open_window_with_doc`).
+        self.next_frame = batch
+            .start
+            .filter(|_| !batch.closed_start)
+            .and_then(|id| self.windows.get(&id))
+            .filter(|window| !window.fullscreen)
+            .map(|window| (window.size, window.position));
         for (order, entry) in entries {
             let group = match entry.kind() {
                 Kind::Reading => Some(&mut batch.reading),
@@ -348,9 +356,12 @@ impl Prev {
                 if self.checked_open.take().is_some() {
                     self.warn_preview(doc);
                 }
+                // `Select` takes the item number, not the place in the
+                // folder's sorted order (`paths()`); mixing them showed the
+                // folder's other picture (wish 148).
                 let index = self
                     .images_mut(doc)
-                    .and_then(|images| images.paths().position(|shown| shown == path));
+                    .and_then(|images| images.index_of(&path));
                 if let Some(index) = index {
                     tasks.push(self.with_images(doc, |images| {
                         images.update(image_window::Message::Select(index))
@@ -420,6 +431,7 @@ impl Prev {
             };
             tasks.push(focus);
         }
+        self.next_frame = None;
         if first.is_some() && !batch.closed_start {
             if let Some(id) = batch.start {
                 batch.closed_start = true;
@@ -513,6 +525,101 @@ mod tests {
             }
         }
         filetype::detect_path(path)
+    }
+
+    /// Wish 148: a photo and a drawing from one folder, opened one after the
+    /// other and then again, each as Finder or a path hands them over. The
+    /// drawing sorts first, so the folder's "1 of 2" order differs from the
+    /// order the photo's tab loaded them in.
+    #[test]
+    fn opening_a_picture_again_shows_that_picture_not_its_folder_neighbour() {
+        let dir = tempfile::tempdir().unwrap();
+        let photo = dir.path().join("Red photo.png");
+        let drawing = dir.path().join("Blue drawing.svg");
+        let pixel = image::RgbImage::from_pixel(8, 6, image::Rgb([220, 30, 30]));
+        pixel.save(&photo).unwrap();
+        std::fs::write(
+            &drawing,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="6"><rect width="8" height="6" fill="#1e50dc"/></svg>"##,
+        )
+        .unwrap();
+        let [photo, drawing] = [photo, drawing].map(|path| std::fs::canonicalize(path).unwrap());
+        let mut driver = Driver::new();
+        let open = |driver: &mut Driver, path: &Path| {
+            let task = driver.prev.open_paths(vec![path.to_path_buf()]);
+            driver.add(task);
+            assert!(driver.run_until(Duration::from_secs(5), |d| d.prev.open_batches.is_empty()));
+        };
+        let shown = |driver: &Driver| {
+            // Both pictures open as tabs of one window, as Cove's default does.
+            assert_eq!(driver.prev.windows.len(), 1);
+            let window = *driver.prev.windows.keys().next().unwrap();
+            let images = driver.images(window).expect("the window shows a picture");
+            (
+                driver.prev.title(window),
+                images.current_path().to_path_buf(),
+            )
+        };
+
+        open(&mut driver, &photo);
+        assert!(
+            driver.run_until(Duration::from_secs(5), |d| {
+                d.prev
+                    .windows
+                    .keys()
+                    .next()
+                    .and_then(|&window| d.images(window))
+                    .is_some_and(|images| images.folder_browsing() && images.paths().count() == 2)
+            }),
+            "the photo's tab found its folder neighbour"
+        );
+        for path in [&drawing, &photo, &drawing, &photo] {
+            open(&mut driver, path);
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            assert_eq!(
+                shown(&driver),
+                (name, path.clone()),
+                "asked for {}",
+                path.display()
+            );
+        }
+    }
+
+    /// Wish 148, round 2: the number an agent reads for the shown picture is
+    /// its "N of M" place, the numbering "go to image N" takes.
+    #[test]
+    fn the_shown_picture_number_is_its_place_in_the_folder_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let photo = dir.path().join("Red photo.png");
+        let first = dir.path().join("Blue drawing.png");
+        for path in [&photo, &first] {
+            image::RgbImage::new(8, 6).save(path).unwrap();
+        }
+        let mut driver = Driver::new();
+        let task = driver.prev.open_paths(vec![photo.clone()]);
+        driver.add(task);
+        let ready = |d: &Driver| {
+            d.prev
+                .windows
+                .keys()
+                .next()
+                .and_then(|&id| d.images(id))
+                .is_some_and(|images| images.folder_browsing() && images.shown_image().is_some())
+        };
+        assert!(driver.run_until(Duration::from_secs(10), ready));
+        let window = *driver.prev.windows.keys().next().unwrap();
+        let images = driver.images(window).unwrap();
+        assert!(images.current_path().ends_with("Red photo.png"));
+        let shown = images.shown_image().unwrap();
+        assert_eq!(
+            (shown.index, shown.count),
+            (1, 2),
+            "Red photo.png is 2 of 2"
+        );
+        assert_eq!(
+            images.index_at(shown.index),
+            images.index_of(images.current_path())
+        );
     }
 
     #[test]

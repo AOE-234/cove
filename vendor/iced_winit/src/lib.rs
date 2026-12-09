@@ -1195,6 +1195,14 @@ async fn run_instance<P>(
                             },
                             cursor,
                         );
+                        #[cfg(target_os = "macos")]
+                        if let Some(plan) = winit::platform::macos::take_title_bar_drag_plan() {
+                            window.raw.set_title_bar_drag_regions(
+                                plan.draggable,
+                                plan.bar_height,
+                                &plan.no_drag_rects,
+                            );
+                        }
                         draw_span.finish();
                         prev_frame_timing::drawn();
 

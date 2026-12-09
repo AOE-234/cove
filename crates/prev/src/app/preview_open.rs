@@ -224,7 +224,7 @@ impl Prev {
         }
         let still_loading_image = match message {
             Message::Image(_, image_window::Message::Loaded(index, _, _)) => {
-                matches!(&w.content,Content::Document(d) if d.images.as_ref().and_then(|images|images.paths().nth(*index))==Some(opening.path.as_path()))
+                matches!(&w.content,Content::Document(d) if d.images.as_ref().and_then(|images|images.item_path(*index))==Some(opening.path.as_path()))
             }
             _ => true,
         };

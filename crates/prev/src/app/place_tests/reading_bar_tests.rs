@@ -9,20 +9,20 @@ fn fixture(width: f32) -> App {
 }
 
 fn named_fixture(width: f32, name: &str) -> App {
-    let mut app = App::open_with(
-        name,
-        |path| {
-            if let Some(source) = std::env::var_os("PREV_READING_FIXTURE") {
-                std::fs::copy(source, path).unwrap();
-            } else {
-                numbered_packet(path, &[(612, 792); 12]);
-            }
-        },
-        |app, opening| {
-            app.held = Some(Held::new());
-            app.absorb(opening);
-        },
-    );
+    pdf_fixture_with(width, name, |path| {
+        if let Some(source) = std::env::var_os("PREV_READING_FIXTURE") {
+            std::fs::copy(source, path).unwrap();
+        } else {
+            numbered_packet(path, &[(612, 792); 12]);
+        }
+    })
+}
+
+fn pdf_fixture_with(width: f32, name: &str, write: impl FnOnce(&Path)) -> App {
+    let mut app = App::open_with(name, write, |app, opening| {
+        app.held = Some(Held::new());
+        app.absorb(opening);
+    });
     app.frame(TITLE_BAR, Size::new(width, 700.), false);
     app.deliver(vec![Message::ScaleFactor(app.id, 2.)]);
     finish(&mut app);
@@ -732,7 +732,7 @@ fn reading_pointer_app(write: impl FnOnce(&Path)) -> App {
 
 /// Whether the full-screen row, with Move the page, is showing.
 fn hand_shown(app: &mut App) -> bool {
-    (440..620).step_by(4).any(|x| {
+    (200..620).step_by(4).any(|x| {
         matches!(
             click_at(app, x as f32, 27.).as_slice(),
             [pdf_window::Message::ChooseReadingHand]
@@ -741,9 +741,9 @@ fn hand_shown(app: &mut App) -> bool {
 }
 
 fn press_hand(app: &mut App) {
-    // Move the page sits at 497–527 on the MacBook screen; wider screens
-    // move it right with the larger gap.
-    let x = (440..620)
+    // Move the page follows Sidebar, Back, Forward and the page layout box;
+    // wider screens move it right with the larger gap.
+    let x = (200..620)
         .step_by(4)
         .map(|x| x as f32)
         .find(|&x| {
@@ -920,7 +920,7 @@ fn fullscreen_hand_drags_the_page_and_select_restores_text_and_links() {
     app.mouse(ButtonReleased(Left));
     app.frame(0., Size::new(1512., 700.), true);
     press_hand(&mut app);
-    let select = click_at(&mut app, 470., 27.);
+    let select = click_at(&mut app, 299., 27.);
     assert!(matches!(
         select.as_slice(),
         [P::Edit(prev::pdf::viewer::editing::EditMessage::SetTool(
@@ -949,14 +949,10 @@ fn fullscreen_hand_clears_at_every_exit_and_zoom_matches_the_shortcuts() {
     use prev::pdf::{markup::Tool, viewer::editing::EditMessage as E};
     let mut app = reading_pointer_app(five_pages);
     assert!(!app.pdf().viewer().unwrap().hand_active());
-    for exit in [
-        "Escape",
-        "captured Escape",
-        "mark",
-        "window",
-        "narrow",
-        "Inspector",
-    ] {
+    // Pass D (D6): the Inspector now opens under the reading bar and no
+    // longer narrows it, so the Hand control stays on the bar and opening
+    // the Inspector is not an exit; that is checked after this loop.
+    for exit in ["Escape", "captured Escape", "mark", "window", "narrow"] {
         press_hand(&mut app);
         match exit {
             "Escape" => app.shortcut(Action::Escape),
@@ -966,23 +962,16 @@ fn fullscreen_hand_clears_at_every_exit_and_zoom_matches_the_shortcuts() {
                 P::Edit(E::SetTool(Tool::Draw)),
             )]),
             "window" => app.frame(TITLE_BAR, Size::new(1512., 700.), false),
-            "narrow" => app.frame(0., Size::new(960., 700.), true),
-            _ => {
-                app.frame(0., Size::new(1312., 700.), true);
-                app.deliver(vec![Message::Pdf(app.doc(), P::ToggleInspector)]);
-            }
+            _ => app.frame(0., Size::new(960., 700.), true),
         }
         app.settle(vec![]);
         assert!(!app.pdf().viewer().unwrap().hand_active(), "{exit}");
-        if matches!(exit, "window" | "narrow" | "Inspector") {
+        if matches!(exit, "window" | "narrow") {
             app.deliver(vec![Message::Pdf(app.doc(), P::ChooseReadingHand)]);
             assert!(
                 !app.pdf().viewer().unwrap().hand_active(),
                 "stale Hand after {exit}"
             );
-        }
-        if exit == "Inspector" {
-            app.deliver(vec![Message::Pdf(app.doc(), P::ToggleInspector)]);
         }
         app.frame(0., Size::new(1512., 700.), true);
         assert!(
@@ -990,7 +979,22 @@ fn fullscreen_hand_clears_at_every_exit_and_zoom_matches_the_shortcuts() {
             "return from {exit}"
         );
     }
-    for (pos, action) in [(560., Action::ZoomOut), (605., Action::ZoomIn)] {
+    // Opening the Inspector at 1312 points keeps the full bar, so the Hand
+    // stays chosen and visible rather than being dropped as stale.
+    app.frame(0., Size::new(1312., 700.), true);
+    press_hand(&mut app);
+    app.deliver(vec![Message::Pdf(app.doc(), P::ToggleInspector)]);
+    app.settle(vec![]);
+    assert!(app.pdf().has_side_panel());
+    assert!(
+        app.pdf().viewer().unwrap().hand_active(),
+        "the Inspector does not hide the Hand control"
+    );
+    app.deliver(vec![Message::Pdf(app.doc(), P::ToggleInspector)]);
+    app.shortcut(Action::Escape);
+    app.frame(0., Size::new(1512., 700.), true);
+    assert!(!app.pdf().viewer().unwrap().hand_active());
+    for (pos, action) in [(386., Action::ZoomOut), (436., Action::ZoomIn)] {
         app.shortcut(Action::ActualSize);
         let messages = click_at(&mut app, pos, 27.);
         assert!(matches!(messages.as_slice(),[P::ReadingShortcut(sent)] if *sent==action));
@@ -1091,28 +1095,28 @@ fn fullscreen_bar_commands_reach_the_same_document_as_the_menu() {
             );
         }};
     }
-    check!(336., P::ModeSelected(ModeChoice(ViewMode::Continuous)));
-    check!(388., P::ModeSelected(ModeChoice(ViewMode::TwoPages)));
-    check!(650., P::ReadingShortcut(Action::ToggleBookmark));
+    check!(174., P::ModeSelected(ModeChoice(ViewMode::Continuous)));
+    check!(225., P::ModeSelected(ModeChoice(ViewMode::TwoPages)));
+    check!(483., P::ReadingShortcut(Action::ToggleBookmark));
     app.shortcut(Action::ToggleBookmark);
-    check!(650., P::ReadingShortcut(Action::ToggleBookmark));
-    check!(696., P::ReadingAddNoteButton);
+    check!(483., P::ReadingShortcut(Action::ToggleBookmark));
+    check!(531., P::ReadingAddNoteButton);
     app.deliver(vec![Message::Pdf(app.doc(), P::ReadingAddNoteButton)]);
     app.settle(vec![]);
     assert_eq!(
         app.pdf().viewer().unwrap().edit.tool,
         prev::pdf::markup::Tool::Note
     );
-    check!(696., P::ReadingAddNoteButton);
+    check!(531., P::ReadingAddNoteButton);
     app.deliver(vec![Message::Pdf(app.doc(), P::StopReadingNote)]);
     app.settle(vec![]);
     let _ = Sidebar::Notes;
-    assert!(click_at(&mut app, 745., 27.).is_empty());
-    assert!(click_at(&mut app, 793., 27.).is_empty());
+    assert!(click_at(&mut app, 582., 27.).is_empty());
+    assert!(click_at(&mut app, 630., 27.).is_empty());
     app.page_action(PageAction::RotateRight);
-    check!(745., P::ReadingShortcut(Action::Undo));
+    check!(582., P::ReadingShortcut(Action::Undo));
     app.shortcut(Action::Undo);
-    check!(793., P::ReadingShortcut(Action::Redo));
+    check!(630., P::ReadingShortcut(Action::Redo));
     check!(1249., P::PageAction(PageAction::RotateLeft));
     check!(1295., P::PageAction(PageAction::RotateRight));
     check!(1485., P::Overflow(Some(pdf_window::Bar::Main)));
@@ -1858,21 +1862,29 @@ fn full_screen_keeps_the_larger_controls_and_spaces_them_evenly() {
                 "{width}: Search {search:?} width {} (expected ~{expected_search})",
                 search.1 - search.0
             );
-            let before = runs.iter().rfind(|r| r.1 <= search.0).unwrap();
+            // The name and page line sit before Search. Requested 8 Dec: "there is
+            // not equal space between title search and the tools", so the
+            // space before the name, between it and Search, and after Search
+            // is the same.
+            let ahead: Vec<_> = runs.iter().filter(|r| r.1 <= search.0).collect();
+            let name = ahead[ahead.len() - 1];
+            let last_control = ahead[ahead.len() - 2];
             let assistant = right[0];
-            let clear_before = search.0 - before.1;
+            let clear_before = search.0 - name.1;
             let clear_after = assistant.0 - search.1;
+            println!("{width} {dark}: name {name:?} before Search {clear_before}");
             assert!(
-                clear_before >= 64.5,
-                "{width}: {clear_before} clear before Search"
+                name.1 - name.0 > 90.,
+                "{width}: {name:?} is not the file name"
+            );
+            let clear_ahead = name.0 - last_control.1;
+            assert!(
+                clear_before >= gap,
+                "{width}: {clear_before} between the name and Search"
             );
             assert!(
-                clear_after >= 64.5,
-                "{width}: {clear_after} clear after Search"
-            );
-            assert!(
-                (clear_before - clear_after).abs() <= 1.0,
-                "{width}: asymmetric clear space before={clear_before} after={clear_after}"
+                (clear_ahead - clear_before).abs() <= 4. && (clear_after - clear_before).abs() <= 4.,
+                "{width}: spaces {clear_ahead} / {clear_before} / {clear_after} are not equal"
             );
         }
     }
@@ -2579,7 +2591,9 @@ fn search_focus_ring_tracks_click_shortcut_escape_outside_and_window_unfocus() {
             "More hit area overlapped unified window buttons at x={x}"
         );
     }
-    let more_x = (82..=140).find(|&x| {
+    // Pass D (D6): the Inspector sits under the bar, so the bar keeps the
+    // window's whole width and More may sit anywhere right of the reserve.
+    let more_x = (82..=420).find(|&x| {
         click_at(&mut narrow, x as f32, 23.)
             .iter()
             .any(|m| matches!(m, pdf_window::Message::Overflow(_)))
@@ -3226,7 +3240,7 @@ fn narrow_more_keeps_daily_commands_only_once() {
         "Undo",
         "Redo",
         "Rotate Left",
-        "Bookmark this page",
+        "Bookmark This Page",
         "One page",
         "Two pages",
     ] {
@@ -3298,7 +3312,7 @@ fn more_rows_do_not_leave_a_gap_in_the_hover_highlight() {
     finish(&mut app);
     assert_eq!(app.pdf().can_undo(), (true, true));
     toolbar_click(&mut app, iced::Point::new(868., 27.));
-    let rows = ["Undo", "Redo", "Rotate Left", "Bookmark this page"]
+    let rows = ["Undo", "Redo", "Rotate Left", "Bookmark This Page"]
         .map(|name| label_bounds(&mut app, name).unwrap());
     let x = rows[0].x - 26.;
     // Probe each row center plus the exact seam pixels between consecutive rows
@@ -3587,6 +3601,8 @@ fn package_a_page_tools_opens_on_hover_and_stays_open_across_the_seam() {
     }
 }
 
+use super::bookmark_file_lock;
+
 fn bookmark_fixture() -> App {
     let mut app = App::open_with(
         "Coastal survey.pdf",
@@ -3605,6 +3621,7 @@ fn bookmark_fixture() -> App {
 #[test]
 fn package_a_bookmark_toggle_and_inline_rename_through_the_app() {
     use pdf_window::{Bar, Message as P, Sidebar};
+    let _file = bookmark_file_lock();
     let mut app = bookmark_fixture();
     let path = app.pdf().path().to_path_buf();
     let read = || {
@@ -3619,12 +3636,12 @@ fn package_a_bookmark_toggle_and_inline_rename_through_the_app() {
         app.settle(vec![]);
     };
     send(&mut app, P::Overflow(Some(Bar::Main)));
-    toolbar_click_label(&mut app, "Bookmark this page");
+    toolbar_click_label(&mut app, "Bookmark This Page");
     assert_eq!(read()[0].title, "Chapter One");
     assert!(label_bounds(&mut app, "Remove Bookmark").is_some());
     toolbar_click_label(&mut app, "Remove Bookmark");
     assert!(read().is_empty());
-    assert!(label_bounds(&mut app, "Bookmark this page").is_some());
+    assert!(label_bounds(&mut app, "Bookmark This Page").is_some());
     send(&mut app, P::Overflow(None));
     send(&mut app, P::ToggleBookmark(1));
     send(&mut app, P::ShowSidebar(Some(Sidebar::Bookmarks)));

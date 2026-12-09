@@ -11,8 +11,18 @@ use super::marking_row::Mark;
 use super::{capsules, *};
 
 pub(super) const HEIGHT: f32 = 40.0;
-const START: f32 = 8.0;
-const MORE_WIDTH: f32 = 35.0;
+pub(super) const START: f32 = 8.0;
+pub(super) const MORE_WIDTH: f32 = 35.0;
+
+/// Where the markup row's tools start when they span `span` points in a
+/// window `width` points wide: centred in the window, but never past the last
+/// start `Fit` allows, which keeps `MORE_WIDTH` clear for More at the right
+/// edge, and never before `START` (wish #146).
+pub(super) fn centred_start(width: f32, span: f32) -> f32 {
+    ((width - span) / 2.)
+        .min(width - START - MORE_WIDTH - span)
+        .max(START)
+}
 const SHEET_MAX_WIDTH: f32 = 920.0;
 const SHEET_MARGIN_X: f32 = 12.0;
 const PAD_X: f32 = 20.0;
@@ -65,6 +75,14 @@ pub(super) struct Fit {
 }
 
 impl Fit {
+    /// Width of the tools on the row, from the first one's left edge to the
+    /// last one's right edge.
+    pub fn span(&self) -> f32 {
+        self.slots
+            .last()
+            .map_or(0., |slot| slot.x + slot.width - START)
+    }
+
     pub fn new(layout: &MarkupBar, width: f32) -> Self {
         let mut slots: Vec<_> = layout
             .items
@@ -1096,13 +1114,13 @@ fn in_bar_badge<'a>() -> Element<'a, Message> {
                 ..ui::font::TEXT
             })
             .style(|theme| text::Style {
-                color: Some(bar::cta_ink(theme)),
+                color: Some(bar::accent_badge(theme).1),
             }),
     )
     .center(16.0)
     .style(|theme| {
         container::Style::default()
-            .background(bar::accent(theme))
+            .background(bar::accent_badge(theme).0)
             .border(iced::border::rounded(8.0))
     })
     .into()

@@ -537,6 +537,7 @@ settings-animations-note = Выдвижные панели, раскрывающ
 settings-animations-reduced = Отключена, пока в системе включено уменьшение движения.
 settings-recent-previews = Показывать миниатюры недавних файлов
 settings-recent-previews-note = Маленькое изображение каждого недавнего PDF или картинки в стартовом окне, которое делает отдельный изолированный помощник. Если выключено, строки показывают плитку своего типа и недавние файлы не читаются.
+settings-tone-light-only = Used in light mode.
 settings-corner-radius = Радиус скругления
 settings-corner-radius-note = Для диалогов и плавающей панели инструментов.
 # $radius is a whole number of pixels.
@@ -1041,6 +1042,7 @@ app-start-kind-photos = Photos
 app-start-kind-markdown = Markdown
 app-start-type-pdf = PDF
 app-start-type-photo = Photo
+app-start-type-svg = SVG
 app-start-type-markdown = Markdown
 app-start-type-other = File
 app-start-drop-cue = Drop files anywhere to open

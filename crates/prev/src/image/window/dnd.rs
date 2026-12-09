@@ -206,6 +206,7 @@ impl Item {
             size: None,
             markup: None,
             markup_starting: false,
+            markup_slow: false,
             on_open: None,
             early: None,
             fitted: None,

@@ -123,10 +123,12 @@ fn extension(path: &Path) -> String {
 }
 
 /// Whether `path`'s extension is one a preview may be made for, at
-/// `len` bytes: any PDF, or a supported raster image within the image decoder's budget.
+/// `len` bytes: any PDF, an SVG drawing, or a supported raster image within
+/// the image decoder's budget.
 pub(in crate::app) fn worth_trying(path: &Path, len: u64) -> bool {
     let extension = extension(path);
     PDF_EXTENSIONS.contains(&extension.as_str())
+        || (len <= preview_helper::MOST_SVG_BYTES && matches!(extension.as_str(), "svg" | "svgz"))
         || (len <= preview_helper::MOST_IMAGE_BYTES
             && filetype::EXTENSIONS.contains(&extension.as_str())
             && !matches!(extension.as_str(), "svg" | "svgz")

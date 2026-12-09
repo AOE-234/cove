@@ -1,5 +1,6 @@
 //! The paper colours and Retina artwork from the locked Mac reading bar.
 pub(crate) mod document;
+pub use document::ASSISTANT_SYMBOL;
 pub mod open_menu;
 pub(crate) mod popover;
 #[cfg(target_os = "macos")]
@@ -162,8 +163,191 @@ pub fn name_font() -> iced::Font {
     }
 }
 
+/// Clear space around a file name's ink when its plate shows (hover, press or
+/// the open rename card). The user, wish #145: "see how there isnt equal space on
+/// both sides". Left equals right around the outermost ink of both lines; top
+/// (to the name's cap top) equals bottom (from the second line's baseline).
+/// The same in every format.
+pub(crate) const PLATE_X: f32 = 6.;
+pub(crate) const PLATE_Y: f32 = 7.;
+
+/// Where a two-line heading's ink sits in its box, in points from the box's
+/// top-left corner.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct HeadingInk {
+    pub left: f32,
+    pub right: f32,
+    /// The name's cap top.
+    pub cap_top: f32,
+    /// The second line's baseline, or the name's when there is no second line.
+    pub baseline: f32,
+}
+
+impl HeadingInk {
+    /// A name at `name_px` in the name face over an optional second line at
+    /// `second_px` in the text face; each line's ink is `(left, right)` from
+    /// the box's left edge.
+    pub(crate) fn new(
+        name: (f32, f32),
+        name_px: f32,
+        second: Option<(f32, f32)>,
+        second_px: f32,
+    ) -> Self {
+        let first = line_metrics(name_px, name_font());
+        match second {
+            Some((left, right)) => Self {
+                left: name.0.min(left),
+                right: name.1.max(right),
+                cap_top: first.cap_top,
+                baseline: first.height + line_metrics(second_px, crate::ui::font::TEXT).baseline,
+            },
+            None => Self {
+                left: name.0,
+                right: name.1,
+                cap_top: first.cap_top,
+                baseline: first.baseline,
+            },
+        }
+    }
+}
+
+/// One line of text at the default line height, in points from its top.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct LineMetrics {
+    pub cap_top: f32,
+    pub baseline: f32,
+    pub height: f32,
+}
+
+pub(crate) fn line_metrics(px: f32, font: iced::Font) -> LineMetrics {
+    type Cache = HashMap<(u32, u16), LineMetrics>;
+    thread_local! {
+        static METRICS: RefCell<Cache> = Default::default();
+    }
+    let key = (px.to_bits(), font.weight as u16);
+    if let Some(found) = METRICS.with_borrow(|cache| cache.get(&key).copied()) {
+        return found;
+    }
+    let height = text::LineHeight::default().to_absolute(iced::Pixels(px)).0;
+    let (baseline, cap) = outline_extents("H", px, font)
+        .map_or((px, px * 0.7), |extents| (extents.baseline, extents.top));
+    let found = LineMetrics {
+        cap_top: baseline - cap,
+        baseline,
+        height,
+    };
+    METRICS.with_borrow_mut(|cache| cache.insert(key, found));
+    found
+}
+
+/// The horizontal extent of the text's ink from its layout origin, read
+/// from the glyph outlines.
+pub fn text_ink(s: &str, px: f32, font: iced::Font) -> Option<(f32, f32)> {
+    type InkCache = HashMap<(String, u32, u16), Option<(f32, f32)>>;
+    thread_local! {
+        static INK: RefCell<InkCache> = Default::default();
+    }
+    let key = (s.to_owned(), px.to_bits(), font.weight as u16);
+    if let Some(found) = INK.with_borrow(|cache| cache.get(&key).copied()) {
+        return found;
+    }
+    let found = outline_extents(s, px, font).map(|extents| (extents.left, extents.right));
+    INK.with_borrow_mut(|cache| {
+        if cache.len() >= 512 {
+            cache.clear();
+        }
+        cache.insert(key, found);
+    });
+    found
+}
+
+struct OutlineExtents {
+    left: f32,
+    right: f32,
+    /// Highest point above the baseline.
+    top: f32,
+    /// The baseline, from the top of the line.
+    baseline: f32,
+}
+
+fn outline_extents(s: &str, px: f32, font: iced::Font) -> Option<OutlineExtents> {
+    use iced::advanced::graphics::text::{Paragraph, cosmic_text, font_system};
+    use iced::advanced::text::{self as layout_text, Paragraph as _};
+    let paragraph = Paragraph::with_text(layout_text::Text {
+        content: s,
+        bounds: iced::Size::INFINITE,
+        size: iced::Pixels(px),
+        line_height: Default::default(),
+        font,
+        align_x: Default::default(),
+        align_y: iced::alignment::Vertical::Top,
+        shaping: layout_text::Shaping::Advanced,
+        wrapping: layout_text::Wrapping::None,
+    });
+    let mut swash = cosmic_text::SwashCache::new();
+    let mut system = font_system().write().expect("Write font system");
+    let (mut left, mut right, mut top) = (f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+    let mut baseline = None;
+    for run in paragraph.buffer().layout_runs() {
+        baseline.get_or_insert(run.line_y);
+        for glyph in run.glyphs {
+            let key = glyph.physical((0., 0.), 1.).cache_key;
+            let origin = glyph.x + glyph.x_offset;
+            for command in swash
+                .get_outline_commands(system.raw(), key)
+                .unwrap_or_default()
+            {
+                use cosmic_text::Command;
+                let points = match *command {
+                    Command::MoveTo(p) | Command::LineTo(p) => vec![p],
+                    Command::QuadTo(a, b) => vec![a, b],
+                    Command::CurveTo(a, b, c) => vec![a, b, c],
+                    Command::Close => vec![],
+                };
+                for p in points {
+                    left = left.min(origin + p.x);
+                    right = right.max(origin + p.x);
+                    top = top.max(p.y);
+                }
+            }
+        }
+    }
+    (left <= right).then_some(OutlineExtents {
+        left,
+        right,
+        top,
+        baseline: baseline?,
+    })
+}
+
+/// Where a symbol drawn by [`sf_symbol`] has ink across its square, in
+/// points from the square's left edge.
+pub(crate) fn sf_symbol_ink(
+    sf_name: &'static str,
+    point: f64,
+    side_pt: usize,
+    medium: bool,
+) -> (f32, f32) {
+    #[cfg(target_os = "macos")]
+    if let Some(found) = symbols_macos::sf_symbol_ink(sf_name, point, side_pt, medium) {
+        return found;
+    }
+    let _ = (sf_name, medium);
+    let side = side_pt as f32;
+    let width = point as f32 * 0.5;
+    ((side - width) / 2., (side + width) / 2.)
+}
+
 pub fn accent(theme: &Theme) -> Color {
     crate::ui::Scheme::of(theme).primary
+}
+
+/// A small solid accent badge (the check beside a tool already on the markup
+/// bar): the accent fill and the foreground paired with that same fill, so
+/// the mark keeps at least 4.5:1 in every theme and custom colour.
+pub fn accent_badge(theme: &Theme) -> (Color, Color) {
+    let s = crate::ui::Scheme::of(theme);
+    (s.primary, s.on_primary)
 }
 
 pub fn hover_fill(theme: &Theme) -> Color {
@@ -353,6 +537,26 @@ impl Glyph {
             None => self.fallback_image(scale),
         }
     }
+}
+
+/// The box a window-bar icon's visible strokes fill, in 2× Retina pixels,
+/// counting pixels at least a quarter opaque. Checks compare the drawn icon
+/// with it to prove the icon keeps its own proportions, never stretched.
+pub fn window_ink_size(glyph: Glyph) -> Option<(u32, u32)> {
+    let mask = glyph.mask(BarScale::Windowed)?;
+    let (width, height) = (usize::from(mask[0]), usize::from(mask[1]));
+    let alpha = mask.get(2..2 + width * height)?;
+    let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
+    for (i, &a) in alpha.iter().enumerate() {
+        if a >= 64 {
+            let (x, y) = (i % width, i / width);
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x + 1);
+            y1 = y1.max(y + 1);
+        }
+    }
+    (x1 > x0 && y1 > y0).then(|| ((x1 - x0) as u32, (y1 - y0) as u32))
 }
 
 /// The new-tab or failed-save icon, sized to its ink.
@@ -843,63 +1047,79 @@ impl<M> Widget<M, Theme, iced::Renderer> for Mask {
                 })
                 .clone()
         });
+        // Never stretch the picture to a box of another shape: keep its own
+        // width-to-height ratio at the scale of the side the box honoured,
+        // centred in the box. The Markdown Cursor and Hand buttons are
+        // shorter than their 35 pt window-bar pictures; drawn this way their
+        // ink keeps its natural size and still fits inside the button.
+        let bounds = layout.bounds();
+        let (natural_w, natural_h) = (self.0[0] as f32 / 2., self.0[1] as f32 / 2.);
+        let scale = (bounds.width / natural_w).max(bounds.height / natural_h);
+        let size = Size::new(natural_w * scale, natural_h * scale);
+        let drawn = Rectangle::new(
+            iced::Point::new(
+                bounds.center_x() - size.width / 2.,
+                bounds.center_y() - size.height / 2.,
+            ),
+            size,
+        );
         renderer.draw_image(
             Image::new(handle).opacity(self.1.unwrap_or(style.text_color.a)),
-            layout.bounds(),
+            drawn,
             *viewport,
         );
     }
 }
-pub fn hover<'a, M: 'a>(control: impl Into<Element<'a, M>>, label: String) -> Element<'a, M> {
-    hover_after(control, label, 450)
+/// Popover and menu text (More, Laser Options, Open and similar menus):
+/// section headings and shortcut hints 11 pt, compact option labels 12 pt.
+pub const MENU_HEADING_SIZE: f32 = 11.0;
+pub const MENU_SHORTCUT_SIZE: f32 = 11.0;
+pub const MENU_OPTION_SIZE: f32 = 12.0;
+
+/// How far hover help sits from its control, in points, as drawn.
+pub const TIP_GAP: f32 = 6.0;
+/// The tooltip widget keeps this margin around its card (also its distance
+/// from the window's edges) and adds it to the gap, so the gap it is given
+/// is `TIP_GAP - TIP_MARGIN`.
+const TIP_MARGIN: f32 = 5.0;
+/// How long the pointer rests on a control before its help appears.
+pub const TIP_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// The one hover-help card: the interface library's tooltip, with its 12 pt
+/// type, inverse theme colours, corner radius and padding.
+pub fn tip_card<'a, M: 'a>(label: impl text::IntoFragment<'a>) -> Element<'a, M> {
+    container(crate::ui::font::styled(label, crate::ui::Type::BodySmall))
+        .padding([4, 8])
+        .style(crate::ui::style::tooltip)
+        .into()
 }
 
-pub fn hover_after<'a, M: 'a>(
+/// Hover help on `control` at `position`, used alike by the reading bar,
+/// the text-selection pill and Start.
+pub fn tip_at<'a, M: 'a>(
     control: impl Into<Element<'a, M>>,
-    label: String,
-    millis: u64,
+    label: impl text::IntoFragment<'a>,
+    position: tooltip::Position,
 ) -> Element<'a, M> {
     if crate::ui::component::tooltips_suppressed() {
         return control.into();
     }
-    tooltip(
-        control,
-        container(text(label).size(11))
-            .padding([5, 9])
-            .style(|theme| {
-                container::Style::default()
-                    .background(tone(theme, 0x1c1e21, 0x313338))
-                    .color(Color::from_rgb8(0xf7, 0xf8, 0xf9))
-                    .border(iced::border::rounded(7))
-            }),
-        tooltip::Position::Bottom,
-    )
-    .gap(4)
-    .delay(std::time::Duration::from_millis(millis))
-    .into()
+    tooltip(control, tip_card(label), position)
+        .padding(TIP_MARGIN)
+        .gap(TIP_GAP - TIP_MARGIN)
+        .delay(TIP_DELAY)
+        .into()
+}
+
+/// Hover help below `control`.
+pub fn hover<'a, M: 'a>(
+    control: impl Into<Element<'a, M>>,
+    label: impl text::IntoFragment<'a>,
+) -> Element<'a, M> {
+    tip_at(control, label, tooltip::Position::Bottom)
 }
 #[cfg(target_os = "macos")]
 pub use crate::title_bar_macos::BUTTONS_END as NATIVE_BUTTON_ROOM;
-
-/// Reserve the native buttons, More, and the trailing inset before sizing a panel.
-#[cfg(target_os = "macos")]
-pub fn beside_pdf_bar<'a, M: 'a>(
-    fullscreen: bool,
-    panel: impl Fn() -> Element<'a, M> + 'a,
-) -> Element<'a, M> {
-    let reserve = if fullscreen {
-        BarScale::Windowed.points(crate::ui::component::TOOL_WIDTH) + 4.
-    } else {
-        NATIVE_BUTTON_ROOM + BarScale::Windowed.points(crate::ui::component::TOOL_WIDTH) + 2.
-    };
-    iced::widget::responsive(move |size| {
-        container(panel())
-            .max_width((size.width - reserve).max(0.))
-            .into()
-    })
-    .width(Length::Shrink)
-    .into()
-}
 
 pub fn glyph_button<'a, M: Clone + 'a>(
     glyph: Glyph,
@@ -983,6 +1203,7 @@ pub(crate) fn inert_boxed_glyph<'a, M: 'a>(
         height: tile_height,
         radius: tile_radius,
         outset: None,
+        ink: None,
         heading: None,
         tail: 0.,
         active,
@@ -1104,6 +1325,7 @@ fn reading_glyph<'a, M: Clone + 'a>(
         height: tile_height,
         radius: tile_radius,
         outset: None,
+        ink: None,
         #[cfg(target_os = "macos")]
         heading: None,
         tail,
@@ -1132,7 +1354,7 @@ fn reading_glyph<'a, M: Clone + 'a>(
                 ..Default::default()
             }
         });
-    hover(crate::ui::bound::Bound::new(glyph, button), label)
+    crate::ui::drag_region::no_drag(hover(crate::ui::bound::Bound::new(glyph, button), label))
 }
 
 /// The icon determines the hit bounds; the painted tile may extend past them.
@@ -1147,6 +1369,7 @@ pub(crate) fn find_arrow<'a, M: Clone + 'a>(
         height: scale.points(20.),
         radius: scale.points(7.),
         outset: None,
+        ink: None,
         #[cfg(target_os = "macos")]
         heading: None,
         tail: 0.,
@@ -1179,6 +1402,7 @@ pub(crate) fn title_tile<'a, M: 'a>(
     heading: Element<'a, M>,
     active: bool,
     scale: BarScale,
+    ink: HeadingInk,
 ) -> Element<'a, M> {
     let pointer = std::rc::Rc::new(std::cell::Cell::new(tile::TileState::default()));
     iced::widget::stack![heading, tile::heading_pointer(pointer.clone())]
@@ -1187,6 +1411,7 @@ pub(crate) fn title_tile<'a, M: 'a>(
             height: 0.,
             radius: if scale == BarScale::Standard { 8. } else { 10. },
             outset: Some(iced::Padding::from([3., 6.])),
+            ink: Some(ink),
             heading: Some(pointer),
             tail: 0.,
             active,
@@ -1329,11 +1554,26 @@ pub fn menu_row_style(t: &Theme, status: button::Status, open: bool) -> button::
     }
 }
 
+/// The 1-point edge of the chosen segment in dark mode: the hint colour
+/// blended 70% over the segment well, at least 3:1 against the well. (The
+/// chosen fill alone, a shade off the well, was 1.07:1 and vanished.)
+pub fn chosen_segment_edge(t: &Theme) -> Color {
+    let s = crate::ui::Scheme::of(t);
+    let (hint, well) = (s.hint, s.surface_container_highest);
+    let mix = |a: f32, b: f32| a * 0.7 + b * 0.3;
+    Color::from_rgb(
+        mix(hint.r, well.r),
+        mix(hint.g, well.g),
+        mix(hint.b, well.b),
+    )
+}
+
 pub(crate) fn segment_style(t: &Theme, status: button::Status, chosen: bool) -> button::Style {
     use button::Status::*;
     let s = crate::ui::Scheme::of(t);
     let fill = match (chosen, status) {
         (true, Pressed) => Some(s.pressed),
+        (true, _) if s.dark => Some(s.tool_sel),
         (true, _) => Some(s.menu),
         (false, Pressed) => Some(s.pressed),
         (false, Hovered) => Some(s.hover),
@@ -1348,7 +1588,11 @@ pub(crate) fn segment_style(t: &Theme, status: button::Status, chosen: bool) -> 
         } else {
             s.on_surface_variant
         },
-        border: iced::border::rounded(7),
+        border: if chosen && s.dark {
+            iced::border::rounded(7).width(1).color(chosen_segment_edge(t))
+        } else {
+            iced::border::rounded(7)
+        },
         shadow: if chosen {
             iced::Shadow {
                 color: Color::BLACK.scale_alpha(if s.dark { 0.22 } else { 0.08 }),
@@ -1364,6 +1608,24 @@ pub(crate) fn segment_style(t: &Theme, status: button::Status, chosen: bool) -> 
 
 pub fn menu_fill(t: &Theme) -> Color {
     crate::ui::Scheme::of(t).menu
+}
+
+/// The Rename popover is one card in every format: the menu surface
+/// ([`menu_surface`], 12 pt corners), this padding, this gap between the
+/// name field and the line under it, and this field outline.
+pub const NAME_POPOVER_PADDING: f32 = 12.0;
+pub const NAME_POPOVER_GAP: f32 = 8.0;
+/// The editable name field's accent outline strength (55%).
+pub const NAME_FIELD_BORDER_ALPHA: f32 = 0.55;
+
+/// The Rename field's outline: the accent at 55% while it can be edited,
+/// the faint search outline while the file is being renamed.
+pub fn name_field_border(t: &Theme, editable: bool) -> Color {
+    if editable {
+        accent(t).scale_alpha(NAME_FIELD_BORDER_ALPHA)
+    } else {
+        search_outline(t)
+    }
 }
 
 pub fn menu_surface(t: &Theme) -> container::Style {
@@ -1412,10 +1674,11 @@ pub fn document_tool<'a, M: Clone + 'a>(
             );
         }
     }
-    match action {
+    let tool = match action {
         Some(msg) if selected => component::toggle_tool(icon, name, true, msg),
         msg => component::tool(icon, name, msg),
-    }
+    };
+    crate::ui::drag_region::no_drag(tool)
 }
 
 pub fn document_toolbar<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {

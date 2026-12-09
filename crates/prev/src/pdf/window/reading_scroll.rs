@@ -7,14 +7,17 @@ use iced::time::{Duration, Instant};
 use iced::widget::scrollable;
 use iced::{Color, Element, Event, Length, Point, Rectangle, Size, Theme, Vector, window};
 
-const ZONE: f32 = 14.;
-const ARM: Duration = Duration::from_millis(60);
+/// A pointer this close to the right edge widens a page or sidebar bar, at once.
+const ZONE: f32 = 22.;
+/// A press this close to the right edge takes hold of the bar. Farther in it
+/// still reaches the page, so the wider `ZONE` takes no clicks from it.
+const GRAB: f32 = 14.;
 const EXPAND: Duration = Duration::from_millis(120);
 const RETRACT: Duration = Duration::from_millis(120);
 const HOLD: Duration = Duration::from_millis(90);
 
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) enum Kind {
+pub enum Kind {
     Page,
     Menu,
     Sidebar,
@@ -26,11 +29,14 @@ impl Kind {
             Self::Menu => 3.,
         }
     }
-    fn hit_zone(self) -> f32 {
+    fn hover_zone(self) -> f32 {
         match self {
             Self::Menu => 9.,
             Self::Page | Self::Sidebar => ZONE,
         }
+    }
+    fn grab_zone(self) -> f32 {
+        self.hover_zone().min(GRAB)
     }
     fn rest(self) -> f32 {
         match self {
@@ -40,7 +46,9 @@ impl Kind {
     }
     fn wide(self) -> f32 {
         match self {
-            Self::Page | Self::Sidebar => 7.,
+            // The user, wish #149: "i like the now without crowding the page and
+            // then a for the bigger" -- rest stays 3.5, hovered grows to 9.
+            Self::Page | Self::Sidebar => 9.,
             Self::Menu => 6.,
         }
     }
@@ -177,7 +185,6 @@ struct State {
     offset: f32,
     motion: Motion,
     grabbed: Option<f32>,
-    armed: Option<Instant>,
     focused: bool,
     pointer_left: bool,
 }
@@ -188,7 +195,6 @@ impl Default for State {
             offset: 0.0,
             motion: Motion::default(),
             grabbed: None,
-            armed: None,
             focused: true,
             pointer_left: false,
         }
@@ -199,7 +205,8 @@ struct Rail {
     kind: Kind,
     native_track: Rectangle,
     visual: Rectangle,
-    hit: Rectangle,
+    hover: Rectangle,
+    grab: Rectangle,
     native_x: f32,
     native: f32,
     thumb: f32,
@@ -245,11 +252,10 @@ impl Rail {
             width: ZONE,
             height: vis_height,
         };
-        let hit_width = kind.hit_zone();
-        let hit = Rectangle {
-            x: bounds.x + bounds.width - hit_width,
+        let edge = |width| Rectangle {
+            x: bounds.x + bounds.width - width,
             y: bounds.y,
-            width: hit_width,
+            width,
             height,
         };
         let native_x = bounds.x + bounds.width - kind.margin() - kind.rest() / 2.;
@@ -257,7 +263,8 @@ impl Rail {
             kind,
             native_track,
             visual,
-            hit,
+            hover: edge(kind.hover_zone()),
+            grab: edge(kind.grab_zone()),
             native_x,
             native,
             thumb,
@@ -298,9 +305,37 @@ impl Rail {
     }
 }
 
+/// How strongly the window's ink tints the warm rail behind a page or sidebar
+/// thumb: 11% at rest, 16% widened and 18% while dragged, as in 0.11 (the user,
+/// wish #146: "i liked the scroll bar once again ... can we make it look like
+/// that"). Menus draw no rail at rest and 11% widened.
+pub fn rail_strength(kind: Kind, widened: f32, dragged: bool) -> f32 {
+    match kind {
+        Kind::Page | Kind::Sidebar => {
+            0.11 + 0.05 * widened + if dragged { 0.02 } else { 0. }
+        }
+        Kind::Menu => 0.11 * widened,
+    }
+}
+
+/// The rail's colour. A page or sidebar rail is solid: the window's chrome
+/// tinted by `rail_strength`, so the thumb keeps the same contrast whether a
+/// white page, a dark picture or the grey gutter lies under the bar. A menu
+/// rail stays a see-through tint over the menu.
+pub fn rail(theme: &Theme, kind: Kind, widened: f32, dragged: bool) -> Color {
+    let scheme = crate::ui::Scheme::of(theme);
+    let ink = crate::ui::reading::ink(theme);
+    let strength = rail_strength(kind, widened, dragged);
+    match kind {
+        Kind::Page | Kind::Sidebar => crate::ui::blend(scheme.chrome, ink, strength),
+        Kind::Menu => ink.scale_alpha(strength),
+    }
+}
+
 /// Softest resting thumb alpha in `[0.72, 0.80, 0.88, 1.0]` whose blended
 /// colour over the 0.11 rail clears WCAG 3.0:1 on both `chrome` and
-/// `surface_container_low`.
+/// `surface_container_low`. These are 0.11's values, the look in the user's
+/// screenshot for wish #146 (a soft coral thumb in a warm rail).
 pub fn rest_alpha(theme: &Theme) -> f32 {
     let scheme = crate::ui::Scheme::of(theme);
     let ink = crate::ui::reading::ink(theme);
@@ -323,6 +358,77 @@ pub fn rest_alpha(theme: &Theme) -> f32 {
         }
     }
     1.0
+}
+
+/// The widened (hovered or dragged) page or sidebar thumb: the softest alpha,
+/// no softer than at rest, in `[rest, 0.80, 0.88, 1.0]` whose colour on the
+/// widened and dragged rails reaches WCAG 3.0:1 against that rail (the colour
+/// right beside it), and in dark mode also against white paper zoomed under
+/// the bar. It stays in the resting thumb's warm coral family instead of
+/// darkening to the full accent (the user, wish #146: "currently when expanded it
+/// it dark and i want it a nice warm like this").
+pub fn wide_alpha(theme: &Theme) -> f32 {
+    use crate::ui::scheme::contrast_ratio;
+    let dark = crate::ui::Scheme::of(theme).dark;
+    let accent = crate::ui::reading::accent(theme);
+    let rest = rest_alpha(theme);
+    [rest, 0.80, 0.88, 1.0]
+        .into_iter()
+        .filter(|&alpha| alpha >= rest)
+        .find(|&alpha| {
+            [false, true].into_iter().all(|dragged| {
+                let under = rail(theme, Kind::Page, 1., dragged);
+                let thumb = crate::ui::blend(under, accent, alpha);
+                contrast_ratio(thumb, under) >= 3.0
+                    && (!dark || contrast_ratio(thumb, Color::WHITE) >= 3.0)
+            })
+        })
+        .unwrap_or(1.0)
+}
+
+/// The thumb's alpha over its rail at widening `t` in `[0, 1]`.
+pub fn thumb_alpha(theme: &Theme, kind: Kind, widened: f32, dragged: bool) -> f32 {
+    let t = if dragged { 1. } else { widened.clamp(0., 1.) };
+    match kind {
+        Kind::Page | Kind::Sidebar => {
+            let rest = rest_alpha(theme);
+            rest + (wide_alpha(theme) - rest) * t
+        }
+        // Menus keep their own slim bar: a light coral thumb at rest that
+        // turns full coral when widened (wish #136).
+        Kind::Menu => {
+            let rest = if crate::ui::Scheme::of(theme).dark {
+                0.60
+            } else {
+                0.55
+            };
+            rest + (1. - rest) * t
+        }
+    }
+}
+
+/// Width of the dark-mode outline around a widened page or sidebar thumb:
+/// one physical pixel on 2× (Retina) screens.
+pub const OUTLINE: f32 = 0.5;
+
+/// A dark-mode outline in the window's chrome colour, drawn only if the warm
+/// widened thumb could not reach 3:1 against white paper on its own. With the
+/// solid rail and `wide_alpha` that never happens in Cove, System or the
+/// custom colours the tests try, so no outline is drawn; this stays as a
+/// safety net for an unusual custom colour.
+pub fn thumb_outline(theme: &Theme, kind: Kind, widened: f32, dragged: bool) -> Option<Color> {
+    let scheme = crate::ui::Scheme::of(theme);
+    if !scheme.dark || kind == Kind::Menu || !(widened > 0. || dragged) {
+        return None;
+    }
+    let under = rail(theme, kind, widened, dragged);
+    let thumb = crate::ui::blend(
+        under,
+        crate::ui::reading::accent(theme),
+        thumb_alpha(theme, kind, widened, dragged),
+    );
+    (crate::ui::scheme::contrast_ratio(thumb, Color::WHITE) < 3.0)
+        .then(|| Color { a: 1., ..scheme.chrome })
 }
 
 impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
@@ -389,7 +495,6 @@ impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
             Event::Window(window::Event::Unfocused) => {
                 state.focused = false;
                 state.grabbed = None;
-                state.armed = None;
                 immediate = true;
             }
             Event::Window(window::Event::Focused) => {
@@ -397,7 +502,6 @@ impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
             }
             Event::Mouse(mouse::Event::CursorLeft) => {
                 state.pointer_left = true;
-                state.armed = None;
                 immediate = true;
             }
             Event::Mouse(
@@ -409,15 +513,16 @@ impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
             }
             _ => {}
         }
-        let over = state.focused
-            && !state.pointer_left
-            && rail.as_ref().is_some_and(|g| cursor.is_over(g.hit));
+        let listening = state.focused && !state.pointer_left;
+        let over = listening && rail.as_ref().is_some_and(|g| cursor.is_over(g.hover));
         let mut input = cursor;
         if let Some(g) = &rail
             && let Some(p) = cursor.position()
         {
             match event {
-                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if over => {
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+                    if listening && cursor.is_over(g.grab) =>
+                {
                     let within = (p.y - g.position) / g.thumb;
                     let grab = if (0. ..=1.).contains(&within) {
                         within
@@ -442,21 +547,7 @@ impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
         ) {
             released_drag = state.grabbed.take().is_some();
         }
-        let mut arm_deadline = None;
-        let hover_engaged = if over {
-            let started = *state.armed.get_or_insert(now);
-            let ready_at = started + ARM;
-            if now >= ready_at {
-                true
-            } else {
-                arm_deadline = Some(ready_at);
-                false
-            }
-        } else {
-            state.armed = None;
-            false
-        };
-        let engaged = state.grabbed.is_some() || hover_engaged;
+        let engaged = state.grabbed.is_some() || over;
         let previous = state.motion.value;
         state.motion.advance(
             now,
@@ -467,12 +558,7 @@ impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
         );
         if state.motion.since.is_some() || previous != state.motion.value {
             shell.request_redraw();
-        } else if let Some(deadline) = match (state.motion.leave, arm_deadline) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        } {
+        } else if let Some(deadline) = state.motion.leave {
             shell.request_redraw_at(deadline);
         }
         let child = self.child.as_widget_mut();
@@ -521,33 +607,30 @@ impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
             ..Default::default()
         };
         r.with_layer(clip, |r| {
-            let ink = crate::ui::reading::ink(theme);
-            let rail_alpha = match self.kind {
-                Kind::Page => {
-                    0.11 + 0.05 * t + if state.grabbed.is_some() { 0.02 } else { 0. }
-                }
-                Kind::Menu | Kind::Sidebar => 0.11 * t,
-            };
-            if rail_alpha > 0. {
-                r.fill_quad(quad(track), ink.scale_alpha(rail_alpha));
+            let dragged = state.grabbed.is_some();
+            let under = rail(theme, self.kind, t, dragged);
+            if under.a > 0. {
+                r.fill_quad(quad(track), under);
             }
+            let accent = crate::ui::reading::accent(theme);
+            let alpha = thumb_alpha(theme, self.kind, t, dragged);
+            // Page and sidebar thumbs are the coral blended onto their solid
+            // rail, so what shows is exactly the measured colour.
             let thumb: iced::Background = match self.kind {
-                Kind::Page | Kind::Menu => {
-                    let base = rest_alpha(theme);
-                    let alpha = base + (1. - base) * t;
-                    crate::ui::reading::accent(theme).scale_alpha(alpha).into()
-                }
-                Kind::Sidebar => {
-                    let scheme = crate::ui::Scheme::of(theme);
-                    let alpha = if state.grabbed.is_some() {
-                        0.70
-                    } else {
-                        0.35 + 0.20 * t
-                    };
-                    crate::ui::faded(scheme.on_surface_variant, alpha).into()
-                }
+                Kind::Page | Kind::Sidebar => crate::ui::blend(under, accent, alpha).into(),
+                Kind::Menu => accent.scale_alpha(alpha).into(),
             };
-            r.fill_quad(quad(thumb_rect), thumb);
+            let mut thumb_quad = quad(thumb_rect);
+            if let Some(color) = thumb_outline(theme, self.kind, t, state.grabbed.is_some()) {
+                // iced draws a quad's border inside its bounds, so the
+                // outline stays within the thumb's rounded shape.
+                thumb_quad.border = iced::Border {
+                    color,
+                    width: OUTLINE,
+                    radius: radius.into(),
+                };
+            }
+            r.fill_quad(thumb_quad, thumb);
         });
     }
     fn mouse_interaction(
@@ -699,22 +782,19 @@ mod tests {
             let now = Instant::now();
             let redraw = |t| Event::Window(window::Event::RedrawRequested(t));
 
-            // Arming starts at `now` and stays at 0 until ARM (60 ms) elapses.
+            // Widening starts the moment the pointer is in the zone and eases
+            // over EXPAND (Wish #136: no wait).
             assert_eq!(send(&mut widget, &mut tree, redraw(now), edge), (0., 0.));
-            assert_eq!(
-                send(&mut widget, &mut tree, redraw(now + ARM), edge),
-                (0., 0.)
-            );
             let (offset, partial) = send(
                 &mut widget,
                 &mut tree,
-                redraw(now + ARM + Duration::from_millis(60)),
+                redraw(now + Duration::from_millis(60)),
                 edge,
             );
             assert_eq!(offset, 0.);
             assert!(partial > 0.5 && partial < 1., "partial={partial}");
             assert_eq!(
-                send(&mut widget, &mut tree, redraw(now + ARM + EXPAND), edge),
+                send(&mut widget, &mut tree, redraw(now + EXPAND), edge),
                 (0., 1.)
             );
             assert_eq!(Rail::from_layout(layout, 0., kind).unwrap().thumb, 32.);
@@ -773,12 +853,11 @@ mod tests {
             // and never snap back to 1.0 until focus returns.
             let t_hover = deadline + RETRACT + Duration::from_millis(50);
             send(&mut widget, &mut tree, redraw(t_hover), edge);
-            send(&mut widget, &mut tree, redraw(t_hover + ARM), edge);
             assert_eq!(
-                send(&mut widget, &mut tree, redraw(t_hover + ARM + EXPAND), edge).1,
+                send(&mut widget, &mut tree, redraw(t_hover + EXPAND), edge).1,
                 1.
             );
-            let t_unfocus = t_hover + ARM + EXPAND + Duration::from_millis(20);
+            let t_unfocus = t_hover + EXPAND + Duration::from_millis(20);
             send(
                 &mut widget,
                 &mut tree,
@@ -807,7 +886,7 @@ mod tests {
                 0.,
                 "scrollbar must finish retracting to rest width while unfocused"
             );
-            // Focus returning with pointer still on edge arms and expands smoothly again.
+            // Focus returning with pointer still on edge expands smoothly again.
             send(
                 &mut widget,
                 &mut tree,
@@ -816,15 +895,8 @@ mod tests {
             );
             let t_refocus = t_unfocus + RETRACT + Duration::from_millis(40);
             send(&mut widget, &mut tree, redraw(t_refocus), edge);
-            send(&mut widget, &mut tree, redraw(t_refocus + ARM), edge);
             assert_eq!(
-                send(
-                    &mut widget,
-                    &mut tree,
-                    redraw(t_refocus + ARM + EXPAND),
-                    edge
-                )
-                .1,
+                send(&mut widget, &mut tree, redraw(t_refocus + EXPAND), edge).1,
                 1.
             );
             assert_eq!(bounds, layout.bounds());
@@ -832,7 +904,7 @@ mod tests {
     }
 
     #[test]
-    fn wish_132_arming_brush_partial_leave_cursor_left_geometry_and_drag_extents() {
+    fn wish_132_brush_partial_leave_cursor_left_geometry_and_drag_extents() {
         let renderer = test_renderer();
         let native = scrollable(space().width(180).height(3000.))
             .width(200)
@@ -871,25 +943,22 @@ mod tests {
             (state.offset, state.motion.value, state.motion.leave)
         };
 
-        // (a) 40 ms brush past the hit zone: value stays 0 and no leave deadline is set.
+        // (a) A 40 ms brush past the zone widens a little, then retracts with
+        // no hold.
         let t0 = Instant::now();
         assert_eq!(send(&mut widget, &mut tree, redraw(t0), edge).1, 0.);
+        let brushed = send(
+            &mut widget,
+            &mut tree,
+            redraw(t0 + Duration::from_millis(40)),
+            edge,
+        )
+        .1;
+        assert!(brushed > 0. && brushed < 1., "brushed={brushed}");
+        let gone = t0 + Duration::from_millis(41);
+        assert_eq!(send(&mut widget, &mut tree, redraw(gone), outside).2, None);
         assert_eq!(
-            send(
-                &mut widget,
-                &mut tree,
-                redraw(t0 + Duration::from_millis(40)),
-                outside
-            ),
-            (0., 0., None)
-        );
-        assert_eq!(
-            send(
-                &mut widget,
-                &mut tree,
-                redraw(t0 + Duration::from_millis(120)),
-                outside
-            ),
+            send(&mut widget, &mut tree, redraw(gone + RETRACT), outside),
             (0., 0., None)
         );
 
@@ -897,7 +966,6 @@ mod tests {
         // and reaches 0 by +RETRACT.
         let t1 = t0 + Duration::from_millis(200);
         send(&mut widget, &mut tree, redraw(t1), edge);
-        send(&mut widget, &mut tree, redraw(t1 + ARM), edge);
         let (_, partial, _) = send(
             &mut widget,
             &mut tree,
@@ -919,12 +987,11 @@ mod tests {
         // (c) CursorLeft while fully wide: retracts to 0 by +RETRACT with no hold.
         let t2 = leave_at + RETRACT + Duration::from_millis(50);
         send(&mut widget, &mut tree, redraw(t2), edge);
-        send(&mut widget, &mut tree, redraw(t2 + ARM), edge);
         assert_eq!(
-            send(&mut widget, &mut tree, redraw(t2 + ARM + EXPAND), edge).1,
+            send(&mut widget, &mut tree, redraw(t2 + EXPAND), edge).1,
             1.
         );
-        let left_at = t2 + ARM + EXPAND + Duration::from_millis(10);
+        let left_at = t2 + EXPAND + Duration::from_millis(10);
         send(
             &mut widget,
             &mut tree,
@@ -951,8 +1018,8 @@ mod tests {
         assert!((rad0 - 1.75).abs() < 1e-3);
         assert!((track0.x + track0.width - (bounds.x + bounds.width - 4.5)).abs() < 1e-3);
         let (track1, _, rad1) = rail_top.geometry(1.);
-        assert!((track1.width - 7.).abs() < 1e-3);
-        assert!((rad1 - 3.5).abs() < 1e-3);
+        assert!((track1.width - 9.).abs() < 1e-3);
+        assert!((rad1 - 4.5).abs() < 1e-3);
         assert!((track1.x + track1.width - (bounds.x + bounds.width - 4.5)).abs() < 1e-3);
 
         let max_offset = 3000. - 300.;
@@ -1012,4 +1079,155 @@ mod tests {
             Cursor::Available(top_grab),
         );
     }
+
+    #[test]
+    fn wish_136_the_pointer_widens_the_bar_from_22_points_and_presses_there_reach_the_page() {
+        use iced::widget::mouse_area;
+        let renderer = test_renderer();
+        // (kind, widens at this distance from the edge, not at this one)
+        for (kind, near, far) in [
+            (Kind::Page, 21.5, 23.),
+            (Kind::Sidebar, 21.5, 23.),
+            (Kind::Menu, 8.5, 10.),
+        ] {
+            let content = mouse_area(space().width(Length::Fill).height(3000.)).on_press("page");
+            let native = scrollable(content)
+                .width(200)
+                .height(300)
+                .direction(scrollable::Direction::Vertical(kind.native()));
+            let mut widget = ReadingScroll::<&str> {
+                child: native.into(),
+                kind,
+            };
+            let mut tree = Tree::new(&widget as &dyn Widget<&str, Theme, iced::Renderer>);
+            let node = widget.layout(
+                &mut tree,
+                &renderer,
+                &layout::Limits::new(Size::ZERO, Size::new(200., 300.)),
+            );
+            let layout = Layout::new(&node);
+            let bounds = layout.bounds();
+            let mut send = |event: Event, from_edge: f32| {
+                let mut messages = Vec::new();
+                widget.update(
+                    &mut tree,
+                    &event,
+                    layout,
+                    Cursor::Available(Point::new(bounds.width - from_edge, 150.)),
+                    &renderer,
+                    &mut clipboard::Null,
+                    &mut Shell::new(&mut messages),
+                    &bounds,
+                );
+                let state = tree.state.downcast_ref::<State>();
+                (
+                    state.motion.value,
+                    state.grabbed.is_some(),
+                    state.offset,
+                    messages,
+                )
+            };
+            let redraw = |t| Event::Window(window::Event::RedrawRequested(t));
+            let press = Event::Mouse(MouseEvent::ButtonPressed(mouse::Button::Left));
+            let release = Event::Mouse(MouseEvent::ButtonReleased(mouse::Button::Left));
+
+            let t0 = Instant::now();
+            send(redraw(t0), far);
+            assert_eq!(send(redraw(t0 + EXPAND), far).0, 0., "{far} must not widen");
+            let t1 = t0 + EXPAND + Duration::from_millis(20);
+            send(redraw(t1), near);
+            let first_frame = send(redraw(t1 + Duration::from_millis(8)), near).0;
+            assert!(first_frame > 0., "{near} must widen on the next frame");
+            assert_eq!(send(redraw(t1 + EXPAND), near).0, 1.);
+
+            if kind == Kind::Menu {
+                continue;
+            }
+            // Widened or not, a press farther in than the old 14 points is the
+            // page's: it neither takes hold of the bar nor scrolls.
+            for from_edge in [21.5, 18., 14.5] {
+                let (_, grabbed, offset, messages) = send(press.clone(), from_edge);
+                assert!(
+                    !grabbed && offset == 0.,
+                    "{from_edge}: the bar took the press"
+                );
+                assert_eq!(messages, ["page"], "{from_edge}");
+                send(release.clone(), from_edge);
+            }
+            // On the drawn rail and out to the edge, the bar takes it as before.
+            let rail = Rail::from_layout(layout, 0., kind).unwrap();
+            assert!(
+                rail.geometry(1.).0.x >= rail.grab.x,
+                "the rail is grabbable"
+            );
+            for from_edge in [13.5, 7., 1.] {
+                let (_, grabbed, offset, messages) = send(press.clone(), from_edge);
+                assert!(
+                    grabbed && offset > 0.,
+                    "{from_edge}: grabbed={grabbed} {offset}"
+                );
+                assert!(messages.is_empty(), "{from_edge}: {messages:?}");
+                send(release.clone(), from_edge);
+            }
+        }
+    }
+
+    /// Wish #149, the user: "i like the now without crowding the page and then a
+    /// for the bigger". He picked, from real-size pictures, today's resting
+    /// bar ("now") and the 9-point hovered bar ("a for the bigger"). This pins
+    /// both widths, the margin from the window edge, the hover and grab
+    /// zones, and the light and dark Cove colours of rail and thumb as they
+    /// were when he chose them.
+    #[test]
+    fn wish_149_pins_the_resting_bar_and_the_9_point_hovered_bar() {
+        for kind in [Kind::Page, Kind::Sidebar] {
+            assert_eq!(kind.rest(), 3.5, "rest stays as it is now");
+            assert_eq!(kind.wide(), 9., "hovered grows to 9 pt");
+            assert_eq!(kind.margin(), 4.5, "margin from the window edge");
+            assert_eq!(kind.hover_zone(), 22.);
+            assert_eq!(kind.grab_zone(), 14.);
+        }
+        assert_eq!(
+            (Kind::Menu.rest(), Kind::Menu.wide()),
+            (3., 6.),
+            "menus keep their own slim bar"
+        );
+        // The widest bar still sits inside the grab zone, so every point of it
+        // takes a press.
+        assert!(Kind::Page.margin() + Kind::Page.wide() <= Kind::Page.grab_zone());
+
+        let rgba = |c: Color| c.into_rgba8();
+        let mut seen = Vec::new();
+        for dark in [false, true] {
+            let theme =
+                crate::ui::scheme::theme("Cove".into(), crate::ui::scheme::COVE_SEED, dark, true);
+            let accent = crate::ui::reading::accent(&theme);
+            for kind in [Kind::Page, Kind::Sidebar] {
+                let rest_rail = rail(&theme, kind, 0., false);
+                let wide_rail = rail(&theme, kind, 1., false);
+                let rest_thumb =
+                    crate::ui::blend(rest_rail, accent, thumb_alpha(&theme, kind, 0., false));
+                let wide_thumb =
+                    crate::ui::blend(wide_rail, accent, thumb_alpha(&theme, kind, 1., false));
+                seen.push((
+                    dark,
+                    rgba(rest_rail),
+                    rgba(rest_thumb),
+                    rgba(wide_rail),
+                    rgba(wide_thumb),
+                ));
+            }
+        }
+        assert_eq!(seen, PINNED_149);
+    }
+
+    #[rustfmt::skip]
+    // (dark, resting rail, resting thumb, hovered rail, hovered thumb) for
+    // the page bar, then the sidebar bar, in light and dark Cove.
+    const PINNED_149: [(bool, [u8; 4], [u8; 4], [u8; 4], [u8; 4]); 4] = [
+        (false, [229, 224, 218, 255], [179, 110, 88, 255], [221, 216, 210, 255], [172, 95, 72, 255]),
+        (false, [229, 224, 218, 255], [179, 110, 88, 255], [221, 216, 210, 255], [172, 95, 72, 255]),
+        (true, [53, 50, 47, 255], [189, 115, 92, 255], [61, 57, 54, 255], [191, 117, 94, 255]),
+        (true, [53, 50, 47, 255], [189, 115, 92, 255], [61, 57, 54, 255], [191, 117, 94, 255]),
+    ];
 }

@@ -511,6 +511,7 @@ settings-animations-note = Glidende linjer og paneler, voksende dialoger og fjed
 settings-animations-reduced = Slået fra, mens systemet beder om reduceret bevægelse.
 settings-recent-previews = Vis forhåndsvisninger af seneste filer
 settings-recent-previews-note = Et lille billede af hver seneste PDF eller billede i startvinduet, lavet af en separat, låst hjælper. Slået fra viser rækkerne deres types felt, og ingen seneste fil bliver læst.
+settings-tone-light-only = Used in light mode.
 settings-corner-radius = Hjørneradius
 settings-corner-radius-note = Til dialoger og den svævende værktøjslinje.
 # $radius is a whole number of pixels.
@@ -1013,6 +1014,7 @@ app-start-kind-photos = Photos
 app-start-kind-markdown = Markdown
 app-start-type-pdf = PDF
 app-start-type-photo = Photo
+app-start-type-svg = SVG
 app-start-type-markdown = Markdown
 app-start-type-other = File
 app-start-drop-cue = Drop files anywhere to open

@@ -149,7 +149,13 @@ fn cove_05_pkg_b_titled_note_can_be_deleted_in_place_and_undone() {
     let mut app = cove_05_pkg_a::notes();
     title_note(&mut app);
     assert!(label_bounds(&mut app, "Hepcidin question: check part (b)").is_some());
-    assert!(label_bounds(&mut app, "Clear All…").is_some());
+    // Premium pass B: Delete All lives in the Markup Actions menu, not on view.
+    assert!(label_bounds(&mut app, "Clear All…").is_none());
+    assert!(
+        laid_out_labels(&mut app)
+            .iter()
+            .any(|(text, _)| text.starts_with("All Markup ("))
+    );
     let view = app.pdf().viewer().unwrap().view;
     send(&mut app, Pdf::DeleteNote(0, "note-a".into()));
     finish(&mut app);

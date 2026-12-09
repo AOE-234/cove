@@ -486,6 +486,7 @@ settings-animations-note = バーやパネルのスライド、ダイアログ�
 settings-animations-reduced = システムで動きを減らす設定がオンのあいだはオフになります。
 settings-recent-previews = 最近使ったファイルのプレビューを表示
 settings-recent-previews-note = スタートウインドウに、最近使った PDF や画像の小さな画像を表示します。別の制限付きヘルパーが作成します。オフのときは種類のタイルだけを表示し、最近使ったファイルは読み込みません。
+settings-tone-light-only = Used in light mode.
 settings-corner-radius = 角の半径
 settings-corner-radius-note = ダイアログとフローティングツールバーに適用されます。
 # $radius is a whole number of pixels.
@@ -984,6 +985,7 @@ app-start-kind-photos = Photos
 app-start-kind-markdown = Markdown
 app-start-type-pdf = PDF
 app-start-type-photo = Photo
+app-start-type-svg = SVG
 app-start-type-markdown = Markdown
 app-start-type-other = File
 app-start-drop-cue = Drop files anywhere to open

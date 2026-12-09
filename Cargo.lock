@@ -4399,6 +4399,7 @@ dependencies = [
  "prev-image",
  "prev-pdf",
  "prev-store",
+ "pulldown-cmark",
  "raw-window-handle",
  "resvg",
  "rfd",
@@ -4473,6 +4474,7 @@ dependencies = [
 name = "prev-pdf"
 version = "2.4.2"
 dependencies = [
+ "chrono",
  "futures",
  "futures-channel",
  "image",

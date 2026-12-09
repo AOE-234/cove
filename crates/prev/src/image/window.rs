@@ -72,7 +72,8 @@ pub enum Source {
 
 /// The image a window shows, as agents read it.
 pub struct ShownImage {
-    /// Its place among the window's images, from 0.
+    /// Its place in the window's "1 of N" order, from 0, the numbering
+    /// `index_at` takes.
     pub index: usize,
     pub count: usize,
     pub width: u32,
@@ -160,6 +161,8 @@ pub struct LoadedImage {
     /// Perceived brightness (`0.0..=1.0`) of an SVG's ink for automatic
     /// backdrop contrast and JPEG matte choice.
     svg_ink_luminance: Option<f32>,
+    /// The SVG covers its own canvas with an opaque background.
+    svg_paints_background: bool,
     thumbnail: Handle,
     /// A downscaled copy made from `full` with the decode, and its level.
     reduced: Option<(u32, Handle)>,
@@ -327,6 +330,9 @@ struct Item {
     markup: Option<Markup>,
     /// The markup's page is being made.
     markup_starting: bool,
+    /// Making the markup has taken longer than [`markup::SLOW`], so the bar
+    /// says the photo is being prepared.
+    markup_slow: bool,
     /// What to do once the markup opens.
     on_open: Option<dnd::OnOpen>,
     /// The Mac photo engine's copy, shown while the image decodes.
@@ -349,7 +355,8 @@ struct Item {
     /// unloaded thumbnail for a bound filmstrip edit.
     known_revision: Option<editor::Revision>,
     /// Explicitly opened or visited by the user (unvisited folder siblings
-    /// stay out of already-open lookups and session restore).
+    /// stay out of already-open lookups and session restore); cleared when
+    /// the picture is moved to Trash.
     visited: bool,
 }
 
@@ -430,6 +437,8 @@ pub enum Message {
     ToggleFloatingBars,
     /// Opens the settings window; the app handles it.
     OpenSettings,
+    /// The More menu's Start Screen row; the app shows Start.
+    StartScreen,
     /// The toolbar's open button; the app shows the file dialog.
     Open,
     /// The toolbar's full screen and close buttons, where the window
@@ -577,6 +586,9 @@ pub enum Message {
     Undo,
     Redo,
     MarkupMade(usize, f32, Result<PathBuf, String>),
+    /// [`markup::SLOW`] after Markup was turned on for the image at this
+    /// index: if it is still being prepared, the bar says so.
+    MarkupSlow(usize),
     Markup(usize, pdf_window::Message),
     MarkupExported(usize, u64, Option<u64>, Result<PathBuf, String>),
     Close(CloseChoice),
@@ -876,7 +888,13 @@ fn load(path: &Path, source: Source) -> Result<LoadedImage, String> {
             let (width, height) = svg.size();
             let scale = THUMBNAIL_SIZE as f32 / width.max(height).max(1.0);
             let thumbnail = svg.render(scale).map_err(|error| error.describe())?;
-            let svg_ink_luminance = svg.average_ink_luminance();
+            // The brightness stays whole: export reads it to pick a JPEG
+            // background that keeps see-through shapes visible. Only the
+            // viewer backdrop also weighs whether the drawing paints its own
+            // opaque background (see `ImageWindow::backdrop`).
+            let ink = svg.ink();
+            let svg_paints_background = ink.is_some_and(|ink| ink.paints_own_background());
+            let svg_ink_luminance = ink.map(|ink| ink.luminance);
             Ok(LoadedImage {
                 width: width.round().max(1.0) as u32,
                 height: height.round().max(1.0) as u32,
@@ -886,6 +904,7 @@ fn load(path: &Path, source: Source) -> Result<LoadedImage, String> {
                 svg: Some(svg),
                 svg_source,
                 svg_ink_luminance,
+                svg_paints_background,
                 reduced: None,
                 transparent: true,
                 revision: Some(editor::Revision::new(identity)),
@@ -933,6 +952,7 @@ fn loaded_raster(decoded: prev_image::decode::Decoded) -> LoadedImage {
         svg: None,
         svg_source: None,
         svg_ink_luminance: None,
+        svg_paints_background: false,
         thumbnail,
         reduced: None,
         transparent,
@@ -1155,6 +1175,22 @@ impl ImageWindow {
         self.laser.active
     }
 
+    /// True while a modal sheet, export dialog, or popover owns pointer input
+    /// and the top bar must not initiate window moves.
+    pub fn blocks_title_bar_drag(&self) -> bool {
+        self.unsaved_prompt
+            || self.close_prompt
+            || self.export_choice.is_some()
+            || self.export_menu
+            || self.overflow_open
+            || self.laser.options_open
+            || self.chrome.name.is_some()
+            || self.chrome.revert.is_some()
+            || self.chrome.context.is_some()
+            || self.chrome.filmstrip_context.is_some()
+            || self.markup().is_some_and(|m| m.window.blocks_title_bar_drag())
+    }
+
     pub fn laser_wants_frames(&self) -> bool {
         self.laser.wants_frames()
     }
@@ -1367,7 +1403,7 @@ impl ImageWindow {
 
     /// Paths explicitly opened or visited by the user, excluding unvisited
     /// folder-discovered siblings so speculative neighbors stay out of
-    /// already-open lookups and session restore.
+    /// already-open lookups and session restore, and pictures moved to Trash.
     pub fn opened_paths(&self) -> impl Iterator<Item = &Path> {
         self.items
             .iter()
@@ -1405,8 +1441,35 @@ impl ImageWindow {
         self.select(self.order[position])
     }
 
+    /// The paths in the order the window shows them (its "1 of N" order),
+    /// which after folder discovery is not the order of `Message::Select`'s
+    /// item numbers: use `index_of` or `index_at` to get one of those.
     pub fn paths(&self) -> impl Iterator<Item = &Path> {
         self.order.iter().map(|&index| self.items[index].path.as_path())
+    }
+
+    /// The item number `Message::Select` takes for `path`, matched by its
+    /// spelling first, then by the file it names. Only pictures still in
+    /// the window count: one moved to Trash keeps its item but is gone.
+    pub fn index_of(&self, path: &Path) -> Option<usize> {
+        let live = || self.order.iter().copied();
+        live()
+            .find(|&index| self.items[index].path == path)
+            .or_else(|| {
+                let file = prev_store::paths::canonical(path);
+                live().find(|&index| prev_store::paths::canonical(&self.items[index].path) == file)
+            })
+    }
+
+    /// The item number `Message::Select` takes for the picture shown at
+    /// `position` (0 is "1 of N").
+    pub fn index_at(&self, position: usize) -> Option<usize> {
+        self.order.get(position).copied()
+    }
+
+    /// The path of item number `index`, as `Message::Loaded` numbers items.
+    pub fn item_path(&self, index: usize) -> Option<&Path> {
+        self.items.get(index).map(|item| item.path.as_path())
     }
 
     /// The image shown, for agents: where it is in the window, its size,
@@ -1433,7 +1496,7 @@ impl ImageWindow {
             Pixels::Svg(_) => (shown.image.width, shown.image.height),
         };
         Some(ShownImage {
-            index: self.current,
+            index: self.photo_position_of(self.current)?,
             count: self.order.len(),
             width,
             height,
@@ -1968,6 +2031,7 @@ impl ImageWindow {
             Message::OpenReadingAssistant => Task::none(),
             Message::ToggleFloatingBars
             | Message::OpenSettings
+            | Message::StartScreen
             | Message::Open
             | Message::ToggleFullscreen
             | Message::CloseWindow
@@ -2430,6 +2494,14 @@ impl ImageWindow {
                 }
             }
             Message::MarkupMade(index, scale, result) => self.markup_made(index, scale, result),
+            Message::MarkupSlow(index) => {
+                if let Some(item) = self.items.get_mut(index)
+                    && markup::preparing(item)
+                {
+                    item.markup_slow = true;
+                }
+                Task::none()
+            }
             Message::Markup(index, message) => self.markup_message(index, message),
             Message::MarkupExported(index, edits, generation, result) => {
                 self.markup_exported(index, edits, generation, result)
@@ -3075,7 +3147,12 @@ impl ImageWindow {
         if self.chrome.rename_target.is_some() {
             return Task::none();
         }
-        if index >= self.items.len() || index == self.current {
+        // A picture moved to Trash keeps its item but has left the window;
+        // choosing it again would leave nothing to show.
+        if index >= self.items.len()
+            || index == self.current
+            || self.photo_position_of(index).is_none()
+        {
             return Task::none();
         }
         // Hold the outgoing sharp frame across a cold step so rapid flipping
@@ -4518,6 +4595,9 @@ impl ImageWindow {
             .position(|&i| i == index)
             .unwrap_or(0);
         self.order.retain(|&i| i != index);
+        // Gone from the window, so it no longer claims the file: put back
+        // from the Trash, the file opens afresh (`opened_paths`).
+        self.items[index].visited = false;
         self.items[index].state = ItemState::Waiting;
         self.items[index].thumbnail = None;
         self.items[index].fitted = None;
@@ -4821,6 +4901,9 @@ impl ImageWindow {
                 strip,
             );
         }
+        // While a large photo is still being made ready for Markup, its bar
+        // shows a spinner and "Preparing photo…" where the tools will be.
+        let preparing = self.markup_preparing_shown().then(markup::preparing_bar);
         let primary_canvas: Element<'_, Message> =
             match &self.items[self.current].state {
                 ItemState::Failed(error) => component::empty_state(
@@ -5055,7 +5138,7 @@ impl ImageWindow {
         } else {
             primary_canvas
         };
-        self.frame_view(canvas, None, space().into(), side, strip)
+        self.frame_view(canvas, preparing, space().into(), side, strip)
     }
 
     pub fn tab_strip_visible(&self) -> bool {
@@ -5110,7 +5193,7 @@ impl ImageWindow {
         let canvas = if self.laser.active {
             let stacked: Element<'_, Message> = iced::widget::stack![
                 canvas,
-                pdf_window::laser::overlay(&self.laser, laser_paused).map(Message::Laser),
+                pdf_window::laser::overlay_with_pinch_zoom(&self.laser, laser_paused, true).map(Message::Laser),
             ]
             .width(Fill)
             .height(Fill)
@@ -5845,6 +5928,46 @@ mod meta_tests {
         }
     }
 
+    /// Wish 148, round 2: a picture moved to Trash and put back at its old
+    /// path is no longer this tab's, so opening it again opens it afresh
+    /// instead of selecting the gone item.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_picture_put_back_from_trash_is_no_longer_claimed_by_its_old_tab() {
+        use super::*;
+        let dir = tempfile::tempdir().unwrap();
+        let source = Source::Raster(prev_image::ImageFormat::Png);
+        let gone = dir.path().join("Gone.png");
+        let kept = dir.path().join("Kept.png");
+        for path in [&gone, &kept] {
+            image::RgbImage::from_pixel(4, 3, image::Rgb([90, 50, 70]))
+                .save(path)
+                .unwrap();
+        }
+        let (mut win, _) = ImageWindow::open(vec![(gone.clone(), source), (kept.clone(), source)]);
+        let _ = win.update(Message::Loaded(0, win.items[0].load, load(&gone, source)));
+        assert_eq!(win.index_of(&gone), Some(0));
+        let _ = win.update(Message::TrashCurrent);
+        let trashed = win.last_trashed_path.take().expect("moved to Trash");
+        std::fs::rename(&trashed, &gone).unwrap();
+
+        assert!(!win.opened_paths().any(|path| path == gone));
+        assert_eq!(win.index_of(&gone), None);
+        assert_eq!(win.current_path(), kept);
+        assert_eq!(win.paths().collect::<Vec<_>>(), [kept.as_path()]);
+        // Choosing the gone item directly is refused, not a crash.
+        let _ = win.update(Message::Select(0));
+        assert_eq!(win.current_path(), kept);
+        let shown = win.shown_image();
+        assert!(shown.is_none_or(|image| image.index == 0 && image.count == 1));
+
+        // The other route: a neighbour renamed to the gone picture's name.
+        std::fs::remove_file(&gone).unwrap();
+        std::fs::rename(&kept, &gone).unwrap();
+        assert!(!win.opened_paths().any(|path| path == gone));
+        assert_eq!(win.index_of(&gone), None);
+    }
+
     #[test]
     fn photo_and_svg_split_view_laser_and_live_file_watch_reload_safety() {
         use super::*;
@@ -6013,5 +6136,49 @@ mod meta_tests {
             svg_win.can_live_reload_current(),
             "live reload must resume cleanly once Export finishes"
         );
+    }
+}
+
+#[cfg(test)]
+mod svg_backdrop_tests {
+    use super::*;
+
+    fn opened(dir: &Path, name: &str, svg: &[u8]) -> ImageWindow {
+        let path = dir.join(name);
+        std::fs::write(&path, svg).unwrap();
+        let (mut win, _) = ImageWindow::open(vec![(path.clone(), Source::Svg)]);
+        let loaded = load(&path, Source::Svg);
+        let _ = win.update(Message::Loaded(0, win.items[0].load, loaded));
+        win
+    }
+
+    /// Premium C8 decides only the viewer backdrop: a drawing with its own
+    /// opaque page (even a light one) sits on the window's background, light
+    /// marks on a clear canvas sit on dark. The ink brightness that export
+    /// reads to pick a JPEG background stays whole either way.
+    #[test]
+    fn own_page_rule_sets_the_viewer_backdrop_and_keeps_brightness_for_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let cream = opened(
+            dir.path(),
+            "cream.svg",
+            br##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="#faf3e3"/><path d="M10 50 H90" stroke="#3a3a3a" stroke-width="2"/></svg>"##,
+        );
+        assert_eq!(cream.backdrop(), chrome::Backdrop::Warm);
+        let marks = opened(
+            dir.path(),
+            "marks.svg",
+            br##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><circle cx="50" cy="50" r="20" fill="#ffffff"/></svg>"##,
+        );
+        assert_eq!(marks.backdrop(), chrome::Backdrop::Dark);
+        let cutout = opened(
+            dir.path(),
+            "cutout.svg",
+            br#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><path fill="white" fill-rule="evenodd" d="M0 0h100v100H0z M26 46h48v8H26z"/></svg>"#,
+        );
+        assert_eq!(cutout.backdrop(), chrome::Backdrop::Warm);
+        let image = &cutout.shown().unwrap().image;
+        assert!(image.svg_paints_background);
+        assert!(image.svg_ink_luminance.is_some_and(|lum| lum > 0.80));
     }
 }

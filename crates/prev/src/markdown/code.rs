@@ -99,11 +99,28 @@ fn readable(color: Color, dark: bool) -> Color {
     } else {
         &iced::Theme::Light
     };
-    if contrast(color, super::code_fill(theme)) >= 4.5 {
+    // The code paper follows the theme (Cove's warm field, or the neutral one
+    // with a System or Custom accent), so a token keeps its colour only when
+    // it is readable on every one of them.
+    if code_papers(dark).all(|paper| contrast(color, paper) >= 4.5) {
         color
     } else {
         crate::ui::reading::field_hint(theme)
     }
+}
+
+/// Every code paper a document can be drawn on in light or dark mode.
+fn code_papers(dark: bool) -> impl Iterator<Item = Color> {
+    use crate::ui::scheme::{CoveTone, DEFAULT_SEED, Scheme};
+    [
+        (true, CoveTone::WarmCream),
+        (true, CoveTone::SoftStone),
+        (false, CoveTone::WarmCream),
+    ]
+    .into_iter()
+    .map(move |(cove, tone)| {
+        Scheme::new_with_tone(DEFAULT_SEED, dark, cove, tone).surface_container_highest
+    })
 }
 
 fn contrast(a: Color, b: Color) -> f32 {
@@ -153,15 +170,16 @@ mod tests {
             } else {
                 &iced::Theme::Light
             };
-            let background = super::super::code_fill(theme);
             let lines = Highlights::default().lines(Some("rust"), sample, dark);
-            for span in lines.iter().flatten() {
-                let color = span.color.unwrap_or_else(|| super::super::code_text(theme));
-                assert!(
-                    contrast(color, background) >= 4.5,
-                    "dark={dark}: {:?}",
-                    span.text
-                );
+            for background in code_papers(dark) {
+                for span in lines.iter().flatten() {
+                    let color = span.color.unwrap_or_else(|| super::super::code_text(theme));
+                    assert!(
+                        contrast(color, background) >= 4.5,
+                        "dark={dark} on {background:?}: {:?}",
+                        span.text
+                    );
+                }
             }
         }
     }

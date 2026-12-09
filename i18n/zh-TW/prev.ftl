@@ -486,6 +486,7 @@ settings-animations-note = 滑動的列與面板、展開的對話框和有彈�
 settings-animations-reduced = 系統要求減少動態效果時會關閉。
 settings-recent-previews = 顯示最近檔案的預覽
 settings-recent-previews-note = 在開始視窗中為每個最近的 PDF 或影像顯示一張小圖，由獨立的受限輔助程序製作。關閉時，各列只顯示其類型的圖塊，不讀取任何最近檔案。
+settings-tone-light-only = Used in light mode.
 settings-corner-radius = 圓角半徑
 settings-corner-radius-note = 用於對話框和浮動工具列。
 # $radius is a whole number of pixels.
@@ -984,6 +985,7 @@ app-start-kind-photos = Photos
 app-start-kind-markdown = Markdown
 app-start-type-pdf = PDF
 app-start-type-photo = Photo
+app-start-type-svg = SVG
 app-start-type-markdown = Markdown
 app-start-type-other = File
 app-start-drop-cue = Drop files anywhere to open

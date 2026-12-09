@@ -33,6 +33,10 @@ fn shared_folders() -> Vec<Identity> {
         .collect()
 }
 
+/// The snapshot of `path` is the same after `between` as before it: the
+/// same file, the same contents and the same folders, for every folder this
+/// test owns. The shared temporary folder and its parents are left out,
+/// because any other test making a folder there changes them.
 fn unchanged_across(level: PreviewOpenPolicy, path: &Path, mut between: impl FnMut(&Snapshot)) {
     let temp = std::env::temp_dir().canonicalize().unwrap();
     let owned = path
@@ -41,20 +45,19 @@ fn unchanged_across(level: PreviewOpenPolicy, path: &Path, mut between: impl FnM
         .ancestors()
         .take_while(|p| *p != temp)
         .count();
-    for _ in 0..5 {
-        let outside = shared_folders();
-        let before = check(level, path, true);
-        between(&before);
-        let after = check(level, path, true);
-        if before == after {
-            return;
-        }
-        assert_eq!(before.file, after.file);
-        assert_eq!(before.hash, after.hash);
-        assert_eq!(before.folders[..owned], after.folders[..owned]);
-        assert_ne!(outside, shared_folders(), "unexplained mismatch");
-    }
-    panic!("did not witness a fully matching pair of snapshots")
+    assert!(owned >= 1, "the fixture sits in a folder of its own");
+    let before = check(level, path, true);
+    between(&before);
+    let after = check(level, path, true);
+    assert_eq!(before.file, after.file, "the same file");
+    assert_eq!(before.hash, after.hash, "the same contents");
+    assert_eq!(before.folders.len(), after.folders.len(), "the same folder chain");
+    assert!(before.folders.len() > owned, "the chain reaches the shared folders");
+    assert_eq!(
+        before.folders[..owned],
+        after.folders[..owned],
+        "the test's own folders are unchanged"
+    );
 }
 
 fn pictured(level: PreviewOpenPolicy, path: &Path) -> (Outcome, Fingerprint) {

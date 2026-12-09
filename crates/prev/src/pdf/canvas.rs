@@ -1091,10 +1091,10 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             })
         };
         for &(page, _) in &pages {
-            if let Some((_, _, Some(ink))) = viewer.circle_lift(page)
+            if let Some((_, _, Some(survivor))) = viewer.circle_lift(page)
                 && let Some(mapping) = mapping_for(page)
             {
-                overlay::circle_ink(&mut frame, ink, &mapping);
+                overlay::circle_ink(&mut frame, survivor, &mapping);
             }
             if viewer.edit.tool == Tool::Eraser
                 && let Some(mapping) = mapping_for(page)

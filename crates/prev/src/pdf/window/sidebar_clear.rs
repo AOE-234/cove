@@ -4,28 +4,14 @@ use super::markup_ui::note_kind;
 use super::*;
 use crate::ui::reading as bar;
 
-pub(super) fn header(
+/// A sidebar list's utility row: its count on the left, then `extra`, then
+/// the list's "…" actions button at the end, the same 32-point row and
+/// 28-point button as the Notes sidebar's Markup Actions.
+pub(super) fn header<'a>(
     count: String,
-    extra: Option<Element<'_, Message>>,
-    clear: Option<Message>,
-) -> Element<'_, Message> {
-    let clear =
-        iced::widget::button(iced::widget::text(crate::fl!("sidebar-clear-all")).size(11.5))
-            .padding([3, 8])
-            .on_press_maybe(clear)
-            .style(|theme, status| {
-                use iced::widget::button::Status;
-                let mut style = sidebar_cards::control_style(theme, status, true);
-                style.background = match status {
-                    Status::Hovered => Some(bar::hover_fill(theme).into()),
-                    Status::Pressed => Some(bar::pressed_fill(theme).into()),
-                    _ => None,
-                };
-                if status == Status::Disabled {
-                    style.text_color = bar::paper_hint(theme);
-                }
-                style
-            });
+    extra: Option<Element<'a, Message>>,
+    actions: Element<'a, Message>,
+) -> Element<'a, Message> {
     container(
         row![
             iced::widget::text(count)
@@ -35,7 +21,7 @@ pub(super) fn header(
                 }),
             space::horizontal(),
             extra.unwrap_or_else(|| space().into()),
-            clear,
+            actions,
         ]
         .width(Fill)
         .spacing(4)
@@ -43,14 +29,80 @@ pub(super) fn header(
     )
     .width(Fill)
     .padding(iced::Padding {
-        top: 6.,
-        right: 10.,
+        top: 4.,
+        right: 8.,
         bottom: 0.,
         left: 14.,
     })
-    .height(30)
+    .height(super::markup_ui::NOTE_UTILITY_ROW)
     .align_y(Center)
     .into()
+}
+
+/// A sidebar's 28-point "…" button and its menu, as in the Notes sidebar:
+/// `rows` first, then a divider, then the destructive `last` row, which
+/// still asks for confirmation before removing anything.
+pub(super) fn actions_button<'a>(
+    tooltip: String,
+    open: bool,
+    toggle: fn(bool) -> Message,
+    rows: Vec<(String, Option<Message>)>,
+    last: (String, Option<Message>),
+) -> Element<'a, Message> {
+    let size = super::markup_ui::NOTE_ACTION_SIZE;
+    let anchor = iced::widget::button(
+        container(bar::sf_symbol(
+            "ellipsis",
+            Icon::MoreVert,
+            13.0,
+            16,
+            false,
+            bar::SymbolTint::Ink,
+        ))
+        .center(size),
+    )
+    .width(size)
+    .height(size)
+    .padding(0)
+    .on_press(toggle(!open))
+    .style(move |theme, status| bar::menu_row_style(theme, status, open));
+    let anchor = bar::hover(anchor, tooltip);
+    let menu = open.then(|| {
+        let item = |(label, message): (String, Option<Message>)| -> Element<'a, Message> {
+            iced::widget::button(
+                container(text(label).size(13).wrapping(text::Wrapping::None))
+                    .height(Fill)
+                    .align_y(Center),
+            )
+            .width(Fill)
+            .height(28)
+            .padding([0, 8])
+            .on_press_maybe(message)
+            .style(|theme, status| bar::menu_row_style(theme, status, false))
+            .into()
+        };
+        let divider = container(
+            container(space().width(Fill).height(1))
+                .style(|t| container::Style::default().background(bar::hairline(t))),
+        )
+        .padding([4, 8]);
+        let mut menu = column(rows.into_iter().map(item)).width(Fill);
+        menu = menu.push(divider).push(item(last));
+        container(menu)
+            .padding(6)
+            .width(Fill)
+            .style(bar::menu_surface)
+            .into()
+    });
+    bar::popover::anchored_popover(
+        anchor,
+        menu,
+        // Wide enough for "Remove Bookmark from This Page" with a right
+        // margin at least as wide as its left one.
+        bar::popover::Placement::BelowEnd { width: 240. },
+        true,
+        toggle(false),
+    )
 }
 
 impl PdfWindow {

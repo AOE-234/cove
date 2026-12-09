@@ -10,6 +10,9 @@ pub enum Action {
     CombineFiles,
     NewWindow,
     NewTab,
+    /// Shows the Start screen over the current window, which is kept.
+    /// From the File menu and each More menu; it has no shortcut.
+    StartScreen,
     CloseWholeWindow,
     NextTab,
     PreviousTab,

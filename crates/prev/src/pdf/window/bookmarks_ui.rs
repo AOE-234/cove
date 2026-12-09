@@ -223,12 +223,37 @@ impl PdfWindow {
                 sidebar_clear::header(
                     crate::fl!("bookmarks-count", count = self.bookmarks.len()),
                     None,
-                    Some(Message::ClearBookmarks),
+                    self.bookmark_actions_button(viewer.current),
                 ),
                 scroll
             ]
             .into()
         }
+    }
+}
+
+impl PdfWindow {
+    /// The Bookmarks sidebar's "…" button and its Bookmark Actions menu, in
+    /// the same place and style as the Notes sidebar's Markup Actions:
+    /// bookmark (or un-bookmark) the page on screen, a divider, then
+    /// "Delete All Bookmarks…", which asks first exactly as before.
+    fn bookmark_actions_button(&self, current: usize) -> Element<'_, Message> {
+        let bookmarked = self.bookmarks.iter().any(|b| b.page == current);
+        let toggle = if bookmarked {
+            crate::fl!("bookmark-actions-remove")
+        } else {
+            crate::fl!("bookmark-actions-add")
+        };
+        sidebar_clear::actions_button(
+            crate::fl!("bookmark-actions"),
+            self.bookmark_actions_open,
+            Message::BookmarkActions,
+            vec![(toggle, Some(Message::BookmarkThisPage))],
+            (
+                crate::fl!("bookmark-actions-delete-all"),
+                Some(Message::ClearBookmarks),
+            ),
+        )
     }
 }
 

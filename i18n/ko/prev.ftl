@@ -505,6 +505,7 @@ settings-animations-note = 미끄러지는 막대와 패널, 커지는 대화상
 settings-animations-reduced = 시스템에서 동작 줄이기를 요청하는 동안에는 꺼집니다.
 settings-recent-previews = 최근 파일 미리보기 표시
 settings-recent-previews-note = 시작 창에 최근 PDF나 이미지마다 작은 그림을 보여 줍니다. 별도의 제한된 도우미가 만듭니다. 끄면 행에 종류별 타일만 표시되고 최근 파일을 읽지 않습니다.
+settings-tone-light-only = Used in light mode.
 settings-corner-radius = 모서리 반경
 settings-corner-radius-note = 대화상자와 떠 있는 도구 막대에 적용됩니다.
 # $radius is a whole number of pixels.
@@ -1005,6 +1006,7 @@ app-start-kind-photos = Photos
 app-start-kind-markdown = Markdown
 app-start-type-pdf = PDF
 app-start-type-photo = Photo
+app-start-type-svg = SVG
 app-start-type-markdown = Markdown
 app-start-type-other = File
 app-start-drop-cue = Drop files anywhere to open

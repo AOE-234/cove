@@ -406,7 +406,15 @@ fn go_to_page(app: &mut Prev, input: GoToPage, answer: &Answer) -> Task<Message>
                     input.page
                 )));
             }
-            let task = app.send_images(id, image_window::Message::Select(input.page - 1));
+            // Image numbers are the window's "1 of N" order; `Select` takes
+            // the item number, which differs once the folder is discovered.
+            let Some(index) = app
+                .images_mut(id)
+                .and_then(|images| images.index_at(input.page - 1))
+            else {
+                return Err(invalid(format!("The window has no image {}.", input.page)));
+            };
+            let task = app.send_images(id, image_window::Message::Select(index));
             Ok((
                 task,
                 format!(

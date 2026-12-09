@@ -652,6 +652,10 @@ pub(super) fn place_zones(fit: &OrdinaryBar, layout: &Layout, scale: BarScale) -
     x += fit.title_width;
     x += fit.between;
     x += fit.search_width;
+    if fit.compact {
+        // The Search icon sits beside the name (wish #145).
+        x += Glyph::SearchTool.width_at(scale) + fit.gap;
+    }
     x += fit.remaining - fit.between;
     let right_start = x;
     let right = place(Zone::Right, &mut x);
@@ -1231,7 +1235,7 @@ pub(super) mod tests {
             .unwrap() as f32;
         let mut crowded = standard.clone();
         crowded.right.push(Laser);
-        let fit = fullscreen::fit_layout(first_wide, 100., scale, &crowded, &[])
+        let fit = fullscreen::fit_layout(first_wide, "", 100., scale, &crowded, &[])
             .expect("adding tools above standard threshold must stay in wide full screen");
         assert!(
             !fit.hidden.is_empty(),

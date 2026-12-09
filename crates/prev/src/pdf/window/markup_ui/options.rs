@@ -138,6 +138,9 @@ pub(super) const STYLES: [TextMarkup; 4] = [
     TextMarkup::Squiggly,
 ];
 pub(super) const MODES: [EraserMode; 2] = [EraserMode::Circle, EraserMode::Object];
+/// Eraser Options: each eraser is a 42-point row with a 16-point icon.
+pub(super) const ERASER_ROW: f32 = 42.0;
+const ERASER_ICON: f32 = 16.0;
 pub(super) const REDACT_FILLS: [RedactFill; 3] =
     [RedactFill::Black, RedactFill::Charcoal, RedactFill::White];
 
@@ -603,50 +606,10 @@ pub(in crate::pdf::window) fn popover<'a>(
                 )))
                 .push(hint(crate::fl!("markup-note-color-hint")));
         }
-        Menu::ReadingNoteOptions => {
-            let divider = container(space())
-                .width(Fill)
-                .height(1.0)
-                .style(|theme| container::Style::default().background(bar::hairline(theme)));
-            let stop_row = button(
-                Row::new()
-                    .height(Fill)
-                    .align_y(Center)
-                    .spacing(7)
-                    .push(bar::sf_symbol(
-                        "xmark",
-                        Icon::Close,
-                        11.0,
-                        15,
-                        true,
-                        bar::SymbolTint::Ink,
-                    ))
-                    .push(text(crate::fl!("reading-note-stop")).size(12.0))
-                    .push(iced::widget::space::horizontal())
-                    .push(text("Esc").size(10.5).style(|theme| text::Style {
-                        color: Some(bar::paper_hint(theme)),
-                    })),
-            )
-            .width(Fill)
-            .height(28.0)
-            .padding([0, 7])
-            .style(|theme, status| bar::menu_row_style(theme, status, false))
-            .on_press(Message::StopReadingNote);
-            panel = panel
-                .push(color_section(colors(
-                    window,
-                    super::ColorPalette::Note,
-                    &palette::NOTES,
-                    editing.note_color(),
-                    4,
-                    true,
-                )))
-                .push(hint(crate::fl!("markup-note-color-hint")))
-                .push(divider)
-                .push(stop_row);
-        }
         Menu::EraserOptions => {
             let tools = editing.tools;
+            // Two flat rows, each naming its eraser, with a check on the
+            // chosen one (no tinted tile to tell apart from the card).
             let modes = MODES.into_iter().map(|mode| {
                 let chosen = mode == tools.eraser_mode;
                 let tint = if chosen {
@@ -655,71 +618,61 @@ pub(in crate::pdf::window) fn popover<'a>(
                     bar::SymbolTint::Ink
                 };
                 let glyph = match mode {
-                    EraserMode::Circle => {
-                        bar::sf_symbol("eraser", Icon::Delete, 20.0, 24, false, tint)
+                    EraserMode::Circle => bar::sf_symbol(
+                        "eraser",
+                        Icon::Delete,
+                        f64::from(ERASER_ICON),
+                        ERASER_ICON as usize,
+                        false,
+                        tint,
+                    ),
+                    EraserMode::Object => {
+                        bar::stroke_eraser_icon(f64::from(ERASER_ICON), ERASER_ICON as usize, tint)
                     }
-                    EraserMode::Object => bar::stroke_eraser_icon(20.0, 24, tint),
                 };
-                let face = iced::widget::column![
-                    glyph,
-                    text(eraser_name(mode))
-                        .size(12.5)
-                        .font(iced::Font {
-                            weight: iced::font::Weight::Semibold,
-                            ..ui::font::TEXT
-                        })
-                        .align_x(Center),
-                    text(eraser_hint(mode))
-                        .size(10.5)
-                        .align_x(Center)
+                let words = Column::new()
+                    .spacing(1)
+                    .push(
+                        text(eraser_name(mode))
+                            .size(13.0)
+                            .wrapping(text::Wrapping::None),
+                    )
+                    .push(
+                        text(eraser_hint(mode))
+                            .size(11.0)
+                            .wrapping(text::Wrapping::None)
+                            .style(|theme| text::Style {
+                                color: Some(bar::paper_hint(theme)),
+                            }),
+                    );
+                let check: Element<'_, Message> = if chosen {
+                    ui::icon(Icon::Check, 14.0)
                         .style(|theme| text::Style {
-                            color: Some(bar::paper_hint(theme)),
+                            color: Some(bar::active_ink(theme)),
                         })
-                ]
-                .spacing(3)
-                .align_x(Center)
-                .width(Fill);
+                        .into()
+                } else {
+                    space().width(14.0).into()
+                };
                 button(
-                    container(face)
-                        .width(Fill)
-                        .height(Fill)
+                    Row::new()
+                        .spacing(10)
                         .align_y(Center)
-                        .padding([6, 6]),
+                        .push(container(glyph).center_x(ERASER_ICON).center_y(ERASER_ICON))
+                        .push(words.width(Fill))
+                        .push(check)
+                        .height(Fill),
                 )
-                .width(108.0)
-                .height(84.0)
-                .padding(0)
+                .width(Fill)
+                .height(ERASER_ROW)
+                .padding([0, 8])
                 .on_press(setting(ToolSetting::EraserMode(mode), false))
-                .style(move |theme, status| {
-                    let s = Scheme::of(theme);
-                    let bg = if chosen {
-                        s.secondary_container
-                    } else if matches!(status, button::Status::Pressed) {
-                        s.pressed
-                    } else if matches!(status, button::Status::Hovered) {
-                        s.hover
-                    } else {
-                        Color::TRANSPARENT
-                    };
-                    button::Style {
-                        background: Some(bg.into()),
-                        text_color: if chosen {
-                            bar::active_ink(theme)
-                        } else {
-                            s.on_surface
-                        },
-                        border: iced::border::rounded(10)
-                            .width(if chosen { 1.5 } else { 1.0 })
-                            .color(if chosen { s.primary } else { s.outline_variant }),
-                        ..button::Style::default()
-                    }
-                })
+                .style(|theme, status| bar::menu_row_style(theme, status, false))
                 .into()
             });
-            panel = panel.push(section(
-                crate::fl!("markup-section-eraser"),
-                Row::with_children(modes).spacing(8),
-            ));
+            let mut eraser = Column::new()
+                .spacing(10)
+                .push(Column::with_children(modes).spacing(2));
             if tools.eraser_mode == EraserMode::Circle {
                 let sizes = [
                     (
@@ -773,8 +726,41 @@ pub(in crate::pdf::window) fn popover<'a>(
                             .background(s.tab_well)
                             .border(iced::border::rounded(8))
                     });
-                panel = panel.push(section(crate::fl!("markup-section-size"), well));
+                eraser = eraser.push(section(crate::fl!("markup-section-size"), well));
             }
+            if !window.image_mode {
+                // One switch, below a divider. It also stops the Stroke
+                // Eraser removing highlights, so the wording covers both.
+                let switch = Row::new()
+                    .spacing(10)
+                    .align_y(Center)
+                    .push(
+                        text(crate::fl!("markup-erase-highlights"))
+                            .size(13.0)
+                            .width(Fill),
+                    )
+                    .push(
+                        iced::widget::toggler(tools.erase_highlights)
+                            .size(20)
+                            .style(style::switch)
+                            .on_toggle(|on| setting(ToolSetting::EraseHighlights(on), false)),
+                    );
+                eraser = eraser
+                    .push(
+                        container(space().width(Fill).height(1))
+                            .style(|theme| container::Style::default().background(hairline(theme))),
+                    )
+                    .push(
+                        Column::new().spacing(2).padding([0, 8]).push(switch).push(
+                            text(crate::fl!("markup-erase-highlights-hint"))
+                                .size(11.0)
+                                .style(|theme| text::Style {
+                                    color: Some(bar::paper_hint(theme)),
+                                }),
+                        ),
+                    );
+            }
+            panel = panel.push(eraser);
         }
         Menu::RedactOptions => {
             let fills = REDACT_FILLS.into_iter().map(|fill| {
@@ -811,11 +797,7 @@ pub(in crate::pdf::window) fn popover<'a>(
         292.0
     } else if matches!(
         menu,
-        Menu::EraserOptions
-            | Menu::PenOptions
-            | Menu::HighlightOptions
-            | Menu::NoteOptions
-            | Menu::ReadingNoteOptions
+        Menu::EraserOptions | Menu::PenOptions | Menu::HighlightOptions | Menu::NoteOptions
     ) {
         248.0
     } else {

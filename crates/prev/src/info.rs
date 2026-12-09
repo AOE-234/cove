@@ -40,6 +40,89 @@ pub fn file_facts(path: &Path) -> Vec<Fact> {
     facts
 }
 
+/// Width of a fact's label column, and the gap before its value.
+pub const FACT_LABEL_WIDTH: f32 = 104.0;
+pub const FACT_GAP: f32 = 8.0;
+
+/// `path` (a folder) as it fits by `fits`: whole when it can be; otherwise
+/// its start (`~/Desktop`) and as many of its last folders as fit, with "…"
+/// for those between; at worst cut in the middle. Never cut at its end.
+pub fn fit_path(path: &str, mut fits: impl FnMut(&str) -> bool) -> String {
+    if fits(path) {
+        return path.to_owned();
+    }
+    let parts: Vec<&str> = path.split('/').collect();
+    // "~/Library/…/prev-dev/signatures": keep the first two parts ("~" and
+    // "Library", or "" and "Users" for a path from the root) and the last.
+    let head = parts.len().min(2);
+    if parts.len() > head + 1 {
+        let start = parts[..head].join("/");
+        for kept in (1..parts.len() - head).rev() {
+            let candidate = format!("{start}/…/{}", parts[parts.len() - kept..].join("/"));
+            if fits(&candidate) {
+                return candidate;
+            }
+        }
+        let first = parts[0];
+        let last = parts[parts.len() - 1];
+        let candidate = format!("{first}/…/{last}");
+        if fits(&candidate) {
+            return candidate;
+        }
+    }
+    crate::ui::reading::fit_name(path, fits)
+}
+
+/// The File section of an information panel with the name and folder of
+/// `path` on one line each, shortened in the middle with one "…" to fit
+/// `room` points, and the whole of either shown on hover. Size and date
+/// follow as in [`sections_view`].
+pub fn file_facts_one_line<'a, Message: Clone + 'a>(
+    heading: impl text::IntoFragment<'a>,
+    path: &Path,
+    room: f32,
+) -> Element<'a, Message> {
+    let name_label = crate::fl!("app-fact-name");
+    let folder_label = crate::fl!("app-fact-folder");
+    let mut content = column![component::section(heading)].spacing(6);
+    for (label, value) in file_facts(path) {
+        let fits = |s: &str| ui::font::measure(s, Type::BodyMedium) <= room;
+        let shown = if label == folder_label {
+            Some(fit_path(&value, fits))
+        } else if label == name_label {
+            Some(crate::ui::reading::fit_name(&value, fits))
+        } else {
+            None
+        };
+        let value: Element<'a, Message> = match shown {
+            Some(shown) => {
+                let line = ui::aligned(
+                    ui::styled(shown.clone(), Type::BodyMedium).wrapping(text::Wrapping::None),
+                );
+                if shown == value {
+                    line
+                } else {
+                    crate::ui::reading::hover(line, value)
+                }
+            }
+            None => ui::aligned(
+                ui::styled(value, Type::BodyMedium).wrapping(text::Wrapping::WordOrGlyph),
+            ),
+        };
+        content = content.push(
+            row![
+                ui::aligned_to(
+                    ui::styled(label, Type::BodySmall).style(style::on_surface_variant),
+                    FACT_LABEL_WIDTH,
+                ),
+                value,
+            ]
+            .spacing(FACT_GAP),
+        );
+    }
+    content.into()
+}
+
 /// Bytes as a short size, in the units file managers use.
 pub fn human_size(bytes: u64) -> String {
     if bytes < 1000 {

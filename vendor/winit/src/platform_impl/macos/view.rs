@@ -4,10 +4,11 @@ use std::collections::{HashMap, VecDeque};
 
 use objc2::rc::{Retained, WeakId};
 use objc2::runtime::{AnyObject, Sel};
-use objc2::{declare_class, msg_send_id, mutability, sel, ClassType, DeclaredClass};
+use objc2::{declare_class, msg_send, msg_send_id, mutability, sel, ClassType, DeclaredClass};
 use objc2_app_kit::{
     NSApplication, NSCursor, NSEvent, NSEventPhase, NSResponder, NSTextInputClient,
     NSTrackingArea, NSTrackingAreaOptions, NSView, NSViewFrameDidChangeNotification, NSWindow,
+    NSWindowStyleMask,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSCopying,
@@ -149,6 +150,151 @@ pub struct ViewState {
 
     /// The state of the `Option` as `Alt`.
     option_as_alt: Cell<OptionAsAlt>,
+
+    /// Cached `(draggable, quantized_rects)` so steady frames never mutate AppKit's view tree.
+    no_drag_signature: RefCell<Option<(bool, Vec<[i32; 4]>)>>,
+    /// Transparent `NSView` punch-outs that keep interactive controls and below-bar space
+    /// non-draggable while letting WindowServer move the window from empty bar space.
+    no_drag_views: RefCell<Vec<Retained<WinitNoDragView>>>,
+}
+
+thread_local! {
+    static PENDING_DRAG_PLAN: RefCell<Option<crate::platform::macos::TitleBarDragPlan>> =
+        const { RefCell::new(None) };
+    static LAST_LEFT_PRESS: Cell<Option<(isize, u64, isize)>> = const { Cell::new(None) };
+    static LEFT_PRESS_SEQ: Cell<u64> = const { Cell::new(0) };
+}
+
+pub(crate) fn set_title_bar_drag_plan(plan: crate::platform::macos::TitleBarDragPlan) {
+    PENDING_DRAG_PLAN.with(|slot| *slot.borrow_mut() = Some(plan));
+}
+
+pub(crate) fn take_title_bar_drag_plan() -> Option<crate::platform::macos::TitleBarDragPlan> {
+    PENDING_DRAG_PLAN.with(|slot| slot.borrow_mut().take())
+}
+
+pub(crate) fn last_left_press() -> Option<(isize, u64, isize)> {
+    LAST_LEFT_PRESS.with(Cell::get)
+}
+
+declare_class!(
+    #[derive(Debug)]
+    pub(super) struct WinitNoDragView;
+
+    unsafe impl ClassType for WinitNoDragView {
+        #[inherits(NSResponder, NSObject)]
+        type Super = NSView;
+        type Mutability = mutability::MainThreadOnly;
+        const NAME: &'static str = "WinitNoDragView";
+    }
+
+    impl DeclaredClass for WinitNoDragView {}
+
+    unsafe impl WinitNoDragView {
+        #[method(mouseDownCanMoveWindow)]
+        fn mouse_down_can_move_window(&self) -> bool {
+            false
+        }
+
+        #[method(acceptsFirstResponder)]
+        fn accepts_first_responder(&self) -> bool {
+            // AppKit requires a view in the titlebar band to return YES from
+            // `acceptsFirstResponder` (with `mouseDownCanMoveWindow == NO`) to
+            // exclude its rect from WindowServer's native drag region.
+            true
+        }
+
+        #[method(becomeFirstResponder)]
+        fn become_first_responder(&self) -> bool {
+            if let Some(superview) = unsafe { self.superview() } {
+                if let Some(window) = self.window() {
+                    let _ = window.makeFirstResponder(Some(&superview));
+                }
+            }
+            false
+        }
+
+        #[method(acceptsFirstMouse:)]
+        fn accepts_first_mouse(&self, event: Option<&NSEvent>) -> bool {
+            if let Some(superview) = unsafe { self.superview() } {
+                unsafe { msg_send![&*superview, acceptsFirstMouse: event] }
+            } else {
+                false
+            }
+        }
+
+        #[method(mouseDown:)]
+        fn mouse_down(&self, event: &NSEvent) {
+            if let Some(superview) = unsafe { self.superview() } {
+                if let Some(window) = self.window() {
+                    let _ = window.makeFirstResponder(Some(&superview));
+                }
+                let _: () = unsafe { msg_send![&*superview, mouseDown: event] };
+            }
+        }
+
+        #[method(mouseDragged:)]
+        fn mouse_dragged(&self, event: &NSEvent) {
+            if let Some(superview) = unsafe { self.superview() } {
+                let _: () = unsafe { msg_send![&*superview, mouseDragged: event] };
+            }
+        }
+
+        #[method(mouseUp:)]
+        fn mouse_up(&self, event: &NSEvent) {
+            if let Some(superview) = unsafe { self.superview() } {
+                let _: () = unsafe { msg_send![&*superview, mouseUp: event] };
+            }
+        }
+
+        #[method(rightMouseDown:)]
+        fn right_mouse_down(&self, event: &NSEvent) {
+            if let Some(superview) = unsafe { self.superview() } {
+                let _: () = unsafe { msg_send![&*superview, rightMouseDown: event] };
+            }
+        }
+
+        #[method(rightMouseDragged:)]
+        fn right_mouse_dragged(&self, event: &NSEvent) {
+            if let Some(superview) = unsafe { self.superview() } {
+                let _: () = unsafe { msg_send![&*superview, rightMouseDragged: event] };
+            }
+        }
+
+        #[method(rightMouseUp:)]
+        fn right_mouse_up(&self, event: &NSEvent) {
+            if let Some(superview) = unsafe { self.superview() } {
+                let _: () = unsafe { msg_send![&*superview, rightMouseUp: event] };
+            }
+        }
+
+        #[method(otherMouseDown:)]
+        fn other_mouse_down(&self, event: &NSEvent) {
+            if let Some(superview) = unsafe { self.superview() } {
+                let _: () = unsafe { msg_send![&*superview, otherMouseDown: event] };
+            }
+        }
+
+        #[method(otherMouseDragged:)]
+        fn other_mouse_dragged(&self, event: &NSEvent) {
+            if let Some(superview) = unsafe { self.superview() } {
+                let _: () = unsafe { msg_send![&*superview, otherMouseDragged: event] };
+            }
+        }
+
+        #[method(otherMouseUp:)]
+        fn other_mouse_up(&self, event: &NSEvent) {
+            if let Some(superview) = unsafe { self.superview() } {
+                let _: () = unsafe { msg_send![&*superview, otherMouseUp: event] };
+            }
+        }
+    }
+);
+
+impl WinitNoDragView {
+    fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
+        unsafe { msg_send_id![super(mtm.alloc().set_ivars(())), initWithFrame: frame] }
+    }
 }
 
 declare_class!(
@@ -184,7 +330,10 @@ declare_class!(
 
         #[method(mouseDownCanMoveWindow)]
         fn mouse_down_can_move_window(&self) -> bool {
-            false
+            self.ivars()._ns_window.load().is_some_and(|window| {
+                !window.styleMask().contains(NSWindowStyleMask::FullScreen)
+                    && unsafe { window.isMovable() }
+            })
         }
 
         #[method(updateTrackingAreas)]
@@ -624,6 +773,18 @@ declare_class!(
         #[method(mouseDown:)]
         fn mouse_down(&self, event: &NSEvent) {
             trace_scope!("mouseDown:");
+            let seq = LEFT_PRESS_SEQ.with(|counter| {
+                let next = counter.get().wrapping_add(1).max(1);
+                counter.set(next);
+                next
+            });
+            LAST_LEFT_PRESS.with(|slot| {
+                slot.set(Some((
+                    unsafe { event.windowNumber() },
+                    seq,
+                    unsafe { event.clickCount() },
+                )));
+            });
             let mut gesture = self.ivars().force_click.get();
             gesture.press();
             self.ivars().force_click.set(gesture);
@@ -986,6 +1147,8 @@ impl WinitView {
             accepts_first_mouse,
             _ns_window: WeakId::new(&window.retain()),
             option_as_alt: Cell::new(option_as_alt),
+            no_drag_signature: RefCell::new(None),
+            no_drag_views: RefCell::new(Vec::new()),
         });
         let this: Retained<Self> = unsafe { msg_send_id![super(this), init] };
 
@@ -1164,6 +1327,89 @@ impl WinitView {
 
     pub(super) fn option_as_alt(&self) -> OptionAsAlt {
         self.ivars().option_as_alt.get()
+    }
+
+    pub(super) fn set_title_bar_drag_regions(
+        &self,
+        draggable: bool,
+        bar_height: f32,
+        no_drag_rects: &[[f32; 4]],
+    ) {
+        let Some(window) = self.ivars()._ns_window.load() else {
+            return;
+        };
+        let bounds = self.bounds();
+        let view_w = bounds.size.width.max(0.0);
+        let view_h = bounds.size.height.max(0.0);
+        if view_w <= 0.0 || view_h <= 0.0 {
+            return;
+        }
+        let frame = window.frame();
+        let content = unsafe { window.contentLayoutRect() };
+        let native_titlebar_h = (frame.size.height - content.size.height).max(0.0);
+        let bar_h = f64::from(bar_height.max(0.0)).min(view_h);
+        // Extend the below-bar exclusion past AppKit's unified titlebar frame
+        // (66 pt on macOS 27 vs Cove's 54 pt reading bar) so the markup row,
+        // tab strip, and top of the document canvas never drag the window.
+        let guard_bottom = (native_titlebar_h + 12.0)
+            .max(bar_h + 32.0)
+            .min(view_h);
+
+        let effective_draggable = draggable
+            && !window.styleMask().contains(NSWindowStyleMask::FullScreen)
+            && unsafe { window.isMovable() };
+
+        let mut quantized: Vec<[i32; 4]> = Vec::new();
+        if !effective_draggable {
+            let w = view_w.ceil() as i32;
+            let h = guard_bottom.ceil() as i32;
+            if w > 0 && h > 0 {
+                quantized.push([0, 0, w, h]);
+            }
+        } else {
+            for &[x, y, w, h] in no_drag_rects {
+                if !x.is_finite() || !y.is_finite() || !w.is_finite() || !h.is_finite() {
+                    continue;
+                }
+                let x0 = f64::from(x).clamp(0.0, view_w).floor() as i32;
+                let y0 = f64::from(y).clamp(0.0, guard_bottom).floor() as i32;
+                let x1 = f64::from(x + w).clamp(0.0, view_w).ceil() as i32;
+                let y1 = f64::from(y + h).clamp(0.0, guard_bottom).ceil() as i32;
+                if x1 > x0 && y1 > y0 {
+                    quantized.push([x0, y0, x1 - x0, y1 - y0]);
+                }
+            }
+            let by0 = bar_h.floor() as i32;
+            let by1 = guard_bottom.ceil() as i32;
+            let bw = view_w.ceil() as i32;
+            if bw > 0 && by1 > by0 {
+                quantized.push([0, by0, bw, by1 - by0]);
+            }
+            quantized.sort_unstable();
+            quantized.dedup();
+        }
+
+        let sig = (effective_draggable, quantized);
+        if self.ivars().no_drag_signature.borrow().as_ref() == Some(&sig) {
+            return;
+        }
+
+        let mtm = MainThreadMarker::from(self);
+        let mut views = self.ivars().no_drag_views.borrow_mut();
+        for old in views.drain(..) {
+            unsafe { old.removeFromSuperview() };
+        }
+        for &[x, y, w, h] in &sig.1 {
+            let rect = NSRect::new(
+                NSPoint::new(f64::from(x), f64::from(y)),
+                NSSize::new(f64::from(w), f64::from(h)),
+            );
+            let blocker = WinitNoDragView::new(mtm, rect);
+            unsafe { self.addSubview(&blocker) };
+            views.push(blocker);
+        }
+        drop(views);
+        *self.ivars().no_drag_signature.borrow_mut() = Some(sig);
     }
 
     /// Update modifiers if `event` has something different

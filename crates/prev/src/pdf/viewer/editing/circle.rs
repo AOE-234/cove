@@ -1,5 +1,8 @@
-//! Circle erasing cuts only ink centerlines, against the sweep expanded
-//! by half the pen width so the surviving round caps meet the cursor.
+//! A circle swipe cuts ink and optionally selected-text annotations.
+#[path = "circle_text.rs"]
+mod text;
+use std::collections::HashMap;
+
 use iced::Task;
 use prev_pdf::annotation::{Annotation, Kind};
 use prev_pdf::geometry::{Point, Rect};
@@ -12,6 +15,10 @@ pub(super) struct CircleSwipe {
     pub last: Point,
     pub radius: f32,
     cut: Option<Cut>,
+    group: Option<u64>,
+    // A later pointer sample may revisit a cut before the document worker
+    // has sent the new page snapshot back. Continue from its sent geometry.
+    sent: HashMap<usize, HashMap<String, Option<Annotation>>>,
 }
 
 impl CircleSwipe {
@@ -20,6 +27,8 @@ impl CircleSwipe {
             last,
             radius,
             cut: None,
+            group: None,
+            sent: HashMap::new(),
         }
     }
 }
@@ -120,7 +129,7 @@ impl PdfViewer {
                         }
                     }
                     if changed {
-                        self.paint_circle_cut(cut);
+                        tasks.push(self.paint_circle_cut(cut));
                     }
                 }
                 let hits: Vec<_> = self
@@ -129,13 +138,24 @@ impl PdfViewer {
                     .into_iter()
                     .flat_map(|data| &data.annotations)
                     .filter(|annotation| {
-                        matches!(annotation.kind, Kind::Ink(_))
-                            && !self.pending_erase(page, &annotation.id)
+                        (matches!(annotation.kind, Kind::Ink(_))
+                            || !self.edit.image_mode
+                                && self.edit.tools.erase_highlights
+                                && matches!(annotation.kind, Kind::Markup { .. }))
                             && !swipe.cut.as_ref().is_some_and(|cut| {
                                 cut.page == page && cut.before.id == annotation.id
                             })
                     })
-                    .filter_map(|before| {
+                    .filter_map(|snapshot| {
+                        let before = match swipe
+                            .sent
+                            .get(&page)
+                            .and_then(|sent| sent.get(&snapshot.id))
+                        {
+                            Some(latest) => latest.as_ref()?,
+                            None if self.pending_erase(page, &snapshot.id) => return None,
+                            None => snapshot,
+                        };
                         let after = match make_cut(before) {
                             Result::Unchanged => return None,
                             Result::Trimmed(survivors) => Some(*survivors),
@@ -150,10 +170,17 @@ impl PdfViewer {
                     .collect();
                 for hit in hits {
                     if let Some(previous) = swipe.cut.take() {
-                        tasks.push(self.commit_circle_cut(previous));
+                        if !self.edit.image_mode {
+                            swipe
+                                .sent
+                                .entry(previous.page)
+                                .or_default()
+                                .insert(previous.before.id.clone(), previous.after.clone());
+                        }
+                        tasks.push(self.commit_circle_cut(previous, &mut swipe.group));
                     }
                     tasks.push(self.lift_background_only(hit.page, &hit.before));
-                    self.paint_circle_cut(&hit);
+                    tasks.push(self.paint_circle_cut(&hit));
                     swipe.cut = Some(hit);
                 }
             }
@@ -162,7 +189,7 @@ impl PdfViewer {
         Task::batch(tasks)
     }
 
-    fn paint_circle_cut(&mut self, cut: &Cut) {
+    fn paint_circle_cut(&mut self, cut: &Cut) -> Task<PdfMessage> {
         if let Some(lift) = self.edit.lift.as_mut()
             && lift.page == cut.page
             && lift.id == cut.before.id
@@ -171,10 +198,18 @@ impl PdfViewer {
                 after: cut.after.clone(),
                 order: None,
             });
+            if cut
+                .after
+                .as_ref()
+                .is_some_and(|a| matches!(a.kind, Kind::Markup { .. }))
+            {
+                return self.request_draft();
+            }
         }
+        Task::none()
     }
 
-    fn commit_circle_cut(&mut self, cut: Cut) -> Task<PdfMessage> {
+    fn commit_circle_cut(&mut self, cut: Cut, group: &mut Option<u64>) -> Task<PdfMessage> {
         let page = cut.page;
         let id = cut.before.id.clone();
         let order = self.edits_sent + 1;
@@ -186,20 +221,28 @@ impl PdfViewer {
             paint.order = Some(order);
             lift.placed = Some(cut.before.rect);
         }
-        if let Some(after) = cut.after {
-            self.change_ink(page, cut.before, after)
+        if !self.edit.image_mode {
+            let group = *group.get_or_insert(self.edit.history.recorded());
+            self.edit.history.resume_group(group);
+        }
+        let task = if let Some(after) = cut.after {
+            self.change_erased_geometry(page, cut.before, after)
         } else {
             self.remove_id(page, id)
+        };
+        if !self.edit.image_mode {
+            self.edit.history.end_group();
         }
+        task
     }
 
     pub(in crate::pdf) fn finish_circle_erase(&mut self) -> Task<PdfMessage> {
-        let Some(swipe) = self.edit.circle.take() else {
+        let Some(mut swipe) = self.edit.circle.take() else {
             return Task::none();
         };
-        swipe
-            .cut
-            .map_or_else(Task::none, |cut| self.commit_circle_cut(cut))
+        swipe.cut.map_or_else(Task::none, |cut| {
+            self.commit_circle_cut(cut, &mut swipe.group)
+        })
     }
 
     pub fn circle_lift(
@@ -208,12 +251,23 @@ impl PdfViewer {
     ) -> Option<(&super::ImageHandle, Rect, Option<&Annotation>)> {
         let lift = self.edit.lift.as_ref().filter(|lift| lift.page == page)?;
         let paint = lift.circle.as_ref()?;
+        if let Some(after) = &paint.after
+            && matches!(after.kind, Kind::Markup { .. })
+        {
+            // The native draft includes the text underneath: PDF Multiply
+            // blending cannot be reproduced by painting a translucent quad.
+            let draft = lift.draft.as_ref()?;
+            return Some((&draft.image, draft.area, Some(&draft.shape)));
+        }
         let (background, _) = lift.images.as_ref()?;
         Some((background, lift.area, paint.after.as_ref()))
     }
 }
 
 fn trim(annotation: &Annotation, a: Point, b: Point, radius: f32) -> Result {
+    if let Kind::Markup { style, quads } = &annotation.kind {
+        return text::trim(annotation, *style, quads, a, b, radius);
+    }
     let Kind::Ink(strokes) = &annotation.kind else {
         return Result::Unchanged;
     };

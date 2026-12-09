@@ -105,6 +105,16 @@ impl Kind {
         }
     }
 
+    /// The type a recent file's card or row names: "SVG" for a drawing,
+    /// which the filter still counts with Photos.
+    fn name_of(self, path: &Path) -> String {
+        if is_svg(path) {
+            prev::fl!("app-start-type-svg")
+        } else {
+            self.name()
+        }
+    }
+
     fn name(self) -> String {
         match self {
             Self::Pdf => prev::fl!("app-start-type-pdf"),
@@ -113,6 +123,13 @@ impl Kind {
             Self::All | Self::Other => prev::fl!("app-start-type-other"),
         }
     }
+}
+
+/// Whether `path` is an SVG drawing (plain or compressed).
+pub(super) fn is_svg(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| matches!(extension.to_ascii_lowercase().as_str(), "svg" | "svgz"))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -155,6 +172,13 @@ pub(super) struct Start {
     pub hovered: Option<PathBuf>,
     pub pressed: Option<PathBuf>,
     pub search: iced::widget::Id,
+    /// Whether the filter field has keyboard focus.
+    pub search_focused: bool,
+    /// Whether the person has clicked into the filter, typed or pressed ⌘F
+    /// since it last gained focus. Start focuses the filter by itself
+    /// whenever the window is active, so typing filters at once; the 2 pt
+    /// ring waits for this, and that automatic focus keeps the 1 pt outline.
+    pub search_engaged: bool,
     pub scroll: iced::widget::Id,
     pub scrolled: f32,
     pub viewport: f32,
@@ -170,6 +194,8 @@ impl Default for Start {
             hovered: None,
             pressed: None,
             search: iced::widget::Id::unique(),
+            search_focused: false,
+            search_engaged: false,
             scroll: iced::widget::Id::unique(),
             scrolled: 0.0,
             viewport: 0.0,
@@ -392,12 +418,11 @@ pub(super) fn shown_files<'a>(recent: &'a [RecentFile], rows: &'a Rows) -> Vec<&
         .collect()
 }
 
-pub(super) fn window_size(count: usize) -> Size {
-    if count == 0 {
-        Size::new(700.0, 520.0)
-    } else {
-        Size::new(780.0, 660.0)
-    }
+/// The size a new Start window opens at: 1100 by 760 points, made smaller
+/// when the window opens on a screen where that is more than 80% of it (see
+/// `Message::MonitorSize`), and centred.
+pub(super) fn window_size(_count: usize) -> Size {
+    Size::new(1100.0, 760.0)
 }
 
 pub(super) fn min_size(count: usize) -> Option<Size> {
