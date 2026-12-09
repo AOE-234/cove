@@ -2558,13 +2558,13 @@ mod lookup_tests {
         );
         assert!(
             crate::lookup_macos::take_recorded().is_empty(),
-            "Wish #133: unfocused PDF canvas must never trigger Dictionary Look Up"
+            "Unfocused PDF canvas must never trigger Dictionary Look Up"
         );
         assert!(
             !messages
                 .iter()
                 .any(|m| matches!(m, PdfMessage::Peek { .. })),
-            "Wish #133: unfocused PDF canvas must never trigger Link Peek"
+            "Unfocused PDF canvas must never trigger Link Peek"
         );
         let _ = ui.into_cache();
     }

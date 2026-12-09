@@ -135,8 +135,7 @@ pub fn heading_fit(name: &str, room: f32, second: SecondLine) -> HeadingFit {
     }
 }
 
-/// The user, wish #145: "please make sure all versions and everything is equally
-/// spaced". The clear spaces along the bar are equal, ink to ink. `margins`
+/// The clear spaces along the bar are equal, ink to ink. `margins`
 /// holds, for each space, the room already between it and the ink on both
 /// its sides; `free` is what the bar leaves for the spaces. The last space
 /// takes whatever rounding leaves.
@@ -176,7 +175,7 @@ pub fn heading<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     let font = bar::name_font();
     let shortened = fit.shown != name;
-    // Drawn as measured: with kerning (wish #145).
+    // Drawn as measured: with kerning.
     let label = text(fit.shown.clone())
         .size(15)
         .font(font)

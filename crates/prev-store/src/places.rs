@@ -109,6 +109,8 @@ impl Places {
         let Some(path) = &self.path else {
             return Ok(None);
         };
+        // Before anything is made, even the folder or the lock file.
+        paths::refuse_real_folder_in_tests(path);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -203,6 +205,7 @@ impl Places {
         let (Some(path), Some(entries)) = (&self.path, &self.cached) else {
             return Ok(());
         };
+        paths::refuse_real_folder_in_tests(path);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }

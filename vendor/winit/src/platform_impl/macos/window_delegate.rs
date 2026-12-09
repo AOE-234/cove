@@ -215,7 +215,7 @@ declare_class!(
             // TODO: center the cursor if the window had mouse grab when it
             // lost focus
             // Re-apply hidden cursor when returning to a window whose active
-            // tool (e.g. Laser Pointer) hides the system pointer (Wish #128).
+            // tool (e.g. Laser Pointer) hides the system pointer.
             if !self.view().cursor_visible() {
                 self.window().invalidateCursorRectsForView(&self.view());
             }

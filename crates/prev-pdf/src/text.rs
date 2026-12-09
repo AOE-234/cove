@@ -783,7 +783,7 @@ mod tests {
 
     #[test]
     fn late_overlay_markers_fold_into_their_visual_line_instead_of_selecting_the_page() {
-        // Simulates a study guide whose superscript `+` markers sit in a later
+        // Simulates a handout whose superscript `+` markers sit in a later
         // PDF layer emitted after the body items and bottom diagram.
         let mut text = TextLayout {
             lines: vec![
@@ -967,14 +967,14 @@ mod tests {
 
     #[test]
     fn search_finds_case_insensitive_and_cross_line_matches() {
-        let text = layout(&["Renal physiology", "exam notes for", "renal cortex"]);
-        let hits = text.search("RENAL");
+        let text = layout(&["Delta morphology", "site notes for", "delta region"]);
+        let hits = text.search("DELTA");
         assert_eq!(hits.len(), 2);
         assert_eq!(hits[0].bounds(), Rect::new(0.0, 0.0, 50.0, 12.0));
         assert_eq!(hits[1].bounds(), Rect::new(0.0, 40.0, 50.0, 52.0));
 
         // Cross-line phrase splits cleanly into one quad per spanned line.
-        let cross = text.search("physiology exam");
+        let cross = text.search("morphology site");
         assert_eq!(cross.len(), 2);
         assert_eq!(cross[0].bounds(), Rect::new(60.0, 0.0, 160.0, 12.0));
         assert_eq!(cross[1].bounds(), Rect::new(0.0, 20.0, 40.0, 32.0));

@@ -536,7 +536,7 @@ fn cove_05_pkg_b_context_text_uses_the_clicked_page_and_title_round_trips() {
     assert_eq!(edit.annotation.rect.center(), point);
     let note_id = edit.annotation.id.clone();
     let _ = viewer.update(PdfMessage::Editing(EditMessage::NoteTitle(
-        "Iron\n metabolism".into(),
+        "Iron\n filings".into(),
     )));
     let _ = viewer.update(PdfMessage::Editing(EditMessage::TextAction(
         iced::widget::text_editor::Action::Edit(iced::widget::text_editor::Edit::Paste(Arc::new(
@@ -555,7 +555,7 @@ fn cove_05_pkg_b_context_text_uses_the_clicked_page_and_title_round_trips() {
             .unwrap()
     };
     let note = read(&disk, &note_id);
-    assert_eq!(note.subject.as_deref(), Some("Iron metabolism"));
+    assert_eq!(note.subject.as_deref(), Some("Iron filings"));
     assert_eq!(note.contents, "Add units");
     assert!(note.named);
     drop(disk);

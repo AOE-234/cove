@@ -44,7 +44,7 @@ case $arch in
     *) echo "unknown architecture: $arch" >&2; exit 2 ;;
 esac
 
-version="0.12.0"
+version="0.12.1"
 if [ -n "${PREV_PRODUCTION:-}" ]; then
     name=Cove; id=io.github.aoe234.cove
 else
@@ -94,8 +94,8 @@ cat > "$app/Contents/Info.plist" <<EOF
     <key>CFBundleIconFile</key><string>Cove</string>
     <key>CFBundleIconName</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.12</string>
-    <key>CFBundleVersion</key><string>12</string>
+    <key>CFBundleShortVersionString</key><string>0.12.1</string>
+    <key>CFBundleVersion</key><string>12.1</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
     <key>NSHighResolutionCapable</key><true/>

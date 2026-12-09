@@ -29,10 +29,19 @@ fn fixture_with_content(annotations: &[&str], content: &[u8]) -> (tempfile::Temp
         .map(|index| format!("{index} 0 R"))
         .collect::<Vec<_>>()
         .join(" ");
+    // The font is its own numbered object, written after the annotations so
+    // their numbers (5, 6, ...) stay as the tests expect. An inline font here
+    // let MuPDF crash the test program now and then: it frees a
+    // closing document's object table before taking that document's inline
+    // fonts out of its shared font cache, and a parallel test drawing the
+    // same fixture compares against them in that gap. Fonts as numbered
+    // objects are looked up without that comparison, as in nearly every real
+    // PDF. `crates/prev-pdf/tests/store_race.rs` keeps the crash reproducible.
+    let font = 5 + annotations.len();
     let mut objects = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
-        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 340 420] /Contents 4 0 R /Resources << /Font << /Helv << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Annots [{references}] >>").into_bytes(),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 340 420] /Contents 4 0 R /Resources << /Font << /Helv {font} 0 R >> >> /Annots [{references}] >>").into_bytes(),
         common::stream_object("", content),
     ];
     objects.extend(
@@ -40,6 +49,7 @@ fn fixture_with_content(annotations: &[&str], content: &[u8]) -> (tempfile::Temp
             .iter()
             .map(|annotation| annotation.as_bytes().to_vec()),
     );
+    objects.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec());
     std::fs::write(&path, common::assemble_pdf(&objects)).unwrap();
     (dir, path)
 }
@@ -195,8 +205,14 @@ fn written(
 ) {
     let save = driver.prev.start_saving(driver.prev.doc(id));
     driver.add(save);
+    // `Saved` means the file holds every edit; it can come before the
+    // window has heard back about the last one, so the window's own copy
+    // of the page (what the next check or pointer press reads) may still
+    // be the one before. Wait for both before checking the window.
     assert!(driver.run_until(WAIT, |driver| {
-        driver.pdf(id).unwrap().save_state() == SaveState::Saved
+        let pdf = driver.pdf(id).unwrap();
+        pdf.save_state() == SaveState::Saved
+            && !pdf.viewer().unwrap().has_edits_in_flight()
             && MupdfEngine
                 .open(path)
                 .and_then(|doc| doc.annotations(0))

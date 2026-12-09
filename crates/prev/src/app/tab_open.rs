@@ -358,7 +358,7 @@ impl Prev {
                 }
                 // `Select` takes the item number, not the place in the
                 // folder's sorted order (`paths()`); mixing them showed the
-                // folder's other picture (wish 148).
+                // folder's other picture.
                 let index = self
                     .images_mut(doc)
                     .and_then(|images| images.index_of(&path));
@@ -527,7 +527,7 @@ mod tests {
         filetype::detect_path(path)
     }
 
-    /// Wish 148: a photo and a drawing from one folder, opened one after the
+    /// A photo and a drawing from one folder, opened one after the
     /// other and then again, each as Finder or a path hands them over. The
     /// drawing sorts first, so the folder's "1 of 2" order differs from the
     /// order the photo's tab loaded them in.
@@ -585,7 +585,7 @@ mod tests {
         }
     }
 
-    /// Wish 148, round 2: the number an agent reads for the shown picture is
+    /// The number an agent reads for the shown picture is
     /// its "N of M" place, the numbering "go to image N" takes.
     #[test]
     fn the_shown_picture_number_is_its_place_in_the_folder_order() {

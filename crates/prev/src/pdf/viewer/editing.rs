@@ -935,7 +935,7 @@ impl PdfViewer {
             }
             Tool::Note => {
                 // Clicking an existing sticky note while Note tool is active selects
-                // and opens it instead of creating a duplicate on top (design rule, 6 Dec).
+                // and opens it instead of creating a duplicate on top.
                 if let Some((page, point)) = hit {
                     let slop = markup::HIT_SLOP * self.points_per_pixel().max(1.0);
                     if let Some(existing) = self.markup.get(&page).and_then(|markup| {

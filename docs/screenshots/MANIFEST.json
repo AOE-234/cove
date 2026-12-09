@@ -1,28 +1,28 @@
 {
-  "source_commit": "1fca3d9f51a46aa7df1cd51582ee84178f9b2285",
+  "source_commit": "82d0c21ff77473c6c9fc3f3fba6cf55caea2ae0b",
   "ui_commit": "baefedb97f8f7b1da7842b6486efe4482a6e1f8a",
-  "generated_at": "2026-12-09T02:15:59.811368+00:00",
+  "generated_at": "2026-12-09T08:25:33.293064+00:00",
   "screenshots": {
     "cove-reading-bar-hero-dark.png": {
-      "sha256": "a4467587418145485025caeaeb1594716744b1eb2e537d5c7ecaff193c01f10d",
+      "sha256": "e645ca25101a377b8ab9baecfdcab8119ee62cae54bf10d84b063d40402d9317",
       "width": 2400,
       "height": 1400,
       "windowed": true
     },
     "cove-reading-bar-hero.png": {
-      "sha256": "63e9020d7c0b2a2d9fac4474dc0e954f7e705ff47a4c7f6618f42b51a1362609",
+      "sha256": "98a6da0b7f38244be9d1e071ec52c7f1bec255e588dfea4e969e1f040c7881c5",
       "width": 2400,
       "height": 1400,
       "windowed": true
     },
     "markdown-edit-split-dark.png": {
-      "sha256": "887ae82c50db0aa098fb8c5c1d96a1142fc942fad7783e7b1459cd756e70e13f",
+      "sha256": "605679288087e375f2a1abdb854aefd99b5dcba7c4f826ca66489b88a74f0a9e",
       "width": 2160,
       "height": 1440,
       "windowed": true
     },
     "markdown-edit-split-light.png": {
-      "sha256": "f3d2eaf704749c578aef925699c56b12580b3bbd5d444a34f8b7965edd030bc9",
+      "sha256": "af39fffd9d09e2aa1ea1f177af59790f60d512fb7e54ac931bd47c11f833f8bd",
       "width": 2160,
       "height": 1440,
       "windowed": true

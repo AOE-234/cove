@@ -19,6 +19,11 @@ iced = { version = "0.14", features = ["advanced", "canvas", "highlighter", "ima
 iced_runtime = "0.14"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 
+[dev-dependencies]
+# Tests keep every file prev makes in a folder of their own, never in the
+# person's real Application Support folder.
+prev-store = { workspace = true, features = ["isolated-test-folders"] }
+
 [features]
 default = ["early"]
 # The Mac photo engine's early copies, which older builds lack.

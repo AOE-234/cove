@@ -8,7 +8,7 @@ fn load_fonts() {
 #[test]
 fn names_that_fit_stay_whole() {
     load_fonts();
-    for name in ["Exam 4.pdf", "notes", "Café crème.md"] {
+    for name in ["Week 4.pdf", "notes", "Café crème.md"] {
         assert_eq!(middle_ellipsis(name, 400.0, Type::TitleSmall), name);
         assert_eq!(leading_ellipsis(name, 400.0, Type::BodySmall), name);
     }
@@ -17,7 +17,7 @@ fn names_that_fit_stay_whole() {
 #[test]
 fn long_names_lose_their_middle_and_keep_their_extension() {
     load_fonts();
-    let name = "Biochemical, Physiological, and Molecular Aspects of Human Nutrition.pdf";
+    let name = "Biological, Geological, and Hydrological Aspects of Coastal Sedimentation.pdf";
     for width in [360.0, 240.0, 120.0] {
         let short = middle_ellipsis(name, width, Type::TitleSmall);
         assert!(
@@ -42,7 +42,7 @@ fn long_names_lose_their_middle_and_keep_their_extension() {
 #[test]
 fn long_folders_keep_their_last_folders() {
     load_fonts();
-    let folder = "~/Desktop/Study Projects/Survey 210 - Coastal Geology/Field Notebook Draft Files/Week 4";
+    let folder = "~/Desktop/Shared Teaching Docs/GEOG 210 - Coastal Geography and Tides/Station Survey Data Files/Week 4";
     let short = leading_ellipsis(folder, 260.0, Type::BodySmall);
     assert!(
         ui::font::measure(&short, Type::BodySmall) <= 260.0,
@@ -50,7 +50,7 @@ fn long_folders_keep_their_last_folders() {
     );
     assert!(short.starts_with("…/"), "{short}");
     assert!(
-        short.ends_with("/Field Notebook Draft Files/Week 4"),
+        short.ends_with("/Station Survey Data Files/Week 4"),
         "{short}"
     );
     // A last folder too wide alone keeps its end.
@@ -105,16 +105,16 @@ fn extensions_are_short_and_after_a_name() {
 #[test]
 fn search_needs_every_word_in_the_name_or_folder() {
     let (name, folder) = (
-        "Exam 4 Study Guide.pdf",
-        "~/Desktop/Biochemistry",
+        "Week 4 Field Guide.pdf",
+        "~/Desktop/Coastal Geography",
     );
     assert!(matches("", name, folder));
-    assert!(matches("study", name, folder));
-    assert!(matches("STUDY guide", name, folder));
-    assert!(matches("  exam   biochem ", name, folder));
-    assert!(!matches("exam physiology", name, folder));
+    assert!(matches("field", name, folder));
+    assert!(matches("FIELD guide", name, folder));
+    assert!(matches("  week   coast ", name, folder));
+    assert!(!matches("week geology", name, folder));
     assert!(matches("ÉTÉ", "été.png", "~"));
-    let recent: Vec<RecentFile> = ["/a/Exam.pdf", "/b/Notes.md", "/exam/photo.png"]
+    let recent: Vec<RecentFile> = ["/a/Survey.pdf", "/b/Notes.md", "/survey/photo.png"]
         .into_iter()
         .map(|path| RecentFile {
             modified: None,
@@ -127,7 +127,7 @@ fn search_needs_every_word_in_the_name_or_folder() {
             .map(|file| file.name())
             .collect::<Vec<_>>()
     };
-    assert_eq!(names("exam"), ["Exam.pdf", "photo.png"]);
+    assert_eq!(names("survey"), ["Survey.pdf", "photo.png"]);
     assert_eq!(names("md"), ["Notes.md"]);
     assert!(names("zebra").is_empty());
 }
@@ -180,7 +180,7 @@ fn leading_ellipsis_one_by_one(path: &str, width: f32, style: Type) -> String {
 #[test]
 fn folder_shortening_matches_one_folder_at_a_time() {
     load_fonts();
-    let home = "~/Desktop/Study Projects/Survey 210 - Coastal Geology/Field Notebook Draft Files/Week 4";
+    let home = "~/Desktop/Shared Teaching Docs/GEOG 210 - Coastal Geography and Tides/Station Survey Data Files/Week 4";
     for path in [
         home,
         "/Volumes/Files/Shared/Teaching/2026/Fall/Section 3/Grades",
@@ -422,7 +422,7 @@ fn svgs_are_named_svg_listed_with_photos_and_previewed() {
         "/class/Metabolic Pathway Diagram.svg",
         "/class/Badge.SVGZ",
         "/class/Bench photo.jpg",
-        "/class/Exam 4.pdf",
+        "/class/Week 4.pdf",
     ]);
     for file in &recent[..2] {
         assert_eq!(Kind::of(&file.path), Kind::Photo);

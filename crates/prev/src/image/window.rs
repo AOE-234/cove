@@ -696,6 +696,10 @@ pub struct ImageWindow {
     device_scale: f32,
     canvas_id: Id,
     sidebar_id: Id,
+    /// Where the picture's scroll bars are, and the split pane's, for the
+    /// Laser to leave them to the pointer.
+    canvas_bars: pdf_window::laser::NotedBars,
+    split_bars: pdf_window::laser::NotedBars,
     frame: usize,
     next_frame: Option<Instant>,
     panel: Option<Panel>,
@@ -1056,6 +1060,8 @@ impl ImageWindow {
             device_scale: 1.0,
             canvas_id: Id::unique(),
             sidebar_id: Id::unique(),
+            canvas_bars: Default::default(),
+            split_bars: Default::default(),
             frame: 0,
             next_frame: None,
             panel: None,
@@ -4912,7 +4918,7 @@ impl ImageWindow {
                     error.as_str(),
                 ),
                 _ => match self.placement() {
-                    Some(placement) => scroll(
+                    Some(placement) => pdf_window::laser::note_bars(scroll(
                         ImageCanvas::new(
                             self.display_handle(),
                             placement,
@@ -4944,8 +4950,10 @@ impl ImageWindow {
                     })
                     .style(style::scrollbar)
                     .width(Fill)
-                    .height(Fill)
-                    .into(),
+                    .height(Fill),
+                    pdf_window::laser::THIN,
+                    &self.canvas_bars,
+                    ),
                     None => component::empty_state(Icon::Image, crate::fl!("image-opening"), ""),
                 },
             };
@@ -4964,7 +4972,7 @@ impl ImageWindow {
             };
             let zoom = view::resolve_zoom(pane.fit, size, zoom_view);
             let split_placement = view::place(size, zoom, (pane.view.2, pane.view.3));
-            let split_scroll: Element<'_, Message> = scroll(
+            let split_scroll: Element<'_, Message> = pdf_window::laser::note_bars(scroll(
                 ImageCanvas::new(
                     self.display_handle(),
                     split_placement,
@@ -4983,8 +4991,10 @@ impl ImageWindow {
             })
             .style(style::scrollbar)
             .width(Fill)
-            .height(Fill)
-            .into();
+            .height(Fill),
+            pdf_window::laser::THIN,
+            &self.split_bars,
+            );
             let next = self.split_orientation.toggled();
             let (flip_symbol, flip_tip) = match self.split_orientation {
                 prev_store::settings::SplitOrientation::Vertical => (
@@ -5191,14 +5201,21 @@ impl ImageWindow {
             || self.close_prompt
             || self.unsaved_prompt;
         let canvas = if self.laser.active {
+            let bars = if self.split_pane.is_some() {
+                pdf_window::laser::bars(&[&self.canvas_bars, &self.split_bars])
+            } else {
+                pdf_window::laser::bars(&[&self.canvas_bars])
+            };
             let stacked: Element<'_, Message> = iced::widget::stack![
                 canvas,
-                pdf_window::laser::overlay_with_pinch_zoom(&self.laser, laser_paused, true).map(Message::Laser),
+                pdf_window::laser::overlay_with_pinch_zoom(&self.laser, laser_paused, true, bars.clone())
+                    .map(Message::Laser),
             ]
             .width(Fill)
             .height(Fill)
             .into();
-            pdf_window::laser::veil(stacked, !laser_paused)
+            let bars = if laser_paused { Vec::new() } else { bars };
+            pdf_window::laser::veil(stacked, !laser_paused, bars, &self.laser)
         } else {
             canvas
         };
@@ -5928,7 +5945,7 @@ mod meta_tests {
         }
     }
 
-    /// Wish 148, round 2: a picture moved to Trash and put back at its old
+    /// A picture moved to Trash and put back at its old
     /// path is no longer this tab's, so opening it again opens it afresh
     /// instead of selecting the gone item.
     #[cfg(target_os = "macos")]

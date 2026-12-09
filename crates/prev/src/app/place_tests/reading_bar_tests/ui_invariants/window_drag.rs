@@ -1,4 +1,4 @@
-//! Executable UI invariants for native macOS top-bar window dragging (wish #141).
+//! Executable UI invariants for native macOS top-bar window dragging.
 //!
 //! Verifies across PDF (with and without Markup row), Markdown, Photo, SVG, and
 //! Start windows — across narrow, standard, and wide widths — that:

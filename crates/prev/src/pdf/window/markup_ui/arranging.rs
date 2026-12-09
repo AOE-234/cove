@@ -17,7 +17,7 @@ pub(super) const MORE_WIDTH: f32 = 35.0;
 /// Where the markup row's tools start when they span `span` points in a
 /// window `width` points wide: centred in the window, but never past the last
 /// start `Fit` allows, which keeps `MORE_WIDTH` clear for More at the right
-/// edge, and never before `START` (wish #146).
+/// edge, and never before `START`.
 pub(super) fn centred_start(width: f32, span: f32) -> f32 {
     ((width - span) / 2.)
         .min(width - START - MORE_WIDTH - span)
@@ -134,7 +134,7 @@ impl Fit {
                     fits = measure(&mut slots, named);
                 }
             }
-            /// Fixed narrow-width hiding order for Markup tools (Wish #127):
+            /// Fixed narrow-width hiding order for Markup tools:
             /// least-essential tools hide first regardless of saved bar position
             /// so Note survives narrow widths even when placed at the end.
             const TOOL_HIDE_ORDER: [Item; 8] = [

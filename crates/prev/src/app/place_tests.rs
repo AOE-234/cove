@@ -3,7 +3,7 @@
 //! as iced keeps it, goes into full screen (the title bar's strip gone,
 //! the window larger) and back. The scrolled document stays where it was,
 //! as the strip carries the eligible PDF scroller across. Everything else
-//! starts afresh, as in the installed build (2fb9840), whose view these
+//! starts afresh, as in an earlier installed build, whose view these
 //! tests can also show (see [`title_strip`]) to compare against: a press,
 //! a drag or a focused field from before the change does nothing after it.
 
@@ -17,7 +17,7 @@ thread_local! {
 }
 
 /// The window's title bar strip as the app shows it, or, while
-/// [`INSTALLED`] is set, word for word as 2fb9840 showed it: the strip
+/// [`INSTALLED`] is set, word for word as the earlier build showed it: the strip
 /// only while there is a title bar, and the body alone in full screen.
 pub(super) fn title_strip<'a>(
     height: f32,
@@ -1973,7 +1973,13 @@ fn check_resize_commands(width: u32, sizes: &[(u32, u32)], page: usize) {
         app.frame(TITLE_BAR, Size::new(width as f32, 700.0), false);
         let viewer = app.pdf().viewer().unwrap();
         let y = match width {
-            705 => 2199.0,
+            // 48.44% of the way down the page, where 2199 was before
+            // the change that left Preview's scroll bar strip beside pages with the
+            // sidebar closed, which fits them a little smaller.
+            705 => {
+                let area = viewer.layout.page_area(page).unwrap();
+                (area.y + 0.4844 * area.height).round()
+            }
             900 => (viewer.layout.page_area(page).unwrap().y
                 + 1200.0 * prev::pdf::layout::points_to_pixels(viewer.layout.zoom))
             .round(),
@@ -2170,9 +2176,13 @@ fn sliver_transition(enter: bool, order: &str) -> App {
     } else {
         app.frame(0., App::original_canvas(FULL_SCREEN, true), true);
         let v = app.pdf().viewer().unwrap();
+        // 1195 points down the 1600 point page: back in the window, a
+        // sliver of the next page under the title strip's 28 points shows.
+        // (1200 before pages were fitted a little smaller with the
+        // sidebar closed, leaving Preview's scroll bar strip beside them.)
         app.wheel_to(
             (v.layout.page_area(2).unwrap().y
-                + 1200.0 * prev::pdf::layout::points_to_pixels(v.layout.zoom))
+                + 1195.0 * prev::pdf::layout::points_to_pixels(v.layout.zoom))
             .round(),
         );
     }
@@ -2525,7 +2535,11 @@ fn reading_place_zoom_with_no_rounding_report() {
         }),
     ]);
     assert_eq!(app.pdf().viewer().unwrap().layout.zoom, 2.0);
-    assert_eq!(app.offset(), Vector::new(360.0, 3916.0));
+    // The sidebar closed: the page fills the reading area (900
+    // less the two 10 pt margins and Preview's 17.5 pt scroll bar strip) at
+    // 862.5 px, where the pointer 440 px in is over 306.09 pt; at 2x that
+    // is 10 + 816.2 - 450 = 376.2, drawn at 376.
+    assert_eq!(app.offset(), Vector::new(376.0, 3916.0));
     assert_eq!(printed_numbers(&app.copied()), [2]);
 }
 
@@ -2547,7 +2561,10 @@ fn reading_place_clamped_page_down_keeps_the_choice_for_zoom() {
         factor: 1.5,
         anchor: (450.0, 600.0),
     }));
-    assert_eq!(app.offset(), Vector::new(160.0, 1768.0));
+    // The held point is 440/862.5 of the way across the page
+    // that just fills the reading area (see the test above): 10 + 306.09
+    // pt at 1.5x, less the 450 px anchor, is 172.2, drawn at 172.
+    assert_eq!(app.offset(), Vector::new(172.0, 1768.0));
     assert_eq!(printed_numbers(&app.copied()), [2]);
 }
 

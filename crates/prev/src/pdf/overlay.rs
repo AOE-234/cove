@@ -311,7 +311,7 @@ pub fn eraser_circle(
     );
 }
 
-/// Non-circle Stroke Eraser cursor (Wish #120): four diagonal arms with a clear
+/// Non-circle Stroke Eraser cursor: four diagonal arms with a clear
 /// center gap marking the exact hit point, haloed in white so it reads clearly
 /// over both light paper and dark scans. Switches to full accent over a stroke.
 pub fn eraser_object_cross(

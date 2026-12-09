@@ -967,8 +967,8 @@ fn a_print_copy_leaves_out_a_page_taken_out() {
 }
 
 /// A grade, then a whole export before the autosave, then a save: the
-/// copy and the original both hold the grade (review of 103a162, finding
-/// 1; the reviewer's test as written).
+/// copy and the original both hold the grade (a reviewer's test,
+/// as written).
 #[test]
 fn exporting_before_autosave_preserves_the_edit_in_the_original() {
     let dir = tempfile::tempdir().unwrap();

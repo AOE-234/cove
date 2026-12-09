@@ -582,8 +582,7 @@ fn claim(
 
 /// A popover's surface, and the menus and hover tips opened from it (Page
 /// Tools or Open File from More, Open in New Tab from Open File), each owning
-/// the pointer over the menu surfaces beneath it as well as its own (wish
-/// #143).
+/// the pointer over the menu surfaces beneath it as well as its own.
 ///
 /// iced asks only the innermost of nested overlays for the pointer, so a
 /// submenu that left the menus beneath to answer let the page under them all

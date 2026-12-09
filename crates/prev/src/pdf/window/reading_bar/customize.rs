@@ -203,7 +203,7 @@ impl Layout {
     }
 }
 
-/// Movable tool arrangement for the wide full-screen PDF reading bar (Wish #125).
+/// Movable tool arrangement for the wide full-screen PDF reading bar.
 /// Kept completely separate from `[reading-bar]` so full-screen edits never disturb
 /// windowed presets and missing settings render pixel-identical to standard full screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -653,7 +653,7 @@ pub(super) fn place_zones(fit: &OrdinaryBar, layout: &Layout, scale: BarScale) -
     x += fit.between;
     x += fit.search_width;
     if fit.compact {
-        // The Search icon sits beside the name (wish #145).
+        // The Search icon sits beside the name.
         x += Glyph::SearchTool.width_at(scale) + fit.gap;
     }
     x += fit.remaining - fit.between;

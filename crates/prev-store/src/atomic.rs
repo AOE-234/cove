@@ -105,6 +105,7 @@ pub fn write_checked_if_unchanged(
 /// any file already exists at `path` (including one created concurrently after
 /// a Save dialog choice).
 pub fn write_create_new(path: &Path, contents: &[u8]) -> io::Result<FileIdentity> {
+    crate::paths::refuse_real_folder_in_tests(path);
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -147,6 +148,7 @@ fn write_with(
     check: bool,
     expected: Option<&FileIdentity>,
 ) -> io::Result<FileIdentity> {
+    crate::paths::refuse_real_folder_in_tests(path);
     if let Some(expected) = expected {
         expected.require_at(path)?;
     }

@@ -178,7 +178,7 @@ fn engine() -> Arc<dyn Engine> {
 
 fn markdown_bench(rounds: usize) {
     use prev::markdown::rich::{RichKey, RichKind, RichOutput, collect_keys, render_rich};
-    const DOC: &str = r#"# Metabolism & Transport Study Guide
+    const DOC: &str = r#"# Tides & Currents Field Guide
 
 ## Overview
 
@@ -696,7 +696,7 @@ fn render_preview(pool: &RenderPool, display: Arc<dyn PageDisplay>) -> Bitmap {
 }
 
 fn laser_bench() {
-    // 5-second, 120 Hz, ~2,000 pt/s Long-trail figure-eight drag (wish #128 spec: p99 <= 0.5 ms).
+    // 5-second, 120 Hz, ~2,000 pt/s Long-trail figure-eight drag (target: p99 <= 0.5 ms).
     let base = Instant::now();
     let mut trail: Vec<(iced::Point, Instant)> = Vec::new();
     let mut wake: Vec<(iced::Point, Instant)> = Vec::new();

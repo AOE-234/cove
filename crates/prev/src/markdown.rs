@@ -304,6 +304,10 @@ pub struct MarkdownWindow {
     split_drag_start: Option<f32>,
     split_scroll_id: Id,
     split_viewport_bounds: Cell<iced::Rectangle>,
+    /// Where the page's scroll bar is, and the split pane's, for the Laser
+    /// to leave them to the pointer.
+    doc_bars: crate::pdf::window::laser::NotedBars,
+    split_bars: crate::pdf::window::laser::NotedBars,
     /// Reading-side Notability-style Laser Pointer state (never mutates file).
     pub laser: crate::pdf::window::laser::LaserState,
     open_menu: crate::ui::reading::open_menu::OpenMenuState,
@@ -510,6 +514,8 @@ impl MarkdownWindow {
             split_drag_start: None,
             split_scroll_id: Id::unique(),
             split_viewport_bounds: Cell::default(),
+            doc_bars: Default::default(),
+            split_bars: Default::default(),
             laser: crate::pdf::window::laser::LaserState::default(),
             open_menu: crate::ui::reading::open_menu::OpenMenuState::default(),
             split_menu: crate::ui::reading::open_menu::SplitMenuState::default(),
@@ -556,7 +562,7 @@ impl MarkdownWindow {
         self.recent_files = recents;
     }
 
-    /// Restores the remembered per-file outline sidebar state (Wish #130).
+    /// Restores the remembered per-file outline sidebar state.
     pub fn restore_outline(&mut self, open: bool) {
         self.chrome.outline = open;
         self.chrome.outline_dirty = false;
@@ -1992,14 +1998,21 @@ impl MarkdownWindow {
             || self.chrome.tips
             || self.export_open();
         let reading_body: Element<'_, Message> = if self.laser.active && !self.edit.active {
+            let bars = if self.split_active {
+                crate::pdf::window::laser::bars(&[&self.doc_bars, &self.split_bars])
+            } else {
+                crate::pdf::window::laser::bars(&[&self.doc_bars])
+            };
             let stacked: Element<'_, Message> = iced::widget::stack![
                 reading_body,
-                crate::pdf::window::laser::overlay(&self.laser, laser_paused).map(Message::Laser),
+                crate::pdf::window::laser::overlay(&self.laser, laser_paused, bars.clone())
+                    .map(Message::Laser),
             ]
             .width(Fill)
             .height(Fill)
             .into();
-            crate::pdf::window::laser::veil(stacked, !laser_paused)
+            let bars = if laser_paused { Vec::new() } else { bars };
+            crate::pdf::window::laser::veil(stacked, !laser_paused, bars, &self.laser)
         } else {
             reading_body
         };
@@ -2492,6 +2505,11 @@ impl MarkdownWindow {
             .width(Fill)
             .height(Fill)
             .into();
+        let scroll_view = crate::pdf::window::laser::note_bars(
+            scroll_view,
+            crate::pdf::window::laser::READING,
+            &self.doc_bars,
+        );
         let article = container(links::pan_surface(
             scroll_view,
             self.chrome.pan_mode,
@@ -2539,6 +2557,11 @@ impl MarkdownWindow {
             .width(Fill)
             .height(Fill)
             .into();
+        let split_scroll = crate::pdf::window::laser::note_bars(
+            split_scroll,
+            crate::pdf::window::laser::READING,
+            &self.split_bars,
+        );
         let article = container(split_scroll)
             .width(Fill)
             .height(Fill)

@@ -142,6 +142,10 @@ pub struct LaserState {
     clear_seq: u64,
     /// Optional fixed timestamp used only for deterministic screenshot renders.
     frozen_now: Option<Instant>,
+    /// True from a press on a scroll bar's strip to its release:
+    /// the Laser draws nothing and `veil` shows the arrow, wherever the
+    /// pointer goes. Set by the Laser layer as it sees the press.
+    bar_hold: std::cell::Cell<bool>,
 }
 
 impl Default for LaserState {
@@ -159,6 +163,7 @@ impl Default for LaserState {
             demo_wake: Vec::new(),
             clear_seq: 0,
             frozen_now: None,
+            bar_hold: std::cell::Cell::new(false),
         }
     }
 }
@@ -189,6 +194,7 @@ impl LaserState {
 
     pub fn deactivate(&mut self) {
         self.active = false;
+        self.bar_hold.set(false);
         self.options_open = false;
         self.dragging = false;
         self.cursor = None;
@@ -1087,6 +1093,20 @@ struct LaserOverlayState {
     trail: Trail,
     wake: VecDeque<(Point, Instant)>,
     seen_clear_seq: u64,
+    /// A press on a scroll bar's strip: everything up to its release is the
+    /// bar's, wherever the pointer goes, and the Laser draws none of it.
+    bar_hold: Option<Hold>,
+}
+
+/// What a press on a scroll bar's strip took hold of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Hold {
+    /// The bar itself: the press and the drag go through to it.
+    Bar,
+    /// A page bar's widened strip, left of where it takes hold: the press
+    /// reaches nothing, as without the Laser the page would get it, so what
+    /// follows it reaches nothing either.
+    Strip,
 }
 
 impl LaserOverlayState {
@@ -1148,6 +1168,210 @@ struct LaserOverlay<'a> {
     paused: bool,
     #[cfg(target_os = "macos")]
     pinch_zoom: bool,
+    /// Where the scroll bars under the Laser sit in the window.
+    /// Over a bar the Laser draws nothing and lets the pointer through,
+    /// so the bar grows and the pointer shows; a press on the bar and the
+    /// drag that follows go to the bar.
+    bars: Vec<BarZone>,
+}
+
+/// One scroll bar's place in the window: `over`, where the pointer belongs to
+/// it (a page bar widens there), and `grab`, where a press takes hold of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BarZone {
+    pub over: Rectangle,
+    pub grab: Rectangle,
+}
+
+/// The scroll bars one scroller shows, vertical then horizontal, as last laid
+/// out. Kept by the window and read when it builds the Laser over them.
+pub type NotedBars = std::cell::Cell<[Option<BarZone>; 2]>;
+
+/// How far in from the scroller's edge each of its bars reaches.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BarReach {
+    /// The vertical bar: where the pointer widens it, and where a press holds it.
+    pub vertical_over: f32,
+    pub vertical_grab: f32,
+    /// The horizontal bar along the bottom.
+    pub horizontal: f32,
+}
+
+/// `component::thin_scrollbar`: 6 points wide with a 2-point margin each side.
+pub const THIN_BAR: f32 = 10.;
+
+/// Photo and SVG: thin bars both ways.
+pub const THIN: BarReach = BarReach {
+    vertical_over: THIN_BAR,
+    vertical_grab: THIN_BAR,
+    horizontal: THIN_BAR,
+};
+
+/// PDF and Markdown pages: the warm reading bar on the right, which widens
+/// from 22 points and takes presses within 14, and a thin bar along the
+/// bottom of a PDF zoomed wider than the window.
+#[cfg(target_os = "macos")]
+pub const READING: BarReach = BarReach {
+    vertical_over: super::reading_scroll::ZONE,
+    vertical_grab: super::reading_scroll::GRAB,
+    horizontal: THIN_BAR,
+};
+#[cfg(not(target_os = "macos"))]
+pub const READING: BarReach = THIN;
+
+impl BarReach {
+    /// The bars a scroller laid out at `layout` shows: a vertical one when its
+    /// content is taller than it, a horizontal one when wider.
+    fn zones(self, layout: Layout<'_>) -> [Option<BarZone>; 2] {
+        let bounds = layout.bounds();
+        let Some(content) = layout.children().next().map(|c| c.bounds()) else {
+            return [None, None];
+        };
+        let right = |width: f32| Rectangle {
+            x: bounds.x + bounds.width - width,
+            width,
+            ..bounds
+        };
+        let vertical = (content.height > bounds.height).then(|| BarZone {
+            over: right(self.vertical_over),
+            grab: right(self.vertical_grab),
+        });
+        let horizontal = (content.width > bounds.width).then(|| {
+            let strip = Rectangle {
+                y: bounds.y + bounds.height - self.horizontal,
+                height: self.horizontal,
+                ..bounds
+            };
+            BarZone {
+                over: strip,
+                grab: strip,
+            }
+        });
+        [vertical, horizontal]
+    }
+}
+
+/// `scroller`, noting in `noted` where its scroll bars are each time it
+/// handles an event or is drawn. It passes everything else straight through.
+pub fn note_bars<'a, M: 'a>(
+    scroller: impl Into<Element<'a, M>>,
+    reach: BarReach,
+    noted: &'a NotedBars,
+) -> Element<'a, M> {
+    Element::new(NoteBars {
+        content: scroller.into(),
+        reach,
+        noted,
+    })
+}
+
+struct NoteBars<'a, M> {
+    content: Element<'a, M>,
+    reach: BarReach,
+    noted: &'a NotedBars,
+}
+
+impl<M> Widget<M, Theme, Renderer> for NoteBars<'_, M> {
+    fn size(&self) -> Size<Length> {
+        self.content.as_widget().size()
+    }
+    fn size_hint(&self) -> Size<Length> {
+        self.content.as_widget().size_hint()
+    }
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.content)]
+    }
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+    fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) -> layout::Node {
+        self.content
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits)
+    }
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn widget::Operation,
+    ) {
+        self.content
+            .as_widget_mut()
+            .operate(&mut tree.children[0], layout, renderer, operation);
+    }
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &iced::Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+        viewport: &Rectangle,
+    ) {
+        self.content.as_widget_mut().update(
+            &mut tree.children[0],
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+        // After the scroller, so a bar that just appeared or went is noted.
+        self.noted.set(self.reach.zones(layout));
+    }
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        self.noted.set(self.reach.zones(layout));
+        self.content
+            .as_widget()
+            .draw(&tree.children[0], renderer, theme, style, layout, cursor, viewport);
+    }
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        self.content
+            .as_widget()
+            .mouse_interaction(&tree.children[0], layout, cursor, viewport, renderer)
+    }
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<iced::advanced::overlay::Element<'b, M, Theme, Renderer>> {
+        self.content
+            .as_widget_mut()
+            .overlay(&mut tree.children[0], layout, renderer, viewport, translation)
+    }
+}
+
+/// The bars noted in `noted`, for the Laser over them.
+pub fn bars(noted: &[&NotedBars]) -> Vec<BarZone> {
+    noted.iter().flat_map(|n| n.get()).flatten().collect()
+}
+
+fn over_bar(bars: &[BarZone], p: Point) -> bool {
+    bars.iter().any(|z| z.over.contains(p))
 }
 
 impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
@@ -1187,6 +1411,71 @@ impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
         let local = tree.state.downcast_mut::<LaserOverlayState>();
         local.sync(self.state.clear_seq, self.state.tail, self.paused);
         let bounds = layout.bounds();
+        // A press on the scroll bar's strip, and everything up to
+        // its release, belong to the bar, not the Laser.
+        if let Some(hold) = local.bar_hold {
+            // Any button: after a firm press on a trackpad (a force click)
+            // the force click's release stands in for the ordinary one.
+            if matches!(
+                event,
+                Mouse(mouse::Event::ButtonReleased(_)) | Window(window::Event::Unfocused)
+            ) {
+                local.bar_hold = None;
+                self.state.bar_hold.set(false);
+            }
+            match event {
+                Window(window::Event::RedrawRequested(_)) => {}
+                Mouse(mouse::Event::CursorMoved { position })
+                    if hold == Hold::Strip && !bounds.contains(*position) =>
+                {
+                    return;
+                }
+                Mouse(_) if hold == Hold::Strip => {
+                    shell.capture_event();
+                    return;
+                }
+                _ => return,
+            }
+        }
+        if !self.paused && !self.bars.is_empty() {
+            let in_strip = |p: Point| bounds.contains(p) && over_bar(&self.bars, p);
+            let on_grab = |p: Point| in_strip(p) && self.bars.iter().any(|z| z.grab.contains(p));
+            match event {
+                Mouse(mouse::Event::CursorMoved { position }) if in_strip(*position) => {
+                    if local.cursor.take().is_some() || local.dragging {
+                        local.dragging = false;
+                        local.prune(Instant::now(), self.state.trail_lifetime());
+                        shell.request_redraw();
+                    }
+                    return;
+                }
+                // A press on the bar goes through to it. Farther in on a page
+                // bar's widening zone, a press still reaches the page under
+                // the bar, which with the Laser on is the Laser's:
+                // take it, so it neither selects text nor starts a stroke.
+                // Either way, until it is let go the Laser draws nothing,
+                // even once the pointer has left the bar for the page.
+                Mouse(mouse::Event::ButtonPressed(button))
+                    if cursor.land().position().is_some_and(in_strip) =>
+                {
+                    let grips = *button == mouse::Button::Left
+                        && cursor.land().position().is_some_and(on_grab);
+                    local.cursor = None;
+                    local.dragging = false;
+                    local.wake.clear();
+                    if *button == mouse::Button::Left {
+                        local.bar_hold = Some(if grips { Hold::Bar } else { Hold::Strip });
+                        self.state.bar_hold.set(true);
+                    }
+                    if !grips {
+                        shell.capture_event();
+                    }
+                    shell.request_redraw();
+                    return;
+                }
+                _ => {}
+            }
+        }
         // A popover can dismiss itself and pass the same press down the stack.
         // Pausing hides the laser, but the document still belongs to it.
         let page_gesture = match event {
@@ -1374,6 +1663,8 @@ impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
         _viewport: &Rectangle,
         _renderer: &Renderer,
     ) -> mouse::Interaction {
+        // Over a scroll bar too: `veil` shows the pointer there, from
+        // outside the stack.
         // Return `None` so Iced's `Stack` does not levitate the cursor over the
         // scrollable underneath (keeping wheel scrolling and pinch-zoom native).
         // `PageCanvas` (PDF) and `laser::veil` (Markdown, Photo, SVG) hide the
@@ -1389,6 +1680,11 @@ impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
 struct CursorVeil<'a, M> {
     content: Element<'a, M>,
     enabled: bool,
+    /// Scroll bars, over which the pointer shows as an arrow.
+    /// Empty while the Laser is paused.
+    bars: Vec<BarZone>,
+    /// The Laser, whose press on a bar shows the arrow until it is let go.
+    laser: &'a LaserState,
 }
 
 impl<M> Widget<M, Theme, Renderer> for CursorVeil<'_, M> {
@@ -1483,6 +1779,11 @@ impl<M> Widget<M, Theme, Renderer> for CursorVeil<'_, M> {
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
+        if cursor.position().is_some_and(|p| over_bar(&self.bars, p))
+            || (self.laser.active && self.laser.bar_hold.get() && cursor.is_over(layout.bounds()))
+        {
+            return mouse::Interaction::Idle;
+        }
         if self.enabled && cursor.is_over(layout.bounds()) {
             return mouse::Interaction::Hidden;
         }
@@ -1514,9 +1815,20 @@ impl<M> Widget<M, Theme, Renderer> for CursorVeil<'_, M> {
 }
 
 /// Wraps a reading body stack (content + laser overlay) so the system cursor
-/// hides cleanly over the document while Laser is active and unpaused.
-pub fn veil<'a, M: 'a>(content: Element<'a, M>, enabled: bool) -> Element<'a, M> {
-    Element::new(CursorVeil { content, enabled })
+/// hides cleanly over the document while Laser is active and unpaused, and
+/// shows as the arrow over a scroll bar and for the whole of a press on one.
+pub fn veil<'a, M: 'a>(
+    content: Element<'a, M>,
+    enabled: bool,
+    bars: Vec<BarZone>,
+    laser: &'a LaserState,
+) -> Element<'a, M> {
+    Element::new(CursorVeil {
+        content,
+        enabled,
+        bars,
+        laser,
+    })
 }
 
 fn options_hairline(theme: &Theme) -> Color {
@@ -1628,7 +1940,7 @@ fn size_label(size: LaserSize) -> (String, &'static str) {
 }
 
 /// Shared Pen-style Laser Options popover card anchored under the top-bar Laser
-/// button across PDF, Markdown, Photo, and SVG (Wishes #116 & #131).
+/// button across PDF, Markdown, Photo, and SVG.
 pub fn options_card<'a>(state: &'a LaserState) -> Element<'a, Event> {
     let mut dots = Row::new().spacing(4).align_y(Center);
     for (rgb, name) in PRESETS {
@@ -1746,12 +2058,13 @@ pub fn options_card<'a>(state: &'a LaserState) -> Element<'a, Event> {
 }
 
 /// Shared transparent laser drawing overlay for PDF, Markdown, Photo, and SVG.
-pub fn overlay<'a>(state: &'a LaserState, paused: bool) -> Element<'a, Event> {
-    overlay_with_pinch_zoom(state, paused, false)
+/// `bars` are the scroll bars under it, which it leaves to the pointer.
+pub fn overlay<'a>(state: &'a LaserState, paused: bool, bars: Vec<BarZone>) -> Element<'a, Event> {
+    overlay_with_pinch_zoom(state, paused, false, bars)
 }
 
 pub(crate) fn overlay_with_pinch_zoom(
-    state: &LaserState, paused: bool, _pinch_zoom: bool,
+    state: &LaserState, paused: bool, _pinch_zoom: bool, bars: Vec<BarZone>,
 ) -> Element<'_, Event> {
     if !state.active {
         return space().into();
@@ -1761,6 +2074,7 @@ pub(crate) fn overlay_with_pinch_zoom(
         paused,
         #[cfg(target_os = "macos")]
         pinch_zoom: _pinch_zoom,
+        bars,
     })
 }
 
@@ -1792,7 +2106,31 @@ impl PdfWindow {
         if !self.laser.active || self.image_mode {
             return space().into();
         }
-        overlay_with_pinch_zoom(&self.laser, self.laser_paused_by_overlay(), true).map(Message::Laser)
+        overlay_with_pinch_zoom(
+            &self.laser,
+            self.laser_paused_by_overlay(),
+            true,
+            self.laser_bars(),
+        )
+        .map(Message::Laser)
+    }
+
+    /// The scroll bars the Laser leaves to the pointer: the
+    /// page's, and the split pane's while it is open. None in a slideshow,
+    /// which has no bar, or while the Laser is off or paused.
+    pub(in crate::pdf::window) fn laser_bars(&self) -> Vec<BarZone> {
+        if !self.laser.active
+            || self.image_mode
+            || self.slideshow.is_some()
+            || self.laser_paused_by_overlay()
+        {
+            return Vec::new();
+        }
+        if self.split_viewer.is_some() {
+            bars(&[&self.canvas_bars, &self.split_bars])
+        } else {
+            bars(&[&self.canvas_bars])
+        }
     }
 }
 
@@ -2170,7 +2508,7 @@ mod tests {
             true,
         );
         let mut ui = UserInterface::build(
-            overlay(&state, false),
+            overlay(&state, false, Vec::new()),
             size,
             Cache::new(),
             &mut renderer,

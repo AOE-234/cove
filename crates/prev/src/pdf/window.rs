@@ -180,7 +180,7 @@ fn render_threads() -> usize {
 /// Cores left for the interface, the document threads and the system.
 #[cfg(target_os = "macos")]
 const RENDER_CORES_LEFT: usize = 4;
-/// Chosen by measuring on an 18-core M5 Pro; see `crates/prev-speed`.
+/// Chosen by measuring on a recent Apple Silicon Mac; see `crates/prev-speed`.
 #[cfg(target_os = "macos")]
 const RENDER_THREADS_MAX: usize = 14;
 
@@ -868,6 +868,10 @@ pub struct PdfWindow {
     /// placing drops.
     canvas_bounds: std::cell::Cell<iced::Rectangle>,
     thumbnails_bounds: std::cell::Cell<iced::Rectangle>,
+    /// Where the page's scroll bars are, and the split pane's, for the Laser
+    /// to leave them to the pointer.
+    canvas_bars: laser::NotedBars,
+    split_bars: laser::NotedBars,
     /// Pages being dragged out of the window.
     outgoing_pages: Option<drag_ui::OutgoingPages>,
     /// A drag started since the app last asked.
@@ -1147,6 +1151,8 @@ impl PdfWindow {
             start_view: None,
             canvas_bounds: std::cell::Cell::default(),
             thumbnails_bounds: std::cell::Cell::default(),
+            canvas_bars: Default::default(),
+            split_bars: Default::default(),
             outgoing_pages: None,
             drag_started: false,
             insert_at: None,
@@ -2962,6 +2968,7 @@ impl PdfWindow {
         let State::Ready(viewer) = &mut self.state else {
             return Task::none();
         };
+        viewer.set_beside_sidebar(self.sidebar.is_some());
         if matches!(message, PdfMessage::Press { .. }) {
             if viewer.page_change_pending() {
                 return Task::none();
@@ -4029,7 +4036,7 @@ impl PdfWindow {
             Message::OutlineLoaded(outline) => {
                 self.outline_loaded = true;
                 if let State::Ready(viewer) = &mut self.state {
-                    // Never force the Contents sidebar open on new files (Wish #130);
+                    // Never force the Contents sidebar open on new files;
                     // per-file remembered sidebar state is restored in `ready()`.
                     viewer.info.outline = outline;
                 }
@@ -5102,7 +5109,7 @@ impl PdfWindow {
         self.update(Message::ToggleMarkupBar)
     }
 
-    /// Unified conflict-free single-letter tool shortcuts (Wish #120).
+    /// Unified conflict-free single-letter tool shortcuts.
     /// Only invoked after verifying no modifiers (except Caps Lock), no text
     /// field, no popover/dialog, and no search/page/rename/color input is active.
     fn tool_letter_shortcut(&mut self, ch: &str) -> Option<Task<Message>> {
@@ -5583,6 +5590,10 @@ impl PdfWindow {
                     .width(Fill)
                     .height(Fill)
                     .into();
+                    // The page canvas hides the pointer for the Laser; over
+                    // a scroll bar it shows.
+                    let reading_viewport =
+                        laser::veil(reading_viewport, false, self.laser_bars(), &self.laser);
                     let content_and_markup = iced::widget::stack![
                         iced::widget::column![
                             secondary_strip,
@@ -5791,6 +5802,7 @@ impl PdfWindow {
         });
         #[cfg(target_os = "macos")]
         let scroll = reading_scroll::decorate(scroll, reading_scroll::Kind::Page);
+        let scroll = laser::note_bars(scroll, laser::READING, &self.split_bars);
         let scroll = ui::probe::probe(scroll, &self.split_canvas_bounds);
         let page_text = format!(
             "{} {} {}",
@@ -5970,6 +5982,7 @@ impl PdfWindow {
         } else {
             scroll.into()
         };
+        let scroll = laser::note_bars(scroll, laser::READING, &self.canvas_bars);
         let scroll = ui::bound::Bound::new((), scroll).observe(move |event, _, _| {
             // Viewport reports also accompany layout and scroll-to operations.
             // Only reports emitted while handling direct scroll input are user moves.

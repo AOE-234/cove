@@ -356,7 +356,7 @@ mod tests {
         assert!(is_on(&path));
     }
 
-    /// The reviewer's case (f579b0a, finding 5): on, then the folder made
+    /// A reviewer's case: on, then the folder made
     /// unreadable, then off. The write fails and the file cannot be
     /// looked at, so it is not known what the next launch will read: the
     /// failure is said, and nothing claims the switch is off. Once the

@@ -1,7 +1,7 @@
 //! What a PDF window does with its place when its size changes, settled:
 //! the window's view under the title bar strip the app puts over it, laid
 //! out headless at one size and then another with the same widget state,
-//! as iced keeps it. The viewer's scrolling is 2fb9840's; these tests say
+//! as iced keeps it. The viewer's scrolling is the earlier build's; these tests say
 //! what it does, and the app's own tests (`app/place_tests.rs`) that full
 //! screen is an ordinary resize to it.
 
@@ -306,9 +306,9 @@ fn scrolled_in(mode: ViewMode) -> (Harness, (usize, Point)) {
 /// top of the view: larger, smaller, back, and maximised in both
 /// directions with the title bar unchanged. Sideways the point can move
 /// when the window gets wide enough to show more of the page's side. In
-/// Single Page, as 2fb9840 does, the page stays and is shown from its top.
+/// Single Page, as the earlier build does, the page stays and is shown from its top.
 #[test]
-fn a_settled_resize_keeps_the_place_as_2fb9840_does() {
+fn a_settled_resize_keeps_the_place_as_the_earlier_build_does() {
     for mode in [
         ViewMode::Continuous,
         ViewMode::TwoPages,
@@ -339,7 +339,7 @@ fn a_settled_resize_keeps_the_place_as_2fb9840_does() {
 
 /// A window dragged larger and smaller, each size settled before the
 /// next, keeps the place. At the default zoom, which follows the window's
-/// width, 2fb9840 creeps down by about a seventh of a point a size (4.15
+/// width, the earlier build creeps down by about a seventh of a point a size (4.15
 /// points after these 30 sizes; at a fixed zoom it does not creep).
 #[test]
 fn a_settled_drag_resize_keeps_the_place() {
@@ -360,11 +360,11 @@ fn a_settled_drag_resize_keeps_the_place() {
 }
 
 /// Not a promise of this build: when a drag's sizes come faster than the
-/// scrolling each asks for, 2fb9840's viewer reads the scroller's old
+/// scrolling each asks for, the earlier build's viewer reads the scroller's old
 /// offset against pages already laid out at a newer width, and drifts
 /// (here from page 3 to page 2). Kept to show it; run with `--ignored`.
 #[test]
-#[ignore = "2fb9840 loses the place when a drag outruns its scrolling"]
+#[ignore = "The earlier build loses the place when a drag outruns its scrolling"]
 fn a_drag_faster_than_its_scrolling_keeps_the_place() {
     let (mut harness, place) = scrolled(WINDOW);
     harness.drag(Size::new(1300.0, 900.0), 12, false);
@@ -501,4 +501,55 @@ fn clicking_a_partly_visible_thumbnail_does_not_reorder_pages() {
         .collect();
     assert_eq!(actual_heights, heights);
     assert_eq!(std::fs::read(&path).unwrap(), original);
+}
+
+/// With the sidebar closed, pages sit where Preview puts them. Preview,
+/// measured on a Mac
+/// (scroll bars always shown) at 860 and 1,100 point windows with no
+/// sidebar, leaves a page 17.5 points more room on its right than on its
+/// left: it centres pages in the window less its scroll bar's strip. With
+/// the sidebar closed Cove puts the page there too; with it open, the page
+/// stays centred between the sidebar and the scroll bar's track.
+#[test]
+fn with_the_sidebar_closed_a_page_sits_where_preview_puts_it() {
+    /// How much more room Preview leaves right of a page than left of it.
+    const PREVIEW: f32 = 17.5;
+    /// The scroll bar track's reach in from the right edge.
+    const TRACK: f32 = 8.0;
+    for width in [860.0, 1100.0, 1512.0] {
+        let mut harness = Harness::new(Size::new(width, 800.0));
+        harness.zoom(Zoom::To(0.5));
+        let mut gaps = |harness: &mut Harness| {
+            let offset = harness.offset();
+            let viewer = harness.viewer();
+            let page = viewer.layout.page_area(0).unwrap();
+            let left = page.x - offset.x;
+            let right = viewer.view.width - (page.right() - offset.x);
+            (viewer.view.width, left, right)
+        };
+        let (pane, left, right) = gaps(&mut harness);
+        assert_eq!(
+            pane, width,
+            "with the sidebar closed the pages span the window"
+        );
+        assert!(
+            (right - left - PREVIEW).abs() <= 0.5,
+            "{width}: {left} left of the page and {right} right of it; Preview leaves {PREVIEW} more on the right"
+        );
+        harness.deliver(vec![Message::ShowSidebar(Some(Sidebar::Thumbnails))]);
+        harness.settle(vec![]);
+        let (pane, left, right) = gaps(&mut harness);
+        assert!(pane < width, "the sidebar takes room");
+        assert!(
+            (right - left - TRACK).abs() <= 0.5,
+            "{width}, sidebar open: {left} from the sidebar, {right} to the right edge"
+        );
+        harness.deliver(vec![Message::ShowSidebar(None)]);
+        harness.settle(vec![]);
+        let (_, left, right) = gaps(&mut harness);
+        assert!(
+            (right - left - PREVIEW).abs() <= 0.5,
+            "{width}, closed again"
+        );
+    }
 }

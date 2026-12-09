@@ -579,7 +579,7 @@ fn property_external_file_replacement_never_overwritten() {
             .collect();
         assert!(
             notes.iter().any(|c| c.contains(&grade_text)),
-            "seed {seed:#x}: recovery export lost the user's grade; found {notes:?}"
+            "seed {seed:#x}: recovery export lost the reader's grade; found {notes:?}"
         );
     }
 }
