@@ -70,6 +70,7 @@ const ACTIONS: &[(&str, Action)] = &[
     ("combine-files", Action::CombineFiles),
     ("new-window", Action::NewWindow),
     ("new-tab", Action::NewTab),
+    ("start-screen", Action::StartScreen),
     ("close-whole-window", Action::CloseWholeWindow),
     ("previous-tab", Action::PreviousTab),
     ("next-tab", Action::NextTab),
@@ -322,8 +323,8 @@ fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
     let mut items = HashMap::new();
     let about = AboutMetadata {
         name: Some("Cove".into()),
-        version: Some("0.11".into()),
-        short_version: Some("Build 11".into()),
+        version: Some("0.12".into()),
+        short_version: Some("Build 12".into()),
         credits: Some(
             "Built on prev by Scramble Tools (AGPL-3.0-or-later)\nhttps://github.com/AOE-234/cove"
                 .into(),
@@ -364,6 +365,8 @@ fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
         fl!("menu-file"),
         true,
         &[
+            &item("start-screen", fl!("menu-start-screen"), &mut items),
+            &separator(),
             &new_window_menu,
             &new_tab_menu,
             &item("open", fl!("menu-open"), &mut items),
@@ -637,7 +640,8 @@ impl MenuState {
             );
         }
         match id {
-            "settings" | "quit" | "new-window" | "new-tab" | "open" | "combine-files" => true,
+            "settings" | "quit" | "new-window" | "new-tab" | "open" | "combine-files"
+            | "start-screen" => true,
             "close" => self.has_window,
             "close-whole-window" => self.has_window && self.multiple_tabs,
             "previous-tab" | "next-tab" => self.has_window && self.multiple_tabs,
@@ -761,12 +765,49 @@ pub fn choose_tab_context(surface: usize, closing: bool) -> Option<bool> {
     TAB_CONTEXT.take()
 }
 
+/// Half the width of a bar button, in points: the pointer is somewhere on
+/// the Share button, so its edges are taken as this far either side.
+const SHARE_BUTTON_HALF: f64 = 16.;
+/// How close to the window's side the Share menu may come, in points.
+const SHARE_MENU_MARGIN: f64 = 8.;
+
+/// Where the Share menu's top-left corner goes, measured from the window
+/// content's top-left, for a press at `pointer` (also from the top-left) in
+/// a content area `width` points wide whose top bar ends at `bar_bottom`.
+/// A press on the bar opens the menu just below the bar, starting at the
+/// button's left edge; when it would run past the window's right side it
+/// opens leftwards, ending at the button's right edge, and never closer to
+/// either side than the margin. Any other press (a right-click menu's
+/// Share…) opens the menu at the pointer, as before.
+pub fn share_menu_origin(
+    pointer: (f64, f64),
+    width: f64,
+    menu_width: f64,
+    bar_bottom: Option<f64>,
+) -> (f64, f64) {
+    let Some(bar_bottom) = bar_bottom.filter(|bottom| pointer.1 <= *bottom) else {
+        return pointer;
+    };
+    let rightwards = pointer.0 - SHARE_BUTTON_HALF;
+    let x = if rightwards + menu_width <= width - SHARE_MENU_MARGIN {
+        rightwards
+    } else {
+        pointer.0 + SHARE_BUTTON_HALF - menu_width
+    };
+    let x = x
+        .min(width - SHARE_MENU_MARGIN - menu_width)
+        .max(SHARE_MENU_MARGIN);
+    (x, bar_bottom)
+}
+
 /// Open the existing File > Share submenu in the window whose button was
 /// pressed. Its original delegate still lists and performs every service.
-pub fn present_share_menu(surface: usize) {
+/// `bar_bottom` is the height of the window's top bar: a press on the bar
+/// opens the menu below it, inside the window (see [`share_menu_origin`]).
+pub fn present_share_menu(surface: usize, bar_bottom: Option<f32>) {
     use objc2::{MainThreadMarker, rc::Retained};
     use objc2_app_kit::NSApplication;
-    use objc2_foundation::NSString;
+    use objc2_foundation::{NSPoint, NSString};
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
@@ -785,8 +826,21 @@ pub fn present_share_menu(surface: usize) {
     else {
         return;
     };
+    // List the services now, as AppKit would on opening, so the menu's
+    // width is known before it is placed.
+    crate::share_macos::refresh_menu(&menu);
     let point = view.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
-    menu.popUpMenuPositioningItem_atLocation_inView(None, point, Some(&view));
+    let bounds = view.bounds();
+    let flipped = view.isFlipped();
+    let from_top = |y: f64| if flipped { y } else { bounds.size.height - y };
+    let (x, top) = share_menu_origin(
+        (point.x, from_top(point.y)),
+        bounds.size.width,
+        menu.size().width,
+        bar_bottom.map(f64::from),
+    );
+    let at = NSPoint::new(x, from_top(top));
+    menu.popUpMenuPositioningItem_atLocation_inView(None, at, Some(&view));
 }
 
 /// Marks the macOS window matching `surface` as having unsaved edits so the
@@ -814,6 +868,28 @@ pub fn set_document_edited(surface: usize, edited: bool) {
 #[cfg(test)]
 mod reading_bar_menu_tests {
     use super::*;
+
+    /// D7: a press on the bar's Share button opens the menu just below the
+    /// 54-point bar, from the button's left edge, and leftwards from its
+    /// right edge when the window's right side is near, never outside the
+    /// window. A right-click menu's Share… still opens at the pointer.
+    #[test]
+    fn the_share_menu_opens_below_its_button_and_inside_the_window() {
+        let bar = Some(54.);
+        // Room to the right: from the button's left edge, below the bar.
+        assert_eq!(share_menu_origin((400., 27.), 1200., 240., bar), (384., 54.));
+        // Near the right edge (the audit's case, 91 points past it): it
+        // opens leftwards and ends at the button's right edge.
+        let (x, y) = share_menu_origin((1150., 22.), 1200., 240., bar);
+        assert_eq!((x, y), (1166. - 240., 54.));
+        assert!(x + 240. <= 1200. - 8.);
+        // A very narrow window keeps the menu off both sides where it can.
+        let (x, _) = share_menu_origin((150., 27.), 300., 280., bar);
+        assert_eq!(x, 8.);
+        // A press below the bar (a context menu) opens at the pointer.
+        assert_eq!(share_menu_origin((500., 300.), 1200., 240., bar), (500., 300.));
+        assert_eq!(share_menu_origin((500., 20.), 1200., 240., None), (500., 20.));
+    }
 
     #[test]
     fn commands_moved_from_the_pdf_toolbar_keep_their_mac_menu_bindings() {

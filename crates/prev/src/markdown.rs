@@ -6,6 +6,7 @@ mod chrome;
 mod code;
 pub mod edit;
 mod find;
+mod inline_math;
 mod links;
 mod position;
 pub mod rich;
@@ -79,6 +80,8 @@ pub enum Message {
     Restore(position::Geometry, position::Anchor),
     FocusSearch,
     DismissSearch,
+    /// The search field gained or lost keyboard focus.
+    SearchFocusChanged(bool),
     Name(bool),
     #[cfg(target_os = "macos")]
     RenameInput(String),
@@ -161,6 +164,8 @@ pub enum Message {
     /// Handled by the app, as in the other windows.
     ToggleFloatingBars,
     OpenSettings,
+    /// The More menu's Start Screen row; the app shows Start.
+    StartScreen,
     /// The toolbar's open button; the app shows the file dialog.
     Open,
     /// The toolbar's full screen and close buttons, where the window
@@ -847,7 +852,7 @@ impl MarkdownWindow {
 
     fn sync_preview_from_buffer(&mut self) -> Task<Message> {
         let text = self.edit.current_text();
-        self.items = markdown::parse(&text).collect();
+        self.items = markdown::parse(&inline_math::prepare(&text)).collect();
         self.blocks.resize_with(self.items.len(), Id::unique);
         self.source = text;
         self.counts = (
@@ -984,13 +989,13 @@ impl MarkdownWindow {
                 let disk_id = file_signature(&self.path);
                 let preserve_unsaved = self.edit.is_dirty() && !self.edit.confirm_show_theirs;
                 if preserve_unsaved {
-                    // File changed on disk while Eli has unsaved edits: NEVER overwrite buffer!
+                    // File changed on disk while the user has unsaved edits: NEVER overwrite buffer!
                     self.edit.external_change = true;
                     return Task::none();
                 }
                 let anchor = self.geometry.anchor();
                 let old = anchor.block.and_then(|(index, _)| self.item_key(index));
-                self.items = markdown::parse(&source).collect();
+                self.items = markdown::parse(&inline_math::prepare(&source)).collect();
                 self.blocks.resize_with(self.items.len(), Id::unique);
                 self.edit.reset_from_disk(&source, disk_id);
                 self.source = source;
@@ -1049,7 +1054,7 @@ impl MarkdownWindow {
                     return Task::none();
                 }
                 if self.edit.is_dirty() {
-                    // Do not touch buffer; show banner under edit strip (Opus Spec §4.5).
+                    // Do not touch buffer; show banner under edit strip (design spec §4.5).
                     if file_signature(&self.path) != self.edit.disk_identity {
                         self.edit.external_change = true;
                     }
@@ -1379,6 +1384,7 @@ impl MarkdownWindow {
             | Message::Restore(_, _)
             | Message::FocusSearch
             | Message::DismissSearch
+            | Message::SearchFocusChanged(_)
             | Message::Name(_)
             | Message::CopySource
             | Message::CopyBlock(_)
@@ -1462,6 +1468,7 @@ impl MarkdownWindow {
             }
             Message::ToggleFloatingBars
             | Message::OpenSettings
+            | Message::StartScreen
             | Message::Open
             | Message::ToggleFullscreen
             | Message::CloseWindow
@@ -1723,6 +1730,11 @@ impl MarkdownWindow {
         self.chrome.tips
     }
 
+    /// Whether the search field is showing, and whether it has keyboard focus.
+    pub fn search_state(&self) -> (bool, bool) {
+        (self.chrome.search, self.chrome.search_focused)
+    }
+
     pub fn is_command_panning(&self) -> bool {
         self.chrome.command_held
     }
@@ -1843,6 +1855,20 @@ impl MarkdownWindow {
 
     pub fn tab_strip_visible(&self) -> bool {
         true
+    }
+
+    /// True while a modal sheet, export dialog, or popover owns pointer input
+    /// and the top bar must not initiate window moves.
+    pub fn blocks_title_bar_drag(&self) -> bool {
+        self.laser.options_open
+            || self.chrome.more
+            || self.chrome.name.is_some()
+            || self.chrome.context.is_some()
+            || self.chrome.history_menu.is_some()
+            || self.edit.conflict_sheet
+            || self.edit.pending_leave.is_some()
+            || self.chrome.tips
+            || self.export_open()
     }
 
     pub fn view(&self, theme: &Theme) -> Element<'_, Message> {
@@ -2439,12 +2465,17 @@ impl MarkdownWindow {
             available.min(MAX_WIDTH * zoom)
         };
         let document = self.rendered(theme, &self.query, &self.found, width);
-        let page = container(container(document).max_width(width).width(Fill)).padding(Padding {
-            top: 28.,
-            right: side,
-            bottom: 32.,
-            left: side,
-        });
+        // Focused reading keeps its column width but sits in the middle of
+        // the space beside the contents list, with equal margins left and
+        // right; when there is no spare room it starts at `side` as before.
+        let page = container(container(document).max_width(width).width(Fill))
+            .center_x(Fill)
+            .padding(Padding {
+                top: 28.,
+                right: side,
+                bottom: 32.,
+                left: side,
+            });
         #[cfg(target_os = "macos")]
         let scroll_view: Element<'_, Message> = crate::pdf::window::reading_scroll::decorate(
             crate::pdf::window::reading_scroll::page(container(page).center_x(Fill))
@@ -2471,8 +2502,9 @@ impl MarkdownWindow {
         let base = self.with_context(article.into());
         // Always keep a stable Stack root so showing/hiding the selection pill
         // never replaces the root widget type or resets Rich text drag state.
+        let page_width = self.reading_page_width(viewport_width);
         let pill = self
-            .markdown_pill_overlay(self.reading_page_width(viewport_width), side, width)
+            .markdown_pill_overlay(page_width, column_left(page_width, side, width), width)
             .unwrap_or_else(|| iced::widget::space().width(0).height(0).into());
         iced::widget::stack![base, pill].into()
     }
@@ -2637,9 +2669,16 @@ fn reading_text(theme: &Theme) -> iced::Color {
     bar::tone(theme, 0x2e3238, 0xe1e3e8)
 }
 
-/// Reading background for code examples, inline and fenced.
+/// Where the reading column starts inside a page `page_width` wide with
+/// `side` margins: in the middle of the room left over, so both margins match.
+pub(crate) fn column_left(page_width: f32, side: f32, column_width: f32) -> f32 {
+    side + ((page_width - 2. * side - column_width) / 2.).max(0.)
+}
+
+/// Reading background for code examples, inline and fenced: the theme's own
+/// warm field, the same family as the table header beside it.
 fn code_fill(theme: &Theme) -> iced::Color {
-    bar::tone(theme, 0xeceef0, 0x2b2d31)
+    bar::field(theme)
 }
 
 /// Text in code without a language-specific highlight.
@@ -2818,11 +2857,19 @@ impl<'a> Viewer<'a> {
                 text.into()
             }
         }));
-        container(scrollable(container(lines).padding([13, 16])).direction(
-            scrollable::Direction::Horizontal(
-                scrollable::Scrollbar::default().width(6).scroller_width(6),
-            ),
-        ))
+        // Code keeps its own line breaks, so long lines are never wrapped:
+        // they scroll sideways inside the block, under a thin bar that sits in
+        // the block's bottom padding and shows whenever a line runs past.
+        container(
+            scrollable(container(lines).padding([13, 16]))
+                .direction(scrollable::Direction::Horizontal(
+                    scrollable::Scrollbar::default()
+                        .width(5)
+                        .scroller_width(5)
+                        .margin(3),
+                ))
+                .style(ui::style::scrollbar),
+        )
         .width(Fill)
         .style(|theme| {
             container::Style::default()
@@ -3526,7 +3573,7 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer<'a> {
     }
 }
 
-/// Subtle non-invasive hover tooltip for Markdown links (Opus Spec §4.4):
+/// Subtle non-invasive hover tooltip for Markdown links (design spec §4.4):
 /// external links (`http://`, `https://`, `mailto:`) show a tiny 9 pt `↗` arrow
 /// in `primary` inside the overlay tooltip (zero text reflow!) + clean domain +
 /// middle-truncated monospace path; internal links show a concise 1-line hint.
@@ -3876,7 +3923,7 @@ mod tests {
                 .join("\n")
         };
 
-        // Opus's 8 currency & env-var guard cases must remain literal text.
+        // The 8 currency & env-var guard cases must remain literal text.
         assert_eq!(plain_text("It costs $5 and $10."), "It costs $5 and $10.");
         assert_eq!(plain_text("Price: $5–$10."), "Price: $5–$10.");
         assert_eq!(

@@ -160,6 +160,7 @@ fn submit_rename(driver: &mut Driver, id: window::Id, typed: &str) {
 
 #[test]
 fn rename_settled_file_preserves_contents_and_moves_versions_and_bookmarks() {
+    let _file = super::place_tests::bookmark_file_lock();
     let (_dir, old) = pdf_in_folder("student.pdf", "Maya Chen original submission");
     let new = old.with_file_name("Maya Chen Graded.pdf");
     let mut driver = Driver::new();
@@ -1619,4 +1620,39 @@ fn reviewer_redaction_same_window() {
 #[ignore = "changes shared version-store permissions; run each probe in its own test process"]
 fn reviewer_redaction_after_reopen() {
     check_later_redaction(true);
+}
+
+// Written independently in review: a default SVG
+// export must keep a see-through shape visible (JPEG) and see-through (PNG).
+#[test]
+fn svg_cutout_survives_jpeg_and_switching_back_to_png() {
+    use image_window::Message as Image;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("minus-sign.svg");
+    // A white square with a transparent minus sign cut out of its center.
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><path fill="white" fill-rule="evenodd" d="M0 0h100v100H0z M26 46h48v8H26z"/></svg>"#;
+    std::fs::write(&path, svg).unwrap();
+    let mut d = Driver::new();
+    let opening = d.prev.open_images(vec![(path.clone(), Source::Svg)]);
+    d.add(opening);
+    let id = *d.prev.windows.keys().next().unwrap();
+    assert!(d.run_until(AMPLE, |d| d.images(id).is_some_and(|i| i.shown_image().is_some())));
+    let doc = d.prev.doc(id);
+    let mut center = Vec::new();
+    for format in ["jpeg", "png"] {
+        let copy = dir.path().join(format!("export.{format}"));
+        d.send(Message::Image(doc, Image::Export));
+        d.send(Message::Image(doc, Image::ExportFormat(format)));
+        d.send(Message::Image(doc, Image::ExportTarget(Ok(Some((copy.clone(), Vec::new()))))));
+        assert!(d.run_until(AMPLE, |_| copy.is_file()));
+        let image = ::image::open(&copy).unwrap().to_rgba8();
+        let pixel = image.get_pixel(image.width() / 2, image.height() / 2).0;
+        println!("{} center {:?}, body {:?}", format, pixel, image.get_pixel(10, 10).0);
+        if let Ok(dir) = std::env::var("COVE_EXPORT_EVIDENCE") {
+            std::fs::copy(copy, std::path::Path::new(&dir).join(format!("cutout.{format}"))).unwrap();
+        }
+        center.push(pixel);
+    }
+    assert_eq!(std::fs::read(path).unwrap(), svg);
+    assert!(center[0][0] < 40 && center[1][3] == 0, "minus sign must remain visible in JPEG and transparent in PNG");
 }

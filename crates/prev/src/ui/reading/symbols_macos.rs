@@ -72,7 +72,7 @@ pub(super) fn glyph_mask(glyph: Glyph, scale: BarScale) -> Option<&'static [u8]>
         Glyph::Back => (0, "chevron.left", 36.25, 69),
         Glyph::Forward => (1, "chevron.right", 37.75, 69),
         Glyph::Search => (2, "magnifyingglass", 28.0, 69),
-        Glyph::Assistant => (3, "questionmark.bubble", 38.25, 66),
+        Glyph::Assistant => (3, super::document::ASSISTANT_SYMBOL, 38.25, 66),
         Glyph::Width => (4, "arrow.left.and.right.square", 38.25, 70),
         Glyph::Page => (5, "arrow.up.and.down.square", 38.25, 70),
         Glyph::Info => (6, "info.circle", 37.5, 67),
@@ -303,6 +303,38 @@ fn tinted_sf_symbol_weighted(
     medium: bool,
     color: iced::Color,
 ) -> Option<iced::widget::image::Handle> {
+    let (w, h, pixels) = symbol_alpha(name, point, side_pt, medium)?;
+    let [r, g, b, a] = color.into_rgba8();
+    let mut rgba = Vec::with_capacity(pixels.len() * 4);
+    for &alpha in &pixels {
+        let out_a = ((u16::from(alpha) * u16::from(a) + 127) / 255) as u8;
+        rgba.extend_from_slice(&[r, g, b, out_a]);
+    }
+    Some(iced::widget::image::Handle::from_rgba(w, h, rgba))
+}
+
+/// Where a symbol drawn by [`super::sf_symbol`] has ink across its square,
+/// in points from the square's left edge.
+pub(crate) fn sf_symbol_ink(
+    name: &'static str,
+    point: f64,
+    side_pt: usize,
+    medium: bool,
+) -> Option<(f32, f32)> {
+    let (w, h, pixels) = symbol_alpha(name, point, side_pt, medium)?;
+    let inked = |x: u32| (0..h).any(|y| pixels[(y * w + x) as usize] > 8);
+    let left = (0..w).find(|&x| inked(x))?;
+    let right = (0..w).rev().find(|&x| inked(x))?;
+    Some((left as f32 / 2., (right + 1) as f32 / 2.))
+}
+
+/// The symbol's 2x alpha mask, rasterized once per process.
+fn symbol_alpha(
+    name: &'static str,
+    point: f64,
+    side_pt: usize,
+    medium: bool,
+) -> Option<(u32, u32, Vec<u8>)> {
     use std::collections::HashMap;
     static EXTRA: OnceLock<Mutex<HashMap<(&'static str, u32, usize, bool), Option<Vec<u8>>>>> =
         OnceLock::new();
@@ -338,13 +370,7 @@ fn tinted_sf_symbol_weighted(
     if pixels.len() != (w as usize) * (h as usize) {
         return None;
     }
-    let [r, g, b, a] = color.into_rgba8();
-    let mut rgba = Vec::with_capacity(pixels.len() * 4);
-    for &alpha in pixels {
-        let out_a = ((u16::from(alpha) * u16::from(a) + 127) / 255) as u8;
-        rgba.extend_from_slice(&[r, g, b, out_a]);
-    }
-    Some(iced::widget::image::Handle::from_rgba(w, h, rgba))
+    Some((w, h, pixels.to_vec()))
 }
 
 fn load_symbol(

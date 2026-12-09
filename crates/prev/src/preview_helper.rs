@@ -826,7 +826,47 @@ pub fn render_from(engine_path: &Path, reader: &mut dyn Read, extension: &str) -
             }
             image(&bytes, format)
         }
+        Some(FileKind::Svg) => {
+            let mut bytes = header;
+            let rest = (MOST_SVG_BYTES + 1).saturating_sub(bytes.len() as u64);
+            if reader.take(rest).read_to_end(&mut bytes).is_err() {
+                return Outcome::Failed;
+            }
+            svg(&bytes)
+        }
         _ => Outcome::Unsupported,
+    }
+}
+
+/// The SVG viewer's dark backdrop, for light marks on a clear canvas.
+const SVG_DARK_BACKDROP: [u8; 3] = [0x14, 0x15, 0x17];
+
+/// The largest SVG or SVGZ file a preview is drawn for.
+pub const MOST_SVG_BYTES: u64 = 16 * 1024 * 1024;
+
+/// An SVG drawing, fitted to the preview's bounds on a clear background so
+/// Start can show it on its own paper, as the filmstrip does. Pictures the
+/// drawing links to by name are not read.
+fn svg(bytes: &[u8]) -> Outcome {
+    if bytes.len() as u64 > MOST_SVG_BYTES {
+        return Outcome::TooLarge;
+    }
+    let Ok(drawing) = prev_image::svg::Svg::parse_isolated(bytes) else {
+        return Outcome::Failed;
+    };
+    let (width, height) = drawing.size();
+    let Some((wide, high, _)) = fitted(width, height) else {
+        return Outcome::Failed;
+    };
+    // Light marks on a clear canvas get the viewer's dark backdrop, as the
+    // viewer would show them; anything else stays clear, for the paper.
+    let backing = drawing
+        .ink()
+        .is_some_and(|ink| ink.wants_dark_backdrop())
+        .then_some(SVG_DARK_BACKDROP);
+    match drawing.render_exact(wide, high, backing) {
+        Ok(frame) => picture(frame.width, frame.height, frame.pixels, 0),
+        Err(_) => Outcome::Failed,
     }
 }
 

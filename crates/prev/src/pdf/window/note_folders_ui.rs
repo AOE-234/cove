@@ -3,7 +3,7 @@
 use super::*;
 use crate::ui::reading as bar;
 use iced::Rectangle;
-use iced::widget::{button, canvas, pin, responsive, text};
+use iced::widget::{canvas, pin, responsive, text};
 use prev_pdf::annotation::Annotation;
 use prev_store::note_folders::{self, NoteFolder, NoteFolderStore};
 
@@ -290,16 +290,6 @@ impl PdfWindow {
             label: crate::fl!("notes-move-folder"),
             items: folders,
         });
-    }
-
-    pub(super) fn note_folder_button(&self) -> Element<'_, Message> {
-        component::tip(
-            button(container(folder_icon(16., true)).center(26))
-                .padding(0)
-                .on_press(Message::NewNoteFolder)
-                .style(|theme, status| sidebar_cards::control_style(theme, status, true)),
-            crate::fl!("notes-new-folder"),
-        )
     }
 
     pub(super) fn is_note_dragged(&self, page: usize, id: &str) -> bool {

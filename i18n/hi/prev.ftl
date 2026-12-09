@@ -519,6 +519,7 @@ settings-animations-note = खिसकते बार और पैनल, ब
 settings-animations-reduced = जब सिस्टम कम गति माँगता है, तब बंद रहता है।
 settings-recent-previews = हाल की फ़ाइलों के पूर्वावलोकन दिखाएँ
 settings-recent-previews-note = प्रारंभ विंडो में हर हाल की PDF या छवि का एक छोटा चित्र, जिसे एक अलग, सीमित सहायक बनाता है। बंद होने पर, पंक्तियाँ अपने प्रकार की टाइल दिखाती हैं और कोई हाल की फ़ाइल नहीं पढ़ी जाती।
+settings-tone-light-only = Used in light mode.
 settings-corner-radius = कोने की त्रिज्या
 settings-corner-radius-note = डायलॉग और तैरते टूलबार के लिए।
 # $radius is a whole number of pixels.
@@ -1020,6 +1021,7 @@ app-start-kind-photos = Photos
 app-start-kind-markdown = Markdown
 app-start-type-pdf = PDF
 app-start-type-photo = Photo
+app-start-type-svg = SVG
 app-start-type-markdown = Markdown
 app-start-type-other = File
 app-start-drop-cue = Drop files anywhere to open

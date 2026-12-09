@@ -511,6 +511,7 @@ settings-animations-note = Gleitende Leisten und Bereiche, wachsende Dialoge und
 settings-animations-reduced = Aus, solange im System „Bewegung reduzieren“ aktiv ist.
 settings-recent-previews = Vorschauen zuletzt verwendeter Dateien zeigen
 settings-recent-previews-note = Ein kleines Bild jedes zuletzt verwendeten PDFs oder Bildes im Startfenster, erstellt von einem separaten, abgeschotteten Hilfsprozess. Aus: Die Zeilen zeigen die Kachel ihres Typs, und keine Datei wird gelesen.
+settings-tone-light-only = Used in light mode.
 settings-corner-radius = Eckenradius
 settings-corner-radius-note = Für Dialoge und die schwebende Symbolleiste.
 # $radius is a whole number of pixels.
@@ -1013,6 +1014,7 @@ app-start-kind-photos = Photos
 app-start-kind-markdown = Markdown
 app-start-type-pdf = PDF
 app-start-type-photo = Photo
+app-start-type-svg = SVG
 app-start-type-markdown = Markdown
 app-start-type-other = File
 app-start-drop-cue = Drop files anywhere to open

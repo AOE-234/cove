@@ -17,6 +17,21 @@ const SEARCH_BASIS: f32 = 110.;
 /// Search's narrowest width, still showing the word "Search".
 const SEARCH_MIN: f32 = 90.;
 const SEARCH_CAP: f32 = 160.;
+/// From this field width the search status sits inside the field; narrower
+/// fields show it in a [`SEARCH_STATUS_ROW`]-point row attached under them.
+/// These are drawn points, the same at both bar scales.
+pub(crate) const SEARCH_STATUS_INLINE: f32 = 195.;
+pub(crate) const SEARCH_STATUS_ROW: f32 = 28.;
+pub(crate) const SEARCH_STATUS_SIZE: f32 = 12.;
+
+/// Where a narrow search field puts its status row.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StatusAttach {
+    /// Floating under the field in the bar, over the page, taking no clicks.
+    Below,
+    /// As the next row of the panel the field sits in.
+    InPanel,
+}
 /// The right edge of the green window button in AppKit's unified toolbar:
 /// origin 65, diameter 14.
 const GREEN_BUTTON_EDGE: f32 = 79.;
@@ -69,6 +84,8 @@ struct OrdinaryBar {
 }
 
 impl OrdinaryBar {
+    /// The bar as drawn for a name whose ink fills its box.
+    #[cfg(test)]
     fn fit(
         width: f32,
         fullscreen: bool,
@@ -77,7 +94,11 @@ impl OrdinaryBar {
         title_floor: f32,
         layout: &Layout,
     ) -> Self {
-        Self::fit_with_priority(width, fullscreen, scale, natural, title_floor, layout, &[])
+        let fit =
+            Self::fit_with_priority(width, fullscreen, scale, natural, title_floor, layout, &[]);
+        let start = fit.name_start(layout, scale);
+        let ink = (0., fit.title_width);
+        fit.even(ink, start)
     }
 
     fn fit_with_priority(
@@ -234,6 +255,49 @@ impl OrdinaryBar {
         }
     }
 
+    /// The user, wish #145: "please make sure all versions and everything is
+    /// equally spaced". The clear space from the last tool before the name
+    /// to the name, from the name to Search (or its icon), and from Search to
+    /// the first control after it are equal, ink to ink. `ink` is where the
+    /// heading's ink starts and ends in its box. Tools count their symbols,
+    /// not an active tool's tile, so nothing moves when a tool turns on.
+    /// Only the free room moves; what fits is decided first. The name and
+    /// Search start on whole Retina pixels, measured from `start`, where the
+    /// space before the name begins.
+    fn even(mut self, ink: (f32, f32), start: f32) -> Self {
+        if self.title_width <= 0. {
+            return self;
+        }
+        let pixel = |x: f32| (x * 2.).round() / 2.;
+        let half = self.gap / 2.;
+        let free = self.left_to_title + self.remaining;
+        // Margins between each space and the ink beside it.
+        let before = half + ink.0;
+        let icon = if self.compact { half } else { 0. };
+        let to_search = self.title_width - ink.1 + icon;
+        let after = icon + half;
+        let each = (free + before + to_search + after) / 3.;
+        let left = (pixel(start + each - before) - start).clamp(0., free);
+        let name_end = start + left + self.title_width;
+        let between = (pixel(name_end + each - to_search) - name_end).clamp(0., free - left);
+        self.left_to_title = left;
+        self.between = between;
+        self.remaining = free - left;
+        self
+    }
+
+    /// Where the space before the name begins: after the window buttons'
+    /// room and the visible left-hand tools.
+    fn name_start(&self, layout: &Layout, scale: BarScale) -> f32 {
+        self.leading
+            + layout
+                .left
+                .iter()
+                .filter(|item| !self.hidden.contains(item))
+                .map(|item| item.glyph().width_at(scale) + self.gap)
+                .sum::<f32>()
+    }
+
     /// Once every tool is visible, keep the established name and Search split.
     fn split(optical: f32, natural: f32, floor: f32, wide: bool) -> (f32, f32) {
         let min_gap = ((optical - floor - SEARCH_BASIS) / 2.).clamp(16., 28.);
@@ -376,7 +440,7 @@ impl PdfWindow {
         match glyph {
             Glyph::Laser if self.laser.active => crate::fl!("laser-options"),
             Glyph::AddNote if viewer.edit.tool == crate::pdf::markup::Tool::Note => {
-                crate::fl!("reading-note-options")
+                crate::fl!("reading-note-stop")
             }
             _ => tip(glyph),
         }
@@ -407,20 +471,6 @@ impl PdfWindow {
                         .into()
                 }),
                 Message::Laser(super::laser::Event::CloseOptions),
-            )
-            .into(),
-            Glyph::AddNote => ui::popover::popover(
-                control,
-                (self.menu == Some(Menu::ReadingNoteOptions)).then(|| {
-                    container(super::markup_ui::options::popover(
-                        self,
-                        Menu::ReadingNoteOptions,
-                        &viewer.edit,
-                    ))
-                    .padding([0, 8])
-                    .into()
-                }),
-                Message::Menu(None),
             )
             .into(),
             _ => control,
@@ -484,18 +534,62 @@ impl PdfWindow {
     fn arrangement_fit(&self, viewer: &PdfViewer, width: f32) -> Option<OrdinaryBar> {
         let name = self.path.file_name().unwrap_or_default().to_string_lossy();
         let page = viewer.page_label(viewer.current);
-        let (natural, title_floor) = self.heading_widths(viewer, &name, &page);
+        let (natural, _) = self.heading_widths(viewer, &name, &page);
         if self.fullscreen && !self.image_mode && fullscreen::can_expand(width, natural, self.bar_scale()) {
             return None;
         }
-        Some(OrdinaryBar::fit(
+        Some(self.ordinary_fit(viewer, width, &name, &page, &self.reading_bar, &[]))
+    }
+
+    /// The ordinary bar as drawn: what fits, then equal spaces around the
+    /// name and Search (wish #145).
+    #[allow(clippy::too_many_arguments)]
+    fn ordinary_fit(
+        &self,
+        viewer: &PdfViewer,
+        width: f32,
+        name: &str,
+        page: &str,
+        layout: &Layout,
+        keep_visible: &[Item],
+    ) -> OrdinaryBar {
+        let scale = self.bar_scale();
+        let (natural, title_floor) = self.heading_widths(viewer, name, page);
+        let fit = OrdinaryBar::fit_with_priority(
             width,
             self.fullscreen,
-            self.bar_scale(),
+            scale,
             natural,
             title_floor,
-            &self.reading_bar,
-        ))
+            layout,
+            keep_visible,
+        );
+        let heading = self.heading_ink(viewer, name, page, fit.title_width);
+        let start = fit.name_start(layout, scale);
+        fit.even((heading.left, heading.right), start)
+    }
+
+    /// Where the heading's ink sits in its box: the shown (perhaps shortened)
+    /// name over the page line.
+    fn heading_ink(
+        &self,
+        viewer: &PdfViewer,
+        name: &str,
+        page: &str,
+        title_width: f32,
+    ) -> bar::HeadingInk {
+        let scale = self.bar_scale();
+        let size = name_size(scale);
+        let shown = fit_text(name, size, title_width);
+        let current = self.page_input.as_deref().unwrap_or(page);
+        let line = PageLine::new(
+            &crate::fl!("reading-page"),
+            current,
+            &crate::fl!("pdf-page-of", count = viewer.page_count()),
+            scale,
+        );
+        let name_ink = ink(&shown, size, semibold()).unwrap_or((0., 0.));
+        bar::HeadingInk::new(name_ink, size, Some(line.ink), page_size(scale))
     }
 
     fn arrangement_full_fit(
@@ -509,7 +603,16 @@ impl PdfWindow {
         let name = self.path.file_name().unwrap_or_default().to_string_lossy();
         let page = viewer.page_label(viewer.current);
         let (natural, _) = self.heading_widths(viewer, &name, &page);
-        fullscreen::fit_layout(width, natural, self.bar_scale(), &self.full_screen_bar, &[])
+        let fit = fullscreen::fit_layout(
+            width,
+            &name,
+            natural,
+            self.bar_scale(),
+            &self.full_screen_bar,
+            &[],
+        )?;
+        let heading = self.heading_ink(viewer, &name, &page, fit.title_width);
+        Some(fit.even((heading.left, heading.right)))
     }
 
     fn ordinary_glyph(&self, viewer: &PdfViewer, item: Item) -> Glyph {
@@ -528,7 +631,7 @@ impl PdfWindow {
         let name = self.path.file_name().unwrap_or_default().to_string_lossy();
         let page = viewer.page_label(viewer.current);
         let scale = self.bar_scale();
-        let (natural, title_floor) = self.heading_widths(viewer, &name, &page);
+        let (natural, _) = self.heading_widths(viewer, &name, &page);
         if self.fullscreen
             && !self.image_mode
             && let Some(row) = self.expanded_bar(viewer, width, &name, &page, natural)
@@ -599,15 +702,7 @@ impl PdfWindow {
         if need_temp_laser {
             keep_visible.push(Item::Laser);
         }
-        let fit = OrdinaryBar::fit_with_priority(
-            width,
-            self.fullscreen,
-            scale,
-            natural,
-            title_floor,
-            bar_layout,
-            &keep_visible,
-        );
+        let fit = self.ordinary_fit(viewer, width, &name, &page, bar_layout, &keep_visible);
         let zones = place_zones(&fit, bar_layout, scale);
         let OrdinaryBar {
             leading,
@@ -660,7 +755,7 @@ impl PdfWindow {
             .push(iced::widget::opaque(buttons))
             .push(space().width(left_to_title))
             .push(if title_width > 0. {
-                self.reading_heading(viewer, &name, &page, title_width, false, arranged.is_some())
+                self.reading_heading(viewer, &name, &page, title_width, arranged.is_some())
             } else {
                 space().into()
             })
@@ -671,26 +766,28 @@ impl PdfWindow {
                     search_width,
                     true,
                     arranged.is_some(),
+                    StatusAttach::Below,
                 ))
+            } else if compact {
+                // Wish #145: the Search icon sits where Search does, with the
+                // same equal spaces beside it.
+                if arranged.is_some() {
+                    bar::arranged_glyph(
+                        Glyph::SearchTool,
+                        Glyph::SearchTool.width_at(scale) + gap,
+                        0.,
+                        scale,
+                        bar::Arrangement::Fixed,
+                    )
+                } else {
+                    self.compact_search(viewer, gap)
+                }
             } else {
                 space().into()
             })
             .push(space().width(remaining - between));
         for placement in zones.right {
             row = row.push(button(placement));
-        }
-        if compact {
-            row = row.push(if arranged.is_some() {
-                bar::arranged_glyph(
-                    Glyph::SearchTool,
-                    Glyph::SearchTool.width_at(scale) + gap,
-                    0.,
-                    scale,
-                    bar::Arrangement::Fixed,
-                )
-            } else {
-                self.compact_search(viewer, gap)
-            });
         }
         let more = if arranged.is_some() {
             bar::arranged_glyph(
@@ -745,19 +842,11 @@ impl PdfWindow {
         name: &str,
         page: &str,
         title_width: f32,
-        align_to_box: bool,
         inert: bool,
     ) -> Element<'a, Message> {
         let size = name_size(self.bar_scale());
         let shown = fit_text(name, size, title_width);
         let shortened = shown != name;
-        // Right alignment uses advances. Reserve the final glyph's overhang
-        // inside the same box, even when the full-screen heading is flush right.
-        let trailing = if align_to_box {
-            name_width(&shown, size) - measure(&shown, size, semibold())
-        } else {
-            0.
-        };
         let title = label(shown)
             .font(semibold())
             .size(size)
@@ -800,11 +889,7 @@ impl PdfWindow {
             }
         };
         let heading = iced::widget::column![clickable, self.page_subtitle(viewer, page, inert)]
-            .align_x(if align_to_box {
-                iced::Right
-            } else {
-                iced::Left
-            });
+            .align_x(iced::Left);
         let heading: Element<'_, Message> = if self.image_mode || inert {
             heading.into()
         } else {
@@ -812,14 +897,12 @@ impl PdfWindow {
                 heading.into(),
                 self.name_popover.is_some(),
                 self.bar_scale(),
+                self.heading_ink(viewer, name, page, title_width),
             )
         };
-        let heading = container(heading).width((title_width - trailing).max(0.));
-        if align_to_box {
-            heading.align_x(iced::Right).into()
-        } else {
-            heading.into()
-        }
+        container(ui::drag_region::no_drag(heading))
+            .width(title_width.max(0.))
+            .into()
     }
 
     pub(super) fn reading_title_surface(&self) -> Element<'_, Message> {
@@ -956,7 +1039,13 @@ impl PdfWindow {
         let panel = shown.then(|| {
             iced::widget::responsive(move |viewport| {
                 let width = (viewport.width - 16.).clamp(12., 320.);
-                container(self.reading_search(viewer, width - 12., true, false))
+                container(self.reading_search(
+                    viewer,
+                    width - 12.,
+                    true,
+                    false,
+                    StatusAttach::InPanel,
+                ))
                     .padding(6)
                     .style(move |t| bar::search_drop_surface(t, scale))
                     .into()
@@ -974,6 +1063,7 @@ impl PdfWindow {
         width: f32,
         clear: bool,
         inert: bool,
+        attach: StatusAttach,
     ) -> Element<'a, Message> {
         let scale = self.bar_scale();
         let search = &viewer.search;
@@ -1008,11 +1098,12 @@ impl PdfWindow {
                 row = row.push(label(keys).size(scale.points(10.5)));
             }
         } else {
-            if !search.query.trim().is_empty() {
-                let total = search.matches.len();
-                if width >= 195. {
-                    row = row.push(label(search_status(search)).size(scale.points(10.)));
-                }
+            let total = search.matches.len();
+            if !search.query.trim().is_empty() && width >= SEARCH_STATUS_INLINE {
+                row = row.push(status_text(search_status(search)));
+            }
+            // With no matches there is nothing to step through, so only Clear stays.
+            if !search.query.trim().is_empty() && total > 0 {
                 for (icon, action, msg) in [
                     (
                         Icon::KeyboardArrowUp,
@@ -1085,10 +1176,23 @@ impl PdfWindow {
                             .color(border_color),
                     )
             });
-        if inert || clear {
+        let search: Element<'a, Message> = ui::drag_region::no_drag(if inert || clear {
             search.into()
         } else {
             bar::hover(search, tip(Glyph::Search))
+        });
+        // Below the inline width the status hangs under the field, so a
+        // search always says what happened.
+        let status = (!viewer.search.query.trim().is_empty() && width < SEARCH_STATUS_INLINE)
+            .then(|| status_row(search_status(&viewer.search), scale));
+        match (status, attach) {
+            (None, _) => search,
+            (Some(status), StatusAttach::Below) if !inert => {
+                ui::reading::popover::attached_below(search, Some(status), 1.)
+            }
+            (Some(status), _) => iced::widget::column![search, status]
+                .width(width)
+                .into(),
         }
     }
 
@@ -1160,7 +1264,12 @@ impl PdfWindow {
                 .width(glyph.width() / 2.)
                 .height(13.);
             let face =
-                iced::widget::row![icon, label(name).size(10.5).wrapping(text::Wrapping::None)]
+                iced::widget::row![
+                    icon,
+                    label(name)
+                        .size(bar::MENU_OPTION_SIZE)
+                        .wrapping(text::Wrapping::None)
+                ]
                     .align_y(Center)
                     .spacing(4);
             Element::from(
@@ -1179,12 +1288,24 @@ impl PdfWindow {
         });
         let divider = || container(super::tips::rule()).padding([3, 0]);
         let heading = |name| {
-            label(name).size(10).style(|t| text::Style {
+            label(name).size(bar::MENU_HEADING_SIZE).style(|t| text::Style {
                 color: Some(bar::paper_hint(t)),
             })
         };
         // Wide enough that every command fits on one line.
         let mut items = iced::widget::Column::new().width(236);
+        // Back to Start in one step, first in the menu.
+        items = items
+            .push(
+                menu_row(
+                    icon::icon(Icon::GridView, 15),
+                    crate::fl!("menu-start-screen"),
+                    space(),
+                    false,
+                )
+                .on_press(Message::StartScreen),
+            )
+            .push(divider());
         if !hidden.is_empty() {
             let mut rows = iced::widget::Column::new().spacing(2);
             let tile_width = (236. - 4. - 6. * 2.) / 7.;
@@ -1306,7 +1427,7 @@ impl PdfWindow {
                                 },
                             ),
                             crate::fl!("laser-pointer"),
-                            label("L").size(10.5).style(|t| text::Style {
+                            label("L").size(bar::MENU_SHORTCUT_SIZE).style(|t| text::Style {
                                 color: Some(bar::paper_hint(t)),
                             }),
                             laser_active,
@@ -1331,7 +1452,7 @@ impl PdfWindow {
                             } else {
                                 crate::fl!("reading-add-note")
                             },
-                            label("N").size(10.5).style(|t| text::Style {
+                            label("N").size(bar::MENU_SHORTCUT_SIZE).style(|t| text::Style {
                                 color: Some(bar::paper_hint(t)),
                             }),
                             note_active,
@@ -1352,13 +1473,14 @@ impl PdfWindow {
             } else {
                 icon::icon(glyph, 15)
             };
+            let enabled = message.is_some();
             items = items.push(ui::bound::Bound::new(
                 action,
                 menu_row(
                     icon,
                     name,
-                    label(key).size(10.5).style(|t| text::Style {
-                        color: Some(bar::paper_hint(t)),
+                    label(key).size(bar::MENU_SHORTCUT_SIZE).style(move |t| text::Style {
+                        color: Some(bar::document::row_hint(t, enabled)),
                     }),
                     false,
                 )
@@ -1412,7 +1534,7 @@ impl PdfWindow {
             menu_row(
                 icon::icon(Icon::Settings, 15),
                 crate::fl!("menu-settings"),
-                label(settings_key).size(10.5).style(|t| text::Style {
+                label(settings_key).size(bar::MENU_SHORTCUT_SIZE).style(|t| text::Style {
                     color: Some(bar::paper_hint(t)),
                 }),
                 false,
@@ -1539,17 +1661,55 @@ fn menu_row<'a>(
     .padding([0, 7])
     .style(move |t, s| bar::menu_row_style(t, s, open))
 }
-fn search_status(search: &crate::pdf::viewer::SearchState) -> String {
+/// The search status in the secondary text colour (never the accent).
+fn status_text<'a>(status: String) -> Element<'a, Message> {
+    label(status)
+        .size(SEARCH_STATUS_SIZE)
+        .wrapping(iced::widget::text::Wrapping::None)
+        .style(|t| iced::widget::text::Style {
+            color: Some(bar::ink(t)),
+        })
+        .into()
+}
+
+/// The status row attached under a narrow search field: the field's fill
+/// and outline, square on top where it meets the field.
+fn status_row<'a>(status: String, scale: BarScale) -> Element<'a, Message> {
+    let radius = scale.points(8.);
+    container(status_text(status))
+        .height(SEARCH_STATUS_ROW)
+        .align_y(Center)
+        .padding([0., 8.])
+        .style(move |t| {
+            container::Style::default()
+                .background(bar::field(t))
+                .border(iced::Border {
+                    color: bar::search_outline(t),
+                    width: 1.,
+                    radius: iced::border::Radius {
+                        top_left: 0.,
+                        top_right: 0.,
+                        bottom_right: radius,
+                        bottom_left: radius,
+                    },
+                })
+        })
+        .into()
+}
+
+pub(crate) fn search_status(search: &crate::pdf::viewer::SearchState) -> String {
     let total = search.matches.len();
     let current = search.current.map_or(0, |i| i + 1);
     if let Some((done, pages)) = search.ocr_scanning {
         if total == 0 {
-            return format!("Reading scanned pages… {done} of {pages}");
+            // "Searching page 3 of 12…": says which scanned page is being
+            // read, so it is never taken for a match count like "3 of 12".
+            return crate::fl!("pdf-searching-page", page = done, pages = pages);
         }
         return crate::fl!("pdf-search-match-more", current = current, total = total);
     }
     match (total, search.finished) {
-        (0, true) => crate::fl!("pdf-search-not-found"),
+        (0, true) => crate::fl!("reading-no-matches"),
         (0, false) => crate::fl!("pdf-searching"),
         (_, true) => crate::fl!("pdf-search-match", current = current, total = total),
         (_, false) => crate::fl!("pdf-search-match-more", current = current, total = total),
@@ -1567,6 +1727,8 @@ struct PageLine {
     width: f32,
     pill_left: f32,
     pill_right: f32,
+    /// The line's ink, from its left edge.
+    ink: (f32, f32),
 }
 
 impl PageLine {
@@ -1590,6 +1752,9 @@ impl PageLine {
         let number_x = before_advance + gap_before;
         let number_width = page_number_width(number, scale);
         let after_x = number_x + number_right + space - after_left;
+        let first = ink(before, size, font).map_or(0., |(left, _)| left);
+        let last =
+            ink(after, size, font).map_or(number_x + number_right, |(_, right)| after_x + right);
         Self {
             gap_before,
             number_width,
@@ -1597,6 +1762,7 @@ impl PageLine {
             width: (after_x + measure(after, size, font)).max(number_x + number_width),
             pill_left,
             pill_right,
+            ink: (first, last),
         }
     }
 }
@@ -1604,63 +1770,10 @@ impl PageLine {
 /// The horizontal extent of the text's ink from its layout origin, read
 /// from the glyph outlines.
 fn ink(s: &str, px: f32, font: iced::Font) -> Option<(f32, f32)> {
-    use iced::advanced::graphics::text::{Paragraph, cosmic_text, font_system};
-    use iced::advanced::text::{self, Paragraph as _};
-    type InkCache = std::collections::HashMap<(String, u32, u16), Option<(f32, f32)>>;
-    thread_local! {
-        static INK: std::cell::RefCell<InkCache> = Default::default();
-    }
-    let key = (s.to_owned(), px.to_bits(), font.weight as u16);
-    if let Some(found) = INK.with_borrow(|cache| cache.get(&key).copied()) {
-        return found;
-    }
-    let paragraph = Paragraph::with_text(text::Text {
-        content: s,
-        bounds: iced::Size::INFINITE,
-        size: iced::Pixels(px),
-        line_height: Default::default(),
-        font,
-        align_x: Default::default(),
-        align_y: iced::alignment::Vertical::Top,
-        shaping: text::Shaping::Advanced,
-        wrapping: text::Wrapping::None,
-    });
-    let mut swash = cosmic_text::SwashCache::new();
-    let mut system = font_system().write().expect("Write font system");
-    let (mut left, mut right) = (f32::INFINITY, f32::NEG_INFINITY);
-    for run in paragraph.buffer().layout_runs() {
-        for glyph in run.glyphs {
-            let key = glyph.physical((0., 0.), 1.).cache_key;
-            let origin = glyph.x + glyph.x_offset;
-            for command in swash
-                .get_outline_commands(system.raw(), key)
-                .unwrap_or_default()
-            {
-                use cosmic_text::Command;
-                let points = match *command {
-                    Command::MoveTo(p) | Command::LineTo(p) => vec![p],
-                    Command::QuadTo(a, b) => vec![a, b],
-                    Command::CurveTo(a, b, c) => vec![a, b, c],
-                    Command::Close => vec![],
-                };
-                for p in points {
-                    left = left.min(origin + p.x);
-                    right = right.max(origin + p.x);
-                }
-            }
-        }
-    }
-    let found = (left <= right).then_some((left, right));
-    INK.with_borrow_mut(|cache| {
-        if cache.len() >= 512 {
-            cache.clear();
-        }
-        cache.insert(key, found);
-    });
-    found
+    bar::text_ink(s, px, font)
 }
 
-/// The file name: 15 points in the PDF window and full screen (Eli asked
+/// The file name: 15 points in the PDF window and full screen (the user asked
 /// for it smaller than the straight 1.35 scale), semibold.
 fn name_size(scale: BarScale) -> f32 {
     match scale {
@@ -1720,6 +1833,25 @@ fn measure(s: &str, px: f32, font: iced::Font) -> f32 {
 mod layout_tests {
     use super::*;
     use iced::advanced::graphics::text::cosmic_text;
+
+    /// D1: while scanned pages are read for Find, the status names the page
+    /// being searched ("Searching page 3 of 12…"), so it cannot be mistaken
+    /// for the match count; once matches exist it is the count, as before.
+    #[test]
+    fn scanned_page_search_names_the_page_not_a_count() {
+        let mut search = crate::pdf::viewer::SearchState::default();
+        search.query = "enzyme".into();
+        search.ocr_scanning = Some((3, 12));
+        let status = search_status(&search);
+        assert_eq!(status, "Searching page 3 of 12…");
+        assert!(!status.contains("pages") && status.matches('…').count() == 1);
+        search.matches = vec![(0, Default::default()), (1, Default::default())];
+        search.current = Some(0);
+        assert_eq!(search_status(&search), "1 of 2+");
+        search.ocr_scanning = None;
+        search.finished = true;
+        assert_eq!(search_status(&search), "1 of 2");
+    }
 
     #[test]
     fn long_names_keep_their_first_and_last_graphemes_and_pdf_extension() {
@@ -1863,13 +1995,9 @@ mod layout_tests {
                                 .right
                                 .last()
                                 .map_or(gaps.right_start, |p| p.start + p.width);
-                            let icon = if row.compact {
-                                Glyph::SearchTool.width_at(scale) + row.gap
-                            } else {
-                                0.
-                            };
+                            // The Search icon now sits before the right-hand
+                            // tools (wish #145), inside `right_start`.
                             let end = right
-                                + icon
                                 + Glyph::More.width_at(scale)
                                 + row.gap
                                 + row.tail
@@ -1889,6 +2017,25 @@ mod layout_tests {
         }
     }
 
+    /// The user, wish #145: "please make sure all versions and everything is
+    /// equally spaced". With a name whose ink fills its box, the spaces from
+    /// the last left tool to the name, from the name to Search (or its icon)
+    /// and from Search to the next control are equal, ink to ink.
+    fn assert_even(row: &OrdinaryBar, at: &str) {
+        let half = row.gap / 2.;
+        let icon = if row.compact { half } else { 0. };
+        let spaces = [
+            half + row.left_to_title,
+            row.between + icon,
+            icon + row.remaining - row.between + half,
+        ];
+        let (low, high) = spaces
+            .iter()
+            .fold((f32::INFINITY, 0_f32), |(l, h), &s| (l.min(s), h.max(s)));
+        // The name and Search start on whole Retina pixels.
+        assert!(high - low <= 0.75, "{at}: spaces {spaces:?}");
+    }
+
     #[test]
     fn the_smallest_window_keeps_search_more_and_a_small_name() {
         let scale = BarScale::Windowed;
@@ -1905,14 +2052,20 @@ mod layout_tests {
             assert_eq!(row.title_width, 89_f32.min(natural));
             let left_end = zones.left.last().map(|p| p.start + p.width).unwrap();
             assert!((left_end - 198.).abs() <= 2., "left_end={left_end}");
-            assert!((zones.right_start - 319.5).abs() <= 2., "right_start={}", zones.right_start);
-            let search_end = zones.right_start + Glyph::SearchTool.width_at(scale) + row.gap;
-            assert!((search_end - 361.).abs() <= 2., "search_end={search_end}");
+            // Wish #145: the Search icon sits beside the name with equal
+            // spaces; More still ends the bar at 361.
+            assert!(zones.right.is_empty());
+            assert!(
+                (zones.right_start - 361.).abs() <= 2.,
+                "More at {}",
+                zones.right_start
+            );
+            assert_even(&row, &format!("420 {natural}"));
         }
     }
 
     #[test]
-    fn thresholds_at_elis_widths() {
+    fn thresholds_at_common_macbook_widths() {
         // Verify compact-to-expanded transition occurs cleanly around 468 pt
         // (tolerating +/- 2 pt across macOS 15 vs newer SF Symbols widths).
         let first_uncompact = (460..=480)
@@ -1987,13 +2140,19 @@ mod layout_tests {
                 let row = OrdinaryBar::fit(width, false, scale, natural, 69., &layout);
                 let old = previous_fit(width, false, scale, natural, 69., &layout);
                 assert_eq!(row.hidden, old.hidden, "{width}");
+                // What fits is unchanged. Where the free room goes is the
+                // equal-spacing rule of wish #145, not the old split.
                 for (a, b) in [
                     (row.title_width, old.title_width),
                     (row.search_width, old.search_width),
-                    (row.between, old.between),
+                    (
+                        row.left_to_title + row.remaining,
+                        old.left_to_title + old.remaining,
+                    ),
                 ] {
                     assert!((a - b).abs() < 0.001, "{width}: {a} vs {b}");
                 }
+                assert_even(&row, &format!("{width}"));
             }
         }
     }
@@ -2397,7 +2556,7 @@ mod layout_tests {
             fullscreen::spacing(960., NAME_FIRST, scale, false).is_none(),
             "narrow split-screen windows must fall back to the ordinary bar"
         );
-        // Eli's 16-inch MacBook Pro (1312 pt logical) gets every fullscreen tool,
+        // A 16-inch MacBook Pro (1312 pt logical) gets every fullscreen tool,
         // full untruncated document title, and full 160 pt Search pill.
         let guide_natural = name_width("Exam 4 Study Guide.pdf", name_size(scale)).ceil();
         let at_1312 = fullscreen::spacing(1312., guide_natural, scale, false)
@@ -2465,6 +2624,103 @@ mod layout_tests {
         assert!(at_2100.side + at_2100.gap / 2. > 65.);
     }
 
+    /// The user (8 Dec): "why the heck is the title not centered here?", "so much
+    /// white space on the left of the title compared to no space between it
+    /// and search" and "there is not equal space between title search and
+    /// the tools". In full screen the clear space from the middle tools to the
+    /// name, from the name to Search, and from Search to the right-hand tools
+    /// is equal, ink to ink, at every width and name length, Laser on or off.
+    #[test]
+    fn full_screen_spaces_the_name_and_search_evenly() {
+        load_fonts();
+        let scale = BarScale::Windowed;
+        for width in [1312., 1512., 1728., 1920., 2560.] {
+            for name in [SHORT, "Exam 4 Study Guide.pdf", LONG] {
+                let natural = name_width(name, name_size(scale)).ceil().max(floor(scale));
+                for laser in [false, true] {
+                    let mut layout = customize::FullLayout::standard();
+                    let keep: &[Item] = if laser { &[Item::Laser] } else { &[] };
+                    if laser {
+                        fullscreen::insert_right_before_mark_up(&mut layout, Item::Laser);
+                    }
+                    let fit =
+                        fullscreen::fit_layout(width, name, natural, scale, &layout, keep).unwrap();
+                    let zones = fullscreen::place_full_zones(&fit, &layout, scale);
+                    let at = format!("{width} {name} laser {laser}");
+                    // Placed tools carry half a gap of margin beside their ink.
+                    let middle_ink = zones.middle.last().map(|p| p.start + p.width).unwrap()
+                        - fit.gap / 2.;
+                    let left = zones.name_start - middle_ink;
+                    let size = name_size(scale);
+                    // A shortened name's ink ends before its box does.
+                    let ink = if natural > fit.title_width {
+                        name_width(&fit_text(name, size, fit.title_width), size)
+                    } else {
+                        fit.title_width
+                    };
+                    let between = zones.search_start - zones.name_start - ink;
+                    let right =
+                        zones.right_start + fit.gap / 2. - (zones.search_start + fit.search_width);
+                    assert!((left - between).abs() < 0.01, "{at}: {left} vs {between}");
+                    assert!((right - between).abs() < 0.01, "{at}: {right} vs {between}");
+                    assert!(between >= NAME_SPACE, "{at}: {between}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn full_screen_keeps_the_name_beside_search_and_the_active_laser_on_the_right() {
+        load_fonts();
+        let scale = BarScale::Windowed;
+        for width in [1312., 1512., 1728.] {
+            for name in [SHORT, "Exam 4 Study Guide.pdf", LONG] {
+                let natural = name_width(name, name_size(scale)).ceil().max(floor(scale));
+                for laser in [false, true] {
+                    let mut layout = customize::FullLayout::standard();
+                    let keep: &[Item] = if laser { &[Item::Laser] } else { &[] };
+                    if laser {
+                        fullscreen::insert_right_before_mark_up(&mut layout, Item::Laser);
+                    }
+                    let fit =
+                        fullscreen::fit_layout(width, name, natural, scale, &layout, keep).unwrap();
+                    let zones = fullscreen::place_full_zones(&fit, &layout, scale);
+                    let at = format!("{width} {name} laser {laser}");
+                    assert!(
+                        (zones.search_start - zones.name_start - fit.title_width - fit.name_space)
+                            .abs()
+                            < 0.01,
+                        "{at}"
+                    );
+                    let controls = zones.middle.last().map(|p| p.start + p.width).unwrap();
+                    assert!(zones.name_start - controls >= 14., "{at}: {controls}");
+                    assert!(
+                        (zones.search_start + fit.search_width + fit.trail() - zones.right_start)
+                            .abs()
+                            < 0.01,
+                        "{at}"
+                    );
+                    // The row still ends exactly at the window's right edge.
+                    let end = zones.right.last().map(|p| p.start + p.width).unwrap()
+                        + Glyph::More.width_at(scale)
+                        + fit.gap;
+                    assert!(
+                        end <= width - 4. + 0.01 && end >= width - 40.,
+                        "{at}: {end}"
+                    );
+                    if laser {
+                        assert!(zones.middle.iter().all(|p| p.item != Item::Laser), "{at}");
+                        let items: Vec<_> = zones.right.iter().map(|p| p.item).collect();
+                        let pen = items.iter().position(|&i| i == Item::MarkUp).unwrap();
+                        assert_eq!(items[pen - 1], Item::Laser, "{at}: {items:?}");
+                    } else {
+                        assert!(fit.hidden.is_empty(), "{at}: {:?}", fit.hidden);
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_gap_ramp_then_the_two_heading_limits_control_width_allocation() {
         load_fonts();
@@ -2494,11 +2750,7 @@ mod layout_tests {
                     row.title_width,
                     row.search_width
                 );
-                if row.hidden.is_empty() {
-                    assert_eq!(row.between, row.remaining - row.between + gap / 2.);
-                } else {
-                    assert_eq!(row.between, NAME_SPACE);
-                }
+                assert_even(&row, &format!("{width}"));
             }
         }
     }
@@ -2510,7 +2762,7 @@ mod layout_tests {
         let floor = floor(scale);
         let short = name_width(SHORT, name_size(scale)).ceil();
         assert_eq!((name_size(scale), page_size(scale)), (15., 12.5));
-        // Eli's 889-point window (with AppKit unified toolbar button reserve):
+        // An 889-point window (with AppKit unified toolbar button reserve):
         // the long name has 181 points and Search 110.
         for (width, gap, short_title, short_search, long_title, long_search, hidden) in [
             (613., 23., 89., 90., 89., 90., 4),
@@ -2545,11 +2797,7 @@ mod layout_tests {
                     row.hidden.iter().map(|i| i.glyph()).collect::<Vec<_>>(),
                     &HIDE_FIRST[..hidden]
                 );
-                if hidden == 0 {
-                    assert_eq!(row.between, row.remaining - row.between + row.gap / 2.);
-                } else {
-                    assert_eq!(row.between, NAME_SPACE);
-                }
+                assert_even(&row, &format!("{width} {name}"));
             }
         }
     }

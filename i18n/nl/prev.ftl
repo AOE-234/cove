@@ -514,6 +514,7 @@ settings-animations-note = Schuivende balken en panelen, groeiende dialoogvenste
 settings-animations-reduced = Uit zolang het systeem om minder beweging vraagt.
 settings-recent-previews = Voorvertoningen van recente bestanden tonen
 settings-recent-previews-note = Een klein plaatje van elke recente pdf of afbeelding in het startvenster, gemaakt door een aparte, afgeschermde helper. Uit tonen de rijen de tegel van hun soort en wordt geen recent bestand gelezen.
+settings-tone-light-only = Used in light mode.
 settings-corner-radius = Hoekradius
 settings-corner-radius-note = Voor dialoogvensters en de zwevende knoppenbalk.
 # $radius is a whole number of pixels.
@@ -1016,6 +1017,7 @@ app-start-kind-photos = Photos
 app-start-kind-markdown = Markdown
 app-start-type-pdf = PDF
 app-start-type-photo = Photo
+app-start-type-svg = SVG
 app-start-type-markdown = Markdown
 app-start-type-other = File
 app-start-drop-cue = Drop files anywhere to open

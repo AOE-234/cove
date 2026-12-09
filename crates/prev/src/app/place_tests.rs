@@ -168,6 +168,7 @@ impl App {
         let kind = filetype::detect_path(&path).unwrap();
         let opening = match kind {
             Some(FileKind::Image(format)) => prev.open_images(vec![(path, Source::Raster(format))]),
+            Some(FileKind::Svg) => prev.open_images(vec![(path, Source::Svg)]),
             _ => prev.open_document(path),
         };
         let id = *prev.windows.keys().next().expect("a window");
@@ -199,6 +200,15 @@ impl App {
     }
 
     fn load(&mut self, opening: Task<Message>) {
+        self.load_until(opening, "the file never loaded", |_| true);
+    }
+
+    /// As [`App::load`], but also not before `done` holds, failing with
+    /// `never` if it does not within the time allowed. A quiet spell alone
+    /// is not enough when the first thing a task gives is a timer of its
+    /// own, such as Markup's "Preparing photo…" notice: on a busy Mac the
+    /// work it waits on can take longer than the quiet spell after it.
+    fn load_until(&mut self, opening: Task<Message>, never: &str, done: impl Fn(&App) -> bool) {
         use iced::futures::{FutureExt, StreamExt};
         use std::time::{Duration, Instant};
         let mut streams: Vec<_> = iced_runtime::task::into_stream(opening)
@@ -212,11 +222,8 @@ impl App {
             Duration::from_millis(200)
         };
         let mut last = None::<Instant>;
-        while last.is_none_or(|last| last.elapsed() < quiet_limit) {
-            assert!(
-                started.elapsed() < Duration::from_secs(30),
-                "the file never loaded"
-            );
+        while last.is_none_or(|last| last.elapsed() < quiet_limit) || !done(self) {
+            assert!(started.elapsed() < Duration::from_secs(30), "{never}");
             let mut outputs = Vec::new();
             for stream in &mut streams {
                 while let Some(Some(action)) = stream.next().now_or_never() {
@@ -282,6 +289,14 @@ impl App {
     /// size with the kept state, the operations waiting run on it, then
     /// `events`.
     fn pass(&mut self, events: &[Event]) -> Vec<Message> {
+        self.pass_with_clipboard(events, &mut clipboard::Null)
+    }
+
+    fn pass_with_clipboard(
+        &mut self,
+        events: &[Event],
+        clipboard: &mut dyn iced::advanced::Clipboard,
+    ) -> Vec<Message> {
         let Self {
             prev,
             id,
@@ -312,7 +327,7 @@ impl App {
             events,
             *pointer,
             renderer,
-            &mut clipboard::Null,
+            clipboard,
             &mut messages,
         );
         *cache = Some(ui.into_cache());
@@ -468,6 +483,7 @@ fn five_pages(path: &Path) {
 use super::save_tests::fixture as pdf_fixtures;
 
 mod frames;
+mod laser;
 
 impl App {
     fn shortcut(&mut self, action: Action) {
@@ -1183,7 +1199,20 @@ fn afresh(case: &str, installed: bool) -> Vec<(Vec<Vector>, usize)> {
                 app.doc(),
                 image_window::Message::ToggleMarkup,
             ));
-            app.load(task);
+            // Until the page made of the photo is open in the markup.
+            app.load_until(
+                task,
+                "image being marked up: the markup never opened",
+                |app| match &app.prev.windows[&app.id].active_tab().content {
+                    Content::Document(Document {
+                        images: Some(images),
+                        ..
+                    }) => images
+                        .agent_markup()
+                        .is_some_and(|(_, viewer, _)| viewer.is_some()),
+                    _ => false,
+                },
+            );
             app.settle(vec![]);
             let zoom = pdf_window::Message::Viewer(PdfMessage::Zoom(Zoom::To(2.0)));
             app.deliver(vec![Message::Image(
@@ -1191,6 +1220,12 @@ fn afresh(case: &str, installed: bool) -> Vec<(Vec<Vector>, usize)> {
                 image_window::Message::Markup(0, zoom),
             )]);
             app.settle(vec![]);
+            let (bounds, content, _) = app.scroller();
+            assert!(
+                content.width > bounds.width && content.height > bounds.height,
+                "image being marked up: at 200% the markup is not larger than the window \
+                 ({content:?} in {bounds:?})"
+            );
             app.wheel(-620.0);
         }
         "start window" => {
@@ -3598,6 +3633,14 @@ fn background_tab_switch_syncs_window_focus_for_force_click() {
         try_force_peek(&mut app),
         "Force Click must resume once window regains focus"
     );
+}
+
+/// Taken by every test that writes the shared bookmark file, so their saves
+/// (load, change, save) never interleave and drop each other's bookmarks.
+static BOOKMARK_FILE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(super) fn bookmark_file_lock() -> std::sync::MutexGuard<'static, ()> {
+    BOOKMARK_FILE.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
 mod reading_bar_tests;

@@ -44,7 +44,7 @@ case $arch in
     *) echo "unknown architecture: $arch" >&2; exit 2 ;;
 esac
 
-version="0.11.0"
+version="0.12.0"
 if [ -n "${PREV_PRODUCTION:-}" ]; then
     name=Cove; id=io.github.aoe234.cove
 else
@@ -94,13 +94,13 @@ cat > "$app/Contents/Info.plist" <<EOF
     <key>CFBundleIconFile</key><string>Cove</string>
     <key>CFBundleIconName</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.11</string>
-    <key>CFBundleVersion</key><string>11</string>
-    <key>LSMinimumSystemVersion</key><string>11.0</string>
+    <key>CFBundleShortVersionString</key><string>0.12</string>
+    <key>CFBundleVersion</key><string>12</string>
+    <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSHumanReadableCopyright</key><string>AGPL-3.0-or-later</string>
-    <key>NSLocalNetworkUsageDescription</key><string>The print panel looks for printers on your network. Cove itself does not use the network.</string>
+    <key>NSLocalNetworkUsageDescription</key><string>Used when the macOS print panel searches for network printers, or if you connect the optional Assistant to a model server on your local network.</string>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>

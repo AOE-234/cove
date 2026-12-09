@@ -511,6 +511,7 @@ settings-animations-note = Barre e pannelli che scorrono, finestre che si espand
 settings-animations-reduced = Disattivate finché il sistema richiede di ridurre il movimento.
 settings-recent-previews = Mostra anteprime dei file recenti
 settings-recent-previews-note = Una piccola immagine di ogni PDF o immagine recente nella finestra iniziale, creata da un aiutante separato e isolato. Disattivato, le righe mostrano il riquadro del loro tipo e nessun file recente viene letto.
+settings-tone-light-only = Used in light mode.
 settings-corner-radius = Raggio degli angoli
 settings-corner-radius-note = Per le finestre di dialogo e la barra degli strumenti fluttuante.
 # $radius is a whole number of pixels.
@@ -1013,6 +1014,7 @@ app-start-kind-photos = Photos
 app-start-kind-markdown = Markdown
 app-start-type-pdf = PDF
 app-start-type-photo = Photo
+app-start-type-svg = SVG
 app-start-type-markdown = Markdown
 app-start-type-other = File
 app-start-drop-cue = Drop files anywhere to open

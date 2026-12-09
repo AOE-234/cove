@@ -27,7 +27,7 @@ fn marked_packet(path: &Path) {
 }
 
 pub(super) fn notes() -> App {
-    let mut app = App::open_with("NDFS 435 Study Guide.pdf", marked_packet, |app, task| {
+    let mut app = App::open_with("Survey 210 Study Guide.pdf", marked_packet, |app, task| {
         app.held = Some(Held::new());
         app.absorb(task);
     });
@@ -162,7 +162,7 @@ fn cove_05_secondary_presses_stay_on_the_clicked_widget() {
     let _ = app.pass(&[Event::Keyboard(keyboard::Event::ModifiersChanged(
         Modifiers::empty(),
     ))]);
-    let name = label_bounds(&mut app, "NDFS 435 Study Guide.pdf")
+    let name = label_bounds(&mut app, "Survey 210 Study Guide.pdf")
         .unwrap()
         .center();
     app.pointer = mouse::Cursor::Available(name);

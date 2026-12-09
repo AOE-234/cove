@@ -1,17 +1,17 @@
-//! Non-invasive floating selection pill (Opus Margin-Rail design) shared by
+//! Non-invasive floating selection pill (margin-rail design) shared by
 //! the PDF and Markdown readers.
 //!
 //! By default, places a slim `28 pt` vertical rail in the empty margin beside
 //! the first selected line so adjacent lines above and below stay 100% clear.
 //! Falls back to a `28 pt` tall horizontal pill 6 pt above (or below near the
 //! top bar) when no margin room fits. Holding Shift fades the pill to 25% and
-//! makes it completely click-through so Eli can extend selections underneath.
+//! makes it completely click-through so the user can extend selections underneath.
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::Tree;
 use iced::advanced::{Clipboard, Shell, Widget, overlay as iced_overlay};
 use iced::mouse::{self, Cursor};
-use iced::widget::{button, column, container, mouse_area, row, text, tooltip};
+use iced::widget::{button, column, container, mouse_area, row, tooltip};
 use iced::{
     Alignment, Color, Element, Event, Length, Point, Rectangle, Shadow, Size, Theme, Vector,
 };
@@ -49,7 +49,7 @@ pub struct Placement {
     pub bounds: Rectangle,
 }
 
-/// Computes the exact pill mode and viewport-local rectangle using Opus's
+/// Computes the exact pill mode and viewport-local rectangle using the
 /// 3-rule placement spec plus the 8 pt pointer guard.
 pub fn place(input: PlacementInput) -> Placement {
     let count = input.button_count.max(1) as f32;
@@ -369,6 +369,34 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for SfPillIcon {
     }
 }
 
+/// One pill button's look: the theme's own hover and pressed surfaces, as
+/// the reading bar's controls use, so the pill stays warm on Cove's paper.
+pub fn pill_button_style(
+    theme: &Theme,
+    status: button::Status,
+    shift_faded: bool,
+    alpha: f32,
+) -> button::Style {
+    let dark = Scheme::of(theme).dark;
+    let ink = if dark {
+        Color::from_rgb8(0xEC, 0xEE, 0xF2)
+    } else {
+        Color::from_rgb8(0x1A, 0x1B, 0x1E)
+    }
+    .scale_alpha(alpha);
+    let bg = match status {
+        button::Status::Hovered if !shift_faded => Some(bar::hover_fill(theme).into()),
+        button::Status::Pressed if !shift_faded => Some(bar::pressed_fill(theme).into()),
+        _ => None,
+    };
+    button::Style {
+        background: bg,
+        text_color: ink,
+        border: iced::border::rounded(12.0),
+        ..Default::default()
+    }
+}
+
 fn wrap_pill_button<'a, Message: Clone + 'a>(
     face: Element<'a, Message>,
     tip: String,
@@ -382,49 +410,12 @@ fn wrap_pill_button<'a, Message: Clone + 'a>(
         .height(BUTTON_SIZE)
         .padding(0)
         .on_press_maybe((!shift_faded).then_some(on_press))
-        .style(move |theme, status| {
-            let dark = Scheme::of(theme).dark;
-            let ink = if dark {
-                Color::from_rgb8(0xEC, 0xEE, 0xF2)
-            } else {
-                Color::from_rgb8(0x1A, 0x1B, 0x1E)
-            }
-            .scale_alpha(alpha);
-            let bg = match status {
-                button::Status::Hovered if !shift_faded => {
-                    Some(bar::tone(theme, 0xe5e7ea, 0x36383e).into())
-                }
-                button::Status::Pressed if !shift_faded => {
-                    Some(bar::tone(theme, 0xdcdfe4, 0x3f4248).into())
-                }
-                _ => None,
-            };
-            button::Style {
-                background: bg,
-                text_color: ink,
-                border: iced::border::rounded(12.0),
-                ..Default::default()
-            }
-        });
+        .style(move |theme, status| pill_button_style(theme, status, shift_faded, alpha));
 
     if shift_faded {
         return btn.into();
     }
-    tooltip(
-        btn,
-        container(text(tip).size(11))
-            .padding([5, 9])
-            .style(|theme| {
-                container::Style::default()
-                    .background(bar::tone(theme, 0x1c1e21, 0x313338))
-                    .color(Color::from_rgb8(0xf7, 0xf8, 0xf9))
-                    .border(iced::border::rounded(7))
-            }),
-        tip_pos,
-    )
-    .delay(std::time::Duration::from_millis(450))
-    .gap(6.0)
-    .into()
+    bar::tip_at(btn, tip, tip_pos)
 }
 
 /// Positions `child` at `bounds` inside a full-area transparent layer, forwarding

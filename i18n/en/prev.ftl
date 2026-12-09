@@ -256,6 +256,8 @@ pdf-settings = Settings
 pdf-search = Search
 pdf-search-not-found = Not found
 pdf-searching = Searching…
+# While scanned pages are read for Find: which page, of how many scanned pages.
+pdf-searching-page = Searching page { $page } of { $pages }…
 # The match shown, of all matches found.
 pdf-search-match = { $current } of { $total }
 # The same while the search goes on, so more matches may come.
@@ -551,7 +553,8 @@ settings-animations = Animations
 settings-animations-note = Sliding bars and panels, growing dialogs and springy buttons.
 settings-animations-reduced = Off while the system asks for reduced motion.
 settings-recent-previews = Show previews of recent files
-settings-recent-previews-note = A small picture of each recent PDF or image in the start window, made by a separate, locked-down helper. Off, rows show their type’s tile and no recent file is read.
+settings-recent-previews-note = A small picture of each recent PDF, image or drawing in the start window. Previews are made safely in a separate process. When off, files show their type icon and no recent file is read.
+settings-tone-light-only = Used in light mode.
 settings-corner-radius = Corner radius
 settings-corner-radius-note = For dialogs and the floating toolbar.
 # $radius is a whole number of pixels.
@@ -632,6 +635,8 @@ image-markup-start-failed = Could not start the markup: { $error }
 image-cannot-edit = Animations and SVG drawings can't be edited.
 image-cannot-mark-up = Animations and SVG drawings can't be marked up.
 image-mark-up-wait = Wait for the edit to finish, then mark up.
+# Shown in the markup bar's place while a large photo is made ready for Markup.
+image-markup-preparing = Preparing photo…
 image-crop-needs-selection = Drag a selection first (Select tool), then crop.
 image-size-needed = Enter a width and height in pixels.
 # $name is a file name.
@@ -864,6 +869,7 @@ format-camera-raw = Camera RAW
 ## The macOS menu bar, named as in macOS's own apps.
 menu-about = About Cove
 menu-settings = Settings…
+menu-start-screen = Start Screen
 menu-services = Services
 menu-hide = Hide Cove
 menu-hide-others = Hide Others
@@ -1071,7 +1077,7 @@ reading-two = Two side by side
 reading-one-page = One page
 reading-two-pages = Two pages side by side
 reading-move-page = Move the page
-reading-bookmark = Bookmark this page
+reading-bookmark = Bookmark This Page
 reading-pages = Page layout
 reading-more-marks = More marking tools
 reading-pen = Pen
@@ -1089,6 +1095,9 @@ reading-other-toolbars = Toggle auto-hide for other toolbars
 ## Name popover and rename
 
 rename-saving = Saving…
+# The Rename popover's title, and where the file is (on hover).
+rename-title = Rename File
+rename-in-folder = In { $folder }
 rename-renaming = Renaming…
 rename-still-saving = Still saving. Try again in a moment.
 rename-empty = Enter a file name.
@@ -1145,7 +1154,6 @@ toolbar-item-bookmark = Bookmark
 toolbar-item-notes = Notes
 toolbar-item-add-note = Add Note
 reading-add-note = Add Note
-reading-note-options = Note Color
 reading-note-stop = Stop Adding Notes
 toolbar-item-undo = Undo
 toolbar-item-redo = Redo
@@ -1224,7 +1232,16 @@ pdf-context-delete-pages = { $count ->
    *[other] Delete { $count } Pages
 }
 reading-delete-bookmark = Remove Bookmark
-sidebar-clear-all = Clear All…
+# The Bookmarks sidebar's "…" menu and its commands.
+bookmark-actions = Bookmark Actions
+bookmark-actions-add = Bookmark This Page
+# Acts on the page on screen, not on a highlighted row in the list.
+bookmark-actions-remove = Remove Bookmark from This Page
+bookmark-actions-delete-all = Delete All Bookmarks…
+# The Notes sidebar's "…" menu and its two commands.
+markup-actions = Markup Actions
+markup-actions-new-folder = New Folder…
+markup-actions-delete-all = Delete All…
 bookmarks-count = { $count ->
     [one] 1 bookmark
    *[other] { $count } bookmarks
@@ -1258,7 +1275,11 @@ share-app-failed = Couldn't open “{ $file }” in { $app }: { $error }
 share-web-app-notice = { $app } is open, and “{ $file }” is selected in Finder. Drag it into { $app } to attach it.
 settings-share-menu = Share menu
 settings-share-note = Apps added here appear in Share, below AirDrop, Mail and Messages. Cove saves your edits first, then hands the PDF to the app.
+settings-share-customize = Customize Share Menu…
 settings-share-web = Web app: opens { $app } and selects the PDF in Finder to drag in.
+# The same, short enough for one line in its fixed 40-point row; the row's
+# title already names the app.
+settings-share-web-short = Web app: drag in the PDF from Finder
 settings-share-browser = Opens the PDF in a browser tab.
 settings-share-missing = Not found
 settings-share-remove = Remove
@@ -1275,6 +1296,7 @@ app-start-kind-photos = Photos
 app-start-kind-markdown = Markdown
 app-start-type-pdf = PDF
 app-start-type-photo = Photo
+app-start-type-svg = SVG
 app-start-type-markdown = Markdown
 app-start-type-other = File
 app-start-drop-cue = Drop files anywhere to open
@@ -1313,8 +1335,10 @@ markup-pen-medium = Medium
 markup-pen-bold = Bold
 markup-eraser-object = Stroke Eraser
 markup-eraser-circle = Circle Eraser
-markup-eraser-object-hint = Removes a whole stroke at once
-markup-eraser-circle-hint = Erases just the ink it touches
+markup-erase-highlights = Also erase highlights
+markup-erase-highlights-hint = When off, highlighted text is never erased.
+markup-eraser-object-hint = Erase whole strokes
+markup-eraser-circle-hint = Erase where you drag
 markup-eraser-small = Small
 markup-eraser-medium = Medium
 markup-eraser-large = Large
@@ -1377,7 +1401,7 @@ reading-export-image = Export Image…
 reading-cove-tips = Cove Tips
 reading-markdown-tips = Use the Outline to jump to a heading, or search with ⌘F. Change text size with ⌘− and ⌘+.
 reading-photo-tips = Use the arrow keys to browse the filmstrip. Choose Crop from More to select the area you want to keep.
-reading-svg-tips = Switch the Backdrop to check transparency on Warm, Light, Dark, or Checkerboard backgrounds. Copy as PNG or SVG source from More or right-click.
+reading-svg-tips = Switch the Background to Warm, White, Dark or Checkerboard to check transparency. Copy as PNG or SVG source from More or right-click.
 reading-copy-code = Copy Code
 reading-rename-confirm = Rename
 menu-save = Save
@@ -1396,15 +1420,17 @@ reading-rename-file = Rename…
 reading-reveal-file = Show in Finder
 reading-copy = Copy
 reading-copied = Copied
-reading-backdrop = Backdrop
+reading-backdrop = Background
 reading-backdrop-warm = Warm
-reading-backdrop-light = Light
+reading-backdrop-light = White
 reading-backdrop-dark = Dark
-reading-backdrop-check = Check
-reading-backdrop-warm-tip = Warm backdrop
-reading-backdrop-light-tip = Light backdrop
-reading-backdrop-dark-tip = Dark backdrop
-reading-backdrop-check-tip = Checkerboard backdrop
+reading-backdrop-check = Checkerboard
+reading-backdrop-warm-tip = Warm background
+reading-backdrop-light-tip = White background
+reading-backdrop-dark-tip = Dark background
+reading-backdrop-check-tip = Checkerboard background
+# SVG's pixel-grid toggle; the grid appears from 600% zoom.
+reading-pixel-grid = Pixel Grid (600% and above)
 reading-edited = Edited
 reading-preparing = Preparing…
 reading-vector = Vector
@@ -1454,6 +1480,10 @@ color-picker-custom = Custom color…
 settings-accent-tuned = Cove fine-tunes this color slightly so text stays easy to read.
 app-start-open-tip = Open a file
 markup-options-tip = { $tool } Options
+# Hover help on the active markup tool: its current setting, and that a
+# second click opens its options.
+markup-adjust-tip = { $tool } · { $setting } · click again for options
+markup-adjust-tip-plain = { $tool } · click again for options
 markup-extra-star = Draws a star — drag to size it.
 markup-extra-polygon = Draws a five-sided shape.
 markup-extra-bubble = A callout for comments on the page.

@@ -191,8 +191,10 @@ impl Default for WatchState {
 pub(crate) struct FocusWatch<'a, Message> {
     field: Element<'a, Message>,
     focused: bool,
-    on_change: Option<fn(bool) -> Message>,
+    on_change: Option<Box<dyn Fn(bool) -> Message + 'a>>,
     search: Option<SearchState<Message>>,
+    /// Sent when the person presses inside the field.
+    on_press: Option<Message>,
 }
 
 /// Reports when a text input gains or loses focus, including via Esc,
@@ -227,8 +229,46 @@ pub(crate) fn search<'a, Message: Clone + 'a>(
     Element::new(FocusWatch {
         field: field.into(),
         focused: focus.is_some_and(|(focused, _)| focused),
-        on_change: focus.map(|(_, message)| message),
+        on_change: focus.map(|(_, message)| {
+            Box::new(message) as Box<dyn Fn(bool) -> Message + 'a>
+        }),
         search: Some(SearchState { keys, nonempty }),
+        on_press: None,
+    })
+}
+
+/// Reports when `field` gains or loses keyboard focus (a click, Tab, ⌘F,
+/// Esc, a click elsewhere, or the window going inactive), so the field's
+/// frame can show the focus ring only while typing would reach it.
+pub fn watch_focus<'a, Message: Clone + 'a>(
+    field: impl Into<Element<'a, Message>>,
+    focused: bool,
+    on_change: impl Fn(bool) -> Message + 'a,
+) -> Element<'a, Message> {
+    Element::new(FocusWatch {
+        field: field.into(),
+        focused,
+        on_change: Some(Box::new(on_change)),
+        search: None,
+        on_press: None,
+    })
+}
+
+/// Like [`watch_focus`], and also sends `on_press` when the person presses
+/// inside the field, so a deliberate click can be told apart from focus
+/// the app gave the field by itself.
+pub fn watch_focus_and_press<'a, Message: Clone + 'a>(
+    field: impl Into<Element<'a, Message>>,
+    focused: bool,
+    on_change: impl Fn(bool) -> Message + 'a,
+    on_press: Message,
+) -> Element<'a, Message> {
+    Element::new(FocusWatch {
+        field: field.into(),
+        focused,
+        on_change: Some(Box::new(on_change)),
+        search: None,
+        on_press: Some(on_press),
     })
 }
 
@@ -373,12 +413,19 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for FocusWatch<'_, Message
                 _ => {}
             }
         }
+        if let Some(message) = &self.on_press
+            && let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event
+            && cursor.is_over(layout.bounds())
+            && !shell.is_event_captured()
+        {
+            shell.publish(message.clone());
+        }
         let event = backspace.as_ref().unwrap_or(event);
         self.field.as_widget_mut().update(
             field, event, layout, cursor, renderer, clipboard, shell, viewport,
         );
         let now_shown = focused(field).is_some() && active;
-        if let Some(on_change) = self.on_change
+        if let Some(on_change) = &self.on_change
             && (now_shown != was_shown
                 || operated
                     .is_some_and(|op| (op && active) == now_shown && now_shown != self.focused))

@@ -19,7 +19,7 @@
 //! prev-speed save DIR OUT             the same edits, saves and exports, written to OUT
 //! ```
 //!
-//! The screen is Eli's MacBook's: 3456 × 2234 pixels at 2× (1728 × 1117
+//! The screen is a 16-inch MacBook Pro's: 3456 × 2234 pixels at 2× (1728 × 1117
 //! points), a full-screen window whose page area is about 1728 × 1070.
 
 mod fixtures;
@@ -696,7 +696,7 @@ fn render_preview(pool: &RenderPool, display: Arc<dyn PageDisplay>) -> Bitmap {
 }
 
 fn laser_bench() {
-    // 5-second, 120 Hz, ~2,000 pt/s Long-trail figure-eight drag (Opus #128 spec: p99 <= 0.5 ms).
+    // 5-second, 120 Hz, ~2,000 pt/s Long-trail figure-eight drag (wish #128 spec: p99 <= 0.5 ms).
     let base = Instant::now();
     let mut trail: Vec<(iced::Point, Instant)> = Vec::new();
     let mut wake: Vec<(iced::Point, Instant)> = Vec::new();

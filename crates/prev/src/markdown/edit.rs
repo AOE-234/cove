@@ -1,4 +1,4 @@
-//! Markdown Edit Mode (Opus Spec §4.5): Source / Split / Preview editing with
+//! Markdown Edit Mode (design spec §4.5): Source / Split / Preview editing with
 //! syntax highlighting, Undo/Redo, and Cove's atomic external-change-safe save.
 
 use std::ops::Range;

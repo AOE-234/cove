@@ -289,14 +289,14 @@ impl<'a> Row<'a> {
             .center_y(PILL_HEIGHT)
             .clip(true);
             let name = if shortened {
-                bar::hover_after(name, pill.name.clone(), 500)
+                bar::hover(name, pill.name.clone())
             } else {
                 name.into()
             };
             children.push(Element::from(ui::bound::Bound::new(pill.doc, name)));
             let badge: Element<'_, StripMessage> = if pill.badge == Badge::Failed {
                 let symbol = symbol(true);
-                bar::hover_after(symbol, prev::fl!("tab-save-failed"), 500)
+                bar::hover(symbol, prev::fl!("tab-save-failed"))
             } else {
                 space().into()
             };
@@ -466,7 +466,7 @@ fn plus_recents_menu<'a>(
             )
             .push(label(finder_label).size(12.5))
             .push(space::horizontal())
-            .push(label(shortcut).size(10.5).style(|t| iced::widget::text::Style {
+            .push(label(shortcut).size(bar::MENU_SHORTCUT_SIZE).style(|t| iced::widget::text::Style {
                 color: Some(bar::paper_hint(t)),
             })),
     )

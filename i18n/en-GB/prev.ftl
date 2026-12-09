@@ -76,7 +76,8 @@ pdf-look-up = Look Up “{ $text }”
 pdf-open-link = Open Link
 
 settings-recent-previews = Show previews of recent files
-settings-recent-previews-note = A small picture of each recent PDF or image in the start window, made by a separate, locked-down helper. Off, rows show their type’s tile and no recent file is read.
+settings-recent-previews-note = A small picture of each recent PDF, image or drawing in the start window. Previews are made safely in a separate process. When off, files show their type icon and no recent file is read.
+settings-tone-light-only = Used in light mode.
 
 app-changed-while-opening = This file or its folder changed while it was opening, so it may not match the preview you clicked. Check that it is the file you meant.
 
@@ -93,6 +94,7 @@ app-start-kind-photos = Photos
 app-start-kind-markdown = Markdown
 app-start-type-pdf = PDF
 app-start-type-photo = Photo
+app-start-type-svg = SVG
 app-start-type-markdown = Markdown
 app-start-type-other = File
 app-start-drop-cue = Drop files anywhere to open

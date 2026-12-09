@@ -93,20 +93,94 @@ pub fn measure(content: &str, size: f32, font: iced::Font) -> f32 {
     .min_width()
 }
 
+/// A name and the line under it, fitted to the room the bar leaves.
+pub struct HeadingFit {
+    pub shown: String,
+    /// The heading's box: no wider than its lines need.
+    pub width: f32,
+    pub ink: bar::HeadingInk,
+}
+
+/// The line under a name: its ink `(left, right)` and its width. `None`
+/// when nothing is written.
+pub type SecondLine = Option<((f32, f32), f32)>;
+
+/// The line under a name, laid out from `parts` in a row.
+pub fn second_line(parts: &[&str]) -> SecondLine {
+    let font = crate::ui::font::TEXT;
+    let mut x = 0.;
+    let mut ink: Option<(f32, f32)> = None;
+    for part in parts {
+        if let Some((left, right)) = bar::text_ink(part, 12.5, font) {
+            ink = Some(ink.map_or((x + left, x + right), |(first, _)| (first, x + right)));
+        }
+        x += measure(part, 12.5, font);
+    }
+    ink.map(|ink| (ink, x))
+}
+
+/// The name as shown in at most `room`, the box the heading needs, and
+/// where its ink sits.
+pub fn heading_fit(name: &str, room: f32, second: SecondLine) -> HeadingFit {
+    let font = bar::name_font();
+    let shown = bar::fit_name(name, |s| measure(s, 15., font).ceil() + 1. <= room);
+    let name_box = measure(&shown, 15., font).ceil() + 1.;
+    let width = room.min(name_box.max(second.map_or(0., |(_, width)| width.ceil())));
+    let (left, right) = bar::text_ink(&shown, 15., font).unwrap_or((0., 0.));
+    let second = second.map(|((first, last), _)| (first, last.min(width)));
+    HeadingFit {
+        shown,
+        width,
+        ink: bar::HeadingInk::new((left, right.min(width)), 15., second, 12.5),
+    }
+}
+
+/// The user, wish #145: "please make sure all versions and everything is equally
+/// spaced". The clear spaces along the bar are equal, ink to ink. `margins`
+/// holds, for each space, the room already between it and the ink on both
+/// its sides; `free` is what the bar leaves for the spaces. The last space
+/// takes whatever rounding leaves.
+pub fn even_spaces<const N: usize>(free: f32, margins: [f32; N]) -> [f32; N] {
+    let each = (free + margins.iter().sum::<f32>()) / N as f32;
+    let mut left = free.max(0.);
+    let mut spaces = [0.; N];
+    for (space, margin) in spaces.iter_mut().zip(margins) {
+        // Whole Retina pixels, so text keeps its crisp place.
+        *space = (((each - margin) * 2.).round() / 2.).clamp(0., left);
+        left -= *space;
+    }
+    spaces[N - 1] += left;
+    spaces
+}
+
+/// The room between a bar tool's edge and its symbol. Spaces count the
+/// symbol, not an active tool's tile, so nothing moves when a tool turns on.
+pub fn tool_margin(glyph: Glyph) -> f32 {
+    (PITCH - glyph.width_at(SCALE)) / 2.
+}
+
+/// The right edge of the green window button, where the bar's leading room
+/// has ink (AppKit: origin 65, diameter 14).
+#[cfg(target_os = "macos")]
+pub const WINDOW_BUTTONS_INK: f32 = 79.;
+#[cfg(not(target_os = "macos"))]
+pub const WINDOW_BUTTONS_INK: f32 = 0.;
+
 pub fn heading<'a, M: Clone + 'a>(
     name: &str,
     subtitle: Element<'a, M>,
-    width: f32,
+    fit: &HeadingFit,
     on_press: M,
     on_drag: Option<M>,
     active: bool,
 ) -> Element<'a, M> {
     let font = bar::name_font();
-    let fitted = bar::fit_name(name, |s| measure(s, 15., font).ceil() + 1. <= width);
-    let shortened = fitted != name;
-    let label = text(fitted)
+    let shortened = fit.shown != name;
+    // Drawn as measured: with kerning (wish #145).
+    let label = text(fit.shown.clone())
         .size(15)
         .font(font)
+        .shaping(text::Shaping::Advanced)
         .wrapping(text::Wrapping::None)
         .style(|t| text::Style {
             color: Some(bar::title(t)),
@@ -117,8 +191,11 @@ pub fn heading<'a, M: Clone + 'a>(
         .on_press(on_press);
     let tile = bar::title_drag(two_lines.into(), (!active).then_some(on_drag).flatten());
     #[cfg(target_os = "macos")]
-    let tile = bar::title_tile(tile, active, SCALE);
-    let boxed: Element<'a, M> = container(tile).width(width).clip(true).into();
+    let tile = bar::title_tile(tile, active, SCALE, fit.ink);
+    let boxed: Element<'a, M> = container(crate::ui::drag_region::no_drag(tile))
+        .width(fit.width)
+        .clip(true)
+        .into();
     if shortened && !active {
         bar::hover(boxed, name.to_owned())
     } else {
@@ -129,6 +206,7 @@ pub fn heading<'a, M: Clone + 'a>(
 pub fn subtitle<'a, M: 'a>(label: String) -> Element<'a, M> {
     text(label)
         .size(12.5)
+        .shaping(text::Shaping::Advanced)
         .wrapping(text::Wrapping::None)
         .style(|t| text::Style {
             color: Some(bar::paper_hint(t)),
@@ -138,6 +216,16 @@ pub fn subtitle<'a, M: 'a>(label: String) -> Element<'a, M> {
 
 pub fn menu_hint(theme: &Theme) -> Color {
     bar::paper_hint(theme)
+}
+
+/// A menu row's shortcut hint: dimmed with its label when the row is
+/// disabled, so a disabled row never looks half clickable.
+pub fn row_hint(theme: &Theme, enabled: bool) -> Color {
+    if enabled {
+        menu_hint(theme)
+    } else {
+        bar::muted(theme)
+    }
 }
 
 pub fn link(theme: &Theme) -> Color {
@@ -196,11 +284,31 @@ pub fn menu<'a, M: Clone + 'a>(content: iced::widget::Column<'a, M>) -> Element<
 }
 
 pub fn menu_label<'a, M: 'a>(label: String) -> Element<'a, M> {
-    container(text(label).size(10).style(|t| text::Style {
+    container(text(label).size(bar::MENU_HEADING_SIZE).style(|t| text::Style {
         color: Some(menu_hint(t)),
     }))
     .padding(iced::Padding::default().left(2).bottom(2))
     .into()
+}
+
+/// The SF Symbol the PDF and Markdown bars draw for the Assistant, so the
+/// one feature has one picture wherever it is offered.
+pub const ASSISTANT_SYMBOL: &str = "questionmark.bubble";
+
+/// A More-menu row's 15-point icon. The Assistant uses the bars' symbol
+/// rather than the Material robot, which Photo and SVG used to show.
+fn menu_icon<'a, M: 'a>(icon: Icon) -> Element<'a, M> {
+    if icon == Icon::SmartToy {
+        return bar::sf_symbol(
+            ASSISTANT_SYMBOL,
+            icon,
+            13.,
+            15,
+            false,
+            bar::SymbolTint::Ink,
+        );
+    }
+    crate::ui::icon(icon, 15.).into()
 }
 
 pub fn menu_row<'a, M: Clone + 'a>(
@@ -209,14 +317,15 @@ pub fn menu_row<'a, M: Clone + 'a>(
     hint: &str,
     message: Option<M>,
 ) -> Element<'a, M> {
-    let icon = container(crate::ui::icon(icon, 15.)).width(15).center_x(15);
+    let icon = container(menu_icon(icon)).width(15).center_x(15);
+    let enabled = message.is_some();
     button(
         row![
             icon,
             text(label.into()).size(12).wrapping(text::Wrapping::None),
             space().width(Fill),
-            text(hint.to_owned()).size(10.5).style(|t| text::Style {
-                color: Some(menu_hint(t))
+            text(hint.to_owned()).size(bar::MENU_SHORTCUT_SIZE).style(move |t| text::Style {
+                color: Some(row_hint(t, enabled))
             }),
         ]
         .spacing(7)
@@ -231,9 +340,129 @@ pub fn menu_row<'a, M: Clone + 'a>(
     .into()
 }
 
-/// Clean Enter-to-save Cove filename popover shared by Markdown, Photo and SVG
-/// (matching PDF's popover: Cove-styled field that submits on Return, plus
-/// folder name and subtle Show in Finder pill underneath — no redundant Rename row).
+/// The Rename card's title size; the action row's controls are
+/// [`NAME_ACTION_HEIGHT`] tall.
+pub const NAME_TITLE_SIZE: f32 = 13.0;
+pub const NAME_ACTION_HEIGHT: f32 = 28.0;
+/// The name field's padding: 6 above and below a 13 pt line (16.9 pt) makes
+/// it at least 28 points tall.
+pub const NAME_FIELD_PADDING: [f32; 2] = [6.0, 7.0];
+
+/// "Rename File", in 13 pt semibold at the top of the Rename card.
+pub fn name_title<'a, M: 'a>() -> Element<'a, M> {
+    text(crate::fl!("rename-title"))
+        .size(NAME_TITLE_SIZE)
+        .font(bar::name_font())
+        .wrapping(text::Wrapping::None)
+        .style(|t| text::Style {
+            color: Some(bar::title(t)),
+        })
+        .into()
+}
+
+/// Whether the Rename button can be pressed for `draft`: not while the name
+/// is empty or still the file's current name.
+pub fn name_can_rename(draft: &str, current: &str) -> bool {
+    !draft.trim().is_empty()
+        && !matches!(
+            crate::rename::validate_name(draft, current),
+            Ok(crate::rename::NameChoice::Unchanged)
+        )
+}
+
+/// Focuses the Rename field and selects the name before its extension.
+pub fn focus_name_stem<T: Send + 'static>(id: iced::widget::Id, name: &str) -> iced::Task<T> {
+    use unicode_segmentation::UnicodeSegmentation;
+    let end = name[..crate::rename::stem_end_bytes(name)]
+        .graphemes(true)
+        .count();
+    iced::widget::operation::focus(id.clone())
+        .chain(iced::widget::operation::select_range(id, 0, end))
+}
+
+/// What the left of the Rename card's action row shows.
+pub enum NameLeft<M> {
+    /// "Show in Finder" as a quiet text action; hovering it names the folder.
+    Reveal(M),
+    /// A status while the file is being saved or renamed.
+    Status(String),
+}
+
+/// The Rename card's last row: "Show in Finder" (or a status) on the left
+/// and the default Rename button on the right, both 28 points tall.
+pub fn name_actions<'a, M: Clone + 'a>(
+    path: &std::path::Path,
+    left: NameLeft<M>,
+    rename: Option<M>,
+) -> Element<'a, M> {
+    let left: Element<'a, M> = match left {
+        NameLeft::Reveal(message) => {
+            let reveal = button(
+                container(text(crate::fl!("reading-reveal-file")).size(12))
+                    .height(Fill)
+                    .align_y(Center),
+            )
+            .height(NAME_ACTION_HEIGHT)
+            .padding([0, 7])
+            .on_press(message)
+            .style(|t, status| bar::menu_row_style(t, status, false));
+            let (short, full) = crate::rename::folder_labels(path);
+            let place = if full.is_empty() { short } else { full };
+            if place.is_empty() {
+                reveal.into()
+            } else {
+                bar::hover(reveal, crate::fl!("rename-in-folder", folder = place))
+            }
+        }
+        NameLeft::Status(status) => container(
+            text(status)
+                .size(12)
+                .wrapping(text::Wrapping::None)
+                .style(|t| text::Style {
+                    color: Some(bar::paper_hint(t)),
+                }),
+        )
+        .height(NAME_ACTION_HEIGHT)
+        .padding([0, 7])
+        .align_y(Center)
+        .into(),
+    };
+    let enabled = rename.is_some();
+    let rename = button(
+        container(text(crate::fl!("reading-rename-confirm")).size(13).font(iced::Font {
+            weight: iced::font::Weight::Medium,
+            ..crate::ui::font::TEXT
+        }))
+        .height(Fill)
+        .align_y(Center),
+    )
+    .height(NAME_ACTION_HEIGHT)
+    .padding([0, 14])
+    .on_press_maybe(rename)
+    .style(move |t, status| {
+        // Until the name changes the button is a quiet neutral, not a
+        // faded accent that could pass for an active one in dark mode.
+        let (background, text_color) = if enabled {
+            (bar::cta_fill(t, status), bar::cta_ink(t))
+        } else {
+            (bar::hover_fill(t), bar::disabled_ink(t))
+        };
+        button::Style {
+            background: Some(background.into()),
+            text_color,
+            border: iced::border::rounded(7),
+            ..Default::default()
+        }
+    });
+    row![left, space().width(Fill), rename]
+        .align_y(Center)
+        .spacing(8)
+        .into()
+}
+
+/// The Rename popover shared by Markdown, Photo and SVG, in the same layout
+/// as PDF's: the title, the name field (Return renames, Escape cancels),
+/// then "Show in Finder" and the Rename button.
 pub fn name_popover_card<'a, M: Clone + 'a>(
     path: &std::path::Path,
     input_id: iced::widget::Id,
@@ -244,11 +473,14 @@ pub fn name_popover_card<'a, M: Clone + 'a>(
     on_reveal: M,
 ) -> Element<'a, M> {
     use iced::widget::text_input;
-    let (short_folder, full_folder) = crate::rename::folder_labels(path);
+    let current = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
     let mut input = text_input(&crate::fl!("reading-rename-file"), draft)
         .id(input_id)
         .size(13)
-        .padding([5, 7])
+        .padding(NAME_FIELD_PADDING)
         .width(Fill)
         .style(move |t: &Theme, status| {
             let mut s = bar::search_input_style(t, status);
@@ -258,14 +490,9 @@ pub fn name_popover_card<'a, M: Clone + 'a>(
                 a: if dark { 0.34 } else { 0.24 },
                 ..bar::accent(t)
             };
-            s.border = iced::border::rounded(6).width(1).color(if saving {
-                bar::search_outline(t)
-            } else {
-                Color {
-                    a: 0.55,
-                    ..bar::accent(t)
-                }
-            });
+            s.border = iced::border::rounded(6)
+                .width(1)
+                .color(bar::name_field_border(t, !saving));
             if saving {
                 s.value = Color {
                     a: 0.65,
@@ -275,46 +502,26 @@ pub fn name_popover_card<'a, M: Clone + 'a>(
             s
         });
     if !saving {
-        input = input.on_input(on_input).on_submit(on_submit);
+        input = input.on_input(on_input).on_submit(on_submit.clone());
     }
-    let folder_label = text(short_folder)
-        .size(11)
-        .wrapping(text::Wrapping::None)
-        .style(|t| text::Style {
-            color: Some(bar::paper_hint(t)),
-        });
-    let folder: Element<'a, M> = if full_folder.is_empty() {
-        folder_label.into()
+    let actions = if saving {
+        name_actions(path, NameLeft::Status(crate::fl!("rename-renaming")), None)
     } else {
-        bar::hover(folder_label, full_folder)
-    };
-    let footer: Element<'a, M> = if saving {
-        text(crate::fl!("rename-renaming"))
-            .size(11)
-            .style(|t| text::Style {
-                color: Some(bar::paper_hint(t)),
-            })
-            .into()
-    } else {
-        let reveal = button(
-            container(text(crate::fl!("reading-reveal-file")).size(11))
-                .height(Fill)
-                .align_y(Center),
+        name_actions(
+            path,
+            NameLeft::Reveal(on_reveal),
+            name_can_rename(draft, current).then_some(on_submit),
         )
-        .height(24)
-        .padding([0, 7])
-        .on_press(on_reveal)
-        .style(|t, status| bar::menu_row_style(t, status, false));
-        row![folder, space().width(Fill), reveal]
-            .align_y(Center)
-            .spacing(8)
-            .into()
     };
-    container(column![input, footer].spacing(8).width(Fill))
-        .padding(12)
-        .width(Fill)
-        .style(bar::menu_surface)
-        .into()
+    container(
+        column![name_title(), input, actions]
+            .spacing(bar::NAME_POPOVER_GAP)
+            .width(Fill),
+    )
+    .padding(bar::NAME_POPOVER_PADDING)
+    .width(Fill)
+    .style(bar::menu_surface)
+    .into()
 }
 
 pub fn divider<'a, M: 'a>() -> Element<'a, M> {
@@ -636,4 +843,21 @@ pub fn grouped_number(value: impl ToString) -> String {
         grouped.push(digit);
     }
     grouped
+}
+
+#[cfg(test)]
+mod premium_c_tests {
+    use super::*;
+
+    /// A disabled menu row's shortcut hint takes the disabled colour its
+    /// label has; an enabled one keeps the readable hint colour.
+    #[test]
+    fn disabled_rows_dim_their_shortcut_hint() {
+        for dark in [false, true] {
+            let theme = crate::ui::scheme::theme("Cove".into(), crate::ui::scheme::COVE_SEED, dark, true);
+            assert_eq!(row_hint(&theme, true), menu_hint(&theme));
+            let disabled = bar::menu_row_style(&theme, button::Status::Disabled, false).text_color;
+            assert_eq!(row_hint(&theme, false), disabled);
+        }
+    }
 }

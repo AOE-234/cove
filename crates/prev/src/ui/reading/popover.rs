@@ -8,6 +8,8 @@ use iced::advanced::{Clipboard, Shell};
 use iced::keyboard::{self, Key, key::Named};
 use iced::mouse::{self, Cursor};
 use iced::{Element, Event, Length, Point, Rectangle, Size, Theme, Vector};
+use std::cell::Cell;
+use std::rc::Rc;
 
 const POPOVER_BAR_GAP: f32 = 6.;
 const WINDOW_INSET: f32 = 12.;
@@ -29,6 +31,9 @@ pub(crate) enum Placement {
     Context(Point),
     /// Centered below the anchor button with a 6 pt gap and 8 pt window-edge margin.
     AnchoredCenter { width: f32 },
+    /// Below the anchor with a 6 pt gap, its trailing edge lined up with the
+    /// anchor's, so a menu from a button at a panel's end stays over the panel.
+    BelowEnd { width: f32 },
 }
 
 pub(crate) const MORE_WIDTH: f32 = 254.;
@@ -163,6 +168,9 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, iced::Renderer> for NamePopover<'a, M> 
         cursor: Cursor,
         viewport: &Rectangle,
     ) {
+        if self.content.is_some() {
+            crate::ui::drag_region::suppress_bar();
+        }
         self.anchor.as_widget().draw(
             &tree.children[0],
             renderer,
@@ -210,19 +218,21 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, iced::Renderer> for NamePopover<'a, M> 
             );
         };
         let bounds = layout.bounds();
-        Some(overlay::Element::new(Box::new(NamePopoverOverlay {
-            content,
-            tree: &mut rest[0],
-            anchor: Rectangle {
-                x: bounds.x + translation.x,
-                y: bounds.y + translation.y,
-                ..bounds
+        Some(Covered::surface(overlay::Element::new(Box::new(
+            NamePopoverOverlay {
+                content,
+                tree: &mut rest[0],
+                anchor: Rectangle {
+                    x: bounds.x + translation.x,
+                    y: bounds.y + translation.y,
+                    ..bounds
+                },
+                placement: self.placement,
+                dismissible: self.dismissible,
+                on_dismiss: self.on_dismiss.clone(),
+                on_escape: self.on_escape.clone(),
             },
-            placement: self.placement,
-            dismissible: self.dismissible,
-            on_dismiss: self.on_dismiss.clone(),
-            on_escape: self.on_escape.clone(),
-        })))
+        ))))
     }
 }
 
@@ -268,7 +278,7 @@ impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay
                     Size::new(width, (bounds.height - 16.).max(0.)),
                 )
             }
-            Placement::AnchoredCenter { width } => {
+            Placement::AnchoredCenter { width } | Placement::BelowEnd { width } => {
                 let width = width.min((bounds.width - 16.).max(0.));
                 layout::Limits::new(
                     Size::new(width, 0.),
@@ -334,6 +344,21 @@ impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay
                     self.anchor.x + self.anchor.width + inset - OVERLAP
                 };
                 Point::new(x.clamp(0., max_x), self.anchor.y.clamp(0., max_y))
+            }
+            Placement::BelowEnd { .. } => {
+                let x = if crate::ui::dir::rtl() {
+                    self.anchor.x
+                } else {
+                    self.anchor.x + self.anchor.width - size.width
+                };
+                let below = self.anchor.y + self.anchor.height + POPOVER_BAR_GAP;
+                let y = if below <= max_y {
+                    below
+                } else {
+                    (self.anchor.y - size.height - POPOVER_BAR_GAP).max(0.)
+                };
+                let right_limit = (max_x - 8.).max(0.);
+                Point::new(x.clamp(8_f32.min(right_limit), right_limit), y)
             }
             Placement::AnchoredCenter { .. } => {
                 let inset = if bounds.width >= size.width + 16. {
@@ -523,15 +548,10 @@ impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay
             .content
             .as_widget()
             .mouse_interaction(self.tree, layout, cursor, &bounds, renderer);
-        if matches!(
-            self.placement,
-            Placement::PageTools { .. } | Placement::Submenu { .. }
-        ) && cursor.is_over(bounds)
-        {
-            interaction.max(mouse::Interaction::Idle)
-        } else {
-            interaction
-        }
+        // Every popover takes the clicks over its surface (see `update`), so
+        // it owns the pointer there too, headings, dividers and greyed-out
+        // rows included: never what the page beneath asks for.
+        claim(interaction, cursor, &[bounds])
     }
 
     fn overlay<'c>(
@@ -543,5 +563,557 @@ impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay
         self.content
             .as_widget_mut()
             .overlay(self.tree, layout, renderer, &bounds, Vector::ZERO)
+    }
+}
+
+/// The pointer a surface under the cursor shows: at least the arrow, never
+/// hidden and never left to what lies beneath.
+fn claim(
+    interaction: mouse::Interaction,
+    cursor: Cursor,
+    surfaces: &[Rectangle],
+) -> mouse::Interaction {
+    if surfaces.iter().any(|surface| cursor.is_over(*surface)) {
+        interaction.max(mouse::Interaction::Idle)
+    } else {
+        interaction
+    }
+}
+
+/// A popover's surface, and the menus and hover tips opened from it (Page
+/// Tools or Open File from More, Open in New Tab from Open File), each owning
+/// the pointer over the menu surfaces beneath it as well as its own (wish
+/// #143).
+///
+/// iced asks only the innermost of nested overlays for the pointer, so a
+/// submenu that left the menus beneath to answer let the page under them all
+/// decide, and an Eraser or the Laser hid it. iced also asks the same question
+/// to decide which menu the pointer is over: a submenu answering "arrow" over
+/// a menu beneath would take that menu's clicks, hover and highlight away.
+/// So the submenu hands the real pointer back (`handback`), and each menu
+/// beneath passes it on down until it reaches the menu that would have
+/// answered for it on its own, at any depth. That menu gets clicks, hover and
+/// drawing exactly as before.
+///
+/// Only popover surfaces count as menus. A group of overlays (two submenus
+/// side by side, or one in a column of rows) spans the whole window in iced's
+/// layout, and a hover tip is not a menu: neither covers the page.
+struct Covered<'a, M> {
+    inner: overlay::Element<'a, M, Theme, iced::Renderer>,
+    /// The popover surfaces of the menus this one was opened from.
+    covered: Vec<Rectangle>,
+    /// Whether this overlay's own surface owns the pointer: a popover's,
+    /// not a hover tip's.
+    own: bool,
+    /// Where the pointer is when a menu opened from this one answered for it
+    /// over this one or the menus beneath.
+    handback: Rc<Cell<Option<Point>>>,
+    /// The `handback` of the menu this one was opened from.
+    report: Option<Rc<Cell<Option<Point>>>>,
+}
+
+impl<'a, M: 'a> Covered<'a, M> {
+    /// A popover's surface, at the top of its menus.
+    fn surface(
+        inner: overlay::Element<'a, M, Theme, iced::Renderer>,
+    ) -> overlay::Element<'a, M, Theme, iced::Renderer> {
+        overlay::Element::new(Box::new(Self {
+            inner,
+            covered: Vec::new(),
+            own: true,
+            handback: Rc::default(),
+            report: None,
+        }))
+    }
+
+    /// The pointer this overlay would answer with on its own: what its
+    /// content asks for, at least the arrow over its own popover surface.
+    fn own_answer(
+        &self,
+        layout: Layout<'_>,
+        cursor: Cursor,
+        renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        let interaction = self
+            .inner
+            .as_overlay()
+            .mouse_interaction(layout, cursor, renderer);
+        if self.own {
+            claim(interaction, cursor, &[layout.bounds()])
+        } else {
+            interaction
+        }
+    }
+
+    /// The pointer for this menu's own update and drawing: the real one
+    /// when a menu opened from it answered for the pointer over the menus
+    /// beneath. If this menu would not answer for that spot itself, the menu
+    /// it was opened from gets the real pointer too.
+    fn handed_back(
+        &self,
+        cursor: Cursor,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+    ) -> Cursor {
+        match (cursor, self.handback.get()) {
+            (Cursor::Unavailable, Some(position)) => {
+                if let Some(report) = &self.report
+                    && self.own_answer(layout, Cursor::Available(position), renderer)
+                        == mouse::Interaction::None
+                {
+                    report.set(Some(position));
+                }
+                Cursor::Available(position)
+            }
+            _ => cursor,
+        }
+    }
+}
+
+impl<M> overlay::Overlay<M, Theme, iced::Renderer> for Covered<'_, M> {
+    fn layout(&mut self, renderer: &iced::Renderer, bounds: Size) -> layout::Node {
+        self.inner.as_overlay_mut().layout(renderer, bounds)
+    }
+
+    fn draw(
+        &self,
+        renderer: &mut iced::Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: Cursor,
+    ) {
+        let cursor = self.handed_back(cursor, layout, renderer);
+        self.inner
+            .as_overlay()
+            .draw(renderer, theme, style, layout, cursor);
+    }
+
+    fn operate(
+        &mut self,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        self.inner
+            .as_overlay_mut()
+            .operate(layout, renderer, operation);
+    }
+
+    fn update(
+        &mut self,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: Cursor,
+        renderer: &iced::Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+    ) {
+        let cursor = self.handed_back(cursor, layout, renderer);
+        self.inner
+            .as_overlay_mut()
+            .update(event, layout, cursor, renderer, clipboard, shell);
+    }
+
+    fn mouse_interaction(
+        &self,
+        layout: Layout<'_>,
+        cursor: Cursor,
+        renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        let interaction = self.own_answer(layout, cursor, renderer);
+        if interaction == mouse::Interaction::None
+            && let Some(position) = cursor.position()
+            && self.covered.iter().any(|surface| surface.contains(position))
+        {
+            if let Some(report) = &self.report {
+                report.set(Some(position));
+            }
+            return mouse::Interaction::Idle;
+        }
+        interaction
+    }
+
+    fn overlay<'c>(
+        &'c mut self,
+        layout: Layout<'c>,
+        renderer: &iced::Renderer,
+    ) -> Option<overlay::Element<'c, M, Theme, iced::Renderer>> {
+        // iced asks for the nested menu before every pass over this one.
+        self.handback.set(None);
+        let mut covered = self.covered.clone();
+        if self.own {
+            covered.push(layout.bounds());
+        }
+        let report = Some(self.handback.clone());
+        let inner = self.inner.as_overlay_mut().overlay(layout, renderer)?;
+        Some(overlay::Element::new(Box::new(Covered {
+            inner,
+            covered,
+            own: false,
+            handback: Rc::default(),
+            report,
+        })))
+    }
+
+    fn index(&self) -> f32 {
+        self.inner.as_overlay().index()
+    }
+}
+
+/// `content` with each popover it opens owning the pointer over its surface
+/// and over the menus beneath any menu opened from it, as the reading bars'
+/// own popovers do. For the interface library's popovers, which take the
+/// clicks over their surface but otherwise let the page decide the pointer.
+pub(crate) fn solid<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
+    Element::new(Solid {
+        content: content.into(),
+    })
+}
+
+struct Solid<'a, M> {
+    content: Element<'a, M>,
+}
+
+impl<'a, M: 'a> Widget<M, Theme, iced::Renderer> for Solid<'a, M> {
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+
+    fn size(&self) -> Size<Length> {
+        self.content.as_widget().size()
+    }
+
+    fn size_hint(&self) -> Size<Length> {
+        self.content.as_widget().size_hint()
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.content
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits)
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        self.content
+            .as_widget_mut()
+            .operate(&mut tree.children[0], layout, renderer, operation);
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: Cursor,
+        renderer: &iced::Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+        viewport: &Rectangle,
+    ) {
+        self.content.as_widget_mut().update(
+            &mut tree.children[0],
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut iced::Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: Cursor,
+        viewport: &Rectangle,
+    ) {
+        self.content.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            style,
+            layout,
+            cursor,
+            viewport,
+        );
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: Cursor,
+        viewport: &Rectangle,
+        renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        self.content.as_widget().mouse_interaction(
+            &tree.children[0],
+            layout,
+            cursor,
+            viewport,
+            renderer,
+        )
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &iced::Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, M, Theme, iced::Renderer>> {
+        let inner = self.content.as_widget_mut().overlay(
+            &mut tree.children[0],
+            layout,
+            renderer,
+            viewport,
+            translation,
+        )?;
+        Some(Covered::surface(inner))
+    }
+}
+
+/// Draws `content` directly under `anchor`, at least as wide as it, as a
+/// passive status line: it takes no clicks, keys or scrolling, so the page
+/// under it keeps working. `overlap` pulls it up so its top outline sits on
+/// the anchor's bottom outline.
+pub(crate) fn attached_below<'a, M: 'a>(
+    anchor: impl Into<Element<'a, M>>,
+    content: Option<Element<'a, M>>,
+    overlap: f32,
+) -> Element<'a, M> {
+    Element::new(AttachedBelow {
+        anchor: anchor.into(),
+        content,
+        overlap,
+    })
+}
+
+struct AttachedBelow<'a, M> {
+    anchor: Element<'a, M>,
+    content: Option<Element<'a, M>>,
+    overlap: f32,
+}
+
+impl<'a, M: 'a> Widget<M, Theme, iced::Renderer> for AttachedBelow<'a, M> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::stateless()
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        let mut children = vec![Tree::new(&self.anchor)];
+        if let Some(content) = &self.content {
+            children.push(Tree::new(content));
+        }
+        children
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        match &self.content {
+            Some(content) => tree.diff_children(&[&self.anchor, content]),
+            None => tree.diff_children(&[&self.anchor]),
+        }
+    }
+
+    fn size(&self) -> Size<Length> {
+        self.anchor.as_widget().size()
+    }
+
+    fn size_hint(&self) -> Size<Length> {
+        self.anchor.as_widget().size_hint()
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.anchor
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits)
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        self.anchor
+            .as_widget_mut()
+            .operate(&mut tree.children[0], layout, renderer, operation);
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: Cursor,
+        renderer: &iced::Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+        viewport: &Rectangle,
+    ) {
+        self.anchor.as_widget_mut().update(
+            &mut tree.children[0],
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut iced::Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: Cursor,
+        viewport: &Rectangle,
+    ) {
+        self.anchor.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            style,
+            layout,
+            cursor,
+            viewport,
+        );
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: Cursor,
+        viewport: &Rectangle,
+        renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        self.anchor.as_widget().mouse_interaction(
+            &tree.children[0],
+            layout,
+            cursor,
+            viewport,
+            renderer,
+        )
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &iced::Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, M, Theme, iced::Renderer>> {
+        let (anchor_tree, rest) = tree.children.split_first_mut()?;
+        let anchor_overlay =
+            self.anchor
+                .as_widget_mut()
+                .overlay(anchor_tree, layout, renderer, viewport, translation);
+        let Some(content) = self.content.as_mut() else {
+            return anchor_overlay;
+        };
+        let bounds = layout.bounds();
+        let attached = overlay::Element::new(Box::new(AttachedOverlay {
+            content,
+            tree: &mut rest[0],
+            anchor: Rectangle {
+                x: bounds.x + translation.x,
+                y: bounds.y + translation.y,
+                ..bounds
+            },
+            overlap: self.overlap,
+        }));
+        Some(match anchor_overlay {
+            Some(other) => overlay::Group::with_children(vec![attached, other]).overlay(),
+            None => attached,
+        })
+    }
+}
+
+struct AttachedOverlay<'a, 'b, M> {
+    content: &'a mut Element<'b, M>,
+    tree: &'a mut Tree,
+    anchor: Rectangle,
+    overlap: f32,
+}
+
+impl<M> overlay::Overlay<M, Theme, iced::Renderer> for AttachedOverlay<'_, '_, M> {
+    fn layout(&mut self, renderer: &iced::Renderer, bounds: Size) -> layout::Node {
+        let room = (bounds.width - self.anchor.x).max(self.anchor.width);
+        let limits = layout::Limits::new(
+            Size::new(self.anchor.width, 0.),
+            Size::new(room, bounds.height),
+        );
+        let node = self
+            .content
+            .as_widget_mut()
+            .layout(self.tree, renderer, &limits);
+        let x = if crate::ui::dir::rtl() {
+            (self.anchor.x + self.anchor.width - node.size().width).max(0.)
+        } else {
+            self.anchor.x
+        };
+        node.move_to(Point::new(
+            x,
+            self.anchor.y + self.anchor.height - self.overlap,
+        ))
+    }
+
+    fn draw(
+        &self,
+        renderer: &mut iced::Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: Cursor,
+    ) {
+        let bounds = layout.bounds();
+        self.content
+            .as_widget()
+            .draw(self.tree, renderer, theme, style, layout, cursor, &bounds);
+    }
+
+    fn operate(
+        &mut self,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        self.content
+            .as_widget_mut()
+            .operate(self.tree, layout, renderer, operation);
     }
 }

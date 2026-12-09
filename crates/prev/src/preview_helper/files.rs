@@ -411,6 +411,7 @@ fn render_fingerprinted(file: &File, len: u64, extension: &str) -> Option<(Outco
     ) {
         Some(FileKind::Pdf) => pdf_bytes(&bytes).unwrap_or(Outcome::Failed),
         Some(FileKind::Image(format)) => image(&bytes, format),
+        Some(FileKind::Svg) => svg(&bytes),
         _ if bytes.is_empty() => Outcome::Empty,
         _ => Outcome::Unsupported,
     };

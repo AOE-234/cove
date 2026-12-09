@@ -532,6 +532,7 @@ settings-animations-note = Wysuwane paski i panele, rozwijane okna dialogowe i s
 settings-animations-reduced = Wyłączone, gdy system prosi o ograniczenie ruchu.
 settings-recent-previews = Pokazuj podglądy ostatnich plików
 settings-recent-previews-note = Mały obraz każdego ostatniego pliku PDF lub obrazu w oknie startowym, tworzony przez osobny, zablokowany proces pomocniczy. Po wyłączeniu wiersze pokazują kafelek swojego typu i żaden ostatni plik nie jest odczytywany.
+settings-tone-light-only = Used in light mode.
 settings-corner-radius = Promień narożników
 settings-corner-radius-note = Dla okien dialogowych i pływającego paska narzędzi.
 # $radius is a whole number of pixels.
@@ -1035,6 +1036,7 @@ app-start-kind-photos = Photos
 app-start-kind-markdown = Markdown
 app-start-type-pdf = PDF
 app-start-type-photo = Photo
+app-start-type-svg = SVG
 app-start-type-markdown = Markdown
 app-start-type-other = File
 app-start-drop-cue = Drop files anywhere to open

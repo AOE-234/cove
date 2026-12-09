@@ -1,3 +1,6 @@
+mod highlight_eraser;
+mod kept_appearance;
+
 use super::*;
 use iced::widget::text_editor::{self, Motion};
 use mupdf::pdf::PdfDocument;
@@ -16,6 +19,10 @@ const COBALT: Rgb = Rgb::from_rgb8(47, 95, 191);
 const WAIT: Duration = Duration::from_secs(10);
 
 fn fixture(annotations: &[&str]) -> (tempfile::TempDir, PathBuf) {
+    fixture_with_content(annotations, b"")
+}
+
+fn fixture_with_content(annotations: &[&str], content: &[u8]) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("marked.pdf");
     let references = (5..5 + annotations.len())
@@ -26,7 +33,7 @@ fn fixture(annotations: &[&str]) -> (tempfile::TempDir, PathBuf) {
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
         format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 340 420] /Contents 4 0 R /Resources << /Font << /Helv << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Annots [{references}] >>").into_bytes(),
-        common::stream_object("", b""),
+        common::stream_object("", content),
     ];
     objects.extend(
         annotations

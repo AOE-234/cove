@@ -31,7 +31,7 @@ pub enum DropTarget {
     PagesGap(usize),
 }
 
-/// Active file drag hovering over the PDF canvas, driving Opus's Two-Card Drop Overlay.
+/// Active file drag hovering over the PDF canvas, driving the Two-Card Drop Overlay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CanvasDropHover {
     pub card: CanvasDropCard,
@@ -179,7 +179,7 @@ impl PdfWindow {
             return Task::none();
         }
         // Auto-reveal the Pages thumbnail sidebar when dragging near the left
-        // edge so Eli can drop a PDF directly between specific pages even if
+        // edge so the user can drop a PDF directly between specific pages even if
         // the sidebar was closed or showing another tab.
         let left_edge_min_y = self.canvas_bounds.get().y.max(54.0);
         if self.sidebar != Some(super::Sidebar::Thumbnails)
@@ -426,7 +426,7 @@ impl PdfWindow {
         });
     }
 
-    /// Renders Opus's translucent Two-Card Drop Overlay over the PDF canvas
+    /// Renders the translucent Two-Card Drop Overlay over the PDF canvas
     /// while PDFs or images are dragged over it.
     pub(super) fn canvas_drop_overlay<'a>(
         &'a self,

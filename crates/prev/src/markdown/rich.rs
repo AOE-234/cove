@@ -332,7 +332,7 @@ mod tests {
             }
         }
 
-        let seq = "sequenceDiagram\n  Eli->>Cove: Open notes.md\n  Cove-->>Eli: Crisp diagram";
+        let seq = "sequenceDiagram\n  Reader->>Cove: Open notes.md\n  Cove-->>Reader: Crisp diagram";
         match render_rich(&RichKey::mermaid(seq, false)) {
             RichOutput::Ready { picture, height } => {
                 assert!(picture.width > 50.0);

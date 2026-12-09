@@ -1,4 +1,4 @@
-//! The `File → Combine Files…` sheet: lets Eli add PDFs and images, reorder
+//! The `File → Combine Files…` sheet: lets the user add PDFs and images, reorder
 //! them (`↑`/`↓`), inspect page counts and file sizes, and save them into a
 //! brand-new validated PDF without ever modifying or overwriting any source.
 

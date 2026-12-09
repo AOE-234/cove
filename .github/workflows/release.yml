@@ -1,0 +1,110 @@
+name: Build Cove release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag (also select it as the workflow ref)
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: cove-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: ${{ !github.event.deleted }}
+    runs-on: macos-15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      RUSTUP_TOOLCHAIN: stable
+      LIBCLANG_PATH: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib
+    steps:
+      # GitHub's provenance records the triggering ref and SHA, including on dispatch.
+      - name: Check the release ref
+        run: |
+          test "$(uname -m)" = arm64
+          git check-ref-format "refs/tags/$TAG"
+          if [[ "$TAG" != v* || "$GITHUB_REF" != "refs/tags/$TAG" ]]; then
+            echo 'Run this workflow on the version tag specified in the input.' >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+
+      - name: Check the tagged commit and install build tools
+        run: |
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
+          rustup toolchain install stable --profile minimal
+          brew install cmake ninja qpdf poppler libheif
+
+      - name: Test the locked workspace
+        env:
+          RUST_TEST_THREADS: '4'
+        run: |
+          mkdir -p /private/tmp/cove-ci-tmp
+          TMPDIR=/private/tmp/cove-ci-tmp cargo test --workspace --locked
+          cargo clean --profile dev
+
+      - name: Package and check the ad-hoc signed disk image
+        env:
+          PREV_SIGN_IDENTITY: '-'
+          PREV_PRODUCTION: '1'
+        run: |
+          packaging/macos/build-libheif.sh --arch arm64
+          packaging/macos/bundle.sh --arch arm64 --dmg --out "$RUNNER_TEMP/cove-release"
+          cd "$RUNNER_TEMP/cove-release"
+          image="Cove-${TAG#v}-arm64.dmg"
+          test -s "$image"
+          codesign --verify --strict --deep Cove.app
+          codesign --verify --strict "$image"
+          hdiutil verify "$image"
+          shasum -a 256 "$image" > "$image.sha256"
+          shasum -a 256 -c "$image.sha256"
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+
+      - name: Attest the disk image built from this tag
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/cove-release/${{ env.IMAGE }}
+
+      - name: Attach verified files to the tagged release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # An annotated tag has a peeled commit on a second line. Reject a tag moved during the build.
+          remote=$(git ls-remote --exit-code origin "refs/tags/$TAG" "refs/tags/$TAG^{}")
+          commit=$(printf '%s\n' "$remote" | tail -1 | cut -f1)
+          test "$commit" = "$(git rev-parse HEAD)"
+          cd "$RUNNER_TEMP/cove-release"
+          if ! assets=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets); then
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --draft --title "$TAG" --notes "" "$IMAGE" "$IMAGE.sha256"
+            exit 0
+          fi
+
+          # Check both names before adding either. Preserve all existing bytes on a collision.
+          missing=()
+          for file in "$IMAGE" "$IMAGE.sha256"; do
+            existing=$(jq -r --arg file "$file" '.assets[] | select(.name == $file) | (.digest // "unknown")' <<< "$assets")
+            if [[ -z "$existing" ]]; then
+              missing+=("$file")
+            elif [[ "$existing" != "sha256:$(shasum -a 256 "$file" | cut -d' ' -f1)" ]]; then
+              echo "Release already contains a different or unverifiable $file" >&2
+              exit 1
+            fi
+          done
+          if (( ${#missing[@]} )); then
+            gh release upload "$TAG" -R "$GITHUB_REPOSITORY" "${missing[@]}"
+          fi

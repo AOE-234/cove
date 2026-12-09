@@ -198,7 +198,9 @@ pub fn save_picture(name: &str, bitmap: &Bitmap) -> Option<PathBuf> {
 }
 
 /// Writes `bytes` as `name` in `folder`, numbering the name if a file has
-/// it already.
+/// it already. The write refuses to replace anything, so a file that another
+/// program puts at the chosen name in the meantime is never overwritten; the
+/// next number is tried instead.
 fn save_in(folder: &Path, name: &str, bytes: &[u8]) -> Option<PathBuf> {
     let name = sanitize(name);
     let name = Path::new(&name);
@@ -217,10 +219,18 @@ fn save_in(folder: &Path, name: &str, bytes: &[u8]) -> Option<PathBuf> {
             None => folder.join(stem),
         }
     };
-    let path = (1..).map(named).find(|path| !path.exists())?;
-    std::fs::write(&path, bytes).ok()?;
-    Some(path)
+    for path in (1..=MAX_NUMBERED_NAMES).map(named) {
+        match prev_store::atomic::write_create_new(&path, bytes) {
+            Ok(_) => return Some(path),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(_) => return None,
+        }
+    }
+    None
 }
+
+/// How many numbered names `save_in` tries before it gives up.
+const MAX_NUMBERED_NAMES: usize = 10_000;
 
 /// What the contents of a dropped file are: an image, or a PDF's pages.
 fn file_contents(data: Vec<u8>, extension: Option<&str>) -> Dropped {
@@ -621,6 +631,21 @@ mod tests {
             "My moon.png"
         );
         assert_eq!(web_name("https://example.com/"), "Dropped image");
+    }
+
+    #[test]
+    fn a_taken_name_moves_to_the_next_free_number() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("moon.png"), b"first").unwrap();
+        std::fs::write(folder.path().join("moon (2).png"), b"second").unwrap();
+        let saved = save_in(folder.path(), "moon.png", b"third").unwrap();
+        assert_eq!(saved, folder.path().join("moon (3).png"));
+        assert_eq!(std::fs::read(&saved).unwrap(), b"third");
+        assert_eq!(std::fs::read(folder.path().join("moon.png")).unwrap(), b"first");
+        assert_eq!(
+            std::fs::read(folder.path().join("moon (2).png")).unwrap(),
+            b"second"
+        );
     }
 
     #[test]

@@ -100,6 +100,43 @@ impl Svg {
         })
     }
 
+    /// Parses SVG or SVGZ from someone's file for a small preview, without
+    /// reaching any other file: a picture the drawing links to by name is
+    /// left out (pictures stored inside the drawing still show).
+    pub fn parse_isolated(bytes: &[u8]) -> Result<Self, DecodeError> {
+        let options = usvg::Options {
+            resources_dir: None,
+            fontdb: fonts(),
+            image_href_resolver: usvg::ImageHrefResolver {
+                resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
+                resolve_string: Box::new(|_, _| None),
+            },
+            ..usvg::Options::default()
+        };
+        let unpacked;
+        let xml = if bytes.starts_with(&[0x1f, 0x8b]) {
+            unpacked = usvg::decompress_svgz(bytes)
+                .map_err(|error| DecodeError::Invalid(error.to_string()))?;
+            unpacked.as_slice()
+        } else {
+            bytes
+        };
+        let xml =
+            std::str::from_utf8(xml).map_err(|error| DecodeError::Invalid(error.to_string()))?;
+        let parsing = usvg::roxmltree::ParsingOptions {
+            allow_dtd: true,
+            ..Default::default()
+        };
+        let document = usvg::roxmltree::Document::parse_with_options(xml, parsing)
+            .map_err(|error| DecodeError::Invalid(error.to_string()))?;
+        let tree = usvg::Tree::from_xmltree(&document, &options)
+            .map_err(|error| DecodeError::Invalid(error.to_string()))?;
+        Ok(Self {
+            tree: Arc::new(tree),
+            declares_size: true,
+        })
+    }
+
     /// Parses an internally generated SVG (such as a Mermaid diagram or LaTeX
     /// equation) with DTDs, external image resolution, and `<foreignObject>`
     /// strictly disabled so untrusted Markdown never touches local files.
@@ -278,6 +315,14 @@ impl Svg {
     /// of the drawing's visible ink, used to pick an automatically legible
     /// backdrop and JPEG background color for pure-white or pure-black icons.
     pub fn average_ink_luminance(&self) -> Option<f32> {
+        self.ink().map(|ink| ink.luminance)
+    }
+
+    /// The drawing's ink, measured on a small render: how bright it is and
+    /// how much of the canvas it covers. A drawing that paints its own opaque
+    /// background covers (nearly) all of it; light marks meant for a dark
+    /// page leave most of it clear.
+    pub fn ink(&self) -> Option<Ink> {
         let (w, h) = self.size();
         let max_side = w.max(h);
         if !max_side.is_finite() || max_side <= 0.0 {
@@ -287,8 +332,13 @@ impl Svg {
         let frame = self.render(scale).ok()?;
         let mut weighted_lum = 0.0f64;
         let mut total_alpha = 0.0f64;
+        let mut opaque = 0usize;
+        let count = frame.pixels.len() / 4;
         for px in frame.pixels.chunks_exact(4) {
             let a = f64::from(px[3]) / 255.0;
+            if px[3] >= 250 {
+                opaque += 1;
+            }
             if a <= 0.01 {
                 continue;
             }
@@ -299,7 +349,34 @@ impl Svg {
             weighted_lum += lum * a;
             total_alpha += a;
         }
-        (total_alpha > 0.01).then_some((weighted_lum / total_alpha) as f32)
+        (total_alpha > 0.01).then(|| Ink {
+            luminance: (weighted_lum / total_alpha) as f32,
+            covered: opaque as f32 / count.max(1) as f32,
+        })
+    }
+}
+
+/// See [`Svg::ink`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ink {
+    /// Alpha-weighted perceived brightness of the visible ink, `0.0` black
+    /// to `1.0` white.
+    pub luminance: f32,
+    /// The share of the canvas painted fully opaque, `0.0` to `1.0`.
+    pub covered: f32,
+}
+
+impl Ink {
+    /// Light marks on a clear canvas, which vanish on a light page and so
+    /// are shown on a dark one. A drawing that paints its own opaque
+    /// background (even a light one) never needs it.
+    pub fn wants_dark_backdrop(self) -> bool {
+        self.luminance > 0.80 && !self.paints_own_background()
+    }
+
+    /// Whether the drawing covers its canvas with an opaque background.
+    pub fn paints_own_background(self) -> bool {
+        self.covered >= 0.95
     }
 }
 
@@ -315,6 +392,47 @@ mod tests {
     fn pixel(frame: &Frame, x: u32, y: u32) -> [u8; 4] {
         let offset = ((y * frame.width + x) * 4) as usize;
         frame.pixels[offset..offset + 4].try_into().unwrap()
+    }
+
+    #[test]
+    fn light_ink_wants_a_dark_backdrop_only_on_a_clear_canvas() {
+        let white_marks = br##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+            <circle cx="50" cy="50" r="20" fill="#ffffff"/></svg>"##;
+        let cream_page = br##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+            <rect width="100" height="100" fill="#faf3e3"/>
+            <path d="M10 50 H90" stroke="#3a3a3a" stroke-width="2"/></svg>"##;
+        let ink = Svg::parse(white_marks, None).unwrap().ink().unwrap();
+        assert!(ink.wants_dark_backdrop(), "{ink:?}");
+        assert!(!ink.paints_own_background());
+        let ink = Svg::parse(cream_page, None).unwrap().ink().unwrap();
+        assert!(ink.luminance > 0.80, "{ink:?}");
+        assert!(ink.paints_own_background(), "{ink:?}");
+        assert!(!ink.wants_dark_backdrop(), "{ink:?}");
+    }
+
+    #[test]
+    fn isolated_parse_never_reads_linked_files() {
+        let dir = std::env::temp_dir().join(format!("prev-svg-isolated-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let picture = dir.join("linked.png");
+        ::image::RgbaImage::from_pixel(4, 4, ::image::Rgba([255, 0, 0, 255]))
+            .save(&picture)
+            .unwrap();
+        let xml = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="4" height="4"><image width="4" height="4" xlink:href="{}"/></svg>"#,
+            picture.display()
+        );
+        let linked = Svg::parse(xml.as_bytes(), None)
+            .unwrap()
+            .render(1.0)
+            .unwrap();
+        let isolated = Svg::parse_isolated(xml.as_bytes())
+            .unwrap()
+            .render(1.0)
+            .unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(pixel(&linked, 1, 1), [255, 0, 0, 255]);
+        assert_eq!(pixel(&isolated, 1, 1)[3], 0, "the linked picture was read");
     }
 
     #[test]

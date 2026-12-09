@@ -533,8 +533,15 @@ impl Document for MupdfDocument {
         fresh: bool,
     ) -> Result<Arc<dyn PageDisplay>> {
         let kept = matches!(&self.draft, Some((on, id, _)) if *on == page && *id == annotation.id);
+        let text_markup = matches!(annotation.kind, crate::annotation::Kind::Markup { .. });
         if fresh || !kept {
-            let copy = mupdf_pages::alone(&self.document, page, &annotation.id)?;
+            let copy = if text_markup {
+                // A text erase must show the native blend with the letters
+                // and other marks underneath. Work only on this preview copy.
+                mupdf_pages::page_copy(&self.document, page, &|_| true, false)?
+            } else {
+                mupdf_pages::alone(&self.document, page, &annotation.id)?
+            };
             self.draft = Some((page, annotation.id.clone(), copy));
         }
         let Some((_, _, copy)) = self.draft.as_mut() else {
@@ -543,7 +550,7 @@ impl Document for MupdfDocument {
         let mut pdf_page = copy.load_pdf_page(0).map_err(engine_error)?;
         mupdf_annotations::update_annotation(copy, &mut pdf_page, annotation, None)?;
         pdf_page.update().map_err(engine_error)?;
-        page_display(copy, true)
+        page_display(copy, !text_markup)
     }
 
     fn annotation_layer(&self, page: usize) -> Result<Arc<dyn PageDisplay>> {

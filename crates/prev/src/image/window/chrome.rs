@@ -10,6 +10,10 @@ use crate::shortcuts::{self, Action};
 use crate::ui::reading::{self as bar, Glyph, document as doc, popover};
 use crate::ui::{self, Icon, component};
 
+/// Photo names under the filmstrip thumbnails: 11 pt, the library's
+/// smallest label, both when fitting a name into its 98 pt and when drawing it.
+pub(crate) const FILMSTRIP_NAME_SIZE: f32 = 11.0;
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Backdrop {
     #[default]
@@ -122,7 +126,7 @@ fn layout(
     svg: bool,
     animated: bool,
     laser_active: bool,
-) -> (Vec<Tool>, Vec<Tool>, f32) {
+) -> (Vec<Tool>, Vec<Tool>, f32, f32) {
     let leading = if filmstrip { doc::LEADING } else { 0. };
     let fixed = doc::TRAFFIC_LIGHT_ROOM + leading + 8. + 2. * doc::PITCH + doc::END;
     let mut tools = if svg {
@@ -159,8 +163,9 @@ fn layout(
             hidden.push(*tool);
         }
     }
+    let free = room.max(0.);
     let room = (room - doc::NAME_GAP.min((room - doc::NAME_FIRST).max(0.))).max(0.);
-    (tools, hidden, room)
+    (tools, hidden, room, free)
 }
 
 impl ImageWindow {
@@ -175,11 +180,16 @@ impl ImageWindow {
     pub(super) fn backdrop(&self) -> Backdrop {
         self.chrome.backdrop.unwrap_or_else(|| {
             if self.is_svg() {
-                if self
+                if self.shown().is_some_and(|s| s.image.svg_paints_background) {
+                    // The drawing brings its own page, even a light one;
+                    // around it is the window's own background.
+                    Backdrop::Warm
+                } else if self
                     .shown()
                     .and_then(|s| s.image.svg_ink_luminance)
                     .is_some_and(|lum| lum > 0.80)
                 {
+                    // Light marks on a clear canvas.
                     Backdrop::Dark
                 } else {
                     Backdrop::Check
@@ -259,7 +269,10 @@ impl ImageWindow {
                     waiting: false,
                 });
                 if open {
-                    return iced::widget::operation::focus(self.chrome.name_id.clone());
+                    return crate::ui::reading::document::focus_name_stem(
+                        self.chrome.name_id.clone(),
+                        self.filename(),
+                    );
                 }
             }
             Message::Tips(open) => {
@@ -585,7 +598,8 @@ impl ImageWindow {
                 Glyph::Pen,
                 crate::fl!("reading-markup"),
                 self.can_edit_current().then_some(Message::ToggleMarkup),
-                self.markup_shown(),
+                // Not active while the photo is still being prepared.
+                self.markup_ready_shown(),
             ),
             Tool::Play => {
                 let (icon, label) = if self.chrome.playing.unwrap_or(true) {
@@ -609,14 +623,11 @@ impl ImageWindow {
                     .into();
             }
             Tool::Grid => {
-                let tip = if self.zoom() >= 6.0 {
-                    "Pixel grid (G)"
-                } else {
-                    "Pixel grid (G) — shows at 600% and above"
-                };
+                // Named apart from the Checkerboard background: this grid
+                // marks pixel edges, and only from 600% zoom.
                 return container(bar::document_tool(
                     Icon::GridOn,
-                    tip.to_owned(),
+                    crate::fl!("reading-pixel-grid"),
                     self.chrome.pixel_grid,
                     Some(Message::TogglePixelGrid),
                 ))
@@ -652,7 +663,8 @@ impl ImageWindow {
         let svg = self.is_svg();
         let multiple = self.order.len() > 1;
         let frames = self.shown().map_or(0, |shown| shown.image.frames.len());
-        let (tools, hidden, room) = layout(width, multiple, svg, frames > 1, self.laser.active);
+        let (tools, hidden, room, free) =
+            layout(width, multiple, svg, frames > 1, self.laser.active);
         let leading = multiple.then(|| {
             doc::tool(
                 Glyph::Sidebar,
@@ -666,14 +678,27 @@ impl ImageWindow {
                 doc::LEADING,
             )
         });
+        let (details, second) = self.detail_line(room, frames);
+        let fit = doc::heading_fit(self.filename(), room, second);
         let name = doc::heading(
             self.filename(),
-            self.detail_line(room, frames),
-            room,
+            details,
+            &fit,
             Message::Named(self.chrome.name.is_none()),
             Some(Message::DragTitle),
             self.chrome.name.is_some(),
         );
+        // Wish #145: with no Search here, the clear space before the name
+        // equals the space after it, ink to ink, so the name sits centred
+        // between the window buttons (or the filmstrip button) and the tools.
+        let before = if multiple {
+            (doc::LEADING - Glyph::Sidebar.width_at(doc::SCALE)) / 2.
+        } else {
+            doc::TRAFFIC_LIGHT_ROOM - doc::WINDOW_BUTTONS_INK
+        } + 8.
+            + fit.ink.left;
+        let after = fit.width - fit.ink.right + self.tool_margin(tools.first().copied());
+        let [lead, _] = doc::even_spaces(free - fit.width, [before, after]);
         let name = popover::anchored_popover(
             name,
             self.name_panel(),
@@ -706,6 +731,7 @@ impl ImageWindow {
             Message::CloseOverflow,
         );
         let controls = doc::leading(leading)
+            .push(space().width(lead))
             .push(name)
             .push(space().width(Fill))
             .extend(tools.iter().map(|tool| self.tool(*tool, false)))
@@ -720,7 +746,28 @@ impl ImageWindow {
         doc::bar(controls, drag, false)
     }
 
-    fn detail_line(&self, room: f32, frames: usize) -> Element<'_, Message> {
+    /// The room between the first tool's edge and its symbol (`None`:
+    /// Share). Fit counts its fitted symbol in both states, so the name stays
+    /// put while zooming.
+    fn tool_margin(&self, tool: Option<Tool>) -> f32 {
+        match tool {
+            None => doc::tool_margin(Glyph::Share),
+            Some(Tool::Fit) => doc::tool_margin(Glyph::Page),
+            // The bundled symbols drawn for Play and Grid.
+            Some(Tool::Play | Tool::Grid) => (doc::PITCH - 20.) / 2.,
+            Some(Tool::Rotate) => doc::tool_margin(Glyph::RotateLeft),
+            Some(Tool::Laser) => doc::tool_margin(Glyph::Laser),
+            Some(Tool::Markup) => doc::tool_margin(Glyph::Pen),
+            // The background chooser's field, inside six points of padding.
+            Some(Tool::Backdrop) => 6.,
+        }
+    }
+
+    fn detail_line(
+        &self,
+        room: f32,
+        frames: usize,
+    ) -> (Element<'_, Message>, doc::SecondLine) {
         let format = match self.items[self.current].source {
             Source::Svg => "SVG".into(),
             Source::Raster(_) => self
@@ -788,10 +835,12 @@ impl ImageWindow {
                     .then_some(detail)
             })
             .unwrap_or_default();
-        row![
+        let second = doc::second_line(&[&details, &status]);
+        let line = row![
             doc::subtitle(details),
             text(status)
                 .size(12.5)
+                .shaping(text::Shaping::Advanced)
                 .wrapping(text::Wrapping::None)
                 .style(move |t| text::Style {
                     color: Some(if edited {
@@ -800,8 +849,8 @@ impl ImageWindow {
                         bar::paper_hint(t)
                     }),
                 }),
-        ]
-        .into()
+        ];
+        (line.into(), second)
     }
 
     fn name_panel(&self) -> Option<Element<'_, Message>> {
@@ -840,12 +889,14 @@ impl ImageWindow {
 
     fn backdrop_control(&self, labels: bool) -> Element<'_, Message> {
         let chosen = self.backdrop();
-        let items = row(Backdrop::ALL.into_iter().map(|backdrop| {
+        let items: Vec<Element<'_, Message>> = Backdrop::ALL.into_iter().map(|backdrop| {
             let size = if labels { 12. } else { 14. };
+            let chosen_here = backdrop == chosen;
             let chip: Element<'_, Message> = if backdrop == Backdrop::Check {
                 canvas(Check {
                     tile: 3.5,
                     swatch: true,
+                    ring: chosen_here,
                 })
                 .width(size)
                 .height(size)
@@ -861,6 +912,13 @@ impl ImageWindow {
                                 0.12
                             },
                         );
+                        // Chosen in dark mode, the swatch's own edge is the
+                        // inner point of the 2-point accent ring.
+                        let ring = if chosen_here && theme.extended_palette().is_dark {
+                            bar::accent(theme)
+                        } else {
+                            ring
+                        };
                         let style = container::Style::default()
                             .border(iced::border::rounded(8).width(1).color(ring));
                         if backdrop == Backdrop::Warm {
@@ -879,40 +937,93 @@ impl ImageWindow {
                     })
                     .into()
             };
-            let face: Element<'_, Message> = if labels {
-                row![chip, text(backdrop.label()).size(10.5)]
-                    .spacing(4)
-                    .align_y(Center)
-                    .into()
-            } else {
-                chip
-            };
-            let segment = doc::segment(face, backdrop == chosen, Message::Backdrop(backdrop));
+            // In dark mode the chosen swatch also gets a 2-point accent ring:
+            // the selected segment alone is too close to its well to see.
+            // The outer point is drawn here, around one point of padding
+            // (all the 30-point well has room for without squashing the
+            // swatch); the inner point is the swatch's own edge, drawn in
+            // the accent too.
+            let chip: Element<'_, Message> = container(chip)
+                .padding(1)
+                .style(move |theme| {
+                    let ring = chosen_here && theme.extended_palette().is_dark;
+                    container::Style::default().border(
+                        iced::border::rounded(9)
+                            .width(if ring { 2 } else { 0 })
+                            .color(if ring {
+                                bar::accent(theme)
+                            } else {
+                                Color::TRANSPARENT
+                            }),
+                    )
+                })
+                .into();
             if labels {
-                segment
-            } else {
-                bar::hover(segment, backdrop.tip())
+                // In a menu: one 28-point row per background, its name at
+                // 13 points and a check on the chosen one.
+                let chosen = backdrop == chosen;
+                let check: Element<'_, Message> = if chosen {
+                    ui::icon(Icon::Check, 14.0)
+                        .style(|theme| text::Style {
+                            color: Some(bar::active_ink(theme)),
+                        })
+                        .into()
+                } else {
+                    space().width(14.0).into()
+                };
+                return button(
+                    row![
+                        container(chip).center_x(16).center_y(16),
+                        text(backdrop.label())
+                            .size(13)
+                            .wrapping(text::Wrapping::None)
+                            .width(Fill),
+                        check,
+                    ]
+                    .spacing(8)
+                    .height(Fill)
+                    .align_y(Center),
+                )
+                .width(Fill)
+                .height(28)
+                .padding([0, 7])
+                .on_press(Message::Backdrop(backdrop))
+                .style(|t, status| bar::menu_row_style(t, status, false))
+                .into();
             }
-        }))
-        .align_y(Center);
-        container(items)
-            .width(if labels {
-                Length::Fill
-            } else {
-                Length::Fixed(128.)
-            })
-            .height(30)
-            .padding(2)
-            .align_y(Center)
-            .style(doc::field)
-            .into()
+            bar::hover(
+                doc::segment(chip, backdrop == chosen, Message::Backdrop(backdrop)),
+                backdrop.tip(),
+            )
+        }).collect();
+        if labels {
+            return iced::widget::Column::with_children(items).width(Fill).into();
+        }
+        let items = row(items).align_y(Center);
+        ui::drag_region::no_drag(iced::widget::opaque(
+            container(items)
+                .width(Length::Fixed(128.))
+                .height(30)
+                .padding(2)
+                .align_y(Center)
+                .style(doc::field),
+        ))
     }
 
     fn more(&self, hidden: &[Tool]) -> Element<'_, Message> {
         let editable = self.can_edit_current() && !self.marked();
         let svg = self.is_svg();
         let loaded = self.shown().is_some();
-        let mut menu = column![];
+        // Back to Start in one step, first in the menu.
+        let mut menu = column![
+            doc::menu_row(
+                Icon::GridView,
+                crate::fl!("menu-start-screen"),
+                "",
+                Some(Message::StartScreen),
+            ),
+            doc::divider(),
+        ];
         let hidden_tools: Vec<_> = hidden
             .iter()
             .filter(|tool| **tool != Tool::Backdrop)
@@ -1074,7 +1185,7 @@ impl ImageWindow {
                         }),
                     }),
                 space().width(Fill),
-                text("L").size(10.5).style(|t| text::Style {
+                text("L").size(bar::MENU_SHORTCUT_SIZE).style(|t| text::Style {
                     color: Some(doc::menu_hint(t)),
                 }),
             ]
@@ -1197,7 +1308,8 @@ impl ImageWindow {
                 stack![
                     canvas(Check {
                         tile: 8.,
-                        swatch: false
+                        swatch: false,
+                        ring: false,
                     })
                     .width(width)
                     .height(height),
@@ -1236,9 +1348,11 @@ impl ImageWindow {
             } else {
                 ui::font::TEXT
             };
-            let name = bar::fit_name(name, |name| doc::measure(name, 10.5, font) <= 98.);
+            let name = bar::fit_name(name, |name| {
+                doc::measure(name, FILMSTRIP_NAME_SIZE, font) <= 98.
+            });
             let label = text(name)
-                .size(10.5)
+                .size(FILMSTRIP_NAME_SIZE)
                 .font(font)
                 .wrapping(text::Wrapping::None)
                 .style(move |theme| text::Style {
@@ -1386,6 +1500,7 @@ impl ImageWindow {
             iced::widget::canvas(Check {
                 tile: 8.,
                 swatch: false,
+                ring: false,
             })
             .width(Fill)
             .height(Fill)
@@ -1677,10 +1792,13 @@ impl ImageWindow {
 struct Check {
     tile: f32,
     swatch: bool,
+    /// The chosen backdrop swatch: in dark mode, its edge is drawn in the
+    /// accent as the inner point of its ring.
+    ring: bool,
 }
 
 impl canvas::Program<Message> for Check {
-    type State = (canvas::Cache, Cell<Option<(Color, Color)>>);
+    type State = (canvas::Cache, Cell<Option<(Color, Color, Option<Color>)>>);
 
     fn draw(
         &self,
@@ -1698,8 +1816,9 @@ impl canvas::Program<Message> for Check {
                 bar::tone(theme, 0xd9dce1, 0x1f2024),
             )
         };
+        let edge = (self.ring && theme.extended_palette().is_dark).then(|| bar::accent(theme));
         // The pattern moves neither with the image nor with scrolling.
-        if colors.replace(Some((base, alternate))) != Some((base, alternate)) {
+        if colors.replace(Some((base, alternate, edge))) != Some((base, alternate, edge)) {
             cache.clear();
         }
         vec![cache.draw(renderer, bounds.size(), |frame| {
@@ -1714,6 +1833,15 @@ impl canvas::Program<Message> for Check {
                         alternate,
                     );
                 }
+            }
+            if let Some(edge) = edge {
+                frame.stroke(
+                    &canvas::Path::rectangle(
+                        iced::Point::new(0.5, 0.5),
+                        iced::Size::new(bounds.width - 1., bounds.height - 1.),
+                    ),
+                    canvas::Stroke::default().with_width(1.).with_color(edge),
+                );
             }
         })]
     }

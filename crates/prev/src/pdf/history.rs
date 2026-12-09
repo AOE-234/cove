@@ -276,6 +276,10 @@ impl History {
         self.group = Some(self.next);
     }
 
+    pub fn resume_group(&mut self, group: u64) {
+        self.group = Some(group);
+    }
+
     pub fn end_group(&mut self) {
         self.group = None;
     }

@@ -254,7 +254,7 @@ fn recents_panel<'a, M: Clone + 'a>(
         space().into()
     } else {
         text(shortcut)
-            .size(10.5)
+            .size(bar::MENU_SHORTCUT_SIZE)
             .style(|t| text::Style {
                 color: Some(bar::paper_hint(t)),
             })
@@ -541,7 +541,7 @@ pub fn split_view_row<'a, M: Clone + 'a>(
             space().into()
         } else {
             text(shortcut_owned)
-                .size(10.5)
+                .size(bar::MENU_SHORTCUT_SIZE)
                 .style(|t| text::Style {
                     color: Some(bar::paper_hint(t)),
                 })

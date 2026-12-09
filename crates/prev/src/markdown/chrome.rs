@@ -11,6 +11,57 @@ use crate::ui::{self, Icon};
 
 const OUTLINE_WIDTH: f32 = 232.;
 const OUTLINE_MIN: f32 = 640.;
+/// The contents list's 10-point padding on each side, the gutter its rows
+/// leave for the scroll bar, and the row's 1-point right padding.
+const OUTLINE_ROW_CHROME: f32 = 10. * 2. + OUTLINE_BAR_GUTTER + 1.;
+/// The rows' tint (selected or hovered) stops this far from the list's right
+/// edge. The sidebar scroll bar is 7 points wide when widened, 4.5 points in
+/// from the edge, plus a dark-mode outline of at most 1 point: 12.5 points.
+/// 17 leaves at least 4.5 points of paper between the tint and the bar.
+/// The text keeps the same room as before (the row's right padding shrank
+/// by as much as the gutter grew), so no heading moves or shortens.
+pub(super) const OUTLINE_BAR_GUTTER: f32 = 17.;
+
+/// The text a contents row shows: the heading itself, cut at the end with one
+/// "…" when it does not fit the row's width after its indent. Headings are not
+/// file names, so the file-name shortener (which keeps the part after the last
+/// dot and cuts in the middle) must not be used: on "1. Cellular …" it took
+/// everything after "1." for an extension and showed a bare "…".
+pub(super) fn outline_label(
+    heading: &str,
+    indent: f32,
+    font: iced::Font,
+    sidebar_width: f32,
+) -> String {
+    let room = sidebar_width - OUTLINE_ROW_CHROME - indent;
+    fit_end(heading, |s| doc::measure(s, 13., font) <= room)
+}
+
+/// Keeps as much of the start of `content` as fits, ending with one "…".
+/// Never returns a bare "…": at least the first character stays.
+pub(super) fn fit_end(content: &str, mut fits: impl FnMut(&str) -> bool) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    let content = content.trim();
+    if fits(content) {
+        return content.to_owned();
+    }
+    let ends: Vec<usize> = content
+        .grapheme_indices(true)
+        .map(|(start, g)| start + g.len())
+        .collect();
+    let cut = |n: usize| format!("{}…", content[..ends[n - 1]].trim_end());
+    // Longest prefix (in characters) that still fits with its "…".
+    let (mut low, mut high) = (1, ends.len().saturating_sub(1).max(1));
+    while low < high {
+        let middle = (low + high).div_ceil(2);
+        if fits(&cut(middle)) {
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    cut(low)
+}
 const STEPPER: f32 = 96.;
 const POINTER_SLOT: f32 = 76.;
 
@@ -74,6 +125,9 @@ pub struct State {
     font_id: Id,
     pub more: bool,
     pub search: bool,
+    /// Whether the search field has keyboard focus; only then does its
+    /// frame show the 2 pt accent ring.
+    pub search_focused: bool,
     pub(super) outline: bool,
     pub(super) outline_dirty: bool,
     pub outline_overlay: bool,
@@ -114,6 +168,7 @@ impl Default for State {
             font_id: Id::unique(),
             more: false,
             search: false,
+            search_focused: false,
             outline: false,
             outline_dirty: false,
             outline_overlay: false,
@@ -168,6 +223,9 @@ struct Layout {
     forward_inline: bool,
     share_inline: bool,
     name_width: f32,
+    /// Everything on the bar but the name, Search and the spaces around
+    /// them, with the old six points before the name.
+    fixed: f32,
 }
 
 fn layout(
@@ -177,7 +235,7 @@ fn layout(
     editing: bool,
     laser_active: bool,
 ) -> Layout {
-    // Follows Opus Spec §4.1 exact responsive collapse breakpoints (down to 420 pt).
+    // Follows design spec §4.1 exact responsive collapse breakpoints (down to 420 pt).
     let stepper = width >= 860.;
     let pan_inline = width >= 700.;
     // Laser stays in the `…` menu by default and only appears on the bar while active.
@@ -224,6 +282,7 @@ fn layout(
         forward_inline,
         share_inline,
         name_width,
+        fixed,
     }
 }
 
@@ -458,8 +517,13 @@ impl MarkdownWindow {
                     operation::select_all(self.search_id.clone()),
                 ])
             }
+            Message::SearchFocusChanged(focused) => {
+                self.chrome.search_focused = focused;
+                Task::none()
+            }
             Message::DismissSearch => {
                 self.chrome.search = false;
+                self.chrome.search_focused = false;
                 self.query.clear();
                 self.current = None;
                 unfocus()
@@ -475,7 +539,7 @@ impl MarkdownWindow {
                     saving: false,
                 });
                 if open {
-                    operation::focus(self.chrome.name_id.clone())
+                    doc::focus_name_stem(self.chrome.name_id.clone(), self.filename())
                 } else {
                     Task::none()
                 }
@@ -848,21 +912,25 @@ impl MarkdownWindow {
                 doc::LEADING,
             )
         });
-        let label_width = doc::measure(self.filename(), 15., bar::name_font());
-        let room = layout.name_width.min(label_width.max(doc::NAME_FIRST) + 2.);
         let subtitle_text = if self.edit.is_dirty() {
             crate::fl!("markdown-edited")
         } else {
             word_count(self.counts.0)
         };
+        let fit = doc::heading_fit(
+            self.filename(),
+            layout.name_width,
+            doc::second_line(&[&subtitle_text]),
+        );
         let name = doc::heading(
             self.filename(),
             doc::subtitle(subtitle_text),
-            room,
+            &fit,
             Message::Name(self.chrome.name.is_none()),
             Some(Message::DragTitle),
             self.chrome.name.is_some(),
         );
+        let spaces = self.name_spaces(width, &layout, &fit);
         let name: Element<'_, Message> = if self.edit.is_dirty() {
             let dot = container(space()).width(6).height(6).style(|theme| {
                 container::Style::default()
@@ -926,6 +994,7 @@ impl MarkdownWindow {
             } else {
                 btn.into()
             };
+            let btn = ui::drag_region::no_drag(iced::widget::opaque(btn));
             popover::anchored_popover_escape(
                 btn,
                 (self.chrome.history_menu == Some(is_back)).then(|| self.history_popover(is_back)),
@@ -1004,15 +1073,17 @@ impl MarkdownWindow {
             controls = controls.push(fwd);
         }
         controls = controls
-            .push(space().width(6))
+            .push(space().width(spaces[0]))
             .push(name)
-            .push(space().width(Fill))
+            .push(space().width(spaces[1]))
             .push(search)
             .push(space().width(Fill));
         if layout.stepper {
             controls = controls
                 .push(space().width(6))
-                .push(self.stepper(false))
+                .push(ui::drag_region::no_drag(iced::widget::opaque(
+                    self.stepper(false),
+                )))
                 .push(space().width(6));
         }
         #[cfg(target_os = "macos")]
@@ -1071,7 +1142,7 @@ impl MarkdownWindow {
             });
             controls = controls
                 .push(space().width(3))
-                .push(pointer_pill)
+                .push(ui::drag_region::no_drag(iced::widget::opaque(pointer_pill)))
                 .push(space().width(3));
         }
         if layout.laser_inline {
@@ -1132,6 +1203,46 @@ impl MarkdownWindow {
         doc::bar(controls, drag, self.geometry.y > 0. && !tabs)
     }
 
+    /// Wish #145: the clear space from Back or Forward to the name, from the
+    /// name to Search, and from Search to the next control is equal, ink to
+    /// ink. The last space fills what is left.
+    fn name_spaces(&self, width: f32, layout: &Layout, fit: &doc::HeadingFit) -> [f32; 3] {
+        // The edited dot and its six points of spacing come before the name.
+        let dot = if self.edit.is_dirty() { 12. } else { 0. };
+        let ink_left = if dot > 0. { 0. } else { fit.ink.left };
+        let group = dot + fit.width;
+        let chevron = if layout.forward_inline {
+            "chevron.right"
+        } else {
+            "chevron.left"
+        };
+        let (_, chevron_right) = bar::sf_symbol_ink(chevron, 13.5, 16, true);
+        let before = BACK_BTN - (BACK_BTN - 16.) / 2. - chevron_right + ink_left;
+        let search = if layout.search_width == doc::PITCH {
+            doc::tool_margin(Glyph::SearchTool)
+        } else {
+            0.
+        };
+        let next = if layout.stepper {
+            6.
+        } else if layout.pan_inline {
+            3.
+        } else if layout.laser_inline {
+            doc::tool_margin(Glyph::Laser)
+        } else {
+            doc::tool_margin(Glyph::Pen)
+        };
+        let free = width - layout.fixed + 6. - layout.search_width - group;
+        doc::even_spaces(
+            free,
+            [
+                before,
+                group - (dot + fit.ink.right) + search,
+                search + next,
+            ],
+        )
+    }
+
     fn history_popover(&self, is_back: bool) -> Element<'_, Message> {
         let stack = if is_back { &self.back } else { &self.forward };
         let mut items = column![];
@@ -1164,10 +1275,11 @@ impl MarkdownWindow {
 
     fn search_pill(&self, width: f32) -> Element<'_, Message> {
         let empty = self.query.trim().is_empty();
-        let focused = self.chrome.search;
+        let open = self.chrome.search;
+        let focused = open && self.chrome.search_focused;
         let count = self.found.get();
         let glyph = Glyph::Search.image_at(doc::SCALE);
-        let input: Element<'_, Message> = if focused {
+        let input: Element<'_, Message> = if open {
             let input = text_input(&crate::fl!("markdown-search"), &self.query)
                 .size(15.5)
                 .padding(0)
@@ -1178,7 +1290,7 @@ impl MarkdownWindow {
                 input,
                 !self.query.is_empty(),
                 Message::SearchChanged,
-                None,
+                Some((self.chrome.search_focused, Message::SearchFocusChanged)),
                 ui::text_field::SearchKeys {
                     next: Message::SearchReturn { previous: false },
                     previous: Message::SearchReturn { previous: true },
@@ -1235,24 +1347,25 @@ impl MarkdownWindow {
                 20.,
             ));
         }
-        container(parts)
-            .width(width)
-            .height(37.8)
-            .align_y(Center)
-            .padding([0, 11])
-            .clip(true)
-            .style(move |t| {
-                doc::field(t).color(bar::field_hint(t)).border(
-                    iced::border::rounded(11)
-                        .width(if focused { 2. } else { 1. })
-                        .color(if focused {
-                            bar::search_focus_ring(t)
-                        } else {
-                            bar::search_outline(t)
-                        }),
-                )
-            })
-            .into()
+        ui::drag_region::no_drag(iced::widget::opaque(
+            container(parts)
+                .width(width)
+                .height(37.8)
+                .align_y(Center)
+                .padding([0, 11])
+                .clip(true)
+                .style(move |t| {
+                    doc::field(t).color(bar::field_hint(t)).border(
+                        iced::border::rounded(11)
+                            .width(if focused { 2. } else { 1. })
+                            .color(if focused {
+                                bar::search_focus_ring(t)
+                            } else {
+                                bar::search_outline(t)
+                            }),
+                    )
+                }),
+        ))
     }
 
     fn stepper(&self, menu: bool) -> Element<'_, Message> {
@@ -1379,7 +1492,16 @@ impl MarkdownWindow {
     }
 
     fn more(&self, layout: &Layout) -> Element<'_, Message> {
-        let mut items = column![];
+        // Back to Start in one step, first in the menu.
+        let mut items = column![
+            doc::menu_row(
+                Icon::GridView,
+                crate::fl!("menu-start-screen"),
+                "",
+                Some(Message::StartScreen),
+            ),
+            doc::divider(),
+        ];
         if !layout.stepper {
             items = items
                 .push(doc::menu_label(crate::fl!("reading-text-size")))
@@ -1409,7 +1531,7 @@ impl MarkdownWindow {
                                 false,
                                 cursor_tint
                             ),
-                            text(crate::fl!("reading-pointer-cursor")).size(11.5)
+                            text(crate::fl!("reading-pointer-cursor")).size(bar::MENU_OPTION_SIZE)
                         ]
                         .spacing(5)
                         .align_y(Center),
@@ -1419,7 +1541,7 @@ impl MarkdownWindow {
                     doc::segment(
                         row![
                             bar::sf_symbol("hand.raised", Icon::Resize, 12.0, 14, false, hand_tint),
-                            text(crate::fl!("reading-pointer-hand")).size(11.5)
+                            text(crate::fl!("reading-pointer-hand")).size(bar::MENU_OPTION_SIZE)
                         ]
                         .spacing(5)
                         .align_y(Center),
@@ -1462,7 +1584,7 @@ impl MarkdownWindow {
         }
         let width = container(row![
             doc::segment(
-                text(crate::fl!("reading-width-focused")).size(10.5),
+                text(crate::fl!("reading-width-focused")).size(bar::MENU_OPTION_SIZE),
                 !self.full_width,
                 if self.full_width {
                     Message::ToggleFullWidth
@@ -1471,7 +1593,7 @@ impl MarkdownWindow {
                 }
             ),
             doc::segment(
-                text(crate::fl!("reading-width-full")).size(10.5),
+                text(crate::fl!("reading-width-full")).size(bar::MENU_OPTION_SIZE),
                 self.full_width,
                 if self.full_width {
                     Message::More(true)
@@ -1503,6 +1625,7 @@ impl MarkdownWindow {
             Message::SplitMenu,
         );
         let laser_active = self.laser.active && !self.edit.active;
+        let laser_enabled = !self.edit.active;
         let laser_row = button(
             row![
                 container(bar::laser_icon(
@@ -1527,8 +1650,8 @@ impl MarkdownWindow {
                         }),
                     }),
                 space().width(Fill),
-                text("L").size(10.5).style(|t| text::Style {
-                    color: Some(doc::menu_hint(t)),
+                text("L").size(bar::MENU_SHORTCUT_SIZE).style(move |t| text::Style {
+                    color: Some(doc::row_hint(t, laser_enabled)),
                 }),
             ]
             .spacing(7)
@@ -1643,8 +1766,10 @@ impl MarkdownWindow {
             } else {
                 ui::font::TEXT
             };
-            let label = bar::fit_name(&label, |s| doc::measure(s, 13., font) <= 192. - indent);
-            button(
+            let full = label;
+            let label = outline_label(&full, indent, font, OUTLINE_WIDTH);
+            let shortened = label != full;
+            let entry = button(
                 container(
                     text(label)
                         .size(13)
@@ -1657,7 +1782,7 @@ impl MarkdownWindow {
             .on_press(Message::JumpTo(i))
             .width(Fill)
             .height(30)
-            .padding(iced::Padding::default().left(indent).right(5))
+            .padding(iced::Padding::default().left(indent).right(1))
             .style(move |t, status| button::Style {
                 text_color: if active {
                     doc::link(t)
@@ -1667,16 +1792,24 @@ impl MarkdownWindow {
                     bar::ink(t)
                 },
                 ..bar::sidebar_row_style(t, status, active)
-            })
-            .into()
+            });
+            // Like the file name in the reading bar, a shortened heading
+            // shows its full text on hover; one that fits needs no tip.
+            if shortened {
+                bar::hover(entry, full)
+            } else {
+                entry.into()
+            }
         }));
+        // The contents list is a sidebar: same 22-point zone and bar as the
+        // PDF sidebar's (menus keep their own 9-point one).
+        // The rows end OUTLINE_BAR_GUTTER before the list's edge, so the
+        // widened scroll bar never covers the selected row's tint.
+        let entries = entries.padding(iced::Padding::default().right(OUTLINE_BAR_GUTTER));
         let sidebar = container(crate::pdf::window::reading_scroll::decorate(
             scrollable(entries)
                 .direction(iced::widget::scrollable::Direction::Vertical(
-                    iced::widget::scrollable::Scrollbar::new()
-                        .width(3)
-                        .scroller_width(3)
-                        .margin(3),
+                    crate::pdf::window::reading_scroll::Kind::Sidebar.native(),
                 ))
                 .height(Fill)
                 .style(|theme, status| {
@@ -1684,7 +1817,7 @@ impl MarkdownWindow {
                     crate::pdf::window::reading_scroll::transparent(&mut st);
                     st
                 }),
-            crate::pdf::window::reading_scroll::Kind::Menu,
+            crate::pdf::window::reading_scroll::Kind::Sidebar,
         ))
         .width(OUTLINE_WIDTH)
         .height(Fill)
@@ -2683,4 +2816,79 @@ pub(super) fn word_range_at(text: &str, offset: usize) -> Option<std::ops::Range
 #[cfg(target_os = "macos")]
 pub(super) fn word_at(text: &str, offset: usize) -> &str {
     word_range_at(text, offset).map_or("", |r| &text[r])
+}
+
+#[cfg(test)]
+mod outline_label_tests {
+    use super::*;
+
+    fn load_fonts() {
+        static FONTS: std::sync::Once = std::sync::Once::new();
+        FONTS.call_once(|| {
+            let mut system = iced::advanced::graphics::text::font_system()
+                .write()
+                .unwrap();
+            for file in ui::font::files().into_iter().chain(bar::fonts()) {
+                system.load_font(file);
+            }
+        });
+    }
+
+    const HEADINGS: [(&str, u8); 6] = [
+        ("Biochemistry Lab Notes", 1),
+        ("1. Cellular Bioenergetics & Thermodynamics", 2),
+        ("1.1 Phosphoryl Transfer Potential", 3),
+        ("2.1 Palmitate Oxidation and the Carnitine Shuttle", 3),
+        ("3. Nitrogen Metabolism", 2),
+        ("3.1 Urea Cycle Regulation", 3),
+    ];
+
+    /// Numbered headings keep their own text at every sidebar width: cut only
+    /// at the end with one "…", never in the middle, never a bare "…", and
+    /// always at least the first word. The cut text fits the row's width.
+    #[test]
+    fn contents_rows_show_heading_text_cut_only_at_the_end() {
+        load_fonts();
+        for width in [200., 232., 280.] {
+            for (heading, level) in HEADINGS {
+                let indent = f32::from(level - 1) * 14. + 10.;
+                for font in [ui::font::TEXT, bar::name_font()] {
+                    let shown = outline_label(heading, indent, font, width);
+                    let first_word = heading.split_whitespace().next().unwrap();
+                    assert!(
+                        shown.starts_with(first_word),
+                        "{width} pt: {heading:?} showed {shown:?}, without its first word"
+                    );
+                    assert_ne!(shown, "…");
+                    assert!(!shown.contains("..."), "{shown:?}");
+                    match shown.strip_suffix('…') {
+                        None => assert_eq!(shown, heading),
+                        Some(head) => {
+                            assert!(!head.contains('…'), "{shown:?} cut twice");
+                            assert!(
+                                heading.starts_with(head),
+                                "{width} pt: {shown:?} is not the start of {heading:?}"
+                            );
+                            let room = width - OUTLINE_ROW_CHROME - indent;
+                            assert!(doc::measure(&shown, 13., font) <= room, "{shown:?}");
+                        }
+                    }
+                }
+            }
+        }
+        // A wide list shows the short headings whole.
+        let indent = 2. * 14. + 10.;
+        assert_eq!(
+            outline_label("3.1 Urea Cycle Regulation", indent, ui::font::TEXT, 280.),
+            "3.1 Urea Cycle Regulation"
+        );
+    }
+
+    #[test]
+    fn end_cut_keeps_at_least_one_character() {
+        assert_eq!(fit_end("Glycolysis", |s| s.chars().count() <= 1), "G…");
+        assert_eq!(fit_end("Glycolysis", |s| s.chars().count() <= 5), "Glyc…");
+        assert_eq!(fit_end("  Glycolysis  ", |_| true), "Glycolysis");
+        assert_eq!(fit_end("1. Cell Energy", |s| s.chars().count() <= 4), "1.…");
+    }
 }

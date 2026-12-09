@@ -912,3 +912,63 @@ if [ "$first" = first ]; then exec /bin/sleep 15; fi
         [Some(id), None, Some(id)]
     );
 }
+
+/// Start shows an SVG as the drawing it is: the helper draws it fitted to the
+/// preview's bounds, clear where the drawing is clear so Start can put it on
+/// its paper, and light marks on a clear canvas on the viewer's dark backdrop.
+#[test]
+fn svg_drawings_get_their_previews() {
+    let _serial = one_at_a_time();
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, bytes: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    };
+    let diagram = write(
+        "pathway.svg",
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200">
+            <circle cx="200" cy="100" r="60" fill="#b8573b"/></svg>"##,
+    );
+    let made = preview(&diagram);
+    let Outcome::Picture {
+        width,
+        height,
+        pages,
+        ref pixels,
+    } = made.outcome
+    else {
+        panic!("{}", kind(&made.outcome))
+    };
+    assert_eq!((width, height, pages), (344, 172, 0));
+    assert_eq!(pixels[3], 0, "the corner is clear, for Start's paper");
+    assert!(red(&made.outcome) > 150, "the drawing is in the middle");
+
+    let icon = write(
+        "white-icon.svg",
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+            <circle cx="50" cy="50" r="20" fill="#ffffff"/></svg>"##,
+    );
+    let Outcome::Picture { ref pixels, .. } = preview(&icon).outcome else {
+        panic!("white icon gave no picture")
+    };
+    assert_eq!(&pixels[..4], &[0x14, 0x15, 0x17, 255], "light ink on the dark backdrop");
+
+    let linked = write(
+        "linked.svg",
+        &format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="40" height="40"><image width="40" height="40" xlink:href="{}"/></svg>"#,
+            diagram.display()
+        ),
+    );
+    // A drawing that only links to another file draws nothing of it.
+    match preview(&linked).outcome {
+        Outcome::Picture { ref pixels, .. } => assert!(
+            pixels.chunks_exact(4).all(|pixel| pixel[3] == 0),
+            "a linked picture was read"
+        ),
+        Outcome::Failed => {}
+        other => panic!("{}", kind(&other)),
+    }
+    assert_eq!(running(PREV), "");
+}

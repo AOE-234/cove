@@ -392,6 +392,573 @@ pub(crate) fn add_annotation(
     Ok(())
 }
 
+/// The native marker rounds the original ends of a line. A cut inside it
+/// needs a flat edge. Remember the original ends in the appearance so later
+/// swipes and Undo keep that distinction, including on rotated text.
+fn markup_clip_quad(q: Quad, originals: &[Quad]) -> Quad {
+    fn same(a: Point, b: Point) -> bool {
+        let near =
+            |x: f32, y: f32| (x - y).abs() <= 2. * f32::EPSILON * x.abs().max(y.abs()).max(1.);
+        near(a.x, b.x) && near(a.y, b.y)
+    }
+    let natural_start = originals
+        .iter()
+        .any(|old| same(old.ul, q.ul) && same(old.ll, q.ll));
+    let natural_end = originals
+        .iter()
+        .any(|old| same(old.ur, q.ur) && same(old.lr, q.lr));
+    let height = (q.ul.x - q.ll.x).hypot(q.ul.y - q.ll.y);
+    let extend = |p: Point, away: Point, natural: bool| {
+        let dx = p.x - away.x;
+        let dy = p.y - away.y;
+        let length = dx.hypot(dy);
+        if !natural || length == 0. {
+            return p;
+        }
+        Point::new(p.x + dx / length * height, p.y + dy / length * height)
+    };
+    Quad {
+        ul: extend(q.ul, q.ur, natural_start),
+        ll: extend(q.ll, q.lr, natural_start),
+        ur: extend(q.ur, q.ul, natural_end),
+        lr: extend(q.lr, q.ll, natural_end),
+    }
+}
+
+fn pdf_quad(array: &PdfObject, index: usize) -> Result<Quad> {
+    let point = |i| -> Result<Point> {
+        let number = |j| -> Result<f32> {
+            array
+                .get_array((8 * index + j) as i32)
+                .map_err(engine_error)?
+                .ok_or_else(|| Error::Engine("incomplete text markup quad".into()))?
+                .as_float()
+                .map_err(engine_error)
+        };
+        Ok(Point::new(number(i)?, number(i + 1)?))
+    };
+    Ok(Quad {
+        ul: point(0)?,
+        ur: point(2)?,
+        ll: point(4)?,
+        lr: point(6)?,
+    })
+}
+
+/// Replace just the geometry of an existing text markup. Keep the PDF's own
+/// color space, opacity, metadata, popup references and untouched coordinates.
+/// An existing appearance is kept as drawn and clipped to the kept pieces, so
+/// lines the eraser did not touch render exactly as before (including
+/// appearances whose opacity lives inside the stream, as Apple PDFKit writes).
+fn update_markup_geometry(
+    document: &mut PdfDocument,
+    page: &PdfPage,
+    annot: &mut PdfAnnotation,
+    old: &[Quad],
+    kept: &[Quad],
+    rect: Rect,
+    space: Space,
+) -> Result<()> {
+    use std::fmt::Write as _;
+    let mut object = annot.object();
+    let required = |dict: &PdfObject, key: &str| -> Result<PdfObject> {
+        dict.get_dict(key)
+            .map_err(engine_error)?
+            .ok_or_else(|| Error::Engine(format!("text markup lacks {key}")))
+    };
+    let original = required(&object, "QuadPoints")?;
+    let appearance = object.get_dict("AP").map_err(engine_error)?;
+    let saved_source = appearance
+        .as_ref()
+        .and_then(|ap| ap.get_dict("N").ok().flatten())
+        .and_then(|normal| normal.get_dict("CoveMarkupSource").ok().flatten());
+    let source = match saved_source {
+        Some(source) => source,
+        None => {
+            // Undo can restore even an imported appearance or a PDF whose
+            // viewer originally synthesized the appearance because AP was absent.
+            let mut source = document.new_dict().map_err(engine_error)?;
+            source
+                .dict_put("QuadPoints", original.clone())
+                .map_err(engine_error)?;
+            source
+                .dict_put("Rect", required(&object, "Rect")?)
+                .map_err(engine_error)?;
+            if let Some(ap) = appearance {
+                source.dict_put("AP", ap).map_err(engine_error)?;
+            }
+            source
+        }
+    };
+    let cap_reference = required(&source, "QuadPoints")?;
+    let originals = (0..cap_reference.len().map_err(engine_error)? / 8)
+        .map(|i| pdf_quad(&cap_reference, i))
+        .collect::<Result<Vec<_>>>()?;
+    let matrix = page.ctm().map_err(engine_error)?;
+    let in_page = |q: &Quad| {
+        let point = |p: Point| space.point(mupdf::Point::new(p.x, p.y).transform(&matrix));
+        Quad {
+            ul: point(q.ul),
+            ur: point(q.ur),
+            ll: point(q.ll),
+            lr: point(q.lr),
+        }
+    };
+    let restored = originals.iter().map(in_page).eq(kept.iter().copied());
+    // The drawing the markup had before Cove first trimmed it, kept and
+    // clipped below. A later trim clips this same original to fewer pieces,
+    // which looks exactly like clipping the already-clipped drawing again,
+    // and Undo to an earlier trim gets that trim's pieces back. A normal
+    // appearance chosen by state (a dictionary, not a stream) is redrawn.
+    let normal = source
+        .get_dict("AP")
+        .map_err(engine_error)?
+        .and_then(|ap| ap.get_dict("N").ok().flatten())
+        .filter(|n| n.is_stream().unwrap_or(false));
+    // The box that original drawing is mapped into; the annotation keeps it.
+    let rect_before = required(&source, "Rect")?
+        .copy_array()
+        .map_err(engine_error)?;
+    // MuPDF may reuse an appearance stream (including one shared by another
+    // annotation). Request a new one before changing its bounding box or ink.
+    object.dict_delete("AP").map_err(engine_error)?;
+    annot
+        .set_quad_points(
+            kept.iter()
+                .map(|q| space.to_mupdf_quad(*q))
+                .collect::<Vec<_>>(),
+        )
+        .map_err(engine_error)?;
+    let date = chrono::Utc::now().format("D:%Y%m%d%H%M%SZ").to_string();
+    object
+        .dict_put("M", PdfObject::new_string(&date).map_err(engine_error)?)
+        .map_err(engine_error)?;
+    if restored {
+        // Settle MuPDF's dirty appearance before reinstating the source.
+        annot.update().map_err(engine_error)?;
+        object
+            .dict_put("QuadPoints", cap_reference)
+            .map_err(engine_error)?;
+        object
+            .dict_put("Rect", required(&source, "Rect")?)
+            .map_err(engine_error)?;
+        if let Some(ap) = source.get_dict("AP").map_err(engine_error)? {
+            object.dict_put("AP", ap).map_err(engine_error)?;
+        } else {
+            object.dict_delete("AP").map_err(engine_error)?;
+        }
+        return Ok(());
+    }
+    let mut points = required(&object, "QuadPoints")?;
+    for (index, quad) in kept.iter().enumerate() {
+        // Copy original PDF numbers for untouched quads, bypassing the round
+        // trip through the page matrix (especially important on cropped pages).
+        let original_index = old.iter().position(|q| q == quad);
+        if let Some(prior) = original_index {
+            for j in 0..8 {
+                let number = original
+                    .get_array((8 * prior + j) as i32)
+                    .map_err(engine_error)?
+                    .ok_or_else(|| Error::Engine("incomplete original quad".into()))?;
+                points
+                    .array_put((8 * index + j) as i32, number)
+                    .map_err(engine_error)?;
+            }
+        }
+    }
+    let pieces = (0..kept.len())
+        .map(|index| pdf_quad(&points, index))
+        .collect::<Result<Vec<_>>>()?;
+    // Settle MuPDF's dirty appearance; what it drew is replaced below unless
+    // the markup has nothing better to keep.
+    annot.update().map_err(engine_error)?;
+    let subtype = annot.r#type().map_err(engine_error)?;
+    let kept_appearance = match &normal {
+        Some(normal) => clipped_appearance(document, normal, &rect_before, &pieces, &originals)?,
+        None if subtype == PdfAnnotationType::Highlight => {
+            drawn_highlight(document, &object, &rect_before, &pieces)?
+        }
+        None => None,
+    };
+    if let Some(mut form) = kept_appearance {
+        // The original drawing keeps mapping to the page exactly as before:
+        // same Rect, BBox and Matrix; only a clip to the kept pieces is added.
+        form.dict_put("CoveMarkupSource", source)
+            .map_err(engine_error)?;
+        object.dict_put("Rect", rect_before).map_err(engine_error)?;
+        let mut ap = document.new_dict().map_err(engine_error)?;
+        ap.dict_put("N", form).map_err(engine_error)?;
+        return object.dict_put("AP", ap).map_err(engine_error);
+    }
+    // Only an underline, strikeout or squiggle that never had an appearance
+    // gets MuPDF's own drawing, clipped at the cut ends.
+    let mut clip = String::new();
+    let mut clip_bounds = None;
+    for piece in &pieces {
+        let q = markup_clip_quad(*piece, &originals);
+        let bounds = q.bounds();
+        clip_bounds = Some(clip_bounds.map_or(bounds, |old: Rect| old.union(&bounds)));
+        writeln!(
+            clip,
+            "{} {} m {} {} l {} {} l {} {} l h",
+            q.ul.x, q.ul.y, q.ur.x, q.ur.y, q.lr.x, q.lr.y, q.ll.x, q.ll.y
+        )
+        .unwrap();
+    }
+    // Clip the squiggle overhang only at cut ends.
+    clip.push_str("W n\n");
+    let mut form = required(&required(&object, "AP")?, "N")?;
+    let mut stream = clip.into_bytes();
+    stream.extend(form.read_stream().map_err(engine_error)?);
+    form.write_stream_buffer(&Buffer::from_bytes(&stream).map_err(engine_error)?)
+        .map_err(engine_error)?;
+    form.dict_put("CoveMarkupSource", source)
+        .map_err(engine_error)?;
+    let native = pdf_rect(page, space.rect(annot.rect().map_err(engine_error)?), space)?;
+    let core = pdf_rect(page, rect, space)?;
+    let clip = clip_bounds.ok_or_else(|| Error::Engine("no surviving markup geometry".into()))?;
+    // The annotation bounds include natural rounded ends that actually remain.
+    // Intersect the native bounds with the clip, keeping all quad corners.
+    let bounds = number_array(
+        document,
+        &[
+            native.x0.max(clip.x0).min(core.x0),
+            native.y0.max(clip.y0).min(core.y0),
+            native.x1.min(clip.x1).max(core.x1),
+            native.y1.min(clip.y1).max(core.y1),
+        ],
+    )?;
+    form.dict_put("BBox", bounds.clone())
+        .map_err(engine_error)?;
+    object.dict_put("Rect", bounds).map_err(engine_error)
+}
+
+/// A PDF affine matrix [a b c d e f], applied as x' = a x + c y + e and
+/// y' = b x + d y + f.
+type Affine = [f64; 6];
+
+const IDENTITY: Affine = [1., 0., 0., 1., 0., 0.];
+
+/// `first`, then `then`.
+fn affine_concat(first: Affine, then: Affine) -> Affine {
+    let [a, b, c, d, e, f] = first;
+    let [na, nb, nc, nd, ne, nf] = then;
+    [
+        a * na + b * nc,
+        a * nb + b * nd,
+        c * na + d * nc,
+        c * nb + d * nd,
+        e * na + f * nc + ne,
+        e * nb + f * nd + nf,
+    ]
+}
+
+fn affine_invert(m: Affine) -> Option<Affine> {
+    let [a, b, c, d, e, f] = m;
+    let det = a * d - b * c;
+    if !det.is_finite() || det.abs() < 1e-12 {
+        return None;
+    }
+    let inverse = [
+        d / det,
+        -b / det,
+        -c / det,
+        a / det,
+        (c * f - d * e) / det,
+        (b * e - a * f) / det,
+    ];
+    inverse.iter().all(|n| n.is_finite()).then_some(inverse)
+}
+
+fn affine_apply(m: Affine, x: f64, y: f64) -> (f64, f64) {
+    (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5])
+}
+
+/// The numbers in a PDF array, if it holds exactly `count` of them.
+fn pdf_numbers(array: &PdfObject, count: usize) -> Option<Vec<f64>> {
+    if array.len().ok()? != count {
+        return None;
+    }
+    (0..count)
+        .map(|i| Some(f64::from(array.get_array(i as i32).ok()??.as_float().ok()?)))
+        .collect()
+}
+
+/// A number for a content stream: plain decimal, no exponent.
+fn pdf_number(value: f64) -> String {
+    let text = format!("{value:.6}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    if text == "-0" {
+        "0".into()
+    } else {
+        text.into()
+    }
+}
+
+/// The page → appearance-space matrix for an appearance with `bbox` and
+/// `matrix` shown in `rect` (PDF 32000-1, 12.5.5): the inverse of `matrix`
+/// followed by the map from the transformed box onto `rect`.
+fn appearance_from_page(bbox: &[f64], matrix: Affine, rect: &[f64]) -> Option<Affine> {
+    let corners = [
+        (bbox[0], bbox[1]),
+        (bbox[2], bbox[1]),
+        (bbox[0], bbox[3]),
+        (bbox[2], bbox[3]),
+    ]
+    .map(|(x, y)| affine_apply(matrix, x, y));
+    let x0 = corners.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+    let y0 = corners.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+    let x1 = corners
+        .iter()
+        .map(|p| p.0)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let y1 = corners
+        .iter()
+        .map(|p| p.1)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let (rx0, ry0) = (rect[0].min(rect[2]), rect[1].min(rect[3]));
+    let (rx1, ry1) = (rect[0].max(rect[2]), rect[1].max(rect[3]));
+    if x1 - x0 <= 0. || y1 - y0 <= 0. {
+        return None;
+    }
+    let (sx, sy) = ((rx1 - rx0) / (x1 - x0), (ry1 - ry0) / (y1 - y0));
+    let fit = [sx, 0., 0., sy, rx0 - x0 * sx, ry0 - y0 * sy];
+    affine_invert(affine_concat(matrix, fit))
+}
+
+/// A new normal appearance that draws `normal` unchanged, clipped to the
+/// kept pieces (PDF page space), with the same BBox and Matrix, so the
+/// untouched lines look exactly as they did. `None` when the appearance's
+/// box cannot be mapped to the page.
+fn clipped_appearance(
+    document: &mut PdfDocument,
+    normal: &PdfObject,
+    rect: &PdfObject,
+    pieces: &[Quad],
+    originals: &[Quad],
+) -> Result<Option<PdfObject>> {
+    use std::fmt::Write as _;
+    let Some(bbox) = normal
+        .get_dict("BBox")
+        .map_err(engine_error)?
+        .and_then(|bbox| pdf_numbers(&bbox, 4))
+    else {
+        return Ok(None);
+    };
+    let matrix_object = normal.get_dict("Matrix").map_err(engine_error)?;
+    let matrix = match &matrix_object {
+        Some(matrix) => match pdf_numbers(matrix, 6) {
+            Some(m) => [m[0], m[1], m[2], m[3], m[4], m[5]],
+            None => return Ok(None),
+        },
+        None => IDENTITY,
+    };
+    let Some(rect_numbers) = pdf_numbers(rect, 4) else {
+        return Ok(None);
+    };
+    let Some(to_form) = appearance_from_page(&bbox, matrix, &rect_numbers) else {
+        return Ok(None);
+    };
+    let Some(undo_matrix) = affine_invert(matrix) else {
+        return Ok(None);
+    };
+    let mut content = String::from("q\n");
+    for piece in pieces {
+        // Natural line ends keep room for a rounded cap; cut ends are flat.
+        let q = markup_clip_quad(*piece, originals);
+        let corner = |p: Point| {
+            let (x, y) = affine_apply(to_form, f64::from(p.x), f64::from(p.y));
+            format!("{} {}", pdf_number(x), pdf_number(y))
+        };
+        writeln!(
+            content,
+            "{} m {} l {} l {} l h",
+            corner(q.ul),
+            corner(q.ur),
+            corner(q.lr),
+            corner(q.ll)
+        )
+        .unwrap();
+    }
+    content.push_str("W n\n");
+    if matrix != IDENTITY {
+        // Drawing the form applies its Matrix again; cancel it once.
+        let numbers = undo_matrix.map(pdf_number).join(" ");
+        writeln!(content, "{numbers} cm").unwrap();
+    }
+    content.push_str("/CoveOriginal Do\nQ\n");
+    // The original must be a Form XObject to be drawn with Do; many writers
+    // leave Type and Subtype implicit in an appearance stream.
+    let mut inner = normal.clone();
+    if inner.get_dict("Subtype").map_err(engine_error)?.is_none() {
+        inner
+            .dict_put("Subtype", document.new_name("Form").map_err(engine_error)?)
+            .map_err(engine_error)?;
+    }
+    let mut form = document.new_dict().map_err(engine_error)?;
+    form.dict_put("Type", document.new_name("XObject").map_err(engine_error)?)
+        .map_err(engine_error)?;
+    form.dict_put("Subtype", document.new_name("Form").map_err(engine_error)?)
+        .map_err(engine_error)?;
+    let bbox_object = required_dict(normal, "BBox")?;
+    form.dict_put("BBox", bbox_object.copy_array().map_err(engine_error)?)
+        .map_err(engine_error)?;
+    if let Some(matrix) = matrix_object {
+        form.dict_put("Matrix", matrix.copy_array().map_err(engine_error)?)
+            .map_err(engine_error)?;
+    }
+    let mut xobjects = document.new_dict().map_err(engine_error)?;
+    xobjects
+        .dict_put("CoveOriginal", normal.clone())
+        .map_err(engine_error)?;
+    let mut resources = document.new_dict().map_err(engine_error)?;
+    resources
+        .dict_put("XObject", xobjects)
+        .map_err(engine_error)?;
+    // Poppler (and viewers built on it) ignores a highlight's appearance and
+    // draws its own, fully opaque one unless the appearance's resources
+    // declare Multiply blending. Show readers the same graphics states the
+    // original declared; the original itself still sets them when drawn.
+    if let Some(states) = normal
+        .get_dict("Resources")
+        .map_err(engine_error)?
+        .and_then(|r| r.get_dict("ExtGState").ok().flatten())
+    {
+        resources
+            .dict_put("ExtGState", states)
+            .map_err(engine_error)?;
+    }
+    form.dict_put("Resources", resources)
+        .map_err(engine_error)?;
+    document
+        .add_stream(
+            &Buffer::from_bytes(content.as_bytes()).map_err(engine_error)?,
+            Some(&form),
+            false,
+        )
+        .map(Some)
+        .map_err(engine_error)
+}
+
+fn required_dict(dict: &PdfObject, key: &str) -> Result<PdfObject> {
+    dict.get_dict(key)
+        .map_err(engine_error)?
+        .ok_or_else(|| Error::Engine(format!("appearance lacks {key}")))
+}
+
+/// For a highlight that never had an appearance: each kept piece filled
+/// exactly at its quad in the annotation's colour and opacity, multiplied
+/// onto the page. `None` when the highlight has no usable colour.
+fn drawn_highlight(
+    document: &mut PdfDocument,
+    object: &PdfObject,
+    rect: &PdfObject,
+    pieces: &[Quad],
+) -> Result<Option<PdfObject>> {
+    use std::fmt::Write as _;
+    let color = object.get_dict("C").map_err(engine_error)?;
+    let components = color
+        .as_ref()
+        .and_then(|c| c.len().ok())
+        .and_then(|n| pdf_numbers(color.as_ref()?, n));
+    let paint = match components.as_deref() {
+        Some([gray]) => format!("{} g", pdf_number(*gray)),
+        Some([r, g, b]) => format!(
+            "{} {} {} rg",
+            pdf_number(*r),
+            pdf_number(*g),
+            pdf_number(*b)
+        ),
+        Some([c, m, y, k]) => format!(
+            "{} {} {} {} k",
+            pdf_number(*c),
+            pdf_number(*m),
+            pdf_number(*y),
+            pdf_number(*k)
+        ),
+        _ => return Ok(None),
+    };
+    let Some(rect_numbers) = pdf_numbers(rect, 4) else {
+        return Ok(None);
+    };
+    let opacity = object
+        .get_dict("CA")
+        .map_err(engine_error)?
+        .and_then(|ca| ca.as_float().ok())
+        .map_or(1., f64::from)
+        .clamp(0., 1.);
+    let mut content = format!("q /CoveHighlight gs {paint}\n");
+    for q in pieces {
+        let corner = |p: Point| {
+            format!(
+                "{} {}",
+                pdf_number(f64::from(p.x)),
+                pdf_number(f64::from(p.y))
+            )
+        };
+        writeln!(
+            content,
+            "{} m {} l {} l {} l h",
+            corner(q.ul),
+            corner(q.ur),
+            corner(q.lr),
+            corner(q.ll)
+        )
+        .unwrap();
+    }
+    content.push_str("f Q\n");
+    let mut state = document.new_dict().map_err(engine_error)?;
+    state
+        .dict_put(
+            "Type",
+            document.new_name("ExtGState").map_err(engine_error)?,
+        )
+        .map_err(engine_error)?;
+    state
+        .dict_put("BM", document.new_name("Multiply").map_err(engine_error)?)
+        .map_err(engine_error)?;
+    for key in ["CA", "ca"] {
+        state
+            .dict_put(
+                key,
+                document.new_real(opacity as f32).map_err(engine_error)?,
+            )
+            .map_err(engine_error)?;
+    }
+    let mut states = document.new_dict().map_err(engine_error)?;
+    states
+        .dict_put("CoveHighlight", state)
+        .map_err(engine_error)?;
+    let mut resources = document.new_dict().map_err(engine_error)?;
+    resources
+        .dict_put("ExtGState", states)
+        .map_err(engine_error)?;
+    let mut form = document.new_dict().map_err(engine_error)?;
+    form.dict_put("Type", document.new_name("XObject").map_err(engine_error)?)
+        .map_err(engine_error)?;
+    form.dict_put("Subtype", document.new_name("Form").map_err(engine_error)?)
+        .map_err(engine_error)?;
+    let bbox = [
+        rect_numbers[0],
+        rect_numbers[1],
+        rect_numbers[2],
+        rect_numbers[3],
+    ]
+    .map(|n| n as f32);
+    form.dict_put("BBox", number_array(document, &bbox)?)
+        .map_err(engine_error)?;
+    form.dict_put("Resources", resources)
+        .map_err(engine_error)?;
+    document
+        .add_stream(
+            &Buffer::from_bytes(content.as_bytes()).map_err(engine_error)?,
+            Some(&form),
+            false,
+        )
+        .map(Some)
+        .map_err(engine_error)
+}
+
 pub(crate) fn update_annotation(
     document: &mut PdfDocument,
     page: &mut PdfPage,
@@ -403,6 +970,30 @@ pub(crate) fn update_annotation(
     let points = |points: &[Point]| -> Vec<mupdf::Point> {
         points.iter().map(|point| space.to_mupdf(*point)).collect()
     };
+    if let Kind::Markup { style, quads } = &annotation.kind {
+        let original = read_annotation(&annot, annot.r#type().map_err(engine_error)?, space)?;
+        if let Kind::Markup {
+            style: old_style,
+            quads: old,
+        } = &original.kind
+            && old_style == style
+            && old != quads
+            && original.style == annotation.style
+            && original.contents == annotation.contents
+            && original.subject == annotation.subject
+            && original.author == annotation.author
+        {
+            return update_markup_geometry(
+                document,
+                page,
+                &mut annot,
+                old,
+                quads,
+                annotation.rect,
+                space,
+            );
+        }
+    }
     if let Kind::Ink(strokes) = &annotation.kind
         && annot.r#type().ok() == Some(PdfAnnotationType::Ink)
     {

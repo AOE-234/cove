@@ -101,6 +101,30 @@ impl Mark {
             Redact => bar::MarkGlyph::Redact,
         }
     }
+    /// The current setting an active tool's hover help names, if it has one.
+    fn setting(self, viewer: &PdfViewer) -> Option<String> {
+        use prev_store::settings::{CircleSize, EraserMode};
+        let edit = &viewer.edit;
+        match self {
+            Pen => Some(options::format_pt(edit.pen_style().line_width)),
+            // The style, when it is not plain highlighting ("Highlight ·
+            // Underline"); "Highlight · Highlight" would say nothing.
+            Highlight => (edit.highlight_style() != TextMarkup::Highlight)
+                .then(|| super::markup_label(edit.highlight_style()).0),
+            Eraser => (edit.tools.eraser_mode == EraserMode::Circle).then(|| {
+                match edit.tools.eraser_size {
+                    CircleSize::Small => "12 pt",
+                    CircleSize::Medium => "24 pt",
+                    CircleSize::Large => "44 pt",
+                }
+                .to_owned()
+            }),
+            Text => Some(options::format_pt(edit.text_style.font_size)),
+            Redact => Some(options::redact_swatch(edit.tools.redact_fill).1),
+            Note | Shape | Sign => None,
+        }
+    }
+
     pub(super) fn options(self) -> Option<Menu> {
         match self {
             Pen => Some(Menu::PenOptions),
@@ -225,7 +249,7 @@ impl PdfWindow {
             }
             extra = extra.push(super::super::tips::rule());
         }
-        // Quick selection tools in compact centered rows (Sketch removed per Eli Dec 6:
+        // Quick selection tools in compact centered rows (Sketch removed per the 6 Dec review:
         // Pen already handles freehand ink cleanly without redundant clutter).
         extra = extra.push(
             container(options::heading(crate::fl!("markup-more-tools"), 11.0)).padding(
@@ -483,7 +507,17 @@ impl PdfWindow {
             false,
             17.,
         );
-        row = row
+        // Wish #146 (the user: "bring back the old but keep centered" and "id
+        // still have the ... at the edge"): the tools sit centred in the
+        // window and More stays alone at the right edge. The overflow rule is
+        // 5431ed0's, so the same tools show at every width; if the centred
+        // tools would reach into the room that rule keeps for More, they slide
+        // left only as far as needed and never cover it.
+        let left = arranging::centred_start(width, fit.span());
+        let row = Row::new()
+            .align_y(Center)
+            .push(iced::widget::space().width(left - arranging::START))
+            .push(row)
             .push(iced::widget::space::horizontal())
             .push(ui::popover::popover(
                 more,
@@ -549,7 +583,7 @@ impl PdfWindow {
         if in_more && let Some(letter) = key_letter {
             face = face.push(iced::widget::space::horizontal()).push(
                 text(letter)
-                    .size(10.5)
+                    .size(bar::MENU_SHORTCUT_SIZE)
                     .style(|theme| text::Style {
                         color: Some(bar::paper_hint(theme)),
                     }),
@@ -569,10 +603,19 @@ impl PdfWindow {
         }) || legacy
             .as_ref()
             .is_some_and(|(menu, _)| self.menu == Some(*menu));
-        // Clean arrowless pills (Eli Dec 6 rule): single-click inactive selects
+        // Clean arrowless pills (design rule, 6 Dec): single-click inactive selects
         // tool; clicking active tool (or double-clicking inactive) opens options.
         let tip = if options.is_some() && selected && !in_more {
-            crate::fl!("markup-options-tip", tool = label.clone())
+            // Say the current setting and how to change it: "Pen · 2 pt ·
+            // click again for options".
+            match mark.setting(viewer) {
+                Some(setting) => crate::fl!(
+                    "markup-adjust-tip",
+                    tool = display_label.clone(),
+                    setting = setting
+                ),
+                None => crate::fl!("markup-adjust-tip-plain", tool = display_label.clone()),
+            }
         } else if let Some(letter) = key_letter {
             format!("{display_label}  {letter}")
         } else {

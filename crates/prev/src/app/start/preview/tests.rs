@@ -61,15 +61,16 @@ fn a_change_to_a_file_gives_it_another_key() {
     let later = Key::now(&path).unwrap();
     assert_eq!(later.identity.len, longer.identity.len);
     assert_ne!(later, longer);
-    // PDFs and images prev opens are tried, HEIC photos among them; SVG,
-    // Markdown and other files keep their tiles.
+    // PDFs and images prev opens are tried, HEIC photos among them, and SVG
+    // drawings (Premium pass C, C3); Markdown and other files keep their
+    // tiles.
     for (name, tried) in [
         ("photo.heic", true),
         ("photo.avif", true),
         ("anim.gif", true),
         ("scan.tiff", true),
         ("notes.md", false),
-        ("drawing.svg", false),
+        ("drawing.svg", true),
         ("untitled", false),
         ("essay.docx", false),
     ] {

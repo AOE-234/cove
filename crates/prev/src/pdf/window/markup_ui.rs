@@ -26,7 +26,7 @@ use prev_pdf::rich::RunChange;
 use prev_store::signatures::{Signature, SignatureStore};
 
 use super::{
-    Bar, Message, PdfWindow, Sidebar, State, note_folders_ui, sidebar_cards, sidebar_clear,
+    Bar, Message, PdfWindow, Sidebar, State, note_folders_ui, sidebar_cards,
 };
 use crate::dialog;
 use crate::i18n::Describe;
@@ -130,7 +130,6 @@ pub enum Menu {
     HighlightOptions,
     TextOptions,
     NoteOptions,
-    ReadingNoteOptions,
     RedactOptions,
 }
 
@@ -188,6 +187,8 @@ impl DialogText {
 }
 
 pub(super) const MARKUP_BAR_HEIGHT: f32 = 48.0;
+/// The markup bar's height over an image, for what stands in its place.
+pub const IMAGE_MARKUP_BAR_HEIGHT: f32 = MARKUP_BAR_HEIGHT;
 
 const PAD: iced::Size = iced::Size::new(460.0, 170.0);
 
@@ -354,6 +355,10 @@ fn edit(message: EditMessage) -> Message {
     Message::Edit(message)
 }
 
+/// The Notes sidebar's one utility row and the 28-point controls in it.
+pub(super) const NOTE_UTILITY_ROW: f32 = 32.0;
+pub(super) const NOTE_ACTION_SIZE: f32 = 28.0;
+
 impl PdfWindow {
     fn apply_palette_color(&mut self, palette: ColorPalette, color: Rgb) -> Task<Message> {
         let setting = match palette {
@@ -393,7 +398,7 @@ impl PdfWindow {
                     return Task::none();
                 }
                 // Clicking a tool's options chevron selects the tool and opens
-                // its options popover (Opus Spec §3.1).
+                // its options popover (design spec §3.1).
                 let target_tool = match item {
                     prev_store::settings::MarkupItem::Pen => Some(Tool::Draw),
                     prev_store::settings::MarkupItem::Eraser => Some(Tool::Eraser),
@@ -423,11 +428,6 @@ impl PdfWindow {
                     self.markup_customizing = None;
                 }
                 self.markup_bar = !self.markup_bar;
-                self.reading_note_oneshot = false;
-                #[cfg(target_os = "macos")]
-                {
-                    self.note_return_pointer = None;
-                }
                 if !self.page_tools_pinned {
                     self.menu = None;
                 }
@@ -575,13 +575,6 @@ impl PdfWindow {
                     self.laser.deactivate();
                     if let Tool::Shape(shape) = tool {
                         self.last_shape = shape;
-                    }
-                    if tool != Tool::Note {
-                        self.reading_note_oneshot = false;
-                        #[cfg(target_os = "macos")]
-                        {
-                            self.note_return_pointer = None;
-                        }
                     }
                 }
                 // Choosing from a menu closes it, except for styles, which
@@ -2092,20 +2085,21 @@ impl PdfWindow {
         if let Some(target) = self.note_drop_outside_folder() {
             rows = rows.push(target);
         }
+        // The filter and its count, once: "All Markup (2)".
         let filter_label = if self.note_filter == super::NoteFilter::All {
-            format!("All ({total_count})")
+            format!("{} ({total_count})", self.note_filter.label())
         } else {
             format!("{} ({shown_count})", self.note_filter.label())
         };
         let filter_trigger = iced::widget::button(
             row![
                 text(filter_label)
-                    .size(11.5)
+                    .size(12)
+                    .wrapping(text::Wrapping::None)
                     .font(iced::Font {
                         weight: iced::font::Weight::Medium,
                         ..ui::font::TEXT
                     }),
-                space::horizontal(),
                 bar::sf_symbol(
                     "chevron.down",
                     Icon::ExpandMore,
@@ -2115,30 +2109,17 @@ impl PdfWindow {
                     bar::SymbolTint::Hint,
                 ),
             ]
-            .width(Fill)
             .height(Fill)
             .spacing(6)
             .align_y(Center),
         )
-        .width(Fill)
-        .height(26)
+        .height(NOTE_ACTION_SIZE)
         .padding([0, 8])
         .on_press(Message::ToggleNoteFilter)
         .style(|theme, status| {
-            let s = Scheme::of(theme);
-            let bg = match status {
-                iced::widget::button::Status::Pressed => s.pressed,
-                iced::widget::button::Status::Hovered => s.hover,
-                _ => bar::field(theme),
-            };
-            iced::widget::button::Style {
-                background: Some(bg.into()),
-                text_color: bar::title(theme),
-                border: iced::border::rounded(7)
-                    .width(1.0)
-                    .color(bar::hairline(theme)),
-                ..Default::default()
-            }
+            let mut style = bar::menu_row_style(theme, status, false);
+            style.text_color = bar::title(theme);
+            style
         });
         let filter_menu = self.note_filter_open.then(|| {
             let mut menu_col = column![].spacing(2).width(196);
@@ -2185,30 +2166,98 @@ impl PdfWindow {
                 .style(bar::menu_surface)
                 .into()
         });
-        let filter_bar = container(ui::popover::popover(
-            filter_trigger,
-            filter_menu,
-            Message::ToggleNoteFilter,
-        ))
+        let filter = ui::popover::popover(filter_trigger, filter_menu, Message::ToggleNoteFilter);
+        // New Folder and Delete All live in one "…" menu at the row's end,
+        // so deleting everything is never a button in plain view.
+        let actions: Option<Element<'_, Message>> =
+            (!self.image_mode).then(|| self.note_actions_button(total_count));
+        let utility = container(
+            row![filter, space::horizontal()]
+                .push(actions.unwrap_or_else(|| space().into()))
+                .width(Fill)
+                .align_y(Center),
+        )
         .width(Fill)
+        .height(NOTE_UTILITY_ROW)
+        .align_y(Center)
         .padding(iced::Padding {
-            top: 6.0,
-            right: 12.0,
-            bottom: 2.0,
-            left: 12.0,
+            top: 4.0,
+            right: 8.0,
+            bottom: 0.0,
+            left: 6.0,
         });
         let list =
             self.sidebar_scroll(component::scroll(rows.padding(12).width(Fill)).height(Fill));
-        column![
-            sidebar_clear::header(
-                crate::fl!("markup-notes-count", count = total_count),
-                (!self.image_mode).then(|| self.note_folder_button()),
-                (!self.image_mode && total_count > 0).then_some(Message::ClearNotes)
-            ),
-            filter_bar,
-            list,
-        ]
-        .into()
+        column![utility, list].into()
+    }
+
+    /// The Notes sidebar's 28-point "…" button and its Markup Actions menu:
+    /// "New Folder…", a divider, then "Delete All…", which still asks for
+    /// confirmation before removing anything.
+    fn note_actions_button(&self, total_count: usize) -> Element<'_, Message> {
+        let open = self.note_actions_open;
+        let anchor = iced::widget::button(
+            container(bar::sf_symbol(
+                "ellipsis",
+                Icon::MoreVert,
+                13.0,
+                16,
+                false,
+                bar::SymbolTint::Ink,
+            ))
+            .center(NOTE_ACTION_SIZE),
+        )
+        .width(NOTE_ACTION_SIZE)
+        .height(NOTE_ACTION_SIZE)
+        .padding(0)
+        .on_press(Message::NoteActions(!open))
+        .style(move |theme, status| bar::menu_row_style(theme, status, open));
+        let anchor = bar::hover(anchor, crate::fl!("markup-actions"));
+        let menu = open.then(|| {
+            let item = |label: String, message: Option<Message>| -> Element<'_, Message> {
+                iced::widget::button(
+                    container(text(label).size(13).wrapping(text::Wrapping::None))
+                        .height(Fill)
+                        .align_y(Center),
+                )
+                .width(Fill)
+                .height(28)
+                .padding([0, 8])
+                .on_press_maybe(message)
+                .style(|theme, status| bar::menu_row_style(theme, status, false))
+                .into()
+            };
+            let divider = container(
+                container(space().width(Fill).height(1))
+                    .style(|t| container::Style::default().background(bar::hairline(t))),
+            )
+            .padding([4, 8]);
+            container(
+                column![
+                    item(
+                        crate::fl!("markup-actions-new-folder"),
+                        Some(Message::NewNoteFolder)
+                    ),
+                    divider,
+                    item(
+                        crate::fl!("markup-actions-delete-all"),
+                        (total_count > 0).then_some(Message::ClearNotes)
+                    ),
+                ]
+                .width(Fill),
+            )
+            .padding(6)
+            .width(Fill)
+            .style(bar::menu_surface)
+            .into()
+        });
+        bar::popover::anchored_popover(
+            anchor,
+            menu,
+            bar::popover::Placement::BelowEnd { width: 200. },
+            true,
+            Message::NoteActions(false),
+        )
     }
 
     pub(super) fn signature_dialog_view<'a>(

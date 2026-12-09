@@ -26,7 +26,7 @@ pub(super) fn label(item: Item) -> String {
     }
 }
 
-/// Markup tools are clean arrowless pills (Eli Dec 6 rule): click when active
+/// Markup tools are clean arrowless pills (design rule, 6 Dec): click when active
 /// or double-click when inactive to open options.
 pub(super) fn has_split(_item: Item) -> bool {
     false
@@ -518,7 +518,7 @@ fn static_swatch_dot(color: Rgb, chosen: bool, diameter: f32) -> Element<'static
             let la = srgb_luminance(fill);
             let lb = srgb_luminance(bg);
             let contrast = (la.max(lb) + 0.05) / (la.min(lb) + 0.05);
-            // Zero black/dark outlines on unselected color swatches (Eli Dec 6 rule).
+            // Zero black/dark outlines on unselected color swatches (design rule, 6 Dec).
             let (width, ring) = if dark && contrast < 2.2 {
                 (1.0, Color::WHITE.scale_alpha(0.50))
             } else if !dark && contrast < 1.15 {

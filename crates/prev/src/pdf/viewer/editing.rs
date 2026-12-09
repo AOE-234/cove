@@ -793,6 +793,10 @@ impl PdfViewer {
             })
     }
 
+    fn can_erase(&self, annotation: &Annotation) -> bool {
+        self.edit.image_mode || self.edit.tools.erase_highlights || !matches!(annotation.kind, Kind::Markup { .. })
+    }
+
     pub fn eraser_at(&self, x: f32, y: f32) -> Option<(usize, &Annotation)> {
         let (page, point) = self.layout.hit(x, y)?;
         self.markup
@@ -800,7 +804,9 @@ impl PdfViewer {
             .annotations
             .iter()
             .rev()
-            .filter(|annotation| !self.pending_erase(page, &annotation.id))
+            .filter(|annotation| {
+                self.can_erase(annotation) && !self.pending_erase(page, &annotation.id)
+            })
             .find(|annotation| {
                 markup::eraser_hits(
                     annotation,
@@ -847,7 +853,9 @@ impl PdfViewer {
                 data.annotations
                     .iter()
                     .filter(|note| {
-                        !self.pending_erase(page, &note.id) && markup::eraser_hits(note, a, b, slop)
+                        self.can_erase(note)
+                            && !self.pending_erase(page, &note.id)
+                            && markup::eraser_hits(note, a, b, slop)
                     })
                     .map(|note| (page, note.id.clone())),
             );
@@ -927,7 +935,7 @@ impl PdfViewer {
             }
             Tool::Note => {
                 // Clicking an existing sticky note while Note tool is active selects
-                // and opens it instead of creating a duplicate on top (Eli Dec 6 rule).
+                // and opens it instead of creating a duplicate on top (design rule, 6 Dec).
                 if let Some((page, point)) = hit {
                     let slop = markup::HIT_SLOP * self.points_per_pixel().max(1.0);
                     if let Some(existing) = self.markup.get(&page).and_then(|markup| {
@@ -1418,12 +1426,16 @@ impl PdfViewer {
                 }
                 self.dragged(self.drag_page(), original, *handle, *from, *current)
             }
-            _ => match self
-                .edit
-                .lift
-                .as_ref()
-                .and_then(|lift| lift.reshaped.clone())
-            {
+            _ => match self.edit.lift.as_ref().and_then(|lift| {
+                if let Some(circle) = &lift.circle {
+                    return circle
+                        .after
+                        .as_ref()
+                        .filter(|a| matches!(a.kind, Kind::Markup { .. }))
+                        .cloned();
+                }
+                lift.reshaped.clone()
+            }) {
                 Some(reshaped) => reshaped,
                 None => return Task::none(),
             },
@@ -1464,6 +1476,11 @@ impl PdfViewer {
             rect.x1 + margin,
             rect.y1 + margin,
         );
+        if lift.circle.is_some() {
+            // Also cover the parts that vanished, even if the outermost line
+            // was removed and the surviving annotation is much smaller.
+            wanted = lift.area;
+        }
         // Only what can be seen, and a little more for the pointer to go
         // on into: a large annotation zoomed in would otherwise render
         // and upload far more than the screen at every step.
@@ -2274,7 +2291,7 @@ impl PdfViewer {
         self.send(page, Edit::Update(after, content_after), sent)
     }
 
-    fn change_ink(
+    fn change_erased_geometry(
         &mut self,
         page: usize,
         before: Annotation,
@@ -3119,6 +3136,11 @@ impl PdfViewer {
                     return Task::none();
                 };
                 lift.drafting = false;
+                if uploaded.is_none() && lift.circle.is_some() {
+                    // The next pointer change can ask again. Do not spin if
+                    // the renderer cannot allocate this image.
+                    return Task::none();
+                }
                 if let Some(uploaded) = uploaded {
                     let render = *render;
                     lift.draft = Some(Draft {

@@ -54,6 +54,34 @@ pub(super) struct FullFit {
     pub side: f32,
     pub search_width: f32,
     pub hidden: Vec<Item>,
+    /// How far the file name, with Search beside it, moves right (or left
+    /// when negative) from where the tools would leave it, so the spaces
+    /// around the name and Search are equal.
+    pub name_shift: f32,
+    /// Clear space between the name and Search.
+    pub name_space: f32,
+}
+
+impl FullFit {
+    /// The spaces made equal for the heading's real ink (`(left, right)` in
+    /// its box, both lines).
+    pub fn even(mut self, ink: (f32, f32)) -> Self {
+        let slack = self.title_width - ink.1;
+        let (name_shift, name_space) = equal_gaps(self.gap, self.side, ink.0, slack);
+        self.name_shift = name_shift;
+        self.name_space = name_space;
+        self
+    }
+
+    /// Room left of the name, after the middle tools.
+    pub fn lead(&self) -> f32 {
+        name_lead(self.gap, self.side) + self.name_shift
+    }
+
+    /// Room right of Search, before the right-hand tools.
+    pub fn trail(&self) -> f32 {
+        self.side - self.name_shift - (self.name_space - NAME_SPACE)
+    }
 }
 
 pub(super) struct FullZones {
@@ -63,6 +91,44 @@ pub(super) struct FullZones {
     pub left_start: f32,
     pub middle_start: f32,
     pub right_start: f32,
+    /// Where the file name's box and Search start.
+    #[cfg(test)]
+    pub name_start: f32,
+    #[cfg(test)]
+    pub search_start: f32,
+}
+
+/// Room between the middle controls and the file name. The name sits
+/// `NAME_SPACE` before Search, as in the ordinary window; with this room
+/// Search and the right controls keep the places the spacing gives them.
+fn name_lead(gap: f32, side: f32) -> f32 {
+    gap + side - NAME_SPACE
+}
+
+/// The user (8 Dec): the clear space from the middle tools to the name, from the
+/// name to Search, and from Search to the right-hand tools is equal, ink to
+/// ink. The three spaces share the room the spacing leaves; Search keeps its
+/// width. `bearing` is the name's box left of its ink and `slack` the part
+/// right of it (both lines, a shortened name's real ink). Tools count their
+/// symbols, so nothing moves when a tool turns on. Returns how far the name
+/// moves and the box-to-Search space.
+fn equal_gaps(gap: f32, side: f32, bearing: f32, slack: f32) -> (f32, f32) {
+    // Each placed tool carries half a gap of margin beside its ink.
+    let lead = name_lead(gap, side);
+    let before = gap / 2. + lead + bearing;
+    let room = before + NAME_SPACE + slack + (side + gap / 2.);
+    let each = room / 3.;
+    (each - before, each - slack)
+}
+
+/// Box width left unused by the name as drawn (a shortened name ends before
+/// its box does).
+fn name_slack(name: &str, natural: f32, title_width: f32, scale: BarScale) -> f32 {
+    if natural <= title_width || name.is_empty() {
+        return 0.;
+    }
+    let size = name_size(scale);
+    (title_width - name_width(&fit_text(name, size, title_width), size)).max(0.)
 }
 
 /// Computes spacing for a fixed visible set of tools on the wide full-screen bar.
@@ -87,8 +153,9 @@ fn spacing_for_layout(
         }
     }
     // Four points at each outer edge. Every free button contributes one
-    // gap across its two hit-area margins. Complete the two margins at
-    // the heading and boxes, and put one full gap between the boxes.
+    // gap across its two hit-area margins. Complete the two margins beside
+    // the boxes, put one full gap between the boxes, and keep one for the
+    // room before the heading.
     let base_fixed = 2. * OUTER_PAD + ink + boxes + SEARCH_CAP;
     let fixed = base_fixed + 2. * SEARCH_CLEAR;
     let gap_count = (visible_count + 1) as f32 + 3.;
@@ -142,6 +209,7 @@ pub(super) fn can_expand(width: f32, natural: f32, scale: BarScale) -> bool {
 /// items hide one by one in `HIDE_ORDER` (skipping `keep_visible`) into `…`.
 pub(super) fn fit_layout(
     width: f32,
+    name: &str,
     natural: f32,
     scale: BarScale,
     layout: &FullLayout,
@@ -154,7 +222,11 @@ pub(super) fn fit_layout(
     if let Some((title_width, gap, side, search_width)) =
         spacing_for_layout(width, natural, scale, layout, &hidden)
     {
+        let (name_shift, name_space) =
+            equal_gaps(gap, side, 0., name_slack(name, natural, title_width, scale));
         return Some(FullFit {
+            name_shift,
+            name_space,
             title_width,
             gap,
             side,
@@ -168,8 +240,12 @@ pub(super) fn fit_layout(
             if let Some((title_width, gap, side, search_width)) =
                 spacing_for_layout(width, natural, scale, layout, &hidden)
             {
+                let (name_shift, name_space) =
+                    equal_gaps(gap, side, 0., name_slack(name, natural, title_width, scale));
                 return Some(FullFit {
-                    title_width,
+                    name_shift,
+                    name_space,
+                            title_width,
                     gap,
                     side,
                     search_width,
@@ -185,8 +261,12 @@ pub(super) fn fit_layout(
             if let Some((title_width, gap, side, search_width)) =
                 spacing_for_layout(width, natural, scale, layout, &hidden)
             {
+                let (name_shift, name_space) =
+                    equal_gaps(gap, side, 0., name_slack(name, natural, title_width, scale));
                 return Some(FullFit {
-                    title_width,
+                    name_shift,
+                    name_space,
+                            title_width,
                     gap,
                     side,
                     search_width,
@@ -209,7 +289,7 @@ pub(super) fn spacing(
     let standard = FullLayout::standard();
     if laser_active {
         let mut with_laser = standard.clone();
-        insert_middle_before_undo(&mut with_laser, Item::Laser);
+        insert_right_before_mark_up(&mut with_laser, Item::Laser);
         if let Some((title_width, gap, side, search_width)) =
             spacing_for_layout(width, natural, scale, &with_laser, &[])
         {
@@ -242,6 +322,17 @@ fn insert_middle_before_undo(layout: &mut FullLayout, item: Item) {
     layout.middle.insert(pos, item);
 }
 
+/// Where an active, unpinned Laser appears: on the right just before Mark up,
+/// as in the ordinary window.
+pub(super) fn insert_right_before_mark_up(layout: &mut FullLayout, item: Item) {
+    let pos = layout
+        .right
+        .iter()
+        .position(|&i| i == Item::MarkUp)
+        .unwrap_or(layout.right.len());
+    layout.right.insert(pos, item);
+}
+
 pub(super) fn place_full_zones(fit: &FullFit, layout: &FullLayout, scale: BarScale) -> FullZones {
     let place = |zone: Zone, x: &mut f32| {
         layout
@@ -267,17 +358,21 @@ pub(super) fn place_full_zones(fit: &FullFit, layout: &FullLayout, scale: BarSca
     let left_start = x;
     let left = place(Zone::Left, &mut x);
     x += fit.gap / 2.;
-    x += fit.title_width;
-    x += fit.gap;
     x += 2. * BOX_INSET + 2. * choice_width(LAYOUT, scale);
     x += fit.gap;
     x += 2. * BOX_INSET + 2. * choice_width(POINTER, scale);
     x += fit.gap / 2.;
     let middle_start = x;
     let middle = place(Zone::Middle, &mut x);
-    x += fit.side;
+    x += fit.lead();
+    #[cfg(test)]
+    let name_start = x;
+    x += fit.title_width;
+    x += fit.name_space;
+    #[cfg(test)]
+    let search_start = x;
     x += fit.search_width;
-    x += fit.side;
+    x += fit.trail();
     let right_start = x;
     let right = place(Zone::Right, &mut x);
     FullZones {
@@ -287,6 +382,10 @@ pub(super) fn place_full_zones(fit: &FullFit, layout: &FullLayout, scale: BarSca
         left_start,
         middle_start,
         right_start,
+        #[cfg(test)]
+        name_start,
+        #[cfg(test)]
+        search_start,
     }
 }
 
@@ -314,7 +413,7 @@ impl PdfWindow {
             keep_visible.push(Item::AddNote);
         }
         if need_temp_laser {
-            insert_middle_before_undo(&mut tmp, Item::Laser);
+            insert_right_before_mark_up(&mut tmp, Item::Laser);
             keep_visible.push(Item::Laser);
         }
         (tmp, keep_visible)
@@ -334,14 +433,17 @@ impl PdfWindow {
             .as_ref()
             .filter(|state| state.target == TargetBar::FullScreen);
         let (bar_layout, keep_visible) = self.full_screen_bar_effective(viewer, arranged.is_some());
-        let fit = fit_layout(width, natural, scale, &bar_layout, &keep_visible)?;
+        let fit = fit_layout(width, name, natural, scale, &bar_layout, &keep_visible)?;
+        let heading = self.heading_ink(viewer, name, page, fit.title_width);
+        let fit = fit.even((heading.left, heading.right));
         let zones = place_full_zones(&fit, &bar_layout, scale);
+        let (lead, name_space, trail) = (fit.lead(), fit.name_space, fit.trail());
         let FullFit {
             title_width,
             gap,
-            side,
             search_width,
             hidden,
+            ..
         } = fit;
         if viewer.reading_pointer.get() == ReadingPointer::Hidden {
             viewer.reading_pointer.set(ReadingPointer::Select);
@@ -451,16 +553,22 @@ impl PdfWindow {
         let row = iced::widget::row![
             render_zone(zones.left),
             space().width(gap / 2.),
-            self.reading_heading(viewer, name, page, title_width, true, inert),
-            space().width(gap),
             choices(LAYOUT),
             space().width(gap),
             choices(POINTER),
             space().width(gap / 2.),
             render_zone(zones.middle),
-            space().width(side),
-            iced::widget::opaque(self.reading_search(viewer, search_width, true, inert)),
-            space().width(side),
+            space().width(lead),
+            self.reading_heading(viewer, name, page, title_width, inert),
+            space().width(name_space),
+            iced::widget::opaque(self.reading_search(
+                viewer,
+                search_width,
+                true,
+                inert,
+                super::StatusAttach::Below,
+            )),
+            space().width(trail),
             render_zone(zones.right),
             more
         ]

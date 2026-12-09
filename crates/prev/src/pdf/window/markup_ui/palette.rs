@@ -105,7 +105,7 @@ pub(super) fn color_cell<'a>(
             let la = relative_luminance(fill);
             let lb = relative_luminance(bg);
             let contrast = (la.max(lb) + 0.05) / (la.min(lb) + 0.05);
-            // Unselected color swatches have NO black/dark outline (Eli Dec 6
+            // Unselected color swatches have NO black/dark outline (design rule, 6 Dec
             // rule). Only when a swatch would otherwise vanish into its menu
             // surface (pure-black dot on Espresso dark surface, or pure-white
             // fill on light surface) add a delicate surface-contrasting rim.

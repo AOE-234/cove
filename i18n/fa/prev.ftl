@@ -511,6 +511,7 @@ settings-animations-note = نوارها و پنل‌های لغزان، پنجر
 settings-animations-reduced = وقتی سیستم کاهش حرکت را درخواست کند، خاموش است.
 settings-recent-previews = نمایش پیش‌نمایش فایل‌های اخیر
 settings-recent-previews-note = تصویری کوچک از هر PDF یا تصویر اخیر در پنجرهٔ شروع، ساخته‌شده توسط یک کمک‌کنندهٔ جدا و محدود. در حالت خاموش، ردیف‌ها کاشی نوع خود را نشان می‌دهند و هیچ فایل اخیری خوانده نمی‌شود.
+settings-tone-light-only = Used in light mode.
 settings-corner-radius = شعاع گوشه‌ها
 settings-corner-radius-note = برای پنجره‌های گفتگو و نوار ابزار شناور.
 # $radius is a whole number of pixels.
@@ -1010,6 +1011,7 @@ app-start-kind-photos = Photos
 app-start-kind-markdown = Markdown
 app-start-type-pdf = PDF
 app-start-type-photo = Photo
+app-start-type-svg = SVG
 app-start-type-markdown = Markdown
 app-start-type-other = File
 app-start-drop-cue = Drop files anywhere to open

@@ -21,6 +21,46 @@ use crate::shortcuts::Action;
 use crate::ui::button::Kind;
 use crate::ui::{self, Icon, component};
 
+/// How long Markup may take to get a photo ready before the bar says it is
+/// preparing it. Quicker ones open without the notice flashing up.
+pub const SLOW: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// Whether `item`'s markup is on its way but not ready: its page is being
+/// made, or made and still opening.
+pub(super) fn preparing(item: &super::Item) -> bool {
+    item.markup_starting
+        || item
+            .markup
+            .as_ref()
+            .is_some_and(|markup| markup.window.viewer().is_none())
+}
+
+/// The bar shown in the markup bar's place while a photo is being prepared:
+/// a small spinner and "Preparing photo…" in the secondary text colour.
+pub(super) fn preparing_bar<'a>() -> Element<'a, Message> {
+    use crate::ui::reading as bar;
+    use iced::widget::{row, text};
+    component::secondary_toolbar(
+        iced::widget::container(
+            row![
+                crate::ui::spinner::spinner(14., bar::ink),
+                text(crate::fl!("image-markup-preparing"))
+                    .size(12)
+                    .wrapping(text::Wrapping::None)
+                    .style(|theme| text::Style {
+                        color: Some(bar::ink(theme)),
+                    }),
+            ]
+            .spacing(8)
+            .align_y(iced::Center),
+        )
+        .height(iced::Fill)
+        .padding(iced::Padding::default().left(8))
+        .align_y(iced::Center),
+        pdf_window::IMAGE_MARKUP_BAR_HEIGHT,
+    )
+}
+
 /// Wraps a markup window's message for the image window, passing on the
 /// ones the app handles.
 pub(super) fn wrap(index: usize) -> impl Fn(pdf_window::Message) -> Message + Clone {
@@ -52,6 +92,26 @@ impl ImageWindow {
                     .as_ref()
                     .is_some_and(|markup| markup.window.markup_bar_shown())
         })
+    }
+
+    /// Whether the current image's Markup is on and ready, so the Pen looks
+    /// active; while the photo is still being prepared it does not.
+    pub fn markup_ready_shown(&self) -> bool {
+        self.items.get(self.current).is_some_and(|item| {
+            !preparing(item)
+                && item
+                    .markup
+                    .as_ref()
+                    .is_some_and(|markup| markup.window.markup_bar_shown())
+        })
+    }
+
+    /// Whether the bar says the current photo is being prepared for Markup:
+    /// only once that has taken longer than [`SLOW`].
+    pub fn markup_preparing_shown(&self) -> bool {
+        self.items
+            .get(self.current)
+            .is_some_and(|item| item.markup_slow && preparing(item))
     }
 
     /// Whether the current image is shown with its markup, or will be.
@@ -123,18 +183,26 @@ impl ImageWindow {
         };
         let scale = editor::markup_scale(frame.width, frame.height);
         self.items[index].markup_starting = true;
+        self.items[index].markup_slow = false;
         self.selecting = false;
         self.selection = None;
-        Task::perform(
-            spawn(move || editor::markup_document(&frame)),
-            move |result| {
-                Message::MarkupMade(
-                    index,
-                    scale,
-                    result.unwrap_or_else(|_| Err(crate::fl!("image-markup-stopped"))),
-                )
-            },
-        )
+        Task::batch([
+            Task::perform(
+                spawn(move || editor::markup_document(&frame)),
+                move |result| {
+                    Message::MarkupMade(
+                        index,
+                        scale,
+                        result.unwrap_or_else(|_| Err(crate::fl!("image-markup-stopped"))),
+                    )
+                },
+            ),
+            // Display only: after SLOW, say the photo is being prepared if
+            // it still is. The making of the page is not changed.
+            Task::perform(spawn(|| std::thread::sleep(SLOW)), move |_| {
+                Message::MarkupSlow(index)
+            }),
+        ])
     }
 
     /// Paste on an image without markup: starts the markup and pastes

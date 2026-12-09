@@ -33,7 +33,7 @@ pub mod laser;
 pub(super) mod markup_ui;
 #[cfg(target_os = "macos")]
 pub use markup_ui::arranging::Change as MarkupArrange;
-pub use markup_ui::{ColorPalette, ColorPrefs};
+pub use markup_ui::{ColorPalette, ColorPrefs, IMAGE_MARKUP_BAR_HEIGHT};
 mod note_folders_ui;
 #[cfg(target_os = "macos")]
 mod page_editor;
@@ -258,7 +258,7 @@ impl NoteFilter {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::All => "All",
+            Self::All => "All Markup",
             Self::Highlights => "Highlights",
             Self::NotesAndText => "Notes & Text",
             Self::DrawingsAndShapes => "Drawings & Shapes",
@@ -362,18 +362,25 @@ pub enum Message {
     ),
     ToggleNoteFilter,
     SetNoteFilter(NoteFilter),
+    /// Opens or closes the Notes sidebar's Markup Actions menu.
+    NoteActions(bool),
+    /// Opens or closes the Bookmarks sidebar's Bookmark Actions menu.
+    BookmarkActions(bool),
+    /// Bookmark Actions' first row: bookmarks (or un-bookmarks) the page on
+    /// screen, exactly as the Bookmark shortcut does.
+    BookmarkThisPage,
     #[cfg(target_os = "macos")]
     ReadingShortcut(Action),
     #[cfg(target_os = "macos")]
     ChooseReadingHand,
-    /// Clicking the reading toolbar's Add Note button: activates Tool::Note
-    /// without opening Markup when off, or toggles Note Color popover when on.
+    /// The reading toolbar's Add Note button: turns the Note tool on without
+    /// opening Markup, or turns it off when it is already on.
     ReadingAddNoteButton,
-    /// Exits reading-mode Add Note and returns to the previous reading pointer.
+    /// Turns Add Note off and returns to the previous reading pointer.
     StopReadingNote,
     /// Escape pressed while editing a note card (commits or closes inline color
-    /// strip and suppresses the paired `Message::EscapeCaptured` so Hand mode
-    /// restored by one-shot Add Note is not immediately cleared).
+    /// strip, keeps Add Note on, and suppresses the paired
+    /// `Message::EscapeCaptured` so the same keypress does nothing more).
     EscapeNoteEdit,
     #[cfg(target_os = "macos")]
     ToggleNamePopover,
@@ -522,6 +529,8 @@ pub enum Message {
     ToggleFloatingBars,
     /// Opens the settings window; the app handles it.
     OpenSettings,
+    /// The More menu's Start Screen row; the app shows Start.
+    StartScreen,
     /// The toolbar's open button; the app shows the file dialog.
     Open,
     /// The toolbar's full screen and close buttons, where the window
@@ -703,13 +712,12 @@ pub struct PdfWindow {
     #[cfg(target_os = "macos")]
     markup_more_shapes_open: bool,
     laser: laser::LaserState,
-    /// One-shot reading-mode Add Note (Wish #119): returns to previous pointer
-    /// as soon as the note card closes while the Markup bar is closed.
-    reading_note_oneshot: bool,
     /// Set when an Escape keypress is handled directly by a widget binding
     /// (such as committing a note edit), so the paired `Message::EscapeCaptured`
     /// from the same physical keypress does not fire a second Escape action.
     escape_handled: bool,
+    /// The Hand that the Note tool replaced, to bring back when it is turned
+    /// off. `None` while any other tool is in use.
     #[cfg(target_os = "macos")]
     note_return_pointer: Option<super::viewer::ReadingPointer>,
     /// Most recently chosen shape for the `S` tool letter (defaults to Rectangle).
@@ -731,6 +739,10 @@ pub struct PdfWindow {
     expanded_notes: std::collections::HashSet<(usize, String)>,
     note_filter: NoteFilter,
     note_filter_open: bool,
+    /// The Notes sidebar's Markup Actions menu (New Folder…, Delete All…).
+    note_actions_open: bool,
+    /// The Bookmarks sidebar's Bookmark Actions menu.
+    bookmark_actions_open: bool,
     note_color_strip: Option<(usize, String)>,
     note_custom_picker: Option<(usize, String, crate::ui::color_picker::State)>,
     notes_current_at: Option<u64>,
@@ -1041,7 +1053,6 @@ impl PdfWindow {
             #[cfg(target_os = "macos")]
             markup_more_shapes_open: false,
             laser: laser::LaserState::default(),
-            reading_note_oneshot: false,
             escape_handled: false,
             #[cfg(target_os = "macos")]
             note_return_pointer: None,
@@ -1059,6 +1070,8 @@ impl PdfWindow {
             expanded_notes: Default::default(),
             note_filter: NoteFilter::All,
             note_filter_open: false,
+            note_actions_open: false,
+            bookmark_actions_open: false,
             note_color_strip: None,
             note_custom_picker: None,
             notes_current_at: None,
@@ -1354,6 +1367,24 @@ impl PdfWindow {
         self.customizing.is_some() || self.markup_customizing.is_some()
     }
 
+    /// True while a modal sheet, dialog, popover, or toolbar customizer owns
+    /// pointer interaction and the top bar must not initiate window moves.
+    pub fn blocks_title_bar_drag(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        let customizing_or_tips = self.is_customizing() || self.tips;
+        #[cfg(not(target_os = "macos"))]
+        let customizing_or_tips = false;
+        customizing_or_tips
+            || self.unsaved_prompt
+            || self.signature_dialog.is_some()
+            || self.redact_confirm
+            || self.export_dialog.is_some()
+            || self.laser.options_open
+            || self.name_popover.is_some()
+            || self.overflow.is_some()
+            || self.search_dropdown_shown()
+    }
+
     #[cfg(target_os = "macos")]
     pub fn can_crop(&self) -> bool {
         !self.image_mode && self.viewer().is_some_and(|v| v.edit.area.is_some())
@@ -1450,7 +1481,7 @@ impl PdfWindow {
     }
 
     pub fn laser_trail_len(&self) -> usize {
-        self.laser.trail.len()
+        self.laser.trail_len()
     }
 
     pub fn set_laser_demo_trail(&mut self, points: Vec<iced::Point>) {
@@ -2937,26 +2968,6 @@ impl PdfWindow {
             }
             self.pages_focus = false;
             self.search_focused = false;
-            // In reading-mode one-shot Add Note, clicking the page outside an
-            // open note card commits that note and returns to the reading
-            // pointer instead of immediately spawning a second stray note.
-            if self.reading_note_oneshot && !self.markup_bar && viewer.edit.text.is_some() {
-                self.reading_note_oneshot = false;
-                let commit = viewer
-                    .update(PdfMessage::Editing(EditMessage::CommitText))
-                    .map(Message::Viewer);
-                viewer.edit.tool = super::markup::Tool::Select;
-                #[cfg(target_os = "macos")]
-                if let Some(prev) = self.note_return_pointer.take() {
-                    viewer.reading_pointer.set(prev);
-                }
-                let requests = viewer.take_requests();
-                let performed: Vec<Task<Message>> = requests
-                    .into_iter()
-                    .map(|request| self.perform_request(request))
-                    .collect();
-                return Task::batch(std::iter::once(commit).chain(performed));
-            }
         }
         let is_redacted = matches!(
             &message,
@@ -2972,20 +2983,26 @@ impl PdfWindow {
         let view_before = viewer.view;
         let text_before = viewer.edit.text.is_some();
         let field_before = viewer.edit.field.as_ref().map(|field| field.field.id);
+        #[cfg(target_os = "macos")]
+        let (tool_before, pointer_before) = (viewer.edit.tool, viewer.reading_pointer.get());
         let task = viewer.update(message).map(Message::Viewer);
+        // Every tool change passes here, so the Hand that Add Note replaces is
+        // remembered once and forgotten as soon as another tool is in use.
+        #[cfg(target_os = "macos")]
+        if viewer.edit.tool != super::markup::Tool::Note {
+            self.note_return_pointer = None;
+        } else if tool_before != super::markup::Tool::Note {
+            use super::viewer::ReadingPointer;
+            self.note_return_pointer = matches!(
+                pointer_before,
+                ReadingPointer::Hand | ReadingPointer::KeyHand
+            )
+            .then_some(pointer_before);
+        }
         if self.sidebar_place == SidebarPlace::AwaitingResize
             && viewer.view.width != view_before.width
         {
             self.sidebar_place = SidebarPlace::Dirty;
-        }
-        if text_before && viewer.edit.text.is_none() && self.reading_note_oneshot && !self.markup_bar
-        {
-            self.reading_note_oneshot = false;
-            viewer.edit.tool = super::markup::Tool::Select;
-            #[cfg(target_os = "macos")]
-            if let Some(prev) = self.note_return_pointer.take() {
-                viewer.reading_pointer.set(prev);
-            }
         }
         let mut focus = Vec::new();
         if !text_before && viewer.edit.text.is_some() {
@@ -3497,7 +3514,8 @@ impl PdfWindow {
                 if self.image_mode {
                     return Task::none();
                 }
-                match event {
+                let laser_was_on = self.laser.active;
+                let task = match event {
                     laser::Event::Toggle => {
                         let next = !self.laser.active;
                         if next {
@@ -3584,37 +3602,42 @@ impl PdfWindow {
                             self.laser.size,
                         ))
                     }
-                    laser::Event::Press(pos) => {
-                        let now = std::time::Instant::now();
-                        self.laser.cursor = Some(pos);
-                        self.laser.dragging = true;
-                        self.laser.push_point(pos, now);
+                    laser::Event::Press(_) | laser::Event::Move(_)
+                    | laser::Event::Release | laser::Event::Leave => {
+                        self.laser.apply(event);
                         Task::none()
                     }
-                    laser::Event::Move(pos) => {
-                        let now = std::time::Instant::now();
-                        self.laser.cursor = Some(pos);
-                        if self.laser.dragging {
-                            self.laser.push_point(pos, now);
-                        }
-                        self.laser.prune(now);
-                        Task::none()
-                    }
-                    laser::Event::Release => {
-                        self.laser.dragging = false;
-                        Task::none()
-                    }
-                    laser::Event::Leave => {
-                        self.laser.cursor = None;
-                        self.laser.dragging = false;
-                        Task::none()
-                    }
+                };
+                // Turning the Laser on is choosing another pointer.
+                if !laser_was_on && self.laser.active {
+                    return Task::batch([task, self.end_note_tool()]);
                 }
+                task
             }
             Message::LaserPrefsChanged(_, _, _, _) => Task::none(),
             Message::ToggleNoteFilter => {
                 self.note_filter_open = !self.note_filter_open;
+                self.note_actions_open = false;
                 Task::none()
+            }
+            Message::NoteActions(open) => {
+                self.note_actions_open = open;
+                self.note_filter_open = false;
+                Task::none()
+            }
+            Message::BookmarkActions(open) => {
+                self.bookmark_actions_open = open;
+                Task::none()
+            }
+            Message::BookmarkThisPage => {
+                self.bookmark_actions_open = false;
+                match self.viewer() {
+                    Some(viewer) => {
+                        let page = viewer.current;
+                        self.toggle_bookmark(page)
+                    }
+                    None => Task::none(),
+                }
             }
             Message::SetNoteFilter(filter) => {
                 self.note_filter = filter;
@@ -3847,8 +3870,6 @@ impl PdfWindow {
                     return Task::none();
                 }
                 self.laser.deactivate();
-                self.reading_note_oneshot = false;
-                self.note_return_pointer = None;
                 let task = if tool != super::markup::Tool::Select {
                     self.update(Message::Edit(EditMessage::SetTool(
                         super::markup::Tool::Select,
@@ -3867,19 +3888,11 @@ impl PdfWindow {
                 if self.image_mode {
                     return Task::none();
                 }
-                let already_note = self
+                if self
                     .viewer()
-                    .is_some_and(|v| v.edit.tool == super::markup::Tool::Note);
-                if already_note {
-                    self.laser.options_open = false;
-                    self.close_overflow();
-                    self.color_picker = None;
-                    self.menu = if self.menu == Some(Menu::ReadingNoteOptions) {
-                        None
-                    } else {
-                        Some(Menu::ReadingNoteOptions)
-                    };
-                    Task::none()
+                    .is_some_and(|v| v.edit.tool == super::markup::Tool::Note)
+                {
+                    self.stop_reading_note()
                 } else {
                     self.activate_reading_note()
                 }
@@ -4026,12 +4039,22 @@ impl PdfWindow {
                 self.notice = Some(error);
                 Task::none()
             }
-            Message::ClearBookmarks => self.clear_bookmarks(),
-            Message::ClearNotes => self.clear_notes(),
+            Message::ClearBookmarks => {
+                self.bookmark_actions_open = false;
+                self.clear_bookmarks()
+            }
+            Message::ClearNotes => {
+                self.note_actions_open = false;
+                self.clear_notes()
+            }
             Message::ConfirmClearNotes(edits, Ok(notes)) => self.confirm_clear_notes(edits, notes),
             Message::ConfirmClearNotes(_, Err(error)) => {
                 self.notice = Some(error);
                 Task::none()
+            }
+            Message::NewNoteFolder if self.note_actions_open => {
+                self.note_actions_open = false;
+                self.handle(Message::NewNoteFolder)
             }
             Message::NewNoteFolder
             | Message::ToggleNoteFolder(_)
@@ -4355,6 +4378,7 @@ impl PdfWindow {
             }
             Message::ToggleFloatingBars
             | Message::OpenSettings
+            | Message::StartScreen
             | Message::Open
             | Message::ToggleFullscreen
             | Message::CloseWindow
@@ -4821,14 +4845,13 @@ impl PdfWindow {
                     || viewer.edit.selected.is_some()
                     || viewer.edit.tool != super::markup::Tool::Select =>
             {
-                let was_oneshot = self.reading_note_oneshot && !self.markup_bar;
-                #[cfg(target_os = "macos")]
-                let return_ptr = was_oneshot
-                    .then(|| self.note_return_pointer.take())
-                    .flatten();
-                if was_oneshot {
-                    self.reading_note_oneshot = false;
+                // With a note card open, Escape finishes only that card and
+                // Add Note stays on; the next Escape turns it off.
+                if viewer.edit.tool == super::markup::Tool::Note && self.editing_note() {
+                    return Some(self.update(Message::Edit(EditMessage::CommitText)));
                 }
+                #[cfg(target_os = "macos")]
+                let return_ptr = self.note_return_pointer.take();
                 let task = self.update(Message::Edit(EditMessage::Deselect));
                 #[cfg(target_os = "macos")]
                 if let Some(prev) = return_ptr
@@ -5028,37 +5051,36 @@ impl PdfWindow {
             .then(|| self.customize(Customize::Key(key.clone())))
     }
 
-    /// Activates reading-mode Add Note without opening the Markup bar.
-    /// Remembers the previous reading pointer (Select or Hand) so one-shot
-    /// placement returns to it cleanly as soon as the note card closes.
+    /// Turns Add Note on without opening the Markup bar. It stays on, one
+    /// note per page click, until it is turned off.
     fn activate_reading_note(&mut self) -> Task<Message> {
         self.laser.deactivate();
         self.close_overflow();
         self.menu = None;
         self.color_picker = None;
-        #[cfg(target_os = "macos")]
-        {
-            self.note_return_pointer = self.viewer().and_then(|v| {
-                let ptr = v.reading_pointer.get();
-                matches!(
-                    ptr,
-                    super::viewer::ReadingPointer::Hand | super::viewer::ReadingPointer::KeyHand
-                )
-                .then_some(ptr)
-            });
-        }
-        self.reading_note_oneshot = !self.markup_bar;
         self.viewer_update(PdfMessage::Editing(EditMessage::SetTool(
             super::markup::Tool::Note,
         )))
     }
 
-    /// Leaves reading-mode Add Note and restores the previous reading pointer.
+    /// Turns Add Note off if it is on, as when the window moves to another
+    /// document or the Laser takes over.
+    pub fn end_note_tool(&mut self) -> Task<Message> {
+        if self
+            .viewer()
+            .is_some_and(|v| v.edit.tool == super::markup::Tool::Note)
+        {
+            self.stop_reading_note()
+        } else {
+            Task::none()
+        }
+    }
+
+    /// Leaves Add Note and restores the previous reading pointer.
     fn stop_reading_note(&mut self) -> Task<Message> {
         self.close_overflow();
         self.menu = None;
         self.color_picker = None;
-        self.reading_note_oneshot = false;
         #[cfg(target_os = "macos")]
         let return_ptr = self.note_return_pointer.take();
         let task = self.viewer_update(PdfMessage::Editing(EditMessage::SetTool(
@@ -5094,23 +5116,14 @@ impl PdfWindow {
             "l" if !self.image_mode => Some(self.update(Message::Laser(laser::Event::Toggle))),
             "v" if !in_slideshow => {
                 self.laser.deactivate();
-                self.reading_note_oneshot = false;
                 #[cfg(target_os = "macos")]
-                {
-                    self.note_return_pointer = None;
-                    if let Some(viewer) = self.viewer() {
-                        viewer.release_hand();
-                    }
+                if let Some(viewer) = self.viewer() {
+                    viewer.release_hand();
                 }
                 Some(self.update(Message::Edit(EditMessage::SetTool(Tool::Select))))
             }
             "m" if !self.image_mode && !in_slideshow => {
                 self.laser.deactivate();
-                self.reading_note_oneshot = false;
-                #[cfg(target_os = "macos")]
-                {
-                    self.note_return_pointer = None;
-                }
                 let select_task = if self
                     .viewer()
                     .is_some_and(|v| v.edit.tool != Tool::Select)
@@ -5364,6 +5377,11 @@ impl PdfWindow {
         Some(self.viewer_update(message))
     }
 
+    /// The height of the reading bar at the window's top, in points.
+    pub fn top_bar_height(&self) -> f32 {
+        self.reading_bar_height()
+    }
+
     /// Whether the window shows a panel of its own on the right, which the
     /// app's assistant would otherwise share the side with.
     pub fn has_side_panel(&self) -> bool {
@@ -5394,7 +5412,7 @@ impl PdfWindow {
 
     fn view_with_inner<'a>(
         &'a self,
-        side: Option<Element<'a, Message>>,
+        mut side: Option<Element<'a, Message>>,
         mut strip: Option<Element<'a, Message>>,
     ) -> Element<'a, Message> {
         let name = self
@@ -5450,6 +5468,17 @@ impl PdfWindow {
                 let markup = self.markup_bar.then(|| self.markup_toolbar(viewer));
                 #[cfg(target_os = "macos")]
                 let markup = markup.map(|bar| self.markup_toolbar_context(bar));
+                // The Inspector sits under the reading bar, beside the page,
+                // as the left sidebar does, so the bar keeps its full width.
+                #[cfg(target_os = "macos")]
+                let inspector: Element<'_, Message> = match &self.inspector {
+                    Some(metadata) => self.inspector_view(viewer, metadata.as_ref()),
+                    None => space().into(),
+                };
+                // The Assistant goes there too, after the Inspector, as it
+                // does under the Markdown and Photo bars.
+                #[cfg(target_os = "macos")]
+                let assistant: Element<'_, Message> = side.take().unwrap_or_else(|| space().into());
                 #[cfg(target_os = "macos")]
                 let bars: Element<'_, Message> = {
                     let has_tabs = strip.is_some();
@@ -5558,7 +5587,7 @@ impl PdfWindow {
                         iced::widget::column![
                             secondary_strip,
                             container(iced::widget::stack![
-                                iced::widget::row![sidebar, reading_viewport],
+                                iced::widget::row![sidebar, reading_viewport, inspector, assistant],
                                 handle_overlay,
                             ])
                             .height(Fill)
@@ -5611,20 +5640,15 @@ impl PdfWindow {
                         self.bars_shown(),
                     )
                 };
-                // The panels on the right run the window's whole height,
-                // and the bars end where they begin. Last, so opening one
-                // leaves the canvas where it is in the widget tree.
+                // Elsewhere the panels on the right run the window's whole
+                // height, and the bars end where they begin. Last, so opening
+                // one leaves the canvas where it is in the widget tree.
                 let mut window = iced::widget::row![bars].height(Fill);
+                #[cfg(not(target_os = "macos"))]
                 if let Some(metadata) = &self.inspector {
-                    #[cfg(target_os = "macos")]
-                    let panel = ui::reading::beside_pdf_bar(self.fullscreen, || {
-                        self.inspector_view(viewer, metadata.as_ref())
-                    });
-                    #[cfg(not(target_os = "macos"))]
-                    let panel = self.inspector_view(viewer, metadata.as_ref());
-                    window = window.push(panel);
+                    window = window.push(self.inspector_view(viewer, metadata.as_ref()));
                 }
-                if let Some(side) = side {
+                if let Some(side) = side.take() {
                     window = window.push(side);
                 }
                 window.into()
@@ -6070,26 +6094,8 @@ impl PdfWindow {
         let search = &viewer.search;
         let matches = if search.query.trim().is_empty() {
             String::new()
-        } else if let Some((done, pages)) = search.ocr_scanning {
-            if search.matches.is_empty() {
-                format!("Reading scanned pages… {done} of {pages}")
-            } else {
-                let current = search.current.map_or(0, |current| current + 1);
-                let total = search.matches.len();
-                crate::fl!("pdf-search-match-more", current = current, total = total)
-            }
-        } else if search.matches.is_empty() && search.finished {
-            crate::fl!("pdf-search-not-found")
-        } else if search.matches.is_empty() {
-            crate::fl!("pdf-searching")
         } else {
-            let current = search.current.map_or(0, |current| current + 1);
-            let total = search.matches.len();
-            if search.finished {
-                crate::fl!("pdf-search-match", current = current, total = total)
-            } else {
-                crate::fl!("pdf-search-match-more", current = current, total = total)
-            }
+            reading_bar::search_status(search)
         };
         let has_matches = !search.matches.is_empty();
         let search_bar = |width: f32| {
@@ -6469,33 +6475,36 @@ impl PdfWindow {
                 ),
             ));
         }
+        let width = self.inspector_width.value;
         let content: Element<'a, Message> = if metadata.is_none() {
             ui::styled(crate::fl!("pdf-loading"), Type::BodyMedium)
                 .style(style::on_surface_variant)
                 .into()
         } else {
-            info::sections_view(vec![
-                (
+            // The file's name and folder stay on one line each, shortened
+            // in the middle, with the whole of either on hover.
+            let room = width - 2. * INSPECTOR_PAD - info::FACT_LABEL_WIDTH - info::FACT_GAP;
+            iced::widget::column![
+                info::file_facts_one_line(
                     crate::i18n::lasting(crate::fl!("pdf-inspector-file")),
-                    info::file_facts(&self.path),
+                    &self.path,
+                    room,
                 ),
-                (
-                    crate::i18n::lasting(crate::fl!("pdf-inspector-document")),
-                    document,
-                ),
-                (
-                    crate::i18n::lasting(crate::fl!("pdf-inspector-pages")),
-                    pages,
-                ),
-            ])
+                info::sections_view(vec![
+                    (
+                        crate::i18n::lasting(crate::fl!("pdf-inspector-document")),
+                        document,
+                    ),
+                    (
+                        crate::i18n::lasting(crate::fl!("pdf-inspector-pages")),
+                        pages,
+                    ),
+                ]),
+            ]
+            .spacing(6)
+            .into()
         };
-        component::side_sheet_resizable(
-            crate::i18n::lasting(crate::fl!("pdf-inspector")),
-            Message::ToggleInspector,
-            content,
-            self.inspector_width.value,
-            Message::InspectorResized,
-        )
+        inspector_sheet(content, width)
     }
 
     fn sidebar_scroll<'a>(
@@ -6736,6 +6745,67 @@ impl PdfWindow {
         };
         column![tabs, list].into()
     }
+}
+
+/// The Inspector's padding on each side of its content.
+const INSPECTOR_PAD: f32 = 24.0;
+/// The Inspector's title size, in points, set semibold.
+pub const INSPECTOR_TITLE_SIZE: f32 = 15.0;
+/// The Inspector's close button, in points on each side.
+pub const INSPECTOR_CLOSE_SIZE: f32 = 24.0;
+
+/// The PDF Inspector panel: a compact title row (15-point semibold title and
+/// a 24-point close button) over its scrolling facts, in the chrome colour,
+/// with a left edge that drags to resize it. It sits below the reading bar,
+/// beside the page, as the left sidebar does.
+fn inspector_sheet<'a>(content: Element<'a, Message>, width: f32) -> Element<'a, Message> {
+    let close = iced::widget::button(
+        container(ui::reading::sf_symbol(
+            "xmark",
+            Icon::Close,
+            12.0,
+            14,
+            false,
+            ui::reading::SymbolTint::Ink,
+        ))
+        .center(INSPECTOR_CLOSE_SIZE),
+    )
+    .width(INSPECTOR_CLOSE_SIZE)
+    .height(INSPECTOR_CLOSE_SIZE)
+    .padding(0)
+    .on_press(Message::ToggleInspector)
+    .style(|theme, status| ui::reading::menu_row_style(theme, status, false));
+    let close = ui::reading::hover(close, ui::labels::get().close);
+    let header = iced::widget::row![
+        text(crate::i18n::lasting(crate::fl!("pdf-inspector")))
+            .size(INSPECTOR_TITLE_SIZE)
+            .font(ui::reading::name_font())
+            .wrapping(text::Wrapping::None),
+        space::horizontal(),
+        close,
+    ]
+    .align_y(Center)
+    .padding(iced::Padding {
+        top: 10.0,
+        right: 12.0,
+        bottom: 4.0,
+        left: INSPECTOR_PAD,
+    });
+    let sheet = container(
+        iced::widget::column![header].push(
+            component::scroll(container(content).padding(iced::Padding {
+                top: 4.0,
+                right: INSPECTOR_PAD,
+                bottom: INSPECTOR_PAD,
+                left: INSPECTOR_PAD,
+            }))
+            .height(Fill),
+        ),
+    )
+    .width(width)
+    .height(Fill)
+    .style(style::chrome);
+    ui::enter::from_right(ui::resize::on_left_edge(sheet, Message::InspectorResized))
 }
 
 /// History buttons share the shortcuts' messages and show their current bindings.

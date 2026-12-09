@@ -8,6 +8,9 @@ pub(super) struct Tile {
     pub height: f32,
     pub radius: f32,
     pub outset: Option<iced::Padding>,
+    /// A file name's plate: drawn around the heading's ink with equal
+    /// paddings (see [`super::PLATE_X`]) instead of around its box.
+    pub ink: Option<super::HeadingInk>,
     #[cfg(target_os = "macos")]
     pub heading: Option<std::rc::Rc<std::cell::Cell<TileState>>>,
     pub tail: f32,
@@ -88,15 +91,24 @@ impl<M> Widget<M, Theme, iced::Renderer> for Tile {
         }
         let bounds = layout.bounds();
         let quad = renderer::Quad {
-            bounds: self.outset.map_or_else(
-                || Rectangle {
-                    x: bounds.center_x() - (self.width + self.tail) / 2.,
-                    y: bounds.center_y() - self.height / 2.,
-                    width: self.width,
-                    height: self.height,
-                },
-                |padding| bounds.expand(padding),
-            ),
+            bounds: if let Some(ink) = self.ink {
+                Rectangle {
+                    x: bounds.x + ink.left - super::PLATE_X,
+                    y: bounds.y + ink.cap_top - super::PLATE_Y,
+                    width: ink.right - ink.left + 2. * super::PLATE_X,
+                    height: ink.baseline - ink.cap_top + 2. * super::PLATE_Y,
+                }
+            } else {
+                self.outset.map_or_else(
+                    || Rectangle {
+                        x: bounds.center_x() - (self.width + self.tail) / 2.,
+                        y: bounds.center_y() - self.height / 2.,
+                        width: self.width,
+                        height: self.height,
+                    },
+                    |padding| bounds.expand(padding),
+                )
+            },
             border: iced::border::rounded(self.radius),
             ..Default::default()
         };

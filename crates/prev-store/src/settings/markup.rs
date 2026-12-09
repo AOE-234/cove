@@ -122,6 +122,7 @@ pub struct MarkupTools {
     #[serde(serialize_with = "serialize_color")]
     pub note_color: [u8; 3],
     pub eraser_mode: EraserMode,
+    pub erase_highlights: bool,
     pub eraser_size: CircleSize,
     pub redact_fill: RedactFill,
     pub palette_version: u8,
@@ -139,6 +140,7 @@ impl Default for MarkupTools {
             text_size: 14.0,
             note_color: CREAM_CORAL,
             eraser_mode: EraserMode::default(),
+            erase_highlights: false,
             eraser_size: CircleSize::default(),
             redact_fill: RedactFill::default(),
             palette_version: PALETTE_VERSION,
@@ -222,6 +224,7 @@ pub(super) fn lenient_markup_tools<'de, D: serde::Deserializer<'de>>(
         text_size: read_size("text-size", defaults.text_size, 6.0, 72.0),
         note_color,
         eraser_mode: choice(&table, "eraser-mode"),
+        erase_highlights: choice(&table, "erase-highlights"),
         eraser_size: choice(&table, "eraser-size"),
         redact_fill: choice(&table, "redact-fill"),
         palette_version: PALETTE_VERSION,
@@ -249,6 +252,7 @@ line-color = "#é0000"
 text-color = 7
 text-size = 100
 note-color = "#2f5FbF"
+erase-highlights = true
 eraser-mode = 7
 eraser-size = "large"
 future-option = ["ignored"]
@@ -265,6 +269,7 @@ future-option = ["ignored"]
         assert_eq!(tools.text_size, 72.0);
         assert_eq!(tools.note_color, [0x2f, 0x5f, 0xbf]);
         assert_eq!(tools.eraser_mode, EraserMode::Object);
+        assert!(tools.erase_highlights);
         assert_eq!(tools.eraser_size, CircleSize::Large);
         assert_eq!(settings.language, "fr");
         assert!(!settings.open_in_tabs);
@@ -285,6 +290,7 @@ pen-color = "#123456"
         )
         .unwrap();
         let tools = settings.markup_tools.unwrap();
+        assert!(!tools.erase_highlights);
         assert_eq!(tools.palette_version, 3);
         assert_eq!(tools.highlight_color, SUN_YELLOW);
         assert_eq!(tools.note_color, CREAM_CORAL);

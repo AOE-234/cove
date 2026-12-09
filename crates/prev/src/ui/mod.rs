@@ -4,12 +4,261 @@
 
 pub use scramble_ui::*;
 
+/// scramble-ui's styles, with Cove's own tooltip card. The names defined
+/// here take the place of the library's, so every tooltip in Cove uses them.
+pub mod style {
+    pub use scramble_ui::style::*;
+
+    use iced::widget::container;
+    use iced::{Background, Theme, border};
+
+    /// The hover-help card, in the theme's inverse colours. Light mode keeps
+    /// the library's dark card. In dark mode the library's card is a cool
+    /// slate, so Cove inverts its own warm roles instead: the dark theme's
+    /// title ink becomes the card and its surface the text (cream on
+    /// espresso in Cove's palette), well over 4.5:1.
+    pub fn tooltip(theme: &Theme) -> container::Style {
+        let scheme = scramble_ui::Scheme::of(theme);
+        if !scheme.dark {
+            return scramble_ui::style::tooltip(theme);
+        }
+        let (fill, ink) = tooltip_colors(&scheme);
+        container::Style {
+            background: Some(Background::Color(fill)),
+            text_color: Some(ink),
+            border: border::rounded(scramble_ui::shape::EXTRA_SMALL),
+            ..container::Style::default()
+        }
+    }
+
+    /// The tooltip card's fill and text colours for `scheme`.
+    pub fn tooltip_colors(scheme: &scramble_ui::Scheme) -> (iced::Color, iced::Color) {
+        if scheme.dark {
+            (scheme.on_surface, scheme.surface)
+        } else {
+            (scheme.inverse_surface, scheme.inverse_on_surface)
+        }
+    }
+}
+
+/// scramble-ui's popovers, each owning the pointer over its surface, as Cove's
+/// reading-bar popovers do, so the page beneath (an eraser or the laser) can
+/// never hide the pointer over an open menu (wish #143).
+pub mod popover {
+    pub use scramble_ui::popover::*;
+
+    use iced::Element;
+
+    /// The library's popover, owning the pointer over its surface.
+    pub fn popover<'a, Message: Clone + 'a>(
+        anchor: impl Into<Element<'a, Message>>,
+        content: Option<Element<'a, Message>>,
+        on_dismiss: Message,
+    ) -> Element<'a, Message> {
+        super::reading::popover::solid(scramble_ui::popover::popover(anchor, content, on_dismiss))
+    }
+}
+
+/// scramble-ui's components, with Cove's tooltip card in its plain tooltips.
+pub mod component {
+    pub use scramble_ui::component::*;
+
+    use iced::Element;
+    use iced::widget::{container, text, tooltip};
+    use scramble_ui::{Icon, Type, button, font};
+
+    const TOOLTIP_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
+
+    fn card<'a, Message: 'a>(label: impl text::IntoFragment<'a>) -> Element<'a, Message> {
+        container(font::styled(label, Type::BodySmall))
+            .padding([4, 8])
+            .style(super::style::tooltip)
+            .into()
+    }
+
+    /// A plain tooltip below `content`.
+    pub fn tip<'a, Message: 'a>(
+        content: impl Into<Element<'a, Message>>,
+        label: impl text::IntoFragment<'a>,
+    ) -> Element<'a, Message> {
+        if tooltips_suppressed() {
+            return content.into();
+        }
+        tooltip(content, card(label), tooltip::Position::Bottom)
+            .gap(4)
+            .delay(TOOLTIP_DELAY)
+            .into()
+    }
+
+    /// A plain tooltip above `content`, for controls over something the
+    /// tooltip would cover below, such as a bar over a text field.
+    pub fn tip_above<'a, Message: 'a>(
+        content: impl Into<Element<'a, Message>>,
+        label: impl text::IntoFragment<'a>,
+    ) -> Element<'a, Message> {
+        if tooltips_suppressed() {
+            return content.into();
+        }
+        tooltip(content, card(label), tooltip::Position::Top)
+            .gap(4)
+            .delay(TOOLTIP_DELAY)
+            .into()
+    }
+
+    /// An icon button with a tooltip naming it.
+    pub fn tool<'a, Message: Clone + 'a>(
+        glyph: Icon,
+        label: impl text::IntoFragment<'a>,
+        message: Option<Message>,
+    ) -> Element<'a, Message> {
+        tip(button::icon_button(glyph).on_press_maybe(message), label)
+    }
+
+    /// A toggle icon button with a tooltip.
+    pub fn toggle_tool<'a, Message: Clone + 'a>(
+        glyph: Icon,
+        label: impl text::IntoFragment<'a>,
+        selected: bool,
+        message: Message,
+    ) -> Element<'a, Message> {
+        tip(
+            button::icon_button(glyph)
+                .selected(selected)
+                .on_press(message),
+            label,
+        )
+    }
+
+    /// The "More" button and its menu of the tools that did not fit.
+    pub fn overflow<'a, Message: Clone + 'a>(
+        hidden: Vec<Element<'a, Message>>,
+        open: bool,
+        on_toggle: Message,
+        on_close: Message,
+    ) -> Element<'a, Message> {
+        let anchor = tip(
+            button::icon_button(Icon::MoreVert)
+                .selected(open)
+                .on_press(on_toggle),
+            scramble_ui::labels::get().more,
+        );
+        let content = open.then(|| {
+            scramble_ui::popover::surface(
+                iced::widget::column(
+                    hidden
+                        .into_iter()
+                        .map(|group| container(group).padding([4, 12]).into()),
+                )
+                .spacing(4),
+            )
+        });
+        super::reading::popover::solid(
+            scramble_ui::popover::popover(anchor, content, on_close).close_on_choice(),
+        )
+    }
+
+    /// A connected button group where each button has its own tooltip.
+    pub fn connected_with_tips<'a, Message: Clone + 'a>(
+        buttons: Vec<(button::Button<'a, Message>, Option<text::Fragment<'a>>)>,
+    ) -> Element<'a, Message> {
+        use button::Position;
+        let count = buttons.len();
+        crate::ui::dir::row(buttons.into_iter().enumerate().map(
+            |(index, (button, label))| {
+                let position = match (index, count) {
+                    (_, 1) => Position::Alone,
+                    (0, _) => Position::First,
+                    (index, count) if index + 1 == count => Position::Last,
+                    _ => Position::Middle,
+                };
+                let button = button.position(position);
+                match label {
+                    Some(label) => tip(button, label),
+                    None => button.into(),
+                }
+            },
+        ))
+        .spacing(2)
+        .align_y(iced::Center)
+        .into()
+    }
+
+    /// A tab in [`tabs`]: the library's, so callers build it the same way.
+    pub struct Tab<'a, Message> {
+        pub label: &'a str,
+        /// Shows the icon instead of the label, which becomes a tooltip.
+        pub icon: Option<Icon>,
+        pub selected: bool,
+        pub on_press: Message,
+    }
+
+    /// Primary tabs with an indicator under the selected one: the
+    /// library's tab row, laid out and drawn the same, whose icon tabs
+    /// name themselves in Cove's tooltip card rather than the library's.
+    pub fn tabs<'a, Message: Clone + 'a>(tabs: Vec<Tab<'a, Message>>) -> Element<'a, Message> {
+        use iced::widget::{rule, space};
+        use iced::{Fill, Theme};
+        use scramble_ui::button::{Kind, Shape};
+        use scramble_ui::{Scheme, icon};
+        let tabs = crate::ui::dir::row(tabs.into_iter().map(|tab| {
+            let selected = tab.selected;
+            let label: Element<'a, Message> = match tab.icon {
+                Some(glyph) if selected => icon::filled(glyph, 22).into(),
+                Some(glyph) => icon::icon(glyph, 22).into(),
+                None => font::styled(tab.label, Type::TitleSmall).into(),
+            };
+            let indicator = container(space().height(3))
+                .width(Fill)
+                .padding([0, 12])
+                .style(move |theme: &Theme| {
+                    let scheme = Scheme::of(theme);
+                    if selected {
+                        container::Style {
+                            background: Some(scheme.primary.into()),
+                            border: iced::border::rounded(iced::border::top(3)),
+                            ..Default::default()
+                        }
+                    } else {
+                        Default::default()
+                    }
+                });
+            let body = button::custom(Kind::Tab, label)
+                .shape(Shape::Flat)
+                .selected(selected)
+                .height(45.0)
+                .width(Fill)
+                .on_press(tab.on_press);
+            let body: Element<'a, Message> = match tab.icon {
+                Some(_) => tip(body, tab.label),
+                None => body.into(),
+            };
+            crate::ui::dir::column([body, indicator.into()])
+                .width(Fill)
+                .into()
+        }));
+        crate::ui::dir::column([
+            tabs.into(),
+            rule::horizontal(1).style(super::style::divider).into(),
+        ])
+        .into()
+    }
+
+    /// A connected button group, where one choice is selected.
+    pub fn connected<'a, Message: Clone + 'a>(
+        buttons: Vec<button::Button<'a, Message>>,
+    ) -> Element<'a, Message> {
+        connected_with_tips(buttons.into_iter().map(|button| (button, None)).collect())
+    }
+}
+
 pub mod bound;
 pub mod color_picker;
+pub mod drag_region;
 pub mod export;
 pub mod renew;
 pub mod selection_pill;
-pub(crate) mod text_field;
+pub mod spinner;
+pub mod text_field;
 
 use iced::Element;
 

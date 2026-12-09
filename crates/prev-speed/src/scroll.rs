@@ -26,7 +26,7 @@ use prev::pdf::layout::{self, Area};
 use prev::pdf::viewer::{PdfMessage, PdfViewer};
 use prev::pdf::window::{Message, PdfWindow};
 
-/// A full-screen window on Eli's MacBook, in points, at 2×.
+/// A full-screen window on a 16-inch MacBook Pro, in points, at 2×.
 const WINDOW: (f32, f32) = (1728.0, 1117.0);
 const DEVICE_SCALE: f32 = 2.0;
 const FRAME: Duration = Duration::from_micros(8_333);

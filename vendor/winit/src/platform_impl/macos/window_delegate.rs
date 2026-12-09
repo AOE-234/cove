@@ -1877,6 +1877,16 @@ impl WindowExtMacOS for WindowDelegate {
         self.view().link_running()
     }
 
+    fn set_title_bar_drag_regions(
+        &self,
+        draggable: bool,
+        bar_height: f32,
+        no_drag_rects: &[[f32; 4]],
+    ) {
+        self.view()
+            .set_title_bar_drag_regions(draggable, bar_height, no_drag_rects);
+    }
+
     #[inline]
     fn simple_fullscreen(&self) -> bool {
         self.ivars().is_simple_fullscreen.get()

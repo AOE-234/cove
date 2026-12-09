@@ -42,7 +42,7 @@ fn long_names_lose_their_middle_and_keep_their_extension() {
 #[test]
 fn long_folders_keep_their_last_folders() {
     load_fonts();
-    let folder = "~/Desktop/Study Projects/Course 435 - Biochemistry/Course Folder Model Files/Exam 4";
+    let folder = "~/Desktop/Study Projects/Survey 210 - Coastal Geology/Field Notebook Draft Files/Week 4";
     let short = leading_ellipsis(folder, 260.0, Type::BodySmall);
     assert!(
         ui::font::measure(&short, Type::BodySmall) <= 260.0,
@@ -50,7 +50,7 @@ fn long_folders_keep_their_last_folders() {
     );
     assert!(short.starts_with("…/"), "{short}");
     assert!(
-        short.ends_with("/Course Folder Model Files/Exam 4"),
+        short.ends_with("/Field Notebook Draft Files/Week 4"),
         "{short}"
     );
     // A last folder too wide alone keeps its end.
@@ -106,7 +106,7 @@ fn extensions_are_short_and_after_a_name() {
 fn search_needs_every_word_in_the_name_or_folder() {
     let (name, folder) = (
         "Exam 4 Study Guide.pdf",
-        "~/Desktop/Nutritional Biochemistry",
+        "~/Desktop/Biochemistry",
     );
     assert!(matches("", name, folder));
     assert!(matches("study", name, folder));
@@ -180,7 +180,7 @@ fn leading_ellipsis_one_by_one(path: &str, width: f32, style: Type) -> String {
 #[test]
 fn folder_shortening_matches_one_folder_at_a_time() {
     load_fonts();
-    let home = "~/Desktop/Study Projects/Course 435 - Biochemistry/Course Folder Model Files/Exam 4";
+    let home = "~/Desktop/Study Projects/Survey 210 - Coastal Geology/Field Notebook Draft Files/Week 4";
     for path in [
         home,
         "/Volumes/Files/Shared/Teaching/2026/Fall/Section 3/Grades",
@@ -238,8 +238,10 @@ fn files(paths: &[&str]) -> Vec<RecentFile> {
 
 #[test]
 fn window_sizes_and_grid_follow_the_available_width() {
-    assert_eq!(window_size(0), Size::new(700.0, 520.0));
-    assert_eq!(window_size(9), Size::new(780.0, 660.0));
+    // Premium pass C (C5): Start opens at 1100 by 760 points, at most 80%
+    // of the screen, whatever the count of recent files.
+    assert_eq!(window_size(0), Size::new(1100.0, 760.0));
+    assert_eq!(window_size(9), Size::new(1100.0, 760.0));
     assert_eq!(min_size(0), Some(Size::new(540.0, 460.0)));
     assert_eq!(min_size(9), Some(Size::new(600.0, 500.0)));
     for (width, columns, tile) in [(600.0, 2, 252.0), (780.0, 3, 220.0), (1100.0, 4, 239.0)] {
@@ -410,4 +412,38 @@ fn releasing_a_picture_press_after_it_becomes_a_sheet_never_opens_the_sheet() {
             assert_eq!(matches!(opened[0], Message::StartOpenPicture(..)), press_on);
         }
     }
+}
+
+/// Start names an SVG "SVG" (not "Photo") in Grid and List, still lists it
+/// under the Photos filter, and asks the helper for its picture.
+#[test]
+fn svgs_are_named_svg_listed_with_photos_and_previewed() {
+    let recent = files(&[
+        "/class/Metabolic Pathway Diagram.svg",
+        "/class/Badge.SVGZ",
+        "/class/Bench photo.jpg",
+        "/class/Exam 4.pdf",
+    ]);
+    for file in &recent[..2] {
+        assert_eq!(Kind::of(&file.path), Kind::Photo);
+        assert_eq!(Kind::of(&file.path).name_of(&file.path), "SVG");
+        assert!(is_svg(&file.path));
+        assert!(preview::worth_trying(&file.path, 40_000));
+    }
+    assert_eq!(Kind::Photo.name_of(&recent[2].path), "Photo");
+    assert!(!preview::worth_trying(
+        &recent[0].path,
+        prev::preview_helper::MOST_SVG_BYTES + 1
+    ));
+    let photos: Vec<_> = found(&recent, "", Kind::Photo)
+        .map(|file| file.path.clone())
+        .collect();
+    assert_eq!(
+        photos,
+        [
+            recent[0].path.clone(),
+            recent[1].path.clone(),
+            recent[2].path.clone()
+        ]
+    );
 }

@@ -496,7 +496,7 @@ fn property_four_rotation_geometry_roundtrip_and_bounds() {
 
 /// Property 3: Across randomized edit + external-replacement sequences, Cove
 /// NEVER overwrites a file replaced on disk by another program, while Export
-/// cleanly preserves Eli's edits.
+/// cleanly preserves the user's edits.
 #[test]
 fn property_external_file_replacement_never_overwritten() {
     isolate_stores();
@@ -557,7 +557,7 @@ fn property_external_file_replacement_never_overwritten() {
             "seed {seed:#x}: Cove overwrote an externally replaced file on Save/Close!"
         );
 
-        // Export must still recover Eli's graded PDF cleanly without touching `path`.
+        // Export must still recover the user's graded PDF cleanly without touching `path`.
         let recovered = dir.path().join("recovered-export.pdf");
         driver.export(id, &[], &recovered);
         assert!(
@@ -579,7 +579,7 @@ fn property_external_file_replacement_never_overwritten() {
             .collect();
         assert!(
             notes.iter().any(|c| c.contains(&grade_text)),
-            "seed {seed:#x}: recovery export lost Eli's grade; found {notes:?}"
+            "seed {seed:#x}: recovery export lost the user's grade; found {notes:?}"
         );
     }
 }

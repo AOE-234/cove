@@ -33,6 +33,8 @@ mod combine_ui;
 #[cfg(all(test, target_os = "macos"))]
 mod place_tests;
 #[cfg(all(test, target_os = "macos"))]
+mod premium_c_tests;
+#[cfg(all(test, target_os = "macos"))]
 mod property_tests;
 #[cfg(target_os = "macos")]
 mod preview_open;
@@ -224,6 +226,9 @@ pub struct Prev {
     checking_clicks: BTreeMap<PathBuf, preview_open::Click>,
     #[cfg(target_os = "macos")]
     checked_open: Option<preview_open::Opening>,
+    /// The size and place the next document window opens with: the Start
+    /// window it replaces, so opening a file from Start keeps the frame.
+    next_frame: Option<(Size, Option<iced::Point>)>,
     /// The files the document windows showed after the last update.
     #[cfg(target_os = "macos")]
     documents_seen: Vec<PathBuf>,
@@ -304,6 +309,9 @@ pub struct Prev {
     storage_drafts: [String; 3],
     /// Why a typed or chosen path was refused, per storage row.
     storage_errors: [Option<String>; 3],
+    /// The storage row being typed into. The others show their path,
+    /// shortened in the middle to fit, until clicked.
+    storage_editing: Option<Storage>,
     /// How the last attempt to make prev the system's default app went.
     /// Not a setting: only the system's own setting changes.
     default_app: Option<Result<default_app::Outcome, default_app::Failure>>,
@@ -511,6 +519,12 @@ struct Window {
     #[cfg(target_os = "macos")]
     share_customizer_open: bool,
     size: Size,
+    /// Where the window sits on the screen, once known (only window
+    /// geometry: a document opened from Start takes Start's place).
+    position: Option<iced::Point>,
+    /// The window took its frame from the Start window it replaced, so it
+    /// is not shrunk to fit the monitor afterwards.
+    kept_frame: bool,
     /// The height of the system title bar over the window's content.
     title_bar: f32,
 }
@@ -536,6 +550,8 @@ impl Window {
             #[cfg(target_os = "macos")]
             share_customizer_open: false,
             size,
+            position: None,
+            kept_frame: false,
             title_bar: 0.0,
         }
     }
@@ -690,6 +706,8 @@ pub enum Message {
     /// The window manager or a shortcut asked to close a window.
     CloseRequested(window::Id),
     Resized(window::Id, Size),
+    /// Where a window now sits on the screen.
+    Moved(window::Id, Option<iced::Point>),
     /// Whether a window is full screen, asked after it resizes: the window
     /// manager can change it with its own keys.
     ModeKnown(window::Id, window::Mode),
@@ -732,6 +750,10 @@ pub enum Message {
     StartKind(window::Id, start::Kind),
     StartMove(window::Id, start::Move),
     StartQuery(window::Id, String),
+    /// The filter field gained or lost keyboard focus.
+    StartSearchFocus(window::Id, bool),
+    /// The person clicked into Start's filter or pressed ⌘F for it.
+    StartSearchEngaged(window::Id),
     StartClearFilter(window::Id),
     StartHover(window::Id, PathBuf, bool),
     StartPress(window::Id, PathBuf),
@@ -838,6 +860,8 @@ pub enum Message {
     SliderReleased,
     StorageDraft(Storage, String),
     StorageApply(Storage),
+    /// A storage row's shown path was clicked: type into it.
+    StorageEdit(Storage),
     MakeDefaultApp,
     DefaultAppDone(Result<default_app::Outcome, default_app::Failure>),
     DefaultAppStatus(Option<default_app::Status>),
@@ -1075,6 +1099,7 @@ impl Prev {
             checking_clicks: Default::default(),
             #[cfg(target_os = "macos")]
             checked_open: None,
+            next_frame: None,
             #[cfg(target_os = "macos")]
             documents_seen: Vec::new(),
             tile_shares_seen: prev::pdf::tile_budget::changes(),
@@ -1116,6 +1141,7 @@ impl Prev {
             #[cfg(target_os = "macos")]
             share_wait: None,
             storage_drafts: Default::default(),
+            storage_editing: None,
             storage_errors: Default::default(),
             default_app: None,
             default_app_status: None,
@@ -2109,7 +2135,9 @@ impl Prev {
             pdf.drag_over(None);
             #[cfg(target_os = "macos")]
             pdf.cancel_customizing();
-            pdf.commit_typing()
+            let commit = pdf.commit_typing();
+            // Leaving the document turns Add Note off.
+            Task::batch([commit, pdf.end_note_tool()])
         });
         let photo = self.with_images(old, ImageWindow::settle_tab);
         let markdown = self.update_markdown(old, MarkdownWindow::leave_tab);
@@ -2246,6 +2274,15 @@ impl Prev {
         } else {
             changed
         }
+    }
+
+    /// ⌘F on Start: the person asked for the filter, so besides focusing
+    /// it and selecting its text, it shows its 2 pt ring.
+    fn find_on_start(&mut self, id: window::Id) -> Task<Message> {
+        if let Some(start) = self.start_mut(id) {
+            start.search_engaged = true;
+        }
+        self.focus_start(id, true)
     }
 
     fn focus_start(&self, id: window::Id, select_all: bool) -> Task<Message> {
@@ -2459,11 +2496,51 @@ impl Prev {
         self.open_window_with_doc(content).1
     }
 
+    /// Start Screen, from the File menu or a More menu: the same Start the
+    /// New Empty Window route opens, shown in the current window's place
+    /// (its size and position) with the document's window and tab kept
+    /// behind it. A Start window is already there.
+    fn start_screen(&mut self, doc: DocId, window_id: window::Id) -> Task<Message> {
+        if self.start_mut(window_id).is_some() {
+            return Task::none();
+        }
+        if let Some(pdf) = self.pdf_mut(doc) {
+            pdf.dismiss_overflow();
+        }
+        if let Some(markdown) = self.markdown_mut(doc) {
+            markdown.dismiss_overflow();
+        }
+        if let Some(images) = self.images_mut(doc) {
+            images.dismiss_overflow();
+        }
+        self.next_frame = self
+            .windows
+            .get(&window_id)
+            .filter(|window| !window.fullscreen)
+            .map(|window| (window.size, window.position));
+        let opened = self.new_start_window();
+        self.next_frame = None;
+        opened
+    }
+
     fn open_window_with_doc(&mut self, content: Content) -> (DocId, Task<Message>) {
         let (size, min_size) = window_sizes(&content, self.recent().len());
+        let start = matches!(content, Content::Start(_));
+        // A document opened from Start takes Start's frame, and Start Screen
+        // takes the document window's; any other new Start window opens in
+        // the middle of the screen.
+        let frame = self.next_frame.take();
+        let size = frame.map_or(size, |(kept, _)| kept);
+        let position = match frame {
+            Some((_, Some(at))) => window::Position::Specific(at),
+            _ if start => window::Position::Centered,
+            _ => window::Position::default(),
+        };
         let tab = self.new_tab(content);
         let doc = tab.id;
-        let window = Window::new(tab, size);
+        let mut window = Window::new(tab, size);
+        window.kept_frame = frame.is_some();
+        window.position = frame.and_then(|(_, at)| at);
         let platform = platform_settings();
         #[cfg(target_os = "macos")]
         let platform = PlatformSpecific {
@@ -2472,6 +2549,7 @@ impl Prev {
         };
         let (id, opened) = window::open(window::Settings {
             size,
+            position,
             min_size,
             platform_specific: platform,
             // Windows with markup that would be lost ask first.
@@ -3104,7 +3182,23 @@ impl Prev {
                     return Task::none();
                 };
                 start.query = query;
+                start.search_engaged = true;
                 start.reset_selection()
+            }
+            Message::StartSearchFocus(id, focused) => {
+                if let Some(start) = self.start_mut(id) {
+                    start.search_focused = focused;
+                    if !focused {
+                        start.search_engaged = false;
+                    }
+                }
+                Task::none()
+            }
+            Message::StartSearchEngaged(id) => {
+                if let Some(start) = self.start_mut(id) {
+                    start.search_engaged = true;
+                }
+                Task::none()
             }
             Message::StartOpenSelected(id, query, kind, target) => {
                 let Some(window) = self.windows.get(&id).filter(|w| !w.settings_open) else {
@@ -3449,7 +3543,7 @@ impl Prev {
                 match (target, action) {
                     (Some(id), action) => self.shortcut(id, action),
                     (None, Action::Quit) => self.quit_when_saved(),
-                    (None, Action::NewWindow) => self.new_start_window(),
+                    (None, Action::NewWindow | Action::StartScreen) => self.new_start_window(),
                     (None, Action::Settings) => {
                         let opened = self.new_start_window();
                         let settings = self
@@ -3579,13 +3673,32 @@ impl Prev {
                     .map(move |surface| Message::SurfaceKnown(id, surface)),
                     window::scale_factor(id).map(move |scale| Message::ScaleFactor(id, scale)),
                     fit_to_monitor(id),
+                    window::position(id).map(move |at| Message::Moved(id, at)),
                 ])
             }
+            Message::Moved(id, at) => {
+                if let Some(window) = self.windows.get_mut(&id)
+                    && at.is_some()
+                {
+                    window.position = at;
+                }
+                Task::none()
+            }
             Message::MonitorSize(id, Some(monitor)) => {
-                // Room for the taskbar and window borders.
-                let room = Size::new(monitor.width * 0.9, monitor.height * 0.85);
                 let Some(window) = self.windows.get(&id) else {
                     return Task::none();
+                };
+                // A window that took the frame of the Start window it
+                // replaced keeps it, even when that filled the screen.
+                if window.kept_frame {
+                    return Task::none();
+                }
+                // Room for the taskbar and window borders; Start takes at
+                // most 80% of the screen.
+                let room = if matches!(window.active_tab().content, Content::Start(_)) {
+                    Size::new(monitor.width * 0.8, monitor.height * 0.8)
+                } else {
+                    Size::new(monitor.width * 0.9, monitor.height * 0.85)
                 };
                 if window.size.width <= room.width && window.size.height <= room.height {
                     return Task::none();
@@ -3627,6 +3740,11 @@ impl Prev {
             | Message::Image(id, image_window::Message::OpenSettings)
             | Message::Markdown(id, markdown::Message::OpenSettings) => {
                 self.perform(id, Action::Settings)
+            }
+            Message::Pdf(id, pdf_window::Message::StartScreen)
+            | Message::Image(id, image_window::Message::StartScreen)
+            | Message::Markdown(id, markdown::Message::StartScreen) => {
+                self.perform(id, Action::StartScreen)
             }
             Message::Pdf(id, pdf_window::Message::Open)
             | Message::Image(id, image_window::Message::Open)
@@ -3877,7 +3995,8 @@ impl Prev {
                     && pdf.share_available()
                 {
                     pdf.dismiss_overflow();
-                    prev::menu_macos::present_share_menu(surface);
+                    let bar = pdf.top_bar_height();
+                    prev::menu_macos::present_share_menu(surface, Some(bar));
                 }
                 Task::none()
             }
@@ -4536,6 +4655,10 @@ impl Prev {
                 self.set_storage(storage, typed);
                 Task::none()
             }
+            Message::StorageEdit(storage) => {
+                self.storage_editing = Some(storage);
+                iced::widget::operation::focus(settings_view::storage_input_id(storage))
+            }
             Message::StorageChoose(storage) => {
                 let path = storage.path(&self.settings);
                 let current = match storage {
@@ -4634,6 +4757,7 @@ impl Prev {
                 if let Some(window) = self.windows.get_mut(&id) {
                     window.settings_open = false;
                 }
+                self.storage_editing = None;
                 self.focus_start(id, false)
             }
             Message::Pointer(id, inside) => {
@@ -5629,7 +5753,7 @@ impl Prev {
             return None;
         }
         if shortcuts::lookup(key, modifiers) == Some(Action::Find) {
-            return Some(self.focus_start(id, true));
+            return Some(self.find_on_start(id));
         }
         if !modifiers.is_empty() {
             return None;
@@ -5714,7 +5838,7 @@ impl Prev {
         if action.switches_tabs()
             || matches!(
                 action,
-                Action::NewWindow | Action::NewTab | Action::CloseWholeWindow
+                Action::NewWindow | Action::NewTab | Action::StartScreen | Action::CloseWholeWindow
             )
         {
             return self.perform(id, action);
@@ -5782,7 +5906,7 @@ impl Prev {
         if self.start_mut(window).is_some() {
             match action {
                 Action::Escape => return self.start_escape(window),
-                Action::Find => return self.focus_start(window, true),
+                Action::Find => return self.find_on_start(window),
                 _ => {}
             }
         }
@@ -5825,6 +5949,7 @@ impl Prev {
             }
             Action::CombineFiles => self.open_combine_dialog(window_id),
             Action::NewWindow => self.new_start_window(),
+            Action::StartScreen => self.start_screen(id, window_id),
             Action::CloseWindow => self.begin_tab_close(id, false),
             Action::CloseWholeWindow => self.begin_close(window_id, None),
             Action::NextTab | Action::PreviousTab | Action::SelectTab(_) => {
@@ -6170,7 +6295,10 @@ impl Prev {
                 && let Some(surface) = window.surface
                 && window.active_tab().content.share_path(false).is_some()
             {
-                prev::menu_macos::present_share_menu(surface);
+                prev::menu_macos::present_share_menu(
+                    surface,
+                    Some(prev::title_bar_macos::PDF_BAR_HEIGHT),
+                );
             }
         }
         Task::none()
@@ -6330,6 +6458,7 @@ impl Prev {
                 (Event::Window(window::Event::Resized(size)), _) => {
                     Some(Message::Resized(id, size))
                 }
+                (Event::Window(window::Event::Moved(at)), _) => Some(Message::Moved(id, Some(at))),
                 (Event::Window(window::Event::FileDropped(path)), _) => {
                     Some(Message::FileDropped(id, path))
                 }
@@ -6371,9 +6500,8 @@ impl Prev {
             }
             Content::Start(_) => prev_frame_timing::remove(id),
         }
-        // The assistant goes in the window's side, its whole height beside
-        // the bars, where the inspector goes; the window carries its
-        // messages back.
+        // The assistant goes in the window's side, under its bars, where
+        // the inspector goes; the window carries its messages back.
         let side = move || {
             self.panel_view(doc)
                 .map(|panel| panel.map(prev::ui::Outside::new))
@@ -6441,12 +6569,7 @@ impl Prev {
                 with_close(id, self.start_view(id, start))
             }
             Content::Document(Document { pdf: Some(pdf), .. }) => {
-                #[cfg(target_os = "macos")]
-                let panel =
-                    tab.assistant.as_ref().filter(|panel| panel.open).map(|_| {
-                        ui::reading::beside_pdf_bar(window.fullscreen, move || side().into())
-                    });
-                #[cfg(not(target_os = "macos"))]
+                // Under the reading bar on the Mac, beside the Inspector.
                 let panel = side();
                 pdf.view_with(
                     panel.map(|panel| panel.map(pdf_window::Message::Side)),
@@ -6558,11 +6681,40 @@ impl Prev {
             body,
         );
         let prompt = self.agent_prompt(id);
-        let body = ui::bound::Bound::new((), body).block_keyboard(
-            window.settings_open || share_customizer_open || combine_open || prompt.is_some(),
-        );
+        let modal_open =
+            window.settings_open || share_customizer_open || combine_open || prompt.is_some();
+        let content_blocks_drag = match &window.active_tab().content {
+            Content::Document(Document { pdf: Some(pdf), .. }) => pdf.blocks_title_bar_drag(),
+            Content::Document(Document {
+                images: Some(images),
+                ..
+            }) => images.blocks_title_bar_drag(),
+            Content::Document(Document {
+                markdown: Some(markdown),
+                ..
+            }) => markdown.blocks_title_bar_drag(),
+            _ => false,
+        };
+        let bar_height = if integrated {
+            #[cfg(target_os = "macos")]
+            {
+                prev::title_bar_macos::PDF_BAR_HEIGHT
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                54.0
+            }
+        } else {
+            window.title_bar.max(0.0)
+        };
+        let bar_draggable = cfg!(target_os = "macos")
+            && bar_height > 0.0
+            && !window.fullscreen
+            && !modal_open
+            && !content_blocks_drag;
+        let body = ui::bound::Bound::new((), body).block_keyboard(modal_open);
         let prompt = prompt.unwrap_or_else(full);
-        ui::smooth::smooth(stack![
+        let root = ui::smooth::smooth(stack![
             Element::from(body),
             notice,
             drop,
@@ -6570,7 +6722,8 @@ impl Prev {
             share_customizer,
             combine_layer,
             prompt
-        ])
+        ]);
+        ui::drag_region::scope(bar_draggable, bar_height, root)
     }
 
     fn document_keyboard_available(&self, doc: DocId) -> bool {
@@ -6613,6 +6766,7 @@ impl Prev {
         prev_store::paths::set_locations(self.settings.locations());
         self.save_settings();
         self.storage_errors[storage.index()] = None;
+        self.storage_editing = None;
         self.reset_storage_drafts();
     }
 
@@ -6623,19 +6777,24 @@ impl Prev {
         for storage in Storage::ALL {
             let draft = &self.storage_drafts[storage.index()];
             let changed = *draft != shown_path(storage.path(&self.settings));
-            let mut entry = prev::line![
-                container(component::text_field(
-                    storage.label(),
-                    draft,
-                    Backdrop::ContainerHigh,
-                    move |input| {
-                        input
-                            .on_input(move |text| Message::StorageDraft(storage, text))
-                            .on_submit(Message::StorageApply(storage))
-                    },
-                ))
-                .width(Fill),
-            ]
+            // A path being typed, changed or refused stays a text field; any
+            // other shows the whole path when it fits, else shortened in the
+            // middle ("~/Library/…/prev-dev/signatures"), never cut mid-letter
+            // at its end, with the full path on hover. A click types into it.
+            let typing = changed
+                || self.storage_editing == Some(storage)
+                || self.storage_errors[storage.index()].is_some();
+            let field: Element<'_, Message> = if typing {
+                component::text_field(storage.label(), draft, Backdrop::ContainerHigh, move |input| {
+                    input
+                        .id(settings_view::storage_input_id(storage))
+                        .on_input(move |text| Message::StorageDraft(storage, text))
+                        .on_submit(Message::StorageApply(storage))
+                })
+            } else {
+                settings_view::shown_storage_path(storage.label(), draft.clone(), storage)
+            };
+            let mut entry = prev::line![container(field).width(Fill),]
             .spacing(8)
             .align_y(Center);
             if changed {
@@ -6696,11 +6855,12 @@ impl Prev {
             .find(|choice| choice.tag == self.settings.language)
             .unwrap_or(&choices[0])
             .clone();
-        ui::dropdown::pick(choices, Some(selected), |choice: LanguageChoice| {
-            Message::LanguageSelected(choice.tag)
-        })
-        .width(Fill)
-        .into()
+        settings_view::edged_popup(
+            ui::dropdown::pick(choices, Some(selected), |choice: LanguageChoice| {
+                Message::LanguageSelected(choice.tag)
+            })
+            .width(Fill),
+        )
     }
 
     /// The language typed into text fields: the keyboard layout's, or one
@@ -6719,11 +6879,12 @@ impl Prev {
             .find(|choice| choice.tag == self.settings.input_language)
             .unwrap_or(&choices[0])
             .clone();
-        ui::dropdown::pick(choices, Some(selected), |choice: LanguageChoice| {
-            Message::InputLanguageSelected(choice.tag)
-        })
-        .width(Fill)
-        .into()
+        settings_view::edged_popup(
+            ui::dropdown::pick(choices, Some(selected), |choice: LanguageChoice| {
+                Message::InputLanguageSelected(choice.tag)
+            })
+            .width(Fill),
+        )
     }
 
     /// Sets the side empty text fields start on: the chosen input
@@ -6812,6 +6973,10 @@ impl Prev {
     /// The switches that make prev ask before an agent's tool of each
     /// kind runs.
     fn ask_before_view(&self) -> Element<'_, Message> {
+        // With outside control off, nothing asks: the switches show dimmed
+        // and cannot be changed, and keep their stored values for when it
+        // is turned on again.
+        let enabled = self.settings.outside_control;
         let mut rows = column![ui::aligned(
             ui::styled(prev::fl!("settings-ask-before-note"), Type::BodyMedium)
                 .style(style::on_surface_variant)
@@ -6830,9 +6995,16 @@ impl Prev {
             };
             rows = rows.push(
                 row![
-                    container(ui::styled(label, Type::BodyLarge)).width(Fill),
+                    container(ui::styled(label, Type::BodyLarge).style(move |theme| {
+                        iced::widget::text::Style {
+                            color: (!enabled).then(|| ui::Scheme::of(theme).disabled),
+                        }
+                    }))
+                    .width(Fill),
                     toggler(kind.asks(&self.settings.ask_before))
-                        .on_toggle(move |asks| Message::AskBeforeToggled(kind, asks))
+                        .on_toggle_maybe(
+                            enabled.then_some(move |asks| Message::AskBeforeToggled(kind, asks)),
+                        )
                         .size(28)
                         .style(style::switch),
                 ]
@@ -7087,7 +7259,7 @@ fn accent_swatch<'a>(
     selected: bool,
     replace_target: bool,
 ) -> Element<'a, Message> {
-    // Zero dark outline on unselected accent swatches (Eli Dec 6 rule);
+    // Zero dark outline on unselected accent swatches (design rule, 6 Dec);
     // crisp outer selection ring appears ONLY on the selected or target slot.
     let dot = container(space().width(20).height(20)).style(move |_theme: &Theme| {
         iced::widget::container::Style {

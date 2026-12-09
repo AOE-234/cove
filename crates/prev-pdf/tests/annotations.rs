@@ -833,7 +833,7 @@ fn sticky_note_keeps_standard_fields_and_a_fourteen_point_vector_appearance() {
         Kind::Note,
         Rect::new(70.0, 100.0, 90.0, 120.0),
     );
-    note.author = Some("Eli".into());
+    note.author = Some("Reader".into());
     note.style.color = Some(Rgb::CREAM_CORAL);
     note.contents = "First version".into();
     document.add_annotation(0, &note, None).unwrap();
@@ -871,7 +871,7 @@ fn sticky_note_keeps_standard_fields_and_a_fourteen_point_vector_appearance() {
             .unwrap();
         let obj = annot.object();
         assert_eq!(field(&obj, "Subtype").as_name().unwrap(), b"Text");
-        assert_eq!(field(&obj, "T").as_string().unwrap(), "Eli");
+        assert_eq!(field(&obj, "T").as_string().unwrap(), "Reader");
         assert_eq!(field(&obj, "Contents").as_string().unwrap(), contents);
         let form = field(&field(&obj, "AP"), "N");
         assert_eq!(field(&form, "Subtype").as_name().unwrap(), b"Form");

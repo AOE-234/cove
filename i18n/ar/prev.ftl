@@ -543,6 +543,7 @@ settings-animations-note = أشرطة ولوحات منزلقة، ومربعات
 settings-animations-reduced = متوقفة عندما يطلب النظام تقليل الحركة.
 settings-recent-previews = عرض معاينات الملفات الأخيرة
 settings-recent-previews-note = صورة صغيرة لكل ملف PDF أو صورة حديثة في نافذة البدء، يصنعها مساعد منفصل ومقيَّد. عند الإيقاف، تعرض الصفوف مربع نوعها ولا يُقرأ أي ملف حديث.
+settings-tone-light-only = Used in light mode.
 settings-corner-radius = نصف قطر الزوايا
 settings-corner-radius-note = لمربعات الحوار وشريط الأدوات العائم.
 # $radius is a whole number of pixels.
@@ -1048,6 +1049,7 @@ app-start-kind-photos = Photos
 app-start-kind-markdown = Markdown
 app-start-type-pdf = PDF
 app-start-type-photo = Photo
+app-start-type-svg = SVG
 app-start-type-markdown = Markdown
 app-start-type-other = File
 app-start-drop-cue = Drop files anywhere to open
