@@ -78,15 +78,99 @@ pub fn cta_ink(theme: &Theme) -> Color {
 pub fn selection_fill(theme: &Theme) -> Color {
     crate::ui::Scheme::of(theme).selection
 }
+/// Find's mark behind text in Markdown: warm sunlit honey for every
+/// match and Cove coral-peach for the current one, matching Cove's warm palette
+/// while staying strong enough to spot at a glance in light and dark.
 pub fn search_match(theme: &Theme, current: bool) -> Color {
     if current {
-        tone(theme, 0xf0cb69, 0x7c5f24)
+        tone(theme, 0xf7b199, 0x993b24)
     } else {
-        tone(theme, 0xf5e5b8, 0x4c3f23)
+        tone(theme, 0xfde09a, 0x694a14)
     }
 }
 pub fn search_match_ink(theme: &Theme) -> Color {
     tone(theme, 0x1c1e21, 0xffffff)
+}
+/// The crisp terracotta/coral ring around the current match in Markdown, at
+/// least 3:1 against the page in light and dark.
+pub fn search_match_ring(theme: &Theme) -> Color {
+    tone(theme, 0xb83a1d, 0xff8c69)
+}
+
+/// How Find marks matches on a PDF page. The marks lie over the
+/// page picture, so they are see-through tints that read on white, warm or
+/// dark pages and leave the words legible: warm sunlit honey for every match,
+/// and for the current one vibrant Cove coral with a crisp terracotta ring
+/// and soft glow that draws in when it becomes current.
+pub mod find_marks {
+    use std::time::{Duration, Instant};
+
+    use iced::{Color, Rectangle};
+
+    /// Every match: warm sunlit honey (#F5A524) at 44% — strong enough to pick
+    /// out quickly on dense white pages while harmonizing with Cove coral.
+    pub const MATCH: Color = Color::from_rgba(245.0 / 255.0, 165.0 / 255.0, 36.0 / 255.0, 0.44);
+    /// The current match: vibrant Cove coral (#E04F2E) at 46%.
+    pub const CURRENT: Color = Color::from_rgba(224.0 / 255.0, 79.0 / 255.0, 46.0 / 255.0, 0.46);
+    /// Its ring: deep Cove terracotta (#B83A1D) at 95%, 1.5 pixels wide,
+    /// drawn outside the matched glyph box so it never cuts into the letters
+    /// themselves, at least 3:1 against both white and black pages.
+    pub const RING: Color = Color::from_rgba(184.0 / 255.0, 58.0 / 255.0, 29.0 / 255.0, 0.95);
+    pub const RING_WIDTH: f32 = 1.5;
+    /// Its glow: Cove coral at 38%, blurred 10 pixels.
+    pub const GLOW: Color = Color::from_rgba(224.0 / 255.0, 79.0 / 255.0, 46.0 / 255.0, 0.38);
+    pub const GLOW_BLUR: f32 = 10.0;
+    /// How far outside its place the ring starts when a match becomes
+    /// current, and how long it takes to settle.
+    pub const FOCUS_REACH: f32 = 6.0;
+    pub const FOCUS_TIME: Duration = Duration::from_millis(320);
+
+    /// The mark around a line of matched text `line` (screen pixels): a tiny
+    /// half-pixel horizontal cushion so the box never cuts into its own
+    /// letters while staying clear of neighboring letters, flush
+    /// vertically, with gently rounded corners.
+    pub fn mark(line: Rectangle) -> (Rectangle, f32) {
+        let pad_x = (line.width * 0.04).clamp(0.25, 0.75);
+        let bounds = Rectangle {
+            x: line.x - pad_x,
+            y: line.y,
+            width: line.width + 2.0 * pad_x,
+            height: line.height,
+        };
+        let radius = (bounds.height * 0.20).min(bounds.width * 0.35).clamp(2.0, 5.0);
+        (bounds, radius)
+    }
+
+    /// The settled bounds and corner radius for the current match's outer
+    /// ring: sits outside `bounds` by `RING_WIDTH` (plus any focus-in reach)
+    /// so the inward-drawn border frames the matched word without ever
+    /// cutting into its letters.
+    pub fn ring_bounds(bounds: Rectangle, radius: f32, reach: f32) -> (Rectangle, f32) {
+        let outset = RING_WIDTH + reach;
+        (bounds.expand(outset), radius + outset)
+    }
+
+    /// How far the current match's focus has come, from 0 to 1, eased
+    /// out: quick at first, settling gently. Always 1 when motion is
+    /// reduced.
+    pub fn focus(since: Option<Instant>, now: Instant, reduced: bool) -> f32 {
+        let Some(since) = since.filter(|_| !reduced) else {
+            return 1.0;
+        };
+        let t = (now.saturating_duration_since(since).as_secs_f32() / FOCUS_TIME.as_secs_f32())
+            .clamp(0.0, 1.0);
+        1.0 - (1.0 - t).powi(3)
+    }
+
+    /// `a` blended towards `b` by `t`.
+    pub fn mix(a: Color, b: Color, t: f32) -> Color {
+        Color {
+            r: a.r + (b.r - a.r) * t,
+            g: a.g + (b.g - a.g) * t,
+            b: a.b + (b.b - a.b) * t,
+            a: a.a + (b.a - a.a) * t,
+        }
+    }
 }
 /// Search's faint one-point outline: neutral ink at 14% in light and 18% in dark.
 pub fn search_outline(theme: &Theme) -> Color {
@@ -1144,6 +1228,60 @@ pub fn tip_at<'a, M: 'a>(
         .into()
 }
 
+/// How strongly the quieter second line of a hover card shows: the card's
+/// own text colour at this opacity, which keeps it above 4.5:1 on the
+/// card in light and dark alike (see `tab_hint_line_is_quieter_but_readable`).
+pub const TIP_HINT_ALPHA: f32 = 0.7;
+
+/// The colour of a hover card's quieter second line.
+pub fn tip_hint(theme: &Theme) -> Color {
+    crate::ui::style::tooltip_colors(&crate::ui::Scheme::of(theme))
+        .1
+        .scale_alpha(TIP_HINT_ALPHA)
+}
+
+/// The hover card with a second, quieter line under its label, as a tab
+/// shows its full name and what dragging it does.
+pub fn tip_card_with_hint<'a, M: 'a>(
+    label: impl text::IntoFragment<'a>,
+    hint: impl text::IntoFragment<'a>,
+) -> Element<'a, M> {
+    container(
+        iced::widget::column![
+            crate::ui::font::styled(label, crate::ui::Type::BodySmall),
+            crate::ui::font::styled(hint, crate::ui::Type::BodySmall).style(|theme| {
+                iced::widget::text::Style {
+                    color: Some(tip_hint(theme)),
+                }
+            }),
+        ]
+        .spacing(2),
+    )
+    .padding([4, 8])
+    .style(crate::ui::style::tooltip)
+    .into()
+}
+
+/// Hover help below `control` in that two-line card.
+pub fn hover_with_hint<'a, M: 'a>(
+    control: impl Into<Element<'a, M>>,
+    label: impl text::IntoFragment<'a>,
+    hint: impl text::IntoFragment<'a>,
+) -> Element<'a, M> {
+    if crate::ui::component::tooltips_suppressed() {
+        return control.into();
+    }
+    tooltip(
+        control,
+        tip_card_with_hint(label, hint),
+        tooltip::Position::Bottom,
+    )
+    .padding(TIP_MARGIN)
+    .gap(TIP_GAP - TIP_MARGIN)
+    .delay(TIP_DELAY)
+    .into()
+}
+
 /// Hover help below `control`.
 pub fn hover<'a, M: 'a>(
     control: impl Into<Element<'a, M>>,
@@ -1797,17 +1935,21 @@ pub fn document_search<'a, M: Clone + 'a>(
     }
 }
 
+/// The height of a window's tab row, drawn right under the bar.
+pub const TAB_ROW_HEIGHT: f32 = 32.;
+
 /// Shortens a filename while keeping a steady suffix and its extension.
 pub fn fit_name(content: &str, fits: impl FnMut(&str) -> bool) -> String {
-    fit_filename(content, fits, false)
+    fit_filename(content, fits)
 }
 
-/// Narrow pills give the complete filename suffix priority over the head.
+/// A tab's name, shortened as a title is: its first letter
+/// stays, so tabs of similar files still say which is which.
 pub fn fit_tab_name(content: &str, fits: impl FnMut(&str) -> bool) -> String {
-    fit_filename(content, fits, true)
+    fit_filename(content, fits)
 }
 
-fn fit_filename(content: &str, mut fits: impl FnMut(&str) -> bool, suffix_first: bool) -> String {
+fn fit_filename(content: &str, mut fits: impl FnMut(&str) -> bool) -> String {
     use unicode_segmentation::UnicodeSegmentation;
 
     if fits(content) {
@@ -1849,11 +1991,21 @@ fn fit_filename(content: &str, mut fits: impl FnMut(&str) -> bool, suffix_first:
         let suffix = content[boundaries[count - tail]..].trim_start();
         format!("{prefix}…{suffix}")
     };
-    if suffix_first && !fits(&elide(1, tail)) {
-        let suffix = elide(0, tail);
-        if fits(&suffix) {
-            return suffix;
+    // Keep the name's first letter where it can stay, giving up stem
+    // letters before the head ("L…t.pdf" rather than "…ort.pdf"), so a
+    // shortened name still says which file it is. Narrower still, only the
+    // shortest ending shows, so as the room grows the name changes in one
+    // place at a time: "…t.pdf", "L…t.pdf", "L…rt.pdf", "L…ort.pdf".
+    if floor > 0 && count >= 3 && !fits(&elide(1, floor)) {
+        let least = (extension + 1).min(floor);
+        for n in (least..floor).rev() {
+            let headed = elide(1, n);
+            if fits(&headed) {
+                return headed;
+            }
         }
+        let bare = elide(0, least);
+        return if fits(&bare) { bare } else { "…".into() };
     }
     let mut shown = elide(0, floor);
     if !fits(&shown) {
@@ -1899,6 +2051,9 @@ pub(crate) fn note_ghost_surface(theme: &Theme) -> container::Style {
     };
     style
 }
+
+#[cfg(test)]
+mod find_marks_tests;
 
 #[cfg(test)]
 mod light_icon_tests {
@@ -2115,6 +2270,48 @@ mod light_icon_tests {
                 Color::from_rgb8(0xa2, 0x99, 0x8e)
             };
             assert_eq!(muted(&theme), expected_muted);
+        }
+    }
+}
+
+#[cfg(test)]
+mod fit_name_tests {
+    use super::fit_name;
+
+    /// Regression check: with little room a name such as
+    /// "Lab Report.pdf" was shortened to "…ort.pdf", losing its first
+    /// letter. The first letter now stays, and stem letters go first.
+    #[test]
+    fn a_shortened_name_keeps_its_first_letter_where_it_fits() {
+        let fits = |room: usize| move |text: &str| text.chars().count() <= room;
+        assert_eq!(fit_name("Lab Report.pdf", fits(8)), "L…rt.pdf");
+        assert_eq!(fit_name("Lab Report.pdf", fits(7)), "L…t.pdf");
+        // Roomier, as before: the first letter and more of the end.
+        assert_eq!(fit_name("Lab Report.pdf", fits(9)), "L…ort.pdf");
+        // Narrower: the shortest ending alone, then the ellipsis alone.
+        assert_eq!(fit_name("Lab Report.pdf", fits(6)), "…t.pdf");
+        assert_eq!(fit_name("Lab Report.pdf", fits(1)), "…");
+    }
+
+    /// Tab names kept a whole last word over the first letter,
+    /// so five tabs could read "…Section.md", "…Lab.svg" and "…Diagram.svg".
+    /// Done when: with five tabs open in a narrow window, every shortened
+    /// tab name starts with its first letter, as the title does.
+    #[test]
+    fn a_shortened_tab_name_keeps_its_first_letter_like_the_title() {
+        use super::fit_tab_name;
+        for name in [
+            "Week 14 Coastlines Section.md",
+            "Week 14 Field Photo Lab.png",
+            "Week 14 Cell Diagram Lab.svg",
+        ] {
+            let first = name.chars().next().unwrap();
+            for room in 7..name.chars().count() {
+                let fits = |text: &str| text.chars().count() <= room;
+                let shown = fit_tab_name(name, fits);
+                assert!(shown.starts_with(first), "{name} in {room}: {shown}");
+                assert_eq!(shown, fit_name(name, fits), "tabs shorten as titles do");
+            }
         }
     }
 }

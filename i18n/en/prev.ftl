@@ -204,6 +204,10 @@ pdf-no-pages = The document has no pages.
 pdf-document-closed = the document closed
 pdf-keep-original-failed = could not keep the original version: { $error }
 pdf-save-failed = Could not save: { $error }
+# A save failed inside the PDF library: its own words go to the log, not here.
+pdf-save-failed-internal = Could not save this file because of an internal problem with the PDF. Your changes are still in this window — export a copy to keep them.
+# A save failed because the file is locked in Finder. The window writes nothing more after a failed save, so this does not ask to unlock it.
+pdf-save-failed-locked = Could not save this file because it is locked in Finder. Your changes are still in this window — export a copy to keep them.
 pdf-save-unwritten = Some changes could not be saved to this file. To keep them, export a copy.
 pdf-unsaved-title = Close without saving your changes?
 pdf-unsaved-failed = Cove could not save your latest changes to this file. Export a copy to keep them, or close without them.
@@ -631,6 +635,8 @@ image-revert-failed = Could not revert: { $error }
 image-read-failed = Could not read { $path }: { $error }
 image-keep-original-failed = Could not keep the original version: { $error }
 image-save-failed = Could not save { $path }: { $error }
+# A photo's save failed because the file is locked in Finder; the next save tries again.
+image-save-failed-locked = Could not save { $name } because it is locked in Finder. Unlock it there, then save again.
 image-markup-start-failed = Could not start the markup: { $error }
 image-cannot-edit = Animations and SVG drawings can't be edited.
 image-cannot-mark-up = Animations and SVG drawings can't be marked up.
@@ -747,6 +753,8 @@ image-close-anyway = Close Anyway
 markdown-reading-stopped = reading stopped
 markdown-read-failed = Cove can't read this file
 markdown-draw-failed = Could not draw the document
+# A Markdown file's save failed because it is locked in Finder; ⌘S tries again.
+markdown-save-failed-locked = Could not save this file because it is locked in Finder. Unlock it there, then save again.
 # Under the export's size choices.
 markdown-export-size = The whole document, { $width } × { $height } pixels
 # Search results.
@@ -846,6 +854,7 @@ error-pdf-no-pages = no pages to extract
 error-pdf-crop-outside = the crop area is outside the page
 error-pdf-closed = document closed
 error-pdf-saved-unreadable = the saved document no longer opens
+error-pdf-saved-lost-notes = the saved document was missing notes, so Cove kept the file as it was
 error-pdf-writes-stopped-failed = an earlier save of this file failed, so Cove does not try again: saving again could damage it. Your changes are still in this window; export a copy to keep them.
 error-image-read = cannot read the file: { $detail }
 error-image-invalid = the image is damaged or invalid: { $detail }
@@ -1207,8 +1216,10 @@ menu-close-other-tabs = Close Other Tabs
 menu-close-whole-window = Close Window
 menu-previous-tab = Show Previous Tab
 menu-next-tab = Show Next Tab
+menu-merge-all-windows = Merge All Windows
 tab-open-tooltip = Open in New Tab  { $shortcut }
 tab-save-failed = Cove couldn't save the edits in this file. Open this tab to choose what to do.
+tab-drag-out-hint = Drag out to open in a new window
 settings-open-files-in = Open files in
 settings-open-files-tabs = Tabs
 settings-open-files-windows = New windows

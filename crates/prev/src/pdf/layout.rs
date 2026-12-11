@@ -5,9 +5,13 @@ use prev_pdf::geometry::{PixelRect, Point, Size};
 
 pub const PAGE_GAP: f32 = 12.0;
 pub const MARGIN: f32 = 16.0;
-/// Tighter horizontal margin beside the sidebar and right scrollbar (leaves a 2 pt gap
-/// clear of the resting 4.5–8 pt page scrollbar while reclaiming reading width).
-pub const SIDE_MARGIN: f32 = 10.0;
+/// The gap Fit Width leaves on each side of the widest page: from the
+/// sidebar (or the window's left edge) to the page, and from the page to
+/// the scroll bar's resting track. Preview's Zoom to Fit leaves the page a few points from
+/// the window's edges; 4 pt keeps the page's soft shadow (about 4.5 pt)
+/// almost whole, so the page's edge still reads as an edge, and the bar
+/// widening under the pointer covers at most 1.5 pt of the page.
+pub const SIDE_MARGIN: f32 = 4.0;
 /// The
 /// page scroll bar's resting track sits 4.5 pt in from the right edge and is
 /// 3.5 pt wide, so reading pages end 8 pt short of the edge: they centre
@@ -16,28 +20,23 @@ pub const SIDE_MARGIN: f32 = 10.0;
 /// resting track, not the widened one, so a bar widening under the pointer
 /// never moves a page. Photos and slides ([`Placement::Centered`]) keep the
 /// whole width.
+///
+/// One rule, sidebar open or closed.
 pub const BAR_RESERVE: f32 = 8.0;
-/// With the sidebar closed, pages sit where Preview puts them. Preview,
-/// measured on a Mac
-/// with scroll bars always shown, centres a page in the window less a
-/// 17.5 point strip at the right for its scroll bar. With the sidebar
-/// closed, reading pages leave the same strip.
-pub const PREVIEW_RESERVE: f32 = 17.5;
 pub const TOP_MARGIN: f32 = 0.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Placement {
-    /// Reading pages beside the open sidebar.
+    /// Reading pages, centred between the sidebar (or the window's left
+    /// edge) and the scroll bar's track.
     Reading,
-    /// Reading pages with the sidebar closed.
-    ReadingAlone,
     Centered,
 }
 
 impl Placement {
     pub(super) fn top_margin(self) -> f32 {
         match self {
-            Self::Reading | Self::ReadingAlone => TOP_MARGIN,
+            Self::Reading => TOP_MARGIN,
             Self::Centered => MARGIN,
         }
     }
@@ -46,13 +45,13 @@ impl Placement {
     pub(super) fn bar_reserve(self) -> f32 {
         match self {
             Self::Reading => BAR_RESERVE,
-            Self::ReadingAlone => PREVIEW_RESERVE,
             Self::Centered => 0.0,
         }
     }
 
-    /// The width pages are centred in and fitted to: the view less the side
-    /// margins and the scroll bar's track.
+    /// The width pages are centred in, fitted to, and fill before they
+    /// scroll sideways: the view less the side margins and the scroll
+    /// bar's track.
     pub(super) fn reading_width(self, viewport_width: f32) -> f32 {
         viewport_width - 2.0 * SIDE_MARGIN - self.bar_reserve()
     }
@@ -289,7 +288,7 @@ pub(super) fn zoom_for(
                 width_zoom
             } else {
                 let spare = match placement {
-                    Placement::Reading | Placement::ReadingAlone => TOP_MARGIN + MARGIN + FIT_SLACK,
+                    Placement::Reading => TOP_MARGIN + MARGIN + FIT_SLACK,
                     Placement::Centered => 2.0 * MARGIN,
                 };
                 let height_zoom =
@@ -961,30 +960,22 @@ mod tests {
     /// when the sidebar is open; the widths are a 1512 pt
     /// screen's, windowed and full screen, with the 232 pt sidebar open.
     ///
-    /// With the sidebar closed the space
-    /// right of the pages is Preview's 17.5 pt more than the space left of
-    /// them, as Preview leaves it.
+    /// The user on centring a zoomed-out page between the window's
+    /// left edge and the scroll bar: "we need to do this without the
+    /// sidebar). So with the sidebar closed too,
+    /// the space left of the pages equals the space from them to the track.
     #[test]
     fn narrow_pages_centre_between_the_sidebar_and_the_scroll_bar_track() {
         const SIDEBAR: f32 = 232.0;
         let sizes = [LETTER, LETTER, LETTER, LETTER];
         for (screen, window) in [("windowed", 1200.0), ("full screen", 1512.0)] {
-            for (sidebar, pane, placement, right_strip) in [
-                (
-                    "sidebar open",
-                    window - SIDEBAR,
-                    Placement::Reading,
-                    4.5 + 3.5,
-                ),
-                (
-                    "sidebar closed",
-                    window,
-                    Placement::ReadingAlone,
-                    PREVIEW_RESERVE,
-                ),
+            for (sidebar, pane) in [
+                ("sidebar open", window - SIDEBAR),
+                ("sidebar closed", window),
             ] {
+                let placement = Placement::Reading;
                 let viewport = Size::new(pane, 860.0);
-                let track = pane - right_strip;
+                let track = pane - 4.5 - 3.5;
                 for mode in [
                     ViewMode::Continuous,
                     ViewMode::SinglePage,
@@ -1009,6 +1000,69 @@ mod tests {
                         layout.content.width, pane,
                         "{case}: nothing to scroll sideways"
                     );
+                }
+            }
+        }
+    }
+
+    /// Fit Width leaves the same gap left of the
+    /// pages (to the sidebar or the window edge) as right of them (to the
+    /// scroll bar's resting track), sidebar open or closed, windowed or full
+    /// screen, in every mode. That gap is only `SIDE_MARGIN`, 4 pt (half a pixel more
+    /// for the slack that keeps a sideways bar away). Zooming from a narrow
+    /// page up to Fit Width and past it moves the page's left edge
+    /// smoothly: never more than half as far as the page grows.
+    #[test]
+    fn fit_width_is_tight_with_equal_gaps_and_zooming_to_it_never_jumps() {
+        const SIDEBAR: f32 = 232.0;
+        let sizes = [LETTER, LETTER, LETTER, LETTER];
+        for (screen, window) in [("windowed", 1200.0), ("full screen", 1512.0)] {
+            for (sidebar, pane) in [
+                ("sidebar open", window - SIDEBAR),
+                ("sidebar closed", window),
+            ] {
+                let placement = Placement::Reading;
+                let viewport = Size::new(pane, 860.0);
+                let track = pane - 4.5 - 3.5;
+                for mode in [
+                    ViewMode::Continuous,
+                    ViewMode::SinglePage,
+                    ViewMode::TwoPages,
+                ] {
+                    let case = format!("{screen}, {sidebar}, {mode:?}");
+                    let edges = |zoom| {
+                        let layout = layout_for(placement, mode, &sizes, 0, zoom, viewport);
+                        let left = layout.page_area(0).unwrap();
+                        let right = match mode {
+                            ViewMode::TwoPages => layout.page_area(1).unwrap(),
+                            _ => left,
+                        };
+                        (left.x, right.right(), layout.content.width)
+                    };
+                    let fit = zoom_for(placement, Fit::Width, mode, &sizes, 0, Some(0), viewport);
+                    let (x, right, content) = edges(fit);
+                    assert!(
+                        (x - (track - right)).abs() < 0.01,
+                        "{case}: {x:.2} to the page, {:.2} from it to the track",
+                        track - right
+                    );
+                    assert!(
+                        (4.0..=4.5).contains(&x),
+                        "{case}: the page nearly touches both sides, {x:.2} pt from the left"
+                    );
+                    assert_eq!(content, pane, "{case}: nothing to scroll sideways");
+                    let mut before = edges(fit * 0.5);
+                    for step in 1..=400 {
+                        let zoom = fit * (0.5 + 0.6 * step as f32 / 400.0);
+                        let now = edges(zoom);
+                        let grew = (now.1 - now.0) - (before.1 - before.0);
+                        assert!(
+                            (now.0 - before.0).abs() <= grew / 2.0 + 0.001,
+                            "{case}: at zoom {zoom} the page's left edge moved {} as it grew {grew}",
+                            now.0 - before.0
+                        );
+                        before = now;
+                    }
                 }
             }
         }

@@ -69,6 +69,132 @@ pub mod component {
 
     const TOOLTIP_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
 
+    /// The height a save-failure dialog needs to stack its three buttons
+    /// cleanly below the 54 pt top bar with generous margins.
+    const STACKED_ROOM: f32 = 460.0;
+
+    /// Over `base`, the question for closing a window whose last save
+    /// failed, `supporting` saying what failed: Export a Copy…,
+    /// Close Without Saving and Cancel, each on one line. Side by side they
+    /// did not fit the dialog's width, and Export a Copy… broke onto a
+    /// second line. With room they stack like a Mac alert (centered icon,
+    /// title, body and equal full-width pill buttons); in a shorter or
+    /// narrower window, Export a Copy… spans the card over Cancel and Close
+    /// Without Saving side by side, seated cleanly below macOS's 54 pt top
+    /// bar with real breathing room on all four sides.
+    pub fn unsaved_dialog<'a, Message: Clone + 'a>(
+        base: impl Into<Element<'a, Message>>,
+        supporting: String,
+        cancel: Message,
+        discard: Message,
+        export: Message,
+    ) -> Element<'a, Message> {
+        use button::{Kind, Size as ButtonSize};
+        use iced::{Fill, Padding};
+        use iced::widget::{column, row};
+        let overlay = iced::widget::responsive(move |size| {
+            let tall = size.height >= STACKED_ROOM && size.width >= 480.0;
+            let top_inset: f32 = if cfg!(target_os = "macos") {
+                if tall { 54.0 + 16.0 } else { 54.0 + 10.0 }
+            } else if tall {
+                16.0
+            } else {
+                10.0
+            };
+            let bottom_inset: f32 = if tall { 16.0 } else { 10.0 };
+            let side_inset: f32 = if tall { 24.0 } else { 14.0 };
+            let card_width = if tall {
+                380.0_f32.min((size.width - 2.0 * side_inset).max(280.0))
+            } else {
+                (size.width - 2.0 * side_inset).clamp(280.0, 392.0)
+            };
+            let btn_size = if tall {
+                ButtonSize::Small
+            } else {
+                ButtonSize::ExtraSmall
+            };
+            let export_btn = button::button(Kind::Filled, crate::fl!("pdf-unsaved-export"))
+                .size(btn_size)
+                .on_press(export.clone())
+                .width(Fill);
+            let discard_btn = button::button(Kind::Tonal, crate::fl!("pdf-unsaved-discard"))
+                .size(btn_size)
+                .on_press(discard.clone())
+                .width(Fill);
+            let cancel_btn = button::button(Kind::Outlined, crate::fl!("common-cancel"))
+                .size(btn_size)
+                .on_press(cancel.clone())
+                .width(Fill);
+            let actions: Element<'a, Message> = if tall {
+                column![export_btn, discard_btn, cancel_btn]
+                    .spacing(8)
+                    .width(Fill)
+                    .into()
+            } else {
+                column![export_btn, row![cancel_btn, discard_btn].spacing(8)]
+                    .spacing(8)
+                    .width(Fill)
+                    .into()
+            };
+            let mut body = column![].spacing(if tall { 12 } else { 8 }).width(Fill);
+            if tall {
+                body = body.push(
+                    container(scramble_ui::icon::icon(Icon::Warning, 24).style(
+                        |theme: &iced::Theme| text::Style {
+                            color: Some(scramble_ui::Scheme::of(theme).secondary),
+                        },
+                    ))
+                    .center_x(Fill),
+                );
+            }
+            let title_type = if tall {
+                Type::TitleLarge
+            } else {
+                Type::TitleMedium
+            };
+            let support_type = if tall {
+                Type::BodyMedium
+            } else {
+                Type::BodySmall
+            };
+            body = body
+                .push(container(font::styled(crate::fl!("pdf-unsaved-title"), title_type).center()).center_x(Fill))
+                .push(
+                    container(
+                        font::styled(supporting.clone(), support_type)
+                            .center()
+                            .style(super::style::on_surface_variant),
+                    )
+                    .center_x(Fill),
+                )
+                .push(container(actions).width(Fill).padding(Padding {
+                    top: if tall { 8.0 } else { 4.0 },
+                    ..Padding::ZERO
+                }));
+            let pad = if tall {
+                Padding::from([24.0, 24.0])
+            } else {
+                Padding::from([14.0, 18.0])
+            };
+            let card = container(body)
+                .padding(pad)
+                .width(card_width)
+                .style(super::style::dialog);
+            iced::widget::opaque(
+                container(scramble_ui::enter::grow(card))
+                    .center(Fill)
+                    .padding(Padding {
+                        top: top_inset,
+                        right: side_inset,
+                        bottom: bottom_inset,
+                        left: side_inset,
+                    })
+                    .style(super::style::scrim),
+            )
+        });
+        iced::widget::stack![base.into(), overlay].into()
+    }
+
     fn card<'a, Message: 'a>(label: impl text::IntoFragment<'a>) -> Element<'a, Message> {
         container(font::styled(label, Type::BodySmall))
             .padding([4, 8])

@@ -35,6 +35,9 @@ strip = true
 
 # Adds file drag and drop to the clipboard's data device; see vendor/PATCHES.md.
 [patch.crates-io]
+mupdf-sys = { path = "vendor/mupdf-sys" }
+# Device callbacks that cannot abort on unusual PDF text; see vendor/PATCHES.md.
+mupdf = { path = "vendor/mupdf" }
 iced_tiny_skia = { path = "vendor/iced_tiny_skia" }
 iced_winit = { path = "vendor/iced_winit" }
 iced_wgpu = { path = "vendor/iced_wgpu" }

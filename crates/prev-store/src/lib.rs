@@ -8,6 +8,7 @@ pub mod places;
 pub mod recents;
 pub mod settings;
 pub mod signatures;
+pub mod trash;
 pub mod versions;
 
 #[cfg(all(test, target_os = "macos"))]

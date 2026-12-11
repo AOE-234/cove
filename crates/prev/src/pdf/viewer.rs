@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use iced::Task;
 use iced::widget::image::Handle;
 use prev_pdf::engine::{Bitmap, Link, LinkTarget, PageDisplay};
-use prev_pdf::geometry::{PixelRect, Point, Quad, Rect, Size};
-use prev_pdf::text::{Selection, TextLayout};
+use prev_pdf::geometry::{PixelRect, Point, Rect, Size};
+use prev_pdf::text::{Hit, Selection, TextLayout};
 use prev_pdf::worker::{DocumentHandle, DocumentInfo, RenderPool, SearchEvent, Ticket};
 
 use super::layout::{self, Area, Fit, Layout, ViewMode};
@@ -163,7 +163,7 @@ impl PageDisplay for Timed {
         self.display.text()
     }
 
-    fn search(&self, needle: &str) -> prev_pdf::engine::Result<Vec<Quad>> {
+    fn search(&self, needle: &str) -> prev_pdf::engine::Result<Vec<Hit>> {
         self.display.search(needle)
     }
 }
@@ -255,7 +255,18 @@ pub enum PdfMessage {
         page: usize,
         read_from: SharedDisplay,
         text: Arc<TextLayout>,
-        matches: Vec<Quad>,
+        matches: Vec<Hit>,
+        scanned: usize,
+        total: usize,
+    },
+    /// Words read from the picture of a page whose own letters are
+    /// unreadable, and Find's matches among them.
+    SearchOcrPatch {
+        generation: u64,
+        page: usize,
+        read_from: SharedDisplay,
+        patch: Arc<TextLayout>,
+        matches: Vec<Hit>,
         scanned: usize,
         total: usize,
     },
@@ -387,16 +398,63 @@ pub struct SearchState {
     pub query: String,
     generation: u64,
     ticket: Option<Ticket>,
-    /// Matches in document order.
-    pub matches: Vec<(usize, Quad)>,
+    /// Matches in document order, each with a box per line it spans.
+    pub matches: Vec<(usize, Hit)>,
     pub current: Option<usize>,
+    /// When the current match became current, for its focus animation,
+    /// and where it starts (page and top-left corner): typing more of a
+    /// word keeps that place, and does not draw the focus again.
+    pub focused_at: Option<std::time::Instant>,
+    focused_place: Option<(usize, f32, f32)>,
     select_first: bool,
+    /// The 0-based page the reader was on when starting this
+    /// search; Find checks this page first, then forward, wrapping to page 0
+    /// only when no match exists on or after `origin_page`.
+    origin_page: usize,
     pub searched: usize,
     pub finished: bool,
     /// Pages that already yielded native or OCR matches for this query.
     matched_pages: HashSet<usize>,
     /// Progress `(done, total)` while scanning image-only pages for Find.
     pub ocr_scanning: Option<(usize, usize)>,
+    /// After a page edit runs Find again: the match that was current, to
+    /// pick again when its page's matches arrive.
+    resume: Option<Resume>,
+    /// Pages with matches read from the picture where the file's letters
+    /// are unreadable.
+    patched: HashSet<usize>,
+    /// Pages whose picture Find reads too once the file's own search is
+    /// done (scans, and pages with letters the file does not name).
+    to_read: Vec<usize>,
+    /// Pages that have already finished reporting their OCR result (matched
+    /// or empty) during this search, so settling never confuses an in-flight
+    /// background OCR request (`ocr_attempted`) with a finished result.
+    ocr_done: HashSet<usize>,
+}
+
+/// The current match as it lies after a page edit, in the new page
+/// numbering and turn.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Resume {
+    pub page: usize,
+    /// Where it now is on the page, when the edit kept the page's text in
+    /// place or turned it by a known amount.
+    pub bounds: Option<Rect>,
+    /// Its place among the page's matches, for edits like cropping.
+    pub rank: usize,
+    /// The counter shown before the edit, held until the match is back.
+    pub shown: (usize, usize),
+}
+
+impl SearchState {
+    /// The counter to show while Find runs again after a page edit:
+    /// "26 of 87" rather than "0 of …" until that match is back.
+    pub fn held_count(&self) -> Option<(usize, usize)> {
+        if self.current.is_some() {
+            return None;
+        }
+        self.resume.map(|resume| resume.shown)
+    }
 }
 
 /// What this message did to the reading position. Consumed once, after
@@ -503,6 +561,9 @@ pub struct PdfViewer {
     pub(super) ocr_attempted: HashSet<usize>,
     pub(super) ocr_in_flight: HashSet<usize>,
     pub(super) ocr_forced_native: HashSet<usize>,
+    /// Words read from the picture of a page where the file's own letters
+    /// are unreadable, kept for Find.
+    pub(super) ocr_patches: HashMap<usize, Arc<TextLayout>>,
     pub(super) ocr_manual_waiting: HashSet<usize>,
     pub links: HashMap<usize, Vec<Link>>,
     links_requested: HashSet<usize>,
@@ -522,6 +583,10 @@ pub struct PdfViewer {
     /// text; what is selected later does not change what it copies.
     pending_copy: Option<TextSelection>,
     pub(super) place_to_restore: Option<prev_store::places::Place>,
+    /// How the view fitted the page when its tab was moved to another
+    /// window, put back once `place_to_restore` has been gone back to
+    /// there.
+    carried_fit: Option<(Fit, Option<usize>)>,
     reading_place_change: Option<prev_store::places::Place>,
     /// A zoom and a point of the first page, as fractions of its size, to
     /// centre once the view's real size is known.
@@ -761,6 +826,7 @@ impl PdfViewer {
             ocr_attempted: HashSet::new(),
             ocr_in_flight: HashSet::new(),
             ocr_forced_native: HashSet::new(),
+            ocr_patches: HashMap::new(),
             ocr_manual_waiting: HashSet::new(),
             links: HashMap::new(),
             links_requested: HashSet::new(),
@@ -776,6 +842,7 @@ impl PdfViewer {
             dragged: false,
             pending_copy: None,
             place_to_restore: None,
+            carried_fit: None,
             reading_place_change: None,
             pending_view: None,
             edge: None,
@@ -1033,21 +1100,6 @@ impl PdfViewer {
                 .is_some_and(|page| page.bottom() - view.y >= 1.0)
     }
 
-    /// Reading pages centre between the sidebar and the scroll bar's track
-    /// while the sidebar is open, and where Preview puts them
-    /// while it is closed. Photos and slides keep their own
-    /// placement. The window says which before each message, so the resize
-    /// that opening or closing the sidebar brings lays the pages out anew.
-    pub(super) fn set_beside_sidebar(&mut self, beside: bool) {
-        if self.placement != layout::Placement::Centered {
-            self.placement = if beside {
-                layout::Placement::Reading
-            } else {
-                layout::Placement::ReadingAlone
-            };
-        }
-    }
-
     fn relayout(&mut self, page: usize) {
         let viewport = size_of(&self.view);
         let fitted = match self.mode {
@@ -1249,9 +1301,57 @@ impl PdfViewer {
                 self.search_ocr_page(generation, page, &read_from, text, matches, scanned, total);
                 Task::none()
             }
+            PdfMessage::SearchOcrPatch {
+                generation,
+                page,
+                read_from,
+                patch,
+                matches,
+                scanned,
+                total,
+            } => {
+                // The pages are as they were when it was read (see `Fresh`).
+                // Read for this search, it counts, even when the window
+                // holds another parse of the page than the reader did (a
+                // turn of another page makes the reader parse every page
+                // again). Read for an earlier search, it counts if it is of
+                // the very page the window shows.
+                let current_display = generation == self.search.generation
+                    || self
+                        .displays
+                        .get(&page)
+                        .is_none_or(|d| Arc::ptr_eq(d, &read_from.0));
+                if generation == self.search.generation {
+                    self.search.ocr_scanning = Some((scanned, total));
+                }
+                if current_display {
+                    // Kept for the page as it still is, so no later search
+                    // reads it again: its words must count for the search
+                    // running now, even when the reading was started by an
+                    // earlier one (a turn of another page runs Find again
+                    // while a slow reading is on its way).
+                    let matches = if generation == self.search.generation {
+                        matches
+                    } else if self.search.query.trim().is_empty() {
+                        Vec::new()
+                    } else {
+                        patch.search(&self.search.query)
+                    };
+                    self.ocr_attempted.insert(page);
+                    if generation == self.search.generation {
+                        self.search.ocr_done.insert(page);
+                    }
+                    self.ocr_patches.insert(page, patch);
+                    self.append_patch_matches(page, matches);
+                    self.select_first_when_settled();
+                }
+                Task::none()
+            }
             PdfMessage::SearchOcrFinished(generation) => {
                 if generation == self.search.generation {
                     self.search.ocr_scanning = None;
+                    self.select_first_when_settled();
+                    self.settle_resume();
                 }
                 Task::none()
             }
@@ -1447,8 +1547,18 @@ impl PdfViewer {
         {
             self.view = view;
             self.restore_place(place);
+            // A tab moved to another window keeps fitting its width or
+            // page there, at the same point, as a resize keeps it.
+            if let Some((fit, fit_page)) = self.carried_fit.take()
+                && !matches!(fit, Fit::Zoom(_))
+            {
+                self.fit = fit;
+                self.fit_page = fit_page;
+                self.keep_position(false);
+            }
             return self.schedule();
         }
+        self.carried_fit = None;
         let resized = (view.width, view.height) != (self.view.width, self.view.height);
         let keep_left = resized && view.x == 0.0 && self.can_keep_place();
         self.note_scroll(&view, resized);
@@ -2091,6 +2201,17 @@ impl PdfViewer {
 
     pub(super) fn current_reading_place(&self) -> Option<prev_store::places::Place> {
         self.reading_place()
+    }
+
+    /// The document is about to be shown in another window, whose scroller
+    /// starts at the top: once laid out there, it goes back to the page,
+    /// zoom and point it shows now, as a document reopened at its reading
+    /// place does.
+    pub(super) fn carry_place(&mut self) {
+        if let Some(place) = self.reading_place() {
+            self.place_to_restore = Some(place);
+            self.carried_fit = Some((self.fit, self.fit_page));
+        }
     }
 
     fn reading_place(&self) -> Option<prev_store::places::Place> {
@@ -3207,10 +3328,10 @@ impl PdfViewer {
             let Some(layout_text) = self.texts.get(&page) else {
                 continue;
             };
-            if !has_non_space && !layout_text.text(range).trim().is_empty() {
+            if !has_non_space && !layout_text.text(&range).trim().is_empty() {
                 has_non_space = true;
             }
-            for rect in layout_text.highlight(range) {
+            for rect in layout_text.highlight(&range) {
                 let (Some((x0, y0)), Some((x1, y1))) = (
                     self.layout.to_document(page, Point::new(rect.x0, rect.y0)),
                     self.layout.to_document(page, Point::new(rect.x1, rect.y1)),
@@ -3412,9 +3533,19 @@ impl PdfViewer {
     /// The part of `selection` on `page`, from its text.
     fn page_selection_in(&self, selection: TextSelection, page: usize) -> Option<Selection> {
         let text = self.texts.get(&page)?;
-        let (start, end) = if (selection.anchor.0, selection.anchor.1.y)
-            <= (selection.focus.0, selection.focus.1.y)
-        {
+        if selection.anchor.0 == selection.focus.0 {
+            if page != selection.anchor.0 {
+                return None;
+            }
+            let same_point = selection.anchor.1 == selection.focus.1;
+            let range = match selection.granularity {
+                Granularity::Word if same_point => text.select_word(selection.anchor.1)?,
+                Granularity::Line if same_point => text.select_line(selection.anchor.1)?,
+                _ => text.select(selection.anchor.1, selection.focus.1)?,
+            };
+            return (!range.is_empty()).then_some(range);
+        }
+        let (start, end) = if selection.anchor.0 < selection.focus.0 {
             (selection.anchor, selection.focus)
         } else {
             (selection.focus, selection.anchor)
@@ -3423,19 +3554,12 @@ impl PdfViewer {
             return None;
         }
         let all = text.select_all()?;
-        let range = match selection.granularity {
-            Granularity::Word if start == end => text.select_word(start.1)?,
-            Granularity::Line if start == end => text.select_line(start.1)?,
-            _ if start.0 == end.0 => text.select(start.1, end.1)?,
-            _ if page == start.0 => Selection {
-                start: text.caret_at(start.1)?,
-                end: all.end,
-            },
-            _ if page == end.0 => Selection {
-                start: all.start,
-                end: text.caret_at(end.1)?,
-            },
-            _ => all,
+        let range = if page == start.0 {
+            Selection::range(text.caret_at(start.1)?, all.end)
+        } else if page == end.0 {
+            Selection::range(all.start, text.caret_at(end.1)?)
+        } else {
+            all
         };
         (!range.is_empty()).then_some(range)
     }
@@ -3532,14 +3656,30 @@ impl PdfViewer {
     // Search.
 
     fn start_search(&mut self, query: String, select_first: bool) -> Task<PdfMessage> {
+        self.restart_search(query, select_first, None)
+    }
+
+    /// Runs Find again, after a page edit, keeping `resume` as the current
+    /// match once its page's matches arrive.
+    pub(super) fn restart_search(
+        &mut self,
+        query: String,
+        select_first: bool,
+        resume: Option<Resume>,
+    ) -> Task<PdfMessage> {
         if let Some(ticket) = self.search.ticket.take() {
             ticket.cancel();
         }
         let generation = self.search.generation + 1;
+        let origin_page = self.current.min(self.page_count().saturating_sub(1));
         self.search = SearchState {
             query: query.clone(),
             select_first,
+            origin_page,
             generation,
+            focused_at: self.search.focused_at,
+            focused_place: self.search.focused_place,
+            resume,
             ..SearchState::default()
         };
         if query.trim().is_empty() {
@@ -3551,11 +3691,20 @@ impl PdfViewer {
         ocr_pages.sort_unstable();
         for page in ocr_pages {
             if let Some(layout) = self.texts.get(&page) {
-                let quads = layout.search(&query);
-                if !quads.is_empty() {
-                    self.append_search_matches(page, quads);
+                let hits = layout.search(&query);
+                if !hits.is_empty() {
+                    self.append_search_matches(page, hits);
                 }
             }
+        }
+        let mut patched: Vec<(usize, Vec<Hit>)> = self
+            .ocr_patches
+            .iter()
+            .map(|(page, patch)| (*page, patch.search(&query)))
+            .collect();
+        patched.sort_unstable_by_key(|(page, _)| *page);
+        for (page, hits) in patched {
+            self.append_patch_matches(page, hits);
         }
         let ticket = Ticket::new();
         self.search.ticket = Some(ticket.clone());
@@ -3565,18 +3714,248 @@ impl PdfViewer {
         })
     }
 
-    fn append_search_matches(&mut self, page: usize, quads: Vec<Quad>) {
-        if quads.is_empty() {
+    fn append_search_matches(&mut self, page: usize, hits: Vec<Hit>) {
+        if hits.is_empty() {
             return;
         }
         self.search.matched_pages.insert(page);
-        let first_match = self.search.matches.is_empty();
+        // Keep document order, so Next and Previous visit pages in turn
+        // even when a scanned page's matches arrive late.
+        let at = self
+            .search
+            .matches
+            .partition_point(|(earlier, _)| *earlier <= page);
+        let added = hits.len();
         self.search
             .matches
-            .extend(quads.into_iter().map(|quad| (page, quad)));
-        if first_match && self.search.select_first && !self.search.matches.is_empty() {
-            self.select_match(0);
+            .splice(at..at, hits.into_iter().map(|hit| (page, hit)));
+        if let Some(current) = self.search.current.as_mut()
+            && *current >= at
+        {
+            *current += added;
         }
+        self.select_first_when_settled();
+        if self.search.patched.contains(&page) {
+            self.order_page_matches(page);
+        }
+        self.resume_match(page, false);
+    }
+
+    /// Adds matches read from the picture of `page` where its own letters
+    /// are unreadable, beside the page's other matches, in reading order.
+    fn append_patch_matches(&mut self, page: usize, hits: Vec<Hit>) {
+        let fresh: Vec<Hit> = hits
+            .into_iter()
+            .filter(|hit| {
+                !self
+                    .search
+                    .matches
+                    .iter()
+                    .any(|(at, found)| *at == page && found.same_place(hit))
+            })
+            .collect();
+        if fresh.is_empty() {
+            return;
+        }
+        self.search.patched.insert(page);
+        let at = self
+            .search
+            .matches
+            .partition_point(|(earlier, _)| *earlier <= page);
+        let added = fresh.len();
+        self.search
+            .matches
+            .splice(at..at, fresh.into_iter().map(|hit| (page, hit)));
+        if let Some(current) = self.search.current.as_mut()
+            && *current >= at
+        {
+            *current += added;
+        }
+        self.order_page_matches(page);
+        self.resume_match(page, false);
+        self.select_first_when_settled();
+    }
+
+    /// Whether `page` (marked `to_read` during native search) may still yield
+    /// OCR matches for the running search. Stays true during native search
+    /// (before `start_search_ocr` launches) as well as while OCR is running,
+    /// and never treats an in-flight background `ocr_attempted` entry as done.
+    fn ocr_may_still_find(&self, page: usize) -> bool {
+        if !self.live_text_enabled {
+            return false;
+        }
+        if self.search.finished && self.search.ocr_scanning.is_none() {
+            return false;
+        }
+        !self.ocr_pages.contains(&page)
+            && !self.ocr_forced_native.contains(&page)
+            && !self.ocr_patches.contains_key(&page)
+            && !self.search.ocr_done.contains(&page)
+    }
+
+    /// A new search starts on the reader's current page
+    /// first, then the nearest matching page forward; when no match exists on
+    /// or after the current page, it steps backward from the current page to
+    /// the nearest earlier matching page instead of jumping all the way back to
+    /// page 1. Matches on pages already read from their picture or
+    /// on farther pages while a nearer scanned page is still pending OCR wait
+    /// until no closer page in that order can still produce a hit.
+    fn select_first_when_settled(&mut self) {
+        if !self.search.select_first || self.search.current.is_some() {
+            return;
+        }
+        if self.search.matches.is_empty() {
+            return;
+        }
+        let origin = self.search.origin_page;
+        if let Some(index) = self
+            .search
+            .matches
+            .iter()
+            .position(|(page, _)| *page >= origin)
+        {
+            let (page, _) = self.search.matches[index];
+            let native_settled = self.search.finished || page <= self.search.searched;
+            let ocr_pending_before = self
+                .search
+                .to_read
+                .iter()
+                .any(|&p| p >= origin && p <= page && self.ocr_may_still_find(p));
+            if native_settled && !ocr_pending_before {
+                self.select_match(index);
+            }
+            return;
+        }
+        // No match on or after `origin`: wait until all forward pages
+        // (`origin..`) have finished native search and OCR, then pick the first
+        // match on the nearest earlier page (`< origin`) once neither a closer
+        // earlier page nor `best_page` itself (`best_page <= p < origin`) is
+        // still waiting for an OCR patch that could supply an earlier hit.
+        if !self.search.finished {
+            return;
+        }
+        let forward_ocr_pending = self
+            .search
+            .to_read
+            .iter()
+            .any(|&p| p >= origin && self.ocr_may_still_find(p));
+        if forward_ocr_pending {
+            return;
+        }
+        let best_page = self.search.matches[self.search.matches.len() - 1].0;
+        let nearer_backward_ocr_pending = self
+            .search
+            .to_read
+            .iter()
+            .any(|&p| p >= best_page && p < origin && self.ocr_may_still_find(p));
+        if !nearer_backward_ocr_pending {
+            let first_on_best = self
+                .search
+                .matches
+                .partition_point(|(page, _)| *page < best_page);
+            self.select_match(first_on_best);
+        }
+    }
+
+    /// Puts `page`'s matches top to bottom, then left to right, keeping
+    /// the current match current.
+    fn order_page_matches(&mut self, page: usize) {
+        let start = self
+            .search
+            .matches
+            .partition_point(|(earlier, _)| *earlier < page);
+        let end = self
+            .search
+            .matches
+            .partition_point(|(earlier, _)| *earlier <= page);
+        let current = self
+            .search
+            .current
+            .filter(|index| (start..end).contains(index))
+            .map(|index| self.search.matches[index].1.bounds());
+        // As the page reads when level: a turned page keeps its order, and
+        // so its numbering, however it is turned.
+        let turns = self
+            .ocr_patches
+            .get(&page)
+            .or_else(|| self.native_texts.get(&page))
+            .or_else(|| self.texts.get(&page))
+            .map_or(0, |text| text.quarter_turns_to_level());
+        let row = |hit: &Hit| {
+            let bounds = hit.bounds();
+            let (x, y) = ((bounds.x0 + bounds.x1) / 2.0, (bounds.y0 + bounds.y1) / 2.0);
+            let (across, down) = match turns.rem_euclid(4) {
+                1 => (-y, x),
+                2 => (-x, -y),
+                3 => (y, -x),
+                _ => (x, y),
+            };
+            ((down / 6.0).floor() as i64, (across * 8.0) as i64)
+        };
+        self.search.matches[start..end].sort_by_key(|(_, hit)| row(hit));
+        if let Some(bounds) = current {
+            self.search.current = (start..end)
+                .find(|&index| self.search.matches[index].1.bounds() == bounds)
+                .or(self.search.current);
+        }
+    }
+
+    /// Picks the match that was current before a page edit again, once
+    /// its page's matches (`found`) are in, without moving the view or
+    /// drawing its focus again.
+    fn resume_match(&mut self, page: usize, settle: bool) {
+        let Some(resume) = self.search.resume else {
+            return;
+        };
+        if resume.page != page || self.search.current.is_some() {
+            return;
+        }
+        let start = self
+            .search
+            .matches
+            .partition_point(|(earlier, _)| *earlier < page);
+        let end = self
+            .search
+            .matches
+            .partition_point(|(earlier, _)| *earlier <= page);
+        if start == end {
+            return;
+        }
+        let pick = match resume.bounds {
+            Some(was) => {
+                let distance = |index: usize| {
+                    let now = self.search.matches[index].1.bounds();
+                    let dx = (now.x0 + now.x1 - was.x0 - was.x1) / 2.0;
+                    let dy = (now.y0 + now.y1 - was.y0 - was.y1) / 2.0;
+                    (dx * dx + dy * dy).sqrt()
+                };
+                let nearest = (start..end).min_by(|&a, &b| distance(a).total_cmp(&distance(b)));
+                // The word itself is where it was turned to; until it comes
+                // in (words read from the picture can come later), wait.
+                let close = (was.width().min(was.height()) / 2.0).max(4.0);
+                nearest.filter(|&index| settle || distance(index) <= close)
+            }
+            None => Some(start + resume.rank.min(end - start - 1)),
+        };
+        let Some(pick) = pick else {
+            return;
+        };
+        self.search.resume = None;
+        // The same word: its focus is not drawn again, but if the turn
+        // carried it out of sight, the view goes to it.
+        let now = self.search.matches[pick].1.bounds();
+        self.search.focused_place = Some((page, now.x0, now.y0));
+        self.select_match(pick);
+    }
+
+    /// Once every match is in: take the nearest match to the one that was
+    /// current before a page edit, or show the honest count if its page
+    /// has none left.
+    fn settle_resume(&mut self) {
+        if let Some(resume) = self.search.resume {
+            self.resume_match(resume.page, true);
+        }
+        self.search.resume = None;
     }
 
     fn search_event(&mut self, generation: u64, event: SearchEvent) -> Task<PdfMessage> {
@@ -3584,19 +3963,30 @@ impl PdfViewer {
             return Task::none();
         }
         match event {
-            SearchEvent::Matches { page, quads } => {
+            SearchEvent::Matches { page, hits } => {
                 if !self.search.matched_pages.contains(&page) {
-                    self.append_search_matches(page, quads);
+                    self.append_search_matches(page, hits);
                 }
+                Task::none()
+            }
+            SearchEvent::NeedsReading { page } => {
+                self.search.to_read.push(page);
                 Task::none()
             }
             SearchEvent::Progress { searched, .. } => {
                 self.search.searched = searched;
+                self.select_first_when_settled();
                 Task::none()
             }
             SearchEvent::Finished => {
                 self.search.finished = true;
-                self.start_search_ocr(generation)
+                let reading = self.start_search_ocr(generation);
+                self.select_first_when_settled();
+                // Unless pictures are still being read, every match is in.
+                if self.search.ocr_scanning.is_none() {
+                    self.settle_resume();
+                }
+                reading
             }
         }
     }
@@ -3612,35 +4002,32 @@ impl PdfViewer {
         if count == 0 {
             return Task::none();
         }
-        // Order candidate pages outward from the current page so nearby
-        // scanned pages surface matches first.
-        let mut order = Vec::with_capacity(count);
-        let center = self.current.min(count - 1);
-        order.push(center);
-        for dist in 1..count {
-            if center + dist < count {
-                order.push(center + dist);
-            }
-            if let Some(prev) = center.checked_sub(dist) {
-                order.push(prev);
-            }
-        }
-        let candidates: Vec<usize> = order
+        // Scan candidate pages starting at the current
+        // page and moving forward first, then step backward from the current
+        // page so the nearest earlier match settles before distant early pages.
+        let origin = self.search.origin_page.min(count - 1);
+        let order: Vec<usize> = (origin..count).chain((0..origin).rev()).collect();
+        // Scanned pages without matches yet, and pages whose own letters
+        // are partly unreadable (read again only where they are).
+        // The search marked these as it passed them.
+        let to_read: HashSet<usize> = self.search.to_read.iter().copied().collect();
+        let candidates: Vec<(usize, bool)> = order
             .into_iter()
             .filter(|page| {
-                !self.ocr_pages.contains(page)
+                to_read.contains(page)
+                    && !self.ocr_pages.contains(page)
                     && !self.ocr_forced_native.contains(page)
-                    && !self.search.matched_pages.contains(page)
-                    && !self
-                        .native_texts
-                        .get(page)
-                        .is_some_and(|text| !crate::pdf::ocr::looks_scanned(text))
+                    && !self.ocr_patches.contains_key(page)
             })
+            .map(|page| (page, self.search.matched_pages.contains(&page)))
             .collect();
         if candidates.is_empty() {
             return Task::none();
         }
         let total = candidates.len();
+        // From now until the last page is read the count may still grow,
+        // so the counter says so ("1 of 3+") from the start.
+        self.search.ocr_scanning = Some((0, total));
         let query = self.search.query.clone();
         let handle = self.handle.clone();
         let alive = self.alive.clone();
@@ -3649,7 +4036,7 @@ impl PdfViewer {
             .name("prev-pdf-search-ocr".into())
             .spawn(move || {
                 let mut scanned_pages = 0usize;
-                for page in candidates {
+                for (page, matched) in candidates {
                     if ticket.is_cancelled() || alive.is_cancelled() {
                         break;
                     }
@@ -3661,9 +4048,40 @@ impl PdfViewer {
                         break;
                     }
                     // Fast native-text check (~0.3 ms): skip Vision on normal text pages.
-                    if let Ok(native) = display.text()
-                        && !crate::pdf::ocr::looks_scanned(&native)
-                    {
+                    let Ok(native) = display.text() else {
+                        continue;
+                    };
+                    if !crate::pdf::ocr::looks_scanned(&native) {
+                        if !crate::pdf::ocr::has_unreadable(&native) {
+                            continue;
+                        }
+                        // Letters the file does not name: read the picture
+                        // of the page, and keep only the words found where
+                        // those letters are.
+                        scanned_pages += 1;
+                        let Ok(recognised) = crate::pdf::ocr::recognize_page(&*display) else {
+                            continue;
+                        };
+                        if ticket.is_cancelled() || alive.is_cancelled() {
+                            break;
+                        }
+                        let patch = crate::pdf::ocr::unreadable_patch(&native, &recognised);
+                        let matches = patch.search(&query);
+                        let msg = PdfMessage::SearchOcrPatch {
+                            generation,
+                            page,
+                            read_from: SharedDisplay(display),
+                            patch: Arc::new(patch),
+                            matches,
+                            scanned: scanned_pages,
+                            total,
+                        };
+                        if sender.unbounded_send(msg).is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                    if matched {
                         continue;
                     }
                     scanned_pages += 1;
@@ -3689,7 +4107,11 @@ impl PdfViewer {
                 }
                 let _ = sender.unbounded_send(PdfMessage::SearchOcrFinished(generation));
             });
-        Task::run(receiver, |msg| msg)
+        // A reading that lands after the pages were turned, moved or
+        // removed is of a page as it no longer is (or no longer numbered
+        // so): it is dropped, and the page is read again.
+        let epoch = self.epoch;
+        Task::run(receiver, move |msg| PdfMessage::Fresh(epoch, Box::new(msg)))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3697,9 +4119,9 @@ impl PdfViewer {
         &mut self,
         generation: u64,
         page: usize,
-        read_from: &SharedDisplay,
+        _read_from: &SharedDisplay,
         text: Arc<TextLayout>,
-        matches: Vec<Quad>,
+        matches: Vec<Hit>,
         scanned: usize,
         total: usize,
     ) {
@@ -3708,11 +4130,11 @@ impl PdfViewer {
         }
         self.search.ocr_scanning = Some((scanned, total));
         self.ocr_attempted.insert(page);
-        let display_ok = self
-            .displays
-            .get(&page)
-            .is_none_or(|d| Arc::ptr_eq(d, &read_from.0));
-        if !display_ok || self.ocr_forced_native.contains(&page) {
+        self.search.ocr_done.insert(page);
+        // Read for this search, after the last change to the pages (see
+        // `Fresh`): it is of the page as it is, whichever parse of the page
+        // the window holds.
+        if self.ocr_forced_native.contains(&page) {
             return;
         }
         if !text.is_empty() {
@@ -3726,6 +4148,8 @@ impl PdfViewer {
         }
         if !matches.is_empty() && !self.search.matched_pages.contains(&page) {
             self.append_search_matches(page, matches);
+        } else {
+            self.select_first_when_settled();
         }
     }
 
@@ -3744,8 +4168,16 @@ impl PdfViewer {
 
     fn select_match(&mut self, index: usize) {
         self.search.current = Some(index);
-        let (page, quad) = self.search.matches[index];
-        let bounds = quad.bounds();
+        let (page, ref hit) = self.search.matches[index];
+        let bounds = hit.bounds();
+        let place = (page, bounds.x0, bounds.y0);
+        let moved = self.search.focused_place.is_none_or(|(at, x, y)| {
+            at != page || (x - place.1).abs() > 0.5 || (y - place.2).abs() > 0.5
+        });
+        if moved {
+            self.search.focused_at = Some(std::time::Instant::now());
+            self.search.focused_place = Some(place);
+        }
         let corner = |layout: &layout::Layout, x, y| layout.to_document(page, Point::new(x, y));
         if corner(&self.layout, bounds.x0, bounds.y0)
             .zip(corner(&self.layout, bounds.x1, bounds.y1))
@@ -3776,14 +4208,27 @@ impl PdfViewer {
         }
     }
 
-    /// Search matches on `page`, with whether each is the current one.
+    /// Whether the current match is still drawing its focus in.
+    pub fn match_focusing(&self, now: std::time::Instant) -> bool {
+        self.search.current.is_some()
+            && self.search.focused_at.is_some_and(|since| {
+                now.saturating_duration_since(since) < crate::ui::reading::find_marks::FOCUS_TIME
+            })
+            && !crate::ui::motion::reduced()
+    }
+
+    /// The boxes of the search matches on `page` (one per line a match
+    /// spans), with whether each belongs to the current match.
     pub fn page_matches(&self, page: usize) -> impl Iterator<Item = (Rect, bool)> + '_ {
         self.search
             .matches
             .iter()
             .enumerate()
             .filter(move |(_, (match_page, _))| *match_page == page)
-            .map(|(index, (_, quad))| (quad.bounds(), self.search.current == Some(index)))
+            .flat_map(move |(index, (_, hit))| {
+                let current = self.search.current == Some(index);
+                hit.quads.iter().map(move |quad| (quad.bounds(), current))
+            })
     }
 }
 
@@ -3984,9 +4429,6 @@ mod tests {
             fn text(&self) -> prev_pdf::engine::Result<TextLayout> {
                 unimplemented!()
             }
-            fn search(&self, _: &str) -> prev_pdf::engine::Result<Vec<Quad>> {
-                unimplemented!()
-            }
         }
         let area = PixelRect {
             x: 0,
@@ -4160,10 +4602,6 @@ mod tests {
 
         fn text(&self) -> prev_pdf::engine::Result<TextLayout> {
             Ok(TextLayout::default())
-        }
-
-        fn search(&self, _: &str) -> prev_pdf::engine::Result<Vec<Quad>> {
-            Ok(Vec::new())
         }
     }
 
@@ -4777,10 +5215,6 @@ mod tests {
                 "cannot read this page".into(),
             ))
         }
-
-        fn search(&self, _: &str) -> prev_pdf::engine::Result<Vec<Quad>> {
-            Ok(Vec::new())
-        }
     }
 
     /// A Copy whose page cannot be read gives up after the one failed read,
@@ -5380,7 +5814,13 @@ mod tests {
 mod wishlist_tests;
 
 #[cfg(test)]
+mod find_tests;
+
+#[cfg(test)]
 mod zoom_tests;
 
 #[cfg(test)]
 mod mixed_widths_tests;
+
+#[cfg(test)]
+mod find_rotation_tests;

@@ -79,11 +79,57 @@ fn finish(app: &mut App) {
         if quiet.elapsed() > quiet_limit && ready {
             return;
         }
+        // Only a true hang fails here: under a full suite's load a
+        // document has taken over 40 s to finish drawing and searching
+        // (under heavy CI load), and passed alone in about 13 s.
         assert!(
-            start.elapsed() < Duration::from_secs(40),
-            "fixture never settled"
+            start.elapsed() < Duration::from_secs(120),
+            "fixture never settled within 120 s"
         );
         std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// These checks' sample pages hold only a page number, so with
+/// Live Text on Find would go on to read their pictures, and every check
+/// that waits for Find to settle would wait for the Mac's text recognition
+/// (and could time out on a busy Mac). The moment a search finishes, no
+/// picture reading may be pending, for files opened any way.
+#[test]
+fn a_finished_search_in_a_check_never_waits_for_picture_reading() {
+    let mut app = fixture(1000.);
+    app.deliver(vec![Message::Pdf(
+        app.doc(),
+        pdf_window::Message::Viewer(prev::pdf::viewer::PdfMessage::SearchChanged("1".into())),
+    )]);
+    let start = Instant::now();
+    loop {
+        let held = app.held.as_mut().unwrap();
+        held.pool.run_until_stalled();
+        while let Ok(action) = held.receiver.try_recv() {
+            match action {
+                iced_runtime::Action::Widget(op) => app.pending.push(op),
+                iced_runtime::Action::Output(msg) => app.ready.push(msg),
+                _ => {}
+            }
+        }
+        if !app.ready.is_empty() || !app.pending.is_empty() {
+            let batch = std::mem::take(&mut app.ready);
+            app.deliver(batch);
+            app.settle(vec![]);
+        }
+        let search = &app.pdf().viewer().unwrap().search;
+        if search.finished {
+            assert!(
+                search.ocr_scanning.is_none(),
+                "no page waits to be read from its picture: {:?}",
+                search.ocr_scanning
+            );
+            assert!(!search.matches.is_empty(), "the page numbers are found");
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "the search finishes");
+        std::thread::sleep(Duration::from_millis(2));
     }
 }
 
@@ -3026,18 +3072,18 @@ fn search_fixture(width: f32, height: f32) -> App {
                 "BT /F1 30 Tf 72 722 Td (Week 4 Field Guide) Tj /F1 17 Tf 0 -33 Td (Tide pools and estuaries) Tj ET\n",
             );
             for (line, heading) in [
-                "What does glucose supply to a cell?",
-                "How do cells take in glucose?",
-                "Where is glucose stored after a meal?",
-                "How does exercise change glucose use?",
-                "Describe glucose transport.",
-                "Compare glucose and glycogen.",
-                "Explain how insulin affects glucose.",
-                "Sketch a glucose response curve.",
-                "Name two sources of glucose.",
-                "Trace glucose through glycolysis.",
-                "What happens when glucose is scarce?",
-                "Summarize blood glucose regulation.",
+                "Where does the current enter the bay?",
+                "How fast is the current at high tide?",
+                "Mark the strongest current on the map.",
+                "How does the wind change the current?",
+                "Describe the surface current.",
+                "Compare the current at both inlets.",
+                "Which current carries drifting kelp?",
+                "Sketch the path of the current.",
+                "Measure the current near the pier.",
+                "Trace the current past the rocks.",
+                "When does the current reverse?",
+                "Summarize the daily current cycle.",
             ]
             .into_iter()
             .enumerate()
@@ -3087,9 +3133,9 @@ fn compact_search_opens_on_click_and_cmd_f() {
     let mut app = search_fixture(420., 320.);
     toolbar_click(&mut app, COMPACT_SEARCH);
     assert!(app.pdf().search_focused());
-    type_text_in_app(&mut app, "glucose");
+    type_text_in_app(&mut app, "current");
     finish(&mut app);
-    assert_eq!(query(&app), "glucose");
+    assert_eq!(query(&app), "current");
     assert!(label_bounds(&mut app, "1 of 12").is_some());
     app.settle(vec![named_key(keyboard::key::Named::Escape)]);
     assert!(!app.pdf().search_focused());
@@ -3097,7 +3143,7 @@ fn compact_search_opens_on_click_and_cmd_f() {
     app.pointer = mouse::Cursor::Unavailable;
     let active = reading_image(&mut app, false);
     assert_eq!(active.get_pixel(674, 34).0, [230, 223, 213, 255]);
-    assert_eq!(query(&app), "glucose");
+    assert_eq!(query(&app), "current");
     app.shortcut(Action::Find);
     assert!(app.pdf().search_focused());
     type_text_in_app(&mut app, "q");
@@ -3122,7 +3168,7 @@ fn escape_closes_only_the_dropdown() {
 fn cmd_g_moves_with_the_dropdown_closed() {
     let mut app = search_fixture(420., 320.);
     app.shortcut(Action::Find);
-    type_text_in_app(&mut app, "glucose");
+    type_text_in_app(&mut app, "current");
     finish(&mut app);
     let current = |app: &App| app.pdf().viewer().unwrap().search.current;
     assert_eq!(current(&app), Some(0));
@@ -3165,7 +3211,7 @@ fn popovers_are_exclusive() {
 fn clear_keeps_the_dropdown_and_focus() {
     let mut app = search_fixture(420., 320.);
     app.shortcut(Action::Find);
-    type_text_in_app(&mut app, "glucose");
+    type_text_in_app(&mut app, "current");
     finish(&mut app);
     let status = label_bounds(&mut app, "1 of 12").unwrap();
     let cleared = (385..405)
@@ -3189,19 +3235,19 @@ fn clear_keeps_the_dropdown_and_focus() {
 fn resizing_keeps_every_typed_character() {
     let mut app = search_fixture(420., 320.);
     app.shortcut(Action::Find);
-    type_text_in_app(&mut app, "glu");
+    type_text_in_app(&mut app, "cur");
     app.frame(TITLE_BAR, Size::new(600., 320.), false);
     assert!(app.pdf().search_focused());
-    type_text_in_app(&mut app, "cose");
+    type_text_in_app(&mut app, "rent");
     app.frame(TITLE_BAR, Size::new(420., 320.), false);
     finish(&mut app);
-    assert_eq!(query(&app), "glucose");
+    assert_eq!(query(&app), "current");
     assert!(label_bounds(&mut app, "1 of 12").is_some());
     assert!(app.pdf().search_focused());
     app.shortcut(Action::Escape);
     for width in [600., 420.] {
         app.frame(TITLE_BAR, Size::new(width, 320.), false);
-        assert_eq!(query(&app), "glucose");
+        assert_eq!(query(&app), "current");
         assert!(!app.pdf().search_focused());
     }
 }

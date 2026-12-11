@@ -1,5 +1,79 @@
 # Vendored dependencies
 
+## mupdf-sys 0.8.0 (MuPDF 1.27.2)
+
+The complete crates.io archive is in `vendor/mupdf-sys`. Its original
+SHA-256 is `1c20755e9694e43da4ce8ee2e0211d63883cccd68d314ea4d518c031efee7d8e`.
+MuPDF's license is in `mupdf/COPYING`.
+
+In `mupdf/source/pdf/pdf-xref.c`, `pdf_drop_document_imp` used to call
+`pdf_empty_store(ctx, doc)` at upstream line 2007. It now makes that call
+immediately after `fz_defer_reap_start`, while this document's resources
+and object table are still valid. The existing store lock protects removal
+of the closing document's keys and concurrent lookups. Other documents
+keep their entries.
+
+In `mupdf/source/fitz/store.c`, `fz_find_item` (upstream line 625) and
+`fz_store_item`'s duplicate-entry path (line 512) now read the cached
+value into a local variable under the store lock. Both retain the value
+before unlocking. Only the value is retained, so the return must use
+the local variable.
+
+In `mupdf/source/pdf/pdf-store.c`, `pdf_cmp_key` checks the two keys'
+owning documents before comparing their contents. This prevents lookups
+from consulting another document's changing object table during edits,
+full saves or repairs. The indirect-object hash already includes its owner.
+In `fitz/store.c` the two linear scans check the stored key type before
+calling its comparator. The fallback font uses the same value destructor
+as PDF fonts but has its own key representation.
+
+The writer may consolidate its cross-reference table before a later,
+conditional cache purge. The existing purge stays next to the garbage
+collection and renumbering it serves. Document isolation applies whether
+or not that purge is needed. Cargo watches the whole `mupdf` folder
+(source, headers, third-party code, build rules and resources) and the
+wrapper directory for native rebuilds; the build copies `mupdf` into
+`OUT_DIR` and never writes into it, so the watch cannot rebuild forever.
+
+When upgrading, check the upstream destructor and run the existing PDF
+regression tests. `crates/prev-pdf/tests/mupdf_cache_ownership.rs` checks
+the `pdf_cmp_key` change directly: an equal key from another document must
+miss the first document's cached font. It fails at once if an upgrade
+drops that change. Once upstream supplies equivalent lifetime protection,
+remove the path override and vendored crate, regenerate the lockfile and
+Flatpak sources, and check whether Windows ARM64 still needs its packaging
+adjustment. That script currently targets the vendored crate.
+
+## mupdf 0.8.0 (the Rust wrapper around MuPDF)
+
+Copied from crates.io (source, examples, manifest, licence and readme; its
+10 MB of test files are left out) and wired in with `[patch.crates-io]` in
+the root `Cargo.toml`. Original archive SHA-256:
+`185fb74927a40c569b7152c01c73f4c0206059b8b3d37c7eb007cc3f63453b64`.
+License: AGPL-3.0 (see `mupdf/LICENSE`).
+
+**Why:** Find works out which letters a reader can see by watching MuPDF
+draw each page through a Rust drawing device (`NativeDevice`,
+`crates/prev-pdf/src/mupdf_visibility.rs`). The wrapper's bridge
+functions for that device are called from C, where a Rust panic cannot
+unwind: it aborts the whole program. Several of them unwrapped values that
+come from the document, so a PDF with alternate text, a structure tag or a
+layer name that is not valid UTF-8 closed Cove (a real-world PDF triggered this
+during testing).
+
+**Change:** all in `src/device/native.rs`. `with_rust_device` stops any panic
+with `catch_unwind` (the call then does nothing, and returns its default).
+`begin_layer`, `begin_structure` and `begin_metatext` read their strings
+lossily (bad bytes become U+FFFD) and treat a null pointer as empty;
+an unknown structure kind becomes `Structure::Invalid` and an unknown
+metatext kind `Metatext::ActualText`. `render_flags` keeps only known flag
+bits, and `begin_group` treats an unknown blend mode as `Normal` (MuPDF only
+passes its own). `crates/prev-pdf/tests/find_visible_text.rs`
+(`unusual_labels_in_the_page_do_not_stop_find`) aborts without this patch.
+
+When upgrading, check whether upstream's trampolines still unwrap, keep the
+test, and drop the copy once they do not.
+
 ## smithay-clipboard 0.7.3
 
 Copied from crates.io and wired in with `[patch.crates-io]` in the root

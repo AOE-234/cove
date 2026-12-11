@@ -678,6 +678,22 @@ impl ImageWindow {
                 doc::LEADING,
             )
         });
+        // Zoom Out and Zoom In before the name once every tool
+        // is on the bar and the three equal spaces keep `doc::ZOOM_SPACE`
+        // with the name at its full width.
+        let (zoom_left, zoom_right) = doc::zoom_margins();
+        let margins = self.name_margin_before(multiple)
+            + zoom_left
+            + zoom_right
+            + self.tool_margin(tools.first().copied());
+        // The widest the name may be while each space keeps its room.
+        let zoom_room = free - doc::ZOOM_PAIR + margins - 3. * doc::ZOOM_SPACE;
+        let zoom = hidden.is_empty() && {
+            let (_, second) = self.detail_line(f32::INFINITY, frames);
+            let natural = doc::heading_fit(self.filename(), f32::INFINITY, second).width;
+            zoom_room >= natural.min(doc::NAME_CAP)
+        };
+        let room = if zoom { room.min(zoom_room) } else { room };
         let (details, second) = self.detail_line(room, frames);
         let fit = doc::heading_fit(self.filename(), room, second);
         let name = doc::heading(
@@ -691,14 +707,22 @@ impl ImageWindow {
         // With no Search here, the clear space before the name
         // equals the space after it, ink to ink, so the name sits centred
         // between the window buttons (or the filmstrip button) and the tools.
-        let before = if multiple {
-            (doc::LEADING - Glyph::Sidebar.width_at(doc::SCALE)) / 2.
-        } else {
-            doc::TRAFFIC_LIGHT_ROOM - doc::WINDOW_BUTTONS_INK
-        } + 8.
-            + fit.ink.left;
+        let before = self.name_margin_before(multiple) + fit.ink.left;
         let after = fit.width - fit.ink.right + self.tool_margin(tools.first().copied());
-        let [lead, _] = doc::even_spaces(free - fit.width, [before, after]);
+        let (lead, to_name) = if zoom {
+            let [lead, to_name, _] = doc::even_spaces(
+                free - doc::ZOOM_PAIR - fit.width,
+                [
+                    self.name_margin_before(multiple) + zoom_left,
+                    zoom_right + fit.ink.left,
+                    after,
+                ],
+            );
+            (lead, to_name)
+        } else {
+            let [lead, _] = doc::even_spaces(free - fit.width, [before, after]);
+            (lead, 0.)
+        };
         let name = popover::anchored_popover(
             name,
             self.name_panel(),
@@ -730,8 +754,16 @@ impl ImageWindow {
             true,
             Message::CloseOverflow,
         );
-        let controls = doc::leading(leading)
-            .push(space().width(lead))
+        let mut controls = doc::leading(leading).push(space().width(lead));
+        if zoom {
+            controls = controls
+                .push(doc::zoom_pair(
+                    Some(Message::ZoomOut),
+                    Some(Message::ZoomIn),
+                ))
+                .push(space().width(to_name));
+        }
+        let controls = controls
             .push(name)
             .push(space().width(Fill))
             .extend(tools.iter().map(|tool| self.tool(*tool, false)))
@@ -744,6 +776,17 @@ impl ImageWindow {
             ))
             .push(more);
         doc::bar(controls, drag, false)
+    }
+
+    /// The room from the window buttons' ink (or the filmstrip button's
+    /// symbol) to where the space before the name, or the zoom pair, starts.
+    fn name_margin_before(&self, multiple: bool) -> f32 {
+        let edge = if multiple {
+            (doc::LEADING - Glyph::Sidebar.width_at(doc::SCALE)) / 2.
+        } else {
+            doc::TRAFFIC_LIGHT_ROOM - doc::WINDOW_BUTTONS_INK
+        };
+        edge + 8.
     }
 
     /// The room between the first tool's edge and its symbol (`None`:

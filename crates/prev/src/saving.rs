@@ -33,3 +33,23 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
         _ => false,
     }
 }
+
+/// Whether `path` is locked in Finder (Get Info > Locked), which no app
+/// may write over: a save refused for that says so.
+#[cfg(target_os = "macos")]
+pub fn locked_in_finder(path: &Path) -> bool {
+    use std::os::darwin::fs::MetadataExt;
+    std::fs::metadata(path)
+        .is_ok_and(|metadata| metadata.st_flags() & (libc::UF_IMMUTABLE | libc::SF_IMMUTABLE) != 0)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn locked_in_finder(_path: &Path) -> bool {
+    false
+}
+
+/// Whether writing `path` failed with `error` because the file is locked
+/// in Finder.
+pub fn refused_as_locked(path: &Path, error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::PermissionDenied && locked_in_finder(path)
+}

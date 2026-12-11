@@ -538,6 +538,12 @@ pub enum Message {
     CopySvg,
     DragTitle,
     TrashCurrent,
+    /// ⌘⌫ on a photo: the app asks first, as the setting says, and then
+    /// sends `TrashIfCurrent`.
+    AskTrash,
+    /// Moves the photo shown to the Trash if it is still the file at this
+    /// path: the one the person was asked about.
+    TrashIfCurrent(PathBuf),
     Save,
     Context(Option<iced::Point>),
     FilmstripContext(Option<(usize, iced::Point)>),
@@ -735,6 +741,9 @@ pub struct ImageWindow {
     restoring: Option<(usize, u64)>,
     /// The last pixel save failed, and none has succeeded since.
     save_failed: bool,
+    /// The notice a failed pixel save showed together with that photo's path,
+    /// taken down only when that same photo saves cleanly.
+    save_failed_notice: Option<(PathBuf, String)>,
     /// The window is closing or prev quitting: edits are written as soon
     /// as their full-size image is drawn, without the autosave's wait.
     flushing: bool,
@@ -1018,6 +1027,11 @@ fn format_bytes(bytes: u64) -> String {
     }
 }
 
+/// Why a photo with markup open stays where it is when asked to move to
+/// the Trash.
+const MARKUP_BEFORE_TRASH: &str =
+    "Export or discard this photo’s markup before moving it to the Trash.";
+
 impl ImageWindow {
     /// The notices showing: the window's, then its current markup's.
     pub fn notices(&self) -> Vec<&str> {
@@ -1086,6 +1100,7 @@ impl ImageWindow {
             metadata_running: 0,
             restoring: None,
             save_failed: false,
+            save_failed_notice: None,
             flushing: false,
             unsaved_prompt: false,
             discarded: false,
@@ -1744,22 +1759,12 @@ impl ImageWindow {
     }
 
     fn unsaved_dialog<'a>(&'a self, base: Element<'a, Message>) -> Element<'a, Message> {
-        component::dialog(
+        component::unsaved_dialog(
             base,
-            Some(crate::ui::Icon::Warning),
-            crate::fl!("pdf-unsaved-title"),
             crate::fl!("image-unsaved-failed"),
-            vec![
-                crate::ui::button(Kind::Text, crate::fl!("common-cancel"))
-                    .on_press(Message::Unsaved(pdf_window::UnsavedChoice::Cancel))
-                    .into(),
-                crate::ui::button(Kind::Text, crate::fl!("pdf-unsaved-discard"))
-                    .on_press(Message::Unsaved(pdf_window::UnsavedChoice::Discard))
-                    .into(),
-                crate::ui::button(Kind::Filled, crate::fl!("pdf-unsaved-export"))
-                    .on_press(Message::Unsaved(pdf_window::UnsavedChoice::Export))
-                    .into(),
-            ],
+            Message::Unsaved(pdf_window::UnsavedChoice::Cancel),
+            Message::Unsaved(pdf_window::UnsavedChoice::Discard),
+            Message::Unsaved(pdf_window::UnsavedChoice::Export),
         )
     }
 
@@ -2566,6 +2571,15 @@ impl ImageWindow {
                 Task::none()
             }
             Message::TrashCurrent => self.trash_current(),
+            // The app answers it; reaching the window means no app took it.
+            Message::AskTrash => Task::none(),
+            Message::TrashIfCurrent(path) => {
+                if self.trash_target().as_deref() == Some(path.as_path()) {
+                    self.trash_current()
+                } else {
+                    Task::none()
+                }
+            }
             Message::PictureSaved(path) => self.picture_saved(path),
             Message::ToggleSplitView => self.toggle_split_view(),
             Message::ToggleSplitOrientation(orientation) => {
@@ -2719,12 +2733,28 @@ impl ImageWindow {
                 self.save_failed = result.is_err();
                 match result {
                     Ok(()) => {
+                        let mut photo_saved = true;
                         if let Some(editor) = self
                             .shown_mut(index)
                             .and_then(|shown| shown.editor.as_mut())
                         {
                             editor.saved_generation = editor.saved_generation.max(generation);
                             editor.original_kept = true;
+                            photo_saved = editor.is_saved();
+                        }
+                        // Only take down the failed-save notice when the photo
+                        // that failed has now saved cleanly through its latest
+                        // edit, never when a different photo saves.
+                        if photo_saved
+                            && let Some(item) = self.items.get(index)
+                            && self
+                                .save_failed_notice
+                                .as_ref()
+                                .is_some_and(|(failed_path, _)| *failed_path == item.path)
+                            && let Some((_, failed)) = self.save_failed_notice.take()
+                            && self.notice.as_ref() == Some(&failed)
+                        {
+                            self.notice = None;
                         }
                         // Written through: later edits wait the autosave's
                         // time again, as File > Share leaves the window open.
@@ -2747,7 +2777,13 @@ impl ImageWindow {
                             .map_or_else(Task::none, |generation| self.autosave(index, generation));
                         return Task::batch([refresh, save]);
                     }
-                    Err(error) => self.notice = Some(error),
+                    Err(error) => {
+                        self.save_failed_notice = self
+                            .items
+                            .get(index)
+                            .map(|item| (item.path.clone(), error.clone()));
+                        self.notice = Some(error);
+                    }
                 }
                 Task::none()
             }
@@ -4494,6 +4530,23 @@ impl ImageWindow {
         !self.is_early_preview() && self.editable()
     }
 
+    /// Where a zoomed photo is scrolled to, for its tab to be shown at the
+    /// same place in another window; a fitted photo has none.
+    pub fn scroll_place(&self) -> Option<(f32, f32)> {
+        (self.fit != Fit::Fit).then_some((self.view.0, self.view.1))
+    }
+
+    /// Scrolls back to `(x, y)`, once the photo is in another window.
+    pub fn return_to(&self, x: f32, y: f32) -> Task<Message> {
+        operation::scroll_to(
+            self.canvas_id.clone(),
+            scrollable::AbsoluteOffset {
+                x: Some(x),
+                y: Some(y),
+            },
+        )
+    }
+
     pub fn dismiss_overflow(&mut self) {
         self.overflow_open = false;
         self.chrome.context = None;
@@ -4512,12 +4565,17 @@ impl ImageWindow {
     /// or unexported pixel, markup, or metadata edits, and still matches the
     /// exact on-disk file identity recorded when Cove decoded it.
     pub(super) fn item_matches_clean_disk_file(&self, index: usize) -> bool {
+        !self.item_is_marked(index) && self.item_clean_under_markup(index)
+    }
+
+    /// As [`Self::item_matches_clean_disk_file`], leaving out any markup
+    /// over the photo: the photo file itself is as Cove read it.
+    fn item_clean_under_markup(&self, index: usize) -> bool {
         let Some(item) = self.items.get(index) else {
             return false;
         };
         if !self.item_decoded(index)
             || self.item_is_early_preview(index)
-            || self.item_is_marked(index)
             || self.saves_running.iter().any(|&(i, _)| i == index)
             || self.pending_filmstrip_edits.iter().any(|(i, _, _)| *i == index)
             || self.restoring.is_some_and(|(i, _)| i == index)
@@ -4542,6 +4600,36 @@ impl ImageWindow {
             .is_some_and(|rev| rev.matches(&item.path))
     }
 
+    /// Whether the photo at `index` has markup drawn on it that is not
+    /// exported, which moving it to the Trash would lose (Mark up
+    /// merely open, with nothing drawn, is not).
+    pub(super) fn item_has_drawn_markup(&self, index: usize) -> bool {
+        self.items
+            .get(index)
+            .and_then(|item| item.markup.as_ref())
+            .is_some_and(Markup::unexported)
+    }
+
+    /// The photo Move to Trash would move now: the one shown.
+    pub fn trash_target(&self) -> Option<PathBuf> {
+        let index = self.current;
+        if self.order.is_empty() || !self.order.contains(&index) {
+            return None;
+        }
+        self.items.get(index).map(|item| item.path.clone())
+    }
+
+    /// Says why the photo shown can't go to the Trash as it is, before Cove
+    /// asks: true when it can't. Its markup is exported to a
+    /// copy or discarded, which only the person can choose.
+    pub fn explain_trash_refusal(&mut self) -> bool {
+        if self.item_has_drawn_markup(self.current) {
+            self.notice = Some(MARKUP_BEFORE_TRASH.into());
+            return true;
+        }
+        false
+    }
+
     fn trash_current(&mut self) -> Task<Message> {
         let index = self.current;
         if self.order.is_empty()
@@ -4551,9 +4639,17 @@ impl ImageWindow {
             || self.chrome.revert.is_some()
             || self.close_prompt
             || self.cropping
-            || self.item_is_marked(index)
             || self.is_early_preview()
         {
+            return Task::none();
+        }
+        if self.item_has_drawn_markup(index) {
+            self.notice = Some(MARKUP_BEFORE_TRASH.into());
+            return Task::none();
+        }
+        // Markup still being set up: the photo moves once it is ready, or
+        // once Mark up is closed.
+        if self.items[index].markup_starting {
             return Task::none();
         }
         #[cfg(target_os = "macos")]
@@ -4564,7 +4660,9 @@ impl ImageWindow {
             self.notice = Some("Wait for this photo to finish loading before moving it to Trash.".into());
             return Task::none();
         }
-        if !self.item_matches_clean_disk_file(index) {
+        // Mark up open with nothing drawn, or with everything exported, loses
+        // nothing: the photo itself is what counts.
+        if !self.item_clean_under_markup(index) {
             let changed_on_disk = self.items[index]
                 .known_revision
                 .as_ref()
@@ -4585,7 +4683,7 @@ impl ImageWindow {
         let trashed_url = match trash_file(&path) {
             Ok(url) => url,
             Err(error) => {
-                self.notice = Some(format!("Could not move {name} to Trash: {error}"));
+                self.notice = Some(format!("Couldn’t move “{name}” to the Trash: {error}"));
                 return Task::none();
             }
         };
@@ -4621,7 +4719,7 @@ impl ImageWindow {
         }
         let next = self.order[pos.min(self.order.len() - 1)];
         let task = self.select(next);
-        self.notice = Some(format!("Moved {name} to Trash"));
+        self.notice = Some(format!("Moved “{name}” to the Trash"));
         task
     }
 
@@ -4779,10 +4877,12 @@ impl ImageWindow {
             && !self.overflow_open
             && !self.close_prompt
             && !self.cropping
-            && !self.marked()
             && self.panel != Some(Panel::Inspector)
         {
-            return Some(self.update(Message::TrashCurrent));
+            // With markup drawn this says why the photo stays, as File >
+            // Move to Trash does; the markup's own ⌘⌫ (deleting
+            // what is picked) has already had the key above.
+            return Some(Task::done(Message::AskTrash));
         }
         if modifiers.control() || modifiers.alt() || modifiers.logo() {
             return None;
@@ -5772,25 +5872,11 @@ fn meta_value(value: &metadata::Value) -> String {
     }
 }
 
-/// Moves `path` to the system Trash safely (never permanently unlinking).
-/// Returns the resulting Trash URL path when reported by macOS.
-#[cfg(target_os = "macos")]
+/// Moves `path` to the system Trash safely (never permanently unlinking),
+/// through prev-store's one Trash step. Returns the resulting
+/// Trash path when reported by macOS.
 fn trash_file(path: &Path) -> Result<Option<PathBuf>, String> {
-    use objc2::rc::Retained;
-    use objc2_foundation::{NSFileManager, NSString, NSURL};
-    let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
-    let mut trashed: Option<Retained<NSURL>> = None;
-    NSFileManager::defaultManager()
-        .trashItemAtURL_resultingItemURL_error(&url, Some(&mut trashed))
-        .map_err(|error| error.localizedDescription().to_string())?;
-    Ok(trashed
-        .and_then(|u| u.path())
-        .map(|p| PathBuf::from(p.to_string())))
-}
-
-#[cfg(not(target_os = "macos"))]
-fn trash_file(_path: &Path) -> Result<Option<PathBuf>, String> {
-    Err("Move to Trash is not available on this platform.".into())
+    prev_store::trash::move_to_trash(path, None).map_err(|refusal| refusal.to_string())
 }
 
 #[cfg(test)]
@@ -5966,6 +6052,7 @@ mod meta_tests {
         assert_eq!(win.index_of(&gone), Some(0));
         let _ = win.update(Message::TrashCurrent);
         let trashed = win.last_trashed_path.take().expect("moved to Trash");
+        assert_eq!(win.notice.as_deref(), Some("Moved “Gone.png” to the Trash"));
         std::fs::rename(&trashed, &gone).unwrap();
 
         assert!(!win.opened_paths().any(|path| path == gone));

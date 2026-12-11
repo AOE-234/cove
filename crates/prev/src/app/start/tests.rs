@@ -385,7 +385,7 @@ fn releasing_a_picture_press_after_it_becomes_a_sheet_never_opens_the_sheet() {
                 &start,
                 StartView::Grid,
                 0.0,
-                false,
+                keyboard::Modifiers::empty(),
             );
             let mut ui = UserInterface::build(view, window_size(1), cache, &mut renderer);
             ui.draw(&mut renderer, &Theme::Light, &Default::default(), cursor);
@@ -446,4 +446,75 @@ fn svgs_are_named_svg_listed_with_photos_and_previewed() {
             recent[2].path.clone()
         ]
     );
+}
+
+/// The List view's outline on a picked or chosen row stands out
+/// at 3:1 or better from both colours it borders, the page and the row's
+/// picked fill, in Cove's colours light and dark, the
+/// system colours and custom accents, including pale ones.
+#[test]
+fn the_list_outline_on_picked_rows_reaches_three_to_one() {
+    use super::visuals::{over, picked_outline};
+    let seeds = [
+        ui::scheme::COVE_SEED,
+        iced::Color::from_rgb8(0xff, 0xcc, 0x00),
+        iced::Color::from_rgb8(0x34, 0xc7, 0x59),
+        iced::Color::from_rgb8(0x00, 0x7a, 0xff),
+        iced::Color::from_rgb8(0xff, 0x2d, 0x55),
+        iced::Color::from_rgb8(0x8e, 0x8e, 0x93),
+        iced::Color::from_rgb8(0xff, 0x95, 0x00),
+        iced::Color::from_rgb8(0xf2, 0xf2, 0xf2),
+    ];
+    for seed in seeds {
+        for dark in [false, true] {
+            for cove in [true, false] {
+                let theme = ui::scheme::theme("Test".into(), seed, dark, cove);
+                let page = ui::Scheme::of(&theme).surface;
+                let fill = over(prev::ui::reading::tool_sel_fill(&theme), page);
+                // The row's border is drawn outside its fill, over the
+                // page, so on screen it is the outline laid over the page
+                // (measured: 178, 106, 84
+                // beside the fill's 60, 56, 52 in dark Cove colours).
+                let drawn = over(picked_outline(&theme), page);
+                for (beside, against) in [("the page", page), ("the picked fill", fill)] {
+                    let ratio = ui::scheme::contrast_ratio(drawn, against);
+                    assert!(
+                        ratio >= 3.0,
+                        "seed {seed:?} dark {dark} cove {cove}: outline on {beside} {ratio:.2}:1"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// ⌘-clicking a picked file to unpick it, with others still
+/// picked, moves the cursor to the last file still picked, so Return opens
+/// a file that shows the ring; with nothing left picked, the file stays
+/// the cursor and shows the ring as the one Return opens.
+#[test]
+fn unpicking_one_of_several_leaves_return_on_a_ringed_file() {
+    let recent = files(&["/a/One.pdf", "/a/Two.pdf", "/a/Three.pdf", "/a/Four.pdf"]);
+    let mut start = Start::default();
+    for name in ["/a/One.pdf", "/a/Two.pdf", "/a/Three.pdf"] {
+        start.pick(&recent, Path::new(name), Pick::Toggle);
+    }
+    start.pick(&recent, Path::new("/a/Two.pdf"), Pick::Toggle);
+    assert_eq!(
+        start.picked,
+        [PathBuf::from("/a/One.pdf"), PathBuf::from("/a/Three.pdf")]
+    );
+    let selected = start.selected.clone().expect("a file Return opens");
+    assert!(
+        start.picked.contains(&selected),
+        "Return opens {selected:?}, which shows no ring"
+    );
+    assert_eq!(selected, PathBuf::from("/a/Three.pdf"));
+
+    // Unpicking the rest: the last one unpicked is what Return opens, and
+    // with nothing picked the file Return opens shows the ring.
+    start.pick(&recent, Path::new("/a/One.pdf"), Pick::Toggle);
+    start.pick(&recent, Path::new("/a/Three.pdf"), Pick::Toggle);
+    assert!(start.picked.is_empty());
+    assert_eq!(start.selected, Some(PathBuf::from("/a/Three.pdf")));
 }

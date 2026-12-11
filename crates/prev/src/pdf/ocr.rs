@@ -31,6 +31,79 @@ pub fn looks_scanned(layout: &TextLayout) -> bool {
     layout.non_whitespace_char_count() < 16
 }
 
+/// A letter the file draws without saying which letter it is. It reads as
+/// this replacement mark, so Find can never match it.
+const UNREADABLE: char = '\u{FFFD}';
+
+/// True when enough of `layout`'s letters are ones the file does not name
+/// to be words worth reading from the picture of the page: at least four,
+/// and at least one letter in twenty. (A few unnamed maths symbols in a
+/// textbook are not worth reading the page for.)
+pub fn has_unreadable(layout: &TextLayout) -> bool {
+    layout.has_unreadable()
+}
+
+/// The words `recognised` from the picture of the page that sit where the
+/// page's own letters are unreadable, as lines of their own. Words the
+/// file spells out are left to the file, so nothing is found twice.
+pub fn unreadable_patch(native: &TextLayout, recognised: &TextLayout) -> TextLayout {
+    use prev_pdf::geometry::Rect;
+    use prev_pdf::text::{TextChar, TextLine};
+    let spots: Vec<Rect> = native
+        .lines
+        .iter()
+        .flat_map(|line| line.chars.iter())
+        .filter(|ch| ch.character == UNREADABLE)
+        .map(|ch| {
+            let at = ch.quad.bounds();
+            let (dx, dy) = (at.height() * 0.15, at.height() * 0.25);
+            Rect::new(at.x0 - dx, at.y0 - dy, at.x1 + dx, at.y1 + dy)
+        })
+        .collect();
+    if spots.is_empty() {
+        return TextLayout::default();
+    }
+    let unreadable_under = |bounds: Rect| {
+        let (x, y) = ((bounds.x0 + bounds.x1) / 2.0, (bounds.y0 + bounds.y1) / 2.0);
+        spots
+            .iter()
+            .any(|spot| x >= spot.x0 && x <= spot.x1 && y >= spot.y0 && y <= spot.y1)
+    };
+    let mut lines = Vec::new();
+    let mut finish = |run: &mut Vec<TextChar>| {
+        while run.last().is_some_and(|ch| ch.character.is_whitespace()) {
+            run.pop();
+        }
+        if let Some(bounds) = run
+            .iter()
+            .map(|ch| ch.quad.bounds())
+            .reduce(|a, b| a.union(&b))
+        {
+            lines.push(TextLine {
+                bounds,
+                chars: std::mem::take(run),
+            });
+        }
+        run.clear();
+    };
+    for line in &recognised.lines {
+        let mut run: Vec<TextChar> = Vec::new();
+        for ch in &line.chars {
+            if ch.character.is_whitespace() {
+                if !run.is_empty() {
+                    run.push(*ch);
+                }
+            } else if unreadable_under(ch.quad.bounds()) {
+                run.push(*ch);
+            } else {
+                finish(&mut run);
+            }
+        }
+        finish(&mut run);
+    }
+    TextLayout { lines }
+}
+
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
 mod macos {
@@ -602,9 +675,10 @@ mod tests {
         // Reading & running Live Text must NOT touch the file on disk.
         assert_eq!(std::fs::read(&path).unwrap(), original);
 
-        let quads = ocr.search("Energy");
-        assert!(!quads.is_empty(), "expected Energy match");
-        let highlight_rect = quads[0].bounds();
+        let hits = ocr.search("Energy");
+        assert!(!hits.is_empty(), "expected Energy match");
+        let highlight_rect = hits[0].bounds();
+        let quads = hits[0].quads.clone();
         let mut annot = Annotation::new(
             "ocr-hl-1",
             Kind::Markup {
@@ -632,5 +706,105 @@ mod tests {
             }
             other => panic!("expected saved highlight markup, got {other:?}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod unreadable_tests {
+    //! Pages whose printed letters the file does not name.
+    use super::*;
+    use prev_pdf::geometry::Rect;
+    use prev_pdf::text::{TextChar, TextLine};
+
+    fn line(text: &str, x0: f32, y0: f32) -> TextLine {
+        let chars: Vec<TextChar> = text
+            .chars()
+            .enumerate()
+            .map(|(i, character)| TextChar {
+                character,
+                quad: Rect::new(
+                    x0 + i as f32 * 6.0,
+                    y0,
+                    x0 + (i + 1) as f32 * 6.0,
+                    y0 + 12.0,
+                )
+                .into(),
+            })
+            .collect();
+        TextLine {
+            bounds: Rect::new(x0, y0, x0 + text.chars().count() as f32 * 6.0, y0 + 12.0),
+            chars,
+        }
+    }
+
+    #[test]
+    fn a_few_unreadable_letters_mark_a_page_for_reading() {
+        let three = TextLayout {
+            lines: vec![line("Name \u{FFFD}\u{FFFD}\u{FFFD}", 0.0, 0.0)],
+        };
+        assert!(
+            !has_unreadable(&three),
+            "a stray mark or three is not words"
+        );
+        let more = TextLayout {
+            lines: vec![line(
+                "\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}",
+                0.0,
+                0.0,
+            )],
+        };
+        assert!(has_unreadable(&more));
+        // Four unnamed symbols in a page of readable words: not worth it.
+        let symbols = TextLayout {
+            lines: vec![
+                line(&"glycogen ".repeat(12), 0.0, 0.0),
+                line("\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}", 0.0, 20.0),
+            ],
+        };
+        assert!(!has_unreadable(&symbols));
+    }
+
+    #[test]
+    fn only_words_over_unreadable_letters_are_kept() {
+        // The file: a readable handwritten note ("also protein", read by
+        // the app that made it) beside printed words it cannot spell out.
+        let native = TextLayout {
+            lines: vec![
+                line(
+                    "\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD} \u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}",
+                    0.0,
+                    100.0,
+                ),
+                line("also protein", 300.0, 100.0),
+            ],
+        };
+        // What reading the picture of the page found: the same row, both
+        // the printed words and the handwriting.
+        let recognised = TextLayout {
+            lines: vec![line(
+                "this protein                                      also protein",
+                0.0,
+                101.0,
+            )],
+        };
+        let patch = unreadable_patch(&native, &recognised);
+        let read: Vec<String> = patch
+            .lines
+            .iter()
+            .map(|line| line.chars.iter().map(|ch| ch.character).collect())
+            .collect();
+        assert_eq!(read, ["this protein"]);
+        let hits = patch.search("protein");
+        assert_eq!(hits.len(), 1, "the handwritten one is the file's own");
+        assert!(hits[0].bounds().x1 < 100.0);
+    }
+
+    #[test]
+    fn a_page_the_file_spells_out_needs_no_patch() {
+        let native = TextLayout {
+            lines: vec![line("glycogen synthase", 0.0, 0.0)],
+        };
+        let recognised = native.clone();
+        assert!(unreadable_patch(&native, &recognised).is_empty());
     }
 }

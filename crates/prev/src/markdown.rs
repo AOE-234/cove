@@ -5,7 +5,7 @@
 mod chrome;
 mod code;
 pub mod edit;
-mod find;
+pub(crate) mod find;
 mod inline_math;
 mod links;
 mod position;
@@ -269,6 +269,8 @@ pub struct MarkdownWindow {
     geometry: position::Geometry,
     query: String,
     current: Option<usize>,
+    /// When the current match became current, for its focus animation.
+    focused_at: Option<std::time::Instant>,
     /// Matches found when the document was last drawn.
     found: Cell<usize>,
     highlights: code::Highlights,
@@ -304,6 +306,9 @@ pub struct MarkdownWindow {
     split_drag_start: Option<f32>,
     split_scroll_id: Id,
     split_viewport_bounds: Cell<iced::Rectangle>,
+    /// Whether the last drawn bar showed Search as a button with its
+    /// drop-down open.
+    search_drop_down: Cell<bool>,
     /// Where the page's scroll bar is, and the split pane's, for the Laser
     /// to leave them to the pointer.
     doc_bars: crate::pdf::window::laser::NotedBars,
@@ -488,6 +493,7 @@ impl MarkdownWindow {
             geometry: position::Geometry::default(),
             query: String::new(),
             current: None,
+            focused_at: None,
             found: Cell::new(0),
             highlights: code::Highlights::default(),
             inspector: false,
@@ -514,6 +520,7 @@ impl MarkdownWindow {
             split_drag_start: None,
             split_scroll_id: Id::unique(),
             split_viewport_bounds: Cell::default(),
+            search_drop_down: Cell::default(),
             doc_bars: Default::default(),
             split_bars: Default::default(),
             laser: crate::pdf::window::laser::LaserState::default(),
@@ -629,6 +636,12 @@ impl MarkdownWindow {
         self.set_font(self.chrome.valid_size(self.font_size))
     }
 
+    /// Whether Search's drop-down shows under a narrow bar, so the tab row
+    /// holds back its hover labels, which would cover it.
+    pub fn search_drop_down_open(&self) -> bool {
+        self.chrome.search && self.search_drop_down.get()
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -666,6 +679,16 @@ impl MarkdownWindow {
 
     pub fn is_editing(&self) -> bool {
         self.edit.active
+    }
+
+    /// Whether Undo would take back an edit now, as `Action::Undo` does.
+    pub fn can_undo(&self) -> bool {
+        self.edit.active && self.edit.can_undo()
+    }
+
+    /// Whether Redo would put back an undone edit now.
+    pub fn can_redo(&self) -> bool {
+        self.edit.active && self.edit.can_redo()
     }
 
     /// Called by `app.rs` on Close/Quit: returns `true` if the document can
@@ -1205,6 +1228,13 @@ impl MarkdownWindow {
                         saved_text,
                         identity,
                     } => {
+                        // The save went through: a failed save's notice,
+                        // still showing, no longer holds.
+                        if let Some(failed) = self.edit.save_failed_notice.take()
+                            && self.notice.as_ref() == Some(&failed)
+                        {
+                            self.notice = None;
+                        }
                         self.edit.saved_text = saved_text;
                         self.edit.disk_identity = Some(identity);
                         self.edit.external_change = false;
@@ -1231,6 +1261,7 @@ impl MarkdownWindow {
                     edit::SaveOutcome::Failed(error) => {
                         self.edit.finish_leave_after_save = false;
                         self.edit.last_save_failed = true;
+                        self.edit.save_failed_notice = Some(error.clone());
                         self.notice = Some(error);
                         Task::none()
                     }
@@ -1445,7 +1476,13 @@ impl MarkdownWindow {
             #[cfg(target_os = "macos")]
             Message::BarPressed => Task::none(),
             Message::SearchChanged(query) => {
-                self.current = (!query.trim().is_empty()).then_some(0);
+                let current = (!query.trim().is_empty()).then_some(0);
+                // Typing more of a word keeps the first match where it was;
+                // only a match that newly becomes current draws its focus.
+                if current.is_some() && self.current.is_none() {
+                    self.focused_at = Some(std::time::Instant::now());
+                }
+                self.current = current;
                 self.query = query;
                 self.reveal()
             }
@@ -1709,8 +1746,21 @@ impl MarkdownWindow {
             return Task::none();
         }
         let current = self.current.unwrap_or(0) as isize;
-        self.current = Some((current + step).rem_euclid(found as isize) as usize);
+        let next = Some((current + step).rem_euclid(found as isize) as usize);
+        if next != self.current {
+            self.focused_at = Some(std::time::Instant::now());
+        }
+        self.current = next;
         self.reveal()
+    }
+
+    /// Whether the current match is still drawing its focus in.
+    pub fn find_focusing(&self, now: std::time::Instant) -> bool {
+        self.current.is_some()
+            && self.focused_at.is_some_and(|since| {
+                now.saturating_duration_since(since) < bar::find_marks::FOCUS_TIME
+            })
+            && !crate::ui::motion::reduced()
     }
 
     /// Scrolls the current match into view, once the document is laid out
@@ -1721,6 +1771,23 @@ impl MarkdownWindow {
         }
         iced::advanced::widget::operate(find::Reveal::new(self.scroll_id.clone()))
             .map(Message::Reveal)
+    }
+
+    /// How far down the page is scrolled, for its tab to be shown at the
+    /// same place in another window.
+    pub fn scroll_place(&self) -> f32 {
+        self.geometry.y
+    }
+
+    /// As if the page had been scrolled to `y`; for the app's tests.
+    #[doc(hidden)]
+    pub fn scrolled_to(&mut self, y: f32) {
+        self.geometry.y = y;
+    }
+
+    /// Scrolls back to `y`, once the page is in another window.
+    pub fn return_to(&self, y: f32) -> Task<Message> {
+        self.to_y(y)
     }
 
     pub fn dismiss_overflow(&mut self) {
@@ -2421,8 +2488,14 @@ impl MarkdownWindow {
                 query,
                 self.current,
                 found,
-                bar::search_match(theme, false),
-                bar::search_match(theme, true),
+                find::Look::new(
+                    theme,
+                    bar::find_marks::focus(
+                        self.focused_at,
+                        std::time::Instant::now(),
+                        crate::ui::motion::reduced(),
+                    ),
+                ),
             ),
             highlights: &self.highlights,
             dark: scheme.dark,

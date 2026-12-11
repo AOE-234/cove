@@ -503,53 +503,662 @@ fn clicking_a_partly_visible_thumbnail_does_not_reorder_pages() {
     assert_eq!(std::fs::read(&path).unwrap(), original);
 }
 
-/// With the sidebar closed, pages sit where Preview puts them. Preview,
-/// measured on a Mac
-/// (scroll bars always shown) at 860 and 1,100 point windows with no
-/// sidebar, leaves a page 17.5 points more room on its right than on its
-/// left: it centres pages in the window less its scroll bar's strip. With
-/// the sidebar closed Cove puts the page there too; with it open, the page
-/// stays centred between the sidebar and the scroll bar's track.
+/// Zoomed out, the gap left of the page (to the window
+/// edge, or the sidebar when it is open) equals the gap from the page to
+/// the scroll bar's resting track, sidebar closed, open and closed again,
+/// windowed and full screen, in Continuous and Two Pages.
 #[test]
-fn with_the_sidebar_closed_a_page_sits_where_preview_puts_it() {
-    /// How much more room Preview leaves right of a page than left of it.
-    const PREVIEW: f32 = 17.5;
+fn a_zoomed_out_page_centres_between_the_left_edge_and_the_scroll_bar() {
     /// The scroll bar track's reach in from the right edge.
     const TRACK: f32 = 8.0;
-    for width in [860.0, 1100.0, 1512.0] {
-        let mut harness = Harness::new(Size::new(width, 800.0));
-        harness.zoom(Zoom::To(0.5));
-        let mut gaps = |harness: &mut Harness| {
-            let offset = harness.offset();
-            let viewer = harness.viewer();
-            let page = viewer.layout.page_area(0).unwrap();
-            let left = page.x - offset.x;
-            let right = viewer.view.width - (page.right() - offset.x);
-            (viewer.view.width, left, right)
-        };
-        let (pane, left, right) = gaps(&mut harness);
-        assert_eq!(
-            pane, width,
-            "with the sidebar closed the pages span the window"
-        );
-        assert!(
-            (right - left - PREVIEW).abs() <= 0.5,
-            "{width}: {left} left of the page and {right} right of it; Preview leaves {PREVIEW} more on the right"
-        );
-        harness.deliver(vec![Message::ShowSidebar(Some(Sidebar::Thumbnails))]);
-        harness.settle(vec![]);
-        let (pane, left, right) = gaps(&mut harness);
-        assert!(pane < width, "the sidebar takes room");
-        assert!(
-            (right - left - TRACK).abs() <= 0.5,
-            "{width}, sidebar open: {left} from the sidebar, {right} to the right edge"
-        );
-        harness.deliver(vec![Message::ShowSidebar(None)]);
-        harness.settle(vec![]);
-        let (_, left, right) = gaps(&mut harness);
-        assert!(
-            (right - left - PREVIEW).abs() <= 0.5,
-            "{width}, closed again"
-        );
+    for (screen, title_bar, height) in [("windowed", TITLE_BAR, 800.0), ("full screen", 0.0, 982.0)]
+    {
+        for width in [860.0, 1100.0, 1512.0] {
+            let mut harness = Harness::new(Size::new(width, height));
+            harness.title_bar = title_bar;
+            harness.settle(vec![]);
+            for mode in [ViewMode::Continuous, ViewMode::TwoPages] {
+                harness.deliver(vec![Message::Viewer(PdfMessage::SetMode(mode))]);
+                harness.settle(vec![]);
+                harness.zoom(Zoom::To(0.25));
+                for sidebar in [None, Some(Sidebar::Thumbnails), None] {
+                    harness.deliver(vec![Message::ShowSidebar(sidebar)]);
+                    harness.settle(vec![]);
+                    let offset = harness.offset();
+                    let viewer = harness.viewer();
+                    let first = viewer.layout.page_area(0).unwrap();
+                    let last = match mode {
+                        ViewMode::TwoPages => viewer.layout.page_area(1).unwrap(),
+                        _ => first,
+                    };
+                    let left = first.x - offset.x;
+                    let right = viewer.view.width - TRACK - (last.right() - offset.x);
+                    let case = format!(
+                        "{screen} {width}, {mode:?}, sidebar {}",
+                        if sidebar.is_some() { "open" } else { "closed" }
+                    );
+                    assert_eq!(
+                        viewer.view.width < width,
+                        sidebar.is_some(),
+                        "{case}: the sidebar takes room only while open"
+                    );
+                    assert!(left > 50.0, "{case}: zoomed out, the page is narrow");
+                    assert!(
+                        (left - right).abs() <= 0.5,
+                        "{case}: {left} left of the page and {right} from it to the scroll bar"
+                    );
+                }
+            }
+        }
     }
+}
+
+/// The page started 10 pt from the window's left edge
+/// and ended 20 pt short of the scroll bar. Fit Width now leaves the same
+/// gap on its left (to the sidebar or the window edge) as on its right (to
+/// the scroll bar's resting track), sidebar open or closed, windowed or in
+/// full screen, in Continuous and Two Pages, with nothing to scroll
+/// sideways. The
+/// gap is only 4 pt, so the page nearly touches both sides.
+#[test]
+fn fit_width_leaves_equal_gaps_to_the_window_edge_and_the_scroll_bar() {
+    /// The scroll bar track's reach in from the right edge.
+    const TRACK: f32 = 8.0;
+    for (screen, title_bar, height) in [("windowed", TITLE_BAR, 800.0), ("full screen", 0.0, 982.0)]
+    {
+        for width in [860.0, 1100.0, 1512.0] {
+            let mut harness = Harness::new(Size::new(width, height));
+            harness.title_bar = title_bar;
+            harness.settle(vec![]);
+            for mode in [ViewMode::Continuous, ViewMode::TwoPages] {
+                harness.deliver(vec![Message::Viewer(PdfMessage::SetMode(mode))]);
+                harness.settle(vec![]);
+                for sidebar in [None, Some(Sidebar::Thumbnails), None] {
+                    harness.deliver(vec![Message::ShowSidebar(sidebar)]);
+                    harness.settle(vec![]);
+                    harness.zoom(Zoom::FitWidth);
+                    let offset = harness.offset();
+                    let viewer = harness.viewer();
+                    let first = viewer.layout.page_area(0).unwrap();
+                    let last = match mode {
+                        ViewMode::TwoPages => viewer.layout.page_area(1).unwrap(),
+                        _ => first,
+                    };
+                    let left = first.x - offset.x;
+                    let right = viewer.view.width - TRACK - (last.right() - offset.x);
+                    let case = format!(
+                        "{screen} {width}, {mode:?}, sidebar {}",
+                        if sidebar.is_some() { "open" } else { "closed" }
+                    );
+                    assert!(
+                        (left - right).abs() <= 0.5,
+                        "{case}: {left} left of the page and {right} from it to the scroll bar"
+                    );
+                    assert!(
+                        (4.0..=4.5).contains(&left) && (4.0..=4.5).contains(&right),
+                        "{case}: the page nearly touches both sides ({left} and {right})"
+                    );
+                    assert!(
+                        viewer.layout.content.width <= viewer.view.width + 0.01,
+                        "{case}: nothing to scroll sideways"
+                    );
+                }
+            }
+        }
+    }
+}
+
+struct Labels(Vec<(String, Rectangle)>);
+impl Operation for Labels {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+    fn text(&mut self, _: Option<&Id>, bounds: Rectangle, text: &str) {
+        self.0.push((text.into(), bounds));
+    }
+}
+/// Lays the window out and draws it, as each frame of a drag does (the
+/// window measures its canvas and cards as they are drawn), and returns
+/// its labels where they were drawn.
+fn drawn(harness: &mut Harness) -> Vec<(String, Rectangle)> {
+    let root = ui::title_strip(
+        harness.title_bar,
+        Message::DismissNotice,
+        Some(0),
+        harness.pdf.view(),
+    );
+    let mut view = UserInterface::build(
+        root,
+        harness.size,
+        harness.cache.take().unwrap_or_default(),
+        &mut harness.renderer,
+    );
+    let mut labels = Labels(Vec::new());
+    view.operate(&harness.renderer, &mut labels);
+    view.draw(
+        &mut harness.renderer,
+        &iced::Theme::Light,
+        &iced::advanced::renderer::Style {
+            text_color: iced::Color::BLACK,
+        },
+        mouse::Cursor::Unavailable,
+    );
+    harness.cache = Some(view.into_cache());
+    labels.0
+}
+/// Dragging a file over an open PDF shows Add to
+/// This PDF as the left card and Open in New Tab as the right one, where
+/// iced draws them, and a drop on each does what its label says: on the
+/// left adds to this PDF, on the right opens a tab. Holding Control picks
+/// Add to This PDF wherever the pointer is. A drop on the wrong card would
+/// add pages to the wrong document, so this reads the drawn labels.
+#[test]
+fn the_add_card_is_on_the_left_and_drops_follow_the_drawn_cards() {
+    fn label(labels: &[(String, Rectangle)], name: &str) -> Rectangle {
+        labels
+            .iter()
+            .rev()
+            .find(|(text, _)| text == name)
+            .unwrap_or_else(|| panic!("no {name} card drawn"))
+            .1
+    }
+    const ADD: &str = "Add to This PDF";
+    const OPEN: &str = "Open in New Tab";
+    for width in [760.0, 1100.0, 1512.0] {
+        let mut harness = Harness::new(Size::new(width, 800.0));
+        drawn(&mut harness);
+        let canvas = harness.pdf.canvas_bounds.get();
+        assert!(canvas.width > 100.0, "the page canvas is laid out");
+        let middle = (canvas.center_x(), canvas.center_y());
+        harness.pdf.set_canvas_drop_preview(Some(middle), 1);
+        let labels = drawn(&mut harness);
+        let (add, open) = (label(&labels, ADD), label(&labels, OPEN));
+        assert!(
+            add.x + add.width < open.x,
+            "{width}: {ADD} is the left card ({add:?}), {OPEN} the right ({open:?})"
+        );
+        let (left, right) = drag_ui::drop_card_bounds(canvas);
+        assert!(left.contains(add.center()) && right.contains(open.center()));
+        for (modifiers, (x, y), card, target) in [
+            (
+                Modifiers::default(),
+                (add.center_x(), add.center_y()),
+                drag_ui::CanvasDropCard::AddToThisPdf,
+                DropTarget::AddToThisPdf,
+            ),
+            (
+                Modifiers::default(),
+                (open.center_x(), open.center_y()),
+                drag_ui::CanvasDropCard::OpenInNewTab,
+                DropTarget::OpenInNewTab,
+            ),
+            // Just past the add card's outer (left) edge still adds.
+            (
+                Modifiers::default(),
+                (left.x - 10.0, left.center_y()),
+                drag_ui::CanvasDropCard::AddToThisPdf,
+                DropTarget::AddToThisPdf,
+            ),
+            // In the gap, nearer the open card, opens a tab.
+            (
+                Modifiers::default(),
+                (right.x - 4.0, right.center_y()),
+                drag_ui::CanvasDropCard::OpenInNewTab,
+                DropTarget::OpenInNewTab,
+            ),
+            (
+                Modifiers::CTRL,
+                (open.center_x(), open.center_y()),
+                drag_ui::CanvasDropCard::AddToThisPdf,
+                DropTarget::AddToThisPdf,
+            ),
+        ] {
+            harness.pdf.modifiers = modifiers;
+            harness.pdf.set_canvas_drop_preview(Some((x, y)), 1);
+            // Laid out again, as each drag move is, so the cards are measured.
+            drawn(&mut harness);
+            harness.pdf.set_canvas_drop_preview(Some((x, y)), 1);
+            let case = format!("{width}, {modifiers:?} at ({x}, {y})");
+            assert_eq!(
+                harness.pdf.canvas_drop_hover.map(|hover| hover.card),
+                Some(card),
+                "{case}: the highlighted card"
+            );
+            assert_eq!(
+                harness.pdf.take_drop_target(x, y, false),
+                target,
+                "{case}: the drop"
+            );
+        }
+        harness.pdf.modifiers = Modifiers::default();
+    }
+}
+
+/// A card's second line wrapped, and the hint wrapped
+/// and spilled out of its pill. Across window widths from Cove's smallest
+/// (420 pt) to full screen, heights from its smallest (320 pt) to full
+/// screen, sidebar open and closed, with Cove's own fonts: each line of the
+/// two cards and of the hint is one line that fits the room it has, inside
+/// its card; the cards and the hint stay inside the canvas; the hint's pill
+/// starts a full 14 pt below the cards; and hovering each card's title
+/// highlights that card.
+#[test]
+fn drop_cards_and_hint_fit_neatly_at_every_window_size() {
+    static FONTS: std::sync::Once = std::sync::Once::new();
+    FONTS.call_once(|| {
+        let mut system = iced::advanced::graphics::text::font_system()
+            .write()
+            .unwrap();
+        for file in ui::font::files().chain(ui::reading::fonts()) {
+            system.load_font(file);
+        }
+    });
+    fn natural(line: &str, size: f32, font: iced::Font) -> f32 {
+        use iced::advanced::graphics::text::Paragraph;
+        use iced::advanced::text::{self, Paragraph as _};
+        Paragraph::with_text(text::Text {
+            content: line,
+            bounds: Size::INFINITE,
+            size: iced::Pixels(size),
+            line_height: Default::default(),
+            font,
+            align_x: Default::default(),
+            align_y: iced::alignment::Vertical::Top,
+            shaping: text::Shaping::Advanced,
+            wrapping: text::Wrapping::None,
+        })
+        .min_width()
+    }
+    const ADD: [&str; 2] = ["Add to This PDF", "Add to PDF"];
+    const OPEN: [&str; 2] = ["Open in New Tab", "New Tab"];
+    const PILL: f32 = 30.0;
+    const GAP: f32 = 14.0;
+    let mut checked = 0;
+    for width in [420.0, 480.0, 560.0, 640.0, 756.0, 900.0, 1100.0, 1512.0] {
+        for height in [320.0, 400.0, 560.0, 800.0, 982.0] {
+            for sidebar in [false, true] {
+                let mut harness = Harness::new(Size::new(width, height));
+                if sidebar {
+                    harness.deliver(vec![Message::ShowSidebar(Some(Sidebar::Thumbnails))]);
+                    harness.settle(vec![]);
+                }
+                drawn(&mut harness);
+                let canvas = harness.pdf.canvas_bounds.get();
+                let case = format!(
+                    "{width} × {height}, sidebar {}, canvas {} × {}",
+                    if sidebar { "open" } else { "closed" },
+                    canvas.width,
+                    canvas.height
+                );
+                let middle = (canvas.center_x(), canvas.center_y());
+                harness.pdf.set_canvas_drop_preview(Some(middle), 1);
+                drawn(&mut harness);
+                let labels = drawn(&mut harness);
+                let (add_card, open_card) = drag_ui::drop_card_bounds(canvas);
+                let cards = [add_card, open_card];
+                let lowest = add_card
+                    .y
+                    .max(open_card.y)
+                    .max(add_card.y + add_card.height)
+                    .max(open_card.y + open_card.height);
+                for card in cards {
+                    assert!(
+                        card.x >= canvas.x
+                            && card.x + card.width <= canvas.x + canvas.width
+                            && card.y >= canvas.y,
+                        "{case}: a card runs out of the canvas: {card:?}"
+                    );
+                }
+                let find = |names: [&str; 2]| {
+                    labels
+                        .iter()
+                        .find(|(text, _)| names.contains(&text.as_str()))
+                        .unwrap_or_else(|| panic!("{case}: no {} card", names[0]))
+                        .1
+                };
+                let (add, open) = (find(ADD), find(OPEN));
+                assert!(
+                    add_card.contains(add.center()),
+                    "{case}: {ADD:?} is the add card"
+                );
+                assert!(
+                    open_card.contains(open.center()),
+                    "{case}: {OPEN:?} is the open card"
+                );
+                let mut lines = 0;
+                let mut hint = None;
+                for (text, bounds) in &labels {
+                    let card = cards.iter().find(|card| card.contains(bounds.center()));
+                    let below = bounds.y > lowest
+                        && bounds.y < lowest + GAP + PILL + 40.0
+                        && canvas.contains(bounds.center());
+                    if card.is_none() && !below {
+                        continue;
+                    }
+                    lines += 1;
+                    assert!(
+                        bounds.height < 25.0,
+                        "{case}: \"{text}\" wraps ({} tall)",
+                        bounds.height
+                    );
+                    // One line of text is 1.3 times its size tall.
+                    let size = bounds.height / 1.3;
+                    let font = if ADD.contains(&text.as_str()) || OPEN.contains(&text.as_str()) {
+                        crate::ui::reading::name_font()
+                    } else {
+                        ui::font::TEXT
+                    };
+                    let wide = natural(text, size, font);
+                    assert!(
+                        wide <= bounds.width + 0.5,
+                        "{case}: \"{text}\" is {wide} wide in {} of room",
+                        bounds.width
+                    );
+                    match card {
+                        Some(card) => assert!(
+                            bounds.x >= card.x + 8.0
+                                && bounds.x + bounds.width <= card.x + card.width - 8.0
+                                && bounds.y >= card.y + 2.0
+                                && bounds.y + bounds.height <= card.y + card.height - 2.0,
+                            "{case}: \"{text}\" ({bounds:?}) runs to the edge of {card:?}"
+                        ),
+                        None => hint = Some(*bounds),
+                    }
+                }
+                assert_eq!(
+                    lines, 5,
+                    "{case}: two titles, two lines under them, one hint"
+                );
+                let hint = hint.expect("the hint");
+                assert!(
+                    hint.x >= canvas.x + 8.0
+                        && hint.x + hint.width <= canvas.x + canvas.width - 8.0,
+                    "{case}: the hint stays in the canvas"
+                );
+                let pill_top = hint.center_y() - PILL / 2.0;
+                assert!(
+                    pill_top >= lowest + GAP - 0.5,
+                    "{case}: the hint's pill starts {} below the cards",
+                    pill_top - lowest
+                );
+                assert!(
+                    pill_top + PILL <= canvas.y + canvas.height,
+                    "{case}: the hint's pill runs out of the canvas"
+                );
+                for (at, card) in [
+                    (add, drag_ui::CanvasDropCard::AddToThisPdf),
+                    (open, drag_ui::CanvasDropCard::OpenInNewTab),
+                ] {
+                    let at = (at.center_x(), at.center_y());
+                    harness.pdf.set_canvas_drop_preview(Some(at), 1);
+                    drawn(&mut harness);
+                    harness.pdf.set_canvas_drop_preview(Some(at), 1);
+                    assert_eq!(
+                        harness.pdf.canvas_drop_hover.map(|hover| hover.card),
+                        Some(card),
+                        "{case}: hovering its title highlights the card"
+                    );
+                    assert_eq!(
+                        harness.pdf.take_drop_target(at.0, at.1, false),
+                        match card {
+                            drag_ui::CanvasDropCard::AddToThisPdf => DropTarget::AddToThisPdf,
+                            drag_ui::CanvasDropCard::OpenInNewTab => DropTarget::OpenInNewTab,
+                        },
+                        "{case}: a drop on its title does what it says"
+                    );
+                }
+                checked += 1;
+            }
+        }
+    }
+    assert_eq!(checked, 80);
+}
+
+/// A Cove window of several PDFs over this PDF's pages can only
+/// open them here as tabs, so only the Open in New Tabs card comes up: one
+/// card, its lines on one line each inside it, all inside the canvas, at
+/// every window size. The pointer on it is on it (never on an Add card
+/// that is not there); once chosen, a drop on it opens the tabs.
+#[test]
+fn a_window_of_several_pdfs_brings_up_only_open_in_new_tabs_and_it_fits() {
+    static FONTS: std::sync::Once = std::sync::Once::new();
+    FONTS.call_once(|| {
+        let mut system = iced::advanced::graphics::text::font_system()
+            .write()
+            .unwrap();
+        for file in ui::font::files().chain(ui::reading::fonts()) {
+            system.load_font(file);
+        }
+    });
+    const ADD: [&str; 2] = ["Add to This PDF", "Add to PDF"];
+    const OPEN: [&str; 2] = ["Open in New Tabs", "New Tabs"];
+    let cards = drag_ui::WindowCards::opens(3);
+    let mut checked = 0;
+    for width in [420.0, 560.0, 756.0, 1100.0, 1512.0] {
+        for height in [320.0, 560.0, 982.0] {
+            for sidebar in [false, true] {
+                let mut harness = Harness::new(Size::new(width, height));
+                if sidebar {
+                    harness.deliver(vec![Message::ShowSidebar(Some(Sidebar::Thumbnails))]);
+                    harness.settle(vec![]);
+                }
+                drawn(&mut harness);
+                let canvas = harness.pdf.canvas_bounds.get();
+                let case = format!(
+                    "{width} × {height}, sidebar {}",
+                    if sidebar { "open" } else { "closed" }
+                );
+                let middle = (canvas.center_x(), canvas.center_y());
+                let _ = harness
+                    .pdf
+                    .window_drag_over(Some(middle), cards, false, 0.0);
+                drawn(&mut harness);
+                let labels = drawn(&mut harness);
+                assert!(
+                    !labels.iter().any(|(text, _)| ADD.contains(&text.as_str())),
+                    "{case}: no Add to This PDF card for several PDFs"
+                );
+                assert!(
+                    labels.iter().any(|(text, _)| OPEN.contains(&text.as_str())),
+                    "{case}: no Open in New Tabs card: {labels:?}"
+                );
+                let card = harness.pdf.open_drop_card_bounds.get();
+                assert!(
+                    card.width > 1.0
+                        && card.x >= canvas.x
+                        && card.x + card.width <= canvas.x + canvas.width
+                        && card.y >= canvas.y
+                        && card.y + card.height <= canvas.y + canvas.height,
+                    "{case}: the card {card:?} stays in the canvas {canvas:?}"
+                );
+                // The card the app aims at is the card drawn.
+                let aimed = drag_ui::join_card_bounds(canvas.size())
+                    + iced::Vector::new(canvas.x, canvas.y);
+                assert!(
+                    (aimed.x - card.x).abs() < 1.0
+                        && (aimed.y - card.y).abs() < 1.0
+                        && (aimed.width - card.width).abs() < 1.0
+                        && (aimed.height - card.height).abs() < 1.0,
+                    "{case}: aimed at {aimed:?}, drawn at {card:?}"
+                );
+                for (text, bounds) in &labels {
+                    if !card.contains(bounds.center()) {
+                        continue;
+                    }
+                    assert!(bounds.height < 25.0, "{case}: \"{text}\" wraps");
+                    assert!(
+                        bounds.x >= card.x + 8.0
+                            && bounds.x + bounds.width <= card.x + card.width - 8.0,
+                        "{case}: \"{text}\" ({bounds:?}) runs to the edge of {card:?}"
+                    );
+                }
+                let at = (card.center_x(), card.center_y());
+                assert_eq!(
+                    harness.pdf.window_drop_spot(at.0, at.1),
+                    Some(DropTarget::OpenInNewTab),
+                    "{case}: the pointer on the card is on it"
+                );
+                let add = drag_ui::drop_card_bounds(canvas).0;
+                if !card.contains(add.center()) {
+                    assert_eq!(
+                        harness.pdf.window_drop_spot(add.center_x(), add.center_y()),
+                        None,
+                        "{case}: nothing where Add would be"
+                    );
+                }
+                let _ = harness.pdf.window_drag_over(Some(at), cards, true, 1.0);
+                assert_eq!(
+                    harness.pdf.window_drop_target(at.0, at.1),
+                    Some(DropTarget::OpenInNewTab),
+                    "{case}: a drop on it opens the tabs"
+                );
+                assert!(!harness.pdf.has_canvas_drop_overlay());
+                checked += 1;
+            }
+        }
+    }
+    assert_eq!(checked, 30);
+}
+
+/// A photo or drawing in another Cove window, resting over this
+/// PDF's pages, can only be added here, so only the Add to This PDF card
+/// comes up: one card, its lines on one line each inside it, with the hint
+/// below, all inside the canvas, at every window size. Until the pointer
+/// moves after the cards come up, no card is highlighted and letting go
+/// takes nothing; once it has, a drop on the card adds and a drop where
+/// Open in New Tab would be takes nothing.
+#[test]
+fn a_photo_window_resting_on_a_pdf_brings_up_only_add_and_it_fits() {
+    static FONTS: std::sync::Once = std::sync::Once::new();
+    FONTS.call_once(|| {
+        let mut system = iced::advanced::graphics::text::font_system()
+            .write()
+            .unwrap();
+        for file in ui::font::files().chain(ui::reading::fonts()) {
+            system.load_font(file);
+        }
+    });
+    const ADD: [&str; 2] = ["Add to This PDF", "Add to PDF"];
+    const OPEN: [&str; 2] = ["Open in New Tab", "New Tab"];
+    let mut checked = 0;
+    for width in [420.0, 560.0, 756.0, 1100.0, 1512.0] {
+        for height in [320.0, 560.0, 982.0] {
+            for sidebar in [false, true] {
+                let mut harness = Harness::new(Size::new(width, height));
+                if sidebar {
+                    harness.deliver(vec![Message::ShowSidebar(Some(Sidebar::Thumbnails))]);
+                    harness.settle(vec![]);
+                }
+                drawn(&mut harness);
+                let canvas = harness.pdf.canvas_bounds.get();
+                let case = format!(
+                    "{width} × {height}, sidebar {}",
+                    if sidebar { "open" } else { "closed" }
+                );
+                let middle = (canvas.center_x(), canvas.center_y());
+                let _ = harness.pdf.window_drag_over(
+                    Some(middle),
+                    drag_ui::WindowCards::ADD_ONLY,
+                    false,
+                    0.0,
+                );
+                drawn(&mut harness);
+                let labels = drawn(&mut harness);
+                assert!(
+                    !labels.iter().any(|(text, _)| OPEN.contains(&text.as_str())),
+                    "{case}: no Open in New Tab card for a photo"
+                );
+                let add = labels
+                    .iter()
+                    .find(|(text, _)| ADD.contains(&text.as_str()))
+                    .unwrap_or_else(|| panic!("{case}: no Add to This PDF card"))
+                    .1;
+                let card = harness.pdf.add_drop_card_bounds.get();
+                assert!(
+                    card.width > 1.0
+                        && card.x >= canvas.x
+                        && card.x + card.width <= canvas.x + canvas.width
+                        && card.y >= canvas.y
+                        && card.y + card.height <= canvas.y + canvas.height,
+                    "{case}: the card {card:?} stays in the canvas {canvas:?}"
+                );
+                for (text, bounds) in &labels {
+                    if !card.contains(bounds.center()) {
+                        continue;
+                    }
+                    assert!(bounds.height < 25.0, "{case}: \"{text}\" wraps");
+                    assert!(
+                        bounds.x >= card.x + 8.0
+                            && bounds.x + bounds.width <= card.x + card.width - 8.0
+                            && bounds.y >= card.y + 2.0
+                            && bounds.y + bounds.height <= card.y + card.height - 2.0,
+                        "{case}: \"{text}\" ({bounds:?}) runs to the edge of {card:?}"
+                    );
+                }
+                // Resting: nothing chosen, nothing taken.
+                let at = (add.center_x(), add.center_y());
+                let _ = harness.pdf.window_drag_over(
+                    Some(at),
+                    drag_ui::WindowCards::ADD_ONLY,
+                    false,
+                    0.0,
+                );
+                assert_eq!(
+                    harness.pdf.window_drop_target(at.0, at.1),
+                    None,
+                    "{case}: letting go before choosing only moves the window"
+                );
+                // Moved onto the card: it adds.
+                let _ = harness.pdf.window_drag_over(
+                    Some(at),
+                    drag_ui::WindowCards::ADD_ONLY,
+                    true,
+                    0.0,
+                );
+                drawn(&mut harness);
+                let _ = harness.pdf.window_drag_over(
+                    Some(at),
+                    drag_ui::WindowCards::ADD_ONLY,
+                    true,
+                    0.0,
+                );
+                assert_eq!(
+                    harness.pdf.canvas_drop_hover.map(|hover| hover.card),
+                    Some(drag_ui::CanvasDropCard::AddToThisPdf),
+                    "{case}: the card is highlighted"
+                );
+                assert_eq!(
+                    harness.pdf.window_drop_target(at.0, at.1),
+                    Some(DropTarget::AddToThisPdf),
+                    "{case}: a drop on it adds"
+                );
+                // Where Open in New Tab would be for a PDF: nothing.
+                let open = drag_ui::drop_card_bounds(canvas).1;
+                let away = (open.x + open.width - 4.0, open.y + open.height - 4.0);
+                if !card.contains(iced::Point::new(away.0, away.1)) {
+                    let _ = harness.pdf.window_drag_over(
+                        Some(away),
+                        drag_ui::WindowCards::ADD_ONLY,
+                        true,
+                        0.0,
+                    );
+                    drawn(&mut harness);
+                    let _ = harness.pdf.window_drag_over(
+                        Some(away),
+                        drag_ui::WindowCards::ADD_ONLY,
+                        true,
+                        0.0,
+                    );
+                    assert_eq!(
+                        harness.pdf.window_drop_target(away.0, away.1),
+                        None,
+                        "{case}: off the card nothing is taken"
+                    );
+                }
+                assert!(!harness.pdf.has_canvas_drop_overlay());
+                checked += 1;
+            }
+        }
+    }
+    assert_eq!(checked, 30);
 }

@@ -697,18 +697,21 @@ fn search(app: &mut Prev, input: Search, answer: &Answer) -> Task<Message> {
                     'pages: for page in 0..pages {
                         let display = display(&handle, page).await?;
                         let needle = query.clone();
-                        let (quads, text) = off_thread(move || {
-                            let quads = display.search(&needle)?;
-                            let text = if quads.is_empty() {
+                        let (hits, text) = off_thread(move || {
+                            let hits = display.search(&needle)?;
+                            let text = if hits.is_empty() {
                                 None
                             } else {
                                 Some(display.text()?)
                             };
-                            Ok::<_, prev_pdf::engine::Error>((quads, text))
+                            Ok::<_, prev_pdf::engine::Error>((hits, text))
                         })
                         .await?
                         .map_err(failed)?;
-                        for quad in &quads {
+                        for hit in &hits {
+                            let Some(quad) = hit.quads.first() else {
+                                continue;
+                            };
                             if matches.len() == limit {
                                 more = true;
                                 break 'pages;
@@ -716,7 +719,7 @@ fn search(app: &mut Prev, input: Search, answer: &Answer) -> Task<Message> {
                             let line = text.as_ref().and_then(|text| line_of(&text.lines, quad));
                             matches.push(json!({
                                 "page": page + 1,
-                                "box": rect(quad.bounds()),
+                                "box": rect(hit.bounds()),
                                 "line": line,
                             }));
                         }

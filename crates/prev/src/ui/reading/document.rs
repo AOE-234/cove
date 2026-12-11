@@ -158,6 +158,66 @@ pub fn tool_margin(glyph: Glyph) -> f32 {
     (PITCH - glyph.width_at(SCALE)) / 2.
 }
 
+/// Zoom Out and Zoom In appear just before the name only while
+/// every equal space along the bar keeps at least this much, ink to ink.
+pub const ZOOM_SPACE: f32 = 40.;
+/// A name this wide (or its whole width, if shorter) keeps its room when
+/// the zoom pair comes; as wide as the PDF bar's usual name.
+pub const NAME_CAP: f32 = 240.;
+/// Zoom Out and Zoom In, each at the ordinary tool pitch.
+pub const ZOOM_PAIR: f32 = 2. * PITCH;
+
+/// The clear room before Zoom Out's symbol, and after Zoom In's.
+pub fn zoom_margins() -> (f32, f32) {
+    (tool_margin(Glyph::ZoomOut), tool_margin(Glyph::ZoomIn))
+}
+
+/// A zoom tool's tip: the menu's name and its shortcut. Zoom In's key is
+/// written ⌘+ and Zoom Out's ⌘− (a true minus sign), as Cove's tips and Help write it (⌘= on the keyboard, the
+/// same key unshifted).
+pub fn zoom_tip(action: crate::shortcuts::Action) -> String {
+    use crate::shortcuts::Action;
+    let name = if action == Action::ZoomIn {
+        crate::fl!("menu-zoom-in")
+    } else {
+        crate::fl!("menu-zoom-out")
+    };
+    match crate::shortcuts::label(action) {
+        Some(key) if action == Action::ZoomIn && key.ends_with('=') => {
+            format!("{name}  {}+", &key[..key.len() - 1])
+        }
+        // A true minus sign, as macOS menus and Cove's Tips write it.
+        Some(key) if action == Action::ZoomOut && key.ends_with('-') => {
+            format!("{name}  {}\u{2212}", &key[..key.len() - 1])
+        }
+        Some(key) => format!("{name}  {key}"),
+        None => name,
+    }
+}
+
+/// The Zoom Out and Zoom In tools.
+pub fn zoom_pair<'a, M: Clone + 'a>(zoom_out: Option<M>, zoom_in: Option<M>) -> Element<'a, M> {
+    use crate::shortcuts::Action;
+    row![
+        tool(
+            Glyph::ZoomOut,
+            zoom_tip(Action::ZoomOut),
+            zoom_out,
+            false,
+            PITCH
+        ),
+        tool(
+            Glyph::ZoomIn,
+            zoom_tip(Action::ZoomIn),
+            zoom_in,
+            false,
+            PITCH
+        ),
+    ]
+    .align_y(Center)
+    .into()
+}
+
 /// The right edge of the green window button, where the bar's leading room
 /// has ink (AppKit: origin 65, diameter 14).
 #[cfg(target_os = "macos")]

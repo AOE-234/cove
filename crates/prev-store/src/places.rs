@@ -335,9 +335,9 @@ mod tests {
         let store = dir.path().join("places.toml");
         let mut places = Places::new(Some(store.clone()));
 
-        let reading_a = PathBuf::from("/course/week3/student-a.pdf");
-        let reading_b = PathBuf::from("/course/week3/student-b.pdf");
-        let other_folder = PathBuf::from("/course/week4/student-c.pdf");
+        let reading_a = PathBuf::from("/archive/vol3/sample-a.pdf");
+        let reading_b = PathBuf::from("/archive/vol3/sample-b.pdf");
+        let other_folder = PathBuf::from("/archive/vol4/sample-c.pdf");
 
         let saved_a = Place {
             page: 4,
@@ -373,9 +373,9 @@ mod tests {
         let store = dir.path().join("places.toml");
         let mut places = Places::new(Some(store.clone()));
 
-        let pdf_a = PathBuf::from("/course/week3/lecture-1.pdf");
-        let notes = PathBuf::from("/course/week3/notes.md");
-        let pdf_b = PathBuf::from("/course/week3/lecture-2.pdf");
+        let pdf_a = PathBuf::from("/archive/vol3/chapter-1.pdf");
+        let notes = PathBuf::from("/archive/vol3/notes.md");
+        let pdf_b = PathBuf::from("/archive/vol3/chapter-2.pdf");
 
         places
             .remember(

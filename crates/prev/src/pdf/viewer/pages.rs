@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use iced::Task;
-use prev_pdf::geometry::Size;
+use prev_pdf::geometry::{Rect, Size};
 use prev_pdf::pages;
 use prev_pdf::worker::{PageEdit, PageOutcome, Restructured};
 
@@ -418,7 +418,61 @@ impl PdfViewer {
                 .collect(),
             _ => Vec::new(),
         };
+        // The current Find match, to keep through the edit.
+        let was_current = self.search.current.map(|index| {
+            let (page, ref hit) = self.search.matches[index];
+            let rank = self.search.matches[..index]
+                .iter()
+                .filter(|(earlier, _)| *earlier == page)
+                .count();
+            let size = self.info.page_sizes.get(page).copied();
+            let shown = (index + 1, self.search.matches.len());
+            (page, hit.bounds(), size, rank, shown)
+        });
+        // Words read from the picture of a turned page turn with it, so
+        // they need not be read again.
+        let turned_patches: Vec<(usize, Arc<prev_pdf::text::TextLayout>)> = match &sent.edit {
+            PageEdit::Rotate {
+                pages,
+                quarter_turns,
+            } => pages
+                .iter()
+                .filter_map(|&page| {
+                    let patch = self.ocr_patches.get(&page)?;
+                    let size = *self.info.page_sizes.get(page)?;
+                    let mut patch = prev_pdf::text::TextLayout::clone(patch);
+                    patch.turn(size, *quarter_turns);
+                    Some((page, Arc::new(patch)))
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
         let new_of = self.remap(&slots, &changed);
+        for (old_page, patch) in turned_patches {
+            if let Some(&page) = new_of.get(&old_page) {
+                self.ocr_patches.insert(page, patch);
+            }
+        }
+        let resume = was_current.and_then(|(old_page, bounds, size, rank, shown)| {
+            let page = *new_of.get(&old_page)?;
+            let bounds = match &sent.edit {
+                PageEdit::Rotate {
+                    pages,
+                    quarter_turns,
+                } if pages.contains(&old_page) => {
+                    size.map(|size| turned(bounds, size, *quarter_turns))
+                }
+                // Cropping and redacting move or remove words.
+                _ if changed.contains(&old_page) => None,
+                _ => Some(bounds),
+            };
+            Some(super::Resume {
+                page,
+                bounds,
+                rank,
+                shown,
+            })
+        });
         for (old_page, rotated) in rotated_standins {
             if let Some(&new_page) = new_of.get(&old_page) {
                 self.previews.insert(new_page, rotated);
@@ -526,7 +580,7 @@ impl PdfViewer {
         let search = if self.search.query.trim().is_empty() {
             Task::none()
         } else {
-            self.start_search(self.search.query.clone(), false)
+            self.restart_search(self.search.query.clone(), false, resume)
         };
         Task::batch([field_commit, follow, search, self.schedule()])
     }
@@ -594,6 +648,7 @@ impl PdfViewer {
         moved(&mut self.previews, keep);
         moved(&mut self.texts, keep);
         moved(&mut self.native_texts, keep);
+        moved(&mut self.ocr_patches, keep);
         moved(&mut self.links, keep);
         self.ocr_pages = std::mem::take(&mut self.ocr_pages)
             .into_iter()
@@ -766,6 +821,18 @@ fn rotate_preview_handle_capped(
 /// Rotates an in-memory RGBA thumbnail preview by `quarter_turns` (clockwise)
 /// so the sidebar shows the rotated page immediately with no white blank flash
 /// while MuPDF renders the fresh high-res preview.
+/// Where `rect` on a page of `size` lies after turning the page clockwise
+/// by `quarter_turns`, as the page previews turn.
+fn turned(rect: Rect, size: Size, quarter_turns: i32) -> Rect {
+    let (w, h) = (size.width, size.height);
+    match quarter_turns.rem_euclid(4) {
+        1 => Rect::new(h - rect.y1, rect.x0, h - rect.y0, rect.x1),
+        2 => Rect::new(w - rect.x1, h - rect.y1, w - rect.x0, h - rect.y0),
+        3 => Rect::new(rect.y0, w - rect.x1, rect.y1, w - rect.x0),
+        _ => rect,
+    }
+}
+
 fn rotate_preview_handle(
     handle: &iced::widget::image::Handle,
     quarter_turns: i32,

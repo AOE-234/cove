@@ -1,58 +1,57 @@
 {
-  "source_commit": "82d0c21ff77473c6c9fc3f3fba6cf55caea2ae0b",
-  "ui_commit": "baefedb97f8f7b1da7842b6486efe4482a6e1f8a",
-  "generated_at": "2026-12-09T08:25:33.293064+00:00",
+  "source_commit": "c91d734ee542fe0c201dfd8d0d3255b850638e66",
+  "generated_at": "2026-12-11T19:23:46.998206+00:00",
   "screenshots": {
     "cove-reading-bar-hero-dark.png": {
-      "sha256": "e645ca25101a377b8ab9baecfdcab8119ee62cae54bf10d84b063d40402d9317",
+      "sha256": "2a48861d9b9e407eb587fdccc862e720fb4121dbe7eb05ca1f2e1bb5e5c4a641",
       "width": 2400,
       "height": 1400,
       "windowed": true
     },
     "cove-reading-bar-hero.png": {
-      "sha256": "98a6da0b7f38244be9d1e071ec52c7f1bec255e588dfea4e969e1f040c7881c5",
+      "sha256": "853acc45ef6869cc7aaa46b3d12b552a870ae5117d2899ba4eaa73b00321cc4e",
       "width": 2400,
       "height": 1400,
       "windowed": true
     },
     "markdown-edit-split-dark.png": {
-      "sha256": "605679288087e375f2a1abdb854aefd99b5dcba7c4f826ca66489b88a74f0a9e",
+      "sha256": "0766f5751dee1c42981caa2fc5ca4ab8aaaab511304449a7fe9399127f26f855",
       "width": 2160,
       "height": 1440,
       "windowed": true
     },
     "markdown-edit-split-light.png": {
-      "sha256": "af39fffd9d09e2aa1ea1f177af59790f60d512fb7e54ac931bd47c11f833f8bd",
+      "sha256": "0ff41712e4dede36d96e1179d34c3539143e502aff994b22b7a36f1cad6f9554",
       "width": 2160,
       "height": 1440,
       "windowed": true
     },
     "markdown-mermaid-math-dark.png": {
-      "sha256": "e1a3f3621a07999a086e5190a648168d5005bfefac94fc6a49e1273a49e86928",
+      "sha256": "af68230a1d0ef989b5c09cccfdab1e9ee473a91a083cebcfc86e0980f8468fe8",
       "width": 2080,
       "height": 1440,
       "windowed": true
     },
     "markdown-mermaid-math-light.png": {
-      "sha256": "16b729d289a4f531dc1b0c0767e36438af5e3dfe8093d46791733cd9303ea86d",
+      "sha256": "212da1a32f8d073d7a77782ed1e68849013d9181de3fdface4d27e690e60444e",
       "width": 2080,
       "height": 1440,
       "windowed": true
     },
     "photo-filmstrip-dark.png": {
-      "sha256": "7a11b6ed6af0f45813cc54fccff2fe7401cc62502199f382416e9330e2840bb0",
+      "sha256": "8b96e9bc6d91dd62da78946eb6ae493a6a8746ce4bb1126377603cd5982d730e",
       "width": 2080,
       "height": 1560,
       "windowed": true
     },
     "photo-filmstrip-light.png": {
-      "sha256": "3a3a0a9f20a4edb1dcce8d4a2e4d86351b098ee5e284d1aaf696c14e43caa1b2",
+      "sha256": "4cb4cee29b94df4da76b2ac0dbef6f5f5f52bd8eef26b18254f7905b1b59b1f6",
       "width": 2080,
       "height": 1560,
       "windowed": true
     },
     "svg-dark-backdrop-dark.png": {
-      "sha256": "bee0b5752d65c90e09f3d126949338a2576299ced866750fcd987536534fb16d",
+      "sha256": "e679a585c15a8ad12a3864fa131291916d1531773b9bfbe60b27663df6864af0",
       "width": 2080,
       "height": 880,
       "windowed": true

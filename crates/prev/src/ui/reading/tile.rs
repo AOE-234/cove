@@ -545,7 +545,7 @@ mod title_drag_tests {
         .unwrap();
         let make = || {
             Element::new(TitleDrag::new(
-                button(iced::widget::text("Exam.pdf"))
+                button(iced::widget::text("Plan.pdf"))
                     .on_press(Msg::Rename)
                     .into(),
                 Some(Msg::Drag),

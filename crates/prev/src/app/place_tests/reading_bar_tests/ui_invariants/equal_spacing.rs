@@ -568,3 +568,316 @@ fn check(formats: &[Format], start_screen: bool, part: &str) {
         failures.join("\n  ")
     );
 }
+
+/// Measured on drawn 2× pixels, light and dark, windowed and full screen:
+/// once a window is wide enough, Zoom Out and Zoom In (in Markdown, whose
+/// zoom is its text size, the text size stepper) sit just before the name.
+/// Their tips name them with their shortcuts. The space before them joins
+/// the equal spaces, each at least `ZOOM_SPACE`, and they sit
+/// on the bar's centre line with the other tools. Narrower, they tuck away
+/// whole (never one without the other), and once shown they stay as the
+/// window widens.
+mod zoom_pair {
+    use super::*;
+
+    const ZOOM_SPACE: f32 = 40.;
+    const WIDTHS: [f32; 13] = [
+        420., 640., 760., 860., 1000., 1050., 1100., 1200., 1312., 1440., 1512., 1728., 1920.,
+    ];
+
+    /// Ink runs in the controls' rows from `from` to `to` (2× pixels),
+    /// split by clear paper wider than `GROUP_BREAK`.
+    fn groups(shot: &Shot, from: u32, to: u32) -> Vec<(u32, u32)> {
+        let mut out: Vec<(u32, u32)> = Vec::new();
+        for x in from..to {
+            if !shot.inked(x, band()) {
+                continue;
+            }
+            match out.last_mut() {
+                Some(last) if x - last.1 <= GROUP_BREAK => last.1 = x + 1,
+                _ => out.push((x, x + 1)),
+            }
+        }
+        out
+    }
+
+    /// Ink rows of the columns `xs`, as (top, bottom) in 2× pixels.
+    fn rows(shot: &Shot, xs: (u32, u32)) -> (u32, u32) {
+        let inked = |y: u32| (xs.0..xs.1).any(|x| shot.inked(x, y..y + 1));
+        let top = band().find(|&y| inked(y)).unwrap();
+        let bottom = band().rev().find(|&y| inked(y)).unwrap() + 1;
+        (top, bottom)
+    }
+
+    /// Whether the zoom group sits before the name: the two zoom symbols
+    /// after the left-hand tools (PDF: Sidebar, Back, Forward; Photo and
+    /// SVG: none), or, in Markdown, the stepper with its size. The click
+    /// test checks the tips. Half a pair is a failure.
+    fn zoom_before_name(
+        app: &mut App,
+        format: Format,
+        before: &[(u32, u32)],
+        at: &str,
+        failures: &mut Vec<String>,
+    ) -> bool {
+        match format {
+            Format::Markdown => {
+                let Some(&(a, b)) = before.last() else {
+                    return false;
+                };
+                laid_out_labels(app).iter().any(|(t, r)| {
+                    t == "16"
+                        && r.y < BAR
+                        && r.x * 2. >= a as f32
+                        && (r.x + r.width) * 2. <= b as f32
+                })
+            }
+            _ => {
+                let tools = if format == Format::Pdf { 3 } else { 0 };
+                if before.len() == tools + 1 {
+                    failures.push(format!("{at}: half a zoom pair? {before:?}"));
+                }
+                before.len() == tools + 2
+            }
+        }
+    }
+
+    fn hover_labels(app: &mut App, x: f32, y: f32) -> Vec<String> {
+        let at = iced::Point::new(x, y);
+        super::super::premium_audit::hover_until_tip(app, at);
+        let labels = laid_out_labels(app).into_iter().map(|(t, _)| t).collect();
+        app.pointer = mouse::Cursor::Unavailable;
+        app.settle(vec![Event::Mouse(mouse::Event::CursorLeft)]);
+        labels
+    }
+
+    #[test]
+    fn ui_invariant_zoom_pair_before_the_name() {
+        ui::motion::set_reduced(true);
+        load_ui_fonts();
+        let out = evidence();
+        let mut failures = Vec::new();
+        let mut table = String::new();
+        for format in [Format::Pdf, Format::Markdown, Format::Photo, Format::Svg] {
+            for stem in STEMS {
+                for fullscreen in [false, true] {
+                    let mut app = open(format, stem);
+                    finish(&mut app);
+                    let mut shown_from = None;
+                    for width in WIDTHS {
+                        size(&mut app, width, fullscreen);
+                        // The wide full-screen PDF bar is its own approved
+                        // arrangement, with its own zoom tools.
+                        let (h, _, _) = heading(&mut app, stem, format.extension());
+                        let mode = if fullscreen { "full screen" } else { "window" };
+                        let short = &stem[..stem.len().min(11)];
+                        for dark in [false, true] {
+                            let theme = if dark { "dark" } else { "light" };
+                            let at = format!("{format:?} {mode} {width} {theme} {short}");
+                            let shot = Shot::take(&mut app, dark);
+                            let found = spaces(&shot, h, format.has_search());
+                            // Test renders draw no window buttons; the bars keep
+                            // their room (full screen too).
+                            let before = groups(&shot, 0, (found.ink.0 * 2.) as u32);
+                            let zoom =
+                                zoom_before_name(&mut app, format, &before, &at, &mut failures);
+                            let expanded = format == Format::Pdf
+                                && fullscreen
+                                && app.pdf().wide_full_screen_bar();
+                            if expanded {
+                                continue;
+                            }
+                            if zoom {
+                                shown_from.get_or_insert(width);
+                            } else if let Some(first) = shown_from {
+                                failures.push(format!("{at}: zoom went away after {first}"));
+                            }
+                            if width <= 420. && zoom {
+                                failures.push(format!("{at}: zoom on the narrowest bar"));
+                            }
+                            if !zoom {
+                                continue;
+                            }
+                            // The four (or, without Search, three) spaces.
+                            let groups_needed = if format == Format::Markdown { 1 } else { 2 };
+                            let first = before[before.len() - groups_needed];
+                            let last = before[before.len() - 1];
+                            let previous = if before.len() > groups_needed {
+                                before[before.len() - groups_needed - 1].1 as f32 / 2.
+                            } else {
+                                WINDOW_BUTTONS_INK
+                            };
+                            let mut measured = vec![first.0 as f32 / 2. - previous];
+                            measured.extend(found.spaces.iter().flatten().copied());
+                            let shown: Vec<String> =
+                                measured.iter().map(|s| format!("{s:.1}")).collect();
+                            table.push_str(&format!("ZOOM | {at} | {}\n", shown.join(" | ")));
+                            let expected = if format.has_search() { 4 } else { 3 };
+                            let low = measured.iter().copied().fold(f32::INFINITY, f32::min);
+                            let high = measured.iter().copied().fold(0., f32::max);
+                            if measured.len() != expected
+                                || high - low > SPACE_TOLERANCE
+                                || low < ZOOM_SPACE - SPACE_TOLERANCE
+                            {
+                                failures.push(format!("{at}: spaces {shown:?}"));
+                            }
+                            // Zoom Out and Zoom In one tool pitch apart.
+                            if format != Format::Markdown {
+                                let between = (last.0 - first.1) as f32 / 2.;
+                                if !(14. ..=44.).contains(&between) {
+                                    failures.push(format!("{at}: pair {between:.1} apart"));
+                                }
+                            }
+                            // On the centre line with the More button's dots.
+                            let more = groups(&shot, shot.w - 120, shot.w)
+                                .pop()
+                                .expect("the More button");
+                            let centre = |r: (u32, u32)| (r.0 + r.1) as f32 / 4.;
+                            let more_mid = centre(rows(&shot, more));
+                            for group in [first, last] {
+                                let mid = centre(rows(&shot, group));
+                                if (mid - more_mid).abs() > 1. {
+                                    failures.push(format!(
+                                        "{at}: zoom centred at {mid:.1}, More at {more_mid:.1}"
+                                    ));
+                                }
+                            }
+                        }
+                        if let Some(out) = &out
+                            && stem == STEMS[1]
+                            && [760., 1000., 1312., 1512., 1920.].contains(&width)
+                        {
+                            let title = if fullscreen { 0. } else { TITLE_BAR };
+                            app.frame(title, Size::new(width, 640.), fullscreen);
+                            app.pointer = mouse::Cursor::Unavailable;
+                            finish(&mut app);
+                            let mode = if fullscreen { "full-screen" } else { "window" };
+                            for dark in [false, true] {
+                                let shot = Shot::take(&mut app, dark);
+                                let theme = if dark { "dark" } else { "light" };
+                                shot.save(
+                                    &out.join(format!(
+                                        "zoom {format:?} {mode} {width} {theme}.png"
+                                    )),
+                                    640.,
+                                );
+                            }
+                        }
+                    }
+                    let mode = if fullscreen { "full screen" } else { "window" };
+                    table.push_str(&format!(
+                        "FIRST | {format:?} {mode} {} | {shown_from:?}\n",
+                        &stem[..stem.len().min(11)]
+                    ));
+                    // Every format shows the pair in a wide normal window.
+                    if !fullscreen && shown_from.is_none_or(|w| w > 1312.) {
+                        failures.push(format!(
+                            "{format:?} {stem}: no zoom pair by 1312 pt ({shown_from:?})"
+                        ));
+                    }
+                }
+            }
+        }
+        println!("{table}");
+        if let Some(out) = &out {
+            std::fs::write(out.join("measurements (zoom pair).txt"), &table).unwrap();
+        }
+        assert!(
+            failures.is_empty(),
+            "{} zoom pair problems:\n  {}",
+            failures.len(),
+            failures.join("\n  ")
+        );
+    }
+
+    /// The buttons zoom as the existing zoom does, in every format.
+    #[test]
+    fn ui_invariant_zoom_buttons_zoom_every_format() {
+        ui::motion::set_reduced(true);
+        load_ui_fonts();
+        for format in [Format::Pdf, Format::Markdown, Format::Photo, Format::Svg] {
+            let mut app = open(format, STEMS[1]);
+            finish(&mut app);
+            size(&mut app, 1440., false);
+            finish(&mut app);
+            let (h, _, _) = heading(&mut app, STEMS[1], format.extension());
+            let shot = Shot::take(&mut app, false);
+            let found = spaces(&shot, h, format.has_search());
+            let before = groups(&shot, 0, (found.ink.0 * 2.) as u32);
+            let read = |app: &App| -> f32 {
+                match format {
+                    Format::Pdf => app.pdf().viewer().unwrap().layout.zoom,
+                    Format::Markdown => f32::from(app.prev.settings.markdown_text_size),
+                    Format::Photo | Format::Svg => {
+                        match &app.prev.windows[&app.id].active_tab().content {
+                            Content::Document(Document {
+                                images: Some(images),
+                                ..
+                            }) => images.zoom(),
+                            _ => panic!("an image window"),
+                        }
+                    }
+                }
+            };
+            let mid_y = h.name.y + 9.;
+            let click = |app: &mut App, x: f32| {
+                app.pointer = mouse::Cursor::Available(iced::Point::new(x, mid_y));
+                let messages = app.pass(&[
+                    Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                    Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+                ]);
+                app.deliver(messages);
+                app.settle(vec![]);
+                finish(app);
+                app.pointer = mouse::Cursor::Unavailable;
+            };
+            let (minus, plus) = match format {
+                Format::Markdown => {
+                    let labels = laid_out_labels(&mut app);
+                    let find = |sign: &str| {
+                        labels
+                            .iter()
+                            .find(|(t, r)| t == sign && r.y < BAR && r.x < h.name.x)
+                            .map(|(_, r)| r.center_x())
+                            .unwrap_or_else(|| panic!("the stepper's {sign}"))
+                    };
+                    (find("−"), find("+"))
+                }
+                _ => {
+                    let [.., out, inn] = before.as_slice() else {
+                        panic!("{format:?}: no zoom pair at 1440 pt")
+                    };
+                    let centre = |g: &(u32, u32)| (g.0 + g.1) as f32 / 4.;
+                    (centre(out), centre(inn))
+                }
+            };
+            // The tips name the commands with their shortcuts.
+            if format != Format::Markdown {
+                let tips = [
+                    // As the Zoom Out a reader adds with Customize, and as
+                    // macOS writes the key in its menus.
+                    (minus, "Zoom Out  ⌘−"),
+                    (plus, "Zoom In  ⌘+"),
+                ];
+                for (x, tip) in tips {
+                    let labels = hover_labels(&mut app, x, mid_y);
+                    assert!(
+                        labels.iter().any(|t| t == tip),
+                        "{format:?}: no {tip:?} tip at {x}: {labels:?}"
+                    );
+                }
+            }
+            let start = read(&app);
+            click(&mut app, plus);
+            let bigger = read(&app);
+            assert!(bigger > start, "{format:?}: Zoom In {start} -> {bigger}");
+            click(&mut app, minus);
+            click(&mut app, minus);
+            let smaller = read(&app);
+            assert!(
+                smaller < bigger,
+                "{format:?}: Zoom Out {bigger} -> {smaller}"
+            );
+        }
+    }
+}

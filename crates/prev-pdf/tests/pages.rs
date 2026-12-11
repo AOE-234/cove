@@ -390,9 +390,14 @@ fn redaction_removes_text_images_and_drawings_for_good() {
             .count(),
         3
     );
-    // Marks alone hide nothing yet, and survive a save.
+    // Marks alone hide nothing yet, and survive a save (written whole,
+    // its streams compressed).
     save(&handle, &path);
-    assert!(contains(&std::fs::read(&path).unwrap(), b"SECRET-1234"));
+    assert!(
+        decoded_streams(&path)
+            .iter()
+            .any(|stream| contains(stream, b"SECRET-1234"))
+    );
 
     let applied = edit(&handle, PageEdit::ApplyRedactions);
     assert_eq!(applied.outcome, PageOutcome::Redacted(3));

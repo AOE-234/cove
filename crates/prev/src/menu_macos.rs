@@ -72,6 +72,7 @@ const ACTIONS: &[(&str, Action)] = &[
     ("new-tab", Action::NewTab),
     ("start-screen", Action::StartScreen),
     ("close-whole-window", Action::CloseWholeWindow),
+    ("merge-all-windows", Action::MergeAllWindows),
     ("previous-tab", Action::PreviousTab),
     ("next-tab", Action::NextTab),
     ("select-tab-1", Action::SelectTab(1)),
@@ -86,6 +87,7 @@ const ACTIONS: &[(&str, Action)] = &[
     ("save", Action::Save),
     ("rename", Action::Rename),
     ("reveal", Action::RevealInFinder),
+    ("move-to-trash", Action::MoveToTrash),
     ("export", Action::Export),
     ("print", Action::Print),
     ("undo", Action::Undo),
@@ -323,8 +325,8 @@ fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
     let mut items = HashMap::new();
     let about = AboutMetadata {
         name: Some("Cove".into()),
-        version: Some("0.12.1".into()),
-        short_version: Some("Build 12.1".into()),
+        version: Some("0.13.0".into()),
+        short_version: Some("Build 13".into()),
         credits: Some(
             "Built on prev by Scramble Tools (AGPL-3.0-or-later)\nhttps://github.com/AOE-234/cove"
                 .into(),
@@ -382,6 +384,8 @@ fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
             &item("save", fl!("menu-save"), &mut items),
             &item("rename", fl!("menu-rename"), &mut items),
             &item("reveal", fl!("menu-reveal"), &mut items),
+            &separator(),
+            &item("move-to-trash", "Move to Trash".to_owned(), &mut items),
             &separator(),
             &item("export", fl!("menu-export"), &mut items),
             &separator(),
@@ -509,6 +513,11 @@ fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
             &separator(),
             &item("previous-tab", fl!("menu-previous-tab"), &mut items),
             &item("next-tab", fl!("menu-next-tab"), &mut items),
+            &item(
+                "merge-all-windows",
+                fl!("menu-merge-all-windows"),
+                &mut items,
+            ),
             &separator(),
             &PredefinedMenuItem::bring_all_to_front(Some(&fl!("menu-bring-all-to-front"))),
         ],
@@ -597,10 +606,15 @@ fn configure_native_tab_items() {
 pub struct MenuState {
     pub has_window: bool,
     pub multiple_tabs: bool,
+    /// Two Cove windows or more whose tabs could share one.
+    pub merge_windows: bool,
     pub settings_open: bool,
     pub save: bool,
     pub rename: bool,
     pub reveal: bool,
+    /// File > Move to Trash has a file to move: the open one, or files
+    /// picked on the Start screen.
+    pub trash: bool,
     pub export: bool,
     pub print: bool,
     pub undo: bool,
@@ -645,9 +659,11 @@ impl MenuState {
             "close" => self.has_window,
             "close-whole-window" => self.has_window && self.multiple_tabs,
             "previous-tab" | "next-tab" => self.has_window && self.multiple_tabs,
+            "merge-all-windows" => self.has_window && self.merge_windows,
             "save" => self.save,
             "rename" => self.rename,
             "reveal" => self.reveal,
+            "move-to-trash" => self.trash,
             "export" => self.export,
             "print" => self.print,
             "undo" => self.undo,

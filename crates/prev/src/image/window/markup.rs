@@ -114,6 +114,11 @@ impl ImageWindow {
             .is_some_and(|item| item.markup_slow && preparing(item))
     }
 
+    /// Whether the photo shown has its markup open, or on its way.
+    pub fn is_marking_up(&self) -> bool {
+        self.marked()
+    }
+
     /// Whether the current image is shown with its markup, or will be.
     pub(super) fn marked(&self) -> bool {
         self.items

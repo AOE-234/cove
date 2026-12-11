@@ -30,6 +30,59 @@ pub fn render_result_window<T: 'static>(messages: &[T]) -> Option<Id> {
     let id = filter(first)?;
     rest.iter().all(|m| filter(m) == Some(id)).then_some(id)
 }
+thread_local! {
+    /// How many messages of the batch being handled said which
+    /// windows they change, and those windows.
+    static REDRAW_SCOPE: RefCell<(usize, std::collections::BTreeSet<Id>)> =
+        const { RefCell::new((0, std::collections::BTreeSet::new())) };
+}
+/// The message being handled changes what only `windows` show (a
+/// window drag's tick: the dragged window and the windows it showed
+/// something in). When every message of a batch says so, only those
+/// windows are rebuilt and redrawn after it, not every Cove window.
+pub fn scope_redraw(windows: impl IntoIterator<Item = Id>) {
+    REDRAW_SCOPE.with_borrow_mut(|(count, scope)| {
+        *count += 1;
+        scope.extend(windows);
+    });
+}
+/// The windows to rebuild and redraw after a batch of `handled` messages:
+/// `Some` only when every one of them was scoped, `None` for all windows.
+/// Clears the record for the next batch.
+pub fn take_redraw_scope(handled: usize) -> Option<std::collections::BTreeSet<Id>> {
+    let (count, scope) = REDRAW_SCOPE.with_borrow_mut(std::mem::take);
+    let scope = (*PACING && handled > 0 && count == handled).then_some(scope);
+    if let Some(windows) = scope.as_ref().filter(|windows| !windows.is_empty()) {
+        DRIVEN.with_borrow_mut(|driven| {
+            *driven = Some((Instant::now() + DRIVE_GRACE, windows.clone()));
+        });
+    }
+    scope
+}
+/// How long a window a drag's tick redrew waits for that tick's next frame
+/// before drawing on its own: a little more than one 120 Hz frame.
+const DRIVE_GRACE: std::time::Duration = std::time::Duration::from_millis(14);
+thread_local! {
+    /// The windows the last scoped batch redrew, and until when
+    /// the next one is expected to redraw them again.
+    static DRIVEN: RefCell<Option<(Instant, std::collections::BTreeSet<Id>)>> =
+        const { RefCell::new(None) };
+}
+/// When window `id` is being redrawn by a drag's ticks, the time
+/// by which the next tick should have redrawn it. A widget in it that asks
+/// for the next frame (the tab row's gap opening, waiting tabs firming up)
+/// waits for that tick instead of drawing the window again in between:
+/// each extra draw holds the Mac's main thread for up to a whole frame and
+/// pushed the drag's steps from 8.3 ms apart to 17–25 ms. If no tick comes
+/// by then, the window draws on its own.
+pub fn driven_until(id: Id) -> Option<Instant> {
+    DRIVEN.with_borrow(|driven| {
+        driven
+            .as_ref()
+            .filter(|(until, windows)| Instant::now() < *until && windows.contains(&id))
+            .map(|(until, _)| *until)
+    })
+}
 static EXTERNAL_COMMAND: OnceLock<fn(&dyn std::any::Any) -> bool> = OnceLock::new();
 /// Commands arriving through a service channel have no preceding AppKit input.
 pub fn set_external_command_filter(filter: fn(&dyn std::any::Any) -> bool) {
@@ -384,6 +437,56 @@ pub fn submitted() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A batch of messages that all said which windows they
+    /// change redraws only those; one message that did not, or a scope left
+    /// over from another batch, means every window.
+    #[test]
+    fn only_a_batch_scoped_throughout_redraws_some_windows() {
+        let (a, b) = (Id::unique(), Id::unique());
+        let _ = take_redraw_scope(0);
+        scope_redraw([a]);
+        scope_redraw([b]);
+        assert_eq!(take_redraw_scope(2), Some([a, b].into_iter().collect()));
+        scope_redraw([a]);
+        assert_eq!(
+            take_redraw_scope(2),
+            None,
+            "one of two messages was not scoped"
+        );
+        scope_redraw([]);
+        assert_eq!(
+            take_redraw_scope(1),
+            Some(Default::default()),
+            "no window needs redrawing"
+        );
+        assert_eq!(take_redraw_scope(1), None, "nothing scoped this batch");
+        assert_eq!(take_redraw_scope(0), None, "an empty batch is not scoped");
+    }
+    #[test]
+    fn a_window_a_tick_redrew_waits_for_the_next_tick_but_not_for_long() {
+        let (a, b) = (Id::unique(), Id::unique());
+        let _ = take_redraw_scope(0);
+        scope_redraw([a]);
+        let before = Instant::now();
+        let _ = take_redraw_scope(1);
+        let until = driven_until(a).expect("the tick redrew it");
+        assert!(until >= before + DRIVE_GRACE && until <= Instant::now() + DRIVE_GRACE);
+        assert_eq!(driven_until(b), None, "the tick did not redraw it");
+        scope_redraw([]);
+        let _ = take_redraw_scope(1);
+        assert_eq!(
+            driven_until(a),
+            Some(until),
+            "a batch redrawing nothing changes nothing"
+        );
+        std::thread::sleep(DRIVE_GRACE + std::time::Duration::from_millis(2));
+        assert_eq!(
+            driven_until(a),
+            None,
+            "with no tick in time it draws on its own"
+        );
+    }
     #[test]
     fn input_arms_only_its_document_and_idle_redraws_emit_no_rows() {
         CLOCK.get_or_init(Instant::now);

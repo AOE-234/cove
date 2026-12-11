@@ -364,10 +364,11 @@ fn two_card_drop_overlay_targets_new_tab_by_default_and_single_undo_adds_multipl
     window.sidebar = None;
     let canvas = iced::Rectangle::new(iced::Point::ORIGIN, iced::Size::new(900.0, 640.0));
     window.canvas_bounds.set(canvas);
-    let (left_card, right_card) = super::drop_card_bounds(canvas);
+    // Add to This PDF is the left card, Open in New Tab the right.
+    let (add_card, open_card) = super::drop_card_bounds(canvas);
 
-    // 1. Hovering the Left card (or anywhere outside the Right card) defaults to Open in New Tab.
-    window.set_canvas_drop_preview(Some((left_card.center_x(), left_card.center_y())), 2);
+    // 1. Hovering the right card (or anywhere outside the add card) defaults to Open in New Tab.
+    window.set_canvas_drop_preview(Some((open_card.center_x(), open_card.center_y())), 2);
     assert_eq!(
         window.canvas_drop_hover,
         Some(super::CanvasDropHover {
@@ -376,8 +377,8 @@ fn two_card_drop_overlay_targets_new_tab_by_default_and_single_undo_adds_multipl
         })
     );
     let (_task, opened_files, accepted) = window.drop_in_checked(
-        left_card.center_x(),
-        left_card.center_y(),
+        open_card.center_x(),
+        open_card.center_y(),
         Dropped::Files(vec![pdf_a.clone(), png_b.clone()]),
         Action::Copy,
         false,
@@ -386,8 +387,8 @@ fn two_card_drop_overlay_targets_new_tab_by_default_and_single_undo_adds_multipl
     assert_eq!(opened_files, vec![pdf_a.clone(), png_b.clone()]);
     assert_eq!(window.viewer().unwrap().page_count(), 1);
 
-    // 2. Hovering the Right card ("Add to This PDF") combines all dropped files into ONE single-undo edit!
-    window.set_canvas_drop_preview(Some((right_card.center_x(), right_card.center_y())), 2);
+    // 2. Hovering the left card ("Add to This PDF") combines all dropped files into ONE single-undo edit!
+    window.set_canvas_drop_preview(Some((add_card.center_x(), add_card.center_y())), 2);
     assert_eq!(
         window.canvas_drop_hover,
         Some(super::CanvasDropHover {
@@ -396,8 +397,8 @@ fn two_card_drop_overlay_targets_new_tab_by_default_and_single_undo_adds_multipl
         })
     );
     let (task, others, accepted) = window.drop_in_checked(
-        right_card.center_x(),
-        right_card.center_y(),
+        add_card.center_x(),
+        add_card.center_y(),
         Dropped::Files(vec![pdf_a, png_b]),
         Action::Copy,
         false,
@@ -805,11 +806,8 @@ fn left_edge_drag_auto_opens_pages_sidebar_inserts_between_specific_pages_and_ma
 
     // 1. Even with Markup bar open, a dragged PDF shows the Two-Card Drop Overlay!
     window.markup_bar = true;
-    let (_, right_card) = super::drop_card_bounds(window.canvas_bounds.get());
-    let _ = window.drag_over_with_info(
-        Some((right_card.center_x(), right_card.center_y())),
-        pdf_drag,
-    );
+    let (add_card, _) = super::drop_card_bounds(window.canvas_bounds.get());
+    let _ = window.drag_over_with_info(Some((add_card.center_x(), add_card.center_y())), pdf_drag);
     assert_eq!(
         window.canvas_drop_hover,
         Some(super::CanvasDropHover {
@@ -1102,4 +1100,49 @@ fn sidebar_file_drag_edge_scroll_scales_smoothly_and_never_jumps_offset() {
     let _ = window.drag_over_with_info(None, pdf_drag);
     assert!(!window.wants_thumb_drag_scroll());
     assert!(window.dragging_gap().is_none());
+}
+
+/// The join card's second line ("Moves it to
+/// this window", "Moves all tabs to this window", or "This window" when
+/// narrow) fits on one line inside the card at every window size, as its
+/// title does.
+#[test]
+fn the_join_cards_lines_fit_it_at_every_size() {
+    static FONTS: std::sync::Once = std::sync::Once::new();
+    FONTS.call_once(|| {
+        let mut system = iced::advanced::graphics::text::font_system()
+            .write()
+            .unwrap();
+        for file in crate::ui::font::files().chain(crate::ui::reading::fonts()) {
+            system.load_font(file);
+        }
+    });
+    let owned = |lines: &[&str]| lines.iter().map(|l| (*l).to_owned()).collect::<Vec<_>>();
+    for width in [300.0, 360.0, 420.0, 560.0, 756.0, 1100.0, 1512.0] {
+        for height in [240.0, 320.0, 560.0, 982.0] {
+            let card = DropCard::alone(iced::Rectangle::new(
+                iced::Point::ORIGIN,
+                iced::Size::new(width, height),
+            ));
+            let room = card.line_room();
+            for (lines, titles) in [(JOIN_LINE, JOIN_TITLE), (JOIN_LINES, JOIN_TITLES)] {
+                let line =
+                    fitting_line(&owned(&lines), card.line_size, crate::ui::font::TEXT, room);
+                assert!(
+                    line_width(&line, card.line_size, crate::ui::font::TEXT) <= room,
+                    "{width} × {height}: \"{line}\" is wider than the card's {room}"
+                );
+                let title = fitting_line(
+                    &owned(&titles),
+                    card.title_size,
+                    crate::ui::reading::name_font(),
+                    room,
+                );
+                assert!(
+                    line_width(&title, card.title_size, crate::ui::reading::name_font()) <= room,
+                    "{width} × {height}: \"{title}\" is wider than the card's {room}"
+                );
+            }
+        }
+    }
 }

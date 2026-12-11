@@ -12,9 +12,13 @@ fn search_pdf(app: &mut App, query: &str) {
     )]);
 }
 
-/// The windowed PDF bar is 54 points tall and its 37.8-point field is
-/// centred in it, so the field ends here.
-const FIELD_BOTTOM: f32 = 27. + 37.8 / 2.;
+/// The windowed PDF bar is 54 points tall and its field is centred in it.
+const FIELD_MIDDLE: f32 = 27.;
+
+/// Whether a status line sits in the Search field, beside the typed word.
+fn in_field(status: iced::Rectangle) -> bool {
+    (status.center_y() - FIELD_MIDDLE).abs() <= 4.
+}
 
 /// Every message a click anywhere along the reading bar's middle line sends.
 fn bar_clicks(app: &mut App) -> Vec<P> {
@@ -35,8 +39,10 @@ fn has_step_arrows(app: &mut App) -> bool {
 }
 
 /// Item 1: a PDF search with a query always says what happened: "Searching…",
-/// "No matches" or "1 of N", in 12 pt under a field narrower than 195 points.
-/// With no matches the arrows are gone, Clear stays, and the page stays put.
+/// "No matches" or "1 of N", in 12 pt. It says so
+/// in the field beside the typed word, as it already did with tabs or the
+/// Mark up row, rather than in a small box hanging under the field. With no
+/// matches the arrows are gone, Clear stays, and the page stays put.
 #[test]
 fn ui_invariant_pdf_find_always_shows_its_status() {
     load_ui_fonts();
@@ -55,17 +61,14 @@ fn ui_invariant_pdf_find_always_shows_its_status() {
     let searching = label_bounds(&mut pdf, &prev::fl!("pdf-searching"))
         .expect("a running search shows \"Searching…\"");
     assert!(
-        searching.y >= FIELD_BOTTOM - 1.,
-        "the status hangs under the field: {searching:?}"
+        in_field(searching),
+        "the status sits in the field: {searching:?}"
     );
 
     // No matches.
     finish(&mut pdf);
     let none = label_bounds(&mut pdf, "No matches").expect("an empty search says \"No matches\"");
-    assert!(
-        none.y >= FIELD_BOTTOM - 1. && none.y + none.height <= FIELD_BOTTOM + 28.,
-        "the status sits in the 28-point row under the field: {none:?}"
-    );
+    assert!(in_field(none), "the status sits in the field: {none:?}");
     assert!(
         (none.height - 15.).abs() <= 1.5,
         "the status is set at 12 points (line {:.1})",
@@ -83,17 +86,20 @@ fn ui_invariant_pdf_find_always_shows_its_status() {
         "a search with no matches leaves the page where it was"
     );
 
-    // Matches.
+    // Matches (from page 4, the nearest forward page containing "1"
+    // is page 10, which is match 2 of 4; step arrows show at 1000 pt).
     search_pdf(&mut pdf, "1");
     finish(&mut pdf);
     let total = pdf.pdf().viewer().unwrap().search.matches.len();
     assert!(total > 0);
-    let status = prev::fl!("pdf-search-match", current = 1usize, total = total);
+    let current = pdf.pdf().viewer().unwrap().search.current.unwrap() + 1;
+    assert_eq!(current, 2, "from page 4, Find jumps forward to page 10 (2 of 4)");
+    let status = prev::fl!("pdf-search-match", current = current, total = total);
     let found = label_bounds(&mut pdf, &status).unwrap_or_else(|| panic!("shows {status}"));
-    assert!(found.y >= FIELD_BOTTOM - 1.);
-    assert!(has_step_arrows(&mut pdf), "arrows return with matches");
+    assert!(in_field(found), "the count sits in the field: {found:?}");
+    assert!(has_step_arrows(&mut pdf), "arrows show with matches at 1000 pt");
 
-    // Clearing the query removes the row.
+    // Clearing the query removes the status.
     pdf.deliver(vec![Message::Pdf(pdf.doc(), P::ClearSearch)]);
     pdf.settle(vec![]);
     assert!(label_bounds(&mut pdf, &status).is_none());

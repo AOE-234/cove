@@ -5,8 +5,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::annotation::{Annotation, Field, Removed, StampContent};
-use crate::geometry::{PixelRect, Point, Quad, Rect, Size};
-use crate::text::TextLayout;
+use crate::geometry::{PixelRect, Point, Rect, Size};
+use crate::text::{Hit, TextLayout};
 use crate::worker::FileStamp;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -26,6 +26,9 @@ pub enum Error {
     Closed,
     /// The document was saved, but the saved file does not open.
     SavedUnreadable,
+    /// The document was saved, but the saved file is missing notes the
+    /// open document has, so it did not replace the file.
+    SavedLostNotes,
     /// Writing the file failed.
     Write(String),
     /// The document is no longer written to its file, for the reason
@@ -55,6 +58,7 @@ impl std::fmt::Display for Error {
             Self::CropOutsidePage => formatter.write_str("the crop area is outside the page"),
             Self::Closed => formatter.write_str("document closed"),
             Self::SavedUnreadable => formatter.write_str("the saved document no longer opens"),
+            Self::SavedLostNotes => formatter.write_str("the saved document was missing notes"),
             Self::Write(message) => formatter.write_str(message),
             Self::WritesStopped(WriteStop::Failed) => {
                 formatter.write_str("an earlier save failed, so the file is not written again")
@@ -132,11 +136,23 @@ pub trait Document {
     /// Whether the engine had to rebuild the file's structure to open it,
     /// as for a damaged file. Asked of a document just opened.
     fn was_repaired(&self) -> bool;
-    /// The document with its changes, appended to the original file when
-    /// possible so earlier signatures and revisions stay intact. After
-    /// redaction it is always rewritten whole, so nothing removed survives
-    /// in an earlier revision.
+    /// The document with its changes, written whole with only what it
+    /// still uses, so no earlier copy of a changed or removed value (a
+    /// grade typed over, a deleted note) survives in the file.
+    /// A signed document is appended to instead, keeping its signatures
+    /// valid, unless pages were removed or something redacted.
     fn save(&mut self) -> Result<Vec<u8>>;
+    /// What the last save left out of the file that undo may still need
+    /// (an annotation removed, say), kept in memory only; taken once.
+    fn left_out(&mut self) -> Option<KeptObjects> {
+        None
+    }
+    /// Takes over `kept` from the document this one was read back from
+    /// after a save, to put back if an undo needs it; no new object takes
+    /// one of their numbers meanwhile.
+    fn carry(&mut self, _kept: KeptObjects) -> Result<()> {
+        Ok(())
+    }
 
     /// Turns a page clockwise by `quarter_turns` quarter turns.
     fn rotate_page(&mut self, page: usize, quarter_turns: i32) -> Result<()>;
@@ -227,6 +243,52 @@ impl std::fmt::Debug for Lifted {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemovedPage {
     pub(crate) object: i32,
+    /// The form fields that went with it, in the order they
+    /// were taken off the form, to put back where they were.
+    pub(crate) fields: Vec<DetachedField>,
+    /// The page's own objects as they were, kept here only: a save leaves
+    /// them out of the file, and undoing the removal after that puts them
+    /// back under their own numbers.
+    pub(crate) kept: KeptObjects,
+}
+
+/// Objects written out as PDF text with their numbers (and a stream's
+/// bytes as stored), to put back after a save has left them out of the
+/// file: a removed page's, or those a save left out.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct KeptObjects(pub(crate) std::sync::Arc<Vec<KeptObject>>);
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct KeptObject {
+    pub(crate) number: i32,
+    pub(crate) text: String,
+    pub(crate) stream: Option<Vec<u8>>,
+}
+
+impl std::fmt::Debug for KeptObjects {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "KeptObjects({} objects)", self.0.len())
+    }
+}
+
+/// A form field taken off the form with a removed page: from which list,
+/// at which place, and which object.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DetachedField {
+    pub(crate) list: FieldList,
+    pub(crate) index: usize,
+    pub(crate) object: i32,
+}
+
+/// A list in the form that names fields.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FieldList {
+    /// The form's top-level fields (`/AcroForm /Fields`).
+    Fields,
+    /// The kids of the field with this object number.
+    Kids(i32),
+    /// The order fields are calculated in (`/AcroForm /CO`).
+    Calculation,
 }
 
 /// A page's crop box in PDF user space, or none, in which case the media
@@ -272,8 +334,16 @@ pub trait PageDisplay: Send + Sync {
     /// Renders `area` of the page at `scale` device pixels per point.
     fn render(&self, scale: f32, area: PixelRect) -> Result<Bitmap>;
     fn text(&self) -> Result<TextLayout>;
-    /// Every match of `needle`, ignoring case, in reading order.
-    fn search(&self, needle: &str) -> Result<Vec<Quad>>;
+    /// Every match of `needle` in reading order, matched as Find matches
+    /// (ignoring case and accents; see [`crate::find`]).
+    fn search(&self, needle: &str) -> Result<Vec<Hit>> {
+        Ok(self.text()?.search(needle))
+    }
+    /// Whether Find should read the picture of this page as well: it has
+    /// next to no text, or letters the file does not name.
+    fn needs_reading(&self) -> Result<bool> {
+        Ok(self.text()?.needs_reading())
+    }
 }
 
 /// An RGBA image, 8 bits per channel, not premultiplied.

@@ -104,3 +104,8 @@ iced_winit = { version = "0.14", default-features = false }
 [[test]]
 name = "window_tabbing"
 harness = false
+
+# AppKit's event queue must be read on the process main thread.
+[[test]]
+name = "clear_recents_escape"
+harness = false

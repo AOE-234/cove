@@ -1896,7 +1896,7 @@ impl PdfViewer {
             else {
                 continue;
             };
-            let quads: Vec<Quad> = text.highlight_quads(range);
+            let quads: Vec<Quad> = text.highlight_quads(&range);
             if quads.is_empty() {
                 continue;
             }
@@ -1907,7 +1907,7 @@ impl PdfViewer {
                 .unwrap_or_default();
             let mut annotation = Annotation::new(new_id(), Kind::Markup { style, quads }, rect);
             annotation.style.color = Some(self.edit.highlight_color(style));
-            annotation.contents = text.text(range);
+            annotation.contents = text.text(&range);
             annotation.subject = Some(
                 match style {
                     TextMarkup::Highlight => "Highlight",
@@ -2453,6 +2453,7 @@ impl PdfViewer {
         self.texts_requested.remove(&page);
         self.native_texts.remove(&page);
         self.ocr_pages.remove(&page);
+        self.ocr_patches.remove(&page);
         self.ocr_attempted.remove(&page);
         self.ocr_in_flight.remove(&page);
         self.ocr_manual_waiting.remove(&page);

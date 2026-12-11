@@ -68,6 +68,9 @@ jobs:
           cd "$RUNNER_TEMP/cove-release"
           image="Cove-${TAG#v}-arm64.dmg"
           test -s "$image"
+          plist=Cove.app/Contents/Info.plist
+          test "$(plutil -extract CFBundleShortVersionString raw -o - "$plist")" = "${TAG#v}"
+          test "$(plutil -extract CFBundleVersion raw -o - "$plist")" = "13"
           codesign --verify --strict --deep Cove.app
           codesign --verify --strict "$image"
           hdiutil verify "$image"

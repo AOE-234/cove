@@ -139,6 +139,21 @@ fn spacing_for_layout(
     layout: &FullLayout,
     hidden: &[Item],
 ) -> Option<(f32, f32, f32, f32)> {
+    spacing_with_search(width, natural, scale, layout, hidden, SEARCH_CAP, 0.)
+}
+
+/// As [`spacing_for_layout`], with Search at least `pill` wide and, when
+/// the spacious tier would shorten the name below `keep_title`, the
+/// compact tier's narrower gaps instead.
+fn spacing_with_search(
+    width: f32,
+    natural: f32,
+    scale: BarScale,
+    layout: &FullLayout,
+    hidden: &[Item],
+    pill: f32,
+    keep_title: f32,
+) -> Option<(f32, f32, f32, f32)> {
     debug_assert_eq!(
         Glyph::Bookmark.width_at(scale),
         Glyph::Bookmarked.width_at(scale)
@@ -156,7 +171,7 @@ fn spacing_for_layout(
     // gap across its two hit-area margins. Complete the two margins beside
     // the boxes, put one full gap between the boxes, and keep one for the
     // room before the heading.
-    let base_fixed = 2. * OUTER_PAD + ink + boxes + SEARCH_CAP;
+    let base_fixed = 2. * OUTER_PAD + ink + boxes + pill;
     let fixed = base_fixed + 2. * SEARCH_CLEAR;
     let gap_count = (visible_count + 1) as f32 + 3.;
     let gaps_minus_one = gap_count - 1.;
@@ -164,12 +179,12 @@ fn spacing_for_layout(
     let room = |g: u8| width - fixed - gaps_minus_one * f32::from(g);
     let min_title = natural.min(NAME_FIRST);
     let spacious_title = natural.min(200.).min(room(*GAPS.start()));
-    if spacious_title >= min_title {
+    if spacious_title >= min_title.max(keep_title) {
         let widest = GAPS.rev().find(|&g| room(g) >= spacious_title)?;
         let gap = f32::from(widest);
         let extra = (room(widest) - spacious_title).max(0.);
-        let grow = extra.min((FULLSCREEN_SEARCH_MAX - SEARCH_CAP).max(0.));
-        let search_width = SEARCH_CAP + grow;
+        let grow = extra.min((FULLSCREEN_SEARCH_MAX - pill).max(0.));
+        let search_width = pill + grow;
         let side = SEARCH_CLEAR - gap / 2. + (extra - grow) / 2.;
         return Some((spacious_title, gap, side, search_width));
     }
@@ -194,7 +209,50 @@ fn spacing_for_layout(
         .clamp(COMPACT_GAP_MIN, max_gap);
     let search_clear = ((spare - gaps_minus_one * gap) / 2.).max(COMPACT_SEARCH_CLEAR_MIN);
     let side = search_clear - gap / 2.;
-    Some((title_width, gap, side, SEARCH_CAP))
+    Some((title_width, gap, side, pill))
+}
+
+/// While a search is typed, Search widens to `pill` (room for
+/// the word with its arrows and Clear) when the same tools still fit, the
+/// gaps giving way before the name. It never sends another tool to `…`, so
+/// the bar does not rearrange under the keyboard.
+fn widen_for_search(
+    fit: FullFit,
+    width: f32,
+    name: &str,
+    natural: f32,
+    scale: BarScale,
+    layout: &FullLayout,
+    pill: f32,
+) -> FullFit {
+    if fit.search_width >= pill {
+        return fit;
+    }
+    let widened = spacing_with_search(
+        width,
+        natural,
+        scale,
+        layout,
+        &fit.hidden,
+        pill,
+        fit.title_width,
+    );
+    match widened {
+        Some((title_width, gap, side, search_width)) => {
+            let (name_shift, name_space) =
+                equal_gaps(gap, side, 0., name_slack(name, natural, title_width, scale));
+            FullFit {
+                name_shift,
+                name_space,
+                title_width,
+                gap,
+                side,
+                search_width,
+                ..fit
+            }
+        }
+        None => fit,
+    }
 }
 
 /// Whether `width` is wide enough for the wide full-screen bar (threshold is
@@ -434,6 +492,12 @@ impl PdfWindow {
             .filter(|state| state.target == TargetBar::FullScreen);
         let (bar_layout, keep_visible) = self.full_screen_bar_effective(viewer, arranged.is_some());
         let fit = fit_layout(width, name, natural, scale, &bar_layout, &keep_visible)?;
+        let fit = if viewer.search.query.is_empty() || arranged.is_some() {
+            fit
+        } else {
+            let pill = SearchSizes::searching(scale).cap;
+            widen_for_search(fit, width, name, natural, scale, &bar_layout, pill)
+        };
         let heading = self.heading_ink(viewer, name, page, fit.title_width);
         let fit = fit.even((heading.left, heading.right));
         let zones = place_full_zones(&fit, &bar_layout, scale);

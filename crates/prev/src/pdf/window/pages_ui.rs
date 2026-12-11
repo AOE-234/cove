@@ -371,7 +371,7 @@ impl PdfWindow {
         )
     }
 
-    fn queue_pending_insert(&mut self, base_map: u64, gap: Option<usize>) -> u64 {
+    pub(super) fn queue_pending_insert(&mut self, base_map: u64, gap: Option<usize>) -> u64 {
         let id = self.next_insert_id;
         self.next_insert_id = self.next_insert_id.wrapping_add(1).max(1);
         self.insert_at = gap;
@@ -384,14 +384,14 @@ impl PdfWindow {
         id
     }
 
-    fn insertion_map(&mut self) -> Option<u64> {
+    pub(super) fn insertion_map(&mut self) -> Option<u64> {
         if self.page_commands_wait() {
             return None;
         }
         self.viewer().map(PdfViewer::page_map)
     }
 
-    pub(super) fn cancel_pending_insert(&mut self, id: u64) {
+    pub fn cancel_pending_insert(&mut self, id: u64) {
         self.pending_inserts.retain(|pending| pending.id != id);
         if self.pending_inserts.is_empty() {
             self.insert_at = None;
@@ -1093,149 +1093,208 @@ impl PdfWindow {
         let State::Ready(viewer) = &self.state else {
             return base;
         };
-        let send = |message: ExportMessage| Message::Export(message);
-        let formats = component::connected(
-            Format::ALL
-                .iter()
-                .map(|format| {
-                    ui::button(ButtonKind::Tonal, format.label())
-                        .size(button::Size::ExtraSmall)
-                        .selected(export.format == *format)
-                        .on_press(send(ExportMessage::Format(*format)))
-                })
-                .collect(),
-        );
-        let check = |label: String, checked: bool, message: fn(bool) -> ExportMessage| {
-            iced::widget::checkbox(checked)
-                .label(label)
-                .on_toggle(move |value| send(message(value)))
-                .style(style::checkbox)
-        };
         let selected = viewer.target_pages().len();
         let pages_label = crate::fl!("pages-export-selected-only", count = selected);
-        let mut body = column![
-            ui::styled(crate::fl!("pages-export-title"), Type::HeadlineSmall),
-            component::section(crate::fl!("pages-export-format")),
-            formats,
-        ]
-        .spacing(12)
-        .width(440);
-        if export.format == Format::Pdf {
-            body = body.push(check(
-                crate::fl!("pages-export-reduce"),
-                export.reduce,
-                ExportMessage::Reduce,
-            ));
-            body = body.push(check(
-                crate::fl!("pages-export-flatten"),
-                export.flatten,
-                ExportMessage::Flatten,
-            ));
-            if export.flatten {
-                body = body.push(ui::aligned(
-                    ui::styled(crate::fl!("pages-export-flatten-detail"), Type::BodySmall)
-                        .style(style::on_surface_variant),
-                ));
-            }
-            body = body.push(check(
-                crate::fl!("pages-export-encrypt"),
-                export.encrypt,
-                ExportMessage::Encrypt,
-            ));
-            if export.encrypt {
-                body = body.push(component::text_field(
-                    crate::i18n::lasting(crate::fl!("pages-export-password")),
-                    &export.password,
-                    Backdrop::ContainerHigh,
-                    |input| {
-                        input
-                            .secure(true)
-                            .on_input(|value| Message::Export(ExportMessage::Password(value)))
-                    },
-                ));
-                body = body.push(component::text_field(
-                    crate::i18n::lasting(crate::fl!("pages-export-verify-password")),
-                    &export.confirm,
-                    Backdrop::ContainerHigh,
-                    |input| {
-                        input
-                            .secure(true)
-                            .on_input(|value| Message::Export(ExportMessage::Confirm(value)))
-                            .on_submit(send(ExportMessage::Choose))
-                    },
-                ));
-            }
-        } else {
-            body = body.push(component::section(crate::fl!("pages-export-resolution")));
-            body = body.push(component::connected(
-                export::RESOLUTIONS
+        let overlay = iced::widget::responsive(move |bounds| {
+            let send = |message: ExportMessage| Message::Export(message);
+            let compact = bounds.height < 480.0 || bounds.width < 520.0;
+            // On macOS, keep the card cleanly below the entire 54 pt reading
+            // bar and traffic lights so the bar is never sliced in half
+            //.
+            let top_inset: f32 = if cfg!(target_os = "macos") {
+                if compact { 54.0 + 8.0 } else { 54.0 + 16.0 }
+            } else if compact {
+                10.0
+            } else {
+                24.0
+            };
+            let bottom_inset: f32 = if compact { 10.0 } else { 24.0 };
+            let side_inset: f32 = if compact { 12.0 } else { 24.0 };
+            let pad_v: f32 = if compact { 12.0 } else { 24.0 };
+            let pad_h: f32 = if compact { 14.0 } else { 24.0 };
+            let gap: f32 = if compact { 8.0 } else { 12.0 };
+            let inner_gap: f32 = if compact { 6.0 } else { 12.0 };
+            let title_style = if compact {
+                Type::TitleMedium
+            } else {
+                Type::HeadlineSmall
+            };
+            let action_btn_size = if compact {
+                button::Size::ExtraSmall
+            } else {
+                button::Size::Small
+            };
+            let body_width = (bounds.width - 2.0 * side_inset - 2.0 * pad_h).clamp(240.0, 440.0);
+            let available_card_h = (bounds.height - top_inset - bottom_inset).max(160.0);
+            // Reserve room for card vertical padding, title, both gaps, and
+            // the full-height Cancel / Export… action row so the buttons can
+            // never be squeezed when the window is short or options expand.
+            let title_h = if compact { 24.0 } else { 34.0 };
+            let action_h = action_btn_size.height();
+            let max_options_h =
+                (available_card_h - (pad_v * 2.0 + gap * 2.0 + title_h + action_h)).max(60.0);
+
+            let formats = component::connected(
+                Format::ALL
                     .iter()
-                    .map(|dpi| {
-                        ui::button(
-                            ButtonKind::Tonal,
-                            crate::fl!("pages-export-dpi", dpi = (dpi.round() as i64)),
-                        )
-                        .size(button::Size::ExtraSmall)
-                        .selected(export.dpi == *dpi)
-                        .on_press(send(ExportMessage::Dpi(*dpi)))
+                    .map(|format| {
+                        ui::button(ButtonKind::Tonal, format.label())
+                            .size(button::Size::ExtraSmall)
+                            .selected(export.format == *format)
+                            .on_press(send(ExportMessage::Format(*format)))
                     })
                     .collect(),
-            ));
-            if export.format == Format::Jpeg {
-                body = body.push(component::section(crate::fl!("pages-export-quality")));
-                body = body.push(component::connected(
-                    export::qualities()
-                        .into_iter()
-                        .map(|(label, quality)| {
-                            ui::button(ButtonKind::Tonal, label)
-                                .size(button::Size::ExtraSmall)
-                                .selected(export.quality == quality)
-                                .on_press(send(ExportMessage::Quality(quality)))
+            );
+            let check = |label: String, checked: bool, message: fn(bool) -> ExportMessage| {
+                iced::widget::checkbox(checked)
+                    .label(label)
+                    .on_toggle(move |value| send(message(value)))
+                    .style(style::checkbox)
+            };
+
+            let mut options = column![
+                component::section(crate::fl!("pages-export-format")),
+                formats,
+            ]
+            .spacing(inner_gap)
+            .width(Fill);
+            if export.format == Format::Pdf {
+                options = options.push(check(
+                    crate::fl!("pages-export-reduce"),
+                    export.reduce,
+                    ExportMessage::Reduce,
+                ));
+                options = options.push(check(
+                    crate::fl!("pages-export-flatten"),
+                    export.flatten,
+                    ExportMessage::Flatten,
+                ));
+                if export.flatten {
+                    options = options.push(ui::aligned(
+                        ui::styled(crate::fl!("pages-export-flatten-detail"), Type::BodySmall)
+                            .style(style::on_surface_variant),
+                    ));
+                }
+                options = options.push(check(
+                    crate::fl!("pages-export-encrypt"),
+                    export.encrypt,
+                    ExportMessage::Encrypt,
+                ));
+                if export.encrypt {
+                    options = options.push(component::text_field(
+                        crate::i18n::lasting(crate::fl!("pages-export-password")),
+                        &export.password,
+                        Backdrop::ContainerHigh,
+                        |input| {
+                            input
+                                .secure(true)
+                                .on_input(|value| Message::Export(ExportMessage::Password(value)))
+                        },
+                    ));
+                    options = options.push(component::text_field(
+                        crate::i18n::lasting(crate::fl!("pages-export-verify-password")),
+                        &export.confirm,
+                        Backdrop::ContainerHigh,
+                        |input| {
+                            input
+                                .secure(true)
+                                .on_input(|value| Message::Export(ExportMessage::Confirm(value)))
+                                .on_submit(send(ExportMessage::Choose))
+                        },
+                    ));
+                }
+            } else {
+                options = options.push(component::section(crate::fl!("pages-export-resolution")));
+                options = options.push(component::connected(
+                    export::RESOLUTIONS
+                        .iter()
+                        .map(|dpi| {
+                            ui::button(
+                                ButtonKind::Tonal,
+                                crate::fl!("pages-export-dpi", dpi = (dpi.round() as i64)),
+                            )
+                            .size(button::Size::ExtraSmall)
+                            .selected(export.dpi == *dpi)
+                            .on_press(send(ExportMessage::Dpi(*dpi)))
                         })
                         .collect(),
                 ));
+                if export.format == Format::Jpeg {
+                    options = options.push(component::section(crate::fl!("pages-export-quality")));
+                    options = options.push(component::connected(
+                        export::qualities()
+                            .into_iter()
+                            .map(|(label, quality)| {
+                                ui::button(ButtonKind::Tonal, label)
+                                    .size(button::Size::ExtraSmall)
+                                    .selected(export.quality == quality)
+                                    .on_press(send(ExportMessage::Quality(quality)))
+                            })
+                            .collect(),
+                    ));
+                }
+                let note = if export.format.is_multipage() {
+                    crate::fl!("pages-export-one-file")
+                } else {
+                    crate::fl!("pages-export-file-per-page")
+                };
+                options = options.push(ui::aligned(
+                    ui::styled(note, Type::BodySmall).style(style::on_surface_variant),
+                ));
             }
-            let note = if export.format.is_multipage() {
-                crate::fl!("pages-export-one-file")
-            } else {
-                crate::fl!("pages-export-file-per-page")
-            };
-            body = body.push(ui::aligned(
-                ui::styled(note, Type::BodySmall).style(style::on_surface_variant),
-            ));
-        }
-        body = body.push(
-            iced::widget::checkbox(export.selected_only)
-                .label(pages_label)
-                .on_toggle(move |value| send(ExportMessage::SelectedOnly(value)))
-                .style(style::checkbox),
-        );
-        if let Some(error) = &export.error {
-            body = body.push(ui::aligned(
-                ui::styled(error.as_str(), Type::BodyMedium).style(style::error_text),
-            ));
-        }
-        body = body.push(
-            row![
+            options = options.push(
+                iced::widget::checkbox(export.selected_only)
+                    .label(pages_label.clone())
+                    .on_toggle(move |value| send(ExportMessage::SelectedOnly(value)))
+                    .style(style::checkbox),
+            );
+            if let Some(error) = &export.error {
+                options = options.push(ui::aligned(
+                    ui::styled(error.as_str(), Type::BodyMedium).style(style::error_text),
+                ));
+            }
+
+            let actions = row![
                 space::horizontal(),
                 ui::button(ButtonKind::Text, crate::fl!("common-cancel"))
+                    .size(action_btn_size)
                     .on_press(send(ExportMessage::Cancel)),
                 ui::button(ButtonKind::Filled, crate::fl!("pages-export-choose"))
+                    .size(action_btn_size)
                     .on_press(send(ExportMessage::Choose)),
             ]
             .spacing(8)
-            .align_y(Center),
-        );
-        let card = container(body).padding(24).style(style::dialog);
-        iced::widget::stack![
-            base,
-            iced::widget::opaque(
-                container(ui::enter::grow(card))
-                    .center(Fill)
-                    .style(style::scrim)
+            .align_y(Center);
+
+            let options_box = container(
+                component::scroll(options)
+                    .width(Fill)
+                    .height(iced::Length::Shrink),
             )
-        ]
-        .into()
+            .max_height(max_options_h)
+            .width(Fill);
+
+            let body = column![
+                ui::styled(crate::fl!("pages-export-title"), title_style),
+                options_box,
+                actions,
+            ]
+            .spacing(gap)
+            .width(body_width);
+
+            let card = container(body).padding([pad_v, pad_h]).style(style::dialog);
+            container(ui::enter::grow(card))
+                .center(Fill)
+                .padding(iced::Padding {
+                    top: top_inset,
+                    right: side_inset,
+                    bottom: bottom_inset,
+                    left: side_inset,
+                })
+                .style(style::scrim)
+                .into()
+        });
+        iced::widget::stack![base, iced::widget::opaque(overlay)].into()
     }
 }
 

@@ -27,7 +27,10 @@ pub(crate) enum Placement {
         inset: f32,
     },
     DocumentMore,
-    Search,
+    /// The Search drop-down under a narrow bar's Search button, its top
+    /// `top` points down the window: under the bar, or under the tab row
+    /// when one shows.
+    Search { top: f32 },
     Context(Point),
     /// Centered below the anchor button with a 6 pt gap and 8 pt window-edge margin.
     AnchoredCenter { width: f32 },
@@ -258,9 +261,13 @@ impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay
             Placement::More { .. } | Placement::Context(_) => {
                 layout::Limits::new(Size::ZERO, bounds)
             }
-            Placement::DocumentMore | Placement::Search => layout::Limits::new(
+            Placement::DocumentMore => layout::Limits::new(
                 Size::ZERO,
                 Size::new(bounds.width, (bounds.height - 66.).max(0.)),
+            ),
+            Placement::Search { top } => layout::Limits::new(
+                Size::ZERO,
+                Size::new(bounds.width, (bounds.height - top - 8.).max(0.)),
             ),
             Placement::PageTools { .. } => {
                 let width = if bounds.width >= MORE_WIDTH + PAGE_TOOLS_WIDTH {
@@ -326,7 +333,7 @@ impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay
             Placement::Context(point) => {
                 Point::new(point.x.clamp(0., max_x), point.y.clamp(0., max_y))
             }
-            Placement::Search => Point::new(self.anchor.x.clamp(0., max_x), 58.),
+            Placement::Search { top } => Point::new(self.anchor.x.clamp(0., max_x), top),
             Placement::PageTools { left, .. } => {
                 // More insets each row by nine points. Leave a four-point
                 // bridge under that outer margin between the two surfaces.
