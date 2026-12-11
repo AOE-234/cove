@@ -960,6 +960,7 @@ async fn run_instance<P>(
                         if pass != Pass::ReportViewport {
                             prev_frame_timing::begin(id);
                         }
+                        let traced_start = Instant::now();
 
                         // Window was resized between redraws
                         if window.surface_version
@@ -1213,6 +1214,7 @@ async fn run_instance<P>(
                             ..
                         } = state
                         {
+                            let redraw_request = paced_redraw(id, redraw_request);
                             #[cfg(target_os = "macos")]
                             if redraw_request == window::RedrawRequest::NextFrame {
                                 window.raw.animate_document();
@@ -1241,6 +1243,10 @@ async fn run_instance<P>(
                             Ok(()) => {
                                 prev_frame_timing::submitted();
                                 present_span.finish();
+                                trace_draw(format_args!(
+                                    "draw {id:?} {:.2} ms",
+                                    traced_start.elapsed().as_secs_f64() * 1000.0
+                                ));
                             }
                             Err(error) => match error {
                                 compositor::SurfaceError::OutOfMemory => {
@@ -1462,7 +1468,10 @@ async fn run_instance<P>(
                                     #[cfg(not(
                                         feature = "unconditional-rendering"
                                     ))]
-                                    window.request_redraw(_redraw_request);
+                                    window.request_redraw(paced_redraw(
+                                        id,
+                                        _redraw_request,
+                                    ));
                                 }
                                 user_interface::State::Outdated => {
                                     uis_stale = true;
@@ -1502,17 +1511,37 @@ async fn run_instance<P>(
                                     .map(|(id, ui)| (id, ui.into_cache()))
                                     .collect();
 
+                            let messages_handled = messages.len();
+                            // Only this batch's own messages count.
+                            let _ = prev_frame_timing::take_redraw_scope(0);
                             let actions = update(
                                 &mut program,
                                 &mut runtime,
                                 &mut messages,
                             );
+                            // Messages that change only some
+                            // windows (a window drag's tick) rebuild and
+                            // redraw only those; the others keep their
+                            // caches and are rebuilt when next needed.
+                            let scope = prev_frame_timing::take_redraw_scope(messages_handled);
 
                             ui_caches.extend(cached_interfaces);
+                            let to_build = match &scope {
+                                Some(scope) => {
+                                    let mut chosen = FxHashMap::default();
+                                    for id in scope {
+                                        if let Some(cache) = ui_caches.remove(id) {
+                                            let _ = chosen.insert(*id, cache);
+                                        }
+                                    }
+                                    chosen
+                                }
+                                None => std::mem::take(&mut ui_caches),
+                            };
                             user_interfaces = ManuallyDrop::new(build_user_interfaces(
                                 &program,
                                 &mut window_manager,
-                                std::mem::take(&mut ui_caches),
+                                to_build,
                             ));
 
                             for action in actions {
@@ -1533,9 +1562,20 @@ async fn run_instance<P>(
                                 );
                             }
 
-                            for (_id, window) in window_manager.iter_mut() {
-                                window.raw.request_redraw();
+                            let mut asked = 0;
+                            for (id, window) in window_manager.iter_mut() {
+                                if scope.as_ref().is_none_or(|scope| scope.contains(&id)) {
+                                    // Drawing now: a waiting redraw time
+                                    // is settled by the draw itself.
+                                    window.redraw_at = None;
+                                    window.raw.request_redraw();
+                                    asked += 1;
+                                }
                             }
+                            trace_draw(format_args!(
+                                "update of {} message(s): {asked} window(s) to redraw",
+                                messages_handled
+                            ));
                         }
 
                         if let Some(redraw_at) = window_manager.redraw_at() {
@@ -2202,5 +2242,36 @@ fn system_information(
         memory_used,
         graphics_adapter: graphics.adapter,
         graphics_backend: graphics.backend,
+    }
+}
+
+/// With `PREV_TRACE_DRAG` set, each window's drawing and the
+/// windows asked to redraw after an update are timed on stderr, on the same
+/// wall-clock time line as Cove's drag trace. Off otherwise.
+fn trace_draw(what: std::fmt::Arguments<'_>) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::env::var_os("PREV_TRACE_DRAG").is_some()) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        eprintln!(
+            "[drag {:>10.1} ms] {what}",
+            (now.as_micros() % 100_000_000) as f64 / 1000.0
+        );
+    }
+}
+
+/// A window a drag's ticks are redrawing does not also draw itself
+/// for a widget's next-frame request; it is drawn at the next tick, or on
+/// its own if that tick has not come in time.
+fn paced_redraw(
+    id: window::Id,
+    request: window::RedrawRequest,
+) -> window::RedrawRequest {
+    match (request, prev_frame_timing::driven_until(id)) {
+        (window::RedrawRequest::NextFrame, Some(until)) => {
+            window::RedrawRequest::At(until)
+        }
+        _ => request,
     }
 }

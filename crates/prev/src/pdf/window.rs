@@ -26,7 +26,11 @@ use super::viewer::{PdfMessage, PdfViewer, Request, Zoom};
 
 mod bookmarks_ui;
 mod drag_ui;
-pub use drag_ui::DropTarget;
+pub use drag_ui::{
+    CardLook, DropTarget, Fade, JOIN_HINT, JOIN_LINE, JOIN_LINES, JOIN_TITLE, JOIN_TITLES,
+    NEW_WINDOW_HINT, NEW_WINDOW_LINE, NEW_WINDOW_TITLE, WindowCards, drop_card_bounds,
+    join_card_bounds, join_overlay, new_window_overlay,
+};
 #[cfg(target_os = "macos")]
 mod first_draw;
 pub mod laser;
@@ -135,6 +139,32 @@ fn write_document(
         #[cfg(not(unix))]
         modified: saved.modified,
     })
+}
+
+/// The banner when saving `path` failed with `error`. A failure
+/// inside the PDF library (MuPDF's own words, such as "An FFI function
+/// call returned a null ptr") is told in plain words, its own words going
+/// to the log for whoever looks into it. A write refused because the file
+/// is locked in Finder says so, without asking to unlock it: after a
+/// failed save the window writes nothing more to the file, so unlocking
+/// would not let it save, and the way to keep the changes is a copy. Any
+/// other reason (the file changed by another app, the disk full) is named
+/// as before.
+fn save_failed_notice(path: &Path, error: &prev_pdf::engine::Error) -> String {
+    match error {
+        prev_pdf::engine::Error::Engine(detail) => {
+            eprintln!(
+                "Cove could not save {}: the PDF library said: {detail}",
+                path.display()
+            );
+            crate::fl!("pdf-save-failed-internal")
+        }
+        prev_pdf::engine::Error::Write(detail) if crate::saving::locked_in_finder(path) => {
+            eprintln!("Cove could not save {}: {detail}", path.display());
+            crate::fl!("pdf-save-failed-locked")
+        }
+        other => crate::fl!("pdf-save-failed", error = other.describe()),
+    }
 }
 
 /// `bytes` in a new file only the user can read, deleted when the path
@@ -796,6 +826,9 @@ pub struct PdfWindow {
     /// more is written to the file.
     lasting_notice: Option<String>,
     markup_bar: bool,
+    /// Whether the window's tab row shows under the reading bar
+    /// as drawn last, so Search keeps its match count off that row.
+    tab_row: std::cell::Cell<bool>,
     menu: Option<Menu>,
     /// The toolbar whose "More" menu is open.
     overflow: Option<Bar>,
@@ -900,8 +933,26 @@ pub struct PdfWindow {
     drag_prev_sidebar: Option<Option<Sidebar>>,
     /// Active file drag hovering over the PDF canvas (Two-Card Drop Overlay).
     canvas_drop_hover: Option<drag_ui::CanvasDropHover>,
-    /// Measured rectangle of the rendered Right ("Add to This PDF") drop card.
-    right_drop_card_bounds: std::cell::Cell<iced::Rectangle>,
+    /// Measured rectangle of the rendered left ("Add to This PDF") drop card.
+    add_drop_card_bounds: std::cell::Cell<iced::Rectangle>,
+    /// Measured rectangle of the Open in New Tab card when it shows alone
+    /// (a window of several PDFs).
+    open_drop_card_bounds: std::cell::Cell<iced::Rectangle>,
+    /// The cards a Cove window over the pages brings up;
+    /// `None` for files from Finder, which bring both.
+    drop_cards: Option<drag_ui::WindowCards>,
+    /// Where that window's pointer is over this one.
+    drop_pointer: Option<(f32, f32)>,
+    /// Cards a Cove window brought up, the pointer yet to settle on one
+    ///: none is chosen, and letting go only moves it.
+    drop_unchosen: bool,
+    /// How far the pointer has come to rest on the card under it, 0 to 1
+    ///: the card comes up in the accent as it does.
+    drop_settle: f32,
+    /// How the cards a Cove window brought up came in, and how the last
+    /// ones go.
+    drop_fade_in: Option<drag_ui::Fade>,
+    drop_leaving: Option<(drag_ui::CanvasDropHover, Option<drag_ui::WindowCards>, drag_ui::Fade)>,
     live_text_enabled: bool,
     selection_pill_enabled: bool,
     pill_dismissed: bool,
@@ -1105,6 +1156,7 @@ impl PdfWindow {
             unsaved_prompt: false,
             discarded: false,
             markup_bar: false,
+            tab_row: std::cell::Cell::new(false),
             menu: None,
             overflow: None,
             page_tools_pinned: false,
@@ -1165,7 +1217,14 @@ impl PdfWindow {
             last_thumb_scroll_at: None,
             drag_prev_sidebar: None,
             canvas_drop_hover: None,
-            right_drop_card_bounds: std::cell::Cell::default(),
+            add_drop_card_bounds: std::cell::Cell::default(),
+            open_drop_card_bounds: std::cell::Cell::default(),
+            drop_cards: None,
+            drop_pointer: None,
+            drop_unchosen: false,
+            drop_settle: 0.0,
+            drop_fade_in: None,
+            drop_leaving: None,
             live_text_enabled: true,
             selection_pill_enabled: true,
             pill_dismissed: false,
@@ -1627,6 +1686,14 @@ impl PdfWindow {
         Some(place)
     }
 
+    /// Before its tab moves to another window: the document goes back to
+    /// the place it shows now once it is laid out there.
+    pub fn carry_place(&mut self) {
+        if let Some(viewer) = self.viewer_mut() {
+            viewer.carry_place();
+        }
+    }
+
     #[cfg(target_os = "macos")]
     pub fn forget_reading_place(&mut self) {
         self.restore_place = None;
@@ -1635,6 +1702,11 @@ impl PdfWindow {
             viewer.place_to_restore = None;
             viewer.take_reading_place_change();
         }
+    }
+
+    /// The file as Cove last opened, reloaded or wrote it.
+    pub fn file_stamp(&self) -> Option<prev_pdf::worker::FileStamp> {
+        self.last_known_stamp
     }
 
     pub fn path(&self) -> &Path {
@@ -1783,6 +1855,11 @@ impl PdfWindow {
             cursor = right;
         }
         row.width(Fill).into()
+    }
+
+    /// Whether a ⋯ menu is open.
+    pub fn overflow_shown(&self) -> bool {
+        self.overflow.is_some()
     }
 
     #[cfg(target_os = "macos")]
@@ -2968,7 +3045,6 @@ impl PdfWindow {
         let State::Ready(viewer) = &mut self.state else {
             return Task::none();
         };
-        viewer.set_beside_sidebar(self.sidebar.is_some());
         if matches!(message, PdfMessage::Press { .. }) {
             if viewer.page_change_pending() {
                 return Task::none();
@@ -3374,22 +3450,12 @@ impl PdfWindow {
     }
 
     fn unsaved_dialog<'a>(&'a self, base: Element<'a, Message>) -> Element<'a, Message> {
-        component::dialog(
+        component::unsaved_dialog(
             base,
-            Some(Icon::Warning),
-            crate::fl!("pdf-unsaved-title"),
             crate::fl!("pdf-unsaved-failed"),
-            vec![
-                ui::button(Kind::Text, crate::fl!("common-cancel"))
-                    .on_press(Message::Unsaved(UnsavedChoice::Cancel))
-                    .into(),
-                ui::button(Kind::Text, crate::fl!("pdf-unsaved-discard"))
-                    .on_press(Message::Unsaved(UnsavedChoice::Discard))
-                    .into(),
-                ui::button(Kind::Filled, crate::fl!("pdf-unsaved-export"))
-                    .on_press(Message::Unsaved(UnsavedChoice::Export))
-                    .into(),
-            ],
+            Message::Unsaved(UnsavedChoice::Cancel),
+            Message::Unsaved(UnsavedChoice::Discard),
+            Message::Unsaved(UnsavedChoice::Export),
         )
     }
 
@@ -3420,6 +3486,7 @@ impl PdfWindow {
             return Task::none();
         }
         let path = self.path.clone();
+        let named = self.path.clone();
         let keep_original = !self.original_kept;
         let covered = viewer.edits_sent();
         let wrote = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -3433,8 +3500,11 @@ impl PdfWindow {
         Task::perform(
             async move {
                 match receiver.await {
-                    Ok(result) => result.map_err(|error| error.describe()),
-                    Err(_) => Err(crate::fl!("pdf-document-closed")),
+                    Ok(result) => result.map_err(|error| save_failed_notice(&named, &error)),
+                    Err(_) => Err(crate::fl!(
+                        "pdf-save-failed",
+                        error = crate::fl!("pdf-document-closed")
+                    )),
                 }
             },
             move |result| match result {
@@ -4171,9 +4241,16 @@ impl PdfWindow {
                             self.last_known_stamp = handle.last_stamp();
                         }
                     }
-                    Err(error) => {
+                    Err(notice) => {
+                        // Already worded for the banner. A save
+                        // asked for before an earlier one failed is turned
+                        // away for that failure, so the banner shown keeps
+                        // the earlier, more specific reason, such as a file
+                        // locked in Finder.
+                        if !self.save_failed || self.notice.is_none() {
+                            self.notice = Some(notice);
+                        }
                         self.save_failed = true;
-                        self.notice = Some(crate::fl!("pdf-save-failed", error = error));
                         // Stays once the passing notice goes: nothing more
                         // is written to the file from here.
                         self.lasting_notice = Some(crate::fl!("pdf-save-stopped"));
@@ -4375,6 +4452,11 @@ impl PdfWindow {
             Message::Export(message) => self.export_update(message),
             Message::ConfirmRedactions(show) => {
                 self.redact_confirm = show;
+                // The ⋯ menu that offered it closes behind the question
+                //.
+                if show {
+                    self.close_overflow();
+                }
                 Task::none()
             }
             Message::ApplyRedactions if self.rename_in_progress() => Task::none(),
@@ -4934,6 +5016,20 @@ impl PdfWindow {
         ])
     }
 
+    /// Whether the narrow bar's Search drop-down shows, so the tab row
+    /// holds back its hover labels, which would cover it (verdict note on
+    /// earlier layouts).
+    pub fn search_drop_down_open(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.search_dropdown_shown()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
     #[cfg(target_os = "macos")]
     fn search_dropdown_shown(&self) -> bool {
         self.search_compact.get() && (self.search_open.get() || self.search_focused)
@@ -5385,6 +5481,12 @@ impl PdfWindow {
     }
 
     /// The height of the reading bar at the window's top, in points.
+    /// Whether the last bar drawn was the wide full-screen arrangement, with
+    /// its own tools, rather than the ordinary bar.
+    pub fn wide_full_screen_bar(&self) -> bool {
+        self.expanded_bar_shown.get()
+    }
+
     pub fn top_bar_height(&self) -> f32 {
         self.reading_bar_height()
     }
@@ -5422,6 +5524,7 @@ impl PdfWindow {
         mut side: Option<Element<'a, Message>>,
         mut strip: Option<Element<'a, Message>>,
     ) -> Element<'a, Message> {
+        self.tab_row.set(strip.is_some());
         let name = self
             .path
             .file_name()
@@ -5490,8 +5593,11 @@ impl PdfWindow {
                 let bars: Element<'_, Message> = {
                     let has_tabs = strip.is_some();
                     let floating_top = has_tabs && component::floating_bars_enabled();
+                    // Customize Toolbar's tray hangs straight under the
+                    // bar, above any tab row, where its tiles are measured.
                     let top = iced::widget::column![
                         self.toolbar_context(self.toolbar(viewer)),
+                        self.customize_tray(viewer),
                         strip.take().unwrap_or_else(|| space().into()),
                     ];
                     let (top, floating): (Element<'_, Message>, Element<'_, Message>) =
@@ -5614,11 +5720,7 @@ impl PdfWindow {
                     .width(Fill)
                     .height(Fill);
                     iced::widget::stack![
-                        iced::widget::column![
-                            top,
-                            self.customize_tray(viewer),
-                            content_and_markup,
-                        ],
+                        iced::widget::column![top, content_and_markup],
                         floating,
                         self.arrange_layer(viewer)
                     ]
@@ -6004,8 +6106,7 @@ impl PdfWindow {
             })
             .width(Fill)
             .height(Fill);
-            if let Some(hover) = self.canvas_drop_hover {
-                let overlay = self.canvas_drop_overlay(hover);
+            if let Some(overlay) = self.drop_overlay() {
                 return iced::widget::stack![
                     scroll,
                     page_editor::hand_aware(editor, viewer),
@@ -6018,8 +6119,7 @@ impl PdfWindow {
                 .into();
         }
         let editors = editors.unwrap_or_else(|| space().into());
-        if let Some(hover) = self.canvas_drop_hover {
-            let overlay = self.canvas_drop_overlay(hover);
+        if let Some(overlay) = self.drop_overlay() {
             return iced::widget::stack![scroll, editors, overlay].into();
         }
         if let Some(pill) = self.selection_pill_overlay(viewer) {

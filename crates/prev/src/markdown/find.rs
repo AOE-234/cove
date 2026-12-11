@@ -21,6 +21,38 @@ use iced::{Color, Element, Event, Length, Rectangle, Size, Theme, Vector, border
 
 pub type Spans = Vec<Span<'static, Uri>>;
 
+/// How matches are marked: a soft rounded tint behind every
+/// match, and behind the current one a warmer tint with a thin ring. As a
+/// match becomes current its tint and ring fade in from the plain mark.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    pub match_color: Color,
+    pub current_color: Color,
+    pub ring: Color,
+}
+
+impl Look {
+    /// The marks for `theme`, with the current match's focus `focus` of
+    /// the way in (0 to 1).
+    pub fn new(theme: &Theme, focus: f32) -> Self {
+        use crate::ui::reading::{self as bar, find_marks};
+        let match_color = bar::search_match(theme, false);
+        let ring = bar::search_match_ring(theme);
+        Self {
+            match_color,
+            current_color: find_marks::mix(match_color, bar::search_match(theme, true), focus),
+            ring: Color {
+                a: ring.a * focus,
+                ..ring
+            },
+        }
+    }
+}
+
+/// Rounding of the marks' corners, and the current match's ring.
+pub const MARK_RADIUS: f32 = 3.0;
+pub const RING_WIDTH: f32 = 1.0;
+
 /// The search as the document is drawn: what to find, which match is the
 /// current one, and a count of the matches drawn so far, which numbers
 /// them in document order. The count lives with the window, so it can be
@@ -30,31 +62,24 @@ pub struct Finder<'a> {
     query: &'a str,
     current: Option<usize>,
     count: &'a Cell<usize>,
-    match_color: Color,
-    current_color: Color,
+    look: Look,
 }
 
 impl<'a> Finder<'a> {
-    pub fn new(
-        query: &'a str,
-        current: Option<usize>,
-        count: &'a Cell<usize>,
-        match_color: Color,
-        current_color: Color,
-    ) -> Self {
+    pub fn new(query: &'a str, current: Option<usize>, count: &'a Cell<usize>, look: Look) -> Self {
         count.set(0);
         Self {
             query: query.trim(),
             current,
             count,
-            match_color,
-            current_color,
+            look,
         }
     }
 
+    /// Whether `span` is (part of) the current match: only it has a ring.
     pub fn current_highlight(&self, span: &Span<'_, Uri>) -> bool {
         span.highlight
-            .is_some_and(|highlight| highlight.background == self.current_color.into())
+            .is_some_and(|highlight| highlight.border.width > 0.0)
     }
 
     /// How many matches were drawn.
@@ -123,14 +148,18 @@ impl<'a> Finder<'a> {
                     .iter()
                     .position(|range| range.start <= from && to <= range.end)
                 {
-                    let color = if Some(index) == current {
-                        self.current_color
+                    part.highlight = Some(if Some(index) == current {
+                        Highlight {
+                            background: self.look.current_color.into(),
+                            border: border::rounded(MARK_RADIUS)
+                                .width(RING_WIDTH)
+                                .color(self.look.ring),
+                        }
                     } else {
-                        self.match_color
-                    };
-                    part.highlight = Some(Highlight {
-                        background: color.into(),
-                        border: border::rounded(3),
+                        Highlight {
+                            background: self.look.match_color.into(),
+                            border: border::rounded(MARK_RADIUS),
+                        }
                     });
                 }
                 marked.push(part);
@@ -141,24 +170,11 @@ impl<'a> Finder<'a> {
     }
 }
 
-/// Where `needle` occurs in `haystack`, ignoring case, without overlaps.
+/// Where `needle` occurs in `haystack`, without overlaps, matched as Find
+/// matches everywhere in Cove: ignoring case and accents, with curly and
+/// straight quotes alike and any run of spaces matching a space.
 pub fn find_all(haystack: &str, needle: &str) -> Vec<Range<usize>> {
-    if needle.is_empty() {
-        return Vec::new();
-    }
-    let lower = haystack.to_lowercase();
-    let needle_lower = needle.to_lowercase();
-    // Lowercasing keeps byte offsets only when no character changes length;
-    // otherwise match the case as typed.
-    let (haystack, needle) = if lower.len() == haystack.len() {
-        (lower.as_str(), needle_lower.as_str())
-    } else {
-        (haystack, needle)
-    };
-    haystack
-        .match_indices(needle)
-        .map(|(start, found)| start..start + found.len())
-        .collect()
+    prev_pdf::find::find_in(haystack, needle)
 }
 
 /// Marks the element with the current match, so `Reveal` can find it.
@@ -356,6 +372,14 @@ impl Operation<Option<f32>> for Reveal {
 mod tests {
     use super::*;
 
+    fn look() -> Look {
+        Look {
+            match_color: Color::BLACK,
+            current_color: Color::WHITE,
+            ring: Color::WHITE,
+        }
+    }
+
     #[test]
     fn finds_every_match_ignoring_case() {
         assert_eq!(find_all("Rust and rust", "RUST"), vec![0..4, 9..13]);
@@ -366,7 +390,7 @@ mod tests {
     #[test]
     fn marks_matches_across_spans() {
         let count = Cell::new(0);
-        let finder = Finder::new("ld te", None, &count, Color::BLACK, Color::WHITE);
+        let finder = Finder::new("ld te", None, &count, look());
         let spans: Spans = vec![Span::new("bold"), Span::new(" text")];
         let (marked, current) = finder.mark(&spans);
         let texts: Vec<&str> = marked.iter().map(|span| span.text.as_ref()).collect();
@@ -380,7 +404,7 @@ mod tests {
     #[test]
     fn numbers_matches_in_drawing_order() {
         let count = Cell::new(0);
-        let finder = Finder::new("a", Some(2), &count, Color::BLACK, Color::WHITE);
+        let finder = Finder::new("a", Some(2), &count, look());
         let one: Spans = vec![Span::new("a a")];
         let two: Spans = vec![Span::new("a")];
         assert!(!finder.mark(&one).1);

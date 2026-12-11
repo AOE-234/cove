@@ -160,6 +160,11 @@ pub struct Settings {
     /// Show a compact quick-actions pill beside selected text in PDFs and Markdown.
     #[serde(default = "default_true")]
     pub selection_pill: bool,
+    /// Ask before moving files to the Trash from Cove (File > Move to
+    /// Trash, ⌘⌫, the Start screen's menu). The warning's "Don't ask
+    /// again" turns it off.
+    #[serde(default = "default_true")]
+    pub ask_before_trash: bool,
     /// Laser pointer color (RGB). Reading-side pointing only; never changes PDFs.
     #[serde(
         default = "default_laser_color",
@@ -346,6 +351,7 @@ impl Default for Settings {
             markdown_full_width: false,
             live_text_ocr: true,
             selection_pill: true,
+            ask_before_trash: true,
             laser_color: default_laser_color(),
             laser_tail: true,
             laser_trail_duration: LaserTrailDuration::default(),
@@ -746,6 +752,24 @@ assistant-model = "saved-model"
         let saved = std::fs::read_to_string(&path).unwrap();
         assert!(!saved.contains("assistant-models"));
         assert!(saved.contains("assistant-model = \"ollama-a\""));
+    }
+
+    #[test]
+    fn asking_before_the_trash_is_on_by_default_and_turning_it_off_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        // A settings file from before the setting existed keeps asking.
+        std::fs::write(&path, "appearance = \"dark\"\n").unwrap();
+        assert!(Settings::load_from(&path).unwrap().ask_before_trash);
+        assert!(Settings::default().ask_before_trash);
+        let settings = Settings {
+            ask_before_trash: false,
+            ..Settings::default()
+        };
+        settings.save_to(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("ask-before-trash = false"), "{text}");
+        assert!(!Settings::load_from(&path).unwrap().ask_before_trash);
     }
 
     #[test]

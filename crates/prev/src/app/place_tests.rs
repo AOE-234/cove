@@ -164,7 +164,17 @@ impl App {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(name);
         write(&path);
-        let mut prev = Prev::with_settings(Settings::default(), None, None, None);
+        // Find would also read the pictures of sample pages that hold
+        // little text (most here hold only a page number) with the Mac's
+        // text recognition, and a check that waits for Find to settle would
+        // wait for that too, for seconds on a busy Mac. These checks are
+        // about the window, not that reading (tested on its own), so Live
+        // Text is off for every file they open.
+        let settings = Settings {
+            live_text_ocr: false,
+            ..Settings::default()
+        };
+        let mut prev = Prev::with_settings(settings, None, None, None);
         let kind = filetype::detect_path(&path).unwrap();
         let opening = match kind {
             Some(FileKind::Image(format)) => prev.open_images(vec![(path, Source::Raster(format))]),
@@ -2535,11 +2545,11 @@ fn reading_place_zoom_with_no_rounding_report() {
         }),
     ]);
     assert_eq!(app.pdf().viewer().unwrap().layout.zoom, 2.0);
-    // The sidebar closed: the page fills the reading area (900
-    // less the two 10 pt margins and Preview's 17.5 pt scroll bar strip) at
-    // 862.5 px, where the pointer 440 px in is over 306.09 pt; at 2x that
-    // is 10 + 816.2 - 450 = 376.2, drawn at 376.
-    assert_eq!(app.offset(), Vector::new(376.0, 3916.0));
+    // The page
+    // fills the reading area, 900 less the two 4 pt margins and the scroll
+    // bar's 8 pt track, 884 px, where the pointer 446 px in is over
+    // 302.71 pt; at 2x that is 4 + 807.2 - 450 = 361.2, drawn at 361.
+    assert_eq!(app.offset(), Vector::new(361.0, 3916.0));
     assert_eq!(printed_numbers(&app.copied()), [2]);
 }
 
@@ -2561,10 +2571,10 @@ fn reading_place_clamped_page_down_keeps_the_choice_for_zoom() {
         factor: 1.5,
         anchor: (450.0, 600.0),
     }));
-    // The held point is 440/862.5 of the way across the page
-    // that just fills the reading area (see the test above): 10 + 306.09
-    // pt at 1.5x, less the 450 px anchor, is 172.2, drawn at 172.
-    assert_eq!(app.offset(), Vector::new(172.0, 1768.0));
+    // The held point is 446/884 of the way across the page that
+    // just fills the reading area (see the test above): 4 + 302.71 pt at
+    // 1.5x, less the 450 px anchor, is 159.4, drawn at 159.
+    assert_eq!(app.offset(), Vector::new(159.0, 1768.0));
     assert_eq!(printed_numbers(&app.copied()), [2]);
 }
 

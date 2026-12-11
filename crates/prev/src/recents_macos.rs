@@ -19,6 +19,8 @@
 use std::cell::{Cell, RefCell};
 use std::fs::Metadata;
 use std::path::{Path, PathBuf};
+use std::ptr::NonNull;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once};
 
 use muda::{ContextMenu, Menu, MenuItem, PredefinedMenuItem};
@@ -26,8 +28,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAlert, NSAlertFirstButtonReturn, NSApplication, NSDocumentController, NSMenu, NSMenuDelegate,
-    NSMenuItem, NSWorkspace,
+    NSAlert, NSAlertFirstButtonReturn, NSApplication, NSButton, NSDocumentController, NSEvent,
+    NSEventMask, NSMenu, NSMenuDelegate, NSMenuItem, NSWorkspace,
 };
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSSize, NSString, NSURL, NSUserDefaults};
 
@@ -92,16 +94,35 @@ pub fn note(path: &Path) {
     note_probed_file(path);
 }
 
+/// Enabled by `main()` once the real Cove application is launching so the
+/// durable `recents.toml` mirror is available during `Prev::boot`, before
+/// `event_loop.run_app()` enters `NSApplication::run()` and flips
+/// `isRunning()` to true. Never enabled by unit or integration tests.
+static DURABLE_STORE_ENABLED: AtomicBool = AtomicBool::new(false);
+
+/// Allows the live Cove process to read and write its durable `recents.toml`
+/// mirror starting at launch, before AppKit's run loop begins.
+pub fn enable_durable_store() {
+    DURABLE_STORE_ENABLED.store(true, Ordering::Release);
+}
+
+fn durable_store_active(app_running: bool, app_enabled: bool) -> bool {
+    app_running || app_enabled
+}
+
 /// Persistent mirror of recent files inside Application Support so ad-hoc
-/// re-signed macOS updates never wipe the user's Recents list. Disabled when
-/// no live macOS `NSApplication` runloop is active (unit and binary tests) so
-/// test runs never touch the user's real Application Support data.
+/// re-signed macOS updates never wipe the user's Recents list. Disabled in
+/// tests (where neither `enable_durable_store()` nor a live `NSApplication`
+/// runloop is active) so test runs never touch the user's real Application
+/// Support data.
 fn store() -> Option<prev_store::recents::Recents> {
     if cfg!(test) {
         return None;
     }
     let mtm = MainThreadMarker::new()?;
-    if !objc2_app_kit::NSApplication::sharedApplication(mtm).isRunning() {
+    let running = objc2_app_kit::NSApplication::sharedApplication(mtm).isRunning();
+    let enabled = DURABLE_STORE_ENABLED.load(Ordering::Acquire);
+    if !durable_store_active(running, enabled) {
         return None;
     }
     Some(prev_store::recents::Recents::new(
@@ -174,6 +195,57 @@ pub fn clear_with_confirmation() -> bool {
     let Some(mtm) = MainThreadMarker::new() else {
         return false;
     };
+    let (alert, cancel) = clear_question(mtm);
+    let _escape = EscapeCancels::new(&cancel);
+    if alert.runModal() != NSAlertFirstButtonReturn {
+        return false;
+    }
+    clear(mtm);
+    true
+}
+
+/// The Escape key's code.
+const ESCAPE: u16 = 53;
+
+/// While it lives, Escape presses `cancel`. A warning's Cancel button
+/// holds Return as its key, as the default button, and a button holds one
+/// key, so Escape is watched for here.
+pub struct EscapeCancels(Option<Retained<AnyObject>>);
+
+impl EscapeCancels {
+    /// Use only while an app-modal warning is up: every Escape the app
+    /// is given then belongs to it.
+    pub fn new(cancel: &NSButton) -> Self {
+        let cancel: Retained<NSButton> = cancel.into();
+        let escape = block2::RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+            // SAFETY: AppKit hands the monitor a live event on the main thread.
+            if unsafe { event.as_ref() }.keyCode() == ESCAPE {
+                // SAFETY: a click on the warning's own Cancel button, with
+                // no sender, on the main thread.
+                unsafe { cancel.performClick(None) };
+                return std::ptr::null_mut();
+            }
+            event.as_ptr()
+        });
+        // SAFETY: the block returns the event it was given or null, as
+        // AppKit requires; the monitor is removed on drop.
+        Self(unsafe {
+            NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &escape)
+        })
+    }
+}
+
+impl Drop for EscapeCancels {
+    fn drop(&mut self) {
+        if let Some(watching) = self.0.take() {
+            // SAFETY: the object is the monitor AppKit gave in `new`.
+            unsafe { NSEvent::removeMonitor(&watching) };
+        }
+    }
+}
+
+/// The Clear Recents warning, not yet shown, and its Cancel button.
+pub fn clear_question(mtm: MainThreadMarker) -> (Retained<NSAlert>, Retained<NSButton>) {
     let alert = NSAlert::new(mtm);
     alert.setMessageText(&NSString::from_str(&crate::fl!("app-start-clear-title")));
     alert.setInformativeText(&NSString::from_str(&crate::fl!("app-start-clear-body")));
@@ -183,19 +255,16 @@ pub fn clear_with_confirmation() -> bool {
     accept.setKeyEquivalent(&NSString::from_str(""));
     let cancel = alert.addButtonWithTitle(&NSString::from_str(&crate::fl!("common-cancel")));
     cancel.setKeyEquivalent(&NSString::from_str("\r"));
-    // AppKit recognizes the Cancel button for Escape. Give its window
-    // the same default cell as the Return key equivalent.
+    // Return is Cancel's key, as the default button, so nothing is
+    // cleared by pressing Return out of habit. With Return set, AppKit no
+    // longer gives Cancel Escape too; [`EscapeCancels`] does that.
     alert.window().setDefaultButtonCell(
         cancel
             .cell()
             .and_then(|cell| cell.downcast().ok())
             .as_deref(),
     );
-    if alert.runModal() != NSAlertFirstButtonReturn {
-        return false;
-    }
-    clear(mtm);
-    true
+    (alert, cancel)
 }
 
 #[derive(Clone, Copy)]
@@ -203,6 +272,8 @@ pub enum StartMenu {
     Open,
     Reveal,
     Remove,
+    /// Move to Trash, for the files picked or the one clicked.
+    Trash,
 }
 
 const CONTEXT_PREFIX: &str = "prev-start-context-";
@@ -216,6 +287,7 @@ pub(crate) fn handle_context_event(id: &str) -> bool {
         Some("open") => StartMenu::Open,
         Some("reveal") => StartMenu::Reveal,
         Some("remove") => StartMenu::Remove,
+        Some("trash") => StartMenu::Trash,
         _ => return false,
     };
     PICKED.set(Some(pick));
@@ -234,8 +306,9 @@ pub fn context_menu(surface: usize) -> Option<StartMenu> {
         ("open", crate::fl!("app-start-menu-open")),
         ("reveal", crate::fl!("app-start-menu-reveal")),
         ("remove", crate::fl!("app-start-menu-remove")),
+        ("trash", "Move to Trash".to_owned()),
     ] {
-        if name == "remove" {
+        if matches!(name, "remove" | "trash") {
             menu.append(&PredefinedMenuItem::separator()).ok()?;
         }
         menu.append(&MenuItem::with_id(
@@ -715,4 +788,35 @@ fn removing_a_recent_keeps_the_other_urls_in_oldest_first_order() {
         kept_oldest_first(urls, Path::new("/chosen.pdf")),
         [paths[3], paths[2], paths[0]]
     );
+}
+
+/// During `Prev::boot`, `NSApplication::isRunning()` is still false
+/// until `event_loop.run_app()` starts. Once `main()` enables the durable
+/// store, the first launch load must read `recents.toml` immediately rather
+/// than waiting for a later window focus or resize, while tests with neither
+/// flag stay isolated from Application Support.
+#[cfg(test)]
+#[test]
+fn durable_recents_load_during_boot_before_app_runloop_starts() {
+    assert!(!durable_store_active(false, false));
+    assert!(durable_store_active(false, true));
+    assert!(durable_store_active(true, false));
+
+    let dir = tempfile::tempdir().unwrap();
+    let files: Vec<PathBuf> = (0..8)
+        .map(|i| {
+            let p = dir.path().join(format!("Student {i}.pdf"));
+            std::fs::write(&p, b"%PDF-1.4\n").unwrap();
+            p
+        })
+        .collect();
+    let recents = prev_store::recents::Recents::new(Some(dir.path().join("recents.toml")));
+    for file in files.iter().rev() {
+        recents.note(file).unwrap();
+    }
+    // Simulate AppKit holding only 6 of the 8 entries while recents.toml holds all 8.
+    let live = files[..6].to_vec();
+    let (merged, restored) = prev_store::recents::Recents::merge_with_live(live, recents.list());
+    assert_eq!(merged, files);
+    assert_eq!(restored, files[6..]);
 }

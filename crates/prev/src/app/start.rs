@@ -163,11 +163,27 @@ impl Target {
     }
 }
 
+/// How a ⌘-click or ⇧-click on a recent file changes the files picked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pick {
+    /// ⌘-click: adds the file, or takes it out if it was picked.
+    Toggle,
+    /// ⇧-click: picks every file from the selected one to this one.
+    Extend,
+}
+
 #[derive(Debug)]
 pub(super) struct Start {
     pub query: String,
     pub kind: Kind,
+    /// The file the arrow keys and Return act on: the anchor ⇧-click
+    /// picks from.
     pub selected: Option<PathBuf>,
+    /// The files picked with ⌘-click, ⇧-click, ⌘A or the arrow keys, in
+    /// list order: what Move to Trash acts on. Empty until the
+    /// person picks one, so the first file being selected by default never
+    /// puts it at risk.
+    pub picked: Vec<PathBuf>,
     pub cleared_here: bool,
     pub hovered: Option<PathBuf>,
     pub pressed: Option<PathBuf>,
@@ -190,6 +206,7 @@ impl Default for Start {
             query: String::new(),
             kind: Kind::All,
             selected: None,
+            picked: Vec::new(),
             cleared_here: false,
             hovered: None,
             pressed: None,
@@ -206,6 +223,7 @@ impl Default for Start {
 impl Start {
     pub(super) fn reset_selection(&mut self) -> Task<Message> {
         self.selected = None;
+        self.picked.clear();
         self.scrolled = 0.0;
         self.hovered = None;
         self.pressed = None;
@@ -225,6 +243,76 @@ impl Start {
             .as_ref()
             .and_then(|path| files.iter().find(|file| file.path == *path).copied())
             .or(Some(first))
+    }
+
+    /// The picked files the list shows now, in list order: those a filter
+    /// hides are left out, so Move to Trash only takes files in view.
+    pub(super) fn picked_shown(&self, recent: &[RecentFile]) -> Vec<PathBuf> {
+        if self.picked.is_empty() {
+            return Vec::new();
+        }
+        found(recent, &self.query, self.kind)
+            .filter(|file| self.picked.contains(&file.path))
+            .map(|file| file.path.clone())
+            .collect()
+    }
+
+    /// Changes the picked files for a ⌘-click or ⇧-click on `path`.
+    pub(super) fn pick(&mut self, recent: &[RecentFile], path: &Path, how: Pick) {
+        let files: Vec<&RecentFile> = found(recent, &self.query, self.kind).collect();
+        let Some(at) = files.iter().position(|file| file.path == path) else {
+            return;
+        };
+        match how {
+            Pick::Toggle => {
+                if let Some(index) = self.picked.iter().position(|picked| picked == path) {
+                    self.picked.remove(index);
+                    // Return opens the file with the ring: the last one
+                    // still picked, or this one when none are.
+                    self.selected = Some(
+                        self.picked
+                            .last()
+                            .cloned()
+                            .unwrap_or_else(|| path.to_path_buf()),
+                    );
+                } else {
+                    self.picked.push(path.to_path_buf());
+                    self.selected = Some(path.to_path_buf());
+                }
+            }
+            Pick::Extend => {
+                let anchor = self
+                    .selected
+                    .as_ref()
+                    .filter(|_| !self.picked.is_empty())
+                    .and_then(|selected| files.iter().position(|file| file.path == *selected))
+                    .unwrap_or(at);
+                let (from, to) = (anchor.min(at), anchor.max(at));
+                self.picked = files[from..=to]
+                    .iter()
+                    .map(|file| file.path.clone())
+                    .collect();
+                if anchor == at {
+                    self.selected = Some(path.to_path_buf());
+                }
+            }
+        }
+        // In list order, whatever order they were clicked in.
+        self.picked = files
+            .iter()
+            .filter(|file| self.picked.contains(&file.path))
+            .map(|file| file.path.clone())
+            .collect();
+    }
+
+    /// ⌘A: picks every file the list shows.
+    pub(super) fn pick_all(&mut self, recent: &[RecentFile]) {
+        self.picked = found(recent, &self.query, self.kind)
+            .map(|file| file.path.clone())
+            .collect();
+        if self.selected.is_none() {
+            self.selected = self.picked.first().cloned();
+        }
     }
 
     pub(super) fn movement(
@@ -446,7 +534,7 @@ impl Prev {
             start,
             self.settings.start_view,
             self.windows[&id].title_bar,
-            self.control,
+            self.modifiers,
         )
     }
 

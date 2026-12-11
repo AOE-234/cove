@@ -357,6 +357,26 @@ mod tests {
         worker.join().unwrap();
     }
 
+    /// Opens the log once no one holds its lock. Another test starting a
+    /// program shares this test's open files for a moment (until that
+    /// program starts), and with them the lock, so a free lock can read as
+    /// busy for a moment on a loaded Mac.
+    fn open_when_free(path: &Path) -> Log {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            match Log::open(path) {
+                Ok(log) => return log,
+                Err(e)
+                    if e.kind() == io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                Err(e) => panic!("expected the log to open once free, found {e:?}"),
+            }
+        }
+    }
+
     fn await_stop(tx: &crossbeam_channel::Sender<Row>) {
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while std::time::Instant::now() < deadline {
@@ -576,7 +596,7 @@ mod tests {
     #[test]
     fn second_writer_cannot_append_until_first_releases_both_handles() {
         let dir = tempfile::tempdir().unwrap();
-        let mut first = Log::open(dir.path()).unwrap();
+        let mut first = open_when_free(dir.path());
         first
             .append(&header("abc1234"), data("abc1234", 1).as_bytes(), CAP)
             .unwrap();
@@ -596,7 +616,7 @@ mod tests {
             "expected changed lock to stop first writer, found {observed:?}"
         );
         drop(first);
-        let mut next = Log::open(dir.path()).unwrap();
+        let mut next = open_when_free(dir.path());
         next.append(&header("abc1234"), data("abc1234", 2).as_bytes(), CAP)
             .unwrap();
         assert_eq!(

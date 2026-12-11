@@ -648,6 +648,7 @@ pub(super) fn place_zones(fit: &OrdinaryBar, layout: &Layout, scale: BarScale) -
     let mut x = fit.leading;
     let left = place(Zone::Left, &mut x);
     // Sum in the same order as the intervening widgets in the bar's row.
+    x += fit.before_zoom + fit.zoom;
     x += fit.left_to_title;
     x += fit.title_width;
     x += fit.between;
@@ -1155,9 +1156,18 @@ pub(super) mod tests {
                 let width = width as f32;
                 let fit = OrdinaryBar::fit(width, false, BarScale::Windowed, 720., 58., &layout);
                 assert_eq!(fit.hidden, order[..fit.hidden.len()]);
+                // One tool at a time, except Back and Forward, which go
+                // into ⋯ together.
+                let pair = order.get(last) == Some(&Back) && order.get(last + 1) == Some(&Forward);
+                let step = if pair { 2 } else { 1 };
                 assert!(
-                    (last..=last + 1).contains(&fit.hidden.len()),
+                    (last..=last + step).contains(&fit.hidden.len()),
                     "{width}: {layout:?}"
+                );
+                assert!(
+                    !(fit.hidden.contains(&Back) && !fit.hidden.contains(&Forward))
+                        || order.last() != Some(&Forward),
+                    "{width}: Forward stayed without Back: {layout:?}"
                 );
                 let right = place_zones(&fit, &layout, BarScale::Windowed);
                 let more_left = right

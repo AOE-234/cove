@@ -456,9 +456,10 @@ async fn find(
         return Ok(find_words(&page_text(handle, page).await?, &text));
     }
     let display = display(handle, page).await?;
-    off_thread(move || display.search(&text))
+    let hits = off_thread(move || display.search(&text))
         .await?
-        .map_err(failed)
+        .map_err(failed)?;
+    Ok(hits.into_iter().flat_map(|hit| hit.quads).collect())
 }
 
 /// Where `text` appears in `layout` as whole words, ignoring case: one quad

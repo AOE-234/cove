@@ -213,6 +213,66 @@ impl State {
 
 const BACK_BTN: f32 = 32.;
 
+/// The Search pill's width in its drop-down, empty.
+const SEARCH_OPEN: f32 = 262.;
+/// The Search pill's width once a search is typed, room
+/// allowing: the word, a four-digit match count, the arrows and Clear.
+const SEARCH_TYPED: f32 = 340.;
+/// The word a Search pill keeps room for: twelve letters.
+const SEARCH_WORD: &str = "glycogenesis";
+const SEARCH_SIZE: f32 = 15.5;
+/// The pill's side padding and the spacing after the magnifier's place.
+const SEARCH_PAD: f32 = 22. + 7.;
+/// Clear's width with the spacing before it.
+const SEARCH_CLEAR: f32 = 20. + 7.;
+
+/// The match count, in a row attached under a Search pill too
+/// narrow to show it beside the typed word.
+fn search_count_row<'a>(count: String, width: f32) -> Element<'a, Message> {
+    container(
+        text(count)
+            .size(13.5)
+            .wrapping(text::Wrapping::None)
+            .style(|t| text::Style {
+                color: Some(bar::ink(t)),
+            }),
+    )
+    .width(width)
+    .height(30)
+    .align_y(Center)
+    .padding([0, 11])
+    .style(|t| {
+        doc::field(t).border(iced::Border {
+            color: bar::search_outline(t),
+            width: 1.,
+            radius: iced::border::Radius {
+                top_left: 0.,
+                top_right: 0.,
+                bottom_right: 11.,
+                bottom_left: 11.,
+            },
+        })
+    })
+    .into()
+}
+
+/// A pill holding the word, Clear, both step arrows and a
+/// match count of up to "8888 of 8888" beside it.
+fn search_with_count() -> f32 {
+    let count = crate::fl!("markdown-match", current = 8888usize, total = 8888usize);
+    let arrows = 2. * (doc::SCALE.points(21.) + 7.);
+    SEARCH_PAD
+        + search_text_room()
+        + SEARCH_CLEAR
+        + arrows
+        + doc::measure(&count, 13.5, ui::font::TEXT).ceil()
+        + 7.
+}
+
+fn search_text_room() -> f32 {
+    doc::measure(SEARCH_WORD, SEARCH_SIZE, ui::font::TEXT).ceil() + 2.
+}
+
 #[derive(Debug, PartialEq)]
 struct Layout {
     search_width: f32,
@@ -220,24 +280,109 @@ struct Layout {
     pan_inline: bool,
     laser_inline: bool,
     assistant_inline: bool,
+    /// Back and Forward, on the bar together or both in `…`.
     forward_inline: bool,
     share_inline: bool,
+    /// The outline button before Back (or, without Back, before the name).
+    outline: bool,
     name_width: f32,
     /// Everything on the bar but the name, Search and the spaces around
     /// them, with the old six points before the name.
     fixed: f32,
+    width: f32,
 }
 
+/// The stepper's room besides its own width: the clear room its
+/// four equal spaces keep beside the ink of Back or Forward, the stepper's
+/// outline, the name and Search.
+const STEPPER_MARGINS: f32 = 12.;
+
+/// The bar's layout for a name `name` points wide at most. The
+/// text size stepper, Markdown's zoom, sits before the name only while its
+/// four equal spaces each keep `doc::ZOOM_SPACE` with the name at its full
+/// width (up to `doc::NAME_CAP`); otherwise it waits in the `…` menu.
+///
+/// With a second row under the bar (the tab row, or the edit
+/// row), a match count hanging under Search would cover it, so while a
+/// search is typed the Cursor and Hand pill steps into `…` when that is
+/// what gives the field room for the count beside the word.
 fn layout(
     width: f32,
     outline: bool,
     active_search: bool,
     editing: bool,
     laser_active: bool,
+    name: f32,
+    second_row: bool,
+) -> Layout {
+    let pick = |pan: bool| {
+        if width >= 860. {
+            let with = layout_with(
+                width,
+                outline,
+                active_search,
+                editing,
+                laser_active,
+                true,
+                pan,
+            );
+            let room = with.stepper_room();
+            if room >= name.min(doc::NAME_CAP) {
+                return Layout {
+                    name_width: with.name_width.min(room),
+                    ..with
+                };
+            }
+        }
+        layout_with(
+            width,
+            outline,
+            active_search,
+            editing,
+            laser_active,
+            false,
+            pan,
+        )
+    };
+    let first = pick(true);
+    if active_search
+        && second_row
+        && first.pan_inline
+        && first.search_width > doc::PITCH
+        && first.search_width < search_with_count()
+    {
+        let roomier = pick(false);
+        if roomier.search_width > first.search_width {
+            return roomier;
+        }
+    }
+    first
+}
+
+impl Layout {
+    /// The widest the name may be while the stepper's four spaces keep
+    /// `doc::ZOOM_SPACE`. The stepper's own six points of padding on each
+    /// side, counted in `fixed`, join the spaces.
+    fn stepper_room(&self) -> f32 {
+        self.free_width() + 12. + STEPPER_MARGINS - 4. * doc::ZOOM_SPACE
+    }
+
+    fn free_width(&self) -> f32 {
+        self.width - self.fixed + 6. - self.search_width
+    }
+}
+
+fn layout_with(
+    width: f32,
+    outline: bool,
+    active_search: bool,
+    editing: bool,
+    laser_active: bool,
+    stepper: bool,
+    pan_allowed: bool,
 ) -> Layout {
     // Follows design spec §4.1 exact responsive collapse breakpoints (down to 420 pt).
-    let stepper = width >= 860.;
-    let pan_inline = width >= 700.;
+    let pan_inline = pan_allowed && width >= 700.;
     // Laser stays in the `…` menu by default and only appears on the bar while active.
     let laser_inline = laser_active && !editing && width >= 520.;
     let assistant_inline = width >= 660.;
@@ -245,7 +390,9 @@ fn layout(
     let share_inline = width >= 480.;
 
     let lead = if outline { doc::LEADING } else { 0. };
-    let history_w = BACK_BTN + if forward_inline { BACK_BTN } else { 0. } + 6.;
+    // Back and Forward move as a pair, as on the PDF bar: never Back alone.
+    // The six points are the old room before the name, counted in `fixed`.
+    let history_w = if forward_inline { 2. * BACK_BTN } else { 0. } + 6.;
     let right_tools = (if pan_inline { POINTER_SLOT } else { 0. })
         + (if laser_inline { doc::PITCH } else { 0. })
         + doc::PITCH // Pen always stays on the bar
@@ -257,10 +404,8 @@ fn layout(
         doc::TRAFFIC_LIGHT_ROOM + lead + history_w + right_tools + stepper_w + doc::END + 8.;
     let room = (width - fixed - doc::NAME_FIRST - doc::NAME_GAP).max(0.);
 
-    let search_width = if width < 760. {
+    let idle = if width < 760. {
         doc::PITCH
-    } else if active_search && width >= 1000. && room >= 262. {
-        262.
     } else if width >= 1120. && room >= 216. {
         216.
     } else if width >= 1000. && room >= 184. {
@@ -269,6 +414,14 @@ fn layout(
         room.min(184.)
     } else {
         doc::PITCH
+    };
+    // A typed search widens the pill, the name giving way down
+    // to its 80-point floor, so the word shows whole. A bar with only the
+    // Search button keeps it: the word shows in its drop-down.
+    let search_width = if active_search && idle > doc::PITCH {
+        idle.max((room + doc::NAME_FIRST - 80.).min(SEARCH_TYPED))
+    } else {
+        idle
     };
     let after_name = (width - fixed - search_width).max(0.);
     let name_width =
@@ -281,8 +434,10 @@ fn layout(
         assistant_inline,
         forward_inline,
         share_inline,
+        outline,
         name_width,
         fixed,
+        width,
     }
 }
 
@@ -890,12 +1045,25 @@ impl MarkdownWindow {
 
     pub(super) fn toolbar(&self, width: f32, tabs: bool) -> Element<'_, Message> {
         let has_headings = self.headings().next().is_some();
+        let subtitle_text = if self.edit.is_dirty() {
+            crate::fl!("markdown-edited")
+        } else {
+            word_count(self.counts.0)
+        };
+        let natural = doc::heading_fit(
+            self.filename(),
+            f32::INFINITY,
+            doc::second_line(&[&subtitle_text]),
+        )
+        .width;
         let layout = layout(
             width,
             has_headings,
             !self.query.is_empty(),
             self.edit.active,
             self.laser.active,
+            natural,
+            tabs || self.edit.active,
         );
         let narrow = width < OUTLINE_MIN;
         self.chrome.narrow.set(narrow);
@@ -912,11 +1080,6 @@ impl MarkdownWindow {
                 doc::LEADING,
             )
         });
-        let subtitle_text = if self.edit.is_dirty() {
-            crate::fl!("markdown-edited")
-        } else {
-            word_count(self.counts.0)
-        };
         let fit = doc::heading_fit(
             self.filename(),
             layout.name_width,
@@ -1006,25 +1169,28 @@ impl MarkdownWindow {
                 Message::EscapeDismiss(Box::new(Message::HistoryMenu(None))),
             )
         };
-        let back_btn = history_btn(
-            "chevron.left",
-            Icon::ChevronLeft,
-            can_back,
-            back_tip,
-            Message::Back,
-            true,
-        );
-        let forward_btn = layout.forward_inline.then(|| {
-            history_btn(
-                "chevron.right",
-                Icon::ChevronRight,
-                can_forward,
-                forward_tip,
-                Message::Forward,
-                false,
-            )
+        let history = layout.forward_inline.then(|| {
+            [
+                history_btn(
+                    "chevron.left",
+                    Icon::ChevronLeft,
+                    can_back,
+                    back_tip,
+                    Message::Back,
+                    true,
+                ),
+                history_btn(
+                    "chevron.right",
+                    Icon::ChevronRight,
+                    can_forward,
+                    forward_tip,
+                    Message::Forward,
+                    false,
+                ),
+            ]
         });
         let compact = layout.search_width == doc::PITCH;
+        self.search_drop_down.set(compact);
         let search = if compact {
             let tool = doc::tool(
                 Glyph::SearchTool,
@@ -1040,12 +1206,20 @@ impl MarkdownWindow {
             popover::anchored_popover_escape(
                 tool,
                 self.chrome.search.then(|| {
-                    container(self.search_pill(262.))
+                    container(self.search_pill(if self.query.is_empty() {
+                        SEARCH_OPEN
+                    } else {
+                        SEARCH_TYPED
+                    }))
                         .padding(5)
                         .style(|t| bar::search_drop_surface(t, doc::SCALE))
                         .into()
                 }),
-                popover::Placement::Search,
+                // Under the tab row when one shows, so the
+                // shown tab's name and close button stay in sight.
+                popover::Placement::Search {
+                    top: 58. + if tabs { bar::TAB_ROW_HEIGHT } else { 0. },
+                },
                 true,
                 Message::DismissSearch,
                 Message::EscapeDismiss(Box::new(Message::DismissSearch)),
@@ -1068,24 +1242,25 @@ impl MarkdownWindow {
             Message::More(false),
             Message::EscapeDismiss(Box::new(Message::More(false))),
         );
-        let mut controls = doc::leading(leading).push(back_btn);
-        if let Some(fwd) = forward_btn {
-            controls = controls.push(fwd);
+        let mut controls = doc::leading(leading);
+        for button in history.into_iter().flatten() {
+            controls = controls.push(button);
         }
-        controls = controls
-            .push(space().width(spaces[0]))
-            .push(name)
-            .push(space().width(spaces[1]))
-            .push(search)
-            .push(space().width(Fill));
         if layout.stepper {
+            // Markdown's zoom is its text size, so the text size
+            // stepper is the zoom control just before the name.
             controls = controls
-                .push(space().width(6))
+                .push(space().width(spaces[0]))
                 .push(ui::drag_region::no_drag(iced::widget::opaque(
                     self.stepper(false),
-                )))
-                .push(space().width(6));
+                )));
         }
+        controls = controls
+            .push(space().width(spaces[1]))
+            .push(name)
+            .push(space().width(spaces[2]))
+            .push(search)
+            .push(space().width(Fill));
         #[cfg(target_os = "macos")]
         let (assistant, share, drag) = (
             Message::OpenReadingAssistant,
@@ -1205,27 +1380,32 @@ impl MarkdownWindow {
 
     /// The clear space from Back or Forward to the name, from the
     /// name to Search, and from Search to the next control is equal, ink to
-    /// ink. The last space fills what is left.
-    fn name_spaces(&self, width: f32, layout: &Layout, fit: &doc::HeadingFit) -> [f32; 3] {
+    /// ink. The last space fills what is left. With the text size
+    /// stepper before the name, the space from Back or Forward to the
+    /// stepper's outline is a fourth equal space (the first returned; 0
+    /// without the stepper).
+    fn name_spaces(&self, width: f32, layout: &Layout, fit: &doc::HeadingFit) -> [f32; 4] {
         // The edited dot and its six points of spacing come before the name.
         let dot = if self.edit.is_dirty() { 12. } else { 0. };
         let ink_left = if dot > 0. { 0. } else { fit.ink.left };
         let group = dot + fit.width;
-        let chevron = if layout.forward_inline {
-            "chevron.right"
+        // The clear room after the last ink before the name: Forward's
+        // chevron, or with Back and Forward in `…`, the outline button or
+        // the window buttons.
+        let before = if layout.forward_inline {
+            let (_, chevron_right) = bar::sf_symbol_ink("chevron.right", 13.5, 16, true);
+            BACK_BTN - (BACK_BTN - 16.) / 2. - chevron_right
+        } else if layout.outline {
+            (doc::LEADING - Glyph::Sidebar.width_at(doc::SCALE)) / 2. + 8.
         } else {
-            "chevron.left"
-        };
-        let (_, chevron_right) = bar::sf_symbol_ink(chevron, 13.5, 16, true);
-        let before = BACK_BTN - (BACK_BTN - 16.) / 2. - chevron_right + ink_left;
+            doc::TRAFFIC_LIGHT_ROOM - doc::WINDOW_BUTTONS_INK + 8.
+        } + ink_left;
         let search = if layout.search_width == doc::PITCH {
             doc::tool_margin(Glyph::SearchTool)
         } else {
             0.
         };
-        let next = if layout.stepper {
-            6.
-        } else if layout.pan_inline {
+        let next = if layout.pan_inline {
             3.
         } else if layout.laser_inline {
             doc::tool_margin(Glyph::Laser)
@@ -1233,14 +1413,18 @@ impl MarkdownWindow {
             doc::tool_margin(Glyph::Pen)
         };
         let free = width - layout.fixed + 6. - layout.search_width - group;
-        doc::even_spaces(
-            free,
-            [
-                before,
-                group - (dot + fit.ink.right) + search,
-                search + next,
-            ],
-        )
+        let to_search = group - (dot + fit.ink.right) + search;
+        if layout.stepper {
+            // The stepper's outline is ink at its edges; its six points of
+            // padding on each side join the spaces.
+            doc::even_spaces(
+                free + 12.,
+                [before - ink_left, ink_left, to_search, search + next],
+            )
+        } else {
+            let [a, b, c] = doc::even_spaces(free, [before, to_search, search + next]);
+            [0., a, b, c]
+        }
     }
 
     fn history_popover(&self, is_back: bool) -> Element<'_, Message> {
@@ -1278,7 +1462,6 @@ impl MarkdownWindow {
         let open = self.chrome.search;
         let focused = open && self.chrome.search_focused;
         let count = self.found.get();
-        let glyph = Glyph::Search.image_at(doc::SCALE);
         let input: Element<'_, Message> = if open {
             let input = text_input(&crate::fl!("markdown-search"), &self.query)
                 .size(15.5)
@@ -1299,22 +1482,30 @@ impl MarkdownWindow {
                 },
             )
         } else {
-            button(text(crate::fl!("markdown-search")).size(15.5))
+            // A search still on (after its tab was left and
+            // shown again) keeps its word in the field, not "Search".
+            let typed = !self.query.is_empty();
+            let label = if typed {
+                self.query.clone()
+            } else {
+                crate::fl!("markdown-search")
+            };
+            button(text(label).size(15.5).wrapping(text::Wrapping::None))
                 .width(Fill)
                 .padding(0)
                 .on_press(Message::FocusSearch)
-                .style(|t, _| button::Style {
-                    text_color: bar::field_hint(t),
+                .style(move |t, _| button::Style {
+                    text_color: if typed {
+                        bar::search_input_style(t, iced::widget::text_input::Status::Active).value
+                    } else {
+                        bar::field_hint(t)
+                    },
                     ..Default::default()
                 })
                 .into()
         };
-        let mut parts = row![glyph, input].spacing(7).align_y(Center);
-        if empty && width >= 216. {
-            parts = parts
-                .push(text(crate::shortcuts::label(Action::Find).unwrap_or_default()).size(14));
-        } else if !empty {
-            let count_label = if count == 0 {
+        let count_label = (!empty).then(|| {
+            if count == 0 {
                 crate::fl!("reading-no-matches")
             } else {
                 crate::fl!(
@@ -1322,11 +1513,53 @@ impl MarkdownWindow {
                     current = (self.current.unwrap_or_default().min(count - 1) + 1usize),
                     total = count
                 )
-            };
-            if width >= 168. {
-                parts = parts.push(text(count_label).size(13.5).wrapping(text::Wrapping::None));
             }
-            if width >= 216. {
+        });
+        // The typed word comes first; next come the match
+        // count and clickable previous/next arrows, ahead of the decorative
+        // magnifier, so the magnifier steps aside first on tight bars.
+        let (show_glyph, show_count, show_arrows) = match &count_label {
+            None => (true, false, false),
+            Some(label) => {
+                let glyph = Glyph::Search.width_at(doc::SCALE);
+                let count_w = doc::measure(label, 13.5, ui::font::TEXT).ceil() + 7.;
+                let arrows_w = if count > 0 {
+                    2. * (doc::SCALE.points(21.) + 7.)
+                } else {
+                    0.
+                };
+                let query_w = (doc::measure(&self.query, SEARCH_SIZE, ui::font::TEXT).ceil() + 2.)
+                    .clamp(36.0_f32.min(search_text_room()), search_text_room());
+                let base = SEARCH_PAD + query_w + SEARCH_CLEAR;
+                let show_count = width >= base + count_w;
+                let with_count = base + if show_count { count_w } else { 0. };
+                let show_arrows = count > 0 && width >= with_count + arrows_w;
+                let with_arrows = with_count + if show_arrows { arrows_w } else { 0. };
+                let show_glyph = width >= with_arrows + glyph;
+                (show_glyph, show_count, show_arrows)
+            }
+        };
+        // The magnifier's place stays when it steps aside, so the field
+        // keeps its spot in the row and with it the keyboard.
+        let glyph: Element<'_, Message> = if show_glyph {
+            Glyph::Search.image_at(doc::SCALE)
+        } else {
+            iced::widget::Space::new().width(0.).into()
+        };
+        let mut parts = row![glyph, input].spacing(7).align_y(Center);
+        let mut below = None;
+        if empty && width >= 216. {
+            parts = parts
+                .push(text(crate::shortcuts::label(Action::Find).unwrap_or_default()).size(14));
+        } else if let Some(count_label) = count_label {
+            if show_count {
+                parts = parts.push(text(count_label).size(13.5).wrapping(text::Wrapping::None));
+            } else {
+                // No room beside the word: the count hangs under the
+                // field, as in a PDF, so a search always says what happened.
+                below = Some(search_count_row(count_label, width));
+            }
+            if show_arrows {
                 parts = parts
                     .push(bar::find_arrow(
                         ui::icon(Icon::KeyboardArrowUp, 18).into(),
@@ -1347,7 +1580,7 @@ impl MarkdownWindow {
                 20.,
             ));
         }
-        ui::drag_region::no_drag(iced::widget::opaque(
+        let pill = ui::drag_region::no_drag(iced::widget::opaque(
             container(parts)
                 .width(width)
                 .height(37.8)
@@ -1365,7 +1598,11 @@ impl MarkdownWindow {
                             }),
                     )
                 }),
-        ))
+        ));
+        match below {
+            Some(row) => popover::attached_below(pill, Some(row), 1.),
+            None => pill,
+        }
     }
 
     fn stepper(&self, menu: bool) -> Element<'_, Message> {
@@ -1502,6 +1739,23 @@ impl MarkdownWindow {
             ),
             doc::divider(),
         ];
+        if !layout.forward_inline {
+            // Back and Forward wait here together on a narrow bar.
+            items = items
+                .push(doc::menu_row(
+                    Icon::ChevronLeft,
+                    crate::fl!("reading-back"),
+                    "",
+                    (!self.back.is_empty()).then_some(Message::Back),
+                ))
+                .push(doc::menu_row(
+                    Icon::ChevronRight,
+                    crate::fl!("reading-forward"),
+                    "",
+                    (!self.forward.is_empty()).then_some(Message::Forward),
+                ))
+                .push(doc::divider());
+        }
         if !layout.stepper {
             items = items
                 .push(doc::menu_label(crate::fl!("reading-text-size")))

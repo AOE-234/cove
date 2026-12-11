@@ -118,3 +118,25 @@ fn a_field_still_being_typed_in_is_written_on_closing() {
     settle(&mut pdf, task);
     assert_eq!(name_field(&path).value, "Mary Jackson");
 }
+
+/// A save that fails inside the PDF library shows plain words,
+/// not the library's own ("An FFI function call returned a null ptr");
+/// every other reason is named as before.
+#[test]
+fn a_save_failing_inside_the_pdf_library_is_told_in_plain_words() {
+    use prev_pdf::engine::Error;
+    let path = Path::new("/samples/Document 4.pdf");
+    let raw = "An FFI function call returned a null ptr";
+    let shown = save_failed_notice(path, &Error::Engine(raw.into()));
+    assert_eq!(
+        shown,
+        "Could not save this file because of an internal problem with the PDF. \
+         Your changes are still in this window — export a copy to keep them."
+    );
+    assert!(!shown.contains("FFI") && !shown.contains("null ptr"));
+    // A write the system refused still names the reason.
+    assert_eq!(
+        save_failed_notice(path, &Error::Write("No space left on device".into())),
+        "Could not save: No space left on device"
+    );
+}

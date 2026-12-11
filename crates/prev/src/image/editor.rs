@@ -160,8 +160,21 @@ impl Revision {
             .require_at(path)
             .map_err(|error| save_failed(path, error))?;
         keep_version(path, keep_original)?;
-        *identity = prev_store::atomic::write_if_unchanged(path, &bytes, Some(&identity))
-            .map_err(|error| save_failed(path, error))?;
+        *identity = prev_store::atomic::write_if_unchanged(path, &bytes, Some(&identity)).map_err(
+            |error| {
+                // A photo locked in Finder. The window tries
+                // again at the next save, so unlocking it is the way on.
+                if crate::saving::refused_as_locked(path, &error) {
+                    let name = path.file_name().unwrap_or(path.as_os_str());
+                    crate::fl!(
+                        "image-save-failed-locked",
+                        name = name.to_string_lossy().into_owned()
+                    )
+                } else {
+                    save_failed(path, error)
+                }
+            },
+        )?;
         Ok(())
     }
 }

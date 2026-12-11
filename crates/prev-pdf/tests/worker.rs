@@ -7,7 +7,7 @@ use std::sync::Arc;
 use futures::StreamExt;
 use futures::executor::block_on;
 use prev_pdf::engine::{Bitmap, Engine, LinkTarget, PageDisplay};
-use prev_pdf::geometry::{PixelRect, Quad, Size};
+use prev_pdf::geometry::{PixelRect, Size};
 use prev_pdf::mupdf_engine::MupdfEngine;
 use prev_pdf::text::TextLayout;
 use prev_pdf::worker::{DocumentHandle, Opened, RenderPool, SearchEvent, Ticket, flatten};
@@ -127,10 +127,6 @@ impl PageDisplay for GatedPage {
 
     fn text(&self) -> prev_pdf::engine::Result<TextLayout> {
         Ok(TextLayout::default())
-    }
-
-    fn search(&self, _: &str) -> prev_pdf::engine::Result<Vec<Quad>> {
-        Ok(Vec::new())
     }
 }
 
@@ -550,6 +546,191 @@ mod short_save {
             fn export(self: &mut Self, options: &ExportOptions) -> Result<Vec<u8>>;
             fn copy_whole(self: &Self) -> Result<Vec<u8>>;
         }
+    }
+
+    /// A save whose bytes open fine, with every page, but have
+    /// lost a note (as MuPDF's cross-document race once lost a typed grade)
+    /// is refused before it replaces the file.
+    struct LosesNotesEngine;
+
+    impl Engine for LosesNotesEngine {
+        fn open(&self, path: &Path) -> Result<Box<dyn Document>> {
+            let original = std::fs::read(path).map_err(|error| Error::Open(error.to_string()))?;
+            Ok(Box::new(LosesNotes {
+                document: MupdfEngine.open(path)?,
+                original,
+            }))
+        }
+
+        fn open_bytes(&self, bytes: &[u8]) -> Result<Box<dyn Document>> {
+            MupdfEngine.open_bytes(bytes)
+        }
+    }
+
+    /// An ordinary MuPDF document whose save gives the file as it was
+    /// read: every page is there, the note added since is not.
+    struct LosesNotes {
+        document: Box<dyn Document>,
+        original: Vec<u8>,
+    }
+
+    impl Document for LosesNotes {
+        fn save(&mut self) -> Result<Vec<u8>> {
+            Ok(self.original.clone())
+        }
+
+        fn needs_password(&self) -> bool {
+            self.document.needs_password()
+        }
+        fn authenticate(&mut self, password: &str) -> bool {
+            self.document.authenticate(password)
+        }
+        fn page_count(&self) -> Result<usize> {
+            self.document.page_count()
+        }
+        fn page_size(&self, index: usize) -> Result<Size> {
+            self.document.page_size(index)
+        }
+        fn page_label(&self, index: usize) -> Option<String> {
+            self.document.page_label(index)
+        }
+        fn title(&self) -> Option<String> {
+            self.document.title()
+        }
+        fn metadata(&self) -> Metadata {
+            self.document.metadata()
+        }
+        fn outline(&self) -> Result<Vec<OutlineItem>> {
+            self.document.outline()
+        }
+        fn links(&self, index: usize) -> Result<Vec<Link>> {
+            self.document.links(index)
+        }
+        fn display(&self, index: usize) -> Result<Arc<dyn PageDisplay>> {
+            self.document.display(index)
+        }
+        fn annotations(&self, page: usize) -> Result<Vec<Annotation>> {
+            self.document.annotations(page)
+        }
+        fn add_annotation(
+            &mut self,
+            page: usize,
+            annotation: &Annotation,
+            content: Option<&StampContent>,
+        ) -> Result<()> {
+            self.document.add_annotation(page, annotation, content)
+        }
+        fn update_annotation(
+            &mut self,
+            page: usize,
+            annotation: &Annotation,
+            content: Option<&StampContent>,
+        ) -> Result<()> {
+            self.document.update_annotation(page, annotation, content)
+        }
+        fn remove_annotation(&mut self, page: usize, id: &str) -> Result<Removed> {
+            self.document.remove_annotation(page, id)
+        }
+        fn restore_annotation(&mut self, page: usize, removed: &Removed) -> Result<()> {
+            self.document.restore_annotation(page, removed)
+        }
+        fn fields(&self, page: usize) -> Result<Vec<Field>> {
+            self.document.fields(page)
+        }
+        fn set_field(&mut self, page: usize, id: i32, value: &str) -> Result<()> {
+            self.document.set_field(page, id, value)
+        }
+        fn has_changes(&self) -> bool {
+            self.document.has_changes()
+        }
+        fn was_repaired(&self) -> bool {
+            self.document.was_repaired()
+        }
+        fn rotate_page(&mut self, page: usize, quarter_turns: i32) -> Result<()> {
+            self.document.rotate_page(page, quarter_turns)
+        }
+        fn remove_page(&mut self, page: usize) -> Result<RemovedPage> {
+            self.document.remove_page(page)
+        }
+        fn restore_page(&mut self, at: usize, removed: &RemovedPage) -> Result<()> {
+            self.document.restore_page(at, removed)
+        }
+        fn move_page(&mut self, from: usize, to: usize) -> Result<()> {
+            self.document.move_page(from, to)
+        }
+        fn insert_blank_page(&mut self, at: usize, size: Size) -> Result<()> {
+            self.document.insert_blank_page(at, size)
+        }
+        fn insert_document(&mut self, at: usize, bytes: &[u8]) -> Result<usize> {
+            self.document.insert_document(at, bytes)
+        }
+        fn extract_pages(&self, pages: &[usize]) -> Result<Vec<u8>> {
+            self.document.extract_pages(pages)
+        }
+        fn crop_page(&mut self, page: usize, rect: Rect) -> Result<CropBox> {
+            self.document.crop_page(page, rect)
+        }
+        fn set_crop_box(&mut self, page: usize, crop: &CropBox) -> Result<CropBox> {
+            self.document.set_crop_box(page, crop)
+        }
+        fn apply_redactions(&mut self) -> Result<usize> {
+            self.document.apply_redactions()
+        }
+        fn lift_annotation(&self, page: usize, id: &str) -> Result<Lifted> {
+            self.document.lift_annotation(page, id)
+        }
+        fn draft_annotation(
+            &mut self,
+            page: usize,
+            annotation: &Annotation,
+            fresh: bool,
+        ) -> Result<Arc<dyn PageDisplay>> {
+            self.document.draft_annotation(page, annotation, fresh)
+        }
+        fn annotation_layer(&self, page: usize) -> Result<Arc<dyn PageDisplay>> {
+            self.document.annotation_layer(page)
+        }
+        fn export(&mut self, options: &ExportOptions) -> Result<Vec<u8>> {
+            self.document.export(options)
+        }
+        fn copy_whole(&self) -> Result<Vec<u8>> {
+            self.document.copy_whole()
+        }
+    }
+
+    #[test]
+    fn a_save_that_lost_a_note_is_refused_before_it_replaces_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let before = common::navigation_fixture();
+        let path = fixture(&dir, &before);
+        let (handle, opened) = DocumentHandle::open(Arc::new(LosesNotesEngine), path.clone());
+        let Opened::Ready(_) = flatten(block_on(opened)).unwrap() else {
+            panic!("fixture asks for a password");
+        };
+        let mut note = Annotation::new(new_id(), Kind::Note, Rect::new(10.0, 10.0, 35.0, 35.0));
+        note.contents = "Grade: A-".into();
+        flatten(block_on(handle.edit(1, Edit::Add(note, None)))).unwrap();
+
+        let writes = Arc::new(AtomicUsize::new(0));
+        let called = Arc::clone(&writes);
+        let target = path.clone();
+        let result = flatten(block_on(handle.save(Box::new(move |bytes| {
+            called.fetch_add(1, Ordering::SeqCst);
+            std::fs::write(target, bytes).map_err(|error| error.to_string())
+        }))));
+        assert_eq!(
+            writes.load(Ordering::SeqCst),
+            0,
+            "a save that lost the note replaced the file ({result:?})"
+        );
+        assert_eq!(result, Err(Error::SavedLostNotes));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        // The note is still in the window, to export.
+        let kept = flatten(block_on(handle.markup(1))).unwrap().annotations;
+        assert!(
+            kept.iter().any(|note| note.contents == "Grade: A-"),
+            "{kept:?}"
+        );
     }
 
     #[test]

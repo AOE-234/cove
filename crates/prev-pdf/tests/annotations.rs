@@ -27,6 +27,44 @@ fn reopen(document: &mut Box<dyn Document>) -> (tempfile::TempDir, Box<dyn Docum
     (dir, reopened, bytes)
 }
 
+#[test]
+fn typing_in_one_copy_preserves_the_other_open_copy() {
+    let bytes = common::form_fixture();
+    let (_original_dir, original) = open(&bytes);
+    let (_editing_dir, mut editing) = open(&bytes);
+    let area = PixelRect {
+        x: 50,
+        y: 60,
+        width: 290,
+        height: 100,
+    };
+    let before = original.display(0).unwrap().render(1., area).unwrap();
+    let mut note = Annotation::new(new_id(), Kind::FreeText, Rect::new(72., 130., 270., 165.));
+    note.contents = "Reviewed this page".into();
+    editing.add_annotation(0, &note, None).unwrap();
+
+    let saved = editing.save().unwrap();
+    let full = editing.export(&Default::default()).unwrap();
+    for output in [saved, full] {
+        let (_dir, reopened) = open(&output);
+        let notes = reopened.annotations(0).unwrap();
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.id == note.id && n.contents == note.contents)
+        );
+    }
+    assert!(
+        original
+            .annotations(0)
+            .unwrap()
+            .iter()
+            .all(|n| n.id != note.id)
+    );
+    let after = original.display(0).unwrap().render(1., area).unwrap();
+    assert_eq!(before, after);
+}
+
 const RED: Rgb = Rgb::new(1.0, 0.0, 0.0);
 const BLUE: Rgb = Rgb::new(0.0, 0.0, 1.0);
 
@@ -701,8 +739,12 @@ fn poppler_draws_prev_annotations() {
     assert_eq!(page.at(250, 350), [255, 255, 255], "transparent half");
 }
 
+/// Saving an unsigned file writes it whole, in one revision, rather than
+/// appending to the original: an appended save would keep earlier copies
+/// of what changed, such as a grade typed over. Signed files are still
+/// appended to; see `no_old_copies.rs`.
 #[test]
-fn saving_appends_to_the_original() {
+fn saving_writes_an_unsigned_file_whole() {
     let original = common::form_fixture();
     let (_dir, mut document) = open(&original);
     assert!(!document.has_changes());
@@ -710,7 +752,11 @@ fn saving_appends_to_the_original() {
     document.add_annotation(0, &note, None).unwrap();
     assert!(document.has_changes());
     let bytes = document.save().unwrap();
-    assert!(bytes.starts_with(&original));
+    assert!(!bytes.starts_with(&original));
+    let revisions = bytes.windows(5).filter(|window| window == b"%%EOF").count();
+    assert_eq!(revisions, 1);
+    let (_dir, reopened) = open(&bytes);
+    assert_eq!(reopened.annotations(0).unwrap()[0].id, note.id);
 }
 
 /// Counts the pixels of `area`, rendered at 1x, that `matches` picks.

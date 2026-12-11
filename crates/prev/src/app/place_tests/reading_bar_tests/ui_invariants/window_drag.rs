@@ -354,3 +354,63 @@ fn ui_invariant_top_bar_native_drag_suppressed_in_modals_popovers_customizer_and
         "Closing Photo More menu must restore top-bar dragging"
     );
 }
+
+/// With a search typed, the Search field grows and tools step
+/// into `…`, and the top bar still drags the window from every empty strip
+/// (including the gaps beside the field) and from nowhere else.
+#[test]
+fn ui_invariant_top_bar_still_drags_with_a_search_typed() {
+    use prev::pdf::viewer::PdfMessage;
+    for width in [640.0, 1100.0, 1512.0] {
+        let mut pdf = App::open_pdf("Coastal survey.pdf", five_pages);
+        pdf.frame(TITLE_BAR, Size::new(width, 700.0), false);
+        pdf.shortcut(Action::Find);
+        pdf.tell_pdf(PdfMessage::SearchChanged("glycogenesis".into()));
+        pdf.settle(vec![]);
+        pdf.frame(TITLE_BAR, Size::new(width, 700.0), false);
+        let label = format!("PDF w={width} searching");
+        assert_top_bar_drag_parity(&label, &mut pdf, width);
+        assert_gaps_beside_search_drag(&label, &mut pdf);
+    }
+    for width in [760.0, 1000.0, 1400.0] {
+        let mut md = markdown_app(width);
+        md.shortcut(Action::Find);
+        let doc = md.doc();
+        md.deliver(vec![Message::Markdown(
+            doc,
+            M::SearchChanged("glycogenesis".into()),
+        )]);
+        finish(&mut md);
+        md.frame(TITLE_BAR, Size::new(width, 700.0), false);
+        let label = format!("Markdown w={width} searching");
+        assert_top_bar_drag_parity(&label, &mut md, width);
+        assert_gaps_beside_search_drag(&label, &mut md);
+    }
+}
+
+/// A point just before the Search field's outline and one just after it
+/// drag the window.
+fn assert_gaps_beside_search_drag(label: &str, app: &mut App) {
+    let field = text_inputs(app)
+        .into_iter()
+        .filter(|b| b.y < 60.)
+        .last()
+        .unwrap_or_else(|| panic!("{label}: no Search field in the bar"));
+    let plan = draw_drag_plan(app);
+    // The field's own no-drag area (its outline), then the nearest point
+    // on each side of it within the gap before the next item.
+    let (cx, cy) = (field.x + field.width / 2., field.y + field.height / 2.);
+    let [x, _, w, _] = plan
+        .no_drag_rects
+        .iter()
+        .find(|&&[x, y, w, h]| cx >= x && cx <= x + w && cy >= y && cy <= y + h)
+        .copied()
+        .unwrap_or_else(|| panic!("{label}: Search is not kept from dragging"));
+    let before = (1..40).any(|d| plan.point_drags_window(x - d as f32, 27.0));
+    let after = (1..40).any(|d| plan.point_drags_window(x + w + d as f32, 27.0));
+    assert!(
+        before && after,
+        "{label}: the gaps beside Search must drag the window (before {before}, after {after}); field {field:?}, rects={:?}",
+        plan.no_drag_rects
+    );
+}

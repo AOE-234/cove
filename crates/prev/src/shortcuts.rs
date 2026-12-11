@@ -14,6 +14,9 @@ pub enum Action {
     /// From the File menu and each More menu; it has no shortcut.
     StartScreen,
     CloseWholeWindow,
+    /// Gathers every Cove window's tabs into one window. From
+    /// the Window menu; it has no shortcut.
+    MergeAllWindows,
     NextTab,
     PreviousTab,
     SelectTab(u8),
@@ -21,6 +24,12 @@ pub enum Action {
     Save,
     Rename,
     RevealInFinder,
+    /// Moves the open file, or the files picked on the Start screen, to
+    /// the Trash, after asking. From the File menu, with no
+    /// shortcut of its own: ⌘⌫ there would take the key from text fields
+    /// and from deleting pages. ⌘⌫ works in the Start screen's list and on
+    /// photos instead.
+    MoveToTrash,
     CustomizeToolbar,
     Tips,
     Quit,
@@ -179,6 +188,7 @@ pub const NAMES: &[(Action, &str)] = &[
     (Action::NewWindow, "new-window"),
     (Action::NewTab, "new-tab"),
     (Action::CloseWholeWindow, "close-whole-window"),
+    (Action::MergeAllWindows, "merge-all-windows"),
     (Action::NextTab, "next-tab"),
     (Action::PreviousTab, "previous-tab"),
     (Action::SelectTab(1), "select-tab-1"),
@@ -193,6 +203,7 @@ pub const NAMES: &[(Action, &str)] = &[
     (Action::Save, "save"),
     (Action::Rename, "rename"),
     (Action::RevealInFinder, "reveal-in-finder"),
+    (Action::MoveToTrash, "move-to-trash"),
     (Action::CustomizeToolbar, "customize-toolbar"),
     (Action::Tips, "tips"),
     (Action::Quit, "quit"),

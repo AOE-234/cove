@@ -7,7 +7,7 @@ mod name_popover;
 use crate::ui::text_field as page_field;
 
 use super::*;
-use crate::ui::reading::{self as bar, BarScale, Glyph};
+use crate::ui::reading::{self as bar, BarScale, Glyph, document as doc};
 use customize::{Customize, Item, Layout, place_zones};
 use iced::widget::{button, text as label};
 
@@ -17,10 +17,135 @@ const SEARCH_BASIS: f32 = 110.;
 /// Search's narrowest width, still showing the word "Search".
 const SEARCH_MIN: f32 = 90.;
 const SEARCH_CAP: f32 = 160.;
-/// From this field width the search status sits inside the field; narrower
-/// fields show it in a [`SEARCH_STATUS_ROW`]-point row attached under them.
-/// These are drawn points, the same at both bar scales.
-pub(crate) const SEARCH_STATUS_INLINE: f32 = 195.;
+
+/// The widths the Search field takes in the ordinary bar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct SearchSizes {
+    /// Narrowest, when tools have gone into the `…` menu.
+    pub min: f32,
+    /// What it takes before the name grows.
+    pub basis: f32,
+    /// Widest, once the name has its room.
+    pub cap: f32,
+}
+
+impl SearchSizes {
+    /// An empty field: the word "Search" and its ⌘F hint.
+    pub const IDLE: Self = Self {
+        min: SEARCH_MIN,
+        basis: SEARCH_BASIS,
+        cap: SEARCH_CAP,
+    };
+
+    /// A field holding a search keeps at least `min` room for
+    /// the typed word (about twelve letters and the caret), a four-digit match
+    /// count, and Clear (so narrow bars like 480 pt stay inline without dropping
+    /// the count onto the tab row), and immediately expands up to `basis`/`cap`
+    /// ahead of extra tools so the clickable Previous/Next arrows and magnifier
+    /// stay visible whenever room exists.
+    pub fn searching(scale: BarScale) -> Self {
+        let parts = SearchRoom::new(scale);
+        let status = SearchRoom::status_room();
+        let min = parts.pad + parts.text + parts.clear + status;
+        let full = min + 2. * parts.arrow + parts.icon;
+        Self {
+            min,
+            basis: full,
+            cap: full.max(SEARCH_CAP),
+        }
+    }
+}
+
+/// What a Search field holding a search is made of, in
+/// points: its side padding and the spacing after the magnifier's place, then
+/// each part with the five points of spacing before it. The typed text keeps
+/// room for up to twelve letters and its caret. On the bar the match count
+/// and clickable previous/next arrows come ahead of the decorative magnifier,
+/// so the magnifier steps aside first when space is tight. In the narrow
+/// bar's drop-down, the arrows stay beside the word while the count moves to
+/// the row under the field if needed.
+pub(super) struct SearchRoom {
+    pad: f32,
+    icon: f32,
+    text: f32,
+    arrow: f32,
+    clear: f32,
+}
+
+/// The word a Search field keeps room for: twelve letters.
+const SEARCH_WORD: &str = "glycogenesis";
+
+impl SearchRoom {
+    fn new(scale: BarScale) -> Self {
+        Self {
+            pad: 16. + 5.,
+            icon: Glyph::Search.width_at(scale),
+            text: measure(SEARCH_WORD, scale.points(11.5), crate::ui::font::TEXT).ceil() + 2.,
+            arrow: scale.points(21.) + 5.,
+            clear: scale.points(21.) + 5.,
+        }
+    }
+
+    /// Room for a match count of up to "8888 of 8888" and its spacing.
+    fn status_room() -> f32 {
+        let line = crate::fl!("pdf-search-match", current = 8888, total = 8888);
+        measure(&line, SEARCH_STATUS_SIZE, crate::ui::font::TEXT).ceil() + 5.
+    }
+
+    /// Which parts show beside the typed text in a field `width` wide,
+    /// given the measured width of the typed query, whether it has arrows and
+    /// Clear, how wide its match count is (zero for none), and whether the
+    /// count must stay in the field.
+    fn fit(
+        &self,
+        width: f32,
+        query_width: f32,
+        arrows: bool,
+        clear: bool,
+        status: f32,
+        status_inside: bool,
+    ) -> SearchParts {
+        let clear = if clear { self.clear } else { 0. };
+        let arrows_w = if arrows { 2. * self.arrow } else { 0. };
+        let status_w = if status > 0. { status + 5. } else { 0. };
+        // Keep room for the typed word (up to twelve letters), with at least
+        // 36 pt even for a short query so typing further stays comfortable.
+        let text_w = query_width.clamp(36.0_f32.min(self.text), self.text);
+        let base = self.pad + text_w + clear;
+        if status_inside {
+            let show_status = status_w > 0. && width >= base + status_w;
+            let with_status = base + if show_status { status_w } else { 0. };
+            let show_arrows = arrows && width >= with_status + arrows_w;
+            let with_arrows = with_status + if show_arrows { arrows_w } else { 0. };
+            return SearchParts {
+                icon: width >= with_arrows + self.icon,
+                arrows: show_arrows,
+                status: show_status,
+            };
+        }
+        let show_arrows = arrows && width >= base + arrows_w;
+        let with_arrows = base + if show_arrows { arrows_w } else { 0. };
+        let show_status = status_w > 0. && width >= with_arrows + status_w;
+        let with_status = with_arrows + if show_status { status_w } else { 0. };
+        SearchParts {
+            icon: width >= with_status + self.icon,
+            arrows: show_arrows,
+            status: show_status,
+        }
+    }
+}
+
+/// The parts [`SearchRoom::fit`] keeps beside the typed text.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SearchParts {
+    icon: bool,
+    arrows: bool,
+    status: bool,
+}
+
+/// The height of the row attached under a Search field whose status has
+/// no room beside the typed word (see [`SearchRoom`]), and the status's
+/// size. These are drawn points, the same at both bar scales.
 pub(crate) const SEARCH_STATUS_ROW: f32 = 28.;
 pub(crate) const SEARCH_STATUS_SIZE: f32 = 12.;
 
@@ -44,6 +169,10 @@ const NAME_SPACE: f32 = 16.;
 const NAME_RISE: f32 = 20.;
 /// Tools kept ahead of the Search pill.
 const KEPT: usize = 3;
+/// The zoom pair appears only while each of the four equal
+/// spaces around it, the name and Search keeps at least this much, ink to
+/// ink, so the bar never looks crowded for it.
+const ZOOM_SPACE: f32 = 40.;
 #[cfg(test)]
 const HIDE_FIRST: [Glyph; 10] = [
     Glyph::Assistant,
@@ -75,6 +204,12 @@ struct OrdinaryBar {
     gap: f32,
     tail: f32,
     hidden: Vec<Item>,
+    /// The space from the last left-hand tool to Zoom Out, when
+    /// the zoom pair is shown before the name.
+    before_zoom: f32,
+    /// The zoom pair's width (Zoom Out and Zoom In at the tool pitch), or 0
+    /// when the window is too narrow for it.
+    zoom: f32,
     left_to_title: f32,
     title_width: f32,
     search_width: f32,
@@ -94,13 +229,70 @@ impl OrdinaryBar {
         title_floor: f32,
         layout: &Layout,
     ) -> Self {
-        let fit =
-            Self::fit_with_priority(width, fullscreen, scale, natural, title_floor, layout, &[]);
+        Self::fit_zoom(
+            width,
+            fullscreen,
+            scale,
+            natural,
+            title_floor,
+            layout,
+            false,
+        )
+    }
+
+    /// As [`Self::fit`], with the zoom pair allowed.
+    #[cfg(test)]
+    fn fit_zoom(
+        width: f32,
+        fullscreen: bool,
+        scale: BarScale,
+        natural: f32,
+        title_floor: f32,
+        layout: &Layout,
+        zoom: bool,
+    ) -> Self {
+        Self::fit_search(
+            width,
+            fullscreen,
+            scale,
+            natural,
+            title_floor,
+            layout,
+            zoom,
+            None,
+        )
+    }
+
+    /// As [`Self::fit_zoom`], with a search typed in the field.
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    fn fit_search(
+        width: f32,
+        fullscreen: bool,
+        scale: BarScale,
+        natural: f32,
+        title_floor: f32,
+        layout: &Layout,
+        zoom: bool,
+        searching: Option<SearchSizes>,
+    ) -> Self {
+        let fit = Self::fit_with_priority(
+            width,
+            fullscreen,
+            scale,
+            natural,
+            title_floor,
+            layout,
+            &[],
+            zoom,
+            searching,
+        );
         let start = fit.name_start(layout, scale);
         let ink = (0., fit.title_width);
         fit.even(ink, start)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn fit_with_priority(
         width: f32,
         fullscreen: bool,
@@ -109,6 +301,57 @@ impl OrdinaryBar {
         title_floor: f32,
         layout: &Layout,
         keep_visible: &[Item],
+        zoom_allowed: bool,
+        searching: Option<SearchSizes>,
+    ) -> Self {
+        let idle = Self::fit_sized(
+            width,
+            fullscreen,
+            scale,
+            natural,
+            title_floor,
+            layout,
+            keep_visible,
+            zoom_allowed,
+            SearchSizes::IDLE,
+            false,
+        );
+        // While a search is typed, the field keeps room for the
+        // word, ahead of the tools, which wait in the `…` menu instead. A
+        // bar that shows only the Search button keeps it, so typing never
+        // moves the text out from under the keyboard.
+        match searching {
+            Some(sizes) if idle.search_width > 0. => {
+                let fit = Self::fit_sized(
+                    width,
+                    fullscreen,
+                    scale,
+                    natural,
+                    title_floor,
+                    layout,
+                    keep_visible,
+                    zoom_allowed,
+                    sizes,
+                    true,
+                );
+                if fit.search_width > 0. { fit } else { idle }
+            }
+            _ => idle,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fit_sized(
+        width: f32,
+        fullscreen: bool,
+        scale: BarScale,
+        natural: f32,
+        title_floor: f32,
+        layout: &Layout,
+        keep_visible: &[Item],
+        zoom_allowed: bool,
+        sizes: SearchSizes,
+        search_first: bool,
     ) -> Self {
         let wide = ((width - 900.) / 600.).clamp(0., 1.);
         let (small_gap, large_gap) = match scale {
@@ -166,28 +409,58 @@ impl OrdinaryBar {
         }
         let mut keep = hide_order.iter().rev().peekable();
         let mut left = budget;
-        let mut take = |cost| {
-            if left < cost {
+        let take = |left: &mut f32, cost: f32| {
+            if *left < cost {
                 return false;
             }
-            left -= cost;
+            *left -= cost;
             true
         };
-        let icon = take(find);
-        let name = icon && take(title_floor + space);
+        let icon = take(&mut left, find);
+        let name = icon && take(&mut left, title_floor + space);
         let mut taken = 0;
         let mut rise = 0.;
         let mut pill = false;
-        if name {
+        let mut search_taken = sizes.min;
+        let pill_cost = sizes.min + 32. - space - find;
+        if name && search_first {
+            // The field first (expanding up to `sizes.basis` so clickable
+            // Previous/Next arrows stay visible ahead of extra tools),
+            // then the kept tools, the name's rise and the other tools.
+            pill = take(&mut left, pill_cost);
+            if pill {
+                let extra = left.min((sizes.basis - sizes.min).max(0.));
+                left -= extra;
+                search_taken += extra;
+                let kept = KEPT.min(hide_order.len());
+                while taken < kept && take(&mut left, cost(keep.peek().unwrap().glyph())) {
+                    keep.next();
+                    taken += 1;
+                }
+                if taken == kept {
+                    rise = left.min(rise_limit);
+                    left -= rise;
+                    if rise == rise_limit {
+                        for item in keep {
+                            let price = cost(item.glyph());
+                            if left < price {
+                                break;
+                            }
+                            left -= price;
+                            taken += 1;
+                        }
+                    }
+                }
+            }
+        } else if name {
             let kept = KEPT.min(hide_order.len());
-            while taken < kept && take(cost(keep.peek().unwrap().glyph())) {
+            while taken < kept && take(&mut left, cost(keep.peek().unwrap().glyph())) {
                 keep.next();
                 taken += 1;
             }
             if taken == kept {
                 rise = left.min(rise_limit);
                 left -= rise;
-                let pill_cost = SEARCH_MIN + 32. - space - find;
                 pill = rise == rise_limit && left >= pill_cost;
                 if pill {
                     left -= pill_cost;
@@ -202,22 +475,63 @@ impl OrdinaryBar {
                 }
             }
         }
+        // Back and Forward move as a pair: once Back has gone into ⋯,
+        // Forward follows it rather than standing alone on the bar.
+        let shown_from = hide_order.len() - taken;
+        if taken > 0
+            && hide_order[shown_from] == Item::Forward
+            && shown_from > 0
+            && hide_order[shown_from - 1] == Item::Back
+        {
+            taken -= 1;
+        }
         let hidden = &hide_order[..hide_order.len() - taken];
         let compact = icon && !pill;
+        let wide_name = gap == large_gap;
+        let optical = budget
+            - hide_order
+                .iter()
+                .map(|item| cost(item.glyph()))
+                .sum::<f32>();
         let (title_width, search_width) = if !name {
             (0., 0.)
         } else if !pill {
             (title_floor + rise, 0.)
         } else if !hidden.is_empty() {
-            (title_floor + rise, SEARCH_MIN)
+            (title_floor + rise, search_taken)
         } else {
-            let optical = budget
-                - hide_order
-                    .iter()
-                    .map(|item| cost(item.glyph()))
-                    .sum::<f32>();
-            Self::split(optical, natural, title_floor, gap == large_gap)
+            Self::split(optical, natural, title_floor, wide_name, sizes)
         };
+        // Zoom Out and Zoom In before the name once every tool is
+        // on the bar, the name and Search keep their full widths, and the
+        // spaces stay generous. Narrower, they are the first to go.
+        // Decided on the smooth gap, so the pair never flickers as the drawn
+        // gap steps by half points while the window widens.
+        let zoom_pair = Glyph::ZoomOut.width_at(scale) + Glyph::ZoomIn.width_at(scale);
+        let zoom_room = optical - zoom_pair - 2. * raw_gap;
+        let full_name = natural.min(NAME_CAP.max(title_floor));
+        // Each of the four equal spaces, ink to ink, for a name whose ink
+        // fills its box (the margins tools and the name already carry).
+        let zoom_space = |title: f32| (zoom_room - title - sizes.cap + 12. + 1.5 * raw_gap) / 4.;
+        let zoomed = (zoom_allowed
+            && name
+            && pill
+            && hidden.is_empty()
+            && zoom_space(full_name) >= ZOOM_SPACE)
+            .then(|| {
+                let (title, search) =
+                    Self::split(zoom_room, natural, title_floor, wide_name, sizes);
+                // A long name grows past its usual width only while the
+                // spaces keep their room.
+                let most = zoom_room - sizes.cap + 12. + 1.5 * raw_gap - 4. * ZOOM_SPACE;
+                (title.min(most).max(full_name), search.max(sizes.cap))
+            });
+        let zoom = if zoomed.is_some() {
+            zoom_pair + 2. * gap
+        } else {
+            0.
+        };
+        let (title_width, search_width) = zoomed.unwrap_or((title_width, search_width));
 
         let tools: f32 = layout
             .tools()
@@ -231,7 +545,8 @@ impl OrdinaryBar {
         };
         let left_to_title = if name { 12. } else { 0. };
         let available =
-            (width - leading - trailing - more_width - tools - icon_slot - left_to_title).max(0.);
+            (width - leading - trailing - more_width - tools - zoom - icon_slot - left_to_title)
+                .max(0.);
         let remaining = (available - title_width - search_width).max(0.);
         let between = if search_width == 0. {
             remaining
@@ -246,6 +561,8 @@ impl OrdinaryBar {
             gap,
             tail,
             hidden: hidden.to_vec(),
+            before_zoom: 0.,
+            zoom,
             left_to_title,
             title_width,
             search_width,
@@ -263,6 +580,10 @@ impl OrdinaryBar {
     /// Only the free room moves; what fits is decided first. The name and
     /// Search start on whole Retina pixels, measured from `start`, where the
     /// space before the name begins.
+    ///
+    /// With the zoom pair before the name, the space from the
+    /// last left-hand tool to Zoom Out joins them as a fourth equal space;
+    /// Zoom Out and Zoom In sit at the ordinary tool pitch.
     fn even(mut self, ink: (f32, f32), start: f32) -> Self {
         if self.title_width <= 0. {
             return self;
@@ -275,13 +596,40 @@ impl OrdinaryBar {
         let icon = if self.compact { half } else { 0. };
         let to_search = self.title_width - ink.1 + icon;
         let after = icon + half;
-        let each = (free + before + to_search + after) / 3.;
-        let left = (pixel(start + each - before) - start).clamp(0., free);
-        let name_end = start + left + self.title_width;
-        let between = (pixel(name_end + each - to_search) - name_end).clamp(0., free - left);
+        let (zoom_space, zoom_margin) = if self.zoom > 0. {
+            (1., self.gap)
+        } else {
+            (0., 0.)
+        };
+        let each = (free + zoom_margin + before + to_search + after) / (3. + zoom_space);
+        let before_zoom = if self.zoom > 0. {
+            (pixel(start + each - zoom_margin) - start).clamp(0., free)
+        } else {
+            0.
+        };
+        let name_space_start = start + before_zoom + self.zoom;
+        let free_after_zoom = free - before_zoom;
+        // With four spaces, each place is rounded from where it ideally
+        // falls, so the half-pixel roundings never add up on the last space.
+        let drift = if self.zoom > 0. {
+            before_zoom - (each - zoom_margin)
+        } else {
+            0.
+        };
+        let left = (pixel(name_space_start - drift + each - before) - name_space_start)
+            .clamp(0., free_after_zoom);
+        let name_end = name_space_start + left + self.title_width;
+        let drift = if self.zoom > 0. {
+            drift + left - (each - before)
+        } else {
+            0.
+        };
+        let between = (pixel(name_end - drift + each - to_search) - name_end)
+            .clamp(0., free_after_zoom - left);
+        self.before_zoom = before_zoom;
         self.left_to_title = left;
         self.between = between;
-        self.remaining = free - left;
+        self.remaining = free_after_zoom - left;
         self
     }
 
@@ -298,16 +646,16 @@ impl OrdinaryBar {
     }
 
     /// Once every tool is visible, keep the established name and Search split.
-    fn split(optical: f32, natural: f32, floor: f32, wide: bool) -> (f32, f32) {
-        let min_gap = ((optical - floor - SEARCH_BASIS) / 2.).clamp(16., 28.);
+    fn split(optical: f32, natural: f32, floor: f32, wide: bool, sizes: SearchSizes) -> (f32, f32) {
+        let min_gap = ((optical - floor - sizes.basis) / 2.).clamp(16., 28.);
         let text_room = optical - 2. * min_gap;
         let title_first = natural.min(NAME_FIRST).max(floor);
-        let search = (text_room - title_first).clamp(SEARCH_MIN, SEARCH_BASIS);
+        let search = (text_room - title_first).clamp(sizes.min, sizes.basis);
         let title = natural
             .min(NAME_CAP.max(floor))
             .min(text_room - search)
             .max(floor);
-        let search = (text_room - title).clamp(search, SEARCH_CAP);
+        let search = (text_room - title).clamp(search, sizes.cap);
         let title = if wide {
             natural
                 .min(WIDE_NAME_CAP)
@@ -343,8 +691,8 @@ fn tip(glyph: Glyph) -> String {
         Glyph::Redo => (crate::fl!("pdf-redo"), Some(Action::Redo)),
         Glyph::Select => return format!("{}  V", crate::fl!("markup-tool-select")),
         Glyph::Hand => return format!("{}  M", crate::fl!("reading-move-page")),
-        Glyph::ZoomOut => (crate::fl!("menu-zoom-out"), Some(Action::ZoomOut)),
-        Glyph::ZoomIn => (crate::fl!("menu-zoom-in"), Some(Action::ZoomIn)),
+        Glyph::ZoomOut => return doc::zoom_tip(Action::ZoomOut),
+        Glyph::ZoomIn => return doc::zoom_tip(Action::ZoomIn),
         Glyph::RotateLeft => (crate::fl!("pdf-rotate-left"), Some(Action::RotateLeft)),
         Glyph::Search | Glyph::SearchTool => (crate::fl!("pdf-search"), Some(Action::Find)),
         Glyph::ClearSearch => (crate::fl!("reading-search-clear"), None),
@@ -537,7 +885,16 @@ impl PdfWindow {
         if self.fullscreen && !self.image_mode && fullscreen::can_expand(width, natural, self.bar_scale()) {
             return None;
         }
-        Some(self.ordinary_fit(viewer, width, &name, &page, &self.reading_bar, &[]))
+        Some(self.ordinary_fit(
+            viewer,
+            width,
+            &name,
+            &page,
+            &self.reading_bar,
+            &[],
+            false,
+            false,
+        ))
     }
 
     /// The ordinary bar as drawn: what fits, then equal spaces around the
@@ -551,9 +908,17 @@ impl PdfWindow {
         page: &str,
         layout: &Layout,
         keep_visible: &[Item],
+        zoom: bool,
+        searching: bool,
     ) -> OrdinaryBar {
         let scale = self.bar_scale();
         let (natural, title_floor) = self.heading_widths(viewer, name, page);
+        // Not while marking up a photo, and not twice when the
+        // reader has already put Zoom Out or Zoom In on the bar.
+        let zoom = zoom
+            && !self.image_mode
+            && layout.location(Item::ZoomOut).is_none()
+            && layout.location(Item::ZoomIn).is_none();
         let fit = OrdinaryBar::fit_with_priority(
             width,
             self.fullscreen,
@@ -562,6 +927,9 @@ impl PdfWindow {
             title_floor,
             layout,
             keep_visible,
+            zoom,
+            (searching && !viewer.search.query.is_empty())
+                .then(|| SearchSizes::searching(scale)),
         );
         let heading = self.heading_ink(viewer, name, page, fit.title_width);
         let start = fit.name_start(layout, scale);
@@ -701,7 +1069,16 @@ impl PdfWindow {
         if need_temp_laser {
             keep_visible.push(Item::Laser);
         }
-        let fit = self.ordinary_fit(viewer, width, &name, &page, bar_layout, &keep_visible);
+        let fit = self.ordinary_fit(
+            viewer,
+            width,
+            &name,
+            &page,
+            bar_layout,
+            &keep_visible,
+            arranged.is_none(),
+            arranged.is_none(),
+        );
         let zones = place_zones(&fit, bar_layout, scale);
         let OrdinaryBar {
             leading,
@@ -709,6 +1086,8 @@ impl PdfWindow {
             gap,
             tail,
             hidden,
+            before_zoom,
+            zoom,
             left_to_title,
             title_width,
             search_width,
@@ -751,7 +1130,19 @@ impl PdfWindow {
             iced::widget::Row::with_children(zones.left.into_iter().map(button)).align_y(Center);
         let mut row = iced::widget::Row::new()
             .align_y(Center)
-            .push(iced::widget::opaque(buttons))
+            .push(iced::widget::opaque(buttons));
+        if zoom > 0. {
+            // Zoom Out and Zoom In, just before the name.
+            let pair = iced::widget::row![
+                self.reading_button(viewer, Glyph::ZoomOut, gap),
+                self.reading_button(viewer, Glyph::ZoomIn, gap),
+            ]
+            .align_y(Center);
+            row = row
+                .push(space().width(before_zoom))
+                .push(iced::widget::opaque(pair));
+        }
+        let mut row = row
             .push(space().width(left_to_title))
             .push(if title_width > 0. {
                 self.reading_heading(viewer, &name, &page, title_width, arranged.is_some())
@@ -1037,7 +1428,7 @@ impl PdfWindow {
         let scale = self.bar_scale();
         let panel = shown.then(|| {
             iced::widget::responsive(move |viewport| {
-                let width = (viewport.width - 16.).clamp(12., 320.);
+                let width = (viewport.width - 16.).clamp(12., 356.);
                 container(self.reading_search(
                     viewer,
                     width - 12.,
@@ -1053,6 +1444,18 @@ impl PdfWindow {
             .height(Length::Shrink)
             .into()
         });
+        if self.tab_row.get() {
+            // Under the tab row, so the shown tab's name and
+            // close button stay in sight while a search is open.
+            let top = self.reading_bar_height() + 4. + ui::reading::TAB_ROW_HEIGHT;
+            return ui::reading::popover::anchored_popover(
+                anchor,
+                panel,
+                ui::reading::popover::Placement::Search { top },
+                true,
+                Message::SearchDropdown(false),
+            );
+        }
         ui::popover::popover(anchor, panel, Message::SearchDropdown(false)).into()
     }
 
@@ -1087,7 +1490,39 @@ impl PdfWindow {
                 self.search_keys(),
             )
         };
-        let mut row = iced::widget::row![Glyph::Search.image_at(scale), input]
+        // The typed word comes first; what does not fit beside
+        // it steps aside (see [`SearchRoom`]).
+        let searching = !search.query.trim().is_empty();
+        let status_line = searching.then(|| search_status(search));
+        let parts = if search.query.is_empty() {
+            SearchParts {
+                icon: true,
+                arrows: false,
+                status: false,
+            }
+        } else {
+            let status = status_line.as_deref().map_or(0., |line| {
+                measure(line, SEARCH_STATUS_SIZE, crate::ui::font::TEXT).ceil()
+            });
+            let query_width =
+                measure(&search.query, scale.points(11.5), crate::ui::font::TEXT).ceil() + 2.;
+            SearchRoom::new(scale).fit(
+                width,
+                query_width,
+                searching && !search.matches.is_empty(),
+                clear,
+                status,
+                attach == StatusAttach::Below,
+            )
+        };
+        // The magnifier's place stays when it steps aside, so the field
+        // keeps its spot in the row and with it the keyboard.
+        let magnifier: Element<'a, Message> = if parts.icon {
+            Glyph::Search.image_at(scale)
+        } else {
+            iced::widget::Space::new().width(0.).into()
+        };
+        let mut row = iced::widget::row![magnifier, input]
             .align_y(Center)
             .spacing(5);
         if search.query.is_empty() {
@@ -1098,11 +1533,13 @@ impl PdfWindow {
             }
         } else {
             let total = search.matches.len();
-            if !search.query.trim().is_empty() && width >= SEARCH_STATUS_INLINE {
-                row = row.push(status_text(search_status(search)));
+            if parts.status
+                && let Some(line) = status_line.clone()
+            {
+                row = row.push(status_text(line));
             }
             // With no matches there is nothing to step through, so only Clear stays.
-            if !search.query.trim().is_empty() && total > 0 {
+            if parts.arrows {
                 for (icon, action, msg) in [
                     (
                         Icon::KeyboardArrowUp,
@@ -1180,10 +1617,11 @@ impl PdfWindow {
         } else {
             bar::hover(search, tip(Glyph::Search))
         });
-        // Below the inline width the status hangs under the field, so a
-        // search always says what happened.
-        let status = (!viewer.search.query.trim().is_empty() && width < SEARCH_STATUS_INLINE)
-            .then(|| status_row(search_status(&viewer.search), scale));
+        // A status with no room in the field hangs under it, so a search
+        // always says what happened.
+        let status = status_line
+            .filter(|_| !parts.status)
+            .map(|line| status_row(line, scale));
         match (status, attach) {
             (None, _) => search,
             (Some(status), StatusAttach::Below) if !inert => {
@@ -1697,10 +2135,19 @@ fn status_row<'a>(status: String, scale: BarScale) -> Element<'a, Message> {
 }
 
 pub(crate) fn search_status(search: &crate::pdf::viewer::SearchState) -> String {
+    // Running Find again after a page edit: keep showing the match that
+    // was current until it is back.
+    if let Some((current, total)) = search.held_count() {
+        return crate::fl!("pdf-search-match", current = current, total = total);
+    }
     let total = search.matches.len();
     let current = search.current.map_or(0, |i| i + 1);
     if let Some((done, pages)) = search.ocr_scanning {
         if total == 0 {
+            if done == 0 {
+                // Still waiting for the first page's picture to be read.
+                return crate::fl!("pdf-searching");
+            }
             // "Searching page 3 of 12…": says which scanned page is being
             // read, so it is never taken for a match count like "3 of 12".
             return crate::fl!("pdf-searching-page", page = done, pages = pages);
@@ -1861,8 +2308,14 @@ mod layout_tests {
             let shown = fit_text(name, 12.5, room);
             let (start, end) = shown.split_once('…').unwrap();
             assert!(name.starts_with(start) && name.ends_with(end));
-            assert!(!start.is_empty() || name_width("D…ion.pdf", 12.5) > room);
-            assert!(end.ends_with("ion.pdf") && measure(&shown, 12.5, font) <= room);
+            // The first letter stays before the ending's letters do (the
+            // Checker found "…ort.pdf" hard to place); the ending
+            // keeps "ion.pdf" whenever the first letter fits with it.
+            assert!(!start.is_empty() || name_width("D…n.pdf", 12.5) > room);
+            assert!(end.ends_with("n.pdf") && measure(&shown, 12.5, font) <= room);
+            if name_width("D…ion.pdf", 12.5) <= room {
+                assert!(end.ends_with("ion.pdf"));
+            }
             if room >= 200. {
                 assert!(end.ends_with("Edition.pdf"));
             }
@@ -2032,6 +2485,112 @@ mod layout_tests {
             .fold((f32::INFINITY, 0_f32), |(l, h), &s| (l.min(s), h.max(s)));
         // The name and Search start on whole Retina pixels.
         assert!(high - low <= 0.75, "{at}: spaces {spaces:?}");
+    }
+
+    /// Zoom Out and Zoom In sit just before the name;
+    /// the space before them, from them to the name, from the name to
+    /// Search and from Search to the next tool are equal and generous. The
+    /// pair comes once, stays as the window widens, and is the first thing
+    /// to go when it narrows; without it the bar is exactly as before.
+    fn scale_name(scale: BarScale) -> &'static str {
+        match scale {
+            BarScale::Standard => "standard",
+            BarScale::Windowed => "windowed",
+        }
+    }
+
+    #[test]
+    fn zoom_pair_appears_once_with_four_equal_generous_spaces() {
+        let layout = Layout::standard();
+        let mut table = String::new();
+        for scale in [BarScale::Windowed, BarScale::Standard] {
+            for fullscreen in [false, true] {
+                for natural in [69., 129., 166., 240., 747.] {
+                    let mut first = None;
+                    for width in 380..=2400 {
+                        let width = width as f32;
+                        let plain =
+                            OrdinaryBar::fit(width, fullscreen, scale, natural, 69., &layout);
+                        let row = OrdinaryBar::fit_zoom(
+                            width, fullscreen, scale, natural, 69., &layout, true,
+                        );
+                        let at = format!(
+                            "{} full={fullscreen} {natural} at {width}",
+                            scale_name(scale)
+                        );
+                        if row.zoom == 0. {
+                            assert!(first.is_none(), "{at}: the pair went away after {first:?}");
+                            // Without the pair nothing else moves.
+                            for (a, b) in [
+                                (row.title_width, plain.title_width),
+                                (row.search_width, plain.search_width),
+                                (row.left_to_title, plain.left_to_title),
+                                (row.between, plain.between),
+                                (row.remaining, plain.remaining),
+                            ] {
+                                assert!((a - b).abs() < 0.001, "{at}: {a} vs {b}");
+                            }
+                            assert_eq!(row.hidden, plain.hidden, "{at}");
+                            continue;
+                        }
+                        first.get_or_insert(width);
+                        assert!(row.hidden.is_empty() && !row.compact, "{at}");
+                        let pair = Glyph::ZoomOut.width_at(scale)
+                            + Glyph::ZoomIn.width_at(scale)
+                            + 2. * row.gap;
+                        assert!((row.zoom - pair).abs() < 0.001, "{at}");
+                        // The name and Search keep their full widths.
+                        assert!(
+                            row.title_width >= plain.title_width.min(NAME_CAP) - 0.01,
+                            "{at}: name {} vs {}",
+                            row.title_width,
+                            plain.title_width
+                        );
+                        assert!(row.search_width >= SEARCH_CAP - 0.01, "{at}");
+                        let half = row.gap / 2.;
+                        let spaces = [
+                            half + row.before_zoom + half,
+                            half + row.left_to_title,
+                            row.between,
+                            row.remaining - row.between + half,
+                        ];
+                        let (low, high) = spaces
+                            .iter()
+                            .fold((f32::INFINITY, 0_f32), |(l, h), &s| (l.min(s), h.max(s)));
+                        assert!(high - low <= 0.75, "{at}: spaces {spaces:?}");
+                        assert!(low >= ZOOM_SPACE - 0.75, "{at}: spaces {spaces:?}");
+                        // Everything adds up to the window.
+                        let tools: f32 = layout
+                            .tools()
+                            .map(|item| item.glyph().width_at(scale) + row.gap)
+                            .sum();
+                        let more = (Glyph::More.width_at(scale) + row.gap)
+                            .max(scale.points(component::TOOL_WIDTH));
+                        let sum = row.leading
+                            + tools
+                            + row.before_zoom
+                            + row.zoom
+                            + row.left_to_title
+                            + row.title_width
+                            + row.search_width
+                            + row.remaining
+                            + more
+                            + row.trailing;
+                        assert!((sum - width).abs() < 0.01, "{at}: {sum}");
+                    }
+                    table.push_str(&format!(
+                        "{} full={fullscreen} name {natural}: pair from {first:?}\n",
+                        scale_name(scale)
+                    ));
+                    assert!(
+                        first.is_some(),
+                        "{} {natural}: never shown",
+                        scale_name(scale)
+                    );
+                }
+            }
+        }
+        println!("{table}");
     }
 
     #[test]
@@ -2276,6 +2835,8 @@ mod layout_tests {
             gap,
             tail,
             hidden: hidden.to_vec(),
+            before_zoom: 0.,
+            zoom: 0.,
             left_to_title,
             title_width,
             search_width,

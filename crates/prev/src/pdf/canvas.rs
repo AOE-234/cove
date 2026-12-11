@@ -20,6 +20,7 @@ use super::layout::{Area, visible_tiles};
 use super::markup::{self, Handle, Tool};
 use super::overlay::{self, Mapping};
 use super::viewer::{PdfMessage, PdfViewer, Zoom};
+use crate::ui::reading::find_marks;
 use prev_pdf::annotation::{FieldKind, Kind};
 
 const LINE_SCROLL_ZOOM: f32 = 1.1;
@@ -197,7 +198,7 @@ pub(crate) fn wheel_zoom_ready(
 /// leave an eraser stroke stuck active while hovering. In headless/unit/bin
 /// tests no `NSApplication` event loop is running, so we return true to let
 /// synthetic press/drag sequences run cleanly.
-fn left_mouse_button_down() -> bool {
+pub fn left_mouse_button_down() -> bool {
     #[cfg(target_os = "macos")]
     {
         if let Some(mtm) = objc2::MainThreadMarker::new() {
@@ -769,7 +770,12 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                     shell.capture_event();
                 }
             }
-            Event::Window(window::Event::RedrawRequested(_)) => {}
+            Event::Window(window::Event::RedrawRequested(now)) => {
+                // Keep drawing while the current match's focus settles.
+                if self.viewer.match_focusing(*now) {
+                    shell.request_redraw();
+                }
+            }
             _ => {}
         }
     }
@@ -976,6 +982,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
         }
 
         // Quads draw before images within a layer, so highlights need their own.
+        let mut slanted_selections: Vec<(usize, prev_pdf::geometry::Quad)> = Vec::new();
         renderer.with_layer(*viewport, |renderer| {
             for &(page, page_rect) in &pages {
                 let to_screen = |rect: prev_pdf::geometry::Rect| {
@@ -990,18 +997,64 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                         ),
                     )
                 };
-                for (rect, current) in viewer.page_matches(page) {
-                    let color = if current {
-                        Color::from_rgba8(255, 150, 0, 0.55)
-                    } else {
-                        Color::from_rgba8(255, 230, 0, 0.45)
+                // Find's marks: soft rounded tints, and the
+                // current match drawn last, in amber with a ring and glow
+                // that draw in as it becomes current.
+                let (current, others): (Vec<_>, Vec<_>) =
+                    viewer.page_matches(page).partition(|(_, current)| *current);
+                for (rect, _) in others {
+                    let (bounds, radius) = find_marks::mark(to_screen(rect));
+                    renderer.fill_quad(
+                        Quad {
+                            bounds,
+                            border: Border::default().rounded(radius),
+                            ..Quad::default()
+                        },
+                        Background::Color(find_marks::MATCH),
+                    );
+                }
+                let focus = find_marks::focus(
+                    viewer.search.focused_at,
+                    std::time::Instant::now(),
+                    crate::ui::motion::reduced(),
+                );
+                for (rect, _) in current {
+                    let (bounds, radius) = find_marks::mark(to_screen(rect));
+                    let reach = find_marks::FOCUS_REACH * (1.0 - focus);
+                    let faded = |color: Color| Color {
+                        a: color.a * focus,
+                        ..color
                     };
                     renderer.fill_quad(
                         Quad {
-                            bounds: to_screen(rect),
+                            bounds,
+                            border: Border::default().rounded(radius),
+                            shadow: Shadow {
+                                color: faded(find_marks::GLOW),
+                                offset: iced::Vector::ZERO,
+                                blur_radius: find_marks::GLOW_BLUR,
+                            },
                             ..Quad::default()
                         },
-                        Background::Color(color),
+                        Background::Color(find_marks::mix(
+                            find_marks::MATCH,
+                            find_marks::CURRENT,
+                            focus,
+                        )),
+                    );
+                    let (ring_rect, ring_radius) =
+                        find_marks::ring_bounds(bounds, radius, reach);
+                    renderer.fill_quad(
+                        Quad {
+                            bounds: ring_rect,
+                            border: Border {
+                                color: faded(find_marks::RING),
+                                width: find_marks::RING_WIDTH,
+                                radius: ring_radius.into(),
+                            },
+                            ..Quad::default()
+                        },
+                        Background::Color(Color::TRANSPARENT),
                     );
                 }
                 // An area an agent points at, outlined in the accent.
@@ -1062,27 +1115,28 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 if let (Some(selection), Some(text)) =
                     (viewer.page_selection(page), viewer.texts.get(&page))
                 {
-                    for rect in text.highlight(selection) {
-                        renderer.fill_quad(
-                            Quad {
-                                bounds: to_screen(rect),
-                                ..Quad::default()
-                            },
-                            Background::Color(selection_color),
-                        );
+                    for quad in text.highlight_quads(&selection) {
+                        let axis_aligned = ((quad.ul.y - quad.ur.y).abs() < 0.05
+                            && (quad.ul.x - quad.ll.x).abs() < 0.05)
+                            || ((quad.ul.x - quad.ur.x).abs() < 0.05
+                                && (quad.ul.y - quad.ll.y).abs() < 0.05);
+                        if axis_aligned {
+                            renderer.fill_quad(
+                                Quad {
+                                    bounds: to_screen(quad.bounds()),
+                                    ..Quad::default()
+                                },
+                                Background::Color(selection_color),
+                            );
+                        } else {
+                            slanted_selections.push((page, quad));
+                        }
                     }
                 }
             }
         });
 
-        if self.backdrop.is_some() {
-            return;
-        }
-        // Annotations being made or moved, and the selection, as vector
-        // geometry above everything else.
         use iced::advanced::graphics::geometry::Renderer as _;
-        let accent = crate::ui::Scheme::of(theme).primary;
-        let mut frame = iced::widget::canvas::Frame::new(renderer, viewport.size());
         let mapping_for = |page: usize| {
             let (_, page_rect) = pages.iter().find(|(visible, _)| *visible == page)?;
             Some(Mapping {
@@ -1090,6 +1144,35 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 scale: points_to_pixels,
             })
         };
+        if !slanted_selections.is_empty() {
+            let mut sel_frame = iced::widget::canvas::Frame::new(renderer, viewport.size());
+            for (page, quad) in slanted_selections {
+                if let Some(mapping) = mapping_for(page) {
+                    let path = iced::widget::canvas::Path::new(|b| {
+                        b.move_to(mapping.point(quad.ul));
+                        b.line_to(mapping.point(quad.ur));
+                        b.line_to(mapping.point(quad.lr));
+                        b.line_to(mapping.point(quad.ll));
+                        b.close();
+                    });
+                    sel_frame.fill(&path, selection_color);
+                }
+            }
+            let geometry = sel_frame.into_geometry();
+            renderer.with_layer(*viewport, |renderer| {
+                renderer.with_translation(iced::Vector::new(viewport.x, viewport.y), |renderer| {
+                    renderer.draw_geometry(geometry);
+                });
+            });
+        }
+
+        if self.backdrop.is_some() {
+            return;
+        }
+        // Annotations being made or moved, and the selection, as vector
+        // geometry above everything else.
+        let accent = crate::ui::Scheme::of(theme).primary;
+        let mut frame = iced::widget::canvas::Frame::new(renderer, viewport.size());
         for &(page, _) in &pages {
             if let Some((_, _, Some(survivor))) = viewer.circle_lift(page)
                 && let Some(mapping) = mapping_for(page)

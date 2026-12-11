@@ -3,7 +3,7 @@
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use mupdf::pdf::{PdfDocument, PdfObject};
 use mupdf::text_page::{TextBlockType, TextPageFlags};
@@ -13,15 +13,14 @@ use mupdf::{
 
 use crate::annotation::{Annotation, Field, Removed, StampContent};
 use crate::engine::{
-    Bitmap, CropBox, Document, Engine, Error, ExportOptions, Lifted, Link, LinkTarget, Metadata,
-    OutlineItem, PageDisplay, RemovedPage, Result,
+    Bitmap, CropBox, Document, Engine, Error, ExportOptions, KeptObjects, Lifted, Link, LinkTarget,
+    Metadata, OutlineItem, PageDisplay, RemovedPage, Result,
 };
 use crate::geometry::{PixelRect, Point, Quad, Rect, Size};
-use crate::text::{TextChar, TextLayout, TextLine};
+use crate::mupdf_visibility::Visibility;
+use crate::text::{Hit, TextChar, TextLayout, TextLine};
 use crate::worker::FileStamp;
 use crate::{mupdf_annotations, mupdf_pages};
-
-const MAX_SEARCH_HITS: u32 = 10_000;
 
 fn engine_error(error: mupdf::Error) -> Error {
     Error::Engine(error.to_string())
@@ -82,9 +81,18 @@ impl Engine for MupdfEngine {
 
 struct MupdfDocument {
     document: PdfDocument,
-    /// Set by redaction: the next save must rewrite the whole file, so the
-    /// removed content does not survive in an earlier revision.
+    /// Set by redaction and by removing a page: the next save must
+    /// rewrite the whole file, so the removed content does not survive in
+    /// an earlier revision.
     rewrite: bool,
+    /// The password the document was opened with, if it needed one.
+    password: Option<String>,
+    /// What the last save left out of the file, for the document read
+    /// back from it to carry.
+    left_out: Option<KeptObjects>,
+    /// What an earlier save left out, carried over from the document this
+    /// was read back from: put back before an undo that may need it.
+    carried: Option<KeptObjects>,
     /// The page and id of the annotation being dragged, and a copy of the
     /// page with it alone, which each step of the drag changes.
     draft: Option<(usize, String, PdfDocument)>,
@@ -95,8 +103,24 @@ impl MupdfDocument {
         Self {
             document,
             rewrite: false,
+            password: None,
+            left_out: None,
+            carried: None,
             draft: None,
         }
+    }
+
+    /// Puts back, of what an earlier save left out, what the
+    /// objects `roots` lead to, before an undo that brings them back; the
+    /// rest stays left out.
+    fn bring_back(&mut self, roots: &[i32]) -> Result<()> {
+        if let Some(kept) = self.carried.take() {
+            let rest = mupdf_pages::bring_back(&mut self.document, &kept, roots);
+            // Kept again whatever happened, for a later undo.
+            self.carried = Some(rest.as_ref().map_or(kept, Clone::clone));
+            rest?;
+        }
+        Ok(())
     }
 
     fn load_pdf_page(&self, index: usize) -> Result<mupdf::pdf::PdfPage> {
@@ -202,7 +226,7 @@ impl MupdfDocument {
         let text = page
             .to_text_page(TextPageFlags::empty())
             .map_err(engine_error)?;
-        let layout = text_layout(text, origin);
+        let layout = text_layout(text, origin, None);
         let lines: Vec<_> = layout
             .lines
             .iter()
@@ -263,7 +287,12 @@ impl Document for MupdfDocument {
     }
 
     fn authenticate(&mut self, password: &str) -> bool {
-        self.document.authenticate(password).unwrap_or(false)
+        let opened = self.document.authenticate(password).unwrap_or(false);
+        if opened {
+            // To open the copy a whole-file save is written from.
+            self.password = Some(password.to_owned());
+        }
+        opened
     }
 
     fn page_count(&self) -> Result<usize> {
@@ -371,11 +400,7 @@ impl Document for MupdfDocument {
         }
         let bounds = page.bounds().map_err(engine_error)?;
         let list = page.to_display_list(true).map_err(engine_error)?;
-        Ok(Arc::new(MupdfPage {
-            list,
-            bounds,
-            transparent: false,
-        }))
+        Ok(Arc::new(MupdfPage::new(list, bounds, false)))
     }
 
     fn annotations(&self, page: usize) -> Result<Vec<Annotation>> {
@@ -419,6 +444,23 @@ impl Document for MupdfDocument {
     }
 
     fn restore_annotation(&mut self, page: usize, removed: &Removed) -> Result<()> {
+        let objects: Vec<i32> = removed
+            .0
+            .entries
+            .iter()
+            .flatten()
+            .map(|entry| entry.object)
+            .collect();
+        self.bring_back(&objects)?;
+        // What a save left out and could not keep (past the limit, say) is
+        // gone: say so rather than put back a note that is not there.
+        for &object in &objects {
+            if !mupdf_pages::present(&self.document, object)? {
+                return Err(Error::Engine(
+                    "the deleted item wasn’t kept after saving and can’t be restored".into(),
+                ));
+            }
+        }
         {
             let mut pdf_page = self.load_pdf_page(page)?;
             mupdf_annotations::restore_annotation(&self.document, &mut pdf_page, removed)?;
@@ -449,21 +491,49 @@ impl Document for MupdfDocument {
 
     fn save(&mut self) -> Result<Vec<u8>> {
         let mut options = mupdf::pdf::PdfWriteOptions::default();
-        if self.rewrite {
-            options
-                .set_garbage_level(3)
-                .set_compress(true)
-                .set_encryption(mupdf::pdf::Encryption::Keep);
-        } else if self.document.can_be_saved_incrementally() {
+        // A signature covers the file's bytes as signed, so a signed
+        // document is appended to, as long as nothing was taken out of it
+        // and it can be.
+        let append = !self.rewrite
+            && self.document.can_be_saved_incrementally()
+            && mupdf_pages::is_signed(&self.document)?;
+        if append {
+            // Nothing is left out of an appended save, but what an earlier
+            // whole save left out is still not in the document: it goes on
+            // to the document read back, for undo.
+            self.left_out = self.carried.clone();
             options.set_incremental(true);
-        } else {
-            options.set_garbage_level(1);
+            let mut bytes = Vec::new();
+            self.document
+                .write_to_with_options(&mut bytes, options)
+                .map_err(engine_error)?;
+            return Ok(bytes);
         }
-        let mut bytes = Vec::new();
-        self.document
-            .write_to_with_options(&mut bytes, options)
-            .map_err(engine_error)?;
-        Ok(bytes)
+        // Whole, from a copy, with only what the document still uses: no
+        // earlier revision with a grade typed over or a note deleted
+        //, and pages no longer in the document cut loose. Objects keep their numbers (no renumbering above level
+        // 1), so the edits that can be undone still name the right ones
+        // once Cove carries on from the file written; what is left out
+        // stays in memory for undo.
+        self.left_out = mupdf_pages::left_out(&self.document, self.carried.as_ref())?;
+        options
+            .set_garbage_level(1)
+            .set_compress(true)
+            .set_encryption(mupdf::pdf::Encryption::Keep);
+        mupdf_pages::write_clean(&self.document, options, true, self.password.as_deref())
+    }
+
+    fn left_out(&mut self) -> Option<KeptObjects> {
+        self.left_out.take()
+    }
+
+    fn carry(&mut self, kept: KeptObjects) -> Result<()> {
+        // Only with their numbers held: otherwise a new note could take
+        // one, and an undo put back the wrong thing. Without them, an
+        // undo that needs them says it cannot.
+        mupdf_pages::reserve(&mut self.document, &kept)?;
+        self.carried = Some(kept);
+        Ok(())
     }
 
     fn rotate_page(&mut self, page: usize, quarter_turns: i32) -> Result<()> {
@@ -471,10 +541,19 @@ impl Document for MupdfDocument {
     }
 
     fn remove_page(&mut self, page: usize) -> Result<RemovedPage> {
-        mupdf_pages::remove_page(&mut self.document, page)
+        let removed = mupdf_pages::remove_page(&mut self.document, page)?;
+        // Like redaction: what the page held, its form fields and grades
+        // among it, must not survive in an earlier revision of the file
+        // or as objects nothing leads to.
+        self.rewrite = true;
+        Ok(removed)
     }
 
     fn restore_page(&mut self, at: usize, removed: &RemovedPage) -> Result<()> {
+        let mut objects = vec![removed.object];
+        objects.extend(removed.kept.0.iter().map(|object| object.number));
+        objects.extend(removed.fields.iter().map(|field| field.object));
+        self.bring_back(&objects)?;
         mupdf_pages::restore_page(&mut self.document, at, removed)
     }
 
@@ -567,11 +646,7 @@ fn page_display(document: &PdfDocument, transparent: bool) -> Result<Arc<dyn Pag
     let page = document.load_page(0).map_err(engine_error)?;
     let bounds = page.bounds().map_err(engine_error)?;
     let list = page.to_display_list(true).map_err(engine_error)?;
-    Ok(Arc::new(MupdfPage {
-        list,
-        bounds,
-        transparent,
-    }))
+    Ok(Arc::new(MupdfPage::new(list, bounds, transparent)))
 }
 
 struct MupdfPage {
@@ -579,6 +654,40 @@ struct MupdfPage {
     bounds: mupdf::Rect,
     /// Renders on a transparent background instead of white paper.
     transparent: bool,
+    /// The text a reader can see, worked out once (see `visible_text`).
+    text: OnceLock<std::result::Result<Arc<TextLayout>, String>>,
+}
+
+impl MupdfPage {
+    fn new(list: DisplayList, bounds: mupdf::Rect, transparent: bool) -> Self {
+        MupdfPage {
+            list,
+            bounds,
+            transparent,
+            text: OnceLock::new(),
+        }
+    }
+
+    /// The page's text in reading order, leaving out letters nobody can see
+    /// (covered over, clipped away, transparent, or the colour beneath
+    /// them), so Find and selection only meet text that is on show.
+    fn visible_text(&self) -> Result<Arc<TextLayout>> {
+        self.text
+            .get_or_init(|| {
+                let page = self
+                    .list
+                    .to_text_page(TextPageFlags::empty())
+                    .map_err(|error| error.to_string())?;
+                let visibility = Visibility::of(&self.list, !self.transparent);
+                Ok(Arc::new(text_layout(
+                    page,
+                    self.bounds,
+                    visibility.as_ref(),
+                )))
+            })
+            .clone()
+            .map_err(Error::Engine)
+    }
 }
 
 fn offset_rect(rect: mupdf::Rect, origin: mupdf::Rect) -> Rect {
@@ -638,25 +747,15 @@ impl PageDisplay for MupdfPage {
     }
 
     fn text(&self) -> Result<TextLayout> {
-        let page = self
-            .list
-            .to_text_page(TextPageFlags::empty())
-            .map_err(engine_error)?;
-        Ok(text_layout(page, self.bounds))
+        Ok(TextLayout::clone(&*self.visible_text()?))
     }
 
-    fn search(&self, needle: &str) -> Result<Vec<Quad>> {
-        if needle.trim().is_empty() {
-            return Ok(Vec::new());
-        }
-        let hits = self
-            .list
-            .search(needle, MAX_SEARCH_HITS)
-            .map_err(engine_error)?;
-        Ok(hits
-            .iter()
-            .map(|quad| offset_quad(quad.clone(), &self.bounds))
-            .collect())
+    fn search(&self, needle: &str) -> Result<Vec<Hit>> {
+        Ok(self.visible_text()?.search(needle))
+    }
+
+    fn needs_reading(&self) -> Result<bool> {
+        Ok(self.visible_text()?.needs_reading())
     }
 }
 
@@ -704,15 +803,26 @@ fn contents_label(link: Rect, lines: &[(Rect, String)]) -> Option<(f32, String)>
         .then(|| (y, title.to_owned()))
 }
 
-fn text_layout(page: mupdf::TextPage, bounds: mupdf::Rect) -> TextLayout {
+fn text_layout(
+    page: mupdf::TextPage,
+    bounds: mupdf::Rect,
+    visibility: Option<&Visibility>,
+) -> TextLayout {
     let mut lines = Vec::new();
     for block in page
         .blocks()
         .filter(|block| block.r#type() == TextBlockType::Text)
     {
         for line in block.lines() {
+            // A space shows nothing either way, so it is never dropped:
+            // dropping one would only split a phrase in two.
             let chars: Vec<TextChar> = line
                 .chars()
+                .filter(|char| {
+                    char.char().is_some_and(char::is_whitespace)
+                        || visibility
+                            .is_none_or(|visibility| !visibility.hides(char.origin(), &char.quad()))
+                })
                 .filter_map(|char| {
                     Some(TextChar {
                         character: char.char()?,
@@ -720,16 +830,45 @@ fn text_layout(page: mupdf::TextPage, bounds: mupdf::Rect) -> TextLayout {
                     })
                 })
                 .collect();
-            if !chars.is_empty() {
-                lines.push(TextLine {
-                    bounds: offset_rect(line.bounds(), bounds),
-                    chars,
-                });
-            }
+            // With letters hidden, the line is only as wide as what shows.
+            let shown = chars
+                .iter()
+                .filter(|char| !char.character.is_whitespace())
+                .map(|char| char.quad.bounds())
+                .reduce(|a, b| a.union(&b));
+            let Some(shown) = shown else {
+                continue;
+            };
+            let whole = chars.len() == line.chars().count();
+            lines.push(TextLine {
+                bounds: if whole {
+                    offset_rect(line.bounds(), bounds)
+                } else {
+                    shown
+                },
+                chars,
+            });
         }
     }
     let mut layout = TextLayout { lines };
+    // Put the words in order as they read, left to right: a page turned
+    // on its side (or text set sideways) is ordered as if turned level,
+    // then turned back, so its words come in the same order, and Find
+    // counts them the same way, however the page is turned.
+    let size = Size::new(bounds.x1 - bounds.x0, bounds.y1 - bounds.y0);
+    let turns = layout.quarter_turns_to_level();
+    if turns == 0 {
+        layout.normalize_reading_order();
+        return layout;
+    }
+    let level = if turns % 2 == 1 {
+        Size::new(size.height, size.width)
+    } else {
+        size
+    };
+    layout.turn(size, turns);
     layout.normalize_reading_order();
+    layout.turn(level, 4 - turns);
     layout
 }
 
@@ -911,5 +1050,137 @@ BT /F1 8 Tf 298 704 Td (+) Tj ET";
             !got.contains("Diagram"),
             "selection leaked into diagram: {got:?}"
         );
+    }
+
+    #[test]
+    fn diagram_pdf_selection_stays_on_dragged_label_without_axis_or_box_jumps() {
+        // Real PDF stream with a 90° vertical axis label spanning y = 260..460,
+        // scattered pathway labels, and interleaved left/right diagram boxes.
+        // Page height is 792, so PDF y maps to layout y ≈ 792 - pdf_y.
+        let stream = "\
+BT /F1 10 Tf 0 1 -1 0 40 330 Tm (Concentration) Tj ET
+BT /F1 10 Tf 100 500 Td (Glucose) Tj ET
+BT /F1 10 Tf 360 504 Td (Pyruvate) Tj ET
+BT /F1 10 Tf 100 420 Td (Left box one) Tj ET
+BT /F1 10 Tf 320 414 Td (Right box one) Tj ET
+BT /F1 10 Tf 100 404 Td (Left box two) Tj ET
+BT /F1 10 Tf 320 398 Td (Right box two) Tj ET";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("diagram.pdf");
+        std::fs::write(&path, pdf_with_stream(stream)).unwrap();
+
+        let doc = MupdfEngine.open(&path).unwrap();
+        let text = doc.display(0).unwrap().text().unwrap();
+
+        let glucose = text
+            .lines
+            .iter()
+            .find(|l| l.chars.iter().map(|c| c.character).collect::<String>() == "Glucose")
+            .expect("Glucose line");
+        // Drag across Glucose while drifting 2 pt above its top edge (into Pyruvate & axis y-band).
+        let sel = text
+            .select(
+                Point::new(glucose.bounds.x0 + 1.0, glucose.bounds.center().y),
+                Point::new(glucose.bounds.x1 + 12.0, glucose.bounds.y0 - 2.0),
+            )
+            .unwrap();
+        assert_eq!(text.text(&sel), "Glucose");
+
+        let left1 = text
+            .lines
+            .iter()
+            .find(|l| l.chars.iter().map(|c| c.character).collect::<String>() == "Left box one")
+            .expect("Left box one");
+        let left2 = text
+            .lines
+            .iter()
+            .find(|l| l.chars.iter().map(|c| c.character).collect::<String>() == "Left box two")
+            .expect("Left box two");
+        let box_sel = text
+            .select(
+                Point::new(left1.bounds.x0 + 1.0, left1.bounds.center().y),
+                Point::new(left2.bounds.x1 + 2.0, left2.bounds.center().y),
+            )
+            .unwrap();
+        assert_eq!(text.text(&box_sel), "Left box one\nLeft box two");
+    }
+}
+
+/// A check to run by hand on real PDFs: lists, page by page, the letters
+/// Find and selection now leave out as unseen, and why, so a person can
+/// compare them with the pages. Give one file in `COVE_HIDDEN_PDF` or a
+/// file of paths, one per line, in `COVE_HIDDEN_LIST`:
+///
+/// `COVE_HIDDEN_PDF=/path/file.pdf cargo test -p prev-pdf --lib hidden_text_report -- --ignored --nocapture`
+#[cfg(test)]
+mod hidden_text_report {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn hidden_text_report() {
+        let paths: Vec<String> = match std::env::var("COVE_HIDDEN_LIST") {
+            Ok(list) => std::fs::read_to_string(list)
+                .unwrap()
+                .lines()
+                .map(String::from)
+                .collect(),
+            Err(_) => {
+                vec![std::env::var("COVE_HIDDEN_PDF").expect("COVE_HIDDEN_PDF or COVE_HIDDEN_LIST")]
+            }
+        };
+        for path in paths {
+            let Ok(document) = PdfDocument::open(path.as_str()) else {
+                println!("cannot open {path}");
+                continue;
+            };
+            let mut pages = 0;
+            for index in 0..document.page_count().unwrap_or(0) {
+                let Ok(page) = document.load_page(index) else {
+                    continue;
+                };
+                let Ok(list) = page.to_display_list(true) else {
+                    continue;
+                };
+                let Ok(text) = list.to_text_page(TextPageFlags::empty()) else {
+                    continue;
+                };
+                let Some(visibility) = Visibility::of(&list, true) else {
+                    continue;
+                };
+                let mut shown = false;
+                for block in text.blocks() {
+                    for line in block.lines() {
+                        let hidden: Vec<_> = line
+                            .chars()
+                            .filter(|ch| visibility.hides(ch.origin(), &ch.quad()))
+                            .collect();
+                        let letters: String = hidden.iter().filter_map(|ch| ch.char()).collect();
+                        if letters.trim().is_empty() {
+                            continue;
+                        }
+                        if !shown {
+                            println!("{path}, page {}:", index + 1);
+                            shown = true;
+                            pages += 1;
+                        }
+                        let why = hidden
+                            .first()
+                            .and_then(|ch| visibility.reason(ch.origin(), &ch.quad()));
+                        let at = line.bounds();
+                        println!(
+                            "   at ({:.0}, {:.0}), {}: {}",
+                            at.x0,
+                            at.y0,
+                            why.unwrap_or("?"),
+                            letters.chars().take(100).collect::<String>()
+                        );
+                    }
+                }
+            }
+            if pages > 0 {
+                println!("{path}: {pages} pages with unseen letters");
+            }
+        }
     }
 }

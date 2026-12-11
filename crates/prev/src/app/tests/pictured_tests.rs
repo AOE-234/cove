@@ -432,7 +432,7 @@ fn reopened_nonzero_page_resolves_first_draw_without_false_toast() {
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] >>".to_vec()
     }));
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().canonicalize().unwrap().join("study-guide.pdf");
+    let path = dir.path().canonicalize().unwrap().join("trail-guide.pdf");
     std::fs::write(&path, crate::app::save_tests::fixture::assemble_pdf(&objects)).unwrap();
     let (mut p, k) = listing(&path);
     let s = Snapshot {

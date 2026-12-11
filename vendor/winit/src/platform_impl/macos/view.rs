@@ -156,6 +156,14 @@ pub struct ViewState {
     /// Transparent `NSView` punch-outs that keep interactive controls and below-bar space
     /// non-draggable while letting WindowServer move the window from empty bar space.
     no_drag_views: RefCell<Vec<Retained<WinitNoDragView>>>,
+    /// Punch-outs waiting for the mouse button to come up. A click that
+    /// changes the top bar (a tab switch) must not remove the view its press
+    /// went to before its release: AppKit sends the release to that view,
+    /// and a removed view has no superview to hand it on to.
+    no_drag_held: RefCell<Option<(bool, Vec<[i32; 4]>)>>,
+    /// Punch-outs taken out of the view at the last rebuild, kept alive until
+    /// the next so none is freed while an event it handed on is under way.
+    no_drag_retired: RefCell<Vec<Retained<WinitNoDragView>>>,
 }
 
 thread_local! {
@@ -804,6 +812,7 @@ declare_class!(
             } else {
                 self.mouse_click(event, ElementState::Released);
             }
+            self.release_held_no_drag(event);
         }
 
         #[method(rightMouseDown:)]
@@ -818,6 +827,7 @@ declare_class!(
             trace_scope!("rightMouseUp:");
             self.mouse_motion(event);
             self.mouse_click(event, ElementState::Released);
+            self.release_held_no_drag(event);
         }
 
         #[method(otherMouseDown:)]
@@ -839,6 +849,7 @@ declare_class!(
             trace_scope!("otherMouseUp:");
             self.mouse_motion(event);
             self.mouse_click(event, ElementState::Released);
+            self.release_held_no_drag(event);
         }
 
         // No tracing on these because that would be overly verbose
@@ -1149,6 +1160,8 @@ impl WinitView {
             option_as_alt: Cell::new(option_as_alt),
             no_drag_signature: RefCell::new(None),
             no_drag_views: RefCell::new(Vec::new()),
+            no_drag_held: RefCell::new(None),
+            no_drag_retired: RefCell::new(Vec::new()),
         });
         let this: Retained<Self> = unsafe { msg_send_id![super(this), init] };
 
@@ -1391,14 +1404,47 @@ impl WinitView {
 
         let sig = (effective_draggable, quantized);
         if self.ivars().no_drag_signature.borrow().as_ref() == Some(&sig) {
+            *self.ivars().no_drag_held.borrow_mut() = None;
             return;
         }
+        // A button is down: its release goes to the view its press went to,
+        // which must still be in place to hand it on. Rebuild once it is up.
+        if unsafe { NSEvent::pressedMouseButtons() } != 0 {
+            *self.ivars().no_drag_held.borrow_mut() = Some(sig);
+            return;
+        }
+        *self.ivars().no_drag_held.borrow_mut() = None;
+        self.rebuild_no_drag(sig);
+    }
 
+    /// A mouse button has come up: punch-outs held back while it was down
+    /// go in now, unless another button is still down.
+    fn release_held_no_drag(&self, event: &NSEvent) {
+        let button = unsafe { event.buttonNumber() };
+        let this = if (0..usize::BITS as isize).contains(&button) {
+            1usize << button
+        } else {
+            0
+        };
+        if unsafe { NSEvent::pressedMouseButtons() } & !this != 0 {
+            return;
+        }
+        let held = self.ivars().no_drag_held.borrow_mut().take();
+        if let Some(sig) = held {
+            self.rebuild_no_drag(sig);
+        }
+    }
+
+    fn rebuild_no_drag(&self, sig: (bool, Vec<[i32; 4]>)) {
         let mtm = MainThreadMarker::from(self);
         let mut views = self.ivars().no_drag_views.borrow_mut();
+        let mut retired = self.ivars().no_drag_retired.borrow_mut();
+        retired.clear();
         for old in views.drain(..) {
             unsafe { old.removeFromSuperview() };
+            retired.push(old);
         }
+        drop(retired);
         for &[x, y, w, h] in &sig.1 {
             let rect = NSRect::new(
                 NSPoint::new(f64::from(x), f64::from(y)),

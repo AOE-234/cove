@@ -3485,8 +3485,6 @@ dependencies = [
 [[package]]
 name = "mupdf"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "185fb74927a40c569b7152c01c73f4c0206059b8b3d37c7eb007cc3f63453b64"
 dependencies = [
  "bitflags 2.13.2",
  "font-kit",
@@ -3499,8 +3497,6 @@ dependencies = [
 [[package]]
 name = "mupdf-sys"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c20755e9694e43da4ce8ee2e0211d63883cccd68d314ea4d518c031efee7d8e"
 dependencies = [
  "bindgen",
  "cc",
@@ -4479,8 +4475,10 @@ dependencies = [
  "futures-channel",
  "image",
  "mupdf",
+ "mupdf-sys",
  "roxmltree 0.20.0",
  "tempfile",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -4505,6 +4503,8 @@ dependencies = [
 name = "prev-store"
 version = "2.4.2"
 dependencies = [
+ "objc2 0.6.4",
+ "objc2-foundation 0.3.2",
  "prev-store",
  "serde",
  "tempfile",

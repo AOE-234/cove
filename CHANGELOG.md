@@ -2,6 +2,34 @@
 
 All notable changes to **Cove** are listed here. Cove is built on [prev](https://github.com/scrambletoolsllc/prev) (v2.4.2) and [MuPDF](https://mupdf.com).
 
+## 0.13.0 (2026-12-11)
+
+### Tabs & Window Dragging
+- **Reorder tabs and open new windows.** Drag a tab along the bar to move it. Pull it away to open a new window. A preview under the pointer shows where it will land.
+- **Join windows.** Drag a tab or a whole window onto a compatible tab bar. A gap shows where the tabs will go. PDF windows group together, while Markdown, photos and SVGs share a separate group. Drop a single eligible PDF onto another PDF’s page to choose **Add to This PDF** or **Open in New Tab**. A saved photo offers only **Add to This PDF**.
+- **Merge All Windows.** Choose **Window → Merge All Windows** to gather compatible windows into tabs and keep the active window in front.
+- **Smoother dragging.** Cove redraws the windows involved in a drag and stacks the drop targets in narrow windows. Hidden windows no longer catch drops.
+
+### Smarter Find & Readable Highlights
+- **Start on the current page.** A new PDF search checks the page you’re reading, then looks ahead. If it finds nothing there, it goes back to the nearest earlier page with a match.
+- **Find more of the text you can see.** Find filters out more hidden text and handles words split across lines. When embedded fonts are unreadable, Cove uses macOS text recognition in the background. A `+` beside the count means the search is still running.
+- **Spot the current match.** A coral highlight with an outer ring marks the current result. Other matches appear in honey yellow. Tighter highlights reduce overlap with nearby letters.
+- **Step through matches.** PDF and Markdown search bars make room for Previous and Next arrows alongside longer match counts. In narrow windows the search panel opens below the tabs.
+
+### Diagram Text Selection
+- **Select diagram labels.** Small movements above or below a label are less likely to jump to another part of the figure. Cove groups nearby lines in callouts and follows the angle of slanted labels, including in Slideshow.
+
+### Safer PDF Saving, Forms, Undo & Trash
+- **Saving PDFs.** Cove rewrites unsigned PDFs to remove earlier versions of edited notes, grades and deleted marks from the saved file. Cove appends ordinary edits to digitally signed PDFs when possible. Removing pages, applying redactions or saving a file that requires a full rewrite can invalidate digital signatures.
+- **Forms and Undo.** Undo restores the data needed for the item or page you bring back. Combining pages gives duplicate form fields separate names so they can keep different values. Cove also handles missing entries in iPad PDFs and form field lists.
+- **Move to Trash.** Move files to the Trash directly from the Start screen or **File → Move to Trash**, with a confirmation prompt (cancellable with `Escape`), automatic saving of pending edits before moving, a clear warning on unsaved photo markup, and protection against deleting a file another app replaced.
+- **Locked files.** If Finder has locked a PDF, Cove suggests exporting a copy to keep your edits. For photos and Markdown files, Cove asks you to unlock the file in Finder and save again. Saving one photo leaves any warnings for other photos in place.
+
+### Layout, Dialogs, Start Screen & Polish
+- **Tight Fit Width and wide-window zoom buttons.** **Fit Width** uses tight 4 pt margins with balanced centering between the sidebar (or window edge) and the scroll bar's resting track, whether the sidebar is open or closed. Wide windows display **Zoom Out** and **Zoom In** (or Markdown text-size controls) right before the file name with equal spacing across every format.
+- **Improved dialogs.** The save-failure close prompt and **Export Options** sheet now sit cleanly below the 54 pt top bar with even margins, centered alert text, and full-height single-line pill buttons down to Cove's smallest window size.
+- **Start and everyday fixes.** Recent files load when Start opens. Selected rows have clearer outlines, and `Escape` dismisses the Clear Recents prompt. In Markdown, Save is available when edits are pending and no save is running. Undo and Redo follow the edit history.
+
 ## 0.12.1 (2026-12-08)
 
 *`v0.12.0` was tagged without a download after a test-timing failure in GitHub Actions; `0.12.1` is the first downloadable `0.12` release and includes all `0.12` changes.*

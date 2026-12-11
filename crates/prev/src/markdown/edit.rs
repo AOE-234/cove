@@ -69,6 +69,9 @@ pub struct EditState {
     pub discarded_for_close: bool,
     /// True when the last save attempt failed or hit an external replacement conflict.
     pub last_save_failed: bool,
+    /// The notice a failed save showed, taken down when a later save
+    /// succeeds while it still shows.
+    pub save_failed_notice: Option<String>,
     /// Simple undo/redo snapshots for Source edits (supports ⌘Z, ⇧⌘Z, ⌘Y).
     undo_stack: Vec<String>,
     redo_stack: Vec<String>,
@@ -91,6 +94,7 @@ impl Default for EditState {
             finish_leave_after_save: false,
             discarded_for_close: false,
             last_save_failed: false,
+            save_failed_notice: None,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
         }
@@ -208,6 +212,11 @@ pub fn atomic_save_markdown(
         },
         Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
             SaveOutcome::ExternalConflict
+        }
+        // A file locked in Finder. ⌘S tries again, so
+        // unlocking it is the way on.
+        Err(err) if crate::saving::refused_as_locked(path, &err) => {
+            SaveOutcome::Failed(crate::fl!("markdown-save-failed-locked"))
         }
         Err(err) => SaveOutcome::Failed(err.to_string()),
     }

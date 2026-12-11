@@ -20,13 +20,13 @@ fn search_fixture() -> App {
     let mut app = App::open_pdf("wishes.pdf", |path| numbered_packet(path, &[(612, 792); 3]));
     app.frame(TITLE_BAR, Size::new(1200., 700.), false);
     app.tell_pdf(PdfMessage::SearchChanged("alpha".into()));
-    let target = Rect::new(46., 185., 99., 200.).into();
+    let target = prev_pdf::text::Hit::from(Rect::new(46., 185., 99., 200.));
     for page in [0, 1, 2] {
         app.tell_pdf(PdfMessage::SearchEvent(
             1,
             SearchEvent::Matches {
                 page,
-                quads: vec![target],
+                hits: vec![target.clone()],
             },
         ));
     }
@@ -394,4 +394,69 @@ fn markdown_and_photo_popovers_dismiss_on_actions_and_tips_escape() {
 
     md.shortcut(Action::Contents);
     md.shortcut(Action::HideSidebar);
+}
+
+/// Typing into an open Markdown file makes File > Save available,
+/// and choosing it writes the typing into the file; Edit > Undo and Redo
+/// are available whenever they would act.
+#[cfg(target_os = "macos")]
+#[test]
+fn file_save_undo_and_redo_are_available_for_markdown_typing() {
+    let mut md = App::open("Typed.md", |path| {
+        std::fs::write(path, "# Notes\n\nBody.\n").unwrap()
+    });
+    let doc = md.doc();
+    let path = md.prev.markdown_mut(doc).unwrap().path().to_path_buf();
+    assert!(!md.prev.menu_state().save, "nothing typed, nothing to save");
+    md.deliver(vec![Message::Markdown(
+        doc,
+        prev::markdown::Message::ToggleEdit,
+    )]);
+    md.deliver(vec![Message::Markdown(
+        doc,
+        prev::markdown::Message::EditAction(iced::widget::text_editor::Action::Edit(
+            iced::widget::text_editor::Edit::Insert('!'),
+        )),
+    )]);
+    assert!(md.prev.markdown_mut(doc).unwrap().has_unsaved_edits());
+    let state = md.prev.menu_state();
+    assert!(state.save, "File > Save is greyed out with unsaved typing");
+    assert!(state.enabled_for("save"));
+    assert!(state.undo, "Edit > Undo is greyed out with typing to undo");
+    assert!(!state.redo, "nothing undone yet, nothing to redo");
+
+    // Edit > Undo takes the typing back, and Redo is then available.
+    md.deliver(vec![Message::External(External::Menu(Action::Undo))]);
+    assert!(!md.prev.markdown_mut(doc).unwrap().has_unsaved_edits());
+    let state = md.prev.menu_state();
+    assert!(state.redo, "Edit > Redo is greyed out after an undo");
+    assert!(state.enabled_for("redo"));
+    assert!(!state.undo && !state.save);
+    md.deliver(vec![Message::External(External::Menu(Action::Redo))]);
+    assert!(md.prev.markdown_mut(doc).unwrap().has_unsaved_edits());
+    assert!(md.prev.menu_state().undo && !md.prev.menu_state().redo);
+
+    // The save runs on as iced's runtime runs it: off the window, then
+    // back with its outcome.
+    md.held = Some(Held::new());
+    md.deliver(vec![Message::External(External::Menu(Action::Save))]);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while md.prev.markdown_mut(doc).unwrap().has_unsaved_edits()
+        && std::time::Instant::now() < deadline
+    {
+        let held = md.held.as_mut().unwrap();
+        held.pool.run_until_stalled();
+        let mut back = Vec::new();
+        while let Ok(action) = held.receiver.try_recv() {
+            if let iced_runtime::Action::Output(message) = action {
+                back.push(message);
+            }
+        }
+        md.deliver(back);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains('!') && text.contains("# Notes"), "{text:?}");
+    assert!(!md.prev.markdown_mut(doc).unwrap().has_unsaved_edits());
+    assert!(!md.prev.menu_state().save, "saved, so nothing left to save");
 }

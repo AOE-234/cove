@@ -482,7 +482,7 @@ fn rename_then_close_closes_without_prompt_and_keeps_file_correct() {
 
 #[test]
 fn rename_then_share_targets_new_path_with_grade_and_preserves_stale_latch() {
-    let (_dir, old) = pdf_in_folder("student.pdf", "Homework 4");
+    let (_dir, old) = pdf_in_folder("student.pdf", "Document 4");
     let new = old.with_file_name("Maya_A_minus.pdf");
     let mut driver = Driver::new();
     let id = driver.open(&old);
@@ -526,7 +526,7 @@ fn rename_then_share_targets_new_path_with_grade_and_preserves_stale_latch() {
     assert!(driver.run_until(AMPLE, |d| d.prev.share_wait.is_none()));
     assert_eq!(prev::share_macos::take_settled(), Some(true));
     assert!(!old.exists());
-    verify_pdf_on_disk(&new, "Homework 4");
+    verify_pdf_on_disk(&new, "Document 4");
     assert_eq!(field_on_disk(&new, "name").value, "A- 92");
     assert_eq!(notes_on_disk(&new), ["Checked"]);
 

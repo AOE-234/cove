@@ -46,6 +46,8 @@ mod reading_places;
 mod rename_tests;
 #[cfg(all(test, unix))]
 mod save_tests;
+#[cfg(all(test, unix))]
+mod form_fields_tests;
 #[cfg(all(test, target_os = "macos"))]
 mod real_folder_tests;
 mod settings_view;
@@ -53,12 +55,18 @@ mod settings_view;
 mod share_reorder;
 #[path = "ui/tab_keep.rs"]
 mod tab_keep;
+mod tab_move;
+mod window_drop;
+mod window_motion;
+mod drag_preview;
 mod tab_open;
 #[path = "ui/tabs.rs"]
 mod tabs;
 use tab_open::OpenFrom;
 mod start;
 mod tools;
+#[cfg(target_os = "macos")]
+mod trash;
 
 // Iced's render-result filter runs before update, without access to Prev.
 // Only a document drawn in a live window can scope a paced redraw.
@@ -98,6 +106,26 @@ fn app_id() -> String {
     }
 }
 
+/// Whether `key` is ⌘⌫ (or ⌘ Delete) or ⌘A: the Start list's own keys
+///.
+#[cfg(target_os = "macos")]
+fn start_list_key(key: &Key, modifiers: Modifiers) -> bool {
+    modifiers.command()
+        && !modifiers.shift()
+        && !modifiers.alt()
+        && !modifiers.control()
+        && match key.as_ref() {
+            Key::Named(keyboard::key::Named::Backspace | keyboard::key::Named::Delete) => true,
+            Key::Character(character) => character.eq_ignore_ascii_case("a"),
+            _ => false,
+        }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn start_list_key(_key: &Key, _modifiers: Modifiers) -> bool {
+    false
+}
+
 /// The tab in `windows` showing the file at `path`, if any:
 /// as its document, as its in-flight rename destination, or among its images.
 fn showing(windows: &BTreeMap<window::Id, Window>, path: &Path) -> Option<DocId> {
@@ -109,13 +137,28 @@ fn showing_with_rename_match(
     path: &Path,
     rename_matches: impl Fn(&Path) -> bool,
 ) -> Option<DocId> {
-    let same = |shown: &Path| {
+    tabs_showing(windows, path, rename_matches).next()
+}
+
+/// Every tab in `windows` showing the file at `path`, as [`showing`]
+/// finds them: Move to Trash closes them all.
+#[cfg(target_os = "macos")]
+fn all_showing(windows: &BTreeMap<window::Id, Window>, path: &Path) -> Vec<DocId> {
+    tabs_showing(windows, path, |target| target == path).collect()
+}
+
+fn tabs_showing<'a>(
+    windows: &'a BTreeMap<window::Id, Window>,
+    path: &'a Path,
+    rename_matches: impl Fn(&Path) -> bool + 'a,
+) -> impl Iterator<Item = DocId> + 'a {
+    let same = move |shown: &Path| {
         shown == path || prev_store::paths::canonical(shown) == prev_store::paths::canonical(path)
     };
     windows
         .values()
         .flat_map(|window| &window.tabs)
-        .find_map(|tab| match &tab.content {
+        .filter_map(move |tab| match &tab.content {
             Content::Document(document) => {
                 let matches = if let Some(images) = &document.images {
                     images.opened_paths().any(same)
@@ -196,6 +239,30 @@ pub struct Prev {
     place_ticket: u64,
     open_batches: BTreeMap<u64, tab_open::Batch>,
     open_batch_id: u64,
+    /// How far tabs moved into a window that has yet to open were
+    /// scrolled, put back once it has.
+    carried: BTreeMap<DocId, tab_move::Carry>,
+    /// The picture of a carried tab's window under the pointer.
+    drag_preview: Option<drag_preview::DragPreview>,
+    /// A Cove window, or a tab pulled out of one, dragged toward another
+    /// window's pages.
+    window_drop: Option<window_drop::WindowDrop>,
+    /// The window whose own tab, pulled out of its row, is over its page,
+    /// which shows the Open in New Window card.
+    new_window_card: Option<window::Id>,
+    /// The Open in New Tab card a dragged window brings up over another
+    /// Markdown, photo or drawing window's page.
+    join_card: Option<window_drop::JoinCard>,
+    /// A picture of the window moved by its top bar, to fly into the tab it
+    /// becomes.
+    window_drop_picture: Option<(window::Id, drag_preview::Thumbnail)>,
+    /// Windows fading or gliding and pictures flying, a step each frame
+    ///; how strongly each window Cove faded shows; and whether
+    /// frames are coming.
+    motions: Vec<window_motion::Motion>,
+    window_alphas: BTreeMap<window::Id, f64>,
+    motion_ticking: bool,
+    preview_ticket: u64,
     /// The tab that started the drag under way, told how it ends.
     drag_origin: Option<DocId>,
     #[cfg(target_os = "macos")]
@@ -208,6 +275,9 @@ pub struct Prev {
     /// window's sidebar: among a document's pages, or with an image
     /// window's images.
     control: bool,
+    /// The modifier keys held, for ⌘-click and ⇧-click on the Start
+    /// screen's files.
+    modifiers: Modifiers,
     windows: BTreeMap<window::Id, Window>,
     next_doc: u64,
     /// The recent files the start window lists, newest first.
@@ -288,6 +358,25 @@ pub struct Prev {
     /// file over, with the number of the wait.
     #[cfg(target_os = "macos")]
     share_wait: Option<ShareWait>,
+    /// Move to Trash warnings shown and not yet answered, by number
+    ///.
+    #[cfg(target_os = "macos")]
+    trash_questions: BTreeMap<u64, trash::Question>,
+    #[cfg(target_os = "macos")]
+    trash_tickets: u64,
+    /// Files the person agreed to move, waiting for their tabs to close.
+    #[cfg(target_os = "macos")]
+    trash_batches: Vec<trash::Batch>,
+    /// The warnings' words, for tests, which cannot show the sheet.
+    #[cfg(all(test, target_os = "macos"))]
+    trash_asked: Vec<(String, String)>,
+    /// The notes about files that stayed, for tests.
+    #[cfg(all(test, target_os = "macos"))]
+    trash_notes: Vec<(String, String)>,
+    /// Where each file moved landed in the Trash, for tests to check and
+    /// then clear away.
+    #[cfg(all(test, target_os = "macos"))]
+    trash_landed: Vec<PathBuf>,
     /// Whether the system allows animations (its reduced motion setting).
     system_animations: bool,
     /// Whether the keyboard layout in use types right to left, if the
@@ -693,6 +782,21 @@ pub enum Message {
     FilesProbed(u64, Vec<tab_open::Probed>, bool),
     External(External),
     Strip(window::Id, tabs::StripMessage),
+    /// The window a carried tab came from, drawn for its picture.
+    DragPreviewShot(u64, window::Screenshot),
+    /// That picture, shrunk and ready to show.
+    DragPreviewReady(u64, Option<drag_preview::Thumbnail>),
+    /// A picture that waited too long for its new window.
+    DragPreviewExpired(u64),
+    /// A window dragged toward another window's pages looks at the pointer
+    /// again.
+    WindowDropTick,
+    /// The window moved by its top bar, drawn for the picture that flies
+    /// into the tab it becomes, and that picture ready.
+    WindowDropShot(window::Id, u64, window::Screenshot),
+    WindowDropPicture(window::Id, u64, Option<drag_preview::Thumbnail>),
+    /// A frame for windows fading or gliding and pictures flying.
+    MotionTick,
     /// The recent files a slow read found, and which read it was.
     #[cfg(target_os = "macos")]
     #[allow(clippy::type_complexity)]
@@ -759,6 +863,8 @@ pub enum Message {
     StartClearFilter(window::Id),
     StartHover(window::Id, PathBuf, bool),
     StartPress(window::Id, PathBuf),
+    /// A ⌘-click or ⇧-click on a recent file picks it.
+    StartPick(window::Id, PathBuf, start::Pick),
     StartScrolled(window::Id, f32),
     StartViewport(window::Id, f32),
     StartOpenSelected(window::Id, String, start::Kind, start::Target),
@@ -878,6 +984,8 @@ pub enum Message {
     Combine(combine_ui::CombineMessage),
     LiveTextOcrToggled(bool),
     SelectionPillToggled(bool),
+    /// Settings: ask before moving files to the Trash, or not.
+    AskBeforeTrashToggled(bool),
     /// A language tag, or `system`.
     LanguageSelected(String),
     /// The input language's tag, or `system`.
@@ -1086,6 +1194,7 @@ impl Prev {
             #[cfg(target_os = "macos")]
             share_customizer_entries: Vec::new(),
             control: false,
+            modifiers: Modifiers::empty(),
             windows: BTreeMap::new(),
             next_doc: 0,
             #[cfg(target_os = "macos")]
@@ -1116,6 +1225,16 @@ impl Prev {
             place_ticket: 0,
             open_batches: BTreeMap::new(),
             open_batch_id: 0,
+            carried: BTreeMap::new(),
+            drag_preview: None,
+            window_drop: None,
+            new_window_card: None,
+            join_card: None,
+            window_drop_picture: None,
+            motions: Vec::new(),
+            window_alphas: BTreeMap::new(),
+            motion_ticking: false,
+            preview_ticket: 0,
             settings_unreadable: settings_error.is_some(),
             settings,
             settings_path,
@@ -1142,6 +1261,18 @@ impl Prev {
             system_quit_replies: Vec::new(),
             #[cfg(target_os = "macos")]
             share_wait: None,
+            #[cfg(target_os = "macos")]
+            trash_questions: BTreeMap::new(),
+            #[cfg(target_os = "macos")]
+            trash_tickets: 0,
+            #[cfg(target_os = "macos")]
+            trash_batches: Vec::new(),
+            #[cfg(all(test, target_os = "macos"))]
+            trash_asked: Vec::new(),
+            #[cfg(all(test, target_os = "macos"))]
+            trash_notes: Vec::new(),
+            #[cfg(all(test, target_os = "macos"))]
+            trash_landed: Vec::new(),
             storage_drafts: Default::default(),
             storage_editing: None,
             storage_errors: Default::default(),
@@ -1518,6 +1649,8 @@ impl Prev {
             } else if self.system_terminating {
                 if self.pending_saves == 0 {
                     if confirm_system_quit {
+                        #[cfg(target_os = "macos")]
+                        tasks.push(self.trash_before_quit());
                         prev::drag::clean_up();
                         self.reply_to_system_quit(true);
                     } else if !self.system_quit_check_queued {
@@ -1530,6 +1663,10 @@ impl Prev {
                     }
                 }
             } else if self.pending_saves == 0 {
+                // Files confirmed for the Trash as Cove quit move now,
+                // their edits written.
+                #[cfg(target_os = "macos")]
+                tasks.push(self.trash_before_quit());
                 self.quitting = false;
                 prev::drag::clean_up();
                 tasks.push(quit());
@@ -2005,7 +2142,10 @@ impl Prev {
             | StripMessage::PlusClose(doc)
             | StripMessage::OpenRecent(doc, _)
             | StripMessage::OpenFinder(doc)
-            | StripMessage::Scroll(doc, _) => *doc,
+            | StripMessage::Scroll(doc, _)
+            | StripMessage::DragOut { doc, .. }
+            | StripMessage::Reorder { doc, .. }
+            | StripMessage::Carry { doc, .. } => *doc,
         };
         if self.locate(doc).is_none_or(|(owner, _)| owner != id) || self.windows[&id].settings_open
         {
@@ -2013,10 +2153,21 @@ impl Prev {
         }
         match message {
             StripMessage::Select(_) => {
-                if let Some(window) = self.windows.get_mut(&id) {
+                let kept = self.windows.get_mut(&id).and_then(|window| {
                     window.strip.plus_menu = tabs::PlusMenu::Closed;
+                    window.strip.kept_scroll.take()
+                });
+                let task = self.select(id, doc);
+                // A tab pressed wholly in view: the row stays where it
+                // was, the tab under the pointer.
+                if let Some((pressed, scroll)) = kept
+                    && pressed == doc
+                    && let Some(window) = self.windows.get_mut(&id)
+                {
+                    window.strip.scroll = scroll;
+                    window.strip.follow_active = false;
                 }
-                self.select(id, doc)
+                task
             }
             StripMessage::Close(_) => {
                 if let Some(window) = self.windows.get_mut(&id) {
@@ -2085,6 +2236,9 @@ impl Prev {
                 }
                 self.perform(doc, Action::NewTab)
             }
+            StripMessage::DragOut { from, to, .. } => self.drag_tab_out(id, doc, from, to),
+            StripMessage::Reorder { to, .. } => self.reorder_tab(doc, to),
+            StripMessage::Carry { at, grab, .. } => self.carry_tab(id, doc, at, grab),
             StripMessage::Scroll(_, offset) => {
                 if self.active(id) == Some(doc) {
                     let strip = &mut self.windows.get_mut(&id).unwrap().strip;
@@ -2128,21 +2282,7 @@ impl Prev {
         let Some(old) = self.active(id) else {
             return Task::none();
         };
-        let pdf = self.with_pdf(old, |pdf| {
-            #[cfg(target_os = "macos")]
-            pdf.cancel_name_popover_if_not_renaming();
-            if let Some(viewer) = pdf.viewer() {
-                viewer.interrupt_hand_drag();
-            }
-            pdf.drag_over(None);
-            #[cfg(target_os = "macos")]
-            pdf.cancel_customizing();
-            let commit = pdf.commit_typing();
-            // Leaving the document turns Add Note off.
-            Task::batch([commit, pdf.end_note_tool()])
-        });
-        let photo = self.with_images(old, ImageWindow::settle_tab);
-        let markdown = self.update_markdown(old, MarkdownWindow::leave_tab);
+        let settle = self.settle_leaving(old);
         let window = self.windows.get_mut(&id).unwrap();
         window.active_tab_mut().set_pdf_active(false);
         window.active = index;
@@ -2162,7 +2302,30 @@ impl Prev {
         let chrome = self.sync_title_bar(id, false);
         #[cfg(not(target_os = "macos"))]
         let chrome = Task::none();
-        Task::batch([pdf, photo, markdown, chrome])
+        Task::batch([settle, chrome])
+    }
+
+    /// Settles tab `doc` as it stops being shown, by a switch to another
+    /// tab or a move to another window: text being typed in it (a grade in
+    /// a form field, a note) goes into the document, which saves it as
+    /// usual, and gestures and popovers under way end.
+    fn settle_leaving(&mut self, doc: DocId) -> Task<Message> {
+        let pdf = self.with_pdf(doc, |pdf| {
+            #[cfg(target_os = "macos")]
+            pdf.cancel_name_popover_if_not_renaming();
+            if let Some(viewer) = pdf.viewer() {
+                viewer.interrupt_hand_drag();
+            }
+            pdf.drag_over(None);
+            #[cfg(target_os = "macos")]
+            pdf.cancel_customizing();
+            let commit = pdf.commit_typing();
+            // Leaving the document turns Add Note off.
+            Task::batch([commit, pdf.end_note_tool()])
+        });
+        let photo = self.with_images(doc, ImageWindow::settle_tab);
+        let markdown = self.update_markdown(doc, MarkdownWindow::leave_tab);
+        Task::batch([pdf, photo, markdown])
     }
 
     fn focus_doc(&mut self, doc: DocId) -> Task<Message> {
@@ -2258,6 +2421,7 @@ impl Prev {
                 if !start::kind_present(kinds, start.kind) {
                     start.kind = start::Kind::All;
                     start.selected = None;
+                    start.picked.clear();
                 }
             }
         }
@@ -2320,6 +2484,12 @@ impl Prev {
             return Task::none();
         }
         match &window.active_tab().content {
+            // Escape lets go of files picked first.
+            Content::Start(start) if start.picked.len() > 1 => {
+                let start = self.start_mut(id).unwrap();
+                start.picked.clear();
+                Task::none()
+            }
             Content::Start(start) if !start.query.is_empty() => {
                 self.update_inner(Message::StartQuery(id, String::new()))
             }
@@ -2641,7 +2811,18 @@ impl Prev {
             &message, Message::SystemQuitReady(ticket)
                 if self.system_terminating && *ticket == self.system_quit_ticket
         );
+        // Cove's own save of a file the Move to Trash warning is asking
+        // about: the warning then knows the file as written.
+        #[cfg(target_os = "macos")]
+        let saved_by_cove = match &message {
+            Message::Pdf(doc, pdf_window::Message::Saved(_, _, Ok(()))) => Some(*doc),
+            _ => None,
+        };
         let task = self.update_inner(message);
+        #[cfg(target_os = "macos")]
+        if let Some(doc) = saved_by_cove {
+            self.trash_question_saw_own_save(doc);
+        }
         #[cfg(target_os = "macos")]
         let task = if self.chrome_signature() != before_chrome {
             Task::batch([task, self.sync_all_window_chrome()])
@@ -2672,6 +2853,9 @@ impl Prev {
         // Windows waiting to close, or prev to quit, look again now that
         // something may have been written.
         let task = Task::batch([task, self.settle_closing(confirm_system_quit)]);
+        // Files waiting to go to the Trash, once their tabs have closed.
+        #[cfg(target_os = "macos")]
+        let task = Task::batch([task, self.settle_trash()]);
         #[cfg(target_os = "macos")]
         let task = Task::batch([task, self.settle_renames()]);
         #[cfg(target_os = "macos")]
@@ -2953,7 +3137,10 @@ impl Prev {
                 ) else {
                     return Task::none();
                 };
-                self.start_mut(id).unwrap().selected = Some(path);
+                let start = self.start_mut(id).unwrap();
+                // The arrow keys pick one file, as in Finder.
+                start.picked = vec![path.clone()];
+                start.selected = Some(path);
                 self.scroll_start(id, offset)
             }
             Message::StartKind(id, kind) => {
@@ -2990,6 +3177,26 @@ impl Prev {
                 }
                 Task::none()
             }
+            Message::StartPick(id, path, how) => {
+                if self
+                    .windows
+                    .get(&id)
+                    .is_some_and(|window| window.settings_open)
+                {
+                    return Task::none();
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    let recent = std::mem::take(&mut self.recent_files);
+                    if let Some(start) = self.start_mut(id) {
+                        start.pick(&recent, &path, how);
+                    }
+                    self.recent_files = recent;
+                }
+                #[cfg(not(target_os = "macos"))]
+                let _ = (id, path, how);
+                Task::none()
+            }
             Message::StartClear(id) => {
                 #[cfg(target_os = "macos")]
                 if self.start_mut(id).is_some() && prev::recents_macos::clear_with_confirmation() {
@@ -3020,21 +3227,8 @@ impl Prev {
                         recents_macos::reveal(&target.path);
                         Task::none()
                     }
-                    Some(StartMenu::Remove) => {
-                        recents_macos::remove(&target.path);
-                        self.recent_reads += 1;
-                        let before = self.recent_files.len();
-                        self.recent_files.retain(|file| file.path != target.path);
-                        self.previews.forget(&target.path);
-                        self.checking_clicks.remove(&target.path);
-                        self.broadcast_recent_files();
-        self.start_generation += 1;
-                        Task::batch([
-                            self.fit_start_min_sizes(before),
-                            self.make_previews(),
-                            self.refresh_recent_files(),
-                        ])
-                    }
+                    Some(StartMenu::Remove) => self.forget_recents(&[target.path]),
+                    Some(StartMenu::Trash) => self.trash_from_start(id, Some(target.path)),
                     None => Task::none(),
                 }
             }
@@ -3183,8 +3377,13 @@ impl Prev {
                 let Some(start) = self.start_mut(id) else {
                     return Task::none();
                 };
-                start.query = query;
                 start.search_engaged = true;
+                // A Backspace (⌘⌫ included) in the empty filter changes
+                // nothing, so the files picked stay picked.
+                if start.query == query {
+                    return Task::none();
+                }
+                start.query = query;
                 start.reset_selection()
             }
             Message::StartSearchFocus(id, focused) => {
@@ -3220,6 +3419,16 @@ impl Prev {
                     return Task::none();
                 }
                 self.update_inner(target.open(id))
+            }
+            // Esc while a dragged window's cards are up.
+            Message::Key(_, Key::Named(keyboard::key::Named::Escape), _)
+            | Message::EscapeCaptured(_)
+                if self
+                    .window_drop
+                    .as_ref()
+                    .is_some_and(|drop| drop.armed.is_some()) =>
+            {
+                self.cancel_window_drop()
             }
             Message::EscapeCaptured(id) => {
                 if self.windows.get(&id).is_some_and(|window| {
@@ -3308,6 +3517,10 @@ impl Prev {
             }
             #[cfg(target_os = "macos")]
             Message::External(External::RecentsCleared) => self.clear_start_recents(None),
+            #[cfg(target_os = "macos")]
+            Message::External(External::TrashAnswered(ticket, agreed, dont_ask)) => {
+                self.trash_answered(ticket, agreed, dont_ask)
+            }
             Message::External(External::Control(call)) => self.control(call),
             #[cfg(target_os = "macos")]
             Message::External(External::SaveForShare) => self.save_for_share(),
@@ -3651,7 +3864,22 @@ impl Prev {
                 Task::none()
             }
             Message::External(External::Drag(event)) => self.handle_drag(event),
+            Message::DragPreviewShot(ticket, shot) => self.preview_shot(ticket, shot),
+            Message::DragPreviewReady(ticket, picture) => self.preview_ready(ticket, picture),
+            Message::DragPreviewExpired(ticket) => {
+                self.expire_preview(ticket);
+                Task::none()
+            }
             Message::WindowOpened(id) => {
+                // A tab let go into a window of its own: its picture has
+                // become that window.
+                if self
+                    .drag_preview
+                    .as_ref()
+                    .is_some_and(|preview| preview.awaiting_window)
+                {
+                    self.close_preview();
+                }
                 let Some(window) = self.windows.get_mut(&id) else {
                     return Task::none();
                 };
@@ -3663,6 +3891,7 @@ impl Prev {
                 };
                 Task::batch([
                     focus,
+                    self.arrived(id),
                     self.focus_start(id, false),
                     window::run(id, |window| {
                         let surface = wayland_surface(window);
@@ -3679,13 +3908,26 @@ impl Prev {
                 ])
             }
             Message::Moved(id, at) => {
+                let mut before = None;
                 if let Some(window) = self.windows.get_mut(&id)
                     && at.is_some()
                 {
+                    before = window.position.filter(|&before| Some(before) != at);
                     window.position = at;
                 }
-                Task::none()
+                // Moved by the user, held by its top bar.
+                if before.is_some() {
+                    self.window_moved(id, before)
+                } else {
+                    Task::none()
+                }
             }
+            Message::WindowDropTick => self.window_drop_tick(),
+            Message::WindowDropShot(id, serial, shot) => self.window_drop_shot(id, serial, shot),
+            Message::WindowDropPicture(id, serial, picture) => {
+                self.window_drop_picture(id, serial, picture)
+            }
+            Message::MotionTick => self.motion_tick(),
             Message::MonitorSize(id, Some(monitor)) => {
                 let Some(window) = self.windows.get(&id) else {
                     return Task::none();
@@ -4148,6 +4390,13 @@ impl Prev {
                 }
                 task
             }
+            #[cfg(target_os = "macos")]
+            Message::Image(id, image_window::Message::AskTrash) => match self.locate(id) {
+                Some((window, _)) if self.active(window) == Some(id) => {
+                    self.trash_front(window, id)
+                }
+                _ => Task::none(),
+            },
             Message::Image(id, message) => {
                 if matches!(
                     message,
@@ -4378,6 +4627,7 @@ impl Prev {
                 let mut saves = Vec::new();
                 for tab in window.tabs {
                     self.doc_gone(tab.id);
+                    self.carried.remove(&tab.id);
                     self.closing.remove(&tab.id);
                     self.close_prompts.remove(&tab.id);
                     if let Content::Document(Document {
@@ -4406,7 +4656,7 @@ impl Prev {
                 if let Some(window) = self.windows.get_mut(&id) {
                     window.title_bar = height;
                 }
-                Task::none()
+                self.arrived(id)
             }
             Message::TitleBarDoubleClicked(id) => {
                 #[cfg(target_os = "macos")]
@@ -4614,9 +4864,19 @@ impl Prev {
                 self.active(id)
                     .map_or_else(Task::none, |doc| self.document_key(doc, key, modifiers))
             }
-            Message::StartArrowCaptured(id, key, modifiers) => self
-                .start_key(id, &key, modifiers)
-                .unwrap_or_else(Task::none),
+            Message::StartArrowCaptured(id, key, modifiers) => {
+                // ⌘⌫ and ⌘A the filter field took: for the list only while
+                // the filter is empty, so they never both edit the filter
+                // and pick or move files.
+                #[cfg(target_os = "macos")]
+                if start_list_key(&key, modifiers) {
+                    return self
+                        .start_list_key(id, &key, true)
+                        .unwrap_or_else(Task::none);
+                }
+                self.start_key(id, &key, modifiers)
+                    .unwrap_or_else(Task::none)
+            }
             Message::Modifiers(id, modifiers) => {
                 let Some(doc) = self.active(id) else {
                     return Task::none();
@@ -4624,6 +4884,7 @@ impl Prev {
                 // Shift, or Command on macOS, moves dropped pages instead of
                 // copying them; Ctrl puts drops in the sidebar.
                 self.control = modifiers.control();
+                self.modifiers = modifiers;
                 prev::dnd::set_prefer_move(
                     modifiers.shift() || (cfg!(target_os = "macos") && modifiers.logo()),
                 );
@@ -4850,6 +5111,11 @@ impl Prev {
                     }
                 }
                 Task::batch(tasks)
+            }
+            Message::AskBeforeTrashToggled(asks) => {
+                self.settings.ask_before_trash = asks;
+                self.save_settings();
+                Task::none()
             }
             Message::SelectionPillToggled(enabled) => {
                 self.settings.selection_pill = enabled;
@@ -5354,10 +5620,15 @@ impl Prev {
     }
 
     fn exit_if_done(&self) -> Task<Message> {
+        #[cfg(target_os = "macos")]
+        let trashing = !self.trash_batches.is_empty();
+        #[cfg(not(target_os = "macos"))]
+        let trashing = false;
         if !self.quit_in_progress()
             && self.windows.is_empty()
             && self.pending_saves == 0
             && self.open_batches.is_empty()
+            && !trashing
         {
             prev::drag::clean_up();
             quit()
@@ -5757,6 +6028,10 @@ impl Prev {
         if shortcuts::lookup(key, modifiers) == Some(Action::Find) {
             return Some(self.find_on_start(id));
         }
+        #[cfg(target_os = "macos")]
+        if start_list_key(key, modifiers) {
+            return self.start_list_key(id, key, false);
+        }
         if !modifiers.is_empty() {
             return None;
         }
@@ -5770,6 +6045,46 @@ impl Prev {
             _ => return None,
         };
         Some(self.update_inner(Message::StartMove(id, direction)))
+    }
+
+    /// ⌘⌫ moves the files picked to the Trash, after asking; ⌘A picks
+    /// every file shown. `captured` when the filter field took
+    /// the key: then only while the filter is empty.
+    #[cfg(target_os = "macos")]
+    fn start_list_key(
+        &mut self,
+        id: window::Id,
+        key: &Key,
+        captured: bool,
+    ) -> Option<Task<Message>> {
+        let window = self.windows.get(&id)?;
+        if window.settings_open
+            || window
+                .active_tab()
+                .assistant
+                .as_ref()
+                .is_some_and(|panel| panel.open)
+        {
+            return None;
+        }
+        let Content::Start(start) = &window.active_tab().content else {
+            return None;
+        };
+        if captured && !start.query.is_empty() {
+            return None;
+        }
+        if matches!(
+            key,
+            Key::Named(keyboard::key::Named::Backspace | keyboard::key::Named::Delete)
+        ) {
+            return Some(self.trash_from_start(id, None));
+        }
+        let recent = std::mem::take(&mut self.recent_files);
+        if let Some(start) = self.start_mut(id) {
+            start.pick_all(&recent);
+        }
+        self.recent_files = recent;
+        Some(Task::none())
     }
 
     fn scroll_start(&mut self, id: window::Id, y: f32) -> Task<Message> {
@@ -5840,10 +6155,18 @@ impl Prev {
         if action.switches_tabs()
             || matches!(
                 action,
-                Action::NewWindow | Action::NewTab | Action::StartScreen | Action::CloseWholeWindow
+                Action::NewWindow
+                    | Action::NewTab
+                    | Action::StartScreen
+                    | Action::CloseWholeWindow
+                    | Action::MergeAllWindows
             )
         {
             return self.perform(id, action);
+        }
+        #[cfg(target_os = "macos")]
+        if action == Action::MoveToTrash {
+            return self.trash_front(window, id);
         }
         #[cfg(target_os = "macos")]
         if action == Action::Escape
@@ -5954,6 +6277,7 @@ impl Prev {
             Action::StartScreen => self.start_screen(id, window_id),
             Action::CloseWindow => self.begin_tab_close(id, false),
             Action::CloseWholeWindow => self.begin_close(window_id, None),
+            Action::MergeAllWindows => self.merge_all_windows(window_id),
             Action::NextTab | Action::PreviousTab | Action::SelectTab(_) => {
                 let window = &self.windows[&window_id];
                 if window.settings_open {
@@ -5994,6 +6318,18 @@ impl Prev {
 
     #[cfg(target_os = "macos")]
     fn menu_state(&self) -> prev::menu_macos::MenuState {
+        let mut state = self.window_menu_state();
+        state.merge_windows = !state.settings_open && self.can_merge_windows();
+        state.trash = self
+            .focused
+            .and_then(|id| self.windows.get(&id))
+            .or_else(|| self.windows.values().next())
+            .is_some_and(|window| self.can_trash_front(window));
+        state
+    }
+
+    #[cfg(target_os = "macos")]
+    fn window_menu_state(&self) -> prev::menu_macos::MenuState {
         use prev::menu_macos::MenuState;
         let Some(window) = self
             .focused
@@ -6025,10 +6361,13 @@ impl Prev {
                     MenuState {
                         has_window: true,
                         multiple_tabs,
+                        merge_windows: false,
                         settings_open: false,
                         save: ready,
                         rename: ready,
                         reveal: true,
+                        // Set for every window by `menu_state`.
+                        trash: false,
                         export: ready,
                         print: pdf.can_print(),
                         undo,
@@ -6064,6 +6403,11 @@ impl Prev {
                     MenuState {
                         has_window: true,
                         multiple_tabs,
+                        // Save writes typing that isn't saved yet, and
+                        // nothing otherwise.
+                        save: md.has_unsaved_edits() && !md.is_saving(),
+                        undo: md.can_undo(),
+                        redo: md.can_redo(),
                         rename: true,
                         reveal: true,
                         export: has_content,
@@ -6345,7 +6689,7 @@ impl Prev {
                 Content::Document(Document { pdf: Some(pdf), .. }) => pdf.wants_frames(),
                 Content::Document(Document {
                     markdown: Some(md), ..
-                }) => md.laser_wants_frames(),
+                }) => md.laser_wants_frames() || md.find_focusing(std::time::Instant::now()),
                 Content::Document(Document {
                     images: Some(images),
                     ..
@@ -6434,7 +6778,8 @@ impl Prev {
                             | keyboard::key::Named::ArrowLeft
                             | keyboard::key::Named::ArrowRight
                     )
-                ) || shortcuts::lookup(&key, modifiers) == Some(Action::Find) =>
+                ) || shortcuts::lookup(&key, modifiers) == Some(Action::Find)
+                    || start_list_key(&key, modifiers) =>
                 {
                     Some(Message::StartArrowCaptured(id, key, modifiers))
                 }
@@ -6509,7 +6854,8 @@ impl Prev {
                 .map(|panel| panel.map(prev::ui::Outside::new))
         };
         let mut beside = None;
-        if window.tabs.len() < 2
+        let row = self.shows_tab_row(id);
+        if !row
             || window.settings_open
             || !match &tab.content {
                 Content::Document(document) => {
@@ -6531,7 +6877,7 @@ impl Prev {
         {
             window.strip.bounds.set(None);
         }
-        let strip = (window.tabs.len() > 1).then(|| {
+        let strip = row.then(|| {
             let pills = window
                 .tabs
                 .iter()
@@ -6562,7 +6908,24 @@ impl Prev {
                 .collect();
             #[cfg(not(target_os = "macos"))]
             let recents: Vec<(String, PathBuf)> = Vec::new();
-            tabs::view(&window.strip, pills, window.active, recents)
+            // A tab's hover label would cover the Search drop-down that
+            // opens just under the row.
+            let drop_down = match &tab.content {
+                Content::Document(Document { pdf: Some(pdf), .. }) => pdf.search_drop_down_open(),
+                Content::Document(Document {
+                    markdown: Some(markdown),
+                    ..
+                }) => markdown.search_drop_down_open(),
+                _ => false,
+            };
+            tabs::view(
+                &window.strip,
+                pills,
+                window.active,
+                recents,
+                (!window.fullscreen).then_some(window.size),
+                !drop_down,
+            )
                 .map(move |message| prev::ui::Outside::new(Message::Strip(id, message)))
         });
         let body = match &tab.content {
@@ -6629,6 +6992,50 @@ impl Prev {
             }
         } else {
             full()
+        };
+        // A tab pulled out of its row over its own window's page
+        // brings up the card saying letting go opens it in a new window,
+        // over the window below its tab row.
+        let new_window = match window.strip.bounds.get() {
+            Some(row) if self.new_window_card == Some(id) && !window.settings_open => {
+                let top = row.y + row.height;
+                let area = Size::new(window.size.width, (window.size.height - top).max(0.0));
+                container(prev::pdf::window::new_window_overlay(area))
+                    .width(Fill)
+                    .height(Fill)
+                    .padding(iced::Padding {
+                        top,
+                        ..iced::Padding::ZERO
+                    })
+                    .into()
+            }
+            _ => full(),
+        };
+        // A dragged window over a Markdown, photo or drawing
+        // window's page brings up the card saying letting go opens its tabs
+        // here, over the window below its tab row; it fades in and out.
+        let join = match (self.join_card, self.page_area(id)) {
+            (Some(card), Some((top, area)))
+                if card.window == id
+                    && !window.settings_open
+                    && (card.look.fade.now() > 0.0
+                        || card.look.fade.until() > std::time::Instant::now()) =>
+            {
+                // The ordinary arrow over it, as over the PDF cards, not
+                // the text pointer of the page beneath.
+                iced::widget::mouse_area(
+                    container(prev::pdf::window::join_overlay(area, card.tabs, card.look))
+                        .width(Fill)
+                        .height(Fill)
+                        .padding(iced::Padding {
+                            top,
+                            ..iced::Padding::ZERO
+                        }),
+                )
+                .interaction(iced::mouse::Interaction::Idle)
+                .into()
+            }
+            _ => full(),
         };
         let settings = if window.settings_open {
             self.settings_dialog(id)
@@ -6720,6 +7127,8 @@ impl Prev {
             Element::from(body),
             notice,
             drop,
+            new_window,
+            join,
             settings,
             share_customizer,
             combine_layer,

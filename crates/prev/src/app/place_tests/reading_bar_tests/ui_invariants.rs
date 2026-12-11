@@ -19,6 +19,9 @@ mod laser_scroll_bar;
 mod laser_bar_drag;
 /// The Laser button is option C.
 mod laser_icon_c;
+mod tab_drag_out;
+/// The save-failure dialog's three buttons each on one line.
+mod unsaved_dialog;
 use markdown::Message as M;
 use pdf_window::Message as P;
 
@@ -1554,13 +1557,11 @@ fn ui_invariant_pdf_drag_combine_momentum_gate_and_cursor_anchored_zoom() {
         viewer.layout.content.width <= viewer.view.width + 0.01
     };
     assert!(fits(viewer), "a fitted page fits across the window");
-    // Centred between the sidebar and the scroll bar's resting
-    // track. With the sidebar closed,
-    // where Preview centres it, in the window less its scroll bar's strip.
-    let reserve = if zpdf.prev.pdf_mut(doc_id).unwrap().sidebar().is_some() {
-        prev::pdf::layout::BAR_RESERVE
-    } else {
-        prev::pdf::layout::PREVIEW_RESERVE
+    // Centred between the sidebar (or the window's left
+    // edge) and the
+    // scroll bar's resting track.
+    let centred_left = |view_width: f32, page_width: f32| {
+        (view_width - prev::pdf::layout::BAR_RESERVE - page_width) / 2.0
     };
 
     // Zoom in across 12 rapid ticks (crossing page_w == view.width), injecting stale pre-zoom
@@ -1582,8 +1583,7 @@ fn ui_invariant_pdf_drag_combine_momentum_gate_and_cursor_anchored_zoom() {
         let viewer = zpdf.prev.pdf_mut(doc_id).unwrap().viewer().unwrap();
         let page = viewer.layout.page_area(0).unwrap();
         if fits(viewer) {
-            let reading = viewer.view.width - reserve;
-            let off = page.x + page.width / 2.0 - viewer.view.x - reading / 2.0;
+            let off = page.x - viewer.view.x - centred_left(viewer.view.width, page.width);
             assert!(
                 off.abs() <= 0.5,
                 "tick {tick}: a page that fits must stay centred, not follow the pointer ({off} px off)"
@@ -4571,7 +4571,7 @@ fn ui_invariant_notability_laser_floating_pill_1312_fullscreen_and_coral_scrollb
 /// Verifies end-to-end:
 /// - Slim 3 pt scrollbars with 9 pt clear right lane in Markup ⋯ & other scrolling popovers
 /// - Laser stays in `…` by default, activates with no bottom pill, top-bar popover on 2nd click
-/// - Tighter sidebar width (232 pt) + SIDE_MARGIN (10 pt) reclaim page reading width
+/// - Tighter sidebar width (232 pt) + SIDE_MARGIN (4 pt) reclaim page reading width
 /// - Real `CursorMoved` pointer hover through `Open File` -> `Open in New Tab` / `New Window`
 ///        opens the 3rd-level Recents + `Open from Finder…` submenu cleanly every time
 /// - Reading bar `Add Note` replaces `Notes & Highlights`; a 2nd press turns it off
@@ -6016,3 +6016,7 @@ mod equal_spacing;
 mod markdown_hand;
 mod markup_old_centred;
 mod window_drag;
+/// A typed search word shows whole in every search field.
+mod search_text;
+/// Narrow-bar and tab-strip layout checks.
+mod narrow_polish;

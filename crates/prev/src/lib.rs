@@ -11,6 +11,8 @@ mod dnd_macos;
 #[cfg(windows)]
 mod dnd_windows;
 pub mod drag;
+#[cfg(target_os = "macos")]
+pub mod drag_preview_macos;
 pub mod filetype;
 pub mod i18n;
 pub mod image;
@@ -46,6 +48,9 @@ pub mod saving;
 #[cfg(target_os = "macos")]
 pub mod share_macos;
 pub mod shortcuts;
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub mod trash_macos;
 #[cfg(target_os = "macos")]
 pub mod title_bar_macos;
 pub mod ui;

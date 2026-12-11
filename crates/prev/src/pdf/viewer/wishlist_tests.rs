@@ -30,8 +30,8 @@ fn visible_search_results_on_either_facing_page_leave_forward_history_intact() {
     assert_eq!(viewer.current, 0);
     let before = (viewer.view, viewer.back.clone(), viewer.forward.clone());
     assert!(!before.2.is_empty());
-    let quad = Rect::new(50., 60., 78., 71.).into();
-    viewer.search.matches = vec![(0, quad), (1, quad)];
+    let hit = prev_pdf::text::Hit::from(Rect::new(50., 60., 78., 71.));
+    viewer.search.matches = vec![(0, hit.clone()), (1, hit)];
     for page in [0, 1] {
         let _ = viewer.update(PdfMessage::NextMatch);
         assert_eq!(

@@ -593,7 +593,7 @@ pub(super) fn page<'a>(
     start: &'a Start,
     view: StartView,
     title_bar: f32,
-    control: bool,
+    modifiers: keyboard::Modifiers,
 ) -> Element<'a, Message> {
     responsive(move |size| {
         let files: Vec<_> = found(recent, &start.query, start.kind).collect();
@@ -632,13 +632,22 @@ pub(super) fn page<'a>(
                         let target = Target::new(file, pictures.of(file));
                         let pressed = start.pressed.as_deref() == Some(&file.path);
                         let hover = !pressed && start.hovered.as_deref() == Some(&file.path);
-                        let chosen = selected == Some(&file.path);
+                        // The files picked show the selection ring; with
+                        // none picked, the file Return opens does. The
+                        // Return key shows while one file is chosen.
+                        let cursor = selected == Some(&file.path);
+                        let chosen = if start.picked.is_empty() {
+                            cursor
+                        } else {
+                            start.picked.contains(&file.path)
+                        };
+                        let returns = chosen && cursor && start.picked.len() <= 1;
                         let tile = match view {
                             StartView::Grid => cover_tile(
                                 file,
                                 pictures.of(file),
                                 layout,
-                                chosen,
+                                (chosen, returns),
                                 hover,
                                 pressed,
                                 target.clone().open(id),
@@ -647,11 +656,11 @@ pub(super) fn page<'a>(
                                 file,
                                 pictures.of(file),
                                 layout.width,
-                                chosen,
+                                (chosen, returns),
                                 target.clone().open(id),
                             ),
                         };
-                        recent_target(id, file, target, tile, control, view == StartView::Grid)
+                        recent_target(id, file, target, tile, modifiers, view == StartView::Grid)
                     });
                     rows = rows.push(row(tiles).spacing(24.0 - 2.0 * RING_INSET));
                 }
@@ -868,7 +877,7 @@ fn recent_target<'a>(
     file: &RecentFile,
     target: Target,
     tile: Element<'a, Message>,
-    control: bool,
+    modifiers: keyboard::Modifiers,
     grid: bool,
 ) -> Element<'a, Message> {
     let bound: Element<'_, Message> = ui::bound::Bound::new(target.clone(), tile).into();
@@ -885,7 +894,7 @@ fn recent_target<'a>(
         canvas(RecentPress {
             id,
             target,
-            control,
+            modifiers,
             grid,
         })
         .width(Fill)
@@ -909,23 +918,25 @@ fn recent_target<'a>(
 struct RecentPress {
     id: window::Id,
     target: Target,
-    control: bool,
+    /// The modifier keys the app saw last, until this canvas sees them
+    /// change itself.
+    modifiers: keyboard::Modifiers,
     grid: bool,
 }
 
 impl canvas::Program<Message> for RecentPress {
-    type State = Option<bool>;
+    type State = Option<keyboard::Modifiers>;
 
     fn update(
         &self,
-        control: &mut Self::State,
+        held: &mut Self::State,
         event: &Event,
         bounds: iced::Rectangle,
         cursor: iced::mouse::Cursor,
     ) -> Option<canvas::Action<Message>> {
         use iced::mouse::{Button, Event as Mouse};
         if let Event::Keyboard(keyboard::Event::ModifiersChanged(new)) = event {
-            *control = Some(new.control());
+            *held = Some(*new);
         }
         let Event::Mouse(Mouse::ButtonPressed(button)) = event else {
             return None;
@@ -933,16 +944,26 @@ impl canvas::Program<Message> for RecentPress {
         if !cursor.is_over(bounds) {
             return None;
         }
+        let modifiers = held.unwrap_or(self.modifiers);
         #[cfg(target_os = "macos")]
-        if *button == Button::Right || (*button == Button::Left && control.unwrap_or(self.control))
-        {
+        if *button == Button::Right || (*button == Button::Left && modifiers.control()) {
             return Some(
                 canvas::Action::publish(Message::StartContext(self.id, self.target.clone()))
                     .and_capture(),
             );
         }
-        #[cfg(not(target_os = "macos"))]
-        let _ = self.control;
+        // ⌘-click and ⇧-click pick files instead of opening one.
+        if *button == Button::Left && (modifiers.command() || modifiers.shift()) {
+            let how = if modifiers.command() {
+                super::Pick::Toggle
+            } else {
+                super::Pick::Extend
+            };
+            return Some(
+                canvas::Action::publish(Message::StartPick(self.id, self.target.path.clone(), how))
+                    .and_capture(),
+            );
+        }
         (self.grid && *button == Button::Left).then(|| {
             canvas::Action::publish(Message::StartPress(self.id, self.target.path.clone()))
         })
@@ -964,7 +985,7 @@ fn cover_tile<'a>(
     file: &RecentFile,
     picture: Option<(&preview::Key, &preview::Picture)>,
     layout: Layout,
-    selected: bool,
+    (selected, returns): (bool, bool),
     hover: bool,
     pressed: bool,
     open: Message,
@@ -1005,7 +1026,7 @@ fn cover_tile<'a>(
     });
     let tray = stack![
         tray,
-        container(if selected {
+        container(if returns {
             keycap("↩".into(), true)
         } else {
             space().into()
@@ -1091,7 +1112,7 @@ fn list_row<'a>(
     file: &RecentFile,
     picture: Option<(&preview::Key, &preview::Picture)>,
     width: f32,
-    selected: bool,
+    (selected, returns): (bool, bool),
     open: Message,
 ) -> Element<'a, Message> {
     let kind = Kind::of(&file.path);
@@ -1120,7 +1141,7 @@ fn list_row<'a>(
     let date = label(date, 12.0, Weight::Normal)
         .wrapping(text::Wrapping::None)
         .style(tint(if selected { |p: Palette| p.ink } else { |p: Palette| p.hint }));
-    let tail: Element<'_, Message> = if selected {
+    let tail: Element<'_, Message> = if returns {
         row![date, keycap("↩".into(), true)]
             .spacing(8)
             .align_y(Center)
@@ -1174,11 +1195,7 @@ fn list_row<'a>(
                 background: fill,
                 text_color: p.title,
                 border: if selected {
-                    edge(
-                        12.0,
-                        1.0,
-                        p.accent.scale_alpha(if p.dark { 0.55 } else { 0.75 }),
-                    )
+                    edge(12.0, 1.0, picked_outline(theme))
                 } else if hovered {
                     edge(12.0, 1.0, p.stage_edge)
                 } else {
@@ -1193,6 +1210,53 @@ fn list_row<'a>(
             }
         })
         .into()
+}
+
+/// The outline of a picked or chosen row in the List view: the accent,
+/// at the softness the list has always used where that keeps 3:1 or
+/// better against both colours it borders, the page outside and the
+/// row's own picked fill inside, and stronger where it would not (wish
+/// 177: in Cove's dark colours it measured 2.7:1).
+pub(super) fn picked_outline(theme: &Theme) -> Color {
+    let p = Palette::new(theme);
+    let page = ui::Scheme::of(theme).surface;
+    let fill = over(bar::tool_sel_fill(theme), page);
+    // The border is drawn outside the row's fill, over the page, so the
+    // outline as seen is the outline laid over the page, beside both.
+    let stands_out = |outline: Color| {
+        let drawn = over(outline, page);
+        [page, fill]
+            .into_iter()
+            .all(|beside| ui::scheme::contrast_ratio(drawn, beside) >= 3.0)
+    };
+    let mut alpha: f32 = if p.dark { 0.55 } else { 0.75 };
+    while alpha < 1.0 && !stands_out(p.accent.scale_alpha(alpha)) {
+        alpha = (alpha + 0.05).min(1.0);
+    }
+    let mut outline = p.accent.scale_alpha(alpha);
+    // An accent too close to the page at full strength leans toward the
+    // title ink until it stands out.
+    let mut toward: f32 = 0.0;
+    while toward < 1.0 && !stands_out(outline) {
+        toward = (toward + 0.1).min(1.0);
+        outline = Color {
+            r: p.accent.r + (p.title.r - p.accent.r) * toward,
+            g: p.accent.g + (p.title.g - p.accent.g) * toward,
+            b: p.accent.b + (p.title.b - p.accent.b) * toward,
+            a: 1.0,
+        };
+    }
+    outline
+}
+
+/// `top` laid over the opaque `under`.
+pub(super) fn over(top: Color, under: Color) -> Color {
+    Color {
+        r: top.r * top.a + under.r * (1.0 - top.a),
+        g: top.g * top.a + under.g * (1.0 - top.a),
+        b: top.b * top.a + under.b * (1.0 - top.a),
+        a: 1.0,
+    }
 }
 
 fn paper_color(theme: &Theme) -> Color {

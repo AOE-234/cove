@@ -23,6 +23,10 @@ pub(crate) enum External {
     OpenFinderInNewWindow,
     #[cfg(target_os = "macos")]
     RecentsCleared,
+    /// The Move to Trash warning with this number was answered: whether
+    /// to move the files, and whether "Don't ask again" was ticked.
+    #[cfg(target_os = "macos")]
+    TrashAnswered(u64, bool, bool),
     #[cfg(target_os = "macos")]
     SystemQuitRequested,
     /// A menu bar item was chosen.
@@ -213,6 +217,7 @@ fn main() -> iced::Result {
         prev::menu_macos::set_handler(move |action| send(&menu, External::Menu(action)));
         prev::share_macos::set_save_handler(|| post(External::SaveForShare));
         prev::share_macos::set_event_handler(|event| post(External::Share(event)));
+        prev::recents_macos::enable_durable_store();
         prev::recents_macos::set_handler(|event| match event {
             prev::recents_macos::Event::OpenInNewTab(path) => {
                 post(External::OpenRecentInNewTab(path))

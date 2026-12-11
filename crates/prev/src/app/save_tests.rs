@@ -37,7 +37,7 @@ pub(super) struct Driver {
     /// Windows the app asked iced to close, in order.
     pub closed: Vec<window::Id>,
     #[cfg(target_os = "macos")]
-    focused: Vec<window::Id>,
+    pub focused: Vec<window::Id>,
     /// The app asked iced to end.
     pub exited: bool,
     /// What a PDF window handed to the print sheet, in order; no sheet is
@@ -1151,3 +1151,65 @@ mod tab_save_tests;
 mod cove_07_markup;
 
 mod cove_markup_defaults;
+
+#[test]
+fn moved_note_survives_replacement_and_old_window_close() {
+    let (dir, original) = form_in_folder();
+    let sibling = original.with_file_name("Other student.pdf");
+    let sibling_bytes = form_pdf();
+    std::fs::write(&sibling, &sibling_bytes).unwrap();
+    let mut driver = Driver::new();
+    let old = driver.open(&sibling);
+    driver.send(Message::WindowFocused(old));
+    driver.send(Message::External(External::OpenPaths(vec![
+        original.clone(),
+    ])));
+    let limit = Duration::from_secs(15);
+    assert!(driver.run_until(limit, |d| {
+        d.prev.open_batches.is_empty()
+            && d.prev.active(old) == d.prev.tab_showing(&original)
+            && d.pdf(old).and_then(PdfWindow::viewer).is_some()
+    }));
+    let doc = driver.prev.doc(old);
+    let replacement = [form_pdf(), b"\n% External revision\n".to_vec()].concat();
+    replace_on_disk(&original, &replacement);
+    driver.edit(old, note("B+ with partial credit"));
+    driver.send(Message::Strip(
+        old,
+        tabs::StripMessage::DragOut {
+            doc,
+            from: iced::Point::new(340., 70.),
+            // Round 2: let go below the old window, not on its own page,
+            // where a tab now stays (the builder moved only this point).
+            to: iced::Point::new(340., 4000.),
+        },
+    ));
+    let (moved, _) = driver.prev.locate(doc).unwrap();
+    assert_ne!(moved, old);
+    driver.send(Message::CloseRequested(old));
+    assert!(driver.run_until(limit, |d| d.closed.contains(&old)));
+    driver.quit(moved);
+    assert!(driver.run_until(limit, |d| {
+        d.exited || d.prev.save_state(doc) == SaveState::Failed
+    }));
+    assert!(!driver.exited);
+    assert_eq!(driver.prev.active(moved), Some(doc));
+    assert_eq!(std::fs::read(&original).unwrap(), replacement);
+
+    driver.send(Message::CloseRequested(moved));
+    driver.send(Message::Pdf(
+        doc,
+        pdf_window::Message::Unsaved(pdf_window::UnsavedChoice::Export),
+    ));
+    let recovered = dir.path().join("Recovered grade.pdf");
+    driver.send(Message::Pdf(
+        doc,
+        pdf_window::Message::Export(pdf_window::ExportMessage::Target(Ok(Some(
+            recovered.clone(),
+        )))),
+    ));
+    assert!(driver.run_until(limit, |_| recovered.is_file()));
+    assert_eq!(notes_on_disk(&recovered), ["B+ with partial credit"]);
+    assert_eq!(std::fs::read(&sibling).unwrap(), sibling_bytes);
+    assert_eq!(std::fs::read(&original).unwrap(), replacement);
+}

@@ -1096,6 +1096,350 @@ fn quitting_with_one_locked_file_keeps_prev_open_until_discarded() {
     assert!(ended, "the next Quit did not finish");
 }
 
+/// A save that meets a file locked in Finder says so in plain
+/// words, not the system's "Operation not permitted", and points to a copy
+/// rather than to unlocking it, as the window writes nothing more after a
+/// failed save; the lasting notice and the Export a Copy / Close Without
+/// Saving choice stay as they were, and the file is untouched.
+#[test]
+fn a_save_to_a_file_locked_in_finder_says_it_is_locked() {
+    let (_dir, path) = form_fixture_in_folder();
+    let before = std::fs::read(&path).unwrap();
+    let lock = |flag: &str| {
+        assert!(
+            std::process::Command::new("chflags")
+                .arg(flag)
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    let mut driver = Driver::new();
+    let id = driver.open(&path);
+    lock("uchg");
+    driver.edit(id, note("Grade B"));
+    driver.send(Message::CloseRequested(id));
+    let failed = driver.run_until(AMPLE, |driver| {
+        driver.closed.contains(&id)
+            || notice(driver, id).is_some_and(|notice| notice.starts_with("Could not save"))
+    });
+    driver.run_for(Duration::from_millis(300));
+    let shown = notice(&driver, id);
+    let after = std::fs::read(&path).unwrap();
+    // Once the passing banner goes, the lasting notice stays as before.
+    driver.send(Message::Pdf(
+        driver.prev.doc(id),
+        pdf_window::Message::DismissNotice,
+    ));
+    let lasting = notice(&driver, id);
+    // Closing again offers the same two ways out.
+    driver.send(Message::CloseRequested(id));
+    driver.run_for(Duration::from_millis(300));
+    let still_open = !driver.closed.contains(&id);
+    driver.send(Message::Pdf(
+        driver.prev.doc(id),
+        pdf_window::Message::Unsaved(pdf_window::UnsavedChoice::Discard),
+    ));
+    let discarded = driver.run_until(AMPLE, |driver| driver.closed.contains(&id));
+    lock("nouchg");
+    assert!(failed, "neither closed nor said why");
+    assert_eq!(
+        shown.as_deref(),
+        Some(
+            "Could not save this file because it is locked in Finder. \
+             Your changes are still in this window — export a copy to keep them."
+        )
+    );
+    assert_eq!(after, before);
+    assert_eq!(
+        lasting.as_deref(),
+        Some(
+            "Cove could not save your latest changes to this file and will not try again, \
+             as that could damage it. They are still in this window: export a copy to keep them."
+        )
+    );
+    assert!(still_open, "the window closed after a failed save");
+    assert!(discarded, "Close Without Saving did not close");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+/// A second save asked for while the first is still writing to a locked
+/// file (the automatic save, then Command-S) is turned away because the
+/// first failed; the banner keeps the first, more specific reason (after an earlier failed save).
+#[test]
+fn a_second_save_on_a_locked_file_keeps_the_locked_sentence() {
+    let (_dir, path) = form_fixture_in_folder();
+    let before = std::fs::read(&path).unwrap();
+    let mut driver = Driver::new();
+    let id = driver.open(&path);
+    finder_lock(&path, true);
+    driver.edit(id, note("Grade B"));
+    driver.run_for(Duration::from_millis(200));
+    // Two writes in flight before either answers, as Command-S sends them.
+    for _ in 0..2 {
+        let save = driver.prev.shortcut(driver.prev.doc(id), Action::Save);
+        driver.add(save);
+    }
+    let answered = driver.run_until(AMPLE, |driver| {
+        driver
+            .pdf(id)
+            .is_some_and(|pdf| pdf.save_failed() && !pdf.has_saves_running())
+    });
+    driver.run_for(Duration::from_millis(300));
+    let shown = notice(&driver, id);
+    finder_lock(&path, false);
+    assert!(answered, "the saves never answered");
+    assert_eq!(
+        shown.as_deref(),
+        Some(
+            "Could not save this file because it is locked in Finder. \
+             Your changes are still in this window — export a copy to keep them."
+        )
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+/// Locks or unlocks `path` as Finder's Get Info > Locked does.
+fn finder_lock(path: &Path, locked: bool) {
+    assert!(
+        std::process::Command::new("chflags")
+            .arg(if locked { "uchg" } else { "nouchg" })
+            .arg(path)
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+/// A photo locked in Finder says so in plain words, not the
+/// system's "Operation not permitted", and asks to unlock it: a Photo
+/// window tries again at the next save, so once unlocked, ⌘S writes the
+/// edit.
+#[test]
+fn a_photo_locked_in_finder_says_so_and_saves_once_unlocked() {
+    let (_dir, path) = png_in_folder(40, 20);
+    let mut driver = Driver::new();
+    let id = driver.open(&path);
+    finder_lock(&path, true);
+    driver.send(Message::Image(
+        driver.prev.doc(id),
+        image_window::Message::Edit(image_window::Edit::RotateRight),
+    ));
+    driver.send(Message::Image(
+        driver.prev.doc(id),
+        image_window::Message::Save,
+    ));
+    let said = driver.run_until(AMPLE, |driver| {
+        driver.images(id).is_some_and(|images| {
+            images
+                .notices()
+                .iter()
+                .any(|notice| notice.starts_with("Could not save"))
+        })
+    });
+    let shown: Vec<String> = driver
+        .images(id)
+        .map(|images| images.notices().into_iter().map(str::to_owned).collect())
+        .unwrap_or_default();
+    let size_while_locked = image_size(&path);
+    finder_lock(&path, false);
+    assert!(said, "the failed save said nothing");
+    assert_eq!(
+        shown,
+        [
+            "Could not save photo.png because it is locked in Finder. Unlock it there, then save again."
+        ]
+    );
+    assert_eq!(size_while_locked, (40, 20));
+    // Unlocked, the next save writes the turn.
+    driver.send(Message::Image(
+        driver.prev.doc(id),
+        image_window::Message::Save,
+    ));
+    let saved = driver.run_until(AMPLE, |_| image_size(&path) == (20, 40));
+    assert!(saved, "the photo did not save once unlocked");
+    // Saved, the window no longer says it could not save.
+    driver.run_for(Duration::from_millis(300));
+    assert!(
+        driver.images(id).unwrap().notices().is_empty(),
+        "the failed save's notice still shows after the save went through: {:?}",
+        driver.images(id).unwrap().notices()
+    );
+}
+
+/// Saving a second, writable photo in the same
+/// Photo window must not clear the locked-file warning for the first photo
+/// while the first photo is still unsaved; unlocking and saving the first
+/// photo clears its warning.
+#[test]
+fn saving_another_photo_keeps_the_locked_photos_warning_until_that_photo_saves() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let path_a = root.join("a.png");
+    let path_b = root.join("b.png");
+    ::image::RgbaImage::from_pixel(40, 20, ::image::Rgba([200, 30, 30, 255]))
+        .save(&path_a)
+        .unwrap();
+    ::image::RgbaImage::from_pixel(30, 16, ::image::Rgba([30, 120, 200, 255]))
+        .save(&path_b)
+        .unwrap();
+
+    let mut driver = Driver::new();
+    let png = match filetype::detect_path(&path_a).unwrap() {
+        Some(FileKind::Image(format)) => format,
+        _ => panic!("expected png"),
+    };
+    let opening = driver.prev.open_images(vec![
+        (path_a.clone(), Source::Raster(png)),
+        (path_b.clone(), Source::Raster(png)),
+    ]);
+    driver.add(opening);
+    let id = *driver.prev.windows.keys().next().expect("a photo window");
+    let loaded = driver.run_until(AMPLE, |driver| {
+        driver
+            .images(id)
+            .is_some_and(|images| images.shown_image().is_some())
+    });
+    assert!(loaded, "two-photo window did not open");
+    let expected =
+        "Could not save a.png because it is locked in Finder. Unlock it there, then save again.";
+
+    // Lock photo A, rotate it and save -> warning shows for a.png.
+    finder_lock(&path_a, true);
+    driver.send(Message::Image(
+        driver.prev.doc(id),
+        image_window::Message::Edit(image_window::Edit::RotateRight),
+    ));
+    driver.send(Message::Image(
+        driver.prev.doc(id),
+        image_window::Message::Save,
+    ));
+    let warned = driver.run_until(AMPLE, |driver| {
+        driver
+            .images(id)
+            .is_some_and(|images| images.notices().contains(&expected))
+    });
+    assert!(warned, "locked a.png did not show its warning");
+
+    // Switch to writable photo B, rotate it and save -> B saves, A's warning stays.
+    driver.send(Message::Image(
+        driver.prev.doc(id),
+        image_window::Message::Select(1),
+    ));
+    let b_ready = driver.run_until(AMPLE, |driver| {
+        driver.images(id).is_some_and(|images| images.current_path() == path_b)
+    });
+    assert!(b_ready, "did not switch to b.png");
+    driver.send(Message::Image(
+        driver.prev.doc(id),
+        image_window::Message::Edit(image_window::Edit::RotateRight),
+    ));
+    driver.send(Message::Image(
+        driver.prev.doc(id),
+        image_window::Message::Save,
+    ));
+    let b_saved = driver.run_until(AMPLE, |_| image_size(&path_b) == (16, 30));
+    driver.run_for(Duration::from_millis(300));
+    let after_b: Vec<String> = driver
+        .images(id)
+        .map(|images| images.notices().into_iter().map(str::to_owned).collect())
+        .unwrap_or_default();
+    let a_size_while_locked = image_size(&path_a);
+    finder_lock(&path_a, false);
+    assert!(b_saved, "b.png did not save");
+    assert_eq!(a_size_while_locked, (40, 20));
+    assert_eq!(
+        after_b,
+        [expected],
+        "saving b.png cleared a.png's locked-file warning while a.png was still unsaved"
+    );
+
+    // Switch back to unlocked photo A and save -> A saves and its warning clears.
+    driver.send(Message::Image(
+        driver.prev.doc(id),
+        image_window::Message::Select(0),
+    ));
+    let a_ready = driver.run_until(AMPLE, |driver| {
+        driver.images(id).is_some_and(|images| images.current_path() == path_a)
+    });
+    assert!(a_ready, "did not switch back to a.png");
+    driver.send(Message::Image(
+        driver.prev.doc(id),
+        image_window::Message::Save,
+    ));
+    let a_saved = driver.run_until(AMPLE, |_| image_size(&path_a) == (20, 40));
+    driver.run_for(Duration::from_millis(300));
+    assert!(a_saved, "a.png did not save once unlocked");
+    assert!(
+        driver.images(id).unwrap().notices().is_empty(),
+        "a.png's warning stayed up after a.png saved: {:?}",
+        driver.images(id).unwrap().notices()
+    );
+}
+
+/// A Markdown file locked in Finder says so in plain words, not
+/// the system's "Operation not permitted", and asks to unlock it: ⌘S tries
+/// again, so once unlocked it writes the edit.
+#[test]
+fn a_markdown_file_locked_in_finder_says_so_and_saves_once_unlocked() {
+    use prev::markdown::Message as M;
+    let dir = tempfile::tempdir().unwrap();
+    let path = std::fs::canonicalize(dir.path()).unwrap().join("notes.md");
+    std::fs::write(&path, "# Notes\n\nGrade later.\n").unwrap();
+    let mut driver = Driver::new();
+    let task = driver.prev.open_document(path.clone());
+    driver.add(task);
+    fn markdown<'a>(driver: &'a Driver, path: &Path) -> Option<&'a prev::markdown::MarkdownWindow> {
+        let doc = driver.prev.tab_showing(path)?;
+        match &driver.prev.tab(doc)?.content {
+            Content::Document(document) => document.markdown.as_deref(),
+            Content::Start(_) => None,
+        }
+    }
+    let loaded = driver.run_until(AMPLE, |driver| {
+        markdown(driver, &path).is_some_and(|markdown| markdown.has_content())
+    });
+    assert!(loaded, "the Markdown file opened");
+    let doc = driver.prev.tab_showing(&path).unwrap();
+    driver.send(Message::Markdown(doc, M::ToggleEdit));
+    driver.send(Message::Markdown(
+        doc,
+        M::EditAction(iced::widget::text_editor::Action::Edit(
+            iced::widget::text_editor::Edit::Insert('!'),
+        )),
+    ));
+    finder_lock(&path, true);
+    driver.send(Message::Markdown(doc, M::SaveEdit));
+    let said = driver.run_until(AMPLE, |driver| {
+        markdown(driver, &path).is_some_and(|markdown| markdown.notice().is_some())
+    });
+    let shown = markdown(&driver, &path).and_then(|markdown| markdown.notice().map(str::to_owned));
+    let text_while_locked = std::fs::read_to_string(&path).unwrap();
+    finder_lock(&path, false);
+    assert!(said, "the failed save said nothing");
+    assert_eq!(
+        shown.as_deref(),
+        Some(
+            "Could not save this file because it is locked in Finder. Unlock it there, then save again."
+        )
+    );
+    assert!(!text_while_locked.contains('!'));
+    // Unlocked, ⌘S writes the edit.
+    driver.send(Message::Markdown(doc, M::SaveEdit));
+    let saved = driver.run_until(AMPLE, |_| {
+        std::fs::read_to_string(&path).is_ok_and(|text| text.contains('!'))
+    });
+    assert!(saved, "the Markdown file did not save once unlocked");
+    // Saved, the window no longer says it could not save.
+    driver.run_for(Duration::from_millis(300));
+    let after = markdown(&driver, &path).and_then(|markdown| markdown.notice().map(str::to_owned));
+    assert_eq!(
+        after, None,
+        "the failed save's notice still shows after the save went through"
+    );
+}
+
 /// Reading a file and quitting, with the window brought to the front,
 /// leaves it as it was: ordinary forms, a damaged one MuPDF repairs, and
 /// forms with and without their fields' appearances.

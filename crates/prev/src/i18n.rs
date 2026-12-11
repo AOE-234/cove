@@ -200,6 +200,7 @@ impl Describe for prev_pdf::engine::Error {
             Error::CropOutsidePage => crate::fl!("error-pdf-crop-outside"),
             Error::Closed => crate::fl!("error-pdf-closed"),
             Error::SavedUnreadable => crate::fl!("error-pdf-saved-unreadable"),
+            Error::SavedLostNotes => crate::fl!("error-pdf-saved-lost-notes"),
             Error::WritesStopped(prev_pdf::engine::WriteStop::Failed) => {
                 crate::fl!("error-pdf-writes-stopped-failed")
             }

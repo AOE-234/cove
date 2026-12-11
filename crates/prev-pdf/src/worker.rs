@@ -18,8 +18,8 @@ use crate::engine::{
     Bitmap, CropBox, Document, Engine, Error, ExportOptions, Lifted, Link, Metadata, OutlineItem,
     PageDisplay, RemovedPage, Result, WriteStop,
 };
-use crate::geometry::{PixelRect, Quad, Rect, Size};
-use crate::text::TextLayout;
+use crate::geometry::{PixelRect, Rect, Size};
+use crate::text::{Hit, TextLayout};
 
 const DISPLAY_CACHE_PAGES: usize = 48;
 
@@ -218,7 +218,12 @@ pub enum SearchEvent {
     /// Matches on one page; pages without matches are skipped.
     Matches {
         page: usize,
-        quads: Vec<Quad>,
+        hits: Vec<Hit>,
+    },
+    /// A page whose picture Find should read too (a scan, or letters the
+    /// file does not name), sent as the search passes it.
+    NeedsReading {
+        page: usize,
     },
     /// Pages searched so far, out of the total.
     Progress {
@@ -802,8 +807,24 @@ impl DocumentThread {
 
     fn save_checked(&mut self, write: GuardedWriter) -> Result<()> {
         let pages = self.document.page_count()?;
+        let notes = notes_of(self.document.as_ref(), pages);
         let bytes = self.document.save()?;
-        let checked = self.check(&bytes, pages)?;
+        let mut checked = self.check(&bytes, pages)?;
+        // Every note the open document has must be in what would replace
+        // the file. A save that lost one is refused, and the
+        // open document, which still has it, stays for an export.
+        if !notes_kept(&notes, &notes_of(checked.as_ref(), pages)) {
+            return Err(Error::SavedLostNotes);
+        }
+        // What the save left out of the file stays in memory, so an undo
+        // after the save can still put it back. If it cannot be
+        // kept, the file is still right: an undo that needed it says it
+        // cannot come back, so the save goes on.
+        if let Some(kept) = self.document.left_out()
+            && let Err(error) = checked.carry(kept)
+        {
+            eprintln!("prev: what the save left out is not kept for undo: {error}");
+        }
         // Keep the validated revision for later edits or recovery, even if
         // the writer refused it. Reading the path again could pick up a
         // different file and lose this window's edits.
@@ -1138,14 +1159,21 @@ impl DocumentThread {
         }
         let page = search.next_page;
         search.next_page += 1;
-        let quads = self
-            .display(page)
-            .and_then(|display| display.search(&search.needle))
+        let display = self.display(page);
+        let hits = display
+            .as_ref()
+            .ok()
+            .and_then(|display| display.search(&search.needle).ok())
             .unwrap_or_default();
-        if !quads.is_empty() {
+        if !hits.is_empty() {
             let _ = search
                 .events
-                .unbounded_send(SearchEvent::Matches { page, quads });
+                .unbounded_send(SearchEvent::Matches { page, hits });
+        }
+        if display.is_ok_and(|display| display.needs_reading().unwrap_or(false)) {
+            let _ = search
+                .events
+                .unbounded_send(SearchEvent::NeedsReading { page });
         }
         let _ = search.events.unbounded_send(SearchEvent::Progress {
             searched: search.next_page,
@@ -1153,6 +1181,51 @@ impl DocumentThread {
         });
         self.search = Some(search);
     }
+}
+
+/// Each page's notes, to tell whether a saved copy kept them: a note with
+/// a name by its name, others by their kind, as their object numbers can
+/// change when a whole file is rewritten. `None` for a page whose notes
+/// could not be read.
+fn notes_of(document: &dyn Document, pages: usize) -> Vec<Option<Vec<String>>> {
+    (0..pages)
+        .map(|page| {
+            document.annotations(page).ok().map(|notes| {
+                let mut marks: Vec<String> = notes.iter().map(note_mark).collect();
+                marks.sort();
+                marks
+            })
+        })
+        .collect()
+}
+
+fn note_mark(note: &crate::annotation::Annotation) -> String {
+    if note.named {
+        format!("named {}", note.id)
+    } else {
+        let kind = format!("{:?}", note.kind);
+        kind.split(['(', '{', ' '])
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    }
+}
+
+/// Whether every note of `open` is in `saved`, page by page. A page the
+/// open document could not read is not compared; notes the saved copy
+/// gained (a pop-up MuPDF adds) are not a loss.
+fn notes_kept(open: &[Option<Vec<String>>], saved: &[Option<Vec<String>>]) -> bool {
+    open.iter().zip(saved).all(|(open, saved)| {
+        let Some(open) = open else {
+            return true;
+        };
+        let Some(saved) = saved else {
+            return open.is_empty();
+        };
+        // Both are sorted: each of `open` must be matched in `saved`.
+        let mut rest = saved.iter();
+        open.iter().all(|mark| rest.any(|kept| kept == mark))
+    })
 }
 
 /// Maps a failed or cancelled future result into the engine error type.
