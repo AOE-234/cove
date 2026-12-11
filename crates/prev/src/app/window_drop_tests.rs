@@ -132,9 +132,10 @@ fn release_rejects_a_newly_hidden_target_for_add_and_join() {
             s.card(true)
         };
         s.move_to(pointer);
-        s.driver.run_for(Duration::from_millis(380));
         assert!(
-            s.driver.prev.window_drop.as_ref().unwrap().chosen,
+            s.driver.run_until(LIMIT, |d| {
+                d.prev.window_drop.as_ref().is_some_and(|drop| drop.chosen)
+            }),
             "precondition: lit target"
         );
         TEST_HIDDEN.with(|hidden| hidden.borrow_mut().push(s.target));
@@ -254,6 +255,16 @@ fn setup(source_name: &str, source_bytes: Option<Vec<u8>>) -> Setup {
     }
 }
 
+/// Check the very next delivered frame. A busy runner can spend the
+/// entire old 40–60 ms delay processing unrelated window messages.
+fn next_drag_frame(driver: &mut Driver) {
+    let before = driver.drop_ticks;
+    assert!(
+        driver.run_until(LIMIT, |d| d.drop_ticks > before),
+        "the drag must schedule a frame"
+    );
+}
+
 impl Setup {
     /// A point of the target window, on the screen.
     fn on_target(&self, local: Point) -> Point {
@@ -278,7 +289,7 @@ impl Setup {
     /// The pointer moves on, the window with it.
     fn move_on(&mut self, pointer: Point) {
         self.move_to(pointer);
-        self.driver.run_for(Duration::from_millis(60));
+        next_drag_frame(&mut self.driver);
     }
 
     /// The pointer has stayed on the card (or gap, or tab bar) it is on
@@ -601,7 +612,7 @@ fn a_tab_let_go_on_open_in_new_tab_joins_that_window() {
     let open = s.card(false);
     let at = local(&s, open);
     carry(&mut s, Some(at));
-    s.driver.run_for(Duration::from_millis(40));
+    next_drag_frame(&mut s.driver);
     assert!(s.cards_up(), "the cards come up at once");
     let chosen = open + Vector::new(-12.0, 8.0);
     let at = local(&s, chosen);
@@ -709,7 +720,7 @@ fn esc_and_resizing_bring_no_drop() {
         .unwrap()
         .size
         .height += 40.0;
-    s.driver.run_for(Duration::from_millis(100));
+    next_drag_frame(&mut s.driver);
     assert!(s.driver.prev.window_drop.is_none(), "a resize is no drag");
     TEST_BUTTON.set(false);
     assert_eq!(s.pages(s.target), 1);
@@ -957,7 +968,7 @@ fn a_markdown_window_over_another_markdowns_page_joins_its_tabs() {
         TEST_POINTER.set(Some(pointer));
         TEST_BUTTON.set(true);
         driver.send(Message::Moved(source, Some(pointer - GRAB)));
-        driver.run_for(Duration::from_millis(60));
+        next_drag_frame(driver);
     };
     let let_go = |driver: &mut Driver| {
         TEST_BUTTON.set(false);
