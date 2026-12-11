@@ -10,7 +10,7 @@
 
 <p align="center">
   <strong><a href="https://github.com/AOE-234/cove/releases/latest">Download Cove for Apple Silicon Mac (.dmg)</a></strong><br />
-  <sub>v0.13.1 · Apple Silicon (M1 or newer) · macOS 15 or later</sub><br />
+  <sub>v0.13.2 · Apple Silicon (M1 or newer) · macOS 15 or later</sub><br />
   <sub>Built by GitHub from the public source, with a signed provenance record and SHA-256 checksum.</sub>
 </p>
 
@@ -47,10 +47,10 @@ Starting with `v0.12.1`, releases are built by GitHub from the public source, wi
 
 ```bash
 # Check the SHA-256 checksum
-shasum -a 256 -c Cove-0.13.1-arm64.dmg.sha256
+shasum -a 256 -c Cove-0.13.2-arm64.dmg.sha256
 
 # Verify the GitHub build-provenance attestation
-gh attestation verify Cove-0.13.1-arm64.dmg -R AOE-234/cove
+gh attestation verify Cove-0.13.2-arm64.dmg -R AOE-234/cove
 ```
 
 ### Privacy
@@ -96,7 +96,7 @@ In detail: Cove reads and edits local documents on your Mac and includes no buil
 
 ## Changelog
 
-See [`CHANGELOG.md`](CHANGELOG.md) for the 0.13.1 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
+See [`CHANGELOG.md`](CHANGELOG.md) for the 0.13.2 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
 
 ## Funding Goal
 

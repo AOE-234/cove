@@ -165,11 +165,11 @@ impl Prev {
                 ui::styled(error, Type::BodyMedium).style(style::error_text),
             ));
         }
-        let version = "0.13.1";
+        let version = "0.13.2";
         let build = prev::fl!(
             "settings-version",
             version = version,
-            build = concat!("Build 13.1 · ", env!("COVE_BUILT_DATE"))
+            build = concat!("Build 13.2 · ", env!("COVE_BUILT_DATE"))
         );
         let footer = container(ui::styled(build, Type::BodySmall).style(style::on_surface_variant))
             .padding(iced::Padding {
