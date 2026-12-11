@@ -2,9 +2,9 @@
 
 All notable changes to **Cove** are listed here. Cove is built on [prev](https://github.com/scrambletoolsllc/prev) (v2.4.2) and [MuPDF](https://mupdf.com).
 
-## 0.13.1 (2026-12-11)
+## 0.13.2 (2026-12-11)
 
-This is the first downloadable 0.13 release. The 0.13.0 build stopped during testing. This update installs the missing PDF test tool on GitHub and waits for drag events in the window tests. It includes all the changes below.
+This is the first downloadable 0.13 release. The 0.13.0 and 0.13.1 builds stopped during testing. This update installs the missing PDF test tool on GitHub and waits for drag events in the window tests. It includes all the changes below.
 
 ### Tabs & Window Dragging
 - **Reorder tabs and open new windows.** Drag a tab along the bar to move it. Pull it away to open a new window. A preview under the pointer shows where it will land.

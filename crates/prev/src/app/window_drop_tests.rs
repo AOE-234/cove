@@ -54,7 +54,7 @@ fn join_keeps_each_grade_and_the_first_active_tab() {
     let row = s.on_target(Point::new(220.0, 70.0));
     s.move_to(row);
     // Real elapsed settling, without changing the drag's internal clock.
-    s.driver.run_for(Duration::from_millis(220));
+    wait_for_choice(&mut s.driver, s.target);
     s.let_go();
     assert_eq!(
         s.driver.prev.windows[&s.target]
@@ -132,12 +132,7 @@ fn release_rejects_a_newly_hidden_target_for_add_and_join() {
             s.card(true)
         };
         s.move_to(pointer);
-        assert!(
-            s.driver.run_until(LIMIT, |d| {
-                d.prev.window_drop.as_ref().is_some_and(|drop| drop.chosen)
-            }),
-            "precondition: lit target"
-        );
+        wait_for_choice(&mut s.driver, s.target);
         TEST_HIDDEN.with(|hidden| hidden.borrow_mut().push(s.target));
         TEST_BUTTON.set(false);
         // No intervening hover: the very next message observes release.
@@ -253,6 +248,19 @@ fn setup(source_name: &str, source_bytes: Option<Vec<u8>>) -> Setup {
         home,
         canvas,
     }
+}
+
+/// Use real elapsed time. A busy runner may not deliver the first drag
+/// frame until after a fixed sleep. Require the intended target to light.
+fn wait_for_choice(driver: &mut Driver, target: window::Id) {
+    assert!(
+        driver.run_until(LIMIT, |d| {
+            d.prev.window_drop.as_ref().is_some_and(|drop| {
+                drop.armed == Some(target) && drop.chosen
+            })
+        }),
+        "the intended target never lit"
+    );
 }
 
 /// Check the very next delivered frame. A busy runner can spend the
@@ -1071,7 +1079,7 @@ fn fails_before_186_settling_on_add_and_letting_go_adds() {
     let mut s = setup("Student A.pdf", None);
     let add = s.card(true);
     s.move_on(add);
-    s.driver.run_for(Duration::from_millis(600));
+    wait_for_choice(&mut s.driver, s.target);
     s.let_go();
     let target = s.target;
     assert!(
@@ -1116,9 +1124,8 @@ fn fails_before_186_a_two_tab_window_joins_by_the_tab_bar() {
             Size::new(width, 32.0),
         )));
     s.move_on(s.on_target(Point::new(200.0, 70.0)));
-    s.driver.run_for(Duration::from_millis(600));
-    TEST_BUTTON.set(false);
-    s.driver.run_for(Duration::from_millis(300));
+    wait_for_choice(&mut s.driver, s.target);
+    s.let_go();
     assert_eq!(
         s.driver.prev.windows[&s.target].tabs.len(),
         3,
@@ -1152,9 +1159,8 @@ fn fails_before_186_a_two_tab_window_opens_its_tabs_on_pages() {
     place(&mut s.driver, s.source, s.home);
     s.driver.send(Message::WindowFocused(s.source));
     s.move_on(s.on_target(Point::new(s.canvas.center_x(), s.canvas.center_y())));
-    s.driver.run_for(Duration::from_millis(600));
-    TEST_BUTTON.set(false);
-    s.driver.run_for(Duration::from_millis(300));
+    wait_for_choice(&mut s.driver, s.target);
+    s.let_go();
     assert_eq!(
         s.driver.prev.windows[&s.target].tabs.len(),
         3,
@@ -1195,9 +1201,9 @@ fn fails_before_186_a_markdown_window_joins_another_from_its_page() {
     TEST_POINTER.set(Some(pointer));
     TEST_BUTTON.set(true);
     driver.send(Message::Moved(source, Some(pointer - GRAB)));
-    driver.run_for(Duration::from_millis(600));
+    wait_for_choice(&mut driver, target);
     TEST_BUTTON.set(false);
-    driver.run_for(Duration::from_millis(300));
+    assert!(driver.run_until(LIMIT, |d| d.prev.window_drop.is_none()));
     assert_eq!(
         driver.prev.windows[&target].tabs.len(),
         2,
