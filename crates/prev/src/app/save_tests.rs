@@ -33,6 +33,8 @@ pub(super) fn isolate_stores() {
 /// prev, with the tasks it has started running as iced runs them.
 pub(super) struct Driver {
     pub prev: Prev,
+    /// Window drag frames delivered by the task runner.
+    pub drop_ticks: usize,
     streams: Vec<BoxStream<'static, Run<Message>>>,
     /// Windows the app asked iced to close, in order.
     pub closed: Vec<window::Id>,
@@ -51,6 +53,7 @@ impl Driver {
         Self {
             prev: Prev::with_settings(Settings::default(), None, None, None),
             streams: Vec::new(),
+            drop_ticks: 0,
             closed: Vec::new(),
             #[cfg(target_os = "macos")]
             focused: Vec::new(),
@@ -64,6 +67,9 @@ impl Driver {
     }
 
     pub fn send(&mut self, message: Message) {
+        if matches!(message, Message::WindowDropTick) {
+            self.drop_ticks += 1;
+        }
         let task = self.prev.update(message);
         self.add(task);
     }

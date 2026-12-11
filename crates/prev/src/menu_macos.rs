@@ -325,8 +325,8 @@ fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
     let mut items = HashMap::new();
     let about = AboutMetadata {
         name: Some("Cove".into()),
-        version: Some("0.13.0".into()),
-        short_version: Some("Build 13".into()),
+        version: Some("0.13.1".into()),
+        short_version: Some("Build 13.1".into()),
         credits: Some(
             "Built on prev by Scramble Tools (AGPL-3.0-or-later)\nhttps://github.com/AOE-234/cove"
                 .into(),

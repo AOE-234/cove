@@ -48,7 +48,7 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
           rustup toolchain install stable --profile minimal
-          brew install cmake ninja qpdf poppler libheif
+          brew install cmake ninja qpdf poppler libheif pdftk-java
 
       - name: Test the locked workspace
         env:
@@ -70,7 +70,7 @@ jobs:
           test -s "$image"
           plist=Cove.app/Contents/Info.plist
           test "$(plutil -extract CFBundleShortVersionString raw -o - "$plist")" = "${TAG#v}"
-          test "$(plutil -extract CFBundleVersion raw -o - "$plist")" = "13"
+          test "$(plutil -extract CFBundleVersion raw -o - "$plist")" = "13.1"
           codesign --verify --strict --deep Cove.app
           codesign --verify --strict "$image"
           hdiutil verify "$image"
