@@ -23,11 +23,6 @@
     let theme;
     try { theme = localStorage.getItem('cove-site-theme') } catch {}
     root.dataset.theme = ['dark','light'].includes(theme) ? theme : system.matches ? 'dark' : 'light';
-    system.addEventListener('change', () => {
-      let saved;
-      try { saved = localStorage.getItem('cove-site-theme') } catch {}
-      if (!['dark','light'].includes(saved)) root.dataset.theme = system.matches ? 'dark' : 'light';
-    });
   </script>
   <style>
     :root {
@@ -608,6 +603,13 @@
       document.querySelector('link[rel="icon"]').href = dark ? 'screenshots/cove-icon-dark.png' : 'screenshots/cove-icon.png';
     }
     applyTheme();
+    system.addEventListener('change', () => {
+      let saved;
+      try { saved = localStorage.getItem('cove-site-theme') } catch {}
+      if (['dark','light'].includes(saved)) return;
+      root.dataset.theme = system.matches ? 'dark' : 'light';
+      applyTheme();
+    });
     mode.onclick = () => {
       root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
       applyTheme();
