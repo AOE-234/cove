@@ -23,6 +23,11 @@
     let theme;
     try { theme = localStorage.getItem('cove-site-theme') } catch {}
     root.dataset.theme = ['dark','light'].includes(theme) ? theme : system.matches ? 'dark' : 'light';
+    system.addEventListener('change', () => {
+      let saved;
+      try { saved = localStorage.getItem('cove-site-theme') } catch {}
+      if (!['dark','light'].includes(saved)) root.dataset.theme = system.matches ? 'dark' : 'light';
+    });
   </script>
   <style>
     :root {
@@ -293,8 +298,8 @@
   <header>
     <div class="wrap row">
       <a class="brand" href="#download">
-        <img class="light" src="screenshots/cove-icon.png" width="512" height="512" alt="">
-        <img class="dark" src="screenshots/cove-icon-dark.png" width="1024" height="1024" alt="">
+        <img loading="lazy" decoding="async" class="light" src="screenshots/cove-icon.png" width="512" height="512" alt="">
+        <img loading="lazy" decoding="async" class="dark" src="screenshots/cove-icon-dark.png" width="1024" height="1024" alt="">
         Cove
       </a>
       <nav aria-label="Main">
@@ -329,8 +334,8 @@
         </div>
         <figure id="demo">
           <button class="shot" title="Enlarge screenshot">
-            <img class="light" src="screenshots/cove-reading-bar-hero.png" width="2400" height="1400" alt="Cove PDF window showing Coastal survey.pdf with the reading bar, page thumbnails sidebar, and an interactive form field.">
-            <img class="dark" src="screenshots/cove-reading-bar-hero-dark.png" width="2400" height="1400" alt="Cove PDF window showing Coastal survey.pdf with the reading bar, page thumbnails sidebar, and an interactive form field.">
+            <img fetchpriority="high" class="light" src="screenshots/cove-reading-bar-hero.png" width="2400" height="1400" alt="Cove PDF window showing Coastal survey.pdf with the reading bar, page thumbnails sidebar, and an interactive form field.">
+            <img fetchpriority="high" class="dark" src="screenshots/cove-reading-bar-hero-dark.png" width="2400" height="1400" alt="Cove PDF window showing Coastal survey.pdf with the reading bar, page thumbnails sidebar, and an interactive form field.">
           </button>
           <figcaption>Cove 0.14.0 reading bar, page thumbnails, and interactive PDF forms.</figcaption>
         </figure>
@@ -373,12 +378,12 @@
         <article class="wide">
           <div class="visual pair">
             <button class="shot" title="Enlarge screenshot">
-              <img class="light" src="screenshots/split-view-plus-light.png" width="2400" height="1400" alt="Cove Split View showing Coastal survey.pdf beside a clean plus second pane.">
-              <img class="dark" src="screenshots/split-view-plus-dark.png" width="2400" height="1400" alt="Cove Split View showing Coastal survey.pdf beside a clean plus second pane.">
+              <img loading="lazy" decoding="async" class="light" src="screenshots/split-view-plus-light.png" width="2400" height="1400" alt="Cove Split View showing Coastal survey.pdf beside a clean plus second pane.">
+              <img loading="lazy" decoding="async" class="dark" src="screenshots/split-view-plus-dark.png" width="2400" height="1400" alt="Cove Split View showing Coastal survey.pdf beside a clean plus second pane.">
             </button>
             <button class="shot" title="Enlarge screenshot">
-              <img class="light" src="screenshots/more-menu-light.png" width="2304" height="1556" alt="The sideways More menu with 1.5× and 0.5× linked pane scroll speeds.">
-              <img class="dark" src="screenshots/more-menu-dark.png" width="2304" height="1556" alt="The sideways More menu with 1.5× and 0.5× linked pane scroll speeds.">
+              <img loading="lazy" decoding="async" class="light" src="screenshots/more-menu-light.png" width="2304" height="1556" alt="The sideways More menu with 1.5× and 0.5× linked pane scroll speeds.">
+              <img loading="lazy" decoding="async" class="dark" src="screenshots/more-menu-dark.png" width="2304" height="1556" alt="The sideways More menu with 1.5× and 0.5× linked pane scroll speeds.">
             </button>
           </div>
           <div class="caption">
@@ -389,7 +394,7 @@
         <article class="wide">
           <div class="visual">
             <button class="shot" title="Enlarge screenshot">
-              <img src="screenshots/pdf-image-sharpen-compare.png" width="3528" height="834" alt="Side-by-side comparison of an embedded PDF diagram labeled Original on the left and Sharpen Image 4× on the right, with much crisper lines and labels.">
+              <img loading="lazy" decoding="async" src="screenshots/pdf-image-sharpen-compare.png" width="3528" height="834" alt="Side-by-side comparison of an embedded PDF diagram labeled Original on the left and Sharpen Image 4× on the right, with much crisper lines and labels.">
             </button>
           </div>
           <div class="caption">
@@ -401,8 +406,8 @@
           <div class="visual">
             <div class="stage">
               <button class="shot" title="Enlarge screenshot">
-                <img class="light" src="screenshots/cove-reading-bar-hero.png" width="2400" height="1400" alt="Cove PDF window showing Coastal survey.pdf with the reading bar, page thumbnails sidebar, and an interactive form field.">
-                <img class="dark" src="screenshots/cove-reading-bar-hero-dark.png" width="2400" height="1400" alt="Cove PDF window showing Coastal survey.pdf with the reading bar, page thumbnails sidebar, and an interactive form field.">
+                <img loading="lazy" decoding="async" class="light" src="screenshots/cove-reading-bar-hero.png" width="2400" height="1400" alt="Cove PDF window showing Coastal survey.pdf with the reading bar, page thumbnails sidebar, and an interactive form field.">
+                <img loading="lazy" decoding="async" class="dark" src="screenshots/cove-reading-bar-hero-dark.png" width="2400" height="1400" alt="Cove PDF window showing Coastal survey.pdf with the reading bar, page thumbnails sidebar, and an interactive form field.">
               </button>
             </div>
           </div>
@@ -415,12 +420,12 @@
           <div class="visual">
             <div class="stage">
               <button class="shot" title="Enlarge screenshot">
-                <img class="light" src="screenshots/settings-shortcuts-light.png" width="1920" height="1728" alt="Cove Settings window on the Shortcuts tab showing the filter box, grouped action rows, click-to-record chips, and Restore All Defaults.">
-                <img class="dark" src="screenshots/settings-shortcuts-dark.png" width="1920" height="1728" alt="Cove Settings window on the Shortcuts tab showing the filter box, grouped action rows, click-to-record chips, and Restore All Defaults.">
+                <img loading="lazy" decoding="async" class="light" src="screenshots/settings-shortcuts-light.png" width="1920" height="1728" alt="Cove Settings window on the Shortcuts tab showing the filter box, grouped action rows, click-to-record chips, and Restore All Defaults.">
+                <img loading="lazy" decoding="async" class="dark" src="screenshots/settings-shortcuts-dark.png" width="1920" height="1728" alt="Cove Settings window on the Shortcuts tab showing the filter box, grouped action rows, click-to-record chips, and Restore All Defaults.">
               </button>
               <button class="shot" hidden title="Enlarge screenshot">
-                <img class="light" src="screenshots/search-results-sidebar-light.png" width="2280" height="1400" alt="Cove PDF window with the Search Results sidebar open on Page 14, showing bold matches grouped by page and From scan tags on OCR hits.">
-                <img class="dark" src="screenshots/search-results-sidebar-dark.png" width="2280" height="1400" alt="Cove PDF window with the Search Results sidebar open on Page 14, showing bold matches grouped by page and From scan tags on OCR hits.">
+                <img loading="lazy" decoding="async" class="light" src="screenshots/search-results-sidebar-light.png" width="2280" height="1400" alt="Cove PDF window with the Search Results sidebar open on Page 14, showing bold matches grouped by page and From scan tags on OCR hits.">
+                <img loading="lazy" decoding="async" class="dark" src="screenshots/search-results-sidebar-dark.png" width="2280" height="1400" alt="Cove PDF window with the Search Results sidebar open on Page 14, showing bold matches grouped by page and From scan tags on OCR hits.">
               </button>
             </div>
             <div class="segments" role="group" aria-label="Choose screenshot">
@@ -437,19 +442,19 @@
           <div class="visual">
             <div class="stage">
               <button class="shot" title="Enlarge screenshot">
-                <img class="light" src="screenshots/markdown-edit-split-light.png" width="2160" height="1440" alt="Cove Markdown window in Split view with source on the left and a rendered table, quote, and checklist on the right.">
-                <img class="dark" src="screenshots/markdown-edit-split-dark.png" width="2160" height="1440" alt="Cove Markdown window in Split view with source on the left and a rendered table, quote, and checklist on the right.">
+                <img loading="lazy" decoding="async" class="light" src="screenshots/markdown-edit-split-light.png" width="2160" height="1440" alt="Cove Markdown window in Split view with source on the left and a rendered table, quote, and checklist on the right.">
+                <img loading="lazy" decoding="async" class="dark" src="screenshots/markdown-edit-split-dark.png" width="2160" height="1440" alt="Cove Markdown window in Split view with source on the left and a rendered table, quote, and checklist on the right.">
               </button>
               <button class="shot" hidden title="Enlarge screenshot">
-                <img class="light" src="screenshots/markdown-mermaid-math-light.png" width="2080" height="1440" alt="Cove Markdown window showing rendered LaTeX math, a literal $25 amount, and an offline Mermaid flowchart.">
-                <img class="dark" src="screenshots/markdown-mermaid-math-dark.png" width="2080" height="1440" alt="Cove Markdown window showing rendered LaTeX math, a literal $25 amount, and an offline Mermaid flowchart.">
+                <img loading="lazy" decoding="async" class="light" src="screenshots/markdown-mermaid-math-light.png" width="2080" height="1440" alt="Cove Markdown window showing rendered LaTeX math, a literal $25 amount, and an offline Mermaid flowchart.">
+                <img loading="lazy" decoding="async" class="dark" src="screenshots/markdown-mermaid-math-dark.png" width="2080" height="1440" alt="Cove Markdown window showing rendered LaTeX math, a literal $25 amount, and an offline Mermaid flowchart.">
               </button>
               <button class="shot" hidden title="Enlarge screenshot">
-                <img class="light" src="screenshots/photo-filmstrip-light.png" width="2080" height="1560" alt="Cove photo viewer showing an image beside a filmstrip of neighboring photos in the same folder.">
-                <img class="dark" src="screenshots/photo-filmstrip-dark.png" width="2080" height="1560" alt="Cove photo viewer showing an image beside a filmstrip of neighboring photos in the same folder.">
+                <img loading="lazy" decoding="async" class="light" src="screenshots/photo-filmstrip-light.png" width="2080" height="1560" alt="Cove photo viewer showing an image beside a filmstrip of neighboring photos in the same folder.">
+                <img loading="lazy" decoding="async" class="dark" src="screenshots/photo-filmstrip-dark.png" width="2080" height="1560" alt="Cove photo viewer showing an image beside a filmstrip of neighboring photos in the same folder.">
               </button>
               <button class="shot" hidden title="Enlarge screenshot">
-                <img src="screenshots/svg-dark-backdrop-dark.png" width="2080" height="880" alt="Cove SVG viewer displaying a white vector logo on a dark checkerboard backdrop with the four-option background switcher.">
+                <img loading="lazy" decoding="async" src="screenshots/svg-dark-backdrop-dark.png" width="2080" height="880" alt="Cove SVG viewer displaying a white vector logo on a dark checkerboard backdrop with the four-option background switcher.">
               </button>
             </div>
             <div class="segments" role="group" aria-label="Choose screenshot">
@@ -468,8 +473,8 @@
           <div class="visual">
             <div class="stage">
               <button class="shot" title="Enlarge screenshot">
-                <img class="light" src="screenshots/more-menu-light.png" width="2304" height="1556" alt="Cove More menu showing sideways submenus, Reading Locks, Paper options, and delayed hover help.">
-                <img class="dark" src="screenshots/more-menu-dark.png" width="2304" height="1556" alt="Cove More menu showing sideways submenus, Reading Locks, Paper options, and delayed hover help.">
+                <img loading="lazy" decoding="async" class="light" src="screenshots/more-menu-light.png" width="2304" height="1556" alt="Cove More menu showing sideways submenus, Reading Locks, Paper options, and delayed hover help.">
+                <img loading="lazy" decoding="async" class="dark" src="screenshots/more-menu-dark.png" width="2304" height="1556" alt="Cove More menu showing sideways submenus, Reading Locks, Paper options, and delayed hover help.">
               </button>
             </div>
           </div>
@@ -652,7 +657,7 @@
     }
     previous.onclick = () => apps.scrollBy(-apps.querySelector('td').offsetWidth, 0);
     next.onclick = () => apps.scrollBy(apps.querySelector('td').offsetWidth, 0);
-    apps.addEventListener('scroll', updateColumns);
+    apps.addEventListener('scroll', updateColumns, { passive: true });
     new ResizeObserver(updateColumns).observe(apps);
 
     const dictionary = document.getElementById('dictionary');
@@ -670,14 +675,17 @@
     const zoom = document.getElementById('zoom');
     document.querySelectorAll('.shot').forEach(shot => {
       shot.onclick = () => {
-        const image = Array.from(shot.children).find(img => img.offsetWidth).cloneNode();
+        const match = Array.from(shot.children).find(img => img.offsetWidth);
+        if (!match) return;
+        const image = match.cloneNode();
+        image.loading = 'eager';
         image.onclick = () => zoom.classList.toggle('large');
         zoom.append(image);
         zoom.showModal();
       };
     });
     zoom.onclose = () => {
-      zoom.querySelector('img').remove();
+      zoom.querySelector('img')?.remove();
       zoom.classList.remove('large');
     };
     document.querySelectorAll('dialog').forEach(dialog => {
