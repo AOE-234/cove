@@ -3,7 +3,7 @@
 
 use iced::widget::canvas::{Frame, LineCap, LineDash, LineJoin, Path, Stroke};
 use iced::{Color, Size};
-use prev_pdf::annotation::{Annotation, Kind, LineEnd, REDACTION_SHADE, Rgb, TextMarkup};
+use prev_pdf::annotation::{Annotation, Kind, LineEnd, REDACTION_SHADE, Rgb, Style, TextMarkup};
 use prev_pdf::geometry::{Point, Rect};
 
 use super::markup::{self, handle_positions};
@@ -84,9 +84,50 @@ fn arrow_head(from: Point, tip: Point, size: f32) -> Vec<Point> {
     vec![tip, back(spread), back(-spread)]
 }
 
+/// Preview and committed freehand ink share the same color and line caps.
+pub(super) fn ink(
+    frame: &mut Frame,
+    points: &[Point],
+    mapping: &Mapping,
+    style: Style,
+    paper: super::PaperMode,
+) {
+    let line = super::paper::pen(style.color.unwrap_or(Rgb::BLACK), paper);
+    let dash = [6.0 * mapping.scale.max(0.5), 4.0 * mapping.scale.max(0.5)];
+    let stroke = Stroke {
+        width: (style.line_width * mapping.scale).max(1.0),
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        line_dash: if style.dashed {
+            LineDash {
+                segments: &dash,
+                offset: 0,
+            }
+        } else {
+            LineDash::default()
+        },
+        ..Stroke::default().with_color(color(line, style.opacity.clamp(0.1, 1.0)))
+    };
+    let at = |p: Point| mapping.point(p);
+    if let [point] = points {
+        frame.fill(
+            &Path::circle(at(*point), stroke.width / 2.),
+            color(line, style.opacity.clamp(0.1, 1.)),
+        );
+    } else {
+        frame.stroke(&polyline(points, mapping, false), stroke);
+    }
+}
+
 /// Draws an annotation roughly as MuPDF will render it; a redaction mark
 /// is outlined as its selection is, without the handles.
-pub fn paint(frame: &mut Frame, annotation: &Annotation, mapping: &Mapping, device_scale: f32) {
+pub fn paint(
+    frame: &mut Frame,
+    annotation: &Annotation,
+    mapping: &Mapping,
+    device_scale: f32,
+    paper_mode: super::PaperMode,
+) {
     let style = &annotation.style;
     let alpha = style.opacity.clamp(0.1, 1.0);
     let width = (style.line_width * mapping.scale).max(1.0);
@@ -103,7 +144,7 @@ pub fn paint(frame: &mut Frame, annotation: &Annotation, mapping: &Mapping, devi
         } else {
             LineDash::default()
         },
-        ..Stroke::default().with_color(color(rgb, alpha))
+        ..Stroke::default().with_color(color(super::paper::pen(rgb, paper_mode), alpha))
     };
     let shape = |frame: &mut Frame, path: Path| {
         if let Some(fill) = style.fill {
@@ -138,9 +179,8 @@ pub fn paint(frame: &mut Frame, annotation: &Annotation, mapping: &Mapping, devi
             }
         }
         Kind::Ink(strokes) => {
-            let line = style.color.unwrap_or(Rgb::BLACK);
             for points in strokes {
-                frame.stroke(&polyline(points, mapping, false), stroke(line));
+                ink(frame, points, mapping, *style, paper_mode);
             }
         }
         Kind::Line {
@@ -155,7 +195,7 @@ pub fn paint(frame: &mut Frame, annotation: &Annotation, mapping: &Mapping, devi
                 match ending {
                     LineEnd::ClosedArrow => frame.fill(
                         &polyline(&arrow_head(from, tip, head), mapping, true),
-                        color(line, alpha),
+                        color(super::paper::pen(line, paper_mode), alpha),
                     ),
                     LineEnd::OpenArrow => {
                         let points = arrow_head(from, tip, head);
@@ -192,7 +232,7 @@ pub fn paint(frame: &mut Frame, annotation: &Annotation, mapping: &Mapping, devi
                                 false,
                             ),
                             Stroke::default()
-                                .with_color(color(rgb, 1.0))
+                                .with_color(color(super::paper::pen(rgb, paper_mode), 1.0))
                                 .with_width((1.5 * mapping.scale).max(1.0)),
                         );
                     }
@@ -311,7 +351,7 @@ pub fn eraser_circle(
     );
 }
 
-/// Non-circle Stroke Eraser cursor: four diagonal arms with a clear
+/// Non-circle Stroke Eraser cursor (Wish #120): four diagonal arms with a clear
 /// center gap marking the exact hit point, haloed in white so it reads clearly
 /// over both light paper and dark scans. Switches to full accent over a stroke.
 pub fn eraser_object_cross(
@@ -359,12 +399,18 @@ pub fn eraser_object_cross(
     );
 }
 
-pub fn circle_ink(frame: &mut Frame, annotation: &Annotation, mapping: &Mapping) {
+pub fn circle_ink(
+    frame: &mut Frame,
+    annotation: &Annotation,
+    mapping: &Mapping,
+    paper_mode: super::PaperMode,
+) {
     let Kind::Ink(strokes) = &annotation.kind else {
         return;
     };
     let style = annotation.style;
-    let ink = color(style.color.unwrap_or(Rgb::BLACK), style.opacity);
+    let rgb = super::paper::pen(style.color.unwrap_or(Rgb::BLACK), paper_mode);
+    let ink = color(rgb, style.opacity);
     let width = style.line_width * mapping.scale;
     let dash = (style.line_width * 3.0).max(3.0) * mapping.scale;
     let segments = [dash, dash];

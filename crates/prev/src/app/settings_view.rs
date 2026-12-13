@@ -25,9 +25,11 @@ use super::{ACCENT_SWATCHES, Message, Prev, accent_swatch, chosen_accent, color_
 pub(crate) enum SettingsTab {
     #[default]
     General,
+    Reading,
     Appearance,
+    Shortcuts,
     Assistant,
-    Agents,
+    AssistantAgents,
     Storage,
 }
 
@@ -89,15 +91,37 @@ fn slider_row<'a>(
 }
 
 impl SettingsTab {
+    const TABS: [Self; 6] = [
+        Self::General,
+        Self::Reading,
+        Self::Appearance,
+        Self::Shortcuts,
+        Self::Assistant,
+        Self::Storage,
+    ];
+
+    fn parent(self) -> Self {
+        match self {
+            Self::AssistantAgents => Self::Assistant,
+            tab => tab,
+        }
+    }
+
+    fn label(self) -> String {
+        match self {
+            Self::General => prev::fl!("settings-tab-general"),
+            Self::Reading => prev::fl!("settings-tab-reading"),
+            Self::Shortcuts => "Shortcuts".into(),
+            Self::Appearance => prev::fl!("settings-appearance"),
+            Self::Assistant => prev::fl!("settings-tab-assistant"),
+            Self::AssistantAgents => prev::fl!("settings-tab-agents"),
+            Self::Storage => prev::fl!("settings-storage"),
+        }
+    }
+
     fn step(self, forward: bool) -> Self {
-        let tabs = [
-            Self::General,
-            Self::Appearance,
-            Self::Assistant,
-            Self::Agents,
-            Self::Storage,
-        ];
-        let index = tabs.iter().position(|&tab| tab == self).unwrap();
+        let tabs = Self::TABS;
+        let index = tabs.iter().position(|&tab| tab == self.parent()).unwrap();
         tabs[(index + if forward { 1 } else { tabs.len() - 1 }) % tabs.len()]
     }
 }
@@ -123,22 +147,29 @@ impl Prev {
     }
 
     pub(super) fn settings_dialog(&self, id: window::Id) -> Element<'_, Message> {
-        let tab = |label: String, which: SettingsTab| component::Tab {
-            label: prev::i18n::lasting(label),
-            icon: None,
-            selected: self.settings_tab == which,
-            on_press: Message::SettingsTab(which),
-        };
-        let tabs = component::tabs(vec![
-            tab(prev::fl!("settings-tab-general"), SettingsTab::General),
-            tab(prev::fl!("settings-appearance"), SettingsTab::Appearance),
-            tab(prev::fl!("settings-tab-assistant"), SettingsTab::Assistant),
-            tab(prev::fl!("settings-tab-agents"), SettingsTab::Agents),
-            tab(prev::fl!("settings-storage"), SettingsTab::Storage),
-        ]);
+        // Preserve a full line for Appearance and the linked-mode choices at
+        // the 420-point minimum, without shrinking controls in wider windows.
+        let narrow = self.windows.get(&id).is_some_and(|w| w.size.width < 520.);
+        let inset = if narrow { 10. } else { 24. };
+        let tabs = component::tabs_with_type(
+            SettingsTab::TABS
+                .into_iter()
+                .map(|which| component::Tab {
+                    label: prev::i18n::lasting(which.label()),
+                    icon: None,
+                    selected: self.settings_tab.parent() == which,
+                    on_press: Message::SettingsTab(which),
+                })
+                .collect(),
+            if narrow {
+                Type::LabelMedium
+            } else {
+                Type::TitleSmall
+            },
+        );
         // The title, close button and tabs stay put while the settings
         // scroll.
-        let header = column![
+        let mut header = column![
             row![
                 ui::aligned(ui::styled(prev::fl!("settings-title"), Type::HeadlineSmall)),
                 component::tip(
@@ -150,14 +181,42 @@ impl Prev {
             tabs,
         ]
         .spacing(12);
+        if self.settings_tab == SettingsTab::Shortcuts {
+            header = header.push(self.shortcut_header(id));
+        }
+        if self.settings_tab == SettingsTab::Shortcuts && let Some(error) = &self.settings_error {
+            header = header.push(ui::styled(error, Type::BodyMedium).style(style::error_text));
+        }
         let mut content = match self.settings_tab {
             SettingsTab::General => self.general_settings(id),
+            SettingsTab::Reading => self.reading_settings(),
+            SettingsTab::Shortcuts => self.shortcut_rows(id),
             SettingsTab::Appearance => self.appearance_settings(),
-            SettingsTab::Assistant => self.assistant_settings(id),
-            SettingsTab::Agents => self.agent_settings(),
+            SettingsTab::Assistant | SettingsTab::AssistantAgents => {
+                let agents = self.settings_tab == SettingsTab::AssistantAgents;
+                let section = if agents {
+                    self.agent_settings()
+                } else {
+                    self.assistant_settings(id)
+                };
+                column![
+                    row![
+                        ui::button(Kind::Tonal, "Setup")
+                            .selected(!agents)
+                            .on_press(Message::SettingsTab(SettingsTab::Assistant)),
+                        ui::button(Kind::Tonal, SettingsTab::AssistantAgents.label())
+                            .selected(agents)
+                            .on_press(Message::SettingsTab(SettingsTab::AssistantAgents)),
+                    ]
+                    .spacing(8),
+                    section,
+                ]
+                .spacing(12)
+            }
             SettingsTab::Storage => self.storage_settings(),
         };
-        for error in [&self.settings_error, &self.recent_previews_error]
+        let save_error = self.settings_error.as_ref().filter(|_| self.settings_tab != SettingsTab::Shortcuts);
+        for error in [save_error, self.recent_previews_error.as_ref()]
             .into_iter()
             .flatten()
         {
@@ -165,11 +224,11 @@ impl Prev {
                 ui::styled(error, Type::BodyMedium).style(style::error_text),
             ));
         }
-        let version = "0.13.2";
+        let version = env!("COVE_VERSION");
         let build = prev::fl!(
             "settings-version",
             version = version,
-            build = concat!("Build 13.2 · ", env!("COVE_BUILT_DATE"))
+            build = concat!("Build ", env!("COVE_BUILD"), " · ", env!("COVE_BUILT_DATE"))
         );
         let footer = container(ui::styled(build, Type::BodySmall).style(style::on_surface_variant))
             .padding(iced::Padding {
@@ -188,20 +247,20 @@ impl Prev {
         let height = (window_height - 48.0).clamp(240.0, DIALOG_HEIGHT);
         let settings_scroll = component::scroll(container(content).padding(iced::Padding {
             top: 16.,
-            right: 24.,
+            right: inset,
             bottom: 20.,
-            left: 24.,
+            left: inset,
         }))
         .height(Fill)
         .id(settings_scroll_id(id));
         let card = container(column![
             container(header).padding(iced::Padding {
                 top: 24.0,
-                right: 24.0,
+                right: inset,
                 bottom: 0.0,
-                left: 24.0,
+                left: inset,
             }),
-            settings_scroll,
+            ui::bound::Bound::new(self.settings_tab, settings_scroll),
             // A hairline over the version footer, so text scrolled under it
             // reads as continuing rather than cut off.
             container(space().height(1))
@@ -218,12 +277,110 @@ impl Prev {
         // not look right for a card this large.
         mouse_area(
             container(opaque(card))
-                .padding(24)
+                .padding([24., inset])
                 .center(Fill)
                 .style(style::scrim),
         )
         .on_press(Message::CloseSettings(id))
         .into()
+    }
+
+    fn session_settings(&self) -> Element<'_, Message> {
+        let mut content = column![switch_row(
+            prev::fl!("settings-restore-session"),
+            prev::fl!("settings-restore-session-note"),
+            self.session.enabled(),
+            Message::RestoreSession,
+        )]
+        .spacing(8);
+        if self.session.enabled() {
+            content = content.push(
+                ui::button(Kind::Tonal, prev::fl!("settings-forget-session"))
+                    .on_press(Message::RestoreSession(false)),
+            );
+        }
+        if let Some(error) = &self.session.error {
+            content = content.push(ui::aligned(
+                ui::styled(error, Type::BodyMedium).style(style::error_text),
+            ));
+        }
+        content.into()
+    }
+
+    fn reading_settings(&self) -> iced::widget::Column<'_, Message> {
+        use prev::ui::reading::controls::{self, Control, LINK_HEADING, MODES, SPEEDS};
+        use prev_store::settings::WidthMargins;
+
+        let option = |control: Control| {
+            let selected = match control {
+                Control::Speed(speed) => speed == self.settings.scroll_speed,
+                Control::Link(mode) => mode == self.settings.linked_scroll_mode,
+                _ => false,
+            };
+            (
+                ui::button(Kind::Tonal, control.label())
+                    .selected(selected)
+                    .on_press(Message::ReadingDefault(control)),
+                control.help(),
+            )
+        };
+        let margin = |label, value| {
+            (
+                ui::button(Kind::Tonal, label)
+                    .selected(self.settings.width_margins == value)
+                    .on_press(Message::WidthMargins(value)),
+                controls::margin_help(value),
+            )
+        };
+        let mut content = column![
+            component::section("Default Scroll Speed"),
+            component::connected_with_help(SPEEDS.map(option).into()),
+            component::section(LINK_HEADING),
+            component::connected_with_help(MODES.map(option).into()),
+            component::section("PDF Page Margins"),
+            component::connected_with_help(vec![
+                margin(prev::fl!("settings-width-edge"), WidthMargins::Edge),
+                margin(prev::fl!("settings-width-small"), WidthMargins::Small),
+                margin(prev::fl!("settings-width-wide"), WidthMargins::Wide),
+            ]),
+            ui::styled(prev::fl!("settings-width-hint"), Type::BodySmall)
+                .style(style::on_surface_variant),
+            controls::settings_help(
+                switch_row(
+                    "Laser Edge Bounce".into(),
+                    "Let the laser point bounce and settle at the edge.".into(),
+                    self.settings.laser_gravity,
+                    Message::LaserGravityToggled,
+                ),
+                "Turn this off to hide the dot when the pointer leaves the window."
+            ),
+            ui::button(
+                Kind::Text,
+                if self.more_reading_options {
+                    "Fewer reading options"
+                } else {
+                    "More reading options"
+                }
+            )
+            .on_press(Message::MoreReadingOptions(!self.more_reading_options)),
+        ]
+        .spacing(12);
+        if self.more_reading_options {
+            content = content
+                .push(
+                    iced::widget::checkbox(self.settings.live_text_ocr)
+                        .label("Recognize text in scanned pages")
+                        .on_toggle(Message::LiveTextOcrToggled)
+                        .style(style::checkbox),
+                )
+                .push(
+                    iced::widget::checkbox(self.settings.selection_pill)
+                        .label("Show quick actions over selected text")
+                        .on_toggle(Message::SelectionPillToggled)
+                        .style(style::checkbox),
+                );
+        }
+        content
     }
 
     /// Languages and the default app.
@@ -240,19 +397,11 @@ impl Prev {
                 choice(prev::fl!("settings-open-files-windows"), false),
             ]
             .spacing(8),
+            self.session_settings(),
             component::section("Trash"),
             iced::widget::checkbox(self.settings.ask_before_trash)
                 .label("Ask before moving files to the Trash")
                 .on_toggle(Message::AskBeforeTrashToggled)
-                .style(style::checkbox),
-            component::section("Reading & Text"),
-            iced::widget::checkbox(self.settings.live_text_ocr)
-                .label("Recognize text in scanned pages")
-                .on_toggle(Message::LiveTextOcrToggled)
-                .style(style::checkbox),
-            iced::widget::checkbox(self.settings.selection_pill)
-                .label("Show quick actions over selected text")
-                .on_toggle(Message::SelectionPillToggled)
                 .style(style::checkbox),
             component::section(prev::fl!("settings-language")),
             self.language_field(),
@@ -1366,20 +1515,7 @@ fn assistant_choice<'a>(
         .into()
 }
 
-pub(super) fn move_focus(id: window::Id, backward: bool) -> Task<Message> {
-    use iced::advanced::widget::{operate, operation};
-    let scope = settings_scroll_id(id);
-    if backward {
-        operate(operation::scope(
-            scope,
-            operation::focusable::focus_previous(),
-        ))
-    } else {
-        operate(operation::scope(scope, operation::focusable::focus_next()))
-    }
-}
-
-fn settings_scroll_id(id: window::Id) -> iced::widget::Id {
+pub(super) fn settings_scroll_id(id: window::Id) -> iced::widget::Id {
     iced::widget::Id::from(format!("settings-scroll-{id:?}"))
 }
 
@@ -1492,7 +1628,7 @@ pub(super) fn shown_storage_path<'a>(
                 ..Default::default()
             }
         });
-    component::tip(field, full)
+    prev::ui::reading::title_hover(field, full, 0.)
 }
 
 /// `path` as it fits by `fits`, shortened in the middle, never at its end

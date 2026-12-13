@@ -31,12 +31,12 @@ pub fn render_result_window<T: 'static>(messages: &[T]) -> Option<Id> {
     rest.iter().all(|m| filter(m) == Some(id)).then_some(id)
 }
 thread_local! {
-    /// How many messages of the batch being handled said which
+    /// Wish 191: how many messages of the batch being handled said which
     /// windows they change, and those windows.
     static REDRAW_SCOPE: RefCell<(usize, std::collections::BTreeSet<Id>)> =
         const { RefCell::new((0, std::collections::BTreeSet::new())) };
 }
-/// The message being handled changes what only `windows` show (a
+/// Wish 191: the message being handled changes what only `windows` show (a
 /// window drag's tick: the dragged window and the windows it showed
 /// something in). When every message of a batch says so, only those
 /// windows are rebuilt and redrawn after it, not every Cove window.
@@ -63,12 +63,12 @@ pub fn take_redraw_scope(handled: usize) -> Option<std::collections::BTreeSet<Id
 /// before drawing on its own: a little more than one 120 Hz frame.
 const DRIVE_GRACE: std::time::Duration = std::time::Duration::from_millis(14);
 thread_local! {
-    /// The windows the last scoped batch redrew, and until when
+    /// Wish 191: the windows the last scoped batch redrew, and until when
     /// the next one is expected to redraw them again.
     static DRIVEN: RefCell<Option<(Instant, std::collections::BTreeSet<Id>)>> =
         const { RefCell::new(None) };
 }
-/// When window `id` is being redrawn by a drag's ticks, the time
+/// Wish 191: when window `id` is being redrawn by a drag's ticks, the time
 /// by which the next tick should have redrawn it. A widget in it that asks
 /// for the next frame (the tab row's gap opening, waiting tabs firming up)
 /// waits for that tick instead of drawing the window again in between:
@@ -438,7 +438,7 @@ pub fn submitted() {
 mod tests {
     use super::*;
 
-    /// A batch of messages that all said which windows they
+    /// Wish 191: a batch of messages that all said which windows they
     /// change redraws only those; one message that did not, or a scope left
     /// over from another batch, means every window.
     #[test]

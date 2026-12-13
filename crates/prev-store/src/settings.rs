@@ -10,15 +10,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::{atomic, paths};
 
+mod favorites;
 mod markup;
 mod markup_bar;
+pub use favorites::{Favorite, FavoriteFont, FavoriteStyle};
 use markup::lenient_markup_tools;
 pub use markup::{
     CREAM_CORAL, CircleSize, EraserMode, GRADING_RED, HighlightStyle, MarkupTools, RedactFill,
     SUN_YELLOW,
 };
 use markup_bar::lenient_markup_bar;
-pub use markup_bar::{MarkupBar, MarkupItem};
+pub use markup_bar::{MarkupBar, MarkupItem, ReadingTool};
 
 const LEGACY_FILE_NAME: &str = "settings.toml";
 /// The `language` and `input-language` setting that follows the system.
@@ -148,6 +150,13 @@ pub struct Settings {
         deserialize_with = "lenient_markup_bar"
     )]
     pub markup_bar: Option<MarkupBar>,
+    /// A named tool snapshot can appear in more than one toolbar layout.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "favorites::lenient_favorites"
+    )]
+    pub toolbar_favorites: Vec<Favorite>,
     /// Markdown body size in whole points. Invalid values use the default.
     #[serde(deserialize_with = "lenient_markdown_size")]
     pub markdown_text_size: u8,
@@ -174,6 +183,12 @@ pub struct Settings {
     /// Whether the laser pointer draws a fading trail (true) or a dot only (false).
     #[serde(default = "default_true")]
     pub laser_tail: bool,
+    #[serde(default = "default_true")]
+    pub laser_gravity: bool,
+    #[serde(default)]
+    pub scroll_speed: ScrollSpeed,
+    #[serde(default)]
+    pub linked_scroll_mode: LinkedScrollMode,
     /// How long the laser pointer trail lingers before fading out completely.
     #[serde(default)]
     pub laser_trail_duration: LaserTrailDuration,
@@ -184,6 +199,51 @@ pub struct Settings {
     /// (`vertical` = side by side, `horizontal` = top and bottom).
     #[serde(default, skip_serializing_if = "SplitOrientation::is_default")]
     pub split_orientation: SplitOrientation,
+    /// The space beside PDF pages when they fit, including manual zoom.
+    #[serde(default, skip_serializing_if = "WidthMargins::is_default")]
+    pub width_margins: WidthMargins,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LinkedScrollMode {
+    #[default]
+    EqualDistance,
+    MatchPagePosition,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScrollSpeed {
+    Slow,
+    #[default]
+    Normal,
+    Fast,
+}
+
+impl ScrollSpeed {
+    pub fn multiplier(self) -> f32 {
+        match self {
+            Self::Slow => 0.65,
+            Self::Normal => 1.,
+            Self::Fast => 1.5,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WidthMargins {
+    Edge,
+    #[default]
+    Small,
+    Wide,
+}
+
+impl WidthMargins {
+    fn is_default(&self) -> bool {
+        *self == Self::Small
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -347,6 +407,7 @@ impl Default for Settings {
             reading_bar_full_screen: None,
             markup_tools: None,
             markup_bar: None,
+            toolbar_favorites: Vec::new(),
             markdown_text_size: 16,
             markdown_full_width: false,
             live_text_ocr: true,
@@ -354,9 +415,13 @@ impl Default for Settings {
             ask_before_trash: true,
             laser_color: default_laser_color(),
             laser_tail: true,
+            laser_gravity: true,
+            scroll_speed: ScrollSpeed::Normal,
+            linked_scroll_mode: LinkedScrollMode::EqualDistance,
             laser_trail_duration: LaserTrailDuration::default(),
             laser_size: LaserSize::default(),
             split_orientation: SplitOrientation::default(),
+            width_margins: WidthMargins::default(),
         }
     }
 }
@@ -724,6 +789,22 @@ assistant-model = "saved-model"
                 Some(Path::new("/Applications/Claude.app"))
             );
             assert_eq!(read.assistant_model.as_deref(), Some("saved-model"));
+        }
+    }
+
+    #[test]
+    fn choosing_pdf_margins_round_trips_without_changing_other_preferences() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        std::fs::write(&path, "open-in-tabs = false\n").unwrap();
+        let mut settings = Settings::load_from(&path).unwrap();
+        assert_eq!(settings.width_margins, WidthMargins::Small);
+        for choice in [WidthMargins::Edge, WidthMargins::Wide, WidthMargins::Small] {
+            settings.width_margins = choice;
+            settings.save_to(&path).unwrap();
+            let read = Settings::load_from(&path).unwrap();
+            assert_eq!(read.width_margins, choice);
+            assert!(!read.open_in_tabs);
         }
     }
 
@@ -1108,6 +1189,22 @@ mod markdown_preferences {
             assert_eq!(invalid.appearance, Appearance::Dark);
             assert_eq!(invalid.markdown_text_size, 16);
             assert!(!invalid.markdown_full_width);
+        }
+    }
+
+    #[test]
+    fn reading_motion_defaults_and_round_trip() {
+        let mut prefs: Settings = toml::from_str("").unwrap();
+        assert!(prefs.laser_gravity);
+        assert_eq!(prefs.scroll_speed, ScrollSpeed::Normal);
+        assert_eq!(prefs.linked_scroll_mode, LinkedScrollMode::EqualDistance);
+        prefs.laser_gravity = false;
+        prefs.linked_scroll_mode = LinkedScrollMode::MatchPagePosition;
+        for speed in [ScrollSpeed::Slow, ScrollSpeed::Normal, ScrollSpeed::Fast] {
+            prefs.scroll_speed = speed;
+            let saved = toml::to_string(&prefs).unwrap();
+            assert_eq!(toml::from_str::<Settings>(&saved).unwrap(), prefs);
+            assert!(!saved.contains("view-lock"));
         }
     }
 

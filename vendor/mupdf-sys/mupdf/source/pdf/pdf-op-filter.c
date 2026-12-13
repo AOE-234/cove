@@ -130,6 +130,8 @@ typedef struct
 	tag_record *current_tags;
 	tag_record *pending_tags;
 	pdf_resource_stack *new_rstack;
+	pdf_obj *image_calls; /* source and generated names for each Do */
+	pdf_cycle_list *image_ancestors;
 	pdf_sanitize_filter_options *options;
 	fz_matrix transform;
 	/* Has any marking text been sent so far this text object? */
@@ -2496,6 +2498,16 @@ pdf_filter_sh(fz_context *ctx, pdf_processor *proc, const char *name, fz_shade *
 }
 
 static void
+record_image_call(fz_context *ctx, pdf_sanitize_processor *p, const char *name, const char *result)
+{
+	if (p->image_calls)
+	{
+		pdf_array_push_name(ctx, p->image_calls, name);
+		pdf_array_push_name(ctx, p->image_calls, result);
+	}
+}
+
+static void
 pdf_filter_Do_image(fz_context *ctx, pdf_processor *proc, const char *name, fz_image *image)
 {
 	pdf_sanitize_processor *p = (pdf_sanitize_processor*)proc;
@@ -2537,6 +2549,7 @@ pdf_filter_Do_image(fz_context *ctx, pdf_processor *proc, const char *name, fz_i
 				pdf_obj *obj = pdf_lookup_resource(ctx, proc->rstack, PDF_NAME(XObject), name);
 				create_resource_name(ctx, p, PDF_NAME(XObject), "Im", buf, sizeof buf);
 				add_resource(ctx, p, PDF_NAME(XObject), buf, obj);
+				record_image_call(ctx, p, name, buf);
 				p->super.chain->op_Do_image(ctx, p->super.chain, buf, image);
 			}
 			else
@@ -2554,7 +2567,17 @@ pdf_filter_Do_image(fz_context *ctx, pdf_processor *proc, const char *name, fz_i
 				char buf[40];
 				create_resource_name(ctx, p, PDF_NAME(XObject), "Im", buf, sizeof buf);
 				obj = pdf_add_image(ctx, p->doc, new_image);
+				/* A substituted pixmap must keep the original sampling rule at high zoom. */
+				if (new_image->interpolate)
+					pdf_dict_put_bool(ctx, obj, PDF_NAME(Interpolate), 1);
+				if (new_image->mask && new_image->mask->interpolate)
+				{
+					pdf_obj *smask = pdf_dict_get(ctx, obj, PDF_NAME(SMask));
+					if (pdf_is_dict(ctx, smask))
+						pdf_dict_put_bool(ctx, smask, PDF_NAME(Interpolate), 1);
+				}
 				add_resource(ctx, p, PDF_NAME(XObject), buf, obj);
+				record_image_call(ctx, p, name, buf);
 				p->super.chain->op_Do_image(ctx, p->super.chain, buf, new_image);
 			}
 			fz_always(ctx)
@@ -2586,10 +2609,15 @@ pdf_filter_Do_form(fz_context *ctx, pdf_processor *proc, const char *name, pdf_o
 		char buf[40];
 		create_resource_name(ctx, p, PDF_NAME(XObject), "Fm", buf, sizeof buf);
 		transform = fz_concat(p->gstate->sent.ctm, p->transform);
-		new_xobj = pdf_filter_xobject_instance(ctx, xobj, p->new_rstack->resources, transform, p->global_options, NULL);
+		/* A form with no Resources reads its parent's original names. The
+		 * destination dictionary does not contain those names yet. */
+		new_xobj = pdf_filter_xobject_instance(ctx, xobj,
+			p->image_calls && proc->rstack ? proc->rstack->resources : p->new_rstack->resources,
+			transform, p->global_options, p->image_ancestors);
 		fz_try(ctx)
 		{
 			add_resource(ctx, p, PDF_NAME(XObject), buf, new_xobj);
+			record_image_call(ctx, p, name, buf);
 			if (p->super.chain->op_Do_form)
 				p->super.chain->op_Do_form(ctx, p->super.chain, buf, new_xobj);
 		}
@@ -2810,8 +2838,74 @@ pdf_drop_sanitize_processor(fz_context *ctx, pdf_processor *proc)
 		pop_tag(ctx, p, &p->current_tags);
 
 	fz_drop_path(ctx, p->path);
+	pdf_drop_obj(ctx, p->image_calls);
 	pdf_drop_obj(ctx, p->structarray);
 	pdf_drop_document(ctx, p->doc);
+}
+
+/* A glyph that only draws outlines cannot refer to an inherited object:
+ * every PDF resource name starts with '/'. Keep all aliases on uncertainty
+ * and bound the extra reading across the whole resource dictionary. */
+static int
+glyph_may_use_names(fz_context *ctx, pdf_obj *glyph, size_t *budget)
+{
+	fz_stream *stream = NULL;
+	int keep = 1;
+	size_t n;
+	if (*budget < 256)
+		return 1;
+	*budget -= 256; /* also bound the number of very small glyph streams */
+	fz_var(stream);
+	fz_var(keep);
+	fz_try(ctx)
+	{
+		stream = pdf_open_stream(ctx, glyph);
+		while ((n = fz_available(ctx, stream, 4096)) != 0)
+		{
+			if (n > *budget || memchr(stream->rp, '/', n))
+				break;
+			*budget -= n;
+			stream->rp += n;
+		}
+		keep = n != 0 || stream->error;
+	}
+	fz_always(ctx)
+		fz_drop_stream(ctx, stream);
+	fz_catch(ctx)
+	{
+		fz_rethrow_if(ctx, FZ_ERROR_TRYLATER);
+		fz_rethrow_if(ctx, FZ_ERROR_SYSTEM);
+		fz_report_error(ctx);
+	}
+	return keep;
+}
+
+static void
+keep_inherited_image_names(fz_context *ctx, pdf_obj *res, pdf_obj *out)
+{
+	pdf_obj *fonts = pdf_dict_get(ctx, res, PDF_NAME(Font));
+	pdf_obj *images = pdf_dict_get(ctx, res, PDF_NAME(XObject));
+	size_t budget = 1024 * 1024;
+	int i, n = pdf_dict_len(ctx, fonts);
+	if (!pdf_is_dict(ctx, images))
+		return;
+	for (i = 0; i < n; ++i)
+	{
+		pdf_obj *font = pdf_dict_get_val(ctx, fonts, i);
+		if (pdf_name_eq(ctx, pdf_dict_get(ctx, font, PDF_NAME(Subtype)), PDF_NAME(Type3)) &&
+			!pdf_dict_get(ctx, font, PDF_NAME(Resources)))
+		{
+			pdf_obj *glyphs = pdf_dict_get(ctx, font, PDF_NAME(CharProcs));
+			int j, count = pdf_dict_len(ctx, glyphs);
+			for (j = 0; j < count; ++j)
+				if (glyph_may_use_names(ctx, pdf_dict_get_val(ctx, glyphs, j), &budget))
+				{
+					/* Reserve names before assigning any to the edited draws. */
+					pdf_dict_put_drop(ctx, out, PDF_NAME(XObject), pdf_copy_dict(ctx, images));
+					return;
+				}
+		}
+	}
 }
 
 static void
@@ -2825,6 +2919,8 @@ pdf_sanitize_push_resources(fz_context *ctx, pdf_processor *proc, pdf_obj *res)
 	fz_try(ctx)
 	{
 		stk->resources = pdf_new_dict(ctx, p->doc, 1);
+		if (p->image_calls)
+			keep_inherited_image_names(ctx, res, stk->resources);
 		pdf_processor_push_resources(ctx, p->super.chain, stk->resources);
 	}
 	fz_catch(ctx)
@@ -3033,4 +3129,141 @@ pdf_new_sanitize_filter(
 	proc->super.requirements = proc->super.chain->requirements;
 
 	return (pdf_processor*)proc;
+}
+
+/* Cove's image-only copy uses the same interpreter and instance selection as
+ * the sanitizer. Its normal output is the fallback for inline or ambiguous
+ * content. It must never be used to undo a redaction or a text/path filter. */
+pdf_processor *
+pdf_new_image_instance_filter(fz_context *ctx, pdf_document *doc, pdf_processor *chain,
+	int structparents, fz_matrix transform, pdf_filter_options *options, void *opaque)
+{
+	pdf_sanitize_filter_options *s = opaque;
+	pdf_processor *proc;
+	if (!options->instance_forms || options->recurse || !s || !s->image_filter ||
+		s->text_filter || s->after_text_object || s->culler)
+		fz_throw(ctx, FZ_ERROR_ARGUMENT, "expected image substitutions only");
+	proc = pdf_new_sanitize_filter(ctx, doc, chain, structparents, transform, options, s);
+	fz_try(ctx)
+		((pdf_sanitize_processor *)proc)->image_calls = pdf_new_array(ctx, doc, 8);
+	fz_catch(ctx)
+	{
+		pdf_drop_processor(ctx, proc);
+		fz_rethrow(ctx);
+	}
+	return proc;
+}
+
+/* Change only the operand of an actual Do. MuPDF's lexer skips comments and
+ * reads strings as one token. Require every invocation to agree with the
+ * interpreter, in order, including unselected uses of a shared resource. */
+static int
+copy_image_instructions(fz_context *ctx, fz_stream *stm, pdf_lexbuf *lex,
+	fz_buffer *src, pdf_obj *calls, fz_buffer *dst)
+{
+	int i = 0, count = pdf_array_len(ctx, calls);
+	size_t pos = 0, end = 0;
+	for (;;)
+	{
+		pdf_token tok = pdf_lex(ctx, stm, lex);
+		if (tok == PDF_TOK_EOF)
+			break;
+		if (tok == PDF_TOK_ERROR || tok == PDF_TOK_ENDSTREAM)
+			return 0;
+		if (tok == PDF_TOK_KEYWORD)
+		{
+			if (!strcmp(lex->scratch, "BI"))
+				return 0;
+			if (!strcmp(lex->scratch, "Do"))
+			{
+				const char *name, *replacement;
+				size_t len, start;
+				if (!end || i + 1 >= count)
+					return 0;
+				name = pdf_array_get_name(ctx, calls, i++);
+				replacement = pdf_array_get_name(ctx, calls, i++);
+				len = strlen(name);
+				if (end > src->len || end <= len)
+					return 0;
+				start = end - len - 1;
+				if (start < pos || src->data[start] != '/' || memcmp(src->data + start + 1, name, len))
+					return 0;
+				fz_append_data(ctx, dst, src->data + pos, start - pos);
+				fz_append_byte(ctx, dst, '/');
+				fz_append_string(ctx, dst, replacement);
+				pos = end;
+			}
+		}
+		end = tok == PDF_TOK_NAME ? (size_t)fz_tell(ctx, stm) : 0;
+	}
+	if (i != count)
+		return 0;
+	if (pos < src->len)
+		fz_append_data(ctx, dst, src->data + pos, src->len - pos);
+	return 1;
+}
+
+void
+pdf_process_image_instances(fz_context *ctx, pdf_processor *proc, pdf_obj *contents,
+	pdf_obj *res, fz_buffer **out_buf, pdf_obj **out_res, pdf_cycle_list *cycle_up)
+{
+	pdf_sanitize_processor *p = (pdf_sanitize_processor *)proc;
+	fz_stream *input = NULL, *stm = NULL;
+	fz_buffer *src = NULL, *dst = NULL;
+	pdf_obj *copy = NULL;
+	pdf_lexbuf lex;
+	const size_t limit = 16 * 1024 * 1024;
+	size_t n;
+
+	p->image_ancestors = cycle_up;
+	pdf_process_contents(ctx, proc, p->doc, res, contents, NULL, out_res);
+	pdf_close_processor(ctx, proc);
+	if (!pdf_is_dict(ctx, res) || !p->image_calls)
+		return;
+	fz_var(input);
+	fz_var(stm);
+	fz_var(src);
+	fz_var(dst);
+	fz_var(copy);
+	fz_var(lex);
+	pdf_lexbuf_init(ctx, &lex, PDF_LEXBUF_SMALL);
+	fz_try(ctx)
+	{
+		input = pdf_open_contents_stream(ctx, p->doc, contents);
+		src = fz_new_buffer(ctx, 1024);
+		/* Bound the extra memory even for a highly compressed stream. */
+		while ((n = fz_available(ctx, input, 8192)) != 0 && n <= limit - src->len)
+		{
+			fz_append_data(ctx, src, input->rp, n);
+			input->rp += n;
+		}
+		if (n == 0 && !input->error)
+		{
+			stm = fz_open_buffer(ctx, src);
+			dst = fz_new_buffer(ctx, src->len);
+			if (copy_image_instructions(ctx, stm, &lex, src, p->image_calls, dst))
+			{
+				/* Keep the original non-image resources. Use the interpreter's
+				 * private XObject dictionary, so unused originals can be freed. */
+				copy = pdf_copy_dict(ctx, res);
+				if (pdf_array_len(ctx, p->image_calls))
+					pdf_dict_put(ctx, copy, PDF_NAME(XObject), pdf_dict_get(ctx, *out_res, PDF_NAME(XObject)));
+				fz_drop_buffer(ctx, *out_buf);
+				*out_buf = fz_keep_buffer(ctx, dst);
+				pdf_drop_obj(ctx, *out_res);
+				*out_res = pdf_keep_obj(ctx, copy);
+			}
+		}
+	}
+	fz_always(ctx)
+	{
+		pdf_lexbuf_fin(ctx, &lex);
+		pdf_drop_obj(ctx, copy);
+		fz_drop_stream(ctx, stm);
+		fz_drop_stream(ctx, input);
+		fz_drop_buffer(ctx, dst);
+		fz_drop_buffer(ctx, src);
+	}
+	fz_catch(ctx)
+		fz_rethrow(ctx);
 }

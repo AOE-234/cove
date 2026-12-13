@@ -102,7 +102,7 @@ pub fn file_facts_one_line<'a, Message: Clone + 'a>(
                 if shown == value {
                     line
                 } else {
-                    crate::ui::reading::hover(line, value)
+                    crate::ui::reading::title_hover(line, value, 0.)
                 }
             }
             None => ui::aligned(

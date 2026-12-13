@@ -11,6 +11,8 @@ pub mod layout;
 pub mod markup;
 pub mod ocr;
 pub mod overlay;
+mod paper;
+pub use paper::PaperMode;
 pub mod rich_editor;
 pub mod signature;
 pub mod signature_pad;

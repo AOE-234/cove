@@ -391,7 +391,7 @@ fn redaction_removes_text_images_and_drawings_for_good() {
         3
     );
     // Marks alone hide nothing yet, and survive a save (written whole,
-    // its streams compressed).
+    // its streams compressed, since wish 181).
     save(&handle, &path);
     assert!(
         decoded_streams(&path)
@@ -972,8 +972,8 @@ fn a_print_copy_leaves_out_a_page_taken_out() {
 }
 
 /// A grade, then a whole export before the autosave, then a save: the
-/// copy and the original both hold the grade (a reviewer's test,
-/// as written).
+/// copy and the original both hold the grade (review of 103a162, finding
+/// 1; the reviewer's test as written).
 #[test]
 fn exporting_before_autosave_preserves_the_edit_in_the_original() {
     let dir = tempfile::tempdir().unwrap();

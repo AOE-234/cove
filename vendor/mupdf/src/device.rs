@@ -44,6 +44,7 @@ from_enum! { c_int => c_int,
 }
 
 bitflags! {
+    #[derive(Clone, Copy)]
     pub struct DeviceFlag: u32 {
         const MASK = FZ_DEVFLAG_MASK as _;
         const COLOR = FZ_DEVFLAG_COLOR as _;
@@ -59,6 +60,7 @@ bitflags! {
         const BBOX_DEFINED = FZ_DEVFLAG_BBOX_DEFINED as _;
         const GRIDFIT_AS_TILED = FZ_DEVFLAG_GRIDFIT_AS_TILED as _;
         const DASH_PATTERN_UNDEFINED = FZ_DEVFLAG_DASH_PATTERN_UNDEFINED as _;
+        const PATTERN_CONTENT = FZ_DEVFLAG_PATTERN_CONTENT as _;
     }
 }
 
@@ -680,5 +682,41 @@ mod test {
 
         assert!(list.search("anything", 1).is_ok());
         let _device = Device::from_display_list(&mut list).unwrap();
+    }
+}
+
+impl Device {
+    /// An owned recording target for 'static NativeDevice callbacks. Its
+    /// display list cannot be read until the recorder has been consumed.
+    pub fn recording(bounds: Rect) -> Result<Self, Error> {
+        let mut list = DisplayList::new(bounds)?;
+        // The device keeps its own reference to the list.
+        let recording = Self::from_display_list(&mut list)?;
+        Ok(recording.device)
+    }
+
+    pub fn finish_recording(mut self) -> Result<DisplayList, Error> {
+        // Transfer the device's kept list reference to the caller. Dropping
+        // the device closes the recording before the list becomes visible.
+        let ptr = std::mem::replace(&mut self.list, ptr::null_mut());
+        drop(self);
+        unsafe { DisplayList::from_raw(ptr) }
+    }
+}
+
+impl Device {
+    pub fn render_flags(&self, set: DeviceFlag, clear: DeviceFlag) -> Result<(), Error> {
+        unsafe {
+            ffi_try!(mupdf_render_flags(
+                context(),
+                self.dev,
+                set.bits() as i32,
+                clear.bits() as i32
+            ))
+        }
+    }
+
+    pub fn set_default_colorspaces(&self, cs: &DefaultColorspaces) -> Result<(), Error> {
+        unsafe { ffi_try!(mupdf_set_default_colorspaces(context(), self.dev, cs.inner)) }
     }
 }

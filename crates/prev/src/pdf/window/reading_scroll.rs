@@ -46,7 +46,7 @@ impl Kind {
     }
     fn wide(self) -> f32 {
         match self {
-            // The resting bar stays 3.5 pt; hovered, it grows to 9 pt.
+            // Widen from 3.5 to 9 points on hover.
             Self::Page | Self::Sidebar => 9.,
             Self::Menu => 6.,
         }
@@ -304,12 +304,9 @@ impl Rail {
     }
 }
 
-/// The scroll bar keeps one warm look, slim or widened. Measured from a
-/// reference screenshot in light Cove: a faint warm rail #E3DFD7 on the #F5F2EC paper,
-/// and a light warm coral thumb #B77663, the same whether the bar is slim or
-/// widened. The rail is the window's chrome with 12% of its ink, at rest,
-/// widened and while dragged alike, so pointing at the bar never darkens it.
-/// Menus draw no rail at rest and 11% widened.
+/// Light mode uses a warm #E3DFD7 rail on #F5F2EC paper and a #B77663 thumb. The
+/// rail uses 12% ink at rest and during hover and drag. Menu rails use no ink at
+/// rest and 11% when widened.
 pub const RAIL_STRENGTH: f32 = 0.12;
 
 /// How strongly the window's ink tints the rail behind a thumb.
@@ -335,18 +332,16 @@ pub fn rail(theme: &Theme, kind: Kind, widened: f32, dragged: bool) -> Color {
 }
 
 /// The page and sidebar thumb's coral over its rail, the same at rest,
-/// widened and dragged (never darker or browner when pointed at).
+/// widened and dragged (wish #150: never darker or browner when pointed at).
 /// In light mode it starts from 0.66, which on Cove's rail gives the
-/// measured #B77663; dark mode keeps its warm coral from 0.72. It takes the
+/// reference #B77663; dark mode keeps its warm coral from 0.72. It takes the
 /// first alpha whose thumb reaches WCAG 3:1 (the contrast that keeps a
 /// control's shape readable) against the bare chrome and the reading surface
 /// beside the bar, and in dark mode against white paper zoomed under it.
 ///
-/// Against its own faint rail, the light thumb measures 2.7:1, below the
-/// 3:1 an earlier version darkened the widened thumb to reach. Reaching 3:1
-/// there would need a darker, browner thumb (the look this change undid) or a rail
-/// about a third as strong (#EFEAE4, no longer the chosen track), so the chosen look
-/// wins and that ratio is reported, not raised.
+/// The light thumb measures 2.7:1 against its rail. Reaching 3:1 would require a
+/// darker thumb or a fainter rail (#EFEAE4). Track the ratio separately to
+/// preserve the palette.
 pub fn rest_alpha(theme: &Theme) -> f32 {
     use crate::ui::scheme::contrast_ratio;
     let scheme = crate::ui::Scheme::of(theme);
@@ -370,7 +365,7 @@ pub fn rest_alpha(theme: &Theme) -> f32 {
 }
 
 /// The widened (hovered or dragged) thumb's alpha: the resting one, so the
-/// bar only grows and keeps its colour.
+/// bar only grows and keeps its colour (wish #150).
 pub fn wide_alpha(theme: &Theme) -> f32 {
     rest_alpha(theme)
 }
@@ -381,7 +376,7 @@ pub fn thumb_alpha(theme: &Theme, kind: Kind, widened: f32, dragged: bool) -> f3
     match kind {
         Kind::Page | Kind::Sidebar => rest_alpha(theme),
         // Menus keep their own slim bar: a light coral thumb at rest that
-        // turns full coral when widened.
+        // turns full coral when widened (wish #136).
         Kind::Menu => {
             let rest = if crate::ui::Scheme::of(theme).dark {
                 0.60
@@ -725,7 +720,7 @@ mod tests {
         .unwrap()
     }
 
-    /// PDF pages centre against the page bar's resting track, so
+    /// Wish 154: PDF pages centre against the page bar's resting track, so
     /// the room they leave must match where that track really sits.
     #[test]
     fn pdf_pages_leave_room_for_the_resting_track() {
@@ -779,7 +774,7 @@ mod tests {
             let redraw = |t| Event::Window(window::Event::RedrawRequested(t));
 
             // Widening starts the moment the pointer is in the zone and eases
-            // over EXPAND (no wait).
+            // over EXPAND (Wish #136: no wait).
             assert_eq!(send(&mut widget, &mut tree, redraw(now), edge), (0., 0.));
             let (offset, partial) = send(
                 &mut widget,
@@ -900,7 +895,7 @@ mod tests {
     }
 
     #[test]
-    fn brush_partial_leave_cursor_left_geometry_and_drag_extents() {
+    fn wish_132_brush_partial_leave_cursor_left_geometry_and_drag_extents() {
         let renderer = test_renderer();
         let native = scrollable(space().width(180).height(3000.))
             .width(200)
@@ -1077,7 +1072,7 @@ mod tests {
     }
 
     #[test]
-    fn the_pointer_widens_the_bar_from_22_points_and_presses_there_reach_the_page() {
+    fn wish_136_the_pointer_widens_the_bar_from_22_points_and_presses_there_reach_the_page() {
         use iced::widget::mouse_area;
         let renderer = test_renderer();
         // (kind, widens at this distance from the edge, not at this one)
@@ -1168,18 +1163,14 @@ mod tests {
         }
     }
 
-    /// The chosen resting bar and 9-point hovered bar. This pins
-    /// both widths, the margin from the window edge, and the hover and grab
+    /// Check the resting and hovered widths, the edge margin and both activation
     /// zones.
     ///
-    /// The colours are pinned to a reference
-    /// screenshot: in light Cove a #B77663 thumb on a #E3DFD7 rail, measured
-    /// here as #B77762 on #E3DFD8, the same at rest and widened. Dark Cove
-    /// keeps its warm coral, also unchanged when widened. Against its own
-    /// rail the light thumb is 2.72:1; against the paper beside the bar it is
-    /// 3.24:1.
+    /// Light mode targets a #B77663 thumb on a #E3DFD7 rail within one step per
+    /// channel. Contrast is 2.72:1 against the rail and 3.24:1 against paper.
+    /// Neither theme darkens the thumb on hover.
     #[test]
-    fn pins_the_resting_bar_and_the_9_point_hovered_bar() {
+    fn wish_149_checks_the_resting_bar_and_the_9_point_hovered_bar() {
         for kind in [Kind::Page, Kind::Sidebar] {
             assert_eq!(kind.rest(), 3.5, "rest stays as it is now");
             assert_eq!(kind.wide(), 9., "hovered grows to 9 pt");
@@ -1219,9 +1210,9 @@ mod tests {
             }
         }
         assert_eq!(seen, PINNED_149);
-        // The reference screenshot, light mode: within one step of each channel.
-        let rgb = |hex: u32| [(hex >> 16) as u8, (hex >> 8) as u8, hex as u8];
-        for (pinned, measured) in [(seen[0].1, rgb(0xE3DFD7)), (seen[0].2, rgb(0xB77663))] {
+        // Light mode reference: within one step of each channel.
+        let rgb_channels = |hex: u32| [(hex >> 16) as u8, (hex >> 8) as u8, hex as u8];
+        for (pinned, measured) in [(seen[0].1, rgb_channels(0xE3DFD7)), (seen[0].2, rgb_channels(0xB77663))] {
             assert!(
                 (0..3).all(|c| pinned[c].abs_diff(measured[c]) <= 1),
                 "{pinned:?} is not the measured {measured:?}"

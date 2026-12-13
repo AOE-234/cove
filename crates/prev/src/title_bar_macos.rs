@@ -176,7 +176,7 @@ pub fn paint_chrome(handle: WindowHandle<'_>, rgb: [f32; 3], dark: bool) {
     }
 }
 
-/// Shows the window at `alpha` (a window dragged over another
+/// Shows the window at `alpha` (wish 172: a window dragged over another
 /// fades so the drop cards there show through it).
 pub fn set_alpha(handle: WindowHandle<'_>, alpha: f64) {
     if let Some(window) = content_view(handle).and_then(NSView::window) {

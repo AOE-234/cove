@@ -23,6 +23,7 @@ pub struct SidebarPress {
 /// What to do once the markup opens.
 #[derive(Debug, Clone)]
 pub enum OnOpen {
+    Tool(crate::shortcuts::Action),
     Paste,
     Drop(f32, f32, Dropped),
 }
@@ -30,7 +31,8 @@ pub enum OnOpen {
 impl ImageWindow {
     /// Takes a drop at `x`, `y` in the window. With `to_panel` (Ctrl held),
     /// or on the sidebar, images join the window wherever they land.
-    /// Returns files it does not take, for the app to open.
+    /// Reports pictures added to the window for Recents. Returns the files
+    /// it does not take, for the app to open.
     pub fn drop_in(
         &mut self,
         x: f32,
@@ -38,6 +40,7 @@ impl ImageWindow {
         dropped: Dropped,
         action: Action,
         to_panel: bool,
+        opened: impl FnOnce(&[PathBuf]),
     ) -> (Task<Message>, Vec<PathBuf>) {
         let index = self.current;
         let onto_markup = !to_panel
@@ -53,10 +56,7 @@ impl ImageWindow {
                     .into_iter()
                     .map(|path| prev_store::paths::canonical(&path))
                     .partition(|path| image_source(path).is_some());
-                #[cfg(target_os = "macos")]
-                for image in &images {
-                    crate::recents_macos::note(image);
-                }
+                opened(&images);
                 (self.add_images(images), others)
             }
             Dropped::Pages(_) => {
@@ -150,7 +150,7 @@ impl ImageWindow {
         }
         let index = press.index;
         self.sidebar_press = None;
-        let Some(item) = self.items.get(index) else {
+        let Some(item) = self.items.get(index).filter(|item| !item.awaiting_restore) else {
             return;
         };
         let icon = item.thumbnail.as_ref().and_then(drag::icon_from_handle);
@@ -216,6 +216,7 @@ impl Item {
             load: 0,
             metadata_revision: 0,
             known_revision: None,
+            awaiting_restore: false,
             visited,
         }
     }

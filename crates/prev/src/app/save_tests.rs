@@ -514,8 +514,8 @@ fn has_grade(path: &Path) -> bool {
 }
 
 /// Close, Quit, Export, Share or Print chosen in the moment after the
-/// document took a grade and before the window heard (from a
-/// review): the grade is in the file, the copy and the
+/// document took a grade and before the window heard (review of
+/// 103a162, finding 2): the grade is in the file, the copy and the
 /// printout all the same, whether the window hears in the meantime or
 /// never does.
 #[test]
@@ -1218,4 +1218,27 @@ fn moved_note_survives_replacement_and_old_window_close() {
     assert_eq!(notes_on_disk(&recovered), ["B+ with partial credit"]);
     assert_eq!(std::fs::read(&sibling).unwrap(), sibling_bytes);
     assert_eq!(std::fs::read(&original).unwrap(), replacement);
+}
+
+#[test]
+fn walkthrough_photo_sharpen_undo_close_preserves_original_png() {
+    use sha2::{Digest, Sha256};
+    let (_dir, path) = png_in_folder(40, 20);
+    ::image::RgbImage::from_fn(40, 20, |x, _| {
+        ::image::Rgb([if x < 20 { 50 } else { 170 }, 90, 30])
+    })
+    .save(&path)
+    .unwrap();
+    let original = Sha256::digest(std::fs::read(&path).unwrap());
+    let mut driver = Driver::new();
+    let id = driver.open(&path);
+    let doc = driver.prev.doc(id);
+    for edit in [image_window::Edit::Sharpen, image_window::Edit::Undo] {
+        driver.send(Message::Image(doc, image_window::Message::Edit(edit)));
+    }
+    let state = driver.prev.save_state(doc);
+    driver.send(Message::CloseRequested(id));
+    assert!(driver.run_until(Duration::from_secs(30), |d| d.closed.contains(&id)));
+    assert_eq!(Sha256::digest(std::fs::read(&path).unwrap()), original);
+    assert_eq!(state, SaveState::Saved);
 }

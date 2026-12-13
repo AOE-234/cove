@@ -21,7 +21,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 tempfile = "3"
 # Its own test files and documentation examples are built against the
 # library as an ordinary dependency, without `cfg(test)`; this turns the
-# test-only folders on for them too.
+# test-only folders on for them too (problem 51).
 prev-store = { path = ".", features = ["isolated-test-folders"] }
 
 [features]

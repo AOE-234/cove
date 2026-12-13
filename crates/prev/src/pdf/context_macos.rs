@@ -68,6 +68,7 @@ pub(super) fn secondary(button: iced::mouse::Button, modifiers: iced::keyboard::
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Command {
+    Image(ImageAction),
     Copy,
     CopyArea,
     CropSelection,
@@ -101,6 +102,7 @@ pub(super) enum Command {
 impl Command {
     fn label(self, text: &str) -> String {
         match self {
+            Self::Image(action) => action.label().into(),
             Self::Copy | Self::CopyArea => crate::fl!("menu-copy"),
             Self::CropSelection => crate::fl!("pdf-context-crop-selection"),
             Self::LookUp => crate::fl!("pdf-look-up", text = excerpt(text)),
@@ -305,7 +307,6 @@ pub(super) enum MenuPick {
     DeleteFolder,
     RenameBookmark,
     CustomizeToolbar,
-    CustomizeMarkupToolbar,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -397,7 +398,75 @@ pub(super) fn show(surface: usize, entries: &[MenuEntry]) -> Option<MenuPick> {
     picks.get(PICKED.take()?).copied().flatten()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ImageAction {
+    Sharpen,
+    More,
+    Restore,
+    Clear,
+    Save,
+}
+
+impl ImageAction {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Sharpen => "Sharpen Image",
+            Self::More => "Sharpen More",
+            Self::Restore => "Restore Original Image",
+            Self::Clear => "Clear All Sharpened Images",
+            Self::Save => "Save Enhanced Copy…",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ImageMenu {
+    pub strength: Option<prev_pdf::sharpen::Strength>,
+    pub multiple: bool,
+}
+impl ImageMenu {
+    fn items(self) -> Vec<Entry> {
+        use ImageAction::*;
+        let mut actions = Vec::new();
+        match self.strength {
+            None => actions.push(Sharpen),
+            Some(strength) => {
+                if strength == prev_pdf::sharpen::Strength::Normal {
+                    actions.push(More);
+                }
+                actions.push(Restore);
+                if self.multiple {
+                    actions.push(Clear);
+                }
+                actions.push(Save);
+            }
+        }
+        actions
+            .into_iter()
+            .map(|a| Entry::Item(Command::Image(a), true))
+            .collect()
+    }
+
+    pub(super) fn choose(self, surface: usize) -> Option<ImageAction> {
+        let entries: Vec<_> = self
+            .items()
+            .into_iter()
+            .filter_map(|entry| {
+                let Entry::Item(command, _) = entry else {
+                    return None;
+                };
+                Some(MenuEntry::item(MenuPick::Page(command), command.label("")))
+            })
+            .collect();
+        match show(surface, &entries)? {
+            MenuPick::Page(Command::Image(action)) => Some(action),
+            _ => None,
+        }
+    }
+}
+
 pub(super) struct PageMenuActions {
+    pub image: Option<ImageMenu>,
     pub paste: bool,
     pub bookmarked: bool,
     pub image_mode: bool,
@@ -584,13 +653,16 @@ pub(super) fn choose(
     let view = window_view(surface)?;
     let window = view.window()?;
     let at = view.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
-    let (text, entries) = if word_only {
+    let (text, mut entries) = if word_only {
         word_entries(viewer, link, copy_link)
     } else {
         let (text, mut entries) = page_entries(viewer, link, copy_link);
         actions.insert(&mut entries);
         (text, entries)
     };
+    if let Some(image) = actions.image {
+        entries.splice(0..0, image.items().into_iter().chain([Entry::Divider]));
+    }
     let entries: Vec<_> = entries
         .into_iter()
         .map(|entry| match entry {
@@ -656,13 +728,6 @@ pub(super) fn toolbar_entries() -> [MenuEntry; 1] {
     [MenuEntry::item(
         MenuPick::CustomizeToolbar,
         crate::fl!("toolbar-customize"),
-    )]
-}
-
-pub(super) fn markup_toolbar_entries() -> [MenuEntry; 1] {
-    [MenuEntry::item(
-        MenuPick::CustomizeMarkupToolbar,
-        crate::fl!("markup-customize-menu"),
     )]
 }
 
@@ -831,9 +896,27 @@ mod tests {
     }
 
     #[test]
+    fn sharpen_context_actions_match_the_selected_instance() {
+        use ImageAction::*;
+        use prev_pdf::sharpen::Strength;
+        let items = |strength, multiple| ImageMenu { strength, multiple }.items();
+        let item = |a| Entry::Item(Command::Image(a), true);
+        assert_eq!(items(None, false), [item(Sharpen)]);
+        assert_eq!(
+            items(Some(Strength::Normal), false),
+            [item(More), item(Restore), item(Save)]
+        );
+        assert_eq!(
+            items(Some(Strength::Strong), true),
+            [item(Restore), item(Clear), item(Save)]
+        );
+    }
+
+    #[test]
     fn cove_05_pkg_b_default_page_menu_groups_actions_with_live_availability() {
         let mut menu = entries(SelectedText::Ready, true, true, false, 1., true, false);
         PageMenuActions {
+            image: None,
             paste: false,
             bookmarked: true,
             image_mode: false,
@@ -1066,13 +1149,6 @@ mod sidebar_tests {
         assert_eq!(
             toolbar_entries(),
             [item(MenuPick::CustomizeToolbar, "Customize Toolbar…")]
-        );
-        assert_eq!(
-            markup_toolbar_entries(),
-            [item(
-                MenuPick::CustomizeMarkupToolbar,
-                "Customize Markup Toolbar…"
-            )]
         );
         assert_eq!(
             annotation_entries(&Kind::Redact),

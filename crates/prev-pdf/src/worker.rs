@@ -369,6 +369,10 @@ impl FileStamp {
     }
 }
 
+/// The writer must validate the staged bytes before publishing its new file.
+pub type EnhancedWriter =
+    Box<dyn FnOnce(&[u8], &dyn Fn(&[u8]) -> Result<()>) -> std::result::Result<(), String> + Send>;
+
 /// Writes a saved document's bytes to its file.
 pub type Writer = Box<dyn FnOnce(&[u8]) -> std::result::Result<(), String> + Send>;
 
@@ -426,12 +430,18 @@ enum Request {
     AnnotationLayer(usize, oneshot::Sender<Result<Arc<dyn PageDisplay>>>),
     Metadata(oneshot::Sender<Metadata>),
     Export(ExportOptions, Writer, oneshot::Sender<Result<()>>),
+    EnhancedCopy(
+        crate::sharpen::Enhancements,
+        EnhancedWriter,
+        oneshot::Sender<Result<()>>,
+    ),
     PrintCopy(oneshot::Sender<Result<Vec<u8>>>),
     Authenticate(String, oneshot::Sender<Result<Option<DocumentInfo>>>),
     Display(usize, oneshot::Sender<Result<Arc<dyn PageDisplay>>>),
     Links(usize, oneshot::Sender<Result<Vec<Link>>>),
     Outline(oneshot::Sender<Result<Vec<OutlineItem>>>),
     Search {
+        origin: usize,
         needle: String,
         ticket: Ticket,
         events: stream::UnboundedSender<SearchEvent>,
@@ -626,6 +636,16 @@ impl DocumentHandle {
         self.request(|sender| Request::Export(options, write, sender))
     }
 
+    /// A private copy including accepted edits. Does not save, rebase,
+    /// or acknowledge a change to the open document.
+    pub fn enhanced_copy(
+        &self,
+        edits: crate::sharpen::Enhancements,
+        write: EnhancedWriter,
+    ) -> oneshot::Receiver<Result<()>> {
+        self.request(|sender| Request::EnhancedCopy(edits, write, sender))
+    }
+
     /// The document as it is open, every edit asked before included, as a
     /// new unprotected PDF of all its pages, for printing: its layers show
     /// and hide as they do on screen, and pages taken out are not in it.
@@ -637,8 +657,20 @@ impl DocumentHandle {
     /// Streams matches page by page from the first page. Cancelling the
     /// ticket stops the search.
     pub fn search(&self, needle: String, ticket: Ticket) -> stream::UnboundedReceiver<SearchEvent> {
+        self.search_from(0, needle, ticket)
+    }
+
+    /// Visit the reader's page and all later pages first, then step back
+    /// from the reader's page. Progress counts pages, not page numbers.
+    pub fn search_from(
+        &self,
+        origin: usize,
+        needle: String,
+        ticket: Ticket,
+    ) -> stream::UnboundedReceiver<SearchEvent> {
         let (events, receiver) = stream::unbounded();
         let _ = self.requests.send(Request::Search {
+            origin,
             needle,
             ticket,
             events,
@@ -651,7 +683,8 @@ struct ActiveSearch {
     needle: String,
     ticket: Ticket,
     events: stream::UnboundedSender<SearchEvent>,
-    next_page: usize,
+    pages: std::iter::Chain<std::ops::Range<usize>, std::iter::Rev<std::ops::Range<usize>>>,
+    searched: usize,
     total: usize,
 }
 
@@ -811,15 +844,15 @@ impl DocumentThread {
         let bytes = self.document.save()?;
         let mut checked = self.check(&bytes, pages)?;
         // Every note the open document has must be in what would replace
-        // the file. A save that lost one is refused, and the
+        // the file (wish 162). A save that lost one is refused, and the
         // open document, which still has it, stays for an export.
         if !notes_kept(&notes, &notes_of(checked.as_ref(), pages)) {
             return Err(Error::SavedLostNotes);
         }
         // What the save left out of the file stays in memory, so an undo
-        // after the save can still put it back. If it cannot be
+        // after the save can still put it back (wish 181). If it cannot be
         // kept, the file is still right: an undo that needed it says it
-        // cannot come back, so the save goes on.
+        // cannot come back (wish 182), so the save goes on.
         if let Some(kept) = self.document.left_out()
             && let Err(error) = checked.carry(kept)
         {
@@ -958,6 +991,30 @@ impl DocumentThread {
             info: self.info()?,
             outcome,
         })
+    }
+
+    fn enhanced_copy(
+        &self,
+        edits: crate::sharpen::Enhancements,
+        write: EnhancedWriter,
+    ) -> Result<()> {
+        if edits.values().all(Vec::is_empty) {
+            return Err(Error::Engine("No images are sharpened.".into()));
+        }
+        let password = self.password.as_deref();
+        let bytes = crate::sharpen::apply(&self.document.copy_whole()?, &edits, password)?;
+        let pages = self.document.page_count()?;
+        let validate = |staged: &[u8]| {
+            let copy = crate::sharpen::validate(staged, pages, password)?;
+            if !notes_kept(
+                &notes_of(self.document.as_ref(), pages),
+                &notes_of(copy.as_ref(), pages),
+            ) {
+                return Err(Error::SavedLostNotes);
+            }
+            Ok(())
+        };
+        write(&bytes, &validate).map_err(Error::Write)
     }
 
     fn export(&mut self, options: &ExportOptions, write: Writer) -> Result<()> {
@@ -1123,10 +1180,14 @@ impl DocumentThread {
             Request::Export(options, write, reply) => {
                 let _ = reply.send(self.export(&options, write));
             }
+            Request::EnhancedCopy(edits, write, reply) => {
+                let _ = reply.send(self.enhanced_copy(edits, write));
+            }
             Request::PrintCopy(reply) => {
                 let _ = reply.send(self.print_copy());
             }
             Request::Search {
+                origin,
                 needle,
                 ticket,
                 events,
@@ -1135,11 +1196,13 @@ impl DocumentThread {
                     previous.ticket.cancel();
                 }
                 let total = self.document.page_count().unwrap_or(0);
+                let origin = origin.min(total.saturating_sub(1));
                 self.search = Some(ActiveSearch {
                     needle,
                     ticket,
                     events,
-                    next_page: 0,
+                    pages: (origin..total).chain((0..origin).rev()),
+                    searched: 0,
                     total,
                 });
             }
@@ -1153,30 +1216,38 @@ impl DocumentThread {
         if search.ticket.is_cancelled() || search.events.is_closed() {
             return;
         }
-        if search.next_page >= search.total {
+        let Some(page) = search.pages.next() else {
             let _ = search.events.unbounded_send(SearchEvent::Finished);
             return;
-        }
-        let page = search.next_page;
-        search.next_page += 1;
-        let display = self.display(page);
+        };
+        search.searched += 1;
+        // Remember the page the reader asked about. A long background
+        // sweep may fill free slots but must not push reading pages out.
+        let display = if search.searched == 1 || self.displays.len() < DISPLAY_CACHE_PAGES {
+            self.display(page)
+        } else if let Some(cached) = self.displays.get(&page) {
+            Ok(Arc::clone(cached))
+        } else {
+            self.document.display(page)
+        };
         let hits = display
             .as_ref()
             .ok()
             .and_then(|display| display.search(&search.needle).ok())
             .unwrap_or_default();
-        if !hits.is_empty() {
+        let matched = !hits.is_empty();
+        if matched {
             let _ = search
                 .events
                 .unbounded_send(SearchEvent::Matches { page, hits });
         }
-        if display.is_ok_and(|display| display.needs_reading().unwrap_or(false)) {
+        if display.is_ok_and(|display| display.needs_reading(matched).unwrap_or(false)) {
             let _ = search
                 .events
                 .unbounded_send(SearchEvent::NeedsReading { page });
         }
         let _ = search.events.unbounded_send(SearchEvent::Progress {
-            searched: search.next_page,
+            searched: search.searched,
             total: search.total,
         });
         self.search = Some(search);

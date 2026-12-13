@@ -7,6 +7,9 @@ use std::time::Duration;
 
 use crate::decode::{DecodeError, Frame};
 
+mod labels;
+pub use labels::{DiagramLine, DiagramText};
+
 /// Renders are capped at this many pixels; larger zooms are scaled up.
 const MAX_RENDER_PIXELS: f64 = 64.0 * 1024.0 * 1024.0;
 /// Viewport-cropped interactive SVG tiles stay bounded to 12 MP (48 MiB RGBA).

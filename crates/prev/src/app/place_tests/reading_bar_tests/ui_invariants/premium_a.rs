@@ -552,3 +552,31 @@ fn ui_invariant_pdf_and_other_formats_share_rename_metrics() {
         }
     }
 }
+
+#[test]
+fn ui_invariant_wish_224_blank_split_contrast() {
+    use iced::widget::button::Status;
+    use ui::{reading as bar, scheme::contrast_ratio};
+    for (name, theme) in every_theme() {
+        let surface = ui::Scheme::of(&theme).surface_container_low;
+        for state in [Status::Active, Status::Hovered, Status::Pressed] {
+            let button = bar::cta_fill(&theme, state);
+            assert!(
+                contrast_ratio(bar::cta_ink(&theme), button) >= 4.5,
+                "{name} plus {state:?}"
+            );
+        }
+        assert!(
+            contrast_ratio(bar::title(&theme), surface) >= 4.5,
+            "{name} hint"
+        );
+        assert!(
+            contrast_ratio(bar::title(&theme), bar::selection_fill(&theme)) >= 4.5,
+            "{name} drop"
+        );
+        assert!(
+            contrast_ratio(bar::active_ink(&theme), surface) >= 3.,
+            "{name} outline"
+        );
+    }
+}

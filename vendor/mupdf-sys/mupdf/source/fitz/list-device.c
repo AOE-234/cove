@@ -1293,6 +1293,10 @@ fz_list_render_flags(fz_context *ctx, fz_device *dev, int set, int clear)
 		flags = 1;
 	else if (set == 0 && clear == FZ_DEVFLAG_GRIDFIT_AS_TILED)
 		flags = 0;
+	else if (set == FZ_DEVFLAG_PATTERN_CONTENT && clear == 0)
+		flags = 3;
+	else if (set == 0 && clear == FZ_DEVFLAG_PATTERN_CONTENT)
+		flags = 2;
 	else
 	{
 		assert("Unsupported flags combination" == NULL);
@@ -2060,6 +2064,10 @@ visible:
 					fz_render_flags(ctx, dev, 0, FZ_DEVFLAG_GRIDFIT_AS_TILED);
 				else if (n.flags == 1)
 					fz_render_flags(ctx, dev, FZ_DEVFLAG_GRIDFIT_AS_TILED, 0);
+				else if (n.flags == 2)
+					fz_render_flags(ctx, dev, 0, FZ_DEVFLAG_PATTERN_CONTENT);
+				else if (n.flags == 3)
+					fz_render_flags(ctx, dev, FZ_DEVFLAG_PATTERN_CONTENT, 0);
 				break;
 			case FZ_CMD_DEFAULT_COLORSPACES:
 				align_node_for_pointer(&node);

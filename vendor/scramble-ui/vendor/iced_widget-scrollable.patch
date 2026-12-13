@@ -1,6 +1,114 @@
---- a/src/scrollable.rs	2026-10-10 14:40:21.359027084 -0700
-+++ b/src/scrollable.rs	2026-10-10 14:40:21.359867433 -0700
-@@ -608,6 +608,9 @@
+--- a/src/scrollable.rs
++++ b/src/scrollable.rs
+@@ -79,6 +79,12 @@ pub struct Scrollable<
+     direction: Direction,
+     auto_scroll: bool,
+     content: Element<'a, Message, Theme, Renderer>,
++    lock_horizontal: bool,
++    lock_vertical: bool,
++    lock_zoom: bool,
++    wheel_speed: f32,
++    initial_offset: AbsoluteOffset,
++    on_blocked: Option<Box<dyn Fn() -> Message + 'a>>,
+     on_scroll: Option<Box<dyn Fn(Viewport) -> Message + 'a>>,
+     class: Theme::Class<'a>,
+     last_status: Option<Status>,
+@@ -109,6 +115,12 @@ where
+             auto_scroll: false,
+             content: content.into(),
+             on_scroll: None,
++            lock_horizontal: false,
++            lock_vertical: false,
++            lock_zoom: false,
++            wheel_speed: 1.0,
++            initial_offset: AbsoluteOffset::default(),
++            on_blocked: None,
+             class: Theme::default(),
+             last_status: None,
+         }
+@@ -166,6 +178,43 @@ where
+         self
+     }
+
++    /// Set the position of a newly created viewport, before it can report
++    /// its first frame. Existing widget state and gestures are unaffected.
++    pub fn initial_offset(mut self, offset: AbsoluteOffset) -> Self {
++        self.initial_offset = offset;
++        self
++    }
++
++    /// Restrict direct input, leaving explicit scroll operations available.
++    pub fn lock_horizontal(mut self, locked: bool) -> Self {
++        self.lock_horizontal = locked;
++        self
++    }
++
++    /// Restrict direct input, leaving explicit scroll operations available.
++    pub fn lock_vertical(mut self, locked: bool) -> Self {
++        self.lock_vertical = locked;
++        self
++    }
++
++    /// Consume Command-wheel (including synthetic pinch) before dispatch.
++    pub fn lock_zoom(mut self, locked: bool) -> Self {
++        self.lock_zoom = locked;
++        self
++    }
++
++    /// Scale wheel input only, after platform axis remapping.
++    pub fn wheel_speed(mut self, multiplier: f32) -> Self {
++        self.wheel_speed = multiplier;
++        self
++    }
++
++    /// Notify the owner when direct input hits a lock.
++    pub fn on_blocked(mut self, f: impl Fn() -> Message + 'a) -> Self {
++        self.on_blocked = Some(Box::new(f));
++        self
++    }
++
+     /// Anchors the vertical [`Scrollable`] direction to the top.
+     pub fn anchor_top(self) -> Self {
+         self.anchor_y(Anchor::Start)
+@@ -311,6 +360,26 @@ impl Direction {
+     }
+ }
+
++/// Logical wheel travel shared by direct and deferred input. macOS already
++/// swaps axes for Shift, and pixel streams carry their own direction.
++pub fn wheel_distance(
++    delta: mouse::ScrollDelta,
++    shift: bool,
++    speed: f32,
++) -> Vector {
++    match delta {
++        mouse::ScrollDelta::Lines { x, y } => {
++            let (x, y) = if shift && !cfg!(target_os = "macos") {
++                (y, x)
++            } else {
++                (x, y)
++            };
++            Vector::new(-x, -y) * (60.0 * speed)
++        }
++        mouse::ScrollDelta::Pixels { x, y } => Vector::new(-x, -y) * speed,
++    }
++}
++
+ impl Default for Direction {
+     fn default() -> Self {
+         Self::Vertical(Scrollbar::default())
+@@ -408,7 +477,9 @@ where
+     }
+
+     fn state(&self) -> tree::State {
+-        tree::State::new(State::new())
++        let mut state = State::new();
++        state.scroll_to(self.initial_offset.into());
++        tree::State::new(state)
+     }
+
+     fn children(&self) -> Vec<Tree> {
+@@ -608,6 +679,9 @@ where
                  Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                      last_scrolled.elapsed() > Duration::from_millis(100)
                  }
@@ -9,4 +117,152 @@
 +                Event::Keyboard(keyboard::Event::ModifiersChanged(_)) => true,
                  _ => last_scrolled.elapsed() > Duration::from_millis(1500),
              };
- 
+
+@@ -616,6 +690,27 @@ where
+             }
+         }
+
++        let blocked = |shell: &mut Shell<'_, Message>| {
++            if let Some(f) = &self.on_blocked {
++                shell.publish(f());
++            }
++            shell.capture_event();
++        };
++        let allowed = |delta: Vector| {
++            Vector::new(
++                if self.lock_horizontal { 0.0 } else { delta.x },
++                if self.lock_vertical { 0.0 } else { delta.y },
++            )
++        };
++        if self.lock_zoom
++            && state.keyboard_modifiers.command()
++            && cursor_over_scrollable.is_some()
++            && matches!(event, Event::Mouse(mouse::Event::WheelScrolled { .. }))
++        {
++            blocked(shell);
++            return;
++        }
++
+         let mut update = || {
+             if let Some(scroller_grabbed_at) = state.y_scroller_grabbed_at() {
+                 match event {
+@@ -628,6 +723,10 @@ where
+                                 return;
+                             };
+
++                            if self.lock_vertical {
++                                blocked(shell);
++                                return;
++                            }
+                             state.scroll_y_to(
+                                 scrollbar.scroll_percentage_y(
+                                     scroller_grabbed_at,
+@@ -664,6 +763,10 @@ where
+                             scrollbars.grab_y_scroller(cursor_position),
+                             scrollbars.y,
+                         ) {
++                            if self.lock_vertical {
++                                blocked(shell);
++                                return;
++                            }
+                             state.scroll_y_to(
+                                 scrollbar.scroll_percentage_y(
+                                     scroller_grabbed_at,
+@@ -702,6 +805,10 @@ where
+                         };
+
+                         if let Some(scrollbar) = scrollbars.x {
++                            if self.lock_horizontal {
++                                blocked(shell);
++                                return;
++                            }
+                             state.scroll_x_to(
+                                 scrollbar.scroll_percentage_x(
+                                     scroller_grabbed_at,
+@@ -738,6 +845,10 @@ where
+                             scrollbars.grab_x_scroller(cursor_position),
+                             scrollbars.x,
+                         ) {
++                            if self.lock_horizontal {
++                                blocked(shell);
++                                return;
++                            }
+                             state.scroll_x_to(
+                                 scrollbar.scroll_percentage_x(
+                                     scroller_grabbed_at,
+@@ -849,36 +960,20 @@ where
+                         return;
+                     }
+
+-                    let delta = match *delta {
+-                        mouse::ScrollDelta::Lines { x, y } => {
+-                            let is_shift_pressed =
+-                                state.keyboard_modifiers.shift();
+-
+-                            // macOS automatically inverts the axes when Shift is pressed
+-                            let (x, y) = if cfg!(target_os = "macos")
+-                                && is_shift_pressed
+-                            {
+-                                (y, x)
+-                            } else {
+-                                (x, y)
+-                            };
+-
+-                            let movement = if !is_shift_pressed {
+-                                Vector::new(x, y)
+-                            } else {
+-                                Vector::new(y, x)
+-                            };
+-
+-                            // TODO: Configurable speed/friction (?)
+-                            -movement * 60.0
+-                        }
+-                        mouse::ScrollDelta::Pixels { x, y } => {
+-                            -Vector::new(x, y)
++                    let delta = wheel_distance(
++                        *delta,
++                        state.keyboard_modifiers.shift(),
++                        self.wheel_speed,
++                    );
++                    let movement = allowed(delta);
++                    if movement != delta {
++                        blocked(shell);
++                        if movement == Vector::ZERO {
++                            return;
+                         }
+-                    };
+-
++                    }
+                     state.scroll(
+-                        self.direction.align(delta),
++                        self.direction.align(movement),
+                         bounds,
+                         content_bounds,
+                     );
+@@ -951,7 +1046,7 @@ where
+                             );
+
+                             state.scroll(
+-                                self.direction.align(delta),
++                                self.direction.align(allowed(delta)),
+                                 bounds,
+                                 content_bounds,
+                             );
+@@ -1040,7 +1135,7 @@ where
+                             let scroll_factor = time_delta.as_secs_f32();
+
+                             state.scroll(
+-                                self.direction.align(Vector::new(
++                                self.direction.align(allowed(Vector::new(
+                                     delta.x.signum()
+                                         * delta
+                                             .x
+@@ -1053,7 +1148,7 @@ where
+                                             .abs()
+                                             .powf(AUTOSCROLL_SMOOTHNESS)
+                                         * scroll_factor,
+-                                )),
++                                ))),
+                                 bounds,
+                                 content_bounds,
+                             );

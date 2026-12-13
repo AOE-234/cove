@@ -298,9 +298,7 @@ fn toolbar<'a>(
         .min((width - 340.0).max(180.0));
     let mut layers = stack![drag_layer, sides];
     if show_recents && width >= 560.0 {
-        // Search sits centred between the Cove mark's ink
-        // and the view switch's edge, so the space before it equals the
-        // space after it.
+        // Centre Search between the visible Cove mark and the view switch.
         let mark_end = left_pad
             + 20.0
             + 7.0
@@ -876,7 +874,7 @@ fn recent_target<'a>(
     id: window::Id,
     file: &RecentFile,
     target: Target,
-    tile: Element<'a, Message>,
+    (tile, hidden): (Element<'a, Message>, bool),
     modifiers: keyboard::Modifiers,
     grid: bool,
 ) -> Element<'a, Message> {
@@ -900,19 +898,16 @@ fn recent_target<'a>(
         .width(Fill)
         .height(Fill)
     ];
-    let tip = if let Some(time) = file.modified {
-        let date = chrono::DateTime::<chrono::Local>::from(time)
-            .format("%-d %B %Y, %-I:%M %p")
-            .to_string();
-        format!(
-            "{}\n{}",
-            file.path.to_string_lossy(),
-            prev::fl!("app-start-modified", date = date)
+    if hidden && !ui::component::tooltips_suppressed() {
+        bar::file_reveal(
+            tile,
+            file.name(),
+            Some(file.folder()),
+            bar::FilePlacement::Below,
         )
     } else {
-        file.path.to_string_lossy().into_owned()
-    };
-    bar::hover(tile, tip)
+        tile.into()
+    }
 }
 
 struct RecentPress {
@@ -952,7 +947,7 @@ impl canvas::Program<Message> for RecentPress {
                     .and_capture(),
             );
         }
-        // ⌘-click and ⇧-click pick files instead of opening one.
+        // ⌘-click and ⇧-click pick files instead of opening one (wish 173).
         if *button == Button::Left && (modifiers.command() || modifiers.shift()) {
             let how = if modifiers.command() {
                 super::Pick::Toggle
@@ -981,6 +976,25 @@ impl canvas::Program<Message> for RecentPress {
     }
 }
 
+/// Measure the actual two-line caption on a cache miss. Three words can
+/// need three lines even when their total width suggests two.
+pub(super) fn grid_name_fits(content: &str, width: f32) -> bool {
+    use iced::advanced::graphics::text::Paragraph;
+    use iced::advanced::text::{self, Paragraph as _};
+    let paragraph = Paragraph::with_text(text::Text {
+        content,
+        bounds: Size::new(width, f32::INFINITY),
+        size: iced::Pixels(NAME_SIZE),
+        line_height: text::LineHeight::Absolute(GRID_NAME_LINE.into()),
+        font: Type::TitleSmall.font(false),
+        align_x: Default::default(),
+        align_y: iced::alignment::Vertical::Top,
+        shaping: text::Shaping::default(),
+        wrapping: text::Wrapping::WordOrGlyph,
+    });
+    paragraph.min_height() <= 2. * GRID_NAME_LINE
+}
+
 fn cover_tile<'a>(
     file: &RecentFile,
     picture: Option<(&preview::Key, &preview::Picture)>,
@@ -989,7 +1003,7 @@ fn cover_tile<'a>(
     hover: bool,
     pressed: bool,
     open: Message,
-) -> Element<'a, Message> {
+) -> (Element<'a, Message>, bool) {
     let width = layout.width;
     let kind = Kind::of(&file.path);
     let tray = container(cover_object(
@@ -1047,15 +1061,15 @@ fn cover_tile<'a>(
             },
         ))
     });
-    let name = fitted(
+    let (name, hidden_name) = fitted(
         file.name(),
-        2.0 * (width - 4.0) - 16.0,
+        (width - 4.0).max(0.),
         Type::TitleSmall,
-        Cut::Middle,
+        Cut::Grid,
     );
     let date = file.date();
     let date_width = ui::font::measure(&date, Type::BodySmall);
-    let folder = fitted(
+    let (folder, hidden_folder) = fitted(
         file.folder(),
         (width - 18.0 - date_width).max(0.0),
         Type::BodySmall,
@@ -1096,7 +1110,7 @@ fn cover_tile<'a>(
             .clip(true),
     ]
     .align_x(Center);
-    button(content)
+    let tile = button(content)
         .width(width + 2.0 * RING_INSET)
         .height(layout.height + RING_INSET)
         .padding(0)
@@ -1105,7 +1119,8 @@ fn cover_tile<'a>(
             text_color: bar::title(theme),
             ..Default::default()
         })
-        .into()
+        .into();
+    (tile, hidden_name || hidden_folder)
 }
 
 fn list_row<'a>(
@@ -1114,7 +1129,7 @@ fn list_row<'a>(
     width: f32,
     (selected, returns): (bool, bool),
     open: Message,
-) -> Element<'a, Message> {
+) -> (Element<'a, Message>, bool) {
     let kind = Kind::of(&file.path);
     let slot = container(cover_object(
         file,
@@ -1127,9 +1142,9 @@ fn list_row<'a>(
     .center_x(44)
     .center_y(44);
     let available = (width - 194.0).max(0.0);
-    let name = fitted(file.name(), available, Type::TitleSmall, Cut::Middle);
+    let (name, hidden_name) = fitted(file.name(), available, Type::TitleSmall, Cut::Middle);
     let kind_text = kind.name_of(&file.path);
-    let folder = fitted(
+    let (folder, hidden_folder) = fitted(
         file.folder(),
         (available - 12.0 - ui::font::measure(&kind_text, Type::BodySmall)).max(0.0),
         Type::BodySmall,
@@ -1171,7 +1186,7 @@ fn list_row<'a>(
     .spacing(12)
     .align_y(Center)
     .height(LIST_HEIGHT);
-    button(content)
+    let tile = button(content)
         .padding(Padding {
             left: 10.0,
             right: 14.0,
@@ -1209,7 +1224,8 @@ fn list_row<'a>(
                 ..Default::default()
             }
         })
-        .into()
+        .into();
+    (tile, hidden_name || hidden_folder)
 }
 
 /// The outline of a picked or chosen row in the List view: the accent,

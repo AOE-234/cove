@@ -1,4 +1,4 @@
-//! Move to Trash from Cove, through the real app, headless.
+//! Move to Trash from Cove (wish 173), through the real app, headless.
 //!
 //! The sheet cannot show in a test: the app records the words it would
 //! ask with, and the test answers as the person would. Files moved are
@@ -28,24 +28,29 @@ impl Drop for Landed {
     }
 }
 
-/// This test process's files in the Trash, found by name.
-fn own_in_trash() -> Vec<PathBuf> {
-    let trash = PathBuf::from(std::env::var_os("HOME").expect("a home folder")).join(".Trash");
-    std::fs::read_dir(trash)
-        .map(|entries| {
-            entries
-                .flatten()
-                .map(|entry| entry.path())
-                .filter(|path| path.to_string_lossy().contains(&marker()))
-                .collect()
-        })
-        .unwrap_or_default()
+/// Photos move directly from the image reader. macOS uses the account's
+/// home for the system Trash, even under an isolated test HOME. Check
+/// just this driver's disposable image and verify it before cleanup.
+fn check_moved_photo(driver: &mut Driver, photo: &Path, original: &[u8]) {
+    assert!(
+        driver.run_until(LIMIT, |_| !photo.exists()),
+        "the photo stayed after confirmation"
+    );
+    let home = objc2_foundation::NSFileManager::defaultManager()
+        .homeDirectoryForCurrentUser()
+        .path()
+        .expect("system home");
+    let path = PathBuf::from(home.to_string())
+        .join(".Trash")
+        .join(photo.file_name().unwrap());
+    assert_eq!(std::fs::read(&path).expect("test photo in the Trash"), original);
+    drop(Landed(vec![path]));
 }
 
 /// Part of every file name a test makes, to know its own files in the
 /// Trash.
 fn marker() -> String {
-    format!("cove-trash-test-{}", std::process::id())
+    format!("cove-173-{}", std::process::id())
 }
 
 /// A folder with files named `names`, each holding its own name, listed
@@ -541,6 +546,7 @@ fn command_backspace_on_a_photo_asks_first() {
     let folder = std::fs::canonicalize(dir.path()).unwrap();
     let photo = folder.join(format!("{}-photo.png", marker()));
     image::RgbaImage::new(3, 2).save(&photo).unwrap();
+    let original = std::fs::read(&photo).unwrap();
     let mut driver = Driver::new();
     let id = driver.open(&photo);
     let (key, modifiers) = command_backspace();
@@ -559,16 +565,7 @@ fn command_backspace_on_a_photo_asks_first() {
     driver.send(Message::External(External::TrashAnswered(
         ticket, true, false,
     )));
-    // Only this test's photo: other tests running at the same time keep
-    // their own files in the Trash until they have read them.
-    let _landed = Landed(
-        own_in_trash()
-            .into_iter()
-            .filter(|path| path.to_string_lossy().contains("-photo"))
-            .collect(),
-    );
-    assert!(!photo.exists(), "moved after the answer");
-    assert!(!_landed.0.is_empty(), "it is in the Trash");
+    check_moved_photo(&mut driver, &photo, &original);
 }
 
 #[test]
@@ -597,7 +594,7 @@ fn the_warning_names_few_files_and_counts_the_rest() {
     assert!(!detail.contains("Essay 5.pdf"));
 }
 
-/// A photo with markup that isn't exported can't go to the Trash
+/// Wish 177: a photo with markup that isn't exported can't go to the Trash
 /// as it is: File > Move to Trash says why, before asking, instead of
 /// asking and then doing nothing (⌘⌫: the next test).
 #[test]
@@ -632,7 +629,7 @@ fn a_photo_with_markup_says_why_it_stays() {
     );
 }
 
-/// N1: a file open in Cove with nothing to save, replaced by
+/// Wish 177, N1: a file open in Cove with nothing to save, replaced by
 /// another app while the warning is up, stays where it is, with a note;
 /// the check is made when the file would move, not only when Cove asked.
 #[test]
@@ -684,7 +681,7 @@ fn an_open_file_replaced_while_asking_stays_where_it_is() {
     assert!(detail.contains("Another app changed it"), "{detail}");
 }
 
-/// N2: quitting at the moment Move to Trash is confirmed still
+/// Wish 177, N2: quitting at the moment Move to Trash is confirmed still
 /// finishes the move once the edits are written, before Cove quits.
 #[test]
 fn quitting_as_the_move_is_confirmed_still_moves_the_file() {
@@ -714,7 +711,7 @@ fn quitting_as_the_move_is_confirmed_still_moves_the_file() {
     assert_eq!(field_on_disk(&landed.0[0], "name").value, "Grace Hopper");
 }
 
-/// N3: while a closed PDF is still writing its last edits (a
+/// Wish 177, N3: while a closed PDF is still writing its last edits (a
 /// final save Cove is waiting on), nothing moves; the files move once
 /// that write is done.
 #[test]
@@ -747,7 +744,7 @@ fn files_wait_for_a_closed_pdf_still_writing() {
 
 /// Opens a PDF in its folder, adds a note and chooses File > Move to Trash
 /// at once, then waits while the warning is up until Cove's autosave
-/// (1.5 s) has written the note, as when the user reads the warning.
+/// (1.5 s) has written the note.
 fn pdf_autosaved_while_asking(name: &str) -> (Driver, PathBuf, u64, tempfile::TempDir) {
     let (dir, original) = form_in_folder();
     let path = original.with_file_name(format!("{}-{name}.pdf", marker()));
@@ -775,7 +772,7 @@ fn pdf_autosaved_while_asking(name: &str) -> (Driver, PathBuf, u64, tempfile::Te
     (driver, path, ticket, dir)
 }
 
-/// Cove's own autosave while the
+/// Wish 177, F1: Cove's own autosave while the
 /// warning is up is not another app's change. The file moves, with its
 /// note, and no "Another app changed it" note.
 #[test]
@@ -876,7 +873,7 @@ fn photo_notices(driver: &mut Driver, doc: DocId) -> Vec<String> {
         .collect()
 }
 
-/// ⌘⌫ on a photo with markup drawn and not exported says
+/// Wish 183 (2): ⌘⌫ on a photo with markup drawn and not exported says
 /// why it stays, as File > Move to Trash does, instead of doing nothing.
 #[test]
 fn command_backspace_on_a_photo_with_drawn_markup_says_why() {
@@ -903,7 +900,7 @@ fn command_backspace_on_a_photo_with_drawn_markup_says_why() {
     );
 }
 
-/// Mark up open with nothing drawn loses nothing, so File >
+/// Wish 183 (3): Mark up open with nothing drawn loses nothing, so File >
 /// Move to Trash does not show the markup note: Cove asks as usual and the
 /// photo moves.
 #[test]
@@ -912,6 +909,7 @@ fn a_photo_with_mark_up_open_and_nothing_drawn_moves() {
     let folder = std::fs::canonicalize(dir.path()).unwrap();
     let photo = folder.join(format!("{}-blankmarkup.png", marker()));
     image::RgbaImage::new(3, 2).save(&photo).unwrap();
+    let original = std::fs::read(&photo).unwrap();
     let mut driver = Driver::new();
     let id = driver.open(&photo);
     let doc = driver.prev.active(id).expect("the photo's tab");
@@ -931,21 +929,10 @@ fn a_photo_with_mark_up_open_and_nothing_drawn_moves() {
     driver.send(Message::External(External::TrashAnswered(
         ticket, true, false,
     )));
-    let moved = driver.run_until(LIMIT, |_| !photo.exists());
-    let _landed = Landed(
-        own_in_trash()
-            .into_iter()
-            .filter(|path| path.to_string_lossy().contains("-blankmarkup"))
-            .collect(),
-    );
-    assert!(
-        moved,
-        "the photo stayed: {:?}",
-        photo_notices(&mut driver, doc)
-    );
+    check_moved_photo(&mut driver, &photo, &original);
 }
 
-/// choosing Apply Redactions in the markup bar's ⋯ menu
+/// Wish 183 (4): choosing Apply Redactions in the markup bar's ⋯ menu
 /// closes the menu, so it does not stay open behind the question.
 #[test]
 fn the_more_menu_closes_when_apply_redactions_asks() {

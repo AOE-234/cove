@@ -1,4 +1,7 @@
 //! The paper colours and Retina artwork from the locked Mac reading bar.
+pub mod cascade;
+pub mod controls;
+pub mod split;
 pub(crate) mod document;
 pub use document::ASSISTANT_SYMBOL;
 pub mod open_menu;
@@ -78,7 +81,7 @@ pub fn cta_ink(theme: &Theme) -> Color {
 pub fn selection_fill(theme: &Theme) -> Color {
     crate::ui::Scheme::of(theme).selection
 }
-/// Find's mark behind text in Markdown: warm sunlit honey for every
+/// Find's mark behind text in Markdown (wish 213): warm sunlit honey for every
 /// match and Cove coral-peach for the current one, matching Cove's warm palette
 /// while staying strong enough to spot at a glance in light and dark.
 pub fn search_match(theme: &Theme, current: bool) -> Color {
@@ -97,7 +100,7 @@ pub fn search_match_ring(theme: &Theme) -> Color {
     tone(theme, 0xb83a1d, 0xff8c69)
 }
 
-/// How Find marks matches on a PDF page. The marks lie over the
+/// How Find marks matches on a PDF page (wish 213). The marks lie over the
 /// page picture, so they are see-through tints that read on white, warm or
 /// dark pages and leave the words legible: warm sunlit honey for every match,
 /// and for the current one vibrant Cove coral with a crisp terracotta ring
@@ -114,7 +117,7 @@ pub mod find_marks {
     pub const CURRENT: Color = Color::from_rgba(224.0 / 255.0, 79.0 / 255.0, 46.0 / 255.0, 0.46);
     /// Its ring: deep Cove terracotta (#B83A1D) at 95%, 1.5 pixels wide,
     /// drawn outside the matched glyph box so it never cuts into the letters
-    /// themselves, at least 3:1 against both white and black pages.
+    /// themselves (wish #213), at least 3:1 against both white and black pages.
     pub const RING: Color = Color::from_rgba(184.0 / 255.0, 58.0 / 255.0, 29.0 / 255.0, 0.95);
     pub const RING_WIDTH: f32 = 1.5;
     /// Its glow: Cove coral at 38%, blurred 10 pixels.
@@ -127,7 +130,7 @@ pub mod find_marks {
 
     /// The mark around a line of matched text `line` (screen pixels): a tiny
     /// half-pixel horizontal cushion so the box never cuts into its own
-    /// letters while staying clear of neighboring letters, flush
+    /// letters while staying clear of neighboring letters (wish #213), flush
     /// vertically, with gently rounded corners.
     pub fn mark(line: Rectangle) -> (Rectangle, f32) {
         let pad_x = (line.width * 0.04).clamp(0.25, 0.75);
@@ -144,7 +147,7 @@ pub mod find_marks {
     /// The settled bounds and corner radius for the current match's outer
     /// ring: sits outside `bounds` by `RING_WIDTH` (plus any focus-in reach)
     /// so the inward-drawn border frames the matched word without ever
-    /// cutting into its letters.
+    /// cutting into its letters (wish #213).
     pub fn ring_bounds(bounds: Rectangle, radius: f32, reach: f32) -> (Rectangle, f32) {
         let outset = RING_WIDTH + reach;
         (bounds.expand(outset), radius + outset)
@@ -247,12 +250,11 @@ pub fn name_font() -> iced::Font {
     }
 }
 
-/// Clear space around a file name's ink when its plate shows (hover, press or
-/// the open rename card). Left equals right around the outermost ink of both lines; top
-/// (to the name's cap top) equals bottom (from the second line's baseline).
-/// The same in every format.
-pub(crate) const PLATE_X: f32 = 6.;
-pub(crate) const PLATE_Y: f32 = 7.;
+/// Only the filename receives hover feedback. The whole heading still
+/// determines the spacing of neighbouring toolbar controls.
+pub(crate) const PLATE_X: f32 = 5.;
+pub(crate) const PLATE_Y: f32 = 4.;
+pub(crate) const CHEVRON_SPACE: f32 = 13.;
 
 /// Where a two-line heading's ink sits in its box, in points from the box's
 /// top-left corner.
@@ -260,6 +262,8 @@ pub(crate) const PLATE_Y: f32 = 7.;
 pub(crate) struct HeadingInk {
     pub left: f32,
     pub right: f32,
+    pub name: (f32, f32),
+    pub name_baseline: f32,
     /// The name's cap top.
     pub cap_top: f32,
     /// The second line's baseline, or the name's when there is no second line.
@@ -281,12 +285,16 @@ impl HeadingInk {
             Some((left, right)) => Self {
                 left: name.0.min(left),
                 right: name.1.max(right),
+                name,
+                name_baseline: first.baseline,
                 cap_top: first.cap_top,
                 baseline: first.height + line_metrics(second_px, crate::ui::font::TEXT).baseline,
             },
             None => Self {
                 left: name.0,
                 right: name.1,
+                name,
+                name_baseline: first.baseline,
                 cap_top: first.cap_top,
                 baseline: first.baseline,
             },
@@ -997,7 +1005,7 @@ impl LaserSlot {
     }
 }
 
-/// The chosen Laser picture (option C), as a 2×
+/// The Laser icon is stored as a 2×
 /// Retina alpha mask. The bar masks keep only their drawn width, like the
 /// system-symbol masks beside them, so the bar spaces the Laser by its ink.
 fn laser_mask(slot: LaserSlot) -> &'static [u8] {
@@ -1103,7 +1111,7 @@ fn trim_sides(mask: &[u8]) -> Vec<u8> {
 }
 
 /// The Laser picture's mask at the Windowed (PDF) bar size and at the 18 pt
-/// tile size, for its pin test.
+/// tile size, for the Wish #153 pin test.
 pub fn laser_pin_masks() -> (&'static [u8], &'static [u8]) {
     (laser_mask(LaserSlot::Windowed), laser_mask(LaserSlot::Small18))
 }
@@ -1205,10 +1213,15 @@ pub const TIP_DELAY: std::time::Duration = std::time::Duration::from_millis(500)
 /// The one hover-help card: the interface library's tooltip, with its 12 pt
 /// type, inverse theme colours, corner radius and padding.
 pub fn tip_card<'a, M: 'a>(label: impl text::IntoFragment<'a>) -> Element<'a, M> {
-    container(crate::ui::font::styled(label, crate::ui::Type::BodySmall))
-        .padding([4, 8])
-        .style(crate::ui::style::tooltip)
-        .into()
+    tip_body(label).style(crate::ui::style::tooltip).into()
+}
+
+fn tip_body<'a, M: 'a>(label: impl text::IntoFragment<'a>) -> iced::widget::Container<'a, M> {
+    container(
+        crate::ui::font::styled(label, crate::ui::Type::BodySmall)
+            .wrapping(text::Wrapping::WordOrGlyph),
+    )
+    .padding([4, 8])
 }
 
 /// Hover help on `control` at `position`, used alike by the reading bar,
@@ -1241,14 +1254,15 @@ pub fn tip_hint(theme: &Theme) -> Color {
 }
 
 /// The hover card with a second, quieter line under its label, as a tab
-/// shows its full name and what dragging it does.
+/// shows its full name and what dragging it does (wish 158).
 pub fn tip_card_with_hint<'a, M: 'a>(
     label: impl text::IntoFragment<'a>,
     hint: impl text::IntoFragment<'a>,
 ) -> Element<'a, M> {
     container(
         iced::widget::column![
-            crate::ui::font::styled(label, crate::ui::Type::BodySmall),
+            crate::ui::font::styled(label, crate::ui::Type::BodySmall)
+                .wrapping(text::Wrapping::WordOrGlyph),
             crate::ui::font::styled(hint, crate::ui::Type::BodySmall).style(|theme| {
                 iced::widget::text::Style {
                     color: Some(tip_hint(theme)),
@@ -1257,6 +1271,7 @@ pub fn tip_card_with_hint<'a, M: 'a>(
         ]
         .spacing(2),
     )
+    .max_width(FILE_CARD_WIDTH)
     .padding([4, 8])
     .style(crate::ui::style::tooltip)
     .into()
@@ -1288,6 +1303,77 @@ pub fn hover<'a, M: 'a>(
     label: impl text::IntoFragment<'a>,
 ) -> Element<'a, M> {
     tip_at(control, label, tooltip::Position::Bottom)
+}
+
+const FILE_CARD_WIDTH: f32 = 356.;
+
+/// The PDF title and its page field are separate click targets. Leave
+/// the field visible when the pointer rests on the name above it.
+pub fn title_hover<'a, M: 'a>(
+    control: impl Into<Element<'a, M>>,
+    name: String,
+    subtitle_height: f32,
+) -> Element<'a, M> {
+    if crate::ui::component::tooltips_suppressed() {
+        return control.into();
+    }
+    let card = container(tip_card(name)).max_width(FILE_CARD_WIDTH);
+    tooltip(control, card, tooltip::Position::Bottom)
+        .padding(TIP_MARGIN)
+        .gap(TIP_GAP - TIP_MARGIN + subtitle_height)
+        .delay(TIP_DELAY)
+        .into()
+}
+
+#[derive(Clone, Copy)]
+pub enum FilePlacement {
+    Below,
+    Beside,
+    Menu,
+    Submenu,
+}
+
+/// Expand a file label on the same paper as its menu. This is also used
+/// inside active menus, where background controls' help is suppressed.
+pub fn file_reveal<'a, M: 'a>(
+    control: impl Into<Element<'a, M>>,
+    name: String,
+    detail: Option<String>,
+    placement: FilePlacement,
+) -> Element<'a, M> {
+    let filename = text(name)
+        .size(12.5)
+        .font(iced::Font {
+            weight: iced::font::Weight::Medium,
+            ..crate::ui::font::TEXT
+        })
+        .shaping(text::Shaping::Advanced)
+        .wrapping(text::Wrapping::WordOrGlyph)
+        .style(|t| text::Style {
+            color: Some(title(t)),
+        });
+    let mut lines = iced::widget::column![filename].spacing(3);
+    if let Some(detail) = detail.filter(|s| !s.is_empty()) {
+        lines = lines.push(
+            text(detail)
+                .size(12)
+                .font(crate::ui::font::TEXT)
+                .shaping(text::Shaping::Advanced)
+                .wrapping(text::Wrapping::WordOrGlyph)
+                .style(|t| text::Style {
+                    color: Some(paper_hint(t)),
+                }),
+        );
+    }
+    let card = container(lines)
+        .max_width(FILE_CARD_WIDTH)
+        .padding([7, 10])
+        .style(|t| {
+            let mut style = menu_surface(t);
+            style.border.radius = 8.0.into();
+            style
+        });
+    popover::file_card(control, card, placement)
 }
 #[cfg(target_os = "macos")]
 pub use crate::title_bar_macos::BUTTONS_END as NATIVE_BUTTON_ROOM;
@@ -1567,7 +1653,7 @@ pub(crate) fn title_drag<'a, M: Clone + 'a>(
     Element::new(tile::TitleDrag::new(content, on_drag))
 }
 
-/// Paint under both lines without changing their layout or press bounds.
+/// Paint under the filename without moving either line or the click target.
 #[cfg(target_os = "macos")]
 pub(crate) fn title_tile<'a, M: 'a>(
     heading: Element<'a, M>,
@@ -1576,11 +1662,11 @@ pub(crate) fn title_tile<'a, M: 'a>(
     ink: HeadingInk,
 ) -> Element<'a, M> {
     let pointer = std::rc::Rc::new(std::cell::Cell::new(tile::TileState::default()));
-    iced::widget::stack![heading, tile::heading_pointer(pointer.clone())]
+    iced::widget::stack![heading, tile::heading_pointer(pointer.clone(), ink)]
         .push_under(Element::new(Tile {
             width: 0.,
             height: 0.,
-            radius: if scale == BarScale::Standard { 8. } else { 10. },
+            radius: if scale == BarScale::Standard { 6. } else { 7. },
             outset: Some(iced::Padding::from([3., 6.])),
             ink: Some(ink),
             heading: Some(pointer),
@@ -1943,7 +2029,40 @@ pub fn fit_name(content: &str, fits: impl FnMut(&str) -> bool) -> String {
     fit_filename(content, fits)
 }
 
-/// A tab's name, shortened as a title is: its first letter
+/// In a compact file menu, keep the distinguishing part (a folder or
+/// section) visible even when the name alone would fill the row.
+pub fn file_label(name: &str, detail: Option<&str>, size: f32, room: f32) -> (String, bool) {
+    let width = |s: &str| document::measure(s, size, crate::ui::font::TEXT).ceil() + 1.;
+    let Some(detail) = detail.filter(|s| !s.is_empty()) else {
+        let label = fit_name(name, |s| width(s) <= room);
+        let shortened = label != name;
+        return (label, shortened);
+    };
+    fit_name_and_detail(name, detail, room, width)
+}
+
+/// Fit a filename and its distinguishing caption in the row's own font.
+pub fn fit_name_and_detail(
+    name: &str,
+    detail: &str,
+    room: f32,
+    width: impl Fn(&str) -> f32,
+) -> (String, bool) {
+    let full = format!("{name} — {detail}");
+    if width(&full) <= room {
+        return (full, false);
+    }
+    // Share the space when both parts are long. A short file name leaves
+    // the rest to the folder or section.
+    let budget = (room - width(name) - width(" — ")).max(room * 0.5);
+    let caption = fit_name(detail, |s| width(s) <= budget);
+    let suffix = format!(" — {caption}");
+    let available = room - width(&suffix);
+    let prefix = fit_name(name, |s| width(s) <= available);
+    (format!("{prefix}{suffix}"), true)
+}
+
+/// A tab's name, shortened as a title is (wish #203): its first letter
 /// stays, so tabs of similar files still say which is which.
 pub fn fit_tab_name(content: &str, fits: impl FnMut(&str) -> bool) -> String {
     fit_filename(content, fits)
@@ -2278,7 +2397,7 @@ mod light_icon_tests {
 mod fit_name_tests {
     use super::fit_name;
 
-    /// Regression check: with little room a name such as
+    /// Found by the wish 188 checker: with little room a name such as
     /// "Lab Report.pdf" was shortened to "…ort.pdf", losing its first
     /// letter. The first letter now stays, and stem letters go first.
     #[test]
@@ -2293,7 +2412,7 @@ mod fit_name_tests {
         assert_eq!(fit_name("Lab Report.pdf", fits(1)), "…");
     }
 
-    /// Tab names kept a whole last word over the first letter,
+    /// Wish #203: tab names kept a whole last word over the first letter,
     /// so five tabs could read "…Section.md", "…Lab.svg" and "…Diagram.svg".
     /// Done when: with five tabs open in a narrow window, every shortened
     /// tab name starts with its first letter, as the title does.
@@ -2301,7 +2420,7 @@ mod fit_name_tests {
     fn a_shortened_tab_name_keeps_its_first_letter_like_the_title() {
         use super::fit_tab_name;
         for name in [
-            "Week 14 Coastlines Section.md",
+            "Week 14 Metabolism Section.md",
             "Week 14 Field Photo Lab.png",
             "Week 14 Cell Diagram Lab.svg",
         ] {

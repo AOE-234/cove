@@ -352,7 +352,7 @@ fn markdown_stepper_edits_with_the_keyboard_and_moves_into_more() {
         |path| std::fs::write(path, NARROW).unwrap(),
         held,
     );
-    // The stepper sits on the bar, before the name, once its
+    // Wish #187: the stepper sits on the bar, before the name, once its
     // spaces keep their room; 1200 pt is wide enough for this name.
     app.frame(TITLE_BAR, Size::new(1200., 520.), false);
     finish(&mut app);
@@ -387,6 +387,7 @@ fn markdown_stepper_edits_with_the_keyboard_and_moves_into_more() {
 
     app.frame(TITLE_BAR, Size::new(420., 520.), false);
     send_md(&mut app, M::More(true));
+    toolbar_click_label(&mut app, "Page Layout");
     send_md(&mut app, M::TextSizeBegin);
     finish(&mut app);
     type_character(&mut app, "1");

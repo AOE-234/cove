@@ -3,7 +3,7 @@
 //!
 //! Mirrors the `Page tools` hover/pin flyout interaction:
 //! `Open File` -> `Open in New Tab` / `Open in New Window` -> Recent Files + `Open from Finder…`.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use iced::widget::{Column, Row, button, container, mouse_area, space, text};
 use iced::{Center, Element, Fill, Padding};
@@ -39,83 +39,35 @@ pub enum OpenRequest {
     Finder(OpenTarget),
 }
 
-/// Hover/pin state for the cascading `Open File` submenu.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct OpenMenuState {
-    pub root_open: bool,
-    pub root_pinned: bool,
-    pub target: Option<OpenTarget>,
-    pub target_pinned: bool,
+pub type OpenMenuState = super::cascade::Cascade<OpenTarget>;
+
+impl OpenMenuEvent {
+    pub(crate) fn opens_root(&self) -> bool {
+        matches!(self, Self::PinRoot | Self::HoverRoot)
+    }
 }
 
 impl OpenMenuState {
-    pub fn close(&mut self) {
-        self.root_open = false;
-        self.root_pinned = false;
-        self.target = None;
-        self.target_pinned = false;
-    }
-
-    pub fn is_open(&self) -> bool {
-        self.root_open
-    }
-
     pub fn apply(&mut self, event: OpenMenuEvent) -> Option<OpenRequest> {
-        match event {
-            OpenMenuEvent::HoverRoot => {
-                self.root_open = true;
-                None
-            }
-            OpenMenuEvent::PinRoot => {
-                if self.root_open && self.root_pinned {
-                    self.close();
-                } else {
-                    self.root_open = true;
-                    self.root_pinned = true;
-                }
-                None
-            }
-            OpenMenuEvent::LeaveRoot => {
-                if !self.root_pinned && self.target.is_none() {
-                    self.close();
-                }
-                None
-            }
-            OpenMenuEvent::HoverTarget(target) => {
-                self.root_open = true;
-                if self.target != Some(target) {
-                    self.target = Some(target);
-                    self.target_pinned = false;
-                }
-                None
-            }
-            OpenMenuEvent::PinTarget(target) => {
-                if self.target == Some(target) && self.target_pinned {
-                    self.target = None;
-                    self.target_pinned = false;
-                } else {
-                    self.root_open = true;
-                    self.root_pinned = true;
-                    self.target = Some(target);
-                    self.target_pinned = true;
-                }
-                None
-            }
-            OpenMenuEvent::LeaveTarget(target) => {
-                if self.target == Some(target) && !self.target_pinned {
-                    self.target = None;
-                }
-                None
-            }
+        use super::cascade::Event::*;
+        let change = match event {
+            OpenMenuEvent::HoverRoot => Hover(None),
+            OpenMenuEvent::PinRoot => Pin(None),
+            OpenMenuEvent::LeaveRoot => Leave(None),
+            OpenMenuEvent::HoverTarget(target) => Hover(Some(target)),
+            OpenMenuEvent::PinTarget(target) => Pin(Some(target)),
+            OpenMenuEvent::LeaveTarget(target) => Leave(Some(target)),
             OpenMenuEvent::OpenRecent(target, path) => {
                 self.close();
-                Some(OpenRequest::Recent(target, path))
+                return Some(OpenRequest::Recent(target, path));
             }
             OpenMenuEvent::OpenFinder(target) => {
                 self.close();
-                Some(OpenRequest::Finder(target))
+                return Some(OpenRequest::Finder(target));
             }
-        }
+        };
+        self.update(change);
+        None
     }
 }
 
@@ -147,7 +99,47 @@ fn flyout_row<'a, M: Clone + 'a>(
     .style(move |t, s| bar::menu_row_style(t, s, active))
 }
 
-fn format_icon<'a, M: 'a>(path: &std::path::Path) -> Element<'a, M> {
+/// Keep the two existing row sizes. The tab menu has a little more space.
+pub enum RecentMenu {
+    Tab,
+    Submenu,
+}
+
+/// Same names get just enough of the enclosing folders to tell them
+/// apart. Work only with the paths already on hand, including offline ones.
+pub fn distinguishing_folder<'a>(
+    path: &Path,
+    paths: impl IntoIterator<Item = &'a Path>,
+) -> Option<String> {
+    let parent = path.parent()?;
+    let depth = paths
+        .into_iter()
+        .filter(|&other| other != path && other.file_name() == path.file_name())
+        .map(|other| {
+            1 + parent
+                .iter()
+                .rev()
+                .zip(other.iter().rev().skip(1))
+                .take_while(|(a, b)| a == b)
+                .count()
+        })
+        .max()?;
+    let parts: Vec<_> = parent
+        .iter()
+        .rev()
+        .take(depth)
+        .map(|p| p.to_string_lossy())
+        .collect();
+    Some(parts.join(" ‹ "))
+}
+
+pub fn recent_row<'a, M: Clone + 'a>(
+    menu: RecentMenu,
+    name: &str,
+    path: &Path,
+    recents: &[(String, PathBuf)],
+    open: M,
+) -> Element<'a, M> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -159,38 +151,48 @@ fn format_icon<'a, M: 'a>(path: &std::path::Path) -> Element<'a, M> {
         "svg" | "png" | "jpg" | "jpeg" | "webp" | "heic" | "gif" | "tiff" => "photo",
         _ => "doc",
     };
-    container(bar::sf_symbol(
+    let (size, side, gap, height, room) = match menu {
+        RecentMenu::Tab => (12.5, 16, 8., 28, 198.),
+        // 248 pt wide, less 12 panel padding, two end insets, icon and gap.
+        RecentMenu::Submenu => (12., 15, 7., 26, 200.),
+    };
+    let folder = distinguishing_folder(path, recents.iter().take(7).map(|(_, p)| p.as_path()));
+    let (display, shortened) = bar::file_label(name, folder.as_deref(), size, room);
+    let icon = container(bar::sf_symbol(
         sf,
         Icon::Draft,
-        12.5,
-        15,
+        f64::from(size) + 0.5,
+        side,
         false,
         bar::SymbolTint::Ink,
     ))
-    .center_x(15)
-    .center_y(15)
-    .into()
-}
-
-fn fit_recent_name(name: &str) -> String {
-    let chars: Vec<char> = name.chars().collect();
-    if chars.len() <= 28 {
-        return name.to_owned();
+    .center_x(side as f32)
+    .center_y(side as f32);
+    let label = text(display)
+        .font(ui::font::TEXT)
+        .size(size)
+        .shaping(text::Shaping::Advanced)
+        .wrapping(text::Wrapping::None);
+    let row = button(
+        iced::widget::row![icon, label]
+            .spacing(gap)
+            .align_y(Center)
+            .height(Fill),
+    )
+    .width(Fill)
+    .height(height)
+    .padding([0., gap])
+    .style(|theme, status| bar::menu_row_style(theme, status, false))
+    .on_press(open);
+    if shortened || folder.is_some() {
+        let placement = match menu {
+            RecentMenu::Tab => bar::FilePlacement::Menu,
+            RecentMenu::Submenu => bar::FilePlacement::Submenu,
+        };
+        bar::file_reveal(row, name.to_owned(), folder, placement)
+    } else {
+        row.into()
     }
-    if let Some(dot) = name.rfind('.')
-        && dot > 0
-        && dot < name.len() - 1
-    {
-        let ext = &name[dot..];
-        let ext_len = ext.chars().count();
-        if ext_len <= 8 {
-            let keep = 27usize.saturating_sub(ext_len);
-            let stem: String = name[..dot].chars().take(keep).collect();
-            return format!("{stem}…{ext}");
-        }
-    }
-    let head: String = chars.into_iter().take(27).collect();
-    format!("{head}…")
 }
 
 fn recents_panel<'a, M: Clone + 'a>(
@@ -225,11 +227,13 @@ fn recents_panel<'a, M: Clone + 'a>(
     );
 
     for (name, path) in recents.iter().take(7) {
-        let display = fit_recent_name(name);
-        items = items.push(
-            flyout_row(format_icon(path), display, space(), false)
-                .on_press(map(OpenMenuEvent::OpenRecent(target, path.clone()))),
-        );
+        items = items.push(recent_row(
+            RecentMenu::Submenu,
+            name,
+            path,
+            recents,
+            map(OpenMenuEvent::OpenRecent(target, path.clone())),
+        ));
     }
 
     items = items.push(
@@ -260,7 +264,7 @@ fn recents_panel<'a, M: Clone + 'a>(
             })
             .into()
     };
-    items = items.push(
+    items = items.push(bar::controls::explain(
         flyout_row(
             bar::sf_symbol(
                 "folder",
@@ -275,13 +279,13 @@ fn recents_panel<'a, M: Clone + 'a>(
             false,
         )
         .on_press(map(OpenMenuEvent::OpenFinder(target))),
-    );
+        match target {
+            OpenTarget::NewTab => "Choose a file to open in a new tab.",
+            OpenTarget::NewWindow => "Choose a file to open in a separate window.",
+        },
+    ));
 
-    container(items)
-        .width(Fill)
-        .padding(6)
-        .style(bar::menu_surface)
-        .into()
+    bar::document::menu_padded(items, 248., 6.)
 }
 
 fn target_row<'a, M: Clone + 'a>(
@@ -291,29 +295,47 @@ fn target_row<'a, M: Clone + 'a>(
     sf: &'static str,
     fallback: Icon,
     label_text: &'static str,
-    left: bool,
     map: impl Fn(OpenMenuEvent) -> M + Copy + 'a,
 ) -> Element<'a, M> {
     let open = state.target == Some(target);
     let pinned = open && state.target_pinned;
-    let chevron = if left {
-        Icon::ChevronLeft
-    } else {
-        Icon::ChevronRight
-    };
-    let row = flyout_row(
-        bar::sf_symbol(sf, fallback, 12.5, 15, false, bar::SymbolTint::Ink),
-        label_text.to_owned(),
-        icon::icon(chevron, 15).style(move |theme| text::Style {
+    let chevron = Icon::ChevronLeft;
+    // Preserve the full action and its arrow at the minimum window
+    // width. The decorative file icon can give up its slot first.
+    let row = iced::widget::responsive(move |size| {
+        let arrow = icon::icon(chevron, 15).style(move |theme| text::Style {
             color: Some(if pinned {
                 bar::accent(theme)
             } else {
                 bar::paper_hint(theme)
             }),
-        }),
-        open,
-    )
-    .on_press(map(OpenMenuEvent::PinTarget(target)));
+        });
+        let row = if size.width >= 179. {
+            flyout_row(
+                bar::sf_symbol(sf, fallback, 12.5, 15, false, bar::SymbolTint::Ink),
+                label_text.to_owned(),
+                arrow,
+                open,
+            )
+        } else {
+            button(
+                iced::widget::row![
+                    text(label_text).size(12).wrapping(text::Wrapping::None),
+                    space::horizontal(),
+                    arrow
+                ]
+                .height(Fill)
+                .align_y(Center),
+            )
+            .width(Fill)
+            .height(26)
+            .padding([0, 4])
+            .style(move |t, status| bar::menu_row_style(t, status, open))
+        };
+        row.on_press(map(OpenMenuEvent::PinTarget(target))).into()
+    })
+    .width(Fill)
+    .height(26);
 
     let anchor: Element<'a, M> = if open {
         mouse_area(row).into()
@@ -329,7 +351,6 @@ fn target_row<'a, M: Clone + 'a>(
         anchor,
         content,
         Placement::Submenu {
-            left,
             pinned,
             width: 248.,
             inset: 6.,
@@ -345,17 +366,12 @@ fn target_row<'a, M: Clone + 'a>(
 pub fn open_file_row<'a, M: Clone + 'a>(
     state: &'a OpenMenuState,
     recents: &'a [(String, PathBuf)],
-    left: bool,
     parent_inset: f32,
     map: impl Fn(OpenMenuEvent) -> M + Copy + 'a,
 ) -> Element<'a, M> {
     let open = state.root_open;
     let pinned = state.root_pinned;
-    let chevron = if left {
-        Icon::ChevronLeft
-    } else {
-        Icon::ChevronRight
-    };
+    let chevron = Icon::ChevronLeft;
     let row = flyout_row(
         icon::icon(Icon::FolderOpen, 15),
         "Open File".to_owned(),
@@ -388,7 +404,6 @@ pub fn open_file_row<'a, M: Clone + 'a>(
                 "plus.square.on.square",
                 Icon::Add,
                 "Open in New Tab",
-                left,
                 map,
             ))
             .push(target_row(
@@ -398,7 +413,6 @@ pub fn open_file_row<'a, M: Clone + 'a>(
                 "macwindow.badge.plus",
                 Icon::OpenInNew,
                 "Open in New Window",
-                left,
                 map,
             ));
         container(rows)
@@ -412,200 +426,12 @@ pub fn open_file_row<'a, M: Clone + 'a>(
         anchor,
         content,
         Placement::Submenu {
-            left,
-            pinned: pinned || state.target.is_some(),
+            pinned,
             width: 204.,
             inset: parent_inset,
         },
         true,
         map(OpenMenuEvent::LeaveRoot),
-    )
-}
-
-/// Hover/pin state for the compact `Split View` submenu (`Side by Side` / `Top & Bottom`).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SplitMenuState {
-    pub open: bool,
-    pub pinned: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SplitMenuEvent {
-    Hover,
-    Pin,
-    Leave,
-    Choose(prev_store::settings::SplitOrientation),
-}
-
-impl SplitMenuState {
-    pub fn close(&mut self) {
-        self.open = false;
-        self.pinned = false;
-    }
-
-    pub fn apply(&mut self, event: SplitMenuEvent) -> Option<prev_store::settings::SplitOrientation> {
-        match event {
-            SplitMenuEvent::Hover => {
-                self.open = true;
-                None
-            }
-            SplitMenuEvent::Pin => {
-                if self.open && self.pinned {
-                    self.close();
-                } else {
-                    self.open = true;
-                    self.pinned = true;
-                }
-                None
-            }
-            SplitMenuEvent::Leave => {
-                if !self.pinned {
-                    self.close();
-                }
-                None
-            }
-            SplitMenuEvent::Choose(orientation) => {
-                self.close();
-                Some(orientation)
-            }
-        }
-    }
-}
-
-/// Renders the combined `"Split View"` flyout row inside any format's `…` (More)
-/// menu (matching `Page tools`), expanding into `"Side by Side"` (`⌘\`) and
-/// `"Top & Bottom"`.
-#[allow(clippy::too_many_arguments)]
-pub fn split_view_row<'a, M: Clone + 'a>(
-    state: &'a SplitMenuState,
-    split_active: bool,
-    split_orientation: prev_store::settings::SplitOrientation,
-    shortcut: &str,
-    left: bool,
-    parent_inset: f32,
-    map: impl Fn(SplitMenuEvent) -> M + Copy + 'a,
-) -> Element<'a, M> {
-    use prev_store::settings::SplitOrientation;
-
-    let open = state.open;
-    let pinned = state.pinned;
-    let chevron = if left {
-        Icon::ChevronLeft
-    } else {
-        Icon::ChevronRight
-    };
-    let lead_sf = match split_orientation {
-        SplitOrientation::Vertical => "rectangle.split.2x1",
-        SplitOrientation::Horizontal => "rectangle.split.1x2",
-    };
-    let row = flyout_row(
-        bar::sf_symbol(
-            lead_sf,
-            Icon::TwoPager,
-            12.5,
-            15,
-            false,
-            if split_active {
-                bar::SymbolTint::Active
-            } else {
-                bar::SymbolTint::Ink
-            },
-        ),
-        "Split View".to_owned(),
-        icon::icon(chevron, 15).style(move |theme| text::Style {
-            color: Some(if pinned || split_active {
-                bar::accent(theme)
-            } else {
-                bar::paper_hint(theme)
-            }),
-        }),
-        open || split_active,
-    )
-    .on_press(map(SplitMenuEvent::Pin));
-
-    let anchor: Element<'a, M> = if open {
-        mouse_area(row).into()
-    } else {
-        mouse_area(row)
-            .on_enter(map(SplitMenuEvent::Hover))
-            .on_move(move |_| map(SplitMenuEvent::Hover))
-            .into()
-    };
-
-    let vert_active = split_active && split_orientation == SplitOrientation::Vertical;
-    let horiz_active = split_active && split_orientation == SplitOrientation::Horizontal;
-    let shortcut_owned = shortcut.to_owned();
-
-    let content = open.then(|| {
-        let side_trailing: Element<'a, M> = if shortcut_owned.is_empty() {
-            space().into()
-        } else {
-            text(shortcut_owned)
-                .size(bar::MENU_SHORTCUT_SIZE)
-                .style(|t| text::Style {
-                    color: Some(bar::paper_hint(t)),
-                })
-                .into()
-        };
-        let rows = Column::new()
-            .push(
-                flyout_row(
-                    bar::sf_symbol(
-                        "rectangle.split.2x1",
-                        Icon::TwoPager,
-                        12.5,
-                        15,
-                        false,
-                        if vert_active {
-                            bar::SymbolTint::Active
-                        } else {
-                            bar::SymbolTint::Ink
-                        },
-                    ),
-                    "Side by Side".to_owned(),
-                    side_trailing,
-                    vert_active,
-                )
-                .on_press(map(SplitMenuEvent::Choose(SplitOrientation::Vertical))),
-            )
-            .push(
-                flyout_row(
-                    bar::sf_symbol(
-                        "rectangle.split.1x2",
-                        Icon::TwoPager,
-                        12.5,
-                        15,
-                        false,
-                        if horiz_active {
-                            bar::SymbolTint::Active
-                        } else {
-                            bar::SymbolTint::Ink
-                        },
-                    ),
-                    "Top & Bottom".to_owned(),
-                    space(),
-                    horiz_active,
-                )
-                .on_press(map(SplitMenuEvent::Choose(SplitOrientation::Horizontal))),
-            );
-        container(rows)
-            .width(Fill)
-            .padding(6)
-            .style(bar::menu_surface)
-            .into()
-    });
-
-    anchored_popover(
-        anchor,
-        content,
-        Placement::Submenu {
-            left,
-            pinned,
-            width: 196.,
-            inset: parent_inset,
-        },
-        true,
-        map(SplitMenuEvent::Leave),
     )
 }
 

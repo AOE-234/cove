@@ -178,3 +178,13 @@ void mupdf_end_tile(fz_context *ctx, fz_device *device, mupdf_error_t **errptr)
 {
     TRY_CATCH_VOID(fz_end_tile(ctx, device));
 }
+
+void mupdf_render_flags(fz_context *ctx, fz_device *device, int set, int clear, mupdf_error_t **errptr)
+{
+    TRY_CATCH_VOID(fz_render_flags(ctx, device, set, clear));
+}
+
+void mupdf_set_default_colorspaces(fz_context *ctx, fz_device *device, fz_default_colorspaces *cs, mupdf_error_t **errptr)
+{
+    TRY_CATCH_VOID(fz_set_default_colorspaces(ctx, device, cs));
+}

@@ -1,8 +1,5 @@
-//! A long book of portrait pages with a few wide ones: thousands of pages
-//! 612 points wide and a few that are 960 wide. Zoomed so the portrait
-//! pages fit, it still had a sideways scroll bar.
-//! The pages' width used to be the widest page's, so a
-//! portrait page that fitted was laid out as if it did not.
+//! Rare wide pages used to force a horizontal scroll bar on portrait pages that
+//! fit the pane. Exercise both widths in the same PDF.
 //!
 //! Done when: zoomed so the portrait pages fit, there is no sideways scroll
 //! bar, the page is centred between the sidebar and the scroll bar, zoom
@@ -20,8 +17,7 @@ const WIDE: Size = Size::new(960.0, 792.0);
 /// Where the wide pages are, as in the book: a few, far apart.
 const WIDE_PAGES: [usize; 2] = [5, 12];
 const PAGES: usize = 18;
-/// A reading pane: a 1512 point screen less the 232 point sidebar,
-/// under the top bar.
+/// The reading pane excludes the 232 point sidebar and the top bar.
 const PANE: Size = Size::new(1512.0 - 232.0, 860.0);
 
 fn mixed_pdf() -> (tempfile::TempDir, PdfViewer) {
@@ -59,7 +55,7 @@ fn mixed_pdf() -> (tempfile::TempDir, PdfViewer) {
 }
 
 /// The width pages centre in and fit: the pane less the side margins and
-/// the scroll bar's resting track.
+/// the scroll bar's resting track (wish 154).
 fn reading_width() -> f32 {
     layout::Placement::Reading.reading_width(PANE.width)
 }
@@ -231,7 +227,7 @@ fn a_report_queued_before_the_recentring_move_keeps_the_view_moved() {
     assert_eq!(viewer.view.x, moved);
 }
 
-/// In a mixed book, pinching with the pointer off to the right
+/// Wish 152 in a mixed book: pinching with the pointer off to the right
 /// while only portrait pages show keeps them centred until they fill the
 /// space themselves, however wide the wide pages elsewhere are.
 #[test]
@@ -357,10 +353,8 @@ fn go_to(viewer: &mut PdfViewer, page: usize) {
     assert_eq!(viewer.current, page);
 }
 
-/// On a wide page, Fit Width
-/// fits the whole wide page between the sidebar and the scroll bar with no
-/// sideways bar; on a normal page it fits the normal page; and scrolling
-/// afterwards never changes the zoom by itself.
+/// Fit Width uses the visible page. Scrolling to a page of another width must keep
+/// the zoom unchanged.
 #[test]
 fn fit_width_fits_the_page_in_view_and_scrolling_keeps_the_zoom() {
     let (_dir, mut viewer) = mixed_pdf();
@@ -472,4 +466,32 @@ fn two_pages_fit_width_fits_the_pair_in_view() {
     assert_eq!(viewer.layout.zoom, zoom);
     let _ = viewer.update(PdfMessage::Zoom(Zoom::FitWidth));
     assert!(fills_the_space(&viewer, 8), "{}", row_width(&viewer, 8));
+}
+
+#[test]
+fn chosen_width_margins_set_the_manual_zoom_threshold_too() {
+    use prev_store::settings::WidthMargins;
+    let (_dir, mut viewer) = mixed_pdf();
+    for margins in [WidthMargins::Edge, WidthMargins::Small, WidthMargins::Wide] {
+        viewer.placement = layout::Placement::reading(margins);
+        for page in [0, WIDE_PAGES[0]] {
+            go_to(&mut viewer, page);
+            let _ = viewer.update(PdfMessage::Zoom(Zoom::FitWidth));
+            let width = viewer.placement.reading_width(viewer.view.width);
+            assert!((viewer.layout.page_area(page).unwrap().width - width).abs() <= 0.51);
+            let fits = width / layout::points_to_pixels(1.) / viewer.info.page_sizes[page].width;
+            for factor in [1.04, 0.99, 1.05, 0.95] {
+                let _ = viewer.update(PdfMessage::Zoom(Zoom::To(fits * factor)));
+                let _ = viewer.update(PdfMessage::ScrollBy { dx: 80., dy: 0. });
+                assert_eq!(scrolls_sideways(&viewer), factor > 1., "{margins:?} {page} {factor}");
+                if factor < 1. {
+                    assert_eq!(viewer.view.x, 0.);
+                    let area = viewer.layout.page_area(page).unwrap();
+                    assert!((area.x * 2. + area.width - viewer.view.width + viewer.placement.bar_reserve()).abs() < 0.01);
+                } else {
+                    assert!(viewer.view.x > 0.);
+                }
+            }
+        }
+    }
 }

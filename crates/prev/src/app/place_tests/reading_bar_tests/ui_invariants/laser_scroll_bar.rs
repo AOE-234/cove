@@ -1,4 +1,4 @@
-//! With the Laser on, the scroll bar still takes pointing and dragging.
+//! Scroll bars remain usable while the Laser Pointer is active.
 //!
 //! The Laser draws on a see-through layer stacked over the page. That layer
 //! took every press and move over its whole area, the scroll bar's strip at
@@ -30,7 +30,7 @@ fn drag(app: &mut App, from: iced::Point, to: iced::Point) -> Vec<Message> {
 }
 
 #[test]
-fn ui_invariant_the_laser_leaves_the_scroll_bar_to_the_pointer() {
+fn ui_invariant_wish_151_the_laser_leaves_the_scroll_bar_to_the_pointer() {
     ui::motion::set_reduced(true);
     load_ui_fonts();
     let mut app = fixture(1100.);
@@ -171,7 +171,7 @@ fn laser_leaves_bar(
 }
 
 #[test]
-fn ui_invariant_the_laser_leaves_the_markdown_scroll_bar_to_the_pointer() {
+fn ui_invariant_wish_151_the_laser_leaves_the_markdown_scroll_bar_to_the_pointer() {
     ui::motion::set_reduced(true);
     load_ui_fonts();
     let mut app = App::open("Survey notes.md", |path| {
@@ -197,11 +197,11 @@ fn ui_invariant_the_laser_leaves_the_markdown_scroll_bar_to_the_pointer() {
 }
 
 #[test]
-fn ui_invariant_the_laser_leaves_both_split_pdf_scroll_bars_to_the_pointer() {
+fn ui_invariant_wish_151_the_laser_leaves_both_split_pdf_scroll_bars_to_the_pointer() {
     ui::motion::set_reduced(true);
     load_ui_fonts();
     let mut app = fixture(1100.);
-    app.shortcut(Action::ToggleSplitView);
+    show_again(&mut app);
     finish(&mut app);
     app.shortcut(Action::LaserPointer);
     assert!(app.pdf().laser_active(), "the Laser is chosen");
@@ -217,12 +217,9 @@ fn ui_invariant_the_laser_leaves_both_split_pdf_scroll_bars_to_the_pointer() {
     assert!(left.x + left.width <= right_pane.x, "side by side: {left:?} {right_pane:?}");
     // The left pane's bar runs down the middle of the window, where the
     // Laser used to keep the pointer for itself.
-    // The right pane's page has never hidden the pointer under the Laser
-    // (its canvas is not told the Laser is on, before or after this fix), so
-    // only the left one is asked to.
     for (name, pane, hides) in [
         ("split, left pane", left, true),
-        ("split, right pane", right_pane, false),
+        ("split, right pane", right_pane, true),
     ] {
         let edge = pane.x + pane.width;
         laser_leaves_bar(
@@ -239,7 +236,7 @@ fn ui_invariant_the_laser_leaves_both_split_pdf_scroll_bars_to_the_pointer() {
 }
 
 #[test]
-fn ui_invariant_the_laser_leaves_photo_and_svg_scroll_bars_to_the_pointer() {
+fn ui_invariant_wish_151_the_laser_leaves_photo_and_svg_scroll_bars_to_the_pointer() {
     ui::motion::set_reduced(true);
     load_ui_fonts();
     for name in ["Large diagram.svg", "Large photo.png"] {
@@ -286,7 +283,7 @@ fn ui_invariant_the_laser_leaves_photo_and_svg_scroll_bars_to_the_pointer() {
 }
 
 #[test]
-fn ui_invariant_the_laser_leaves_a_zoomed_pdf_bottom_scroll_bar_to_the_pointer() {
+fn ui_invariant_wish_151_the_laser_leaves_a_zoomed_pdf_bottom_scroll_bar_to_the_pointer() {
     use prev::pdf::viewer::Zoom;
     ui::motion::set_reduced(true);
     load_ui_fonts();

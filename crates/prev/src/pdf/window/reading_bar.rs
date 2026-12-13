@@ -7,6 +7,7 @@ mod name_popover;
 use crate::ui::text_field as page_field;
 
 use super::*;
+use crate::ui::reading::controls::{self, Panel};
 use crate::ui::reading::{self as bar, BarScale, Glyph, document as doc};
 use customize::{Customize, Item, Layout, place_zones};
 use iced::widget::{button, text as label};
@@ -37,7 +38,7 @@ impl SearchSizes {
         cap: SEARCH_CAP,
     };
 
-    /// A field holding a search keeps at least `min` room for
+    /// Wish #188 & #211: a field holding a search keeps at least `min` room for
     /// the typed word (about twelve letters and the caret), a four-digit match
     /// count, and Clear (so narrow bars like 480 pt stay inline without dropping
     /// the count onto the tab row), and immediately expands up to `basis`/`cap`
@@ -56,7 +57,7 @@ impl SearchSizes {
     }
 }
 
-/// What a Search field holding a search is made of, in
+/// Wish #188 & #211: what a Search field holding a search is made of, in
 /// points: its side padding and the spacing after the magnifier's place, then
 /// each part with the five points of spacing before it. The typed text keeps
 /// room for up to twelve letters and its caret. On the bar the match count
@@ -169,7 +170,7 @@ const NAME_SPACE: f32 = 16.;
 const NAME_RISE: f32 = 20.;
 /// Tools kept ahead of the Search pill.
 const KEPT: usize = 3;
-/// The zoom pair appears only while each of the four equal
+/// Wish #187: the zoom pair appears only while each of the four equal
 /// spaces around it, the name and Search keeps at least this much, ink to
 /// ink, so the bar never looks crowded for it.
 const ZOOM_SPACE: f32 = 40.;
@@ -204,7 +205,7 @@ struct OrdinaryBar {
     gap: f32,
     tail: f32,
     hidden: Vec<Item>,
-    /// The space from the last left-hand tool to Zoom Out, when
+    /// Wish #187: the space from the last left-hand tool to Zoom Out, when
     /// the zoom pair is shown before the name.
     before_zoom: f32,
     /// The zoom pair's width (Zoom Out and Zoom In at the tool pitch), or 0
@@ -240,7 +241,7 @@ impl OrdinaryBar {
         )
     }
 
-    /// As [`Self::fit`], with the zoom pair allowed.
+    /// As [`Self::fit`], with the zoom pair of wish #187 allowed.
     #[cfg(test)]
     fn fit_zoom(
         width: f32,
@@ -263,7 +264,7 @@ impl OrdinaryBar {
         )
     }
 
-    /// As [`Self::fit_zoom`], with a search typed in the field.
+    /// As [`Self::fit_zoom`], with a search typed in the field (wish #188).
     #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     fn fit_search(
@@ -316,7 +317,7 @@ impl OrdinaryBar {
             SearchSizes::IDLE,
             false,
         );
-        // While a search is typed, the field keeps room for the
+        // Wish #188: while a search is typed, the field keeps room for the
         // word, ahead of the tools, which wait in the `…` menu instead. A
         // bar that shows only the Search button keeps it, so typing never
         // moves the text out from under the keyboard.
@@ -381,17 +382,22 @@ impl OrdinaryBar {
         // or take space from the name as the window widens.
         let (l, t, m, _) = chrome(raw_gap);
         let budget = width - l - t - m - 12. + raw_gap / 2.;
-        let cost = |glyph: Glyph| glyph.width_at(scale) + raw_gap;
-        let find = cost(Glyph::SearchTool);
+        let cost = |item: Item| item.width_at(scale) + raw_gap;
+        let find = Glyph::SearchTool.width_at(scale) + raw_gap;
         let space = NAME_SPACE.max(raw_gap / 2.);
         let rise_limit = natural
             .min(NAME_FIRST)
             .max(title_floor)
             .min(title_floor + NAME_RISE)
             - title_floor;
-        let mut hide_order: Vec<_> = customize::HIDE_ORDER
-            .into_iter()
-            .filter(|&item| layout.location(item).is_some())
+        let mut hide_order: Vec<_> = layout
+            .tools()
+            .filter(|item| matches!(item, Item::Markup(_)))
+            .chain(
+                customize::HIDE_ORDER
+                    .into_iter()
+                    .filter(|&item| layout.location(item).is_some()),
+            )
             .collect();
         // Active temporary controls (e.g. Add Note after pressing N, or active
         // Laser) stay visible on narrow bars ahead of idle reading buttons.
@@ -425,7 +431,7 @@ impl OrdinaryBar {
         let pill_cost = sizes.min + 32. - space - find;
         if name && search_first {
             // The field first (expanding up to `sizes.basis` so clickable
-            // Previous/Next arrows stay visible ahead of extra tools),
+            // Previous/Next arrows stay visible ahead of extra tools, wish #211),
             // then the kept tools, the name's rise and the other tools.
             pill = take(&mut left, pill_cost);
             if pill {
@@ -433,7 +439,7 @@ impl OrdinaryBar {
                 left -= extra;
                 search_taken += extra;
                 let kept = KEPT.min(hide_order.len());
-                while taken < kept && take(&mut left, cost(keep.peek().unwrap().glyph())) {
+                while taken < kept && take(&mut left, cost(**keep.peek().unwrap())) {
                     keep.next();
                     taken += 1;
                 }
@@ -442,7 +448,7 @@ impl OrdinaryBar {
                     left -= rise;
                     if rise == rise_limit {
                         for item in keep {
-                            let price = cost(item.glyph());
+                            let price = cost(*item);
                             if left < price {
                                 break;
                             }
@@ -454,7 +460,7 @@ impl OrdinaryBar {
             }
         } else if name {
             let kept = KEPT.min(hide_order.len());
-            while taken < kept && take(&mut left, cost(keep.peek().unwrap().glyph())) {
+            while taken < kept && take(&mut left, cost(**keep.peek().unwrap())) {
                 keep.next();
                 taken += 1;
             }
@@ -465,7 +471,7 @@ impl OrdinaryBar {
                 if pill {
                     left -= pill_cost;
                     for item in keep {
-                        let price = cost(item.glyph());
+                        let price = cost(*item);
                         if left < price {
                             break;
                         }
@@ -488,11 +494,7 @@ impl OrdinaryBar {
         let hidden = &hide_order[..hide_order.len() - taken];
         let compact = icon && !pill;
         let wide_name = gap == large_gap;
-        let optical = budget
-            - hide_order
-                .iter()
-                .map(|item| cost(item.glyph()))
-                .sum::<f32>();
+        let optical = budget - hide_order.iter().map(|item| cost(*item)).sum::<f32>();
         let (title_width, search_width) = if !name {
             (0., 0.)
         } else if !pill {
@@ -502,7 +504,7 @@ impl OrdinaryBar {
         } else {
             Self::split(optical, natural, title_floor, wide_name, sizes)
         };
-        // Zoom Out and Zoom In before the name once every tool is
+        // Wish #187: Zoom Out and Zoom In before the name once every tool is
         // on the bar, the name and Search keep their full widths, and the
         // spaces stay generous. Narrower, they are the first to go.
         // Decided on the smooth gap, so the pair never flickers as the drawn
@@ -536,7 +538,7 @@ impl OrdinaryBar {
         let tools: f32 = layout
             .tools()
             .filter(|item| !hidden.contains(item))
-            .map(|item| item.glyph().width_at(scale) + gap)
+            .map(|item| item.width_at(scale) + gap)
             .sum();
         let icon_slot = if compact {
             Glyph::SearchTool.width_at(scale) + gap
@@ -581,7 +583,7 @@ impl OrdinaryBar {
     /// Search start on whole Retina pixels, measured from `start`, where the
     /// space before the name begins.
     ///
-    /// With the zoom pair before the name, the space from the
+    /// Wish #187: with the zoom pair before the name, the space from the
     /// last left-hand tool to Zoom Out joins them as a fourth equal space;
     /// Zoom Out and Zoom In sit at the ordinary tool pitch.
     fn even(mut self, ink: (f32, f32), start: f32) -> Self {
@@ -641,7 +643,7 @@ impl OrdinaryBar {
                 .left
                 .iter()
                 .filter(|item| !self.hidden.contains(item))
-                .map(|item| item.glyph().width_at(scale) + self.gap)
+                .map(|item| item.width_at(scale) + self.gap)
                 .sum::<f32>()
     }
 
@@ -686,11 +688,11 @@ fn tip(glyph: Glyph) -> String {
             crate::fl!("reading-remove-bookmark"),
             Some(Action::ToggleBookmark),
         ),
-        Glyph::AddNote => return format!("{}  N", crate::fl!("reading-add-note")),
+        Glyph::AddNote => (crate::fl!("reading-add-note"), Some(Action::Tool(crate::shortcuts::ToolKey::Note))),
         Glyph::Undo => (crate::fl!("pdf-undo"), Some(Action::Undo)),
         Glyph::Redo => (crate::fl!("pdf-redo"), Some(Action::Redo)),
-        Glyph::Select => return format!("{}  V", crate::fl!("markup-tool-select")),
-        Glyph::Hand => return format!("{}  M", crate::fl!("reading-move-page")),
+        Glyph::Select => (crate::fl!("markup-tool-select"), Some(Action::Pointer(false))),
+        Glyph::Hand => (crate::fl!("reading-move-page"), Some(Action::Pointer(true))),
         Glyph::ZoomOut => return doc::zoom_tip(Action::ZoomOut),
         Glyph::ZoomIn => return doc::zoom_tip(Action::ZoomIn),
         Glyph::RotateLeft => (crate::fl!("pdf-rotate-left"), Some(Action::RotateLeft)),
@@ -703,7 +705,7 @@ fn tip(glyph: Glyph) -> String {
         Glyph::Pen => (crate::fl!("pdf-markup"), Some(Action::ShowMarkup)),
         Glyph::Info => (crate::fl!("pdf-inspector"), Some(Action::Inspector)),
         Glyph::Share => (crate::fl!("menu-share"), None),
-        Glyph::Laser => return format!("{}  L", crate::fl!("laser-pointer")),
+        Glyph::Laser => (crate::fl!("laser-pointer"), Some(Action::LaserPointer)),
         Glyph::More => (ui::labels::get().more.to_string(), None),
     };
     named(name, action)
@@ -809,19 +811,28 @@ impl PdfWindow {
             self.bar_scale(),
             false,
         );
-        match glyph {
-            Glyph::Laser => ui::popover::popover(
-                control,
-                self.laser.options_open.then(|| {
-                    container(super::laser::options_card(&self.laser).map(Message::Laser))
-                        .padding([0, 8])
-                        .into()
-                }),
-                Message::Laser(super::laser::Event::CloseOptions),
-            )
-            .into(),
-            _ => control,
+        self.with_laser_options(control, glyph, false)
+    }
+
+    fn with_laser_options<'a>(
+        &'a self,
+        control: Element<'a, Message>,
+        glyph: Glyph,
+        strip: bool,
+    ) -> Element<'a, Message> {
+        if glyph != Glyph::Laser {
+            return control;
         }
+        ui::popover::popover(
+            control,
+            (self.laser.options_open && self.strip_laser_options == strip).then(|| {
+                container(super::laser::options_card(&self.laser).map(Message::Laser))
+                    .padding([0, 8])
+                    .into()
+            }),
+            Message::Laser(super::laser::Event::CloseOptions),
+        )
+        .into()
     }
 
     fn glyph_active(&self, viewer: &PdfViewer, glyph: Glyph) -> bool {
@@ -898,7 +909,7 @@ impl PdfWindow {
     }
 
     /// The ordinary bar as drawn: what fits, then equal spaces around the
-    /// name and Search.
+    /// name and Search (wish #145).
     #[allow(clippy::too_many_arguments)]
     fn ordinary_fit(
         &self,
@@ -913,7 +924,7 @@ impl PdfWindow {
     ) -> OrdinaryBar {
         let scale = self.bar_scale();
         let (natural, title_floor) = self.heading_widths(viewer, name, page);
-        // Not while marking up a photo, and not twice when the
+        // Wish #187: not while marking up a photo, and not twice when the
         // reader has already put Zoom Out or Zoom In on the bar.
         let zoom = zoom
             && !self.image_mode
@@ -990,6 +1001,118 @@ impl PdfWindow {
         }
     }
 
+    fn placed_tool<'a>(
+        &'a self,
+        viewer: &'a PdfViewer,
+        placement: customize::Placement,
+        arranged: Option<&Customizing>,
+        gap: f32,
+    ) -> Element<'a, Message> {
+        let item = placement.item;
+        let width = placement.width;
+        if let Some(state) = arranged {
+            let selected = state.selected == Some(item) && !state.strip_selected;
+            let dragging = state.active_drag().is_some();
+            let source = state.active_drag().is_some_and(|drag| {
+                drag.item == Some(item) && matches!(drag.source, customize::Source::Bar(..))
+            });
+            let button = if let Item::Markup(mark) = item {
+                let face = markup_ui::capsules::strip_preview(
+                    self, mark, viewer, false, true, false, width,
+                );
+                let tile = container(face)
+                    .center_x(width)
+                    .center_y(32.)
+                    .style(move |theme| {
+                        let bg = if source {
+                            Color::TRANSPARENT
+                        } else {
+                            bar::field(theme)
+                        };
+                        container::Style::default().background(bg).border(
+                            iced::border::rounded(8.)
+                                .width(if selected { 1.75 } else { 0. })
+                                .color(bar::accent(theme)),
+                        )
+                    });
+                bar::hover(
+                    iced::widget::mouse_area(tile).interaction(iced::mouse::Interaction::Grab),
+                    self.tool_name(item),
+                )
+            } else {
+                bar::arranged_glyph(
+                    self.ordinary_glyph(viewer, item),
+                    width,
+                    0.,
+                    self.bar_scale(),
+                    bar::Arrangement::Tool {
+                        selected,
+                        dragging,
+                        source,
+                    },
+                )
+            };
+            #[cfg(test)]
+            return container(button)
+                .id(layout_tests::arranged_tool_id(item))
+                .into();
+            #[cfg(not(test))]
+            return button;
+        }
+        match item {
+            Item::Markup(mark) => self.main_markup_button(viewer, mark, width, false),
+            _ => self.reading_button(viewer, self.ordinary_glyph(viewer, item), gap),
+        }
+    }
+
+    /// A reading command placed on the marking strip uses its normal state,
+    /// shortcut and document message, including page-target checks.
+    pub(super) fn strip_reading_button<'a>(
+        &'a self,
+        viewer: &'a PdfViewer,
+        item: Item,
+        named: bool,
+        width: f32,
+        in_more: bool,
+    ) -> Element<'a, Message> {
+        let glyph = self.ordinary_glyph(viewer, item);
+        let selected = self.glyph_active(viewer, glyph);
+        let mut face = iced::widget::Row::new()
+            .spacing(4)
+            .align_y(Center)
+            .push(glyph.image());
+        if named {
+            face = face.push(label(item.label()).size(11.).wrapping(text::Wrapping::None));
+        }
+        let action = match glyph {
+            Glyph::Laser if in_more => Some(Message::Laser(super::laser::Event::Toggle)),
+            Glyph::Laser => Some(Message::StripLaser),
+            Glyph::AddNote if in_more && selected => Some(Message::StopReadingNote),
+            _ => self.bar_message(viewer, glyph),
+        };
+        let control = button(container(face).center_x(Fill).center_y(30.))
+            .height(30.)
+            .padding([0, 5])
+            .width(width)
+            .on_press_maybe(action)
+            .style(move |theme, status| {
+                if in_more {
+                    bar::menu_row_style(theme, status, selected)
+                } else {
+                    bar::choice_style(theme, status, selected)
+                }
+            });
+        let control = bar::hover(
+            ui::bound::Bound::new(item, control),
+            self.reading_tip(viewer, glyph),
+        );
+        if in_more {
+            control
+        } else {
+            self.with_laser_options(control, glyph, true)
+        }
+    }
+
     pub(super) fn toolbar_at<'a>(
         &'a self,
         viewer: &'a PdfViewer,
@@ -1027,7 +1150,8 @@ impl PdfWindow {
         let need_temp_laser = self.laser.active
             && arranged.is_none()
             && !self.image_mode
-            && self.reading_bar.location(Item::Laser).is_none();
+            && self.reading_bar.location(Item::Laser).is_none()
+            && !self.visible_on_strip(Item::Laser.on_strip(), width);
         let note_active_windowed = viewer.edit.tool == crate::pdf::markup::Tool::Note
             && !self.markup_bar
             && arranged.is_none()
@@ -1099,40 +1223,14 @@ impl PdfWindow {
         if !compact {
             self.search_open.set(false);
         }
-        let button = |placement: customize::Placement| {
-            let glyph = self.ordinary_glyph(viewer, placement.item);
-            match arranged {
-                Some(state) => {
-                    let button = bar::arranged_glyph(
-                        glyph,
-                        placement.width,
-                        0.,
-                        scale,
-                        bar::Arrangement::Tool {
-                            selected: state.selected == Some(placement.item),
-                            dragging: state.active_drag().is_some(),
-                            source: state
-                                .active_drag()
-                                .is_some_and(|drag| drag.item == placement.item),
-                        },
-                    );
-                    #[cfg(test)]
-                    return container(button)
-                        .id(layout_tests::arranged_tool_id(placement.item))
-                        .into();
-                    #[cfg(not(test))]
-                    button
-                }
-                None => self.reading_button(viewer, glyph, gap),
-            }
-        };
+        let button = |placement| self.placed_tool(viewer, placement, arranged, gap);
         let buttons =
             iced::widget::Row::with_children(zones.left.into_iter().map(button)).align_y(Center);
         let mut row = iced::widget::Row::new()
             .align_y(Center)
             .push(iced::widget::opaque(buttons));
         if zoom > 0. {
-            // Zoom Out and Zoom In, just before the name.
+            // Wish #187: Zoom Out and Zoom In, just before the name.
             let pair = iced::widget::row![
                 self.reading_button(viewer, Glyph::ZoomOut, gap),
                 self.reading_button(viewer, Glyph::ZoomIn, gap),
@@ -1159,7 +1257,7 @@ impl PdfWindow {
                     StatusAttach::Below,
                 ))
             } else if compact {
-                // The Search icon sits where Search does, with the
+                // Wish #145: the Search icon sits where Search does, with the
                 // same equal spaces beside it.
                 if arranged.is_some() {
                     bar::arranged_glyph(
@@ -1211,7 +1309,6 @@ impl PdfWindow {
                                 | Item::AddNote
                         )
                     })
-                    .map(|item| self.ordinary_glyph(viewer, item))
                     .collect()
             } else {
                 Vec::new()
@@ -1263,7 +1360,7 @@ impl PdfWindow {
                 .name_popover
                 .as_ref()
                 .map(|popover| self.name_popover_panel(popover));
-            let popover = name_popover::anchored_popover(
+            name_popover::anchored_popover(
                 anchor,
                 panel,
                 name_popover::Placement::Name {
@@ -1271,12 +1368,13 @@ impl PdfWindow {
                 },
                 dismissible,
                 Message::CloseNamePopover,
-            );
-            if shortened && self.name_popover.is_none() {
-                bar::hover(popover, name.to_owned())
-            } else {
-                popover
-            }
+            )
+        };
+        let clickable = if shortened && !inert && self.name_popover.is_none() {
+            let page_height = bar::line_metrics(page_size(self.bar_scale()), ui::font::TEXT).height;
+            bar::title_hover(clickable, name.to_owned(), page_height)
+        } else {
+            clickable
         };
         let heading = iced::widget::column![clickable, self.page_subtitle(viewer, page, inert)]
             .align_x(iced::Left);
@@ -1444,8 +1542,21 @@ impl PdfWindow {
             .height(Length::Shrink)
             .into()
         });
+        if self.sidebar == Some(Sidebar::Search) {
+            // A press on a result folds the floating field and still
+            // reaches the row. Escape closes the temporary panel too.
+            let top = height + 4. + if self.tab_row.get() { bar::TAB_ROW_HEIGHT } else { 0. };
+            return bar::popover::anchored_popover_escape(
+                anchor,
+                panel,
+                bar::popover::Placement::Search { top },
+                true,
+                Message::FoldFindField,
+                Message::SearchDropdown(false),
+            );
+        }
         if self.tab_row.get() {
-            // Under the tab row, so the shown tab's name and
+            // Wish #201: under the tab row, so the shown tab's name and
             // close button stay in sight while a search is open.
             let top = self.reading_bar_height() + 4. + ui::reading::TAB_ROW_HEIGHT;
             return ui::reading::popover::anchored_popover(
@@ -1490,7 +1601,7 @@ impl PdfWindow {
                 self.search_keys(),
             )
         };
-        // The typed word comes first; what does not fit beside
+        // Wish #188: the typed word comes first; what does not fit beside
         // it steps aside (see [`SearchRoom`]).
         let searching = !search.query.trim().is_empty();
         let status_line = searching.then(|| search_status(search));
@@ -1536,7 +1647,7 @@ impl PdfWindow {
             if parts.status
                 && let Some(line) = status_line.clone()
             {
-                row = row.push(status_text(line));
+                row = row.push(status_text(line, !inert && total > 0));
             }
             // With no matches there is nothing to step through, so only Clear stays.
             if parts.arrows {
@@ -1621,7 +1732,7 @@ impl PdfWindow {
         // always says what happened.
         let status = status_line
             .filter(|_| !parts.status)
-            .map(|line| status_row(line, scale));
+            .map(|line| status_row(line, scale, !inert && !viewer.search.matches.is_empty()));
         match (status, attach) {
             (None, _) => search,
             (Some(status), StatusAttach::Below) if !inert => {
@@ -1636,7 +1747,7 @@ impl PdfWindow {
     fn more_button<'a>(
         &'a self,
         viewer: &'a PdfViewer,
-        hidden: Vec<Glyph>,
+        hidden: Vec<Item>,
         gap: f32,
         tail: f32,
         expanded: bool,
@@ -1658,7 +1769,7 @@ impl PdfWindow {
         let anchor = container(anchor).center_y(height);
         let menu = (self.overflow == Some(Bar::Main)).then(|| {
             iced::widget::responsive(move |viewport| {
-                container(self.reading_menu(viewer, &hidden, expanded, viewport.width >= 480.))
+                container(self.reading_menu(viewer, &hidden, expanded))
                     .max_height((viewport.height - height - POPOVER_GAP).max(0.))
                     .into()
             })
@@ -1672,11 +1783,7 @@ impl PdfWindow {
         name_popover::anchored_popover(
             anchor,
             menu,
-            name_popover::Placement::More {
-                page_tools: self.menu == Some(Menu::Pages)
-                    || self.open_menu.is_open()
-                    || self.split_menu.open,
-            },
+            name_popover::Placement::More,
             true,
             Message::Overflow(None),
         )
@@ -1685,68 +1792,62 @@ impl PdfWindow {
     fn reading_menu<'a>(
         &'a self,
         viewer: &'a PdfViewer,
-        hidden: &[Glyph],
+        hidden: &[Item],
         expanded: bool,
-        left: bool,
     ) -> Element<'a, Message> {
-        let mode_row = iced::widget::Row::with_children(MODES.into_iter().map(|mode| {
-            let (glyph, name) = match mode.0 {
-                ViewMode::Continuous | ViewMode::SinglePage => {
-                    (Glyph::OneColumn, crate::fl!("reading-one-page"))
-                }
-                ViewMode::TwoPages => (Glyph::TwoPages, crate::fl!("pdf-view-two-pages")),
-            };
-            let selected = viewer.mode == mode.0;
-            let icon = container(glyph.image())
-                .width(glyph.width() / 2.)
-                .height(13.);
-            let face =
-                iced::widget::row![
-                    icon,
-                    label(name)
-                        .size(bar::MENU_OPTION_SIZE)
-                        .wrapping(text::Wrapping::None)
-                ]
-                    .align_y(Center)
-                    .spacing(4);
-            Element::from(
-                button(container(face).center_x(Fill))
-                    .width(Fill)
-                    .padding([4, 1])
-                    .style(move |t, s| bar::segment_style(t, s, selected))
-                    .on_press(Message::ModeSelected(mode)),
-            )
-        }))
-        .align_y(Center);
-        let modes = container(mode_row.width(Fill)).padding(2).style(|t| {
-            container::Style::default()
-                .background(bar::field(t))
-                .border(iced::border::rounded(9))
-        });
+        let commands = self
+            .reading
+            .commands(
+                self.open_menu.is_open() || self.menu == Some(Menu::Pages)
+                    || self.markup_option_in_more,
+            );
         let divider = || container(super::tips::rule()).padding([3, 0]);
         let heading = |name| {
-            label(name).size(bar::MENU_HEADING_SIZE).style(|t| text::Style {
-                color: Some(bar::paper_hint(t)),
-            })
+            label(name)
+                .size(bar::MENU_HEADING_SIZE)
+                .style(|t| text::Style {
+                    color: Some(bar::paper_hint(t)),
+                })
         };
         // Wide enough that every command fits on one line.
         let mut items = iced::widget::Column::new().width(236);
         // Back to Start in one step, first in the menu.
         items = items
             .push(
-                menu_row(
-                    icon::icon(Icon::GridView, 15),
-                    crate::fl!("menu-start-screen"),
-                    space(),
-                    false,
-                )
-                .on_press(Message::StartScreen),
+                commands.help(
+                    menu_row(
+                        icon::icon(Icon::GridView, 15),
+                        crate::fl!("menu-start-screen"),
+                        space(),
+                        false,
+                    )
+                    .on_press(Message::StartScreen),
+                    "View recent documents and choose a file to open.",
+                ),
             )
             .push(divider());
-        if !hidden.is_empty() {
+        let mut hidden_reading: Vec<_> = hidden
+            .iter()
+            .copied()
+            .filter(|item| !matches!(item, Item::Markup(_)))
+            .map(|item| self.ordinary_glyph(viewer, item))
+            .collect();
+        // Moving the button that opens Markup onto its own row must
+        // never strand the user with that row closed.
+        let target = if expanded {
+            customize::TargetBar::FullScreen
+        } else {
+            customize::TargetBar::Window
+        };
+        if !self.main_has(target, Item::MarkUp)
+            && self.markup_layout.items.contains(&Item::MarkUp.on_strip())
+        {
+            hidden_reading.push(Glyph::Pen);
+        }
+        if !hidden_reading.is_empty() {
             let mut rows = iced::widget::Column::new().spacing(2);
             let tile_width = (236. - 4. - 6. * 2.) / 7.;
-            for tools in hidden.chunks(7) {
+            for tools in hidden_reading.chunks(7) {
                 let mut strip = iced::widget::Row::new().spacing(2);
                 for &glyph in tools {
                     let active = self.glyph_active(viewer, glyph);
@@ -1784,104 +1885,127 @@ impl PdfWindow {
                 .push(tools)
                 .push(divider());
         }
-        items = items
-            .push(heading(crate::fl!("reading-pages")))
-            .push(space().height(2))
-            .push(modes)
-            .push(divider());
+        for &item in hidden {
+            if let Item::Markup(mark) = item {
+                items = items.push(self.main_markup_button(viewer, mark, 228., true));
+            }
+        }
+        if hidden.iter().any(|i| matches!(i, Item::Markup(_))) {
+            items = items.push(divider());
+        }
         let history = &viewer.edit.history;
         let bookmarked = self.bookmarks.iter().any(|b| b.page == viewer.current);
-        let commands = [
-            (
-                Icon::Undo,
-                crate::fl!("pdf-undo"),
-                Action::Undo,
-                history
-                    .can_undo()
-                    .then_some(Message::ReadingShortcut(Action::Undo)),
-            ),
-            (
-                Icon::Redo,
-                crate::fl!("pdf-redo"),
-                Action::Redo,
-                history
-                    .can_redo()
-                    .then_some(Message::ReadingShortcut(Action::Redo)),
-            ),
-            (
-                Icon::RotateLeft,
-                crate::fl!("pdf-rotate-left"),
-                Action::RotateLeft,
-                Some(Message::PageAction(PageAction::RotateLeft)),
-            ),
-            (
-                Icon::Bookmark,
-                if bookmarked {
-                    crate::fl!("reading-bookmarked")
-                } else {
-                    crate::fl!("reading-bookmark")
-                },
-                Action::ToggleBookmark,
-                Some(Message::ReadingShortcut(Action::ToggleBookmark)),
-            ),
-            (
-                Icon::FileExport,
-                crate::fl!("menu-export"),
-                Action::Export,
-                Some(Message::PageAction(PageAction::Export)),
-            ),
-            (
-                Icon::Print,
-                crate::fl!("menu-print"),
-                Action::Print,
-                self.print_available().then_some(Message::Print),
-            ),
-        ];
-        for (glyph, name, action, message) in commands {
-            if action == Action::Export {
-                if !self.image_mode {
-                    let split_active = self.split_viewer.is_some();
-                    let split_key =
-                        crate::shortcuts::label(Action::ToggleSplitView).unwrap_or_default();
-                    items = items.push(bar::open_menu::split_view_row(
-                        &self.split_menu,
-                        split_active,
-                        self.split_orientation,
-                        &split_key,
-                        left,
-                        9.,
-                        Message::SplitMenu,
-                    ));
-                    let laser_active = self.laser.active;
-                    items = items.push(
-                        menu_row(
-                            bar::laser_icon(
-                                15,
-                                if laser_active {
-                                    bar::SymbolTint::Active
-                                } else {
-                                    bar::SymbolTint::Ink
-                                },
-                            ),
-                            crate::fl!("laser-pointer"),
-                            label("L").size(bar::MENU_SHORTCUT_SIZE).style(|t| text::Style {
-                                color: Some(bar::paper_hint(t)),
-                            }),
-                            laser_active,
-                        )
-                        .on_press(Message::Laser(super::laser::Event::Toggle)),
-                    );
-                    let note_active = viewer.edit.tool == crate::pdf::markup::Tool::Note;
-                    let note_icon: Element<'_, Message> = if note_active {
-                        icon::icon(Icon::StickyNote, 15)
-                            .style(|t| text::Style {
-                                color: Some(bar::accent(t)),
-                            })
-                            .into()
+        // Everyday commands stay at the top level. Groups open to the side.
+        items = items
+            .push(
+                commands.pair(
+                    (
+                        Icon::Undo,
+                        crate::fl!("pdf-undo"),
+                        Action::Undo,
+                        history
+                            .can_undo()
+                            .then_some(Message::ReadingShortcut(Action::Undo)),
+                    ),
+                    (
+                        Icon::Redo,
+                        crate::fl!("pdf-redo"),
+                        Action::Redo,
+                        history
+                            .can_redo()
+                            .then_some(Message::ReadingShortcut(Action::Redo)),
+                    ),
+                ),
+            )
+            .push(commands.help(
+                command_row(
+                    if bookmarked {
+                        super::bookmarks_ui::filled_bookmark()
                     } else {
-                        icon::icon(Icon::StickyNote, 15).into()
-                    };
-                    items = items.push(
+                        icon::icon(Icon::Bookmark, 15)
+                    },
+                    if bookmarked {
+                        crate::fl!("reading-bookmarked")
+                    } else {
+                        crate::fl!("reading-bookmark")
+                    },
+                    Action::ToggleBookmark,
+                    Some(Message::ReadingShortcut(Action::ToggleBookmark)),
+                    bookmarked,
+                ),
+                if bookmarked {
+                    "Remove the shortcut to this page from Bookmarks."
+                } else {
+                    "Keep a shortcut to this page in Bookmarks."
+                },
+            ))
+            .push(divider());
+        if !self.image_mode {
+            let pages = if viewer.mode == ViewMode::TwoPages {
+                crate::fl!("pdf-view-two-pages")
+            } else {
+                crate::fl!("reading-one-page")
+            };
+            let split = self.split_viewer.is_some() || self.reading.comparison.is_some();
+            let group = |panel, value: &str| {
+                self.reading
+                    .flyout(panel, value, true, Message::Reading, |p| {
+                        self.reading_panel(viewer, p)
+                    })
+            };
+            items = items
+                .push(group(Panel::Layout, &pages))
+                .push(group(
+                    Panel::Paper,
+                    &controls::paper_name(viewer.paper_mode()),
+                ))
+                .push(group(Panel::Split, if split { "On" } else { "" }));
+        }
+        items = items
+            .push(self.reading.locks_row(Message::Reading, true))
+            .push(self.page_tools(viewer))
+            .push(divider());
+        if !self.image_mode {
+            let laser_active = self.laser.active;
+            items = items.push(
+                commands.laser(
+                    menu_row(
+                        bar::laser_icon(
+                            15,
+                            if laser_active {
+                                bar::SymbolTint::Active
+                            } else {
+                                bar::SymbolTint::Ink
+                            },
+                        ),
+                        crate::fl!("laser-pointer"),
+                        label(
+                            crate::shortcuts::label(crate::shortcuts::Action::LaserPointer)
+                                .unwrap_or_default(),
+                        )
+                        .size(bar::MENU_SHORTCUT_SIZE)
+                        .style(|t| text::Style {
+                            color: Some(bar::paper_hint(t)),
+                        }),
+                        laser_active,
+                    )
+                    .on_press(Message::Laser(super::laser::Event::Toggle)),
+                    laser_active,
+                ),
+            );
+            let note_active = viewer.edit.tool == crate::pdf::markup::Tool::Note;
+            let note_icon: Element<'_, Message> = if note_active {
+                icon::icon(Icon::StickyNote, 15)
+                    .style(|t| text::Style {
+                        color: Some(bar::accent(t)),
+                    })
+                    .into()
+            } else {
+                icon::icon(Icon::StickyNote, 15).into()
+            };
+            items = items
+                .push(
+                    commands.help(
                         menu_row(
                             note_icon,
                             if note_active {
@@ -1889,7 +2013,14 @@ impl PdfWindow {
                             } else {
                                 crate::fl!("reading-add-note")
                             },
-                            label("N").size(bar::MENU_SHORTCUT_SIZE).style(|t| text::Style {
+                            label(
+                                crate::shortcuts::label(crate::shortcuts::Action::Tool(
+                                    crate::shortcuts::ToolKey::Note,
+                                ))
+                                .unwrap_or_default(),
+                            )
+                            .size(bar::MENU_SHORTCUT_SIZE)
+                            .style(|t| text::Style {
                                 color: Some(bar::paper_hint(t)),
                             }),
                             note_active,
@@ -1899,85 +2030,60 @@ impl PdfWindow {
                         } else {
                             Message::ReadingAddNoteButton
                         }),
-                    );
-                }
-                items = items.push(divider());
-            }
-            let key = crate::shortcuts::label(action).unwrap_or_default();
-            let filled = action == Action::ToggleBookmark && bookmarked;
-            let icon = if filled {
-                super::bookmarks_ui::filled_bookmark()
-            } else {
-                icon::icon(glyph, 15)
-            };
-            let enabled = message.is_some();
-            items = items.push(ui::bound::Bound::new(
-                action,
-                menu_row(
-                    icon,
-                    name,
-                    label(key).size(bar::MENU_SHORTCUT_SIZE).style(move |t| text::Style {
-                        color: Some(bar::document::row_hint(t, enabled)),
-                    }),
-                    false,
+                        if note_active {
+                            "Stop adding notes and return to reading."
+                        } else {
+                            "Click the page where you want to leave a note."
+                        },
+                    ),
                 )
-                .style(move |theme, status| {
-                    let mut style = bar::menu_row_style(theme, status, false);
-                    if filled {
-                        style.text_color = bar::accent(theme);
-                    }
-                    style
-                })
-                .on_press_maybe(message),
-            ));
+                .push(divider());
         }
-        // These page-management commands have no equivalent in the Mac menu
-        // bar. The original Pages submenu supplies its state and exact actions.
         items = items
-            .push(divider())
             .push(bar::open_menu::open_file_row(
                 &self.open_menu,
                 &self.recent_files,
-                left,
                 9.,
                 Message::OpenMenu,
             ))
-            .push(self.page_tools(viewer, left));
-        let _ = expanded;
-        items = items.push(divider());
+            .push(commands.pair(
+                (
+                    Icon::FileExport,
+                    crate::fl!("menu-export"),
+                    Action::Export,
+                    Some(Message::PageAction(PageAction::Export)),
+                ),
+                (
+                    Icon::Print,
+                    crate::fl!("menu-print"),
+                    Action::Print,
+                    self.print_available().then_some(Message::Print),
+                ),
+            ))
+            .push(divider());
         items = items.push(
-            menu_row(
-                icon::icon(Icon::Tune, 15),
-                crate::fl!("toolbar-customize"),
-                space(),
-                false,
-            )
-            .on_press(Message::Customize(Customize::Open)),
-        );
-        if !self.image_mode {
-            items = items.push(
+            commands.help(
                 menu_row(
-                    icon::icon(Icon::Lightbulb, 15),
-                    crate::fl!("reading-tips"),
+                    icon::icon(Icon::Tune, 15),
+                    crate::fl!("toolbar-customize"),
                     space(),
                     false,
                 )
-                .on_press(Message::Tips(true)),
-            );
-        }
-        items = items.push(divider());
-        let settings_key = crate::shortcuts::label(Action::Settings).unwrap_or_default();
-        items = items.push(
-            menu_row(
-                icon::icon(Icon::Settings, 15),
-                crate::fl!("menu-settings"),
-                label(settings_key).size(bar::MENU_SHORTCUT_SIZE).style(|t| text::Style {
-                    color: Some(bar::paper_hint(t)),
-                }),
-                false,
-            )
-            .on_press(Message::OpenSettings),
+                .on_press(Message::Customize(Customize::Open)),
+                "Choose which tools appear on the toolbar.",
+            ),
         );
+        items = items.push(divider()).push(if self.image_mode {
+            commands.row(
+                Icon::Settings,
+                crate::fl!("menu-settings"),
+                &crate::shortcuts::label(Action::Settings).unwrap_or_default(),
+                Some(Message::OpenSettings),
+                "Change how Cove looks and works.",
+            )
+        } else {
+            commands.footer(Message::Tips(true), Message::OpenSettings)
+        });
         // A short window scrolls the menu; horizontal padding sits inside the
         // scroller so the 3-pt scrollbar sits in its own 9-pt lane beside the
         // rows instead of covering the tools strip or shortcut hints.
@@ -2005,13 +2111,9 @@ impl PdfWindow {
 }
 impl PdfWindow {
     /// The arrow and the submenu use the same side.
-    fn page_tools<'a>(&'a self, viewer: &'a PdfViewer, left: bool) -> Element<'a, Message> {
+    fn page_tools<'a>(&'a self, viewer: &'a PdfViewer) -> Element<'a, Message> {
         let open = self.menu == Some(Menu::Pages);
-        let chevron = if left {
-            Icon::ChevronLeft
-        } else {
-            Icon::ChevronRight
-        };
+        let chevron = Icon::ChevronLeft;
         let pinned = self.page_tools_pinned;
         let row = menu_row(
             icon::icon(Icon::Stacks, 15),
@@ -2050,28 +2152,241 @@ impl PdfWindow {
                 let leading: Element<'_, Message> = icon
                     .map(|glyph| icon::icon(glyph, 15).into())
                     .unwrap_or_else(|| space().into());
-                let enabled =
-                    !matches!(message, Message::PageAction(PageAction::Delete)) || can_delete;
-                Some(
-                    menu_row(leading, label, space(), false)
-                        .on_press_maybe(enabled.then_some(message))
-                        .into(),
-                )
+                let enabled = !self.page_commands_wait()
+                    && match &message {
+                        Message::PageAction(PageAction::Delete) => can_delete,
+                        Message::PageAction(PageAction::Paste) => self.can_paste_pages(),
+                        Message::PageAction(PageAction::Crop) => self.can_crop(),
+                        Message::PageAction(PageAction::Redact) => self.can_apply_redactions(),
+                        _ => true,
+                    };
+                let separate = matches!(
+                    message,
+                    Message::PageAction(
+                        PageAction::InsertBlank | PageAction::Copy | PageAction::Crop
+                    )
+                );
+                let help = match &message {
+                    Message::PageAction(action) => match action {
+                        PageAction::RotateLeft => {
+                            "Turn the current or selected pages a quarter turn to the left."
+                        }
+                        PageAction::RotateRight => {
+                            "Turn the current or selected pages a quarter turn to the right."
+                        }
+                        PageAction::InsertBlank => {
+                            "Add a blank page after the current page or selection."
+                        }
+                        PageAction::InsertFile => {
+                            "Insert pages from a file after the current page or selection."
+                        }
+                        PageAction::Copy => {
+                            "Copy the current or selected pages for pasting into a PDF."
+                        }
+                        PageAction::Paste => {
+                            "Insert copied pages after the current page or selection."
+                        }
+                        PageAction::Crop => "Trim the page to the area you selected.",
+                        PageAction::SelectAll => "Select every page of this PDF in the sidebar.",
+                        PageAction::Delete => "Remove the current or selected pages from this PDF.",
+                        PageAction::Redact => {
+                            "Review the marked areas before removing their contents."
+                        }
+                        PageAction::Export => "Save a separate copy with your changes.",
+                    },
+                    Message::ReadingShortcut(Action::RecognizeText) => {
+                        "Find words in a scanned page so you can select and search them."
+                    }
+                    _ => "",
+                };
+                let row = menu_row(leading, label, space(), false)
+                    .on_press_maybe(enabled.then_some(message));
+                let command = if help.is_empty() {
+                    row.into()
+                } else {
+                    controls::explain(row, help)
+                };
+                Some(if separate {
+                    iced::widget::column![doc::divider(), command].into()
+                } else {
+                    command
+                })
             });
-            container(iced::widget::Column::with_children(rows))
-                .width(Fill)
-                .padding(6)
-                .style(bar::menu_surface)
-                .into()
+            container(
+                scrollable(iced::widget::Column::with_children(rows).width(Fill))
+                    .height(Length::Shrink),
+            )
+            .width(Fill)
+            .padding(6)
+            .style(bar::menu_surface)
+            .into()
         });
         name_popover::anchored_popover(
             anchor,
             content,
-            name_popover::Placement::PageTools { left, pinned },
+            name_popover::Placement::Submenu {
+                pinned,
+                width: bar::popover::PAGE_TOOLS_WIDTH,
+                inset: 9.,
+            },
             true,
             Message::LeavePageTools,
         )
     }
+}
+impl PdfWindow {
+    /// Choices stay visible beside the menu so their checks can move.
+    fn reading_panel<'a>(&'a self, viewer: &'a PdfViewer, panel: Panel) -> Element<'a, Message> {
+        use crate::ui::reading::controls::choice_row;
+        use prev_store::settings::WidthMargins;
+        let send = Message::Reading;
+        let key = |action| crate::shortcuts::label(action).unwrap_or_default();
+        let rows = match panel {
+            Panel::Layout => {
+                let two = viewer.mode == ViewMode::TwoPages;
+                // A locked zoom keeps its scale, so the fits wait for Unlock.
+                let free = !self.reading.locks.zoom;
+                let fit = |icon, name: String, action: Action, on: bool, help: &'static str| {
+                    controls::explain(
+                        choice_row(
+                            icon,
+                            name,
+                            &key(action),
+                            on,
+                            free.then_some(Message::ReadingShortcut(action)),
+                        ),
+                        help,
+                    )
+                };
+                let margin = |name: String, value: WidthMargins| {
+                    controls::explain(
+                        choice_row(
+                            Icon::WidthNormal,
+                            name,
+                            "",
+                            self.width_margins == value,
+                            Some(Message::WidthMarginsChosen(value)),
+                        ),
+                        controls::margin_help(value),
+                    )
+                };
+                iced::widget::column![
+                    controls::explain(
+                        choice_row(
+                            Icon::Draft,
+                            crate::fl!("reading-one-page"),
+                            &key(Action::Layout(controls::Layout::OnePage)),
+                            !two,
+                            Some(Message::ModeSelected(ModeChoice(ViewMode::Continuous))),
+                        ),
+                        "Show a single column of pages as you scroll."
+                    ),
+                    controls::explain(
+                        choice_row(
+                            Icon::TwoPager,
+                            crate::fl!("pdf-view-two-pages"),
+                            &key(Action::Layout(controls::Layout::TwoPages)),
+                            two,
+                            Some(Message::ModeSelected(ModeChoice(ViewMode::TwoPages))),
+                        ),
+                        "Read consecutive pages side by side in this PDF."
+                    ),
+                    doc::divider(),
+                    doc::menu_label(controls::ZOOM_HEADING.into()),
+                    fit(
+                        Icon::FitWidth,
+                        crate::fl!("menu-fit-width"),
+                        Action::FitWidth,
+                        viewer.fit == Fit::Width,
+                        "Fill the available width, leaving your chosen margins.",
+                    ),
+                    fit(
+                        Icon::FitPage,
+                        crate::fl!("reading-fit-page"),
+                        Action::ZoomToFit,
+                        viewer.fit == Fit::Page,
+                        "Show the entire page in the available space.",
+                    ),
+                    fit(
+                        Icon::OneToOne,
+                        crate::fl!("menu-actual-size"),
+                        Action::ActualSize,
+                        viewer.fit == Fit::Zoom(1.),
+                        "Return this PDF to 100% zoom.",
+                    ),
+                    doc::divider(),
+                    doc::menu_label(crate::fl!("settings-width-margins")),
+                    margin(crate::fl!("settings-width-edge"), WidthMargins::Edge),
+                    margin(crate::fl!("settings-width-small"), WidthMargins::Small),
+                    margin(crate::fl!("settings-width-wide"), WidthMargins::Wide),
+                    doc::divider(),
+                    self.reading.speed_section(send),
+                ]
+            }
+            Panel::Paper => controls::paper_rows(viewer.paper_mode(), |mode| {
+                Message::ReadingShortcut(Action::Paper(mode))
+            }),
+            Panel::Split => self.reading.split_rows(
+                controls::SplitActions {
+                    active: self.reading.comparison.or_else(|| {
+                        self.split_viewer
+                            .is_some()
+                            .then_some(self.split_orientation)
+                    }),
+                    close: Message::ToggleSplitView,
+                    orient: Message::ToggleSplitOrientation,
+                    swap: Some(Message::WindowAction(Action::SwapSides)),
+                    link: if self.pairing.paired {
+                        (self.pairing.linkable || self.pairing.linked)
+                            .then_some(Message::WindowAction(Action::LinkScrolling))
+                    } else {
+                        (self.can_link_reference() || self.reading.linked.enabled)
+                            .then_some(Message::LinkScrolling)
+                    },
+                },
+                send,
+            ),
+            Panel::Locks => unreachable!("shared reading controls own these rows"),
+            // Photo groups; a PDF never opens them.
+            Panel::Display | Panel::Tools | Panel::Backdrop => iced::widget::Column::new(),
+        };
+        controls::panel(panel, rows)
+    }
+}
+
+/// An everyday `…` command with its shortcut, disabled (shortcut dimmed)
+/// when it cannot run. A filled bookmark tints its row.
+fn command_row<'a>(
+    icon: impl Into<Element<'a, Message>>,
+    name: String,
+    action: Action,
+    message: Option<Message>,
+    filled: bool,
+) -> Element<'a, Message> {
+    let key = crate::shortcuts::label(action).unwrap_or_default();
+    let enabled = message.is_some();
+    ui::bound::Bound::new(
+        action,
+        menu_row(
+            icon,
+            name,
+            label(key)
+                .size(bar::MENU_SHORTCUT_SIZE)
+                .style(move |t| text::Style {
+                    color: Some(bar::document::row_hint(t, enabled)),
+                }),
+            false,
+        )
+        .style(move |theme, status| {
+            let mut style = bar::menu_row_style(theme, status, false);
+            if filled {
+                style.text_color = bar::accent(theme);
+            }
+            style
+        })
+        .on_press_maybe(message),
+    )
+    .into()
 }
 /// One row of the reading menu: a 15-point icon, its name in 12 points and
 /// anything trailing (a shortcut or an arrow) at the right edge.
@@ -2099,21 +2414,30 @@ fn menu_row<'a>(
     .style(move |t, s| bar::menu_row_style(t, s, open))
 }
 /// The search status in the secondary text colour (never the accent).
-fn status_text<'a>(status: String) -> Element<'a, Message> {
-    label(status)
+fn status_text<'a>(status: String, clickable: bool) -> Element<'a, Message> {
+    let count = label(status)
         .size(SEARCH_STATUS_SIZE)
         .wrapping(iced::widget::text::Wrapping::None)
         .style(|t| iced::widget::text::Style {
             color: Some(bar::ink(t)),
-        })
-        .into()
+        });
+    if !clickable {
+        return count.into();
+    }
+    bar::hover(
+        iced::widget::button(count)
+            .padding(0)
+            .style(|_, _| iced::widget::button::Style::default())
+            .on_press(Message::ReadingShortcut(Action::ShowAllResults)),
+        named("Show All Results".into(), Some(Action::ShowAllResults)),
+    )
 }
 
 /// The status row attached under a narrow search field: the field's fill
 /// and outline, square on top where it meets the field.
-fn status_row<'a>(status: String, scale: BarScale) -> Element<'a, Message> {
+fn status_row<'a>(status: String, scale: BarScale, clickable: bool) -> Element<'a, Message> {
     let radius = scale.points(8.);
-    container(status_text(status))
+    container(status_text(status, clickable))
         .height(SEARCH_STATUS_ROW)
         .align_y(Center)
         .padding([0., 8.])
@@ -2219,8 +2543,7 @@ fn ink(s: &str, px: f32, font: iced::Font) -> Option<(f32, f32)> {
     bar::text_ink(s, px, font)
 }
 
-/// The file name: 15 points in the PDF window and full screen (smaller than
-/// the straight 1.35 scale), semibold.
+/// Use 15 pt semibold for the file name in windowed and full-screen views.
 fn name_size(scale: BarScale) -> f32 {
     match scale {
         BarScale::Standard => 12.5,
@@ -2254,7 +2577,7 @@ fn name_width(name: &str, size: f32) -> f32 {
 
 /// Keep both ends of the filename, including its PDF extension. Break only
 /// between displayed characters, so a combining mark or emoji stays intact.
-fn fit_text(content: &str, px: f32, room: f32) -> String {
+pub(super) fn fit_text(content: &str, px: f32, room: f32) -> String {
     bar::fit_name(content, |text| name_width(text, px) <= room)
 }
 
@@ -2291,7 +2614,7 @@ mod layout_tests {
         let status = search_status(&search);
         assert_eq!(status, "Searching page 3 of 12…");
         assert!(!status.contains("pages") && status.matches('…').count() == 1);
-        search.matches = vec![(0, Default::default()), (1, Default::default())];
+        search.matches = [(0, Default::default()), (1, Default::default())].into();
         search.current = Some(0);
         assert_eq!(search_status(&search), "1 of 2+");
         search.ocr_scanning = None;
@@ -2309,7 +2632,7 @@ mod layout_tests {
             let (start, end) = shown.split_once('…').unwrap();
             assert!(name.starts_with(start) && name.ends_with(end));
             // The first letter stays before the ending's letters do (the
-            // Checker found "…ort.pdf" hard to place); the ending
+            // wish 188 checker found "…ort.pdf" hard to place); the ending
             // keeps "ion.pdf" whenever the first letter fits with it.
             assert!(!start.is_empty() || name_width("D…n.pdf", 12.5) > room);
             assert!(end.ends_with("n.pdf") && measure(&shown, 12.5, font) <= room);
@@ -2448,7 +2771,7 @@ mod layout_tests {
                                 .last()
                                 .map_or(gaps.right_start, |p| p.start + p.width);
                             // The Search icon now sits before the right-hand
-                            // tools, inside `right_start`.
+                            // tools (wish #145), inside `right_start`.
                             let end = right
                                 + Glyph::More.width_at(scale)
                                 + row.gap
@@ -2487,8 +2810,8 @@ mod layout_tests {
         assert!(high - low <= 0.75, "{at}: spaces {spaces:?}");
     }
 
-    /// Zoom Out and Zoom In sit just before the name;
-    /// the space before them, from them to the name, from the name to
+    /// Zoom Out and Zoom In sit just before the name.
+    /// The space before them, from them to the name, from the name to
     /// Search and from Search to the next tool are equal and generous. The
     /// pair comes once, stays as the window widens, and is the first thing
     /// to go when it narrows; without it the bar is exactly as before.
@@ -2562,7 +2885,7 @@ mod layout_tests {
                         // Everything adds up to the window.
                         let tools: f32 = layout
                             .tools()
-                            .map(|item| item.glyph().width_at(scale) + row.gap)
+                            .map(|item| item.width_at(scale) + row.gap)
                             .sum();
                         let more = (Glyph::More.width_at(scale) + row.gap)
                             .max(scale.points(component::TOOL_WIDTH));
@@ -2609,7 +2932,7 @@ mod layout_tests {
             assert_eq!(row.title_width, 89_f32.min(natural));
             let left_end = zones.left.last().map(|p| p.start + p.width).unwrap();
             assert!((left_end - 198.).abs() <= 2., "left_end={left_end}");
-            // The Search icon sits beside the name with equal
+            // Wish #145: the Search icon sits beside the name with equal
             // spaces; More still ends the bar at 361.
             assert!(zones.right.is_empty());
             assert!(
@@ -2622,7 +2945,7 @@ mod layout_tests {
     }
 
     #[test]
-    fn thresholds_at_common_macbook_widths() {
+    fn thresholds_at_elis_widths() {
         // Verify compact-to-expanded transition occurs cleanly around 468 pt
         // (tolerating +/- 2 pt across macOS 15 vs newer SF Symbols widths).
         let first_uncompact = (460..=480)
@@ -2698,7 +3021,7 @@ mod layout_tests {
                 let old = previous_fit(width, false, scale, natural, 69., &layout);
                 assert_eq!(row.hidden, old.hidden, "{width}");
                 // What fits is unchanged. Where the free room goes is the
-                // equal-spacing rule, not the old split.
+                // equal-spacing rule of wish #145, not the old split.
                 for (a, b) in [
                     (row.title_width, old.title_width),
                     (row.search_width, old.search_width),
@@ -2770,7 +3093,7 @@ mod layout_tests {
                 - layout
                     .tools()
                     .filter(|item| !hidden.contains(item))
-                    .map(|item| item.glyph().width_at(scale) + gap)
+                    .map(|item| item.width_at(scale) + gap)
                     .sum::<f32>()
         };
         // The first right button supplies half an icon gap on Search's right.
@@ -3109,17 +3432,17 @@ mod layout_tests {
         #[cfg(target_os = "macos")]
         assert!(
             first <= 1168,
-            "16-inch MacBook Pro Larger Text (1312 pt) and Largest Text (1168 pt) must get fullscreen tools; got first={first}"
+            "Larger Text (1312 pt) and Largest Text (1168 pt) must get fullscreen tools; got first={first}"
         );
         assert!(
             fullscreen::spacing(960., NAME_FIRST, scale, false).is_none(),
             "narrow split-screen windows must fall back to the ordinary bar"
         );
-        // A 16-inch MacBook Pro (1312 pt logical) gets every fullscreen tool,
+        // A window at 1312 pt gets every fullscreen tool,
         // full untruncated document title, and full 160 pt Search pill.
         let guide_natural = name_width("Week 4 Field Guide.pdf", name_size(scale)).ceil();
         let at_1312 = fullscreen::spacing(1312., guide_natural, scale, false)
-            .expect("1312 pt 16-inch MacBook Pro must show expanded fullscreen tools");
+            .expect("1312 pt must show expanded fullscreen tools");
         assert_eq!(at_1312.title_width, guide_natural.min(200.));
         assert_eq!(at_1312.search_width, SEARCH_CAP);
         assert!(at_1312.gap >= 18., "1312 pt gap={}", at_1312.gap);
@@ -3183,9 +3506,9 @@ mod layout_tests {
         assert!(at_2100.side + at_2100.gap / 2. > 65.);
     }
 
-    /// In full screen the clear space from the middle tools to the
-    /// name, from the name to Search, and from Search to the right-hand tools
-    /// is equal, ink to ink, at every width and name length, Laser on or off.
+    /// Keep equal visible gaps between the middle tools, title, Search and
+    /// right-hand tools at every full-screen width and name length, with or
+    /// without Laser.
     #[test]
     fn full_screen_spaces_the_name_and_search_evenly() {
         load_fonts();

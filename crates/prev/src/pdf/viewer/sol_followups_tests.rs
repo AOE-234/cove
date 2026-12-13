@@ -14,7 +14,7 @@ fn drive_find(viewer: &mut PdfViewer, task: Task<PdfMessage>) {
 }
 
 #[test]
-fn rotation_keeps_the_third_match_then_next_wraps_to_first() {
+fn sol_rotation_keeps_the_third_match_then_next_wraps_to_first() {
     use crate::pdf::test_fixtures::{assemble_pdf, stream_object};
     let objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),

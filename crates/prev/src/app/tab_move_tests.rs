@@ -1,4 +1,4 @@
-//! A tab dragged out of its window takes its document, with
+//! Wish 144: a tab dragged out of its window takes its document, with
 //! every edit not yet written, to its new window, and Save, Close and
 //! Quit treat it there as they did before. Headless, through the real app
 //! and real document threads; what reaches each file is read back from it.
@@ -556,13 +556,9 @@ fn window_beside(
     (id, doc, corner)
 }
 
-/// Let go over its own window, the
-/// front window there, a tab never reaches a window behind that point. Over
-/// its own top bar, above its tab row, it stays where it is. Over its own
-/// page it used to stay too; it now gets a window of its own there, as
-/// anywhere else, and still not the window behind; a window's only tab
-/// stays. Let go over the part of that window's tab row that shows, it
-/// goes there.
+/// A tab stays in place over its own top bar. Over its own page it gets a new
+/// window unless it is the only tab. A drop on a visible tab row goes to that row.
+/// A hidden window never receives a drop.
 #[test]
 fn a_tab_let_go_on_its_own_window_never_reaches_one_behind() {
     let (dir, first, _, mut driver, front, a, b) = two_tabs();
@@ -635,8 +631,7 @@ fn carry(driver: &mut Driver, id: window::Id, doc: DocId, at: Option<iced::Point
     ));
 }
 
-/// In a
-/// window with two tabs, a tab pulled down out of the row and over that
+/// In a window with two tabs, a tab pulled down out of the row and over that
 /// window's page brings up the Open in New Window card there, and only
 /// there: not over its top bar, and not once it is back in its row or
 /// Escape is pressed, which leave both tabs where they were. Let go over
@@ -704,7 +699,7 @@ fn a_tab_let_go_on_its_own_page_opens_in_a_new_window_with_its_edits() {
     assert!(driver.closed.is_empty());
 }
 
-/// A PDF let go over its own window's page shows the same page,
+/// Wish 184: a PDF let go over its own window's page shows the same page,
 /// zoom and point in its new window once its view there is laid out, as
 /// one let go away from every window does.
 #[test]
@@ -771,7 +766,7 @@ fn a_pdf_let_go_on_its_own_page_keeps_its_page_zoom_and_place() {
     assert_eq!((viewer.current, viewer.layout.zoom, viewer.view), before);
 }
 
-/// Keeps what it did not ask to change: over its own window's
+/// Wish 184 keeps what it did not ask to change: over its own window's
 /// page, a tab shows no card and stays in its row in full screen, while its
 /// window shows a menu, and as its window's only tab.
 #[test]
@@ -804,7 +799,7 @@ fn a_tab_over_its_own_page_stays_in_full_screen_under_a_menu_or_alone() {
     stays(&mut driver, b, &[b], "its window's only tab");
 }
 
-/// A window showing a choice (the
+/// Round 2: a window showing a choice (the
 /// recovery choices for a grade that could not be saved) or a menu keeps
 /// it in view: a tab let go on it stays where it was. Once the choice is
 /// answered, the window takes the tab.
@@ -847,7 +842,7 @@ fn a_window_showing_a_choice_or_menu_keeps_it_in_view() {
     assert_eq!(tabs_of(&driver, window), [a]);
 }
 
-/// A tab carried to another place in its row takes it. The tab
+/// Wish 165: a tab carried to another place in its row takes it. The tab
 /// shown stays shown, with a grade still being typed in it; every tab keeps
 /// its own document, and Save writes the grade to that student's file only.
 #[test]
@@ -990,7 +985,7 @@ fn a_tab_joins_another_window_only_over_its_row_at_the_gap_opened() {
     );
 }
 
-/// Window > Merge All Windows gathers every Cove window's tabs
+/// Wish 164: Window > Merge All Windows gathers every Cove window's tabs
 /// into the front window, PDFs with PDFs and Markdown with Markdown, and
 /// closes the emptied windows. A grade still being typed in a window that
 /// closes, and an edit not yet written in another, each reach their own
@@ -1133,4 +1128,215 @@ fn a_tab_carried_out_of_its_row_brings_a_picture_of_its_window() {
     driver.send(drag_out(window, b, away));
     assert!(driver.prev.drag_preview.is_none());
     assert!(!driver.prev.windows[&window].strip.previewed());
+}
+
+/// An edge drop is a view arrangement, never a transfer or a second open.
+/// A grade already accepted in the dragged tab still belongs to that tab.
+#[test]
+fn a_pdf_dropped_at_the_reading_edge_stays_with_its_neighbor_and_its_grade() {
+    let (_dir, first, second, mut driver, window, a, b) = two_tabs();
+    let first_before = std::fs::read(&first).unwrap();
+    row_drawn(&driver, window);
+    click_field(&mut driver, window, "name");
+    driver.send(Message::Pdf(
+        b,
+        pdf_window::Message::Edit(EditMessage::FieldInput("Edge 84".into())),
+    ));
+    let size = driver.prev.windows[&window].size;
+    let edge = iced::Point::new(size.width - 22.0, size.height * 0.5);
+    carry(&mut driver, window, b, Some(edge));
+    driver.send(drag_out(window, b, edge));
+    assert_eq!(driver.prev.windows.len(), 1, "edge drop detached the tab");
+    assert_eq!(tabs_of(&driver, window), [a, b]);
+    assert_eq!(driver.prev.active(window), Some(b));
+    assert_eq!(shown(&driver, &second), 1);
+    assert_eq!(shown(&driver, &first), 1);
+    driver.send(Message::Perform(window, Action::Save));
+    driver.send(Message::Strip(window, StripMessage::Select(a)));
+    assert!(driver.run_until(LIMIT, |driver| {
+        driver.prev.save_state(b) == SaveState::Saved
+            && field_on_disk(&second, "name").value == "Edge 84"
+    }));
+    assert_eq!(std::fs::read(&first).unwrap(), first_before);
+    assert!(driver.closed.is_empty());
+}
+
+#[test]
+fn empty_tabs_need_no_notice_timers_but_recurring_warnings_still_do() {
+    let (_dir, _, _, mut driver, _, a, b) = two_tabs();
+    let app = &mut driver.prev;
+    for id in [a, b] {
+        app.tab_mut(id).unwrap().notice = None;
+    }
+    let _ = app.time_notices();
+    assert!(app.notices_seen.is_empty());
+    for _ in 0..2 {
+        app.tab_mut(a).unwrap().notice = Some("Save failed".into());
+        let _ = app.time_notices();
+        assert_eq!(app.notices_seen.len(), 1);
+        assert_eq!(app.notices_seen[&a], ["Save failed"]);
+        app.tab_mut(a).unwrap().notice = Some("Try a copy".into());
+        app.expire_notice(a, "Save failed");
+        assert_eq!(app.tab(a).unwrap().notice.as_deref(), Some("Try a copy"));
+        app.expire_notice(a, "Try a copy");
+        let _ = app.time_notices();
+        assert!(app.notices_seen.is_empty());
+    }
+}
+
+#[test]
+fn paired_pdfs_save_each_grade_once_and_ignore_a_stale_activation() {
+    use pdf_window::PaneAction;
+    use prev::pdf::PaperMode;
+    let (_dir, first, second, mut driver, window, a, b) = two_tabs();
+    driver.send(Message::Perform(window, Action::CompareTabs));
+    assert_eq!(driver.prev.windows[&window].pair().unwrap().other(a), Some(b));
+    let activate = |front, other| Message::Pair(window, front, other, PaneAction::Activate);
+    for (doc, peer, mark, mode) in [
+        (b, a, "Second 81", PaperMode::Hearth),
+        (a, b, "First 96", PaperMode::Night),
+    ] {
+        assert_eq!(driver.prev.doc(window), doc);
+        driver.send(Message::External(External::Menu(Action::Paper(mode))));
+        assert_eq!(driver.pdf(window).unwrap().viewer().unwrap().paper_mode(), mode);
+        click_field(&mut driver, window, "name");
+        driver.send(Message::Pdf(doc,
+            pdf_window::Message::Edit(EditMessage::FieldInput(mark.into())),
+        ));
+        driver.send(Message::Perform(window, Action::Save));
+        driver.send(activate(doc, peer));
+        driver.send(activate(doc, peer));
+        assert_eq!(driver.prev.doc(window), peer);
+    }
+    assert!(driver.run_until(LIMIT, |d| [a, b].iter().all(|&doc| d.prev.save_state(doc) == SaveState::Saved)));
+    assert_eq!(field_on_disk(&first, "name").value, "First 96");
+    assert_eq!(field_on_disk(&second, "name").value, "Second 81");
+    assert_eq!(tabs_of(&driver, window), [a, b]);
+    if let Some(out) = std::env::var_os("COVE_PAIR_EVIDENCE") {
+        for (src, name) in [(&first, "first.pdf"), (&second, "second.pdf")] {
+            std::fs::copy(src, PathBuf::from(&out).join(name)).unwrap();
+        }
+    }
+    driver.send(Message::Perform(window, Action::CloseWindow));
+    assert!(driver.run_until(LIMIT, |d| tabs_of(d, window) == [a]));
+    assert_eq!(driver.prev.doc(window), a);
+    assert!(driver.prev.windows[&window].pair().is_none());
+}
+
+#[test]
+fn paired_pdfs_switch_then_immediate_close_keeps_a_live_grade_in_the_original_file() {
+    let (_dir, first, second, mut driver, window, a, b) = two_tabs();
+    driver.send(Message::Perform(window, Action::CompareTabs));
+    click_field(&mut driver, window, "name");
+    driver.send(Message::Pdf(
+        b,
+        pdf_window::Message::Edit(EditMessage::FieldInput("Needs units".into())),
+    ));
+    // No Save command and no wait for the field to settle before leaving.
+    driver.send(Message::Pair(window, b, a, pdf_window::PaneAction::Activate));
+    assert_eq!(driver.prev.doc(window), a);
+    driver.send(Message::Perform(window, Action::CloseWindow));
+    assert!(driver.run_until(LIMIT, |d| tabs_of(d, window) == [b]));
+    driver.send(Message::Perform(window, Action::CloseWindow));
+    assert!(driver.run_until(LIMIT, |d| d.prev.tab(b).is_none()));
+    assert_eq!(field_on_disk(&first, "name").value, "");
+    assert_eq!(field_on_disk(&second, "name").value, "Needs units");
+}
+
+#[test]
+fn wish_224_close_empty_split_or_close_owner_keeps_typing_on_its_student() {
+    for exit_first in [false, true] {
+        let (_dir, first, second, mut driver, window, a, b) = two_tabs();
+        let untouched = std::fs::read(&first).unwrap();
+        click_field(&mut driver, window, "name");
+        driver.send(Message::Pdf(
+            b,
+            pdf_window::Message::Edit(EditMessage::FieldInput("Score 93".into())),
+        ));
+        driver.send(Message::External(External::Menu(Action::ToggleSplitView)));
+        let w = &driver.prev.windows[&window];
+        let ticket = w.choosing().unwrap().ticket;
+        assert_eq!(ticket.owner, b);
+        assert_eq!(w.active_tab().id, b);
+        assert_eq!(
+            w.active_tab().content.share_path(false),
+            Some(second.as_path())
+        );
+        assert!(driver.prev.menu_state().export);
+        assert_eq!(tabs_of(&driver, window), [a, b]);
+        if exit_first {
+            driver.send(Message::Choose(ticket, paired::Choice::Close));
+            assert!(driver.prev.windows[&window].comparison_state.is_none());
+            assert_eq!(driver.prev.active(window), Some(b));
+            driver.send(Message::Perform(window, Action::Save));
+        }
+        driver.send(Message::Perform(window, Action::CloseWindow));
+        assert!(driver.run_until(LIMIT, |d| tabs_of(d, window) == [a]));
+        assert_eq!(field_on_disk(&second, "name").value, "Score 93");
+        assert_eq!(std::fs::read(&first).unwrap(), untouched);
+        assert_eq!(driver.prev.active(window), Some(a));
+        assert!(driver.prev.windows[&window].comparison_state.is_none());
+    }
+}
+
+#[test]
+fn wish_224_blank_split_export_share_page_and_quit_use_only_the_filled_document() {
+    use prev_pdf::engine::Engine;
+    use prev_pdf::mupdf_engine::MupdfEngine;
+    for action in ["export", "share", "quit"] {
+        let (dir, first, second, mut driver, window, _, owner) = two_tabs();
+        let untouched = std::fs::read(&first).unwrap();
+        driver.send(Message::External(External::Menu(Action::ToggleSplitView)));
+        driver.send(Message::External(External::Menu(Action::SwapSides)));
+        assert_eq!(
+            driver.prev.windows[&window]
+                .choosing()
+                .unwrap()
+                .ticket
+                .owner,
+            owner
+        );
+        driver.edit(window, fill(&second, "Score 85"));
+        driver.send(Message::External(External::Menu(Action::Page(
+            pdf_window::PageAction::RotateRight,
+        ))));
+        match action {
+            "export" => {
+                // Export, like every second page command, is unavailable until
+                // the rotation has returned its new page map. No autosave wait.
+                assert!(driver.run_until(LIMIT, |d| {
+                    !d.pdf(window)
+                        .unwrap()
+                        .viewer()
+                        .unwrap()
+                        .page_change_pending()
+                }));
+                let copy = dir.path().join("Returned.pdf");
+                driver.export(window, &[], &copy);
+                assert!(driver.run_until(LIMIT, |d| copy.is_file()
+                    && d.prev.save_state(owner) == SaveState::Saved));
+                assert_eq!(field_on_disk(&copy, "name").value, "Score 85");
+            }
+            "share" => {
+                driver.send(Message::External(External::SaveForShare));
+                assert_eq!(driver.prev.share_wait.as_ref().unwrap().doc, owner);
+                assert!(driver.run_until(LIMIT, |d| d.prev.share_wait.is_none()));
+                assert!(
+                    driver
+                        .pdf(window)
+                        .unwrap()
+                        .share_status()
+                        .permits(second.is_file())
+                );
+            }
+            _ => {
+                driver.quit(window);
+                assert!(driver.run_until(LIMIT, |d| d.exited));
+            }
+        }
+        assert_eq!(std::fs::read(&first).unwrap(), untouched);
+        assert_eq!(field_on_disk(&second, "name").value, "Score 85");
+        let page = MupdfEngine.open(&second).unwrap().page_size(0).unwrap();
+        assert_eq!((page.width, page.height), (792., 612.), "{action}");
+    }
 }

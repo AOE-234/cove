@@ -194,7 +194,7 @@ fn write_pdf_text(
 /// has written whole has such values wherever the original pointed at an
 /// object it lacked, as the accessibility tags of PDFs made on an iPad do
 /// (`/ParentTree 51 0 R` with no object 51): its next save stopped there
-///. A `null` value means the same as no entry.
+/// (wish 192). A `null` value means the same as no entry.
 fn dict_entries(object: &PdfObject) -> Result<Vec<(PdfObject, Option<PdfObject>)>> {
     let mut entries = Vec::new();
     for index in 0..object.dict_len().map_err(engine_error)? {
@@ -298,7 +298,7 @@ const LEFT_OUT_LIMIT: usize = 256 << 20;
 /// still has: objects nothing leads to any more, such as an annotation
 /// removed (which undo can put back) or the look of a grade typed over.
 /// With them go those of `carried`, left out by an earlier save and not
-/// put back since. Kept in memory only.
+/// put back since. Kept in memory only (wish 181).
 pub(crate) fn left_out(
     document: &PdfDocument,
     carried: Option<&KeptObjects>,
@@ -368,7 +368,7 @@ pub(crate) fn reserve(document: &mut PdfDocument, kept: &KeptObjects) -> Result<
 /// undo brings back and what it uses, such as its look and its pop-up.
 /// Nothing else comes back, such as a page's text a redaction removed,
 /// which a signed form's next save would otherwise append to the file
-///. Returns what is still left out.
+/// (wish 182). Returns what is still left out.
 pub(crate) fn bring_back(
     document: &mut PdfDocument,
     kept: &KeptObjects,
@@ -618,7 +618,7 @@ fn field_subtree(node: &PdfObject, out: &mut HashSet<i32>, depth: u32) -> Result
     Ok(())
 }
 
-/// After a page with the widgets `removed` has gone: takes off
+/// After a page with the widgets `removed` has gone (wish 179): takes off
 /// the form every field whose widgets were all on it, and those fields'
 /// places in the calculation order, so nothing in the document leads to
 /// them any more and a whole-file save leaves them out; a field with
@@ -705,10 +705,10 @@ fn insert_at(
     let reference = || document.new_indirect(object, 0).map_err(engine_error);
     list.array_push(reference()?).map_err(engine_error)?;
     for at in (index + 1..=len).rev() {
-        // A PDF `null` in the list comes back as no object:
+        // A PDF `null` in the list comes back as no object (wish 192):
         // it moves along as a `null`, as the PDF standard allows one
         // there, so a form whose field list holds one still takes its
-        // field back where it was.
+        // field back where it was (wish 196).
         let before = list
             .get_array(at as i32 - 1)
             .map_err(engine_error)?
@@ -847,7 +847,7 @@ fn copy_dict(
 ) -> Result<PdfObject> {
     let mut dict = document.new_dict().map_err(engine_error)?;
     for (key, value) in dict_entries(source)? {
-        // A `null` value is as good as no entry.
+        // A `null` value is as good as no entry (wish 192).
         let Some(value) = value else {
             continue;
         };
@@ -1040,7 +1040,7 @@ fn field_name(field: &PdfObject) -> Option<String> {
 }
 
 /// New names for copied top-level `fields` whose names the document's
-/// `existing` fields already have. Fields of the same name are
+/// `existing` fields already have (wish 174). Fields of the same name are
 /// one field to Preview, Acrobat and other readers, which show one value in
 /// all of them: a grade typed on one student's page would show on every
 /// student's page once pages of one form are added to another. A copied
@@ -1108,7 +1108,7 @@ fn write(document: &PdfDocument, options: PdfWriteOptions) -> Result<Vec<u8>> {
 /// `document` written with `options` (which may drop unused objects) from
 /// a copy of it, leaving `document` as it is. MuPDF drops unused objects
 /// from the document it writes, and a page removed and kept for undo or
-/// redo is one of them: written from the document itself, it
+/// redo is one of them (wish 179): written from the document itself, it
 /// could not come back, or another object could take its number. The copy
 /// keeps the document's protection when `keep_protection`, opened with
 /// `password`.
@@ -1182,7 +1182,7 @@ fn walk_objects(
 /// In `document`, a copy about to be written whole: pages no longer in its
 /// page tree that something still leads to (a bookmark, a link, the tags
 /// for accessibility, a form field's widget) and their widgets are cut
-/// loose, and form fields only on them go, so writing leaves
+/// loose, and form fields only on them go (wish 179), so writing leaves
 /// them all out. Older files that kept fields of removed pages are cleaned
 /// the same way.
 fn drop_orphans(document: &PdfDocument) -> Result<()> {

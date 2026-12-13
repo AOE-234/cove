@@ -204,9 +204,9 @@ pdf-no-pages = The document has no pages.
 pdf-document-closed = the document closed
 pdf-keep-original-failed = could not keep the original version: { $error }
 pdf-save-failed = Could not save: { $error }
-# A save failed inside the PDF library: its own words go to the log, not here.
+# A save failed inside the PDF library (wish 197): its own words go to the log, not here.
 pdf-save-failed-internal = Could not save this file because of an internal problem with the PDF. Your changes are still in this window — export a copy to keep them.
-# A save failed because the file is locked in Finder. The window writes nothing more after a failed save, so this does not ask to unlock it.
+# A save failed because the file is locked in Finder (wish 197). The window writes nothing more after a failed save, so this does not ask to unlock it.
 pdf-save-failed-locked = Could not save this file because it is locked in Finder. Your changes are still in this window — export a copy to keep them.
 pdf-save-unwritten = Some changes could not be saved to this file. To keep them, export a copy.
 pdf-unsaved-title = Close without saving your changes?
@@ -241,11 +241,12 @@ pdf-zoom-in = Zoom in
 # The zoom level, such as 150%.
 pdf-zoom-percent = { $percent }%
 pdf-fit-page = Fit page
+reading-fit-page = Fit Page
 pdf-fit-width = Fit width
 pdf-actual-size = Actual size
 pdf-view-continuous = Continuous scroll
 pdf-view-single-page = Single page
-pdf-view-two-pages = Two pages
+pdf-view-two-pages = Two Pages
 pdf-undo = Undo
 pdf-redo = Redo
 pdf-rotate-left = Rotate Left
@@ -635,7 +636,7 @@ image-revert-failed = Could not revert: { $error }
 image-read-failed = Could not read { $path }: { $error }
 image-keep-original-failed = Could not keep the original version: { $error }
 image-save-failed = Could not save { $path }: { $error }
-# A photo's save failed because the file is locked in Finder; the next save tries again.
+# A photo's save failed because the file is locked in Finder (wish 208); the next save tries again.
 image-save-failed-locked = Could not save { $name } because it is locked in Finder. Unlock it there, then save again.
 image-markup-start-failed = Could not start the markup: { $error }
 image-cannot-edit = Animations and SVG drawings can't be edited.
@@ -753,7 +754,7 @@ image-close-anyway = Close Anyway
 markdown-reading-stopped = reading stopped
 markdown-read-failed = Cove can't read this file
 markdown-draw-failed = Could not draw the document
-# A Markdown file's save failed because it is locked in Finder; ⌘S tries again.
+# A Markdown file's save failed because it is locked in Finder (wish 208); ⌘S tries again.
 markdown-save-failed-locked = Could not save this file because it is locked in Finder. Unlock it there, then save again.
 # Under the export's size choices.
 markdown-export-size = The whole document, { $width } × { $height } pixels
@@ -941,6 +942,7 @@ settings-outside-control = Outside control
 # Settings tabs; Appearance and Storage use settings-appearance and
 # settings-storage.
 settings-tab-general = General
+settings-tab-reading = Reading
 settings-tab-agents = Agents
 settings-tab-assistant = Assistant
 settings-assistant-note = Clicking the Assistant button opens Cove’s built-in chat sidebar using your API key or a local model.
@@ -1083,7 +1085,7 @@ reading-page = Page
 reading-scrolling = Scrolling
 reading-one = One
 reading-two = Two side by side
-reading-one-page = One page
+reading-one-page = One Page
 reading-two-pages = Two pages side by side
 reading-move-page = Move the page
 reading-bookmark = Bookmark This Page
@@ -1210,6 +1212,13 @@ tips-replaced-file-body = If Cove detects that another app has replaced the PDF,
 
 # Document tabs
 menu-new-window = New Window
+menu-reopen-closed-tab = Reopen Closed Tab
+settings-restore-session = Reopen windows and tabs after quitting
+settings-restore-session-note = Cove keeps file paths and reading positions on this Mac. Opening a file directly skips the previous session.
+settings-forget-session = Forget Session and Turn Off
+settings-session-error = Cove couldn’t update the saved session. Check that the settings folder is writable and try again.
+session-file-unavailable = Cove couldn’t reopen a file. It may have moved, changed or become unavailable.
+session-opening = Reopening…
 menu-new-tab = Open in New Tab…
 menu-close-tab = Close Tab
 menu-close-other-tabs = Close Other Tabs
@@ -1362,6 +1371,7 @@ markup-redact-fill-hint = Applied redactions are filled with this color.
 markup-points = { $size } pt
 markup-more-tools = Tools
 markup-more-extras = More Shapes & Text
+markup-more-shapes = More Shapes
 markup-more-actions = Actions
 markup-more-hidden = Hidden tools
 markup-no-color = No color
@@ -1462,6 +1472,7 @@ reading-adjust-color = Adjust Color…
 reading-resize = Resize…
 reading-markup = Markup
 reading-inspector = Inspector
+reading-image-details = Details
 reading-rotate-left = Rotate Left
 reading-rotate-right = Rotate Right
 reading-flip-horizontal = Flip Horizontal
@@ -1495,13 +1506,13 @@ markup-options-tip = { $tool } Options
 # second click opens its options.
 markup-adjust-tip = { $tool } · { $setting } · click again for options
 markup-adjust-tip-plain = { $tool } · click again for options
-markup-extra-star = Draws a star — drag to size it.
-markup-extra-polygon = Draws a five-sided shape.
-markup-extra-bubble = A callout for comments on the page.
+markup-extra-star = Drag to draw a star.
+markup-extra-polygon = Drag to draw a five-sided shape.
+markup-extra-bubble = Draw a speech bubble to call out a detail.
 markup-extra-loupe = Magnifies part of the page.
 markup-extra-mask = Dims the page outside the shape.
-markup-extra-shape-style = Border, fill and line width.
-markup-extra-text-style = Font size, bold and italic for text boxes.
+markup-extra-shape-style = Set the thickness of the outline in points.
+markup-extra-text-style = Use this font for the text box.
 markup-clear-all = Clear All Markups…
 notes-edit = Edit Note…
 notes-change-color = Change Color
@@ -1557,5 +1568,53 @@ laser-trail = Trail
 laser-trail-hint = Fades behind the pointer
 laser-dot = Dot
 laser-dot-hint = Just the dot, no tail
+laser-edge-bounce = Edge Bounce
 laser-hint = Pointing only. Never changes your file.
 laser-close = Turn off Laser Pointer
+
+# The same catalog arranges the reading and markup controls.
+toolbar-unified-hint = Drag between rows to move. Drag from here to add, or back here to remove. Tab selects a tool.
+toolbar-unified-hint-short = Drag between rows or from here. Tab selects a tool.
+toolbar-reading-tools = Reading
+toolbar-main-row = Main
+toolbar-markup-row = Markup
+toolbar-row-keys = { $row } · { $tool }    ← → reorder    ↑ ↓ move between rows    Delete removes
+toolbar-tray-keys = { $tool }    ↑ add to Main    ↓ add to Markup
+toolbar-reset-strip = Restore just the markup row
+toolbar-favorites = Favorites
+toolbar-new-favorite = New Favorite
+toolbar-edit-favorite = Edit
+toolbar-edit-title = Edit Favorite
+toolbar-favorite-name = Favorite name
+toolbar-pen-range = Pen width (0.25–20 pt)
+toolbar-text-range = Text size (6–72 pt)
+toolbar-feedback = Feedback (optional)
+toolbar-feedback-hint = Click the page to place your comment. You can edit it there.
+toolbar-invalid-color = Choose a color or enter a hex code like #007AFF.
+toolbar-remove-favorite = Remove…
+toolbar-confirm-remove = Remove from both rows
+toolbar-update-favorite = Update
+toolbar-shared-markup = Markup and favorites are shared across views.
+toolbar-favorite-keys = Press ⌥Return to edit a selected favorite or create a new one.
+
+menu-compare-tabs = Compare Recent Tabs
+menu-link-scrolling = Link Scrolling
+pair-link = Link scroll
+pair-unlink = Unlink
+pair-done = Done
+pair-link-tip = Align the pages first, then link their scrolling
+pair-done-tip = Keep both tabs open and show only the active PDF
+pair-drop-left = View on Left
+pair-drop-right = View on Right
+pair-continuous = Use continuous scrolling in both PDFs to link them.
+
+settings-width-margins = Page Margins
+settings-width-edge = Edge to Edge
+settings-width-small = Small
+settings-width-wide = Wide
+settings-width-hint = Used for Fit Width and when you zoom out until the page fits.
+
+menu-paper = PDF Paper
+menu-paper-original = Original
+menu-paper-night = Night
+menu-paper-hearth = Hearth

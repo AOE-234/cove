@@ -757,6 +757,7 @@ mod tests {
             crate::drag::Dropped::Text("Late".into()),
             crate::drag::Action::Copy,
             false,
+            |_| panic!("a text drop is not a file open"),
         );
         assert!(refused.is_empty());
         assert!(untouched(&window), "a drop");

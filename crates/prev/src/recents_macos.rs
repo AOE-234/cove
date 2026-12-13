@@ -46,9 +46,16 @@ type Handler = Box<dyn Fn(Event) + Send>;
 static HANDLER: Mutex<Option<Handler>> = Mutex::new(None);
 
 thread_local! {
+    // Set alongside the other native menu items. AppKit rebuilds the two
+    // submenus on demand, after the regular menu state was applied.
+    static OPEN_ENABLED: Cell<bool> = const { Cell::new(true) };
     /// Delegates for File > Open in New Window and File > Open in New Tab;
     /// each NSMenu holds its delegate weakly.
     static DELEGATES: RefCell<Vec<Retained<RecentMenu>>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn set_open_enabled(enabled: bool) {
+    OPEN_ENABLED.set(enabled);
 }
 
 /// How many recent files prev asks AppKit to keep, for the start window's
@@ -87,17 +94,21 @@ pub fn set_handler(handler: impl Fn(Event) + Send + 'static) {
 /// Adds `path` to the top of prev's recent files, unless it is a file of
 /// the moment: in the temporary folder, or one prev wrote for a drag.
 /// Call it on the main thread, where iced runs.
-pub fn note(path: &Path) {
-    if is_disposable(path) || !path.is_file() {
-        return;
-    }
-    note_probed_file(path);
+pub fn note(path: &Path) -> Option<Metadata> {
+    let metadata = path.metadata().ok()?;
+    note_probed_file(path, &metadata).then_some(metadata)
+}
+
+/// Only call after the originating reader accepted a completed move.
+pub fn note_rename(previous: &Path, path: &Path) -> Option<Metadata> {
+    let metadata = path.metadata().ok()?;
+    record(path, &metadata, Some(previous)).then_some(metadata)
 }
 
 /// Enabled by `main()` once the real Cove application is launching so the
 /// durable `recents.toml` mirror is available during `Prev::boot`, before
 /// `event_loop.run_app()` enters `NSApplication::run()` and flips
-/// `isRunning()` to true. Never enabled by unit or integration tests.
+/// `isRunning()` to true (wish 178). Never enabled by unit or integration tests.
 static DURABLE_STORE_ENABLED: AtomicBool = AtomicBool::new(false);
 
 /// Allows the live Cove process to read and write its durable `recents.toml`
@@ -130,21 +141,28 @@ fn store() -> Option<prev_store::recents::Recents> {
     ))
 }
 
-/// Records a file already checked by a background open probe.
-pub fn note_probed_file(path: &Path) {
-    let Some(mtm) = MainThreadMarker::new() else {
-        return;
-    };
-    if is_disposable(path) {
-        return;
+/// Whether the file belongs in the reader's Recents. Use the same decision
+/// for the Mac menu and the durable list when running on the app thread.
+pub fn note_probed_file(path: &Path, metadata: &Metadata) -> bool {
+    record(path, metadata, None)
+}
+
+fn record(path: &Path, metadata: &Metadata, previous: Option<&Path>) -> bool {
+    if !metadata.is_file() || is_disposable(path) {
+        return false;
     }
-    if let Some(store) = store() {
-        let _ = store.note(path);
+    if let Some(mtm) = MainThreadMarker::new() {
+        if let Some(store) = store() {
+            let _ = store.note_replacing(path, previous);
+        }
+        if let Some(old) = previous {
+            remove_native(mtm, old);
+        }
+        if let Some(url) = file_url(path) {
+            controller(mtm).noteNewRecentDocumentURL(&url);
+        }
     }
-    let Some(url) = file_url(path) else {
-        return;
-    };
-    controller(mtm).noteNewRecentDocumentURL(&url);
+    true
 }
 
 fn kept_oldest_first<T>(
@@ -163,12 +181,20 @@ pub fn remove(path: &Path) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
+    remove_native(mtm, path);
+}
+
+fn remove_native(mtm: MainThreadMarker, path: &Path) {
     let controller = controller(mtm);
     let urls = controller.recentDocumentURLs();
     let keep = kept_oldest_first(
         urls.to_vec().into_iter().map(|url| (url_path(&url), url)),
         path,
     );
+    // The file coordinator usually updated the Mac list already.
+    if keep.len() == urls.len() {
+        return;
+    }
     // Re-note the original URLs, including entries on unavailable volumes.
     unsafe { controller.clearRecentDocuments(None) };
     for url in keep {
@@ -209,7 +235,7 @@ const ESCAPE: u16 = 53;
 
 /// While it lives, Escape presses `cancel`. A warning's Cancel button
 /// holds Return as its key, as the default button, and a button holds one
-/// key, so Escape is watched for here.
+/// key, so Escape is watched for here (wish 176).
 pub struct EscapeCancels(Option<Retained<AnyObject>>);
 
 impl EscapeCancels {
@@ -272,7 +298,7 @@ pub enum StartMenu {
     Open,
     Reveal,
     Remove,
-    /// Move to Trash, for the files picked or the one clicked.
+    /// Move to Trash, for the files picked or the one clicked (wish 173).
     Trash,
 }
 
@@ -436,34 +462,15 @@ fn url_path(url: &NSURL) -> PathBuf {
 /// as tell it from others of the same name, nearest first, as Preview's
 /// menu does.
 fn titles(paths: &[PathBuf]) -> Vec<String> {
-    let name = |path: &Path, depth: usize| {
-        let mut parts = path
-            .iter()
-            .rev()
-            .map(|part| part.to_string_lossy().into_owned());
-        let file = parts.next().unwrap_or_default();
-        let folders: Vec<String> = parts.take(depth).collect();
-        if folders.is_empty() {
-            file
-        } else {
-            format!("{file} — {}", folders.join(" ‹ "))
-        }
-    };
+    use crate::ui::reading::open_menu::distinguishing_folder;
     paths
         .iter()
         .map(|path| {
-            let others: Vec<&PathBuf> = paths
-                .iter()
-                .filter(|other| *other != path && other.file_name() == path.file_name())
-                .collect();
-            let depth = (0..path.iter().count())
-                .find(|&depth| {
-                    others
-                        .iter()
-                        .all(|other| name(other, depth) != name(path, depth))
-                })
-                .unwrap_or(0);
-            name(path, depth)
+            let file = path.file_name().unwrap_or_default().to_string_lossy();
+            match distinguishing_folder(path, paths.iter().map(PathBuf::as_path)) {
+                Some(folder) => format!("{file} — {folder}"),
+                None => file.into_owned(),
+            }
         })
         .collect()
 }
@@ -537,6 +544,7 @@ impl RecentMenu {
     fn fill(&self, menu: &NSMenu) {
         let mtm = self.mtm();
         menu.removeAllItems();
+        let enabled = OPEN_ENABLED.get();
         let merged = recent_paths();
         let paths: Vec<(Retained<NSURL>, PathBuf)> = menu_entries(
             merged
@@ -553,6 +561,7 @@ impl RecentMenu {
         let workspace = NSWorkspace::sharedWorkspace();
         for ((url, _), title) in paths.iter().zip(&titles) {
             let item = menu_item(mtm, title, Some(sel!(openRecent:)));
+            item.setEnabled(enabled);
             unsafe { item.setTarget(Some(self)) };
             unsafe { item.setRepresentedObject(Some(url)) };
             let Some(name) = url.path() else {
@@ -573,6 +582,7 @@ impl RecentMenu {
                 &self.ivars().open_finder_label,
                 Some(sel!(openFinderInNewWindow:)),
             );
+            finder.setEnabled(enabled);
             unsafe { finder.setTarget(Some(self)) };
             menu.addItem(&finder);
         }
@@ -790,7 +800,7 @@ fn removing_a_recent_keeps_the_other_urls_in_oldest_first_order() {
     );
 }
 
-/// During `Prev::boot`, `NSApplication::isRunning()` is still false
+/// Wish 178: during `Prev::boot`, `NSApplication::isRunning()` is still false
 /// until `event_loop.run_app()` starts. Once `main()` enables the durable
 /// store, the first launch load must read `recents.toml` immediately rather
 /// than waiting for a later window focus or resize, while tests with neither

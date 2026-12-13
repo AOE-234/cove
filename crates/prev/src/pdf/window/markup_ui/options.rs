@@ -540,6 +540,13 @@ pub(in crate::pdf::window) fn popover<'a>(
             };
             let icons = STYLES.into_iter().map(|kind| {
                 let (name, _) = markup_label(kind);
+                use crate::shortcuts::{Action, ToolKey};
+                let name = crate::shortcuts::hint(name, Action::Tool(match kind {
+                    TextMarkup::Highlight => ToolKey::Highlight,
+                    TextMarkup::Underline => ToolKey::Underline,
+                    TextMarkup::StrikeOut => ToolKey::Strike,
+                    TextMarkup::Squiggly => ToolKey::Squiggly,
+                }));
                 let chosen = style == kind;
                 bar::hover(
                     choice(
@@ -804,6 +811,11 @@ pub(in crate::pdf::window) fn popover<'a>(
         228.0
     };
     let card_padding = if menu == Menu::EraserOptions { 12 } else { 14 };
+    if window.markup_option_in_more {
+        // An expanded color picker can be taller than a small window.
+        // Keep the whole palette in the same scroller as the other flyouts.
+        return bar::document::menu_padded(panel, card_width, card_padding as f32);
+    }
     container(panel)
         .width(card_width)
         .padding(card_padding)

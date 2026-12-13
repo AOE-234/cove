@@ -23,6 +23,17 @@ pub(super) struct RecentFile {
 }
 
 impl RecentFile {
+    #[cfg(target_os = "macos")]
+    pub(super) fn new(path: PathBuf, metadata: &std::fs::Metadata, previews: bool) -> Self {
+        Self {
+            modified: metadata.modified().ok(),
+            preview: previews
+                .then(|| preview::Key::of(&path, metadata))
+                .flatten(),
+            path,
+        }
+    }
+
     fn name(&self) -> String {
         self.path
             .file_name()
@@ -45,6 +56,11 @@ impl RecentFile {
             .collect();
         if self.path.starts_with("/Volumes") && parts.len() == 2 {
             return parts[1].to_string();
+        }
+        if let [home, folder] = parts.as_slice()
+            && home == "~"
+        {
+            return folder.to_string();
         }
         if self
             .path
@@ -180,7 +196,7 @@ pub(super) struct Start {
     /// picks from.
     pub selected: Option<PathBuf>,
     /// The files picked with ⌘-click, ⇧-click, ⌘A or the arrow keys, in
-    /// list order: what Move to Trash acts on. Empty until the
+    /// list order (wish 173): what Move to Trash acts on. Empty until the
     /// person picks one, so the first file being selected by default never
     /// puts it at risk.
     pub picked: Vec<PathBuf>,
@@ -268,7 +284,7 @@ impl Start {
                 if let Some(index) = self.picked.iter().position(|picked| picked == path) {
                     self.picked.remove(index);
                     // Return opens the file with the ring: the last one
-                    // still picked, or this one when none are.
+                    // still picked, or this one when none are (wish 177).
                     self.selected = Some(
                         self.picked
                             .last()
@@ -648,6 +664,8 @@ impl<'a> Pictures<'a> {
 enum Cut {
     /// From the middle of a file's name, keeping its extension.
     Middle,
+    /// The grid allows a second line, with word wrapping.
+    Grid,
     /// From the start of a folder's path, keeping its last folders.
     Start,
 }
@@ -664,23 +682,26 @@ thread_local! {
     static FITTED: RefCell<HashMap<(String, u32, u8, Cut), String>> = RefCell::new(HashMap::new());
 }
 
-/// `content` shortened to `width` in `style`, remembered.
-fn fitted(content: String, width: f32, style: Type, cut: Cut) -> String {
+/// Shorten once. Report whether the hover label has anything left to show.
+fn fitted(content: String, width: f32, style: Type, cut: Cut) -> (String, bool) {
     let key = (content, width.to_bits(), style as u8, cut);
     if let Some(done) = FITTED.with_borrow(|fitted| fitted.get(&key).cloned()) {
-        return done;
+        let hidden = done != key.0;
+        return (done, hidden);
     }
     let done = match cut {
         Cut::Middle => middle_ellipsis(&key.0, width, style),
+        Cut::Grid => shorten_name(&key.0, |s| visuals::grid_name_fits(s, width)),
         Cut::Start => leading_ellipsis(&key.0, width, style),
     };
+    let hidden = done != key.0;
     FITTED.with_borrow_mut(|fitted| {
         if fitted.len() >= FITTED_KEPT {
             fitted.clear();
         }
         fitted.insert(key, done.clone());
     });
-    done
+    (done, hidden)
 }
 
 /// Whether `content` fits in `width` in `style`.
@@ -711,7 +732,11 @@ fn most_that_fit(most: usize, fits: impl Fn(usize) -> bool) -> Option<usize> {
 /// the middle of its name replaced by an ellipsis, its extension kept.
 /// Characters are whole graphemes, so accents stay on their letters.
 fn middle_ellipsis(name: &str, width: f32, style: Type) -> String {
-    if fits(name, width, style) {
+    shorten_name(name, |s| fits(s, width, style))
+}
+
+fn shorten_name(name: &str, fits: impl Fn(&str) -> bool) -> String {
+    if fits(name) {
         return name.to_owned();
     }
     let (stem, extension) = split_extension(name);
@@ -725,17 +750,14 @@ fn middle_ellipsis(name: &str, width: f32, style: Type) -> String {
             tail.trim_start()
         )
     };
-    match most_that_fit(graphemes.len(), |count| fits(&kept(count), width, style)) {
+    match most_that_fit(graphemes.len(), |count| fits(&kept(count))) {
         Some(count) => kept(count),
-        None => trailing_ellipsis(name, width, style),
+        None => {
+            let letters: Vec<&str> = name.graphemes(true).collect();
+            let prefix = |n: usize| format!("{}{ELLIPSIS}", letters[..n].concat().trim_end());
+            prefix(most_that_fit(letters.len(), |n| fits(&prefix(n))).unwrap_or(0))
+        }
     }
-}
-
-/// `content`'s start that fits in `width`, then an ellipsis.
-fn trailing_ellipsis(content: &str, width: f32, style: Type) -> String {
-    let graphemes: Vec<&str> = content.graphemes(true).collect();
-    let kept = |count: usize| format!("{}{ELLIPSIS}", graphemes[..count].concat().trim_end());
-    kept(most_that_fit(graphemes.len(), |count| fits(&kept(count), width, style)).unwrap_or(0))
 }
 
 /// A name's stem and its extension, dot included; no extension for names
@@ -756,7 +778,11 @@ fn leading_ellipsis(path: &str, width: f32, style: Type) -> String {
     if fits(path, width, style) {
         return path.to_owned();
     }
-    let separator = std::path::MAIN_SEPARATOR_STR;
+    let separator = if path.contains(" › ") {
+        " › "
+    } else {
+        std::path::MAIN_SEPARATOR_STR
+    };
     let parts: Vec<&str> = path.split(separator).collect();
     // The most last folders that fit, found by halving: a path's folders
     // after an ellipsis are wider the more of them there are.

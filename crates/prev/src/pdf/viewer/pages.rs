@@ -89,6 +89,7 @@ impl PdfViewer {
         if page >= self.page_count() {
             return;
         }
+        self.search.cancel_pending_jump();
         self.pinned_page = None;
         self.result_highlights.clear();
         match pick {
@@ -113,6 +114,7 @@ impl PdfViewer {
     }
 
     pub fn select_all_pages(&mut self) {
+        self.search.cancel_pending_jump();
         self.pinned_page = None;
         self.result_highlights.clear();
         self.selected_pages = (0..self.page_count()).collect();
@@ -421,10 +423,7 @@ impl PdfViewer {
         // The current Find match, to keep through the edit.
         let was_current = self.search.current.map(|index| {
             let (page, ref hit) = self.search.matches[index];
-            let rank = self.search.matches[..index]
-                .iter()
-                .filter(|(earlier, _)| *earlier == page)
-                .count();
+            let rank = index - self.search.page_range(page).start;
             let size = self.info.page_sizes.get(page).copied();
             let shown = (index + 1, self.search.matches.len());
             (page, hit.bounds(), size, rank, shown)
@@ -644,6 +643,12 @@ impl PdfViewer {
                 .filter_map(|(old, value)| Some((keep(&old)?, value)))
                 .collect();
         }
+        // Follow unchanged pages through a reorder or insertion. Discard
+        // stale transforms after a crop, rotation or redaction.
+        self.enhancements = std::mem::take(&mut self.enhancements)
+            .into_iter()
+            .filter_map(|(old, value)| Some((keep(&old)?, value)))
+            .collect();
         moved(&mut self.displays, keep);
         moved(&mut self.previews, keep);
         moved(&mut self.texts, keep);

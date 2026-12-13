@@ -22,6 +22,7 @@
 
 #include "mupdf/fitz.h"
 #include "pdf-annot-imp.h"
+#include "pdf-imp.h"
 
 #include <string.h>
 #include <assert.h>
@@ -167,8 +168,13 @@ pdf_filter_content_stream(
 				top = list[i] = options->filters[i].filter(ctx, doc, top, struct_parents, transform, options, options->filters[i].options);
 		}
 
-		pdf_process_contents(ctx, top, doc, in_res, in_stm, NULL, out_res);
-		pdf_close_processor(ctx, top);
+		if (num_filters == 1 && options->filters[0].filter == pdf_new_image_instance_filter)
+			pdf_process_image_instances(ctx, top, in_stm, in_res, out_buf, out_res, cycle_up);
+		else
+		{
+			pdf_process_contents(ctx, top, doc, in_res, in_stm, NULL, out_res);
+			pdf_close_processor(ctx, top);
+		}
 
 		pdf_filter_resources(ctx, doc, in_res, *out_res, options, cycle_up);
 	}

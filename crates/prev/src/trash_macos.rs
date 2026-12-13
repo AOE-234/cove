@@ -1,4 +1,4 @@
-//! The warning before Cove moves files to the Trash: a sheet
+//! The warning before Cove moves files to the Trash (wish 173): a sheet
 //! on the window it was asked from, with Cancel as the default button and
 //! a "Don't ask again" box; and the note that says which files stayed
 //! where they were.

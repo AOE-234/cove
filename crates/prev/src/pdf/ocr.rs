@@ -28,7 +28,7 @@ pub fn recognize_page(display: &dyn PageDisplay) -> Result<TextLayout, String> {
 /// True when `layout` has too little embedded text to treat the page as
 /// natively searchable (empty or tiny watermark/page-number stubs).
 pub fn looks_scanned(layout: &TextLayout) -> bool {
-    layout.non_whitespace_char_count() < 16
+    layout.looks_scanned()
 }
 
 /// A letter the file draws without saying which letter it is. It reads as
@@ -319,6 +319,8 @@ mod macos {
 
         let bw = bitmap.width as f32;
         let bh = bitmap.height as f32;
+        // The CGImage owns its copy. Release the original before Vision can wait.
+        drop(bitmap);
         let map_pt = |pt: NSPoint| -> Point {
             Point::new(
                 ((pt.x as f32) * bw / scale).clamp(0.0, size.width),
@@ -711,7 +713,7 @@ mod tests {
 
 #[cfg(test)]
 mod unreadable_tests {
-    //! Pages whose printed letters the file does not name.
+    //! Pages whose printed letters the file does not name (wish 189).
     use super::*;
     use prev_pdf::geometry::Rect;
     use prev_pdf::text::{TextChar, TextLine};

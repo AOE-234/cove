@@ -195,7 +195,7 @@ pub fn zoom_tip(action: crate::shortcuts::Action) -> String {
     }
 }
 
-/// The Zoom Out and Zoom In tools.
+/// The Zoom Out and Zoom In tools of wish #187.
 pub fn zoom_pair<'a, M: Clone + 'a>(zoom_out: Option<M>, zoom_in: Option<M>) -> Element<'a, M> {
     use crate::shortcuts::Action;
     row![
@@ -235,7 +235,7 @@ pub fn heading<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     let font = bar::name_font();
     let shortened = fit.shown != name;
-    // Drawn as measured: with kerning.
+    // Drawn as measured: with kerning (wish #145).
     let label = text(fit.shown.clone())
         .size(15)
         .font(font)
@@ -249,14 +249,14 @@ pub fn heading<'a, M: Clone + 'a>(
         .style(|_, _| button::Style::default())
         .on_press(on_press);
     let tile = bar::title_drag(two_lines.into(), (!active).then_some(on_drag).flatten());
+    let tile: Element<'a, M> = container(tile).width(fit.width).clip(true).into();
     #[cfg(target_os = "macos")]
     let tile = bar::title_tile(tile, active, SCALE, fit.ink);
     let boxed: Element<'a, M> = container(crate::ui::drag_region::no_drag(tile))
         .width(fit.width)
-        .clip(true)
         .into();
     if shortened && !active {
-        bar::hover(boxed, name.to_owned())
+        bar::title_hover(boxed, name.to_owned(), 0.)
     } else {
         boxed
     }
@@ -314,7 +314,22 @@ pub fn field(theme: &Theme) -> container::Style {
 }
 
 pub fn menu<'a, M: Clone + 'a>(content: iced::widget::Column<'a, M>) -> Element<'a, M> {
-    let scroll = scrollable(container(content.width(236)).padding([9, 9]))
+    menu_width(content, super::popover::MORE_WIDTH)
+}
+
+pub(super) fn menu_width<'a, M: Clone + 'a>(
+    content: iced::widget::Column<'a, M>,
+    width: f32,
+) -> Element<'a, M> {
+    menu_padded(content, width, 9.)
+}
+
+pub(crate) fn menu_padded<'a, M: Clone + 'a>(
+    content: iced::widget::Column<'a, M>,
+    width: f32,
+    inset: f32,
+) -> Element<'a, M> {
+    let scroll = scrollable(container(content.width(Fill)).padding(inset))
         .direction(iced::widget::scrollable::Direction::Vertical(
             iced::widget::scrollable::Scrollbar::new()
                 .width(3)
@@ -336,10 +351,7 @@ pub fn menu<'a, M: Clone + 'a>(content: iced::widget::Column<'a, M>) -> Element<
     );
     #[cfg(not(target_os = "macos"))]
     let body: Element<'a, M> = scroll.into();
-    container(body)
-        .width(super::popover::MORE_WIDTH)
-        .style(bar::menu_surface)
-        .into()
+    container(body).width(width).style(bar::menu_surface).into()
 }
 
 pub fn menu_label<'a, M: 'a>(label: String) -> Element<'a, M> {

@@ -21,6 +21,7 @@ type Observe<'a, M> = Box<dyn Fn(&Event, mouse::Cursor, Rectangle) -> Option<(M,
 pub struct Bound<'a, T, Message, Theme, Renderer> {
     target: T,
     keyboard_blocked: bool,
+    keep_modifiers: bool,
     observe: Option<Observe<'a, Message>>,
     content: Element<'a, Message, Theme, Renderer>,
 }
@@ -30,6 +31,7 @@ impl<'a, T, Message, Theme, Renderer> Bound<'a, T, Message, Theme, Renderer> {
         Self {
             target,
             keyboard_blocked: false,
+            keep_modifiers: false,
             observe: None,
             content: content.into(),
         }
@@ -40,7 +42,14 @@ impl<'a, T, Message, Theme, Renderer> Bound<'a, T, Message, Theme, Renderer> {
         self
     }
 
-    pub(crate) fn observe(
+    /// A second viewport still needs transient Command changes for pinch zoom.
+    pub(crate) fn viewport_only(mut self) -> Self {
+        self.keyboard_blocked = true;
+        self.keep_modifiers = true;
+        self
+    }
+
+    pub fn observe(
         mut self,
         observe: impl Fn(&Event, mouse::Cursor, Rectangle) -> Option<(Message, bool)> + 'a,
     ) -> Self {
@@ -143,7 +152,11 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        if self.keyboard_blocked && matches!(event, Event::Keyboard(_) | Event::InputMethod(_)) {
+        if self.keyboard_blocked
+            && matches!(event, Event::Keyboard(_) | Event::InputMethod(_))
+            && !(self.keep_modifiers
+                && matches!(event, Event::Keyboard(iced::keyboard::Event::ModifiersChanged(_))))
+        {
             return;
         }
         if let Some((message, capture)) = self

@@ -12,7 +12,7 @@ use std::process::Command;
 /// Written by Apple PDFKit with the same two-line highlight at 35% and 80%:
 /// the opacity is an ExtGState inside the appearance, with no /CA. One edit
 /// since: the page's Helvetica, which PDFKit kept inline, is now its own
-/// object 10 (MuPDF can crash comparing inline fonts while a
+/// object 10 (problem 71: MuPDF can crash comparing inline fonts while a
 /// parallel test's document closes). The highlight objects are as written.
 const PDFKIT_35: &[u8] = include_bytes!("pdfkit-highlight-35.pdf");
 const PDFKIT_80: &[u8] = include_bytes!("pdfkit-highlight-80.pdf");

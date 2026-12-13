@@ -32,6 +32,8 @@ pub(crate) enum External {
     /// A menu bar item was chosen.
     #[cfg(target_os = "macos")]
     Menu(prev::shortcuts::Action),
+    #[cfg(target_os = "macos")]
+    RecordedKey(iced::window::Id, iced::keyboard::Key, iced::keyboard::Modifiers),
     /// File > Share chose a service for the front window's file, whose
     /// edits are to be written first.
     #[cfg(target_os = "macos")]

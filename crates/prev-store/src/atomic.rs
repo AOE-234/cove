@@ -105,34 +105,60 @@ pub fn write_checked_if_unchanged(
 /// any file already exists at `path` (including one created concurrently after
 /// a Save dialog choice).
 pub fn write_create_new(path: &Path, contents: &[u8]) -> io::Result<FileIdentity> {
+    create_new(path, contents, None)
+}
+
+/// Reopen and validate the synced sibling before exclusively publishing
+/// its name. A rejected copy or a destination race cannot replace a file.
+pub fn write_validated_new(
+    path: &Path,
+    contents: &[u8],
+    validate: impl Fn(&[u8]) -> io::Result<()>,
+) -> io::Result<FileIdentity> {
+    create_new(path, contents, Some(&validate))
+}
+
+type Validator<'a> = &'a dyn Fn(&[u8]) -> io::Result<()>;
+fn create_new(
+    path: &Path,
+    contents: &[u8],
+    validate: Option<Validator<'_>>,
+) -> io::Result<FileIdentity> {
     crate::paths::refuse_real_folder_in_tests(path);
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let temp_path = temp_sibling(path);
+    // Only enter cleanup after we actually acquired this temporary name.
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o644);
+    let mut file = options.open(&temp_path)?;
     let result = (|| {
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o644);
-        let mut file = options.open(&temp_path)?;
         file.write_all(contents)?;
         file.sync_all()?;
         let identity = FileIdentity::from_metadata(&file.metadata()?);
         drop(file);
-        #[cfg(unix)]
-        {
-            fs::hard_link(&temp_path, path)?;
-            let _ = fs::remove_file(&temp_path);
+        if let Some(validate) = validate {
+            let staged = fs::read(&temp_path)?;
+            if staged != contents {
+                return Err(io::Error::other("The copy did not match the data written."));
+            }
+            validate(&staged)?;
+            identity.require_at(&temp_path)?;
         }
-        #[cfg(not(unix))]
-        {
+        // A validated copy must publish the validated file itself, even
+        // on platforms where ordinary copies use a separate destination.
+        if cfg!(unix) || validate.is_some() {
+            fs::hard_link(&temp_path, path)?;
+        } else {
             let mut dest = OpenOptions::new().write(true).create_new(true).open(path)?;
             dest.write_all(contents)?;
             dest.sync_all()?;
-            let _ = fs::remove_file(&temp_path);
         }
+        let _ = fs::remove_file(&temp_path);
         sync_folder(parent)?;
         Ok(identity)
     })();
@@ -262,6 +288,26 @@ fn temp_sibling(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validated_new_copy_rejects_bad_bytes_and_a_concurrent_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("Copy.pdf");
+        assert!(
+            write_validated_new(&target, b"corrupt", |bytes| {
+                assert_eq!(bytes, b"corrupt");
+                assert!(!target.exists());
+                Err(io::Error::other("unreadable PDF"))
+            })
+            .is_err()
+        );
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+        assert!(
+            write_validated_new(&target, b"valid", |_| fs::write(&target, b"other file")).is_err()
+        );
+        assert_eq!(fs::read(&target).unwrap(), b"other file");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 
     /// A checked write replaces the file like any other; when it cannot
     /// be made, the file there stays as it was and nothing is left beside.

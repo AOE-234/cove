@@ -1,4 +1,4 @@
-//! The pointer vanished over the ⋯ More menu.
+//! Wish #143: the pointer vanished over the ⋯ More menu.
 //!
 //! A popover took every click over its surface but answered for the pointer
 //! only over its clickable rows. Over headings, dividers, gaps and greyed-out
@@ -260,7 +260,7 @@ fn pointer_map(app: &mut App) -> Vec<(iced::Point, mouse::Interaction)> {
 /// Over the open menus' cards the pointer is a visible arrow; everywhere
 /// else (the page paper around them included) it is exactly what the window
 /// showed there before any menu opened. The one exception is the Laser,
-/// which stands down while a menu is open: there the page shows
+/// which stands down while a menu is open (wish #94): there the page shows
 /// what it shows with the Laser off (`laser_off`), never a menu's arrow.
 fn assert_only_menus_take_the_pointer(
     app: &mut App,
@@ -347,8 +347,8 @@ fn pdf_scene(eraser: bool, laser: bool) -> (App, Vec<(iced::Point, mouse::Intera
 const PDF_SCENES: [(&str, bool, bool); 2] = [("PDF, Eraser chosen", true, false), ("PDF, Laser on", false, true)];
 
 /// Clicks reach the menu under the pointer at every depth, whichever
-/// submenu is open. An earlier version lost a click on More's Page
-/// Tools row while Open File → Open in New Tab was open.
+/// submenu is open: the reviewer's hold on 7870e20 (a click on More's Page
+/// Tools row was lost while Open File → Open in New Tab was open).
 #[test]
 fn ui_invariant_clicks_reach_every_level_of_chained_submenus() {
     load_ui_fonts();
@@ -511,6 +511,53 @@ fn other_formats_with_more_open(measure: bool) -> [(&'static str, Format); 3] {
             (scene, Format { app, maps: Some((plain, before)) })
         },
     )
+}
+
+#[test]
+fn ui_invariant_markup_more_opens_shapes_and_styles_beside_the_pointer() {
+    load_ui_fonts();
+    let mut app = pdf_with(true, false);
+    let doc = app.doc();
+    let open = Message::Pdf(doc, P::Overflow(Some(Bar::Markup)));
+    app.deliver(vec![
+        Message::Pdf(doc, P::ToggleMarkupBar),
+        Message::Pdf(doc, P::Edit(EditMessage::SetTool(Tool::Eraser))),
+        open.clone(),
+    ]);
+    app.settle(vec![]);
+    let row = prev::fl!("markup-more-extras");
+    let star = prev::fl!("markup-shape-star");
+    let style = prev::fl!("markup-shape-style");
+    let font = prev::fl!("markup-text-style");
+    let root = label_bounds(&mut app, &row).unwrap().center();
+    move_pointer(&mut app, root);
+    let choice = label_bounds(&mut app, &star).expect("hover should open the shape choices");
+    assert!(choice.x + choice.width < root.x, "shape choices must open to the left");
+    let target = label_bounds(&mut app, &style).unwrap().center();
+    // Travel across the seam, then down within the submenu.
+    for i in 1..=12 {
+        move_pointer(&mut app, iced::Point::new(root.x + (target.x - root.x) * i as f32 / 12., root.y));
+        assert!(shown(&mut app, &star), "lost the hover path at {i}");
+    }
+    move_pointer(&mut app, target);
+    let dashed = label_bounds(&mut app, &prev::fl!("markup-dashed")).unwrap();
+    assert!(dashed.x + dashed.width < target.x, "style choices must open to the left");
+    assert!(shown(&mut app, &prev::fl!("markup-border-color")));
+    assert!(shown(&mut app, &prev::fl!("markup-fill-color")));
+    let cards = surfaces(&mut app, &[&row, &star, &prev::fl!("markup-dashed")]);
+    for card in cards {
+        assert_arrow_over(&mut app, card.shrink(5.), "Markup ⋯ with Shape style open");
+    }
+    toolbar_click_label(&mut app, &font);
+    assert!(shown(&mut app, "Helvetica") && !shown(&mut app, &prev::fl!("markup-dashed")));
+    toolbar_click_label(&mut app, "Courier");
+    assert!(shown(&mut app, "Courier"), "style stays open for further choices");
+    toolbar_click_label(&mut app, &star);
+    assert_eq!(app.pdf().viewer().unwrap().edit.tool, Tool::Shape(prev::pdf::markup::Shape::Star));
+    assert!(!app.pdf().overflow_shown());
+    app.deliver(vec![open]);
+    app.settle(vec![]);
+    assert!(!shown(&mut app, &star), "reopening starts with only the main choices");
 }
 
 #[test]

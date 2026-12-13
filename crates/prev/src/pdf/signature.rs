@@ -13,7 +13,7 @@ pub const FONT: iced::Font = iced::Font {
     weight: iced::font::Weight::Semibold,
     ..iced::Font::DEFAULT
 };
-pub const FONT_FILE: &[u8] = include_bytes!("../../assets/fonts/DancingScript.ttf");
+pub static FONT_FILE: &[u8] = include_bytes!("../../assets/fonts/DancingScript.ttf");
 
 /// Height of stored signature images, in pixels: enough to stay sharp
 /// when a signature is placed large or the page is zoomed in.

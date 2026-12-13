@@ -1,23 +1,25 @@
-//! The markup strip has a single ordered row. One shared geometry calculation
-//! (`Fit` + `SheetLayout`) serves both visible layout and pointer hit-testing,
-//! so drops always land exactly where the strip and sheet say they will.
-use iced::keyboard::{Key, key::Named};
-use iced::widget::canvas::{self, Frame, Geometry, Path, Stroke};
+//! The existing marking strip and a shared, scrollable catalog for both rows.
+//! The visible cards and their hit rectangles come from the same layout.
+use super::super::reading_bar::customize::{
+    Customize, Geometry, Item as Action, Target, TargetBar,
+};
+use super::favorites::{self, FavoriteEvent};
 use iced::widget::{Column, Row, button, container, responsive, scrollable, space, stack, text};
-use iced::{Alignment, Point, Rectangle, Renderer, Shadow, Size, Vector, mouse};
+use iced::{Alignment, Point, Rectangle, Shadow, Size, Vector, mouse};
+use prev_store::settings::Favorite;
 use prev_store::settings::{MarkupBar, MarkupItem as Item};
 
 use super::marking_row::Mark;
 use super::{capsules, *};
 
-pub(super) const HEIGHT: f32 = 40.0;
+pub(in crate::pdf::window) const HEIGHT: f32 = 40.0;
 pub(super) const START: f32 = 8.0;
 pub(super) const MORE_WIDTH: f32 = 35.0;
 
 /// Where the markup row's tools start when they span `span` points in a
 /// window `width` points wide: centred in the window, but never past the last
 /// start `Fit` allows, which keeps `MORE_WIDTH` clear for More at the right
-/// edge, and never before `START`.
+/// edge, and never before `START` (wish #146).
 pub(super) fn centred_start(width: f32, span: f32) -> f32 {
     ((width - span) / 2.)
         .min(width - START - MORE_WIDTH - span)
@@ -32,6 +34,9 @@ const SECTION_TOP: f32 = 12.0;
 const SECTION_HEADING_H: f32 = 18.0;
 const SECTION_GAP: f32 = 8.0;
 const TOOL_CARD_H: f32 = 54.0;
+const READING_H: f32 = 48.0;
+const FAVORITE_H: f32 = 38.0;
+const EDIT_W: f32 = 50.0;
 const SETTING_CARD_H: f32 = 68.0;
 const CARD_GAP: f32 = 8.0;
 const GROUP_CAPTION_H: f32 = 16.0;
@@ -134,7 +139,7 @@ impl Fit {
                     fits = measure(&mut slots, named);
                 }
             }
-            /// Fixed narrow-width hiding order for Markup tools:
+            /// Fixed narrow-width hiding order for Markup tools (Wish #127):
             /// least-essential tools hide first regardless of saved bar position
             /// so Note survives narrow widths even when placed at the end.
             const TOOL_HIDE_ORDER: [Item; 8] = [
@@ -171,44 +176,12 @@ impl Fit {
     }
 }
 
+/// Compatibility for automation that already opens the markup catalog.
+/// Both messages use the same state and view as Customize Toolbar.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Change {
     Open,
     Done,
-    Reset,
-    Scroll(f32),
-    Press { pos: Point, size: Size },
-    Move { pos: Point, size: Size },
-    Release { pos: Point, size: Size },
-    Cancel,
-}
-
-#[derive(Debug, Default)]
-pub struct Arranging {
-    drag: Option<Drag>,
-    selected: Option<Item>,
-    scroll_y: f32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DragSource {
-    Item { item: Item, from_bar: bool },
-    DefaultSet,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct Drag {
-    source: DragSource,
-    start: Point,
-    position: Point,
-    started: bool,
-    ghost_width: f32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Target {
-    Gap(usize),
-    Sheet,
 }
 
 /// Pure single-source-of-truth geometry for one card in the catalog body.
@@ -229,16 +202,17 @@ struct GroupBox {
 
 /// Single geometry model shared by rendering AND hit-testing of the attached sheet.
 #[derive(Debug)]
-struct SheetLayout {
+pub(in crate::pdf::window) struct SheetLayout {
     sheet_rect: Rectangle,
     body_rect: Rectangle,
-    footer_top: f32,
+    reading_rows: Vec<Vec<CardBox>>,
+    favorite_rows: Vec<Vec<CardBox>>,
     inner_width: f32,
     tool_rows: Vec<Vec<CardBox>>,
     setting_rows: Vec<Vec<GroupBox>>,
     cards: Vec<CardBox>,
-    default_well_local: Rectangle,
     body_content_height: f32,
+    default_well_y: f32,
     scroll_y: f32,
 }
 
@@ -286,7 +260,12 @@ fn flow_items(
 }
 
 impl SheetLayout {
-    fn compute(size: Size, scroll_y: f32) -> Self {
+    pub(in crate::pdf::window) fn compute(
+        size: Size,
+        scroll_y: f32,
+        target: TargetBar,
+        favorites: &[Favorite],
+    ) -> Self {
         let sheet_w = (size.width - 2.0 * SHEET_MARGIN_X)
             .min(SHEET_MAX_WIDTH)
             .max(260.0);
@@ -297,7 +276,31 @@ impl SheetLayout {
             .into_iter()
             .map(|item| (item, capsules::tool_pill_width(item, true) + 26.0))
             .collect();
-        let tools_cards_y = SECTION_TOP + SECTION_HEADING_H + SECTION_GAP;
+        let first_y = SECTION_TOP + SECTION_HEADING_H + SECTION_GAP;
+        let fav_specs: Vec<_> = favorites
+            .iter()
+            .map(|f| {
+                (
+                    Item::Favorite(f.id),
+                    (ui::font::measure(&f.name, Type::LabelSmall).ceil() + 110.).clamp(158., 240.),
+                )
+            })
+            .collect();
+        let (favorite_rows, _, favorite_h) = flow_items(
+            &fav_specs,
+            inner_width,
+            0.,
+            first_y,
+            FAVORITE_H,
+            CARD_GAP,
+            CARD_GAP,
+        );
+        let tools_cards_y = first_y
+            + if favorites.is_empty() {
+                0.
+            } else {
+                favorite_h + 14. + SECTION_HEADING_H + SECTION_GAP
+            };
         let (tool_rows, _, tools_h) = flow_items(
             &tool_specs,
             inner_width,
@@ -308,12 +311,40 @@ impl SheetLayout {
             CARD_GAP,
         );
 
-        let mut cards = Vec::with_capacity(Item::TOOLS.len() + Item::SETTINGS.len());
-        for row in &tool_rows {
-            cards.extend(row.iter().copied());
-        }
-
-        let settings_top = tools_cards_y + tools_h + 14.0;
+        let mut cards: Vec<_> = favorite_rows
+            .iter()
+            .flatten()
+            .copied()
+            .map(|mut card| {
+                card.rect.width -= EDIT_W;
+                card
+            })
+            .collect();
+        cards.extend(tool_rows.iter().flatten().copied());
+        let reading_y = tools_cards_y + tools_h + 14. + SECTION_HEADING_H + SECTION_GAP;
+        let reading_specs: Vec<_> = Action::ALL
+            .into_iter()
+            .filter(|item| {
+                target == TargetBar::Window || !matches!(item, Action::OnePage | Action::TwoPages)
+            })
+            .map(|item| {
+                (
+                    item.on_strip(),
+                    (ui::font::measure(&item.label(), Type::LabelSmall).ceil() + 24.).max(72.),
+                )
+            })
+            .collect();
+        let (reading_rows, _, reading_h) = flow_items(
+            &reading_specs,
+            inner_width,
+            0.,
+            reading_y,
+            READING_H,
+            CARD_GAP,
+            CARD_GAP,
+        );
+        cards.extend(reading_rows.iter().flatten().copied());
+        let settings_top = reading_y + reading_h + 14.;
         let groups_y_start = settings_top + SECTION_HEADING_H + SECTION_GAP;
 
         // First measure each tool's setting group so groups flow and wrap as whole units.
@@ -321,7 +352,12 @@ impl SheetLayout {
         for &(tool, settings) in &SETTING_GROUPS {
             let specs: Vec<(Item, f32)> = settings
                 .iter()
-                .map(|&item| (item, (capsules::width(item, false, false) + 20.0).max(106.0)))
+                .map(|&item| {
+                    (
+                        item,
+                        (capsules::width(item, false, false) + 20.0).max(106.0),
+                    )
+                })
                 .collect();
             let (_, gw, gh) = flow_items(
                 &specs,
@@ -389,16 +425,10 @@ impl SheetLayout {
             + DEFAULT_CAPTION_TOP
             + DEFAULT_CAPTION_H
             + DEFAULT_WELL_GAP;
-        let default_well_local = Rectangle::new(
-            Point::new(0.0, default_well_y),
-            Size::new(inner_width, DEFAULT_WELL_H),
-        );
         let body_content_height = default_well_y + DEFAULT_WELL_H + BODY_BOTTOM_PAD;
-
-        let max_sheet_h =
-            ((size.height - HEIGHT - 20.0).min(610.0)).max(HEADER_H + FOOTER_H + 102.0);
+        let max_sheet_h = (size.height - HEIGHT - 8.).clamp(HEADER_H + FOOTER_H + 38., 610.);
         let sheet_h = (HEADER_H + 2.0 + body_content_height + FOOTER_H).min(max_sheet_h);
-        let body_view_h = (sheet_h - HEADER_H - FOOTER_H - 2.0).max(60.0);
+        let body_view_h = (sheet_h - HEADER_H - FOOTER_H - 2.0).max(36.);
         let max_scroll = (body_content_height - body_view_h).max(0.0);
         let scroll_y = scroll_y.clamp(0.0, max_scroll);
 
@@ -407,20 +437,40 @@ impl SheetLayout {
             Point::new(sheet_x, HEIGHT + HEADER_H + 1.0),
             Size::new(sheet_w, body_view_h),
         );
-        let footer_top = HEIGHT + sheet_h - FOOTER_H;
 
         Self {
             sheet_rect,
             body_rect,
-            footer_top,
+            reading_rows,
+            favorite_rows,
             inner_width,
             tool_rows,
             setting_rows,
             cards,
-            default_well_local,
             body_content_height,
+            default_well_y,
             scroll_y,
         }
+    }
+
+    /// Keep the keyboard focus ring above the scroll view's edge fade.
+    pub(in crate::pdf::window) fn reveal(&self, item: Item) -> Option<f32> {
+        let rect = self.cards.iter().find(|card| card.item == item)?.rect;
+        let margin = 12.;
+        let top = rect.y - margin;
+        let bottom = rect.y + rect.height + margin - self.body_rect.height;
+        let offset = if top < self.scroll_y {
+            top
+        } else if bottom > self.scroll_y {
+            bottom
+        } else {
+            return None;
+        };
+        let y = offset.clamp(
+            0.,
+            (self.body_content_height - self.body_rect.height).max(0.),
+        );
+        (y != self.scroll_y).then_some(y)
     }
 
     fn screen_rect(&self, local: Rectangle) -> Rectangle {
@@ -433,6 +483,38 @@ impl SheetLayout {
         )
     }
 
+    /// Translate exactly once from the markup overlay to the whole column.
+    pub(in crate::pdf::window) fn attach(&self, g: &mut Geometry, layout: &MarkupBar) {
+        let shift = Vector::new(0., g.bar.height);
+        g.tray = self.sheet_rect + shift;
+        let defaults = Rectangle::new(
+            Point::new(0., self.default_well_y),
+            Size::new(self.inner_width, DEFAULT_WELL_H),
+        );
+        g.defaults = self
+            .screen_rect(defaults)
+            .intersection(&self.body_rect)
+            .map(|r| r + shift);
+        let fit = Fit::new(layout, g.bar.width);
+        let pad = centred_start(g.bar.width, fit.span()) - START;
+        g.strip_count = layout.items.len();
+        for slot in fit.slots {
+            g.strip_indices.push(slot.index);
+            g.strip_tools.push((
+                Action::from_strip(slot.item),
+                Rectangle::new(
+                    Point::new(slot.x + pad, g.bar.height + 4.),
+                    Size::new(slot.width, HEIGHT - 8.),
+                ),
+            ));
+        }
+        g.tiles.extend(self.cards.iter().filter_map(|card| {
+            let rect = self.screen_rect(card.rect).intersection(&self.body_rect)?;
+            Some((Action::from_strip(card.item), rect + shift))
+        }));
+    }
+
+    #[cfg(test)]
     fn hit_card(&self, pos: Point) -> Option<(Item, Rectangle)> {
         if !self.body_rect.contains(pos) {
             return None;
@@ -445,89 +527,26 @@ impl SheetLayout {
         }
         None
     }
-
-    fn hit_default_well(&self, pos: Point) -> Option<Rectangle> {
-        if !self.body_rect.contains(pos) {
-            return None;
-        }
-        let r = self.screen_rect(self.default_well_local);
-        r.contains(pos).then_some(r)
-    }
-
-    fn in_footer(&self, pos: Point) -> bool {
-        self.sheet_rect.contains(pos) && pos.y >= self.footer_top
-    }
 }
 
-fn bar_hit(fit: &Fit, pos: Point) -> Option<Slot> {
-    if !(0.0..HEIGHT).contains(&pos.y) {
-        return None;
-    }
-    fit.slots
-        .iter()
-        .copied()
-        .find(|slot| (slot.x..slot.x + slot.width).contains(&pos.x))
-}
-
-/// Computes the drop target, magnetically snapping a dragged tool setting right
-/// beside its parent tool when hovered over or within 22 pt of that parent's
-/// capsule so combining tool + setting feels seamless and intuitive.
-fn magnetic_target(
-    fit: &Fit,
-    sheet: &SheetLayout,
-    width: f32,
-    pos: Point,
-    count: usize,
-    dragging: Option<Item>,
-) -> (Option<Target>, Option<(f32, f32)>) {
-    if (0.0..width).contains(&pos.x) && (0.0..HEIGHT + 10.0).contains(&pos.y) {
-        if let Some(item) = dragging
-            && let Some(parent) = item.parent()
-            && let Some(parent_pos) = fit.slots.iter().position(|slot| slot.item == parent)
-        {
-            let mut end_pos = parent_pos;
-            while end_pos + 1 < fit.slots.len() && fit.slots[end_pos + 1].docked {
-                end_pos += 1;
-            }
-            let group_left = fit.slots[parent_pos].x;
-            let group_right = fit.slots[end_pos].x + fit.slots[end_pos].width;
-            // Magnetic zone covers the parent tool + its docked group +/- 18 pt.
-            if pos.x >= group_left - 18.0 && pos.x <= group_right + 18.0 {
-                let dock_gap = fit.slots[end_pos].index + 1;
-                return (Some(Target::Gap(dock_gap)), Some((group_left, group_right)));
-            }
-        }
-        let gap = fit
-            .slots
-            .iter()
-            .find(|slot| pos.x < slot.x + slot.width / 2.0)
-            .map_or(count, |slot| slot.index);
-        return (Some(Target::Gap(gap)), None);
-    }
-    if sheet.sheet_rect.contains(pos) {
-        return (Some(Target::Sheet), None);
-    }
-    (None, None)
-}
-
-fn target(fit: &Fit, sheet: &SheetLayout, width: f32, pos: Point, count: usize) -> Option<Target> {
-    magnetic_target(fit, sheet, width, pos, count, None).0
-}
-
-fn dropped(layout: &MarkupBar, item: Item, target: Target) -> MarkupBar {
+pub(in crate::pdf::window) fn dropped(
+    layout: &MarkupBar,
+    item: Item,
+    target: Option<usize>,
+) -> MarkupBar {
     let mut updated = layout.clone();
     let old = updated.items.iter().position(|&entry| entry == item);
     if let Some(index) = old {
         updated.items.remove(index);
     }
-    if let Target::Gap(index) = target {
+    if let Some(index) = target {
         let index = index - usize::from(old.is_some_and(|old| old < index));
         updated.items.insert(index.min(updated.items.len()), item);
     }
     updated
 }
 
-fn click_destination(layout: &MarkupBar, item: Item) -> usize {
+pub(in crate::pdf::window) fn click_destination(layout: &MarkupBar, item: Item) -> usize {
     let Some(parent) = item.parent() else {
         return layout.items.len();
     };
@@ -542,224 +561,33 @@ fn click_destination(layout: &MarkupBar, item: Item) -> usize {
 }
 
 impl PdfWindow {
-    pub(in crate::pdf::window) fn arrange_markup(&mut self, event: Change) -> Task<Message> {
-        if event == Change::Open {
-            self.close_overflow();
-            self.menu = None;
-            self.customizing = None;
-            self.markup_bar = true;
-            self.markup_customizing = Some(Arranging::default());
-            return self.commit_typing();
-        }
-        if event == Change::Done {
-            self.markup_customizing = None;
-            return Task::none();
-        }
-        let Some(state) = &mut self.markup_customizing else {
-            return Task::none();
-        };
-        let layout = &self.markup_layout;
-        let mut changed = None;
-        match event {
-            Change::Reset => {
-                *state = Arranging::default();
-                changed = Some(MarkupBar::default());
-            }
-            Change::Scroll(y) => {
-                state.scroll_y = y.max(0.0);
-            }
-            Change::Cancel => {
-                if !state.drag.take().is_some_and(|drag| drag.started) {
-                    self.markup_customizing = None;
-                }
-            }
-            Change::Press { pos, size } => {
-                let fit = Fit::new(layout, size.width);
-                let sheet = SheetLayout::compute(size, state.scroll_y);
-                if let Some(slot) = bar_hit(&fit, pos) {
-                    state.drag = Some(Drag {
-                        source: DragSource::Item {
-                            item: slot.item,
-                            from_bar: true,
-                        },
-                        start: pos,
-                        position: pos,
-                        started: false,
-                        ghost_width: slot.width,
-                    });
-                } else if let Some((item, rect)) = sheet.hit_card(pos) {
-                    let ghost_w = if item.parent().is_some() {
-                        capsules::width(item, false, false)
-                    } else {
-                        capsules::tool_pill_width(item, true)
-                    };
-                    let _ = rect;
-                    state.drag = Some(Drag {
-                        source: DragSource::Item {
-                            item,
-                            from_bar: false,
-                        },
-                        start: pos,
-                        position: pos,
-                        started: false,
-                        ghost_width: ghost_w,
-                    });
-                } else if let Some(well) = sheet.hit_default_well(pos) {
-                    state.drag = Some(Drag {
-                        source: DragSource::DefaultSet,
-                        start: pos,
-                        position: pos,
-                        started: false,
-                        ghost_width: well.width.min(220.0),
-                    });
-                }
-            }
-            Change::Move { pos, .. } => {
-                if let Some(drag) = &mut state.drag {
-                    drag.position = pos;
-                    drag.started |= drag.start.distance(pos) > 4.0;
-                }
-            }
-            Change::Release { pos, size } => {
-                if let Some(drag) = state.drag.take() {
-                    let fit = Fit::new(layout, size.width);
-                    let sheet = SheetLayout::compute(size, state.scroll_y);
-                    let moved = drag.started || pos.distance(drag.start) > 4.0;
-                    match drag.source {
-                        DragSource::DefaultSet => {
-                            if moved
-                                && matches!(
-                                    target(&fit, &sheet, size.width, pos, layout.items.len()),
-                                    Some(Target::Gap(_))
-                                )
-                            {
-                                state.selected = None;
-                                changed = Some(MarkupBar::default());
-                            }
-                        }
-                        DragSource::Item { item, from_bar } => {
-                            if moved {
-                                if let Some(to) = magnetic_target(
-                                    &fit,
-                                    &sheet,
-                                    size.width,
-                                    pos,
-                                    layout.items.len(),
-                                    Some(item),
-                                )
-                                .0
-                                {
-                                    match to {
-                                        Target::Gap(_) => {
-                                            state.selected = Some(item);
-                                            changed = Some(dropped(layout, item, to));
-                                        }
-                                        Target::Sheet if from_bar => {
-                                            state.selected = None;
-                                            changed = Some(dropped(layout, item, Target::Sheet));
-                                        }
-                                        Target::Sheet => {}
-                                    }
-                                }
-                            } else if !layout.items.contains(&item) {
-                                state.selected = Some(item);
-                                changed = Some(dropped(
-                                    layout,
-                                    item,
-                                    Target::Gap(click_destination(layout, item)),
-                                ));
-                            } else {
-                                state.selected = Some(item);
-                            }
-                        }
-                    }
-                }
-            }
-            Change::Open | Change::Done => unreachable!(),
-        }
-        self.persist_markup_layout(changed)
-    }
-
-    pub(in crate::pdf::window) fn arrange_markup_key(
-        &mut self,
-        key: &Key,
-    ) -> Option<Task<Message>> {
-        let state = self.markup_customizing.as_mut()?;
-        if key.as_ref() == Key::Named(Named::Escape) {
-            return Some(self.arrange_markup(Change::Cancel));
-        }
-        if key.as_ref() == Key::Named(Named::Enter) {
-            return Some(self.arrange_markup(Change::Done));
-        }
-        let item = state.selected?;
-        let index = self
-            .markup_layout
-            .items
-            .iter()
-            .position(|entry| *entry == item)?;
-        let to = match key.as_ref() {
-            Key::Named(Named::ArrowLeft) if index > 0 => Target::Gap(index - 1),
-            Key::Named(Named::ArrowRight) if index + 1 < self.markup_layout.items.len() => {
-                Target::Gap(index + 2)
-            }
-            Key::Named(Named::Backspace | Named::Delete) => {
-                state.selected = None;
-                Target::Sheet
-            }
-            _ => return None,
-        };
-        if state.drag.is_some() {
-            return Some(Task::none());
-        }
-        let layout = dropped(&self.markup_layout, item, to);
-        Some(self.persist_markup_layout(Some(layout)))
-    }
-
-    fn persist_markup_layout(&mut self, layout: Option<MarkupBar>) -> Task<Message> {
-        if let Some(layout) = layout
-            && self.markup_layout != layout
-        {
-            self.markup_layout = layout.clone();
-            return Task::done(Message::MarkupBarChanged(layout));
-        }
-        Task::none()
+    pub(in crate::pdf::window) fn visible_on_strip(&self, item: Item, width: f32) -> bool {
+        self.markup_bar
+            && self.markup_layout.items.contains(&item)
+            && Fit::new(&self.markup_layout, width)
+                .slots
+                .iter()
+                .any(|slot| slot.item == item)
     }
 
     pub(in crate::pdf::window) fn arranging_markup<'a>(
         &'a self,
         viewer: &'a PdfViewer,
     ) -> Element<'a, Message> {
-        let state = self.markup_customizing.as_ref().unwrap();
+        let state = self.customizing.as_ref().unwrap();
         responsive(move |size| {
             let fit = Fit::new(&self.markup_layout, size.width);
-            let sheet = SheetLayout::compute(size, state.scroll_y);
-            let active_drag = state.drag.filter(|drag| drag.started);
-            let dragging_item = active_drag.and_then(|drag| match drag.source {
-                DragSource::Item { item, .. } => Some(item),
-                DragSource::DefaultSet => None,
-            });
-            let (drag_target, _magnetic_span) = active_drag.map_or((None, None), |drag| {
-                magnetic_target(
-                    &fit,
-                    &sheet,
-                    size.width,
-                    drag.position,
-                    self.markup_layout.items.len(),
-                    dragging_item,
-                )
-            });
-            let over_strip = matches!(drag_target, Some(Target::Gap(_)));
-            let removing_item = active_drag.and_then(|drag| match (drag.source, drag_target) {
-                (
-                    DragSource::Item {
-                        item,
-                        from_bar: true,
-                    },
-                    Some(Target::Sheet),
-                ) => Some(item),
-                _ => None,
-            });
-
+            let drag = state.active_drag();
+            let dragging_item = drag.and_then(|d| d.item).map(Action::on_strip);
+            let over_strip = drag.is_some_and(|d| matches!(d.target, Target::Strip { .. }));
+            let removing_item = drag
+                .filter(|d| d.target == Target::Tray)
+                .and_then(|d| d.item)
+                .map(|item| self.tool_name(item));
+            let selected = state
+                .selected
+                .filter(|_| state.strip_selected)
+                .map(Action::on_strip);
             // 1. Live 40 pt markup strip at the top (y = 0..40)
             let mut strip = Row::new().align_y(Center);
             let mut slot_iter = fit.slots.iter().enumerate().peekable();
@@ -780,7 +608,7 @@ impl PdfWindow {
                         false,
                         slot.width,
                     );
-                    let parent_sel = state.selected == Some(slot.item);
+                    let parent_sel = selected == Some(slot.item);
                     group = group.push(
                         iced::widget::mouse_area(container(parent_face).style(move |theme| {
                             container::Style::default().border(
@@ -802,7 +630,7 @@ impl PdfWindow {
                             true,
                             docked_slot.width,
                         );
-                        let dsel = state.selected == Some(docked_slot.item);
+                        let dsel = selected == Some(docked_slot.item);
                         group = group.push(
                             iced::widget::mouse_area(container(dface).style(move |theme| {
                                 container::Style::default().border(
@@ -830,7 +658,7 @@ impl PdfWindow {
                         slot.docked,
                         slot.width,
                     );
-                    let selected = state.selected == Some(slot.item);
+                    let selected = selected == Some(slot.item);
                     let pill = iced::widget::mouse_area(container(face).style(move |theme| {
                         container::Style::default().border(
                             iced::border::rounded(8.5)
@@ -845,7 +673,7 @@ impl PdfWindow {
             let top = container(strip)
                 .width(Fill)
                 .height(HEIGHT)
-                .padding([0, 8])
+                .padding(iced::Padding::default().left(centred_start(size.width, fit.span())))
                 .align_y(Center)
                 .style(move |theme| {
                     let mut st = bar::paper(theme);
@@ -868,9 +696,53 @@ impl PdfWindow {
                     st
                 });
 
-            // 2. Attached floating sheet body (Tools, Tool settings, Default set well)
+            if let Some(draft) = &self.markup_customizing {
+                let rect = editor_rect(size);
+                return attached_sheet(top.into(), draft.view(rect.size()), rect.size(), false);
+            }
+            let sheet =
+                SheetLayout::compute(size, state.scroll_y, state.target, &self.toolbar_favorites);
+            // 2. Attached floating sheet body
             let mut body = Column::new().width(sheet.inner_width);
             body = body.push(space().height(SECTION_TOP));
+            let on_either = |item| {
+                self.markup_layout.items.contains(&item)
+                    || self.main_has(state.target, Action::from_strip(item))
+            };
+            if !sheet.favorite_rows.is_empty() {
+                body = body
+                    .push(section_heading(crate::fl!("toolbar-favorites")))
+                    .push(space().height(SECTION_GAP));
+                let mut rows = Column::new().spacing(CARD_GAP);
+                for cards in &sheet.favorite_rows {
+                    let mut row = Row::new().spacing(CARD_GAP);
+                    for card in cards {
+                        let Item::Favorite(id) = card.item else {
+                            continue;
+                        };
+                        let width = card.rect.width - EDIT_W;
+                        let icon = self.favorite_face(id, true, width - 16.);
+                        let face = card_container(
+                            icon,
+                            width,
+                            FAVORITE_H,
+                            on_either(card.item),
+                            dragging_item == Some(card.item),
+                        );
+                        let edit = favorites::small_button(
+                            crate::fl!("toolbar-edit-favorite"),
+                            FavoriteEvent::Edit(id),
+                        );
+                        row = row.push(face).push(
+                            container(edit)
+                                .center_x(EDIT_W - CARD_GAP)
+                                .center_y(FAVORITE_H),
+                        );
+                    }
+                    rows = rows.push(row);
+                }
+                body = body.push(rows).push(space().height(14.));
+            }
             body = body.push(section_heading(crate::fl!("markup-section-tools")));
             body = body.push(space().height(SECTION_GAP));
 
@@ -878,7 +750,7 @@ impl PdfWindow {
             for row_cards in &sheet.tool_rows {
                 let mut row = Row::new().spacing(CARD_GAP).align_y(Center);
                 for card in row_cards {
-                    let on_bar = self.markup_layout.items.contains(&card.item);
+                    let on_bar = on_either(card.item);
                     let lifted = dragging_item == Some(card.item);
                     row = row.push(tool_card(
                         self,
@@ -891,7 +763,37 @@ impl PdfWindow {
                 }
                 tools_col = tools_col.push(row);
             }
-            body = body.push(tools_col);
+            body = body
+                .push(tools_col)
+                .push(space().height(14.))
+                .push(section_heading(crate::fl!("toolbar-reading-tools")))
+                .push(space().height(SECTION_GAP));
+            let mut reading = Column::new().spacing(CARD_GAP);
+            for cards in &sheet.reading_rows {
+                let mut row = Row::new().spacing(CARD_GAP);
+                for card in cards {
+                    let item = Action::from_strip(card.item);
+                    let icon =
+                        container(item.glyph().image_at_opacity(bar::BarScale::Standard, 1.))
+                            .height(21.)
+                            .align_y(Center)
+                            .style(|theme| container::Style::default().color(bar::ink(theme)));
+                    let face = Column::new()
+                        .align_x(Center)
+                        .spacing(2.)
+                        .push(icon)
+                        .push(text(item.label()).size(11.).wrapping(text::Wrapping::None));
+                    row = row.push(card_container(
+                        face.into(),
+                        card.rect.width,
+                        READING_H,
+                        on_either(card.item),
+                        dragging_item == Some(card.item),
+                    ));
+                }
+                reading = reading.push(row);
+            }
+            body = body.push(reading);
 
             body = body.push(space().height(14.0));
             body = body.push(section_heading(crate::fl!("markup-section-tool-settings")));
@@ -929,7 +831,7 @@ impl PdfWindow {
                     for card_row in &group.rows {
                         let mut crow = Row::new().spacing(CARD_GAP).align_y(Center);
                         for card in card_row {
-                            let on_bar = self.markup_layout.items.contains(&card.item);
+                            let on_bar = on_either(card.item);
                             let lifted = dragging_item == Some(card.item);
                             crow = crow.push(setting_card(
                                 self,
@@ -974,118 +876,123 @@ impl PdfWindow {
                 .push(space().height(BODY_BOTTOM_PAD));
 
             let body_padded = container(body).padding([0.0, PAD_X]).width(Fill);
-            let body_view: Element<'_, Message> = if sheet.body_content_height
-                > sheet.body_rect.height + 1.0
-            {
-                super::super::reading_scroll::decorate(
-                    scrollable(body_padded)
+            let body_view: Element<'_, Message> =
+                if sheet.body_content_height > sheet.body_rect.height + 1.0 {
+                    super::super::reading_scroll::decorate(
+                        scrollable(body_padded)
+                            .id("toolbar-catalog")
+                            .height(sheet.body_rect.height)
+                            .width(Fill)
+                            .direction(scrollable::Direction::Vertical(
+                                scrollable::Scrollbar::new()
+                                    .width(3)
+                                    .scroller_width(3)
+                                    .margin(3),
+                            ))
+                            .style(|theme, status| {
+                                let mut st = style::scrollbar(theme, status);
+                                super::super::reading_scroll::transparent(&mut st);
+                                st
+                            })
+                            .on_scroll(|vp| {
+                                Message::Customize(Customize::Scroll(vp.absolute_offset().y))
+                            }),
+                        super::super::reading_scroll::Kind::Menu,
+                    )
+                } else {
+                    container(body_padded)
                         .height(sheet.body_rect.height)
                         .width(Fill)
-                        .direction(scrollable::Direction::Vertical(
-                            scrollable::Scrollbar::new()
-                                .width(3)
-                                .scroller_width(3)
-                                .margin(3),
-                        ))
-                        .style(|theme, status| {
-                            let mut st = style::scrollbar(theme, status);
-                            super::super::reading_scroll::transparent(&mut st);
-                            st
-                        })
-                        .on_scroll(|vp| {
-                            Message::ArrangeMarkup(Change::Scroll(vp.absolute_offset().y))
-                        }),
-                    super::super::reading_scroll::Kind::Menu,
-                )
-            } else {
-                container(body_padded)
-                    .height(sheet.body_rect.height)
-                    .width(Fill)
-                    .clip(true)
-                    .into()
-            };
+                        .clip(true)
+                        .into()
+                };
 
-            let header = sheet_header(
-                removing_item,
-                !fit.hidden.is_empty(),
-                sheet.sheet_rect.width,
-            );
-            let footer = sheet_footer(self.markup_layout != MarkupBar::default());
             let highlight_remove = removing_item.is_some();
-
-            let sheet_card = container(
-                Column::new()
-                    .push(header)
-                    .push(super::super::tips::rule())
-                    .push(body_view)
-                    .push(super::super::tips::rule())
-                    .push(footer),
+            let header = sheet_header(self, state, removing_item, sheet.sheet_rect.width);
+            let footer = sheet_footer(
+                !self.main_standard(state.target) || self.markup_layout != MarkupBar::default(),
+            );
+            let contents = Column::new()
+                .push(header)
+                .push(super::super::tips::rule())
+                .push(body_view)
+                .push(super::super::tips::rule())
+                .push(footer);
+            attached_sheet(
+                top.into(),
+                contents.into(),
+                sheet.sheet_rect.size(),
+                highlight_remove,
             )
-            .width(sheet.sheet_rect.width)
-            .height(sheet.sheet_rect.height)
-            .clip(true)
-            .style(move |theme| {
-                let dark = theme.extended_palette().is_dark;
-                container::Style {
-                    background: Some(bar::menu_fill(theme).into()),
-                    border: iced::Border {
-                        color: if highlight_remove {
-                            bar::accent(theme)
-                        } else {
-                            bar::hairline(theme)
-                        },
-                        width: if highlight_remove { 1.5 } else { 1.0 },
-                        radius: iced::border::Radius {
-                            top_left: 0.0,
-                            top_right: 0.0,
-                            bottom_right: 14.0,
-                            bottom_left: 14.0,
-                        },
-                    },
-                    shadow: Shadow {
-                        color: Color::BLACK.scale_alpha(if dark { 0.45 } else { 0.18 }),
-                        offset: Vector::new(0.0, 10.0),
-                        blur_radius: 30.0,
-                    },
-                    ..Default::default()
-                }
-            });
-
-            let scrim_and_sheet = container(container(sheet_card).width(Fill).align_x(Center))
-                .width(Fill)
-                .height(Fill)
-                .style(|theme| {
-                    let dark = theme.extended_palette().is_dark;
-                    container::Style::default().background(Color::BLACK.scale_alpha(if dark {
-                        0.30
-                    } else {
-                        0.09
-                    }))
-                });
-
-            let input = iced::widget::canvas(Input {
-                fit,
-                sheet,
-                state,
-                count: self.markup_layout.items.len(),
-            })
-            .width(Fill)
-            .height(Fill);
-
-            stack![
-                iced::widget::column![top, scrim_and_sheet]
-                    .width(Fill)
-                    .height(Fill),
-                input,
-            ]
-            .width(Fill)
-            .height(Fill)
-            .into()
         })
         .width(Fill)
         .height(Fill)
         .into()
     }
+}
+
+pub(in crate::pdf::window) fn editor_rect(size: Size) -> Rectangle {
+    let width = (size.width - 2. * SHEET_MARGIN_X).clamp(260., 564.);
+    let height = (size.height - HEIGHT - 8.).clamp(140., 460.);
+    Rectangle::new(
+        Point::new((size.width - width) / 2., HEIGHT),
+        Size::new(width, height),
+    )
+}
+
+fn attached_sheet<'a>(
+    top: Element<'a, Message>,
+    contents: Element<'a, Message>,
+    size: Size,
+    highlight_remove: bool,
+) -> Element<'a, Message> {
+    let sheet_card = container(contents)
+        .width(size.width)
+        .height(size.height)
+        .clip(true)
+        .style(move |theme| {
+            let dark = theme.extended_palette().is_dark;
+            container::Style {
+                background: Some(bar::menu_fill(theme).into()),
+                border: iced::Border {
+                    color: if highlight_remove {
+                        bar::accent(theme)
+                    } else {
+                        bar::hairline(theme)
+                    },
+                    width: if highlight_remove { 1.5 } else { 1.0 },
+                    radius: iced::border::Radius {
+                        top_left: 0.0,
+                        top_right: 0.0,
+                        bottom_right: 14.0,
+                        bottom_left: 14.0,
+                    },
+                },
+                shadow: Shadow {
+                    color: Color::BLACK.scale_alpha(if dark { 0.45 } else { 0.18 }),
+                    offset: Vector::new(0.0, 10.0),
+                    blur_radius: 30.0,
+                },
+                ..Default::default()
+            }
+        });
+
+    let scrim_and_sheet = container(container(sheet_card).width(Fill).align_x(Center))
+        .width(Fill)
+        .height(Fill)
+        .style(|theme| {
+            let dark = theme.extended_palette().is_dark;
+            container::Style::default().background(Color::BLACK.scale_alpha(if dark {
+                0.30
+            } else {
+                0.09
+            }))
+        });
+
+    iced::widget::column![top, scrim_and_sheet]
+        .width(Fill)
+        .height(Fill)
+        .into()
 }
 
 fn section_heading<'a>(label: String) -> Element<'a, Message> {
@@ -1231,28 +1138,35 @@ fn default_set_well<'a>(viewer: &'a PdfViewer, inner_width: f32) -> Element<'a, 
             slot.item, viewer, fit.named, slot.width,
         ));
     }
-    iced::widget::mouse_area(
-        container(row)
-            .width(inner_width)
-            .height(DEFAULT_WELL_H)
-            .padding([0, 8])
-            .align_y(Center)
-            .clip(true)
-            .style(|theme| {
-                let s = Scheme::of(theme);
-                container::Style::default().background(s.tab_well).border(
-                    iced::border::rounded(10.0)
-                        .width(1.0)
-                        .color(bar::hairline(theme)),
-                )
-            }),
+    bar::hover(
+        button(
+            container(row)
+                .width(inner_width)
+                .height(DEFAULT_WELL_H)
+                .padding([0, 8])
+                .align_y(Center)
+                .clip(true),
+        )
+        .padding(0)
+        .style(|theme, status| bar::choice_style(theme, status, false))
+        .on_press(Message::Customize(Customize::ResetStrip)),
+        crate::fl!("toolbar-reset-strip"),
     )
-    .interaction(mouse::Interaction::Grab)
-    .into()
 }
 
-fn sheet_header<'a>(removing: Option<Item>, overflow: bool, width: f32) -> Element<'a, Message> {
-    let title = text(crate::fl!("markup-customize-title"))
+fn sheet_header<'a>(
+    window: &PdfWindow,
+    state: &super::super::Customizing,
+    removing: Option<String>,
+    width: f32,
+) -> Element<'a, Message> {
+    let full = state.target == TargetBar::FullScreen;
+    let title = if full {
+        crate::fl!("toolbar-customize-title-full-screen")
+    } else {
+        crate::fl!("toolbar-customize-title")
+    };
+    let heading = text(title)
         .size(15)
         .font(iced::Font {
             weight: iced::font::Weight::Semibold,
@@ -1261,34 +1175,49 @@ fn sheet_header<'a>(removing: Option<Item>, overflow: bool, width: f32) -> Eleme
         .style(|theme| text::Style {
             color: Some(bar::title(theme)),
         });
-    let (subtitle_text, accent_sub) = if let Some(item) = removing {
-        (
-            crate::fl!("markup-customize-drop-remove", item = capsules::label(item)),
-            true,
-        )
-    } else if overflow && width < 760.0 {
-        (crate::fl!("markup-customize-overflow"), false)
+    let mut top = Row::new().align_y(Center).push(heading);
+    if full && width > 700. {
+        top = top
+            .push(space().width(16.))
+            .push(text(crate::fl!("toolbar-customize-full-screen-hint")).size(11.5))
+            .push(space().width(5.))
+            .push(text(crate::fl!("toolbar-shared-markup")).size(11.5));
+    }
+    let accent = removing.is_some();
+    let tip = if let Some(item) = removing {
+        crate::fl!("markup-customize-drop-remove", item = item)
+    } else if let Some(item) = state.tray_selected {
+        crate::fl!("toolbar-tray-keys", tool = window.tool_name(item))
+    } else if let Some(item) = state.selected {
+        let row = if state.strip_selected {
+            crate::fl!("toolbar-markup-row")
+        } else {
+            crate::fl!("toolbar-main-row")
+        };
+        crate::fl!("toolbar-row-keys", row = row, tool = window.tool_name(item))
+    } else if width > 650. {
+        crate::fl!("toolbar-unified-hint")
     } else {
-        (crate::fl!("markup-customize-hint"), false)
+        crate::fl!("toolbar-unified-hint-short")
     };
-    let subtitle = text(subtitle_text)
-        .size(12)
-        .style(move |theme| text::Style {
-            color: Some(if accent_sub {
-                bar::accent(theme)
-            } else {
-                bar::paper_hint(theme)
-            }),
-        });
-    container(Column::new().spacing(3).push(title).push(subtitle))
+    let subtitle = text(super::super::reading_bar::fit_text(
+        &tip,
+        12.,
+        width - 2. * PAD_X,
+    ))
+    .size(12)
+    .wrapping(text::Wrapping::None)
+    .style(move |theme| text::Style {
+        color: Some(if accent {
+            bar::accent(theme)
+        } else {
+            bar::paper_hint(theme)
+        }),
+    });
+    container(Column::new().spacing(3).push(top).push(subtitle))
         .width(Fill)
         .height(HEADER_H)
-        .padding(iced::Padding {
-            top: 12.0,
-            right: PAD_X,
-            bottom: 10.0,
-            left: PAD_X,
-        })
+        .padding([0., PAD_X])
         .align_y(Center)
         .into()
 }
@@ -1301,7 +1230,7 @@ fn sheet_footer<'a>(can_reset: bool) -> Element<'a, Message> {
     )
     .height(28)
     .padding([0, 12])
-    .on_press_maybe(can_reset.then_some(Message::ArrangeMarkup(Change::Reset)))
+    .on_press_maybe(can_reset.then_some(Message::Customize(Customize::Reset)))
     .style(move |theme, status| {
         let s = Scheme::of(theme);
         if !can_reset {
@@ -1340,7 +1269,7 @@ fn sheet_footer<'a>(can_reset: bool) -> Element<'a, Message> {
     )
     .height(28)
     .padding([0, 18])
-    .on_press(Message::ArrangeMarkup(Change::Done))
+    .on_press(Message::Customize(Customize::Done))
     .style(|theme, status| button::Style {
         background: Some(bar::cta_fill(theme, status).into()),
         text_color: bar::cta_ink(theme),
@@ -1351,6 +1280,11 @@ fn sheet_footer<'a>(can_reset: bool) -> Element<'a, Message> {
         Row::new()
             .align_y(Center)
             .push(reset)
+            .push(space().width(8.))
+            .push(bar::hover(
+                favorites::small_button(crate::fl!("toolbar-new-favorite"), FavoriteEvent::New),
+                crate::fl!("toolbar-favorite-keys"),
+            ))
             .push(space::horizontal())
             .push(done),
     )
@@ -1359,201 +1293,6 @@ fn sheet_footer<'a>(can_reset: bool) -> Element<'a, Message> {
     .padding([0.0, PAD_X])
     .align_y(Center)
     .into()
-}
-
-struct Input<'a> {
-    fit: Fit,
-    sheet: SheetLayout,
-    state: &'a Arranging,
-    count: usize,
-}
-
-impl canvas::Program<Message> for Input<'_> {
-    type State = bool;
-
-    fn update(
-        &self,
-        held: &mut bool,
-        event: &iced::Event,
-        bounds: Rectangle,
-        cursor: mouse::Cursor,
-    ) -> Option<canvas::Action<Message>> {
-        use iced::Event::Mouse;
-        let origin = Vector::new(bounds.x, bounds.y);
-        let size = bounds.size();
-        let pos = cursor.position().map(|pos| pos - origin);
-        let change = match event {
-            Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                let pos = pos?;
-                // Let Reset / Done footer buttons receive clicks directly.
-                if self.sheet.in_footer(pos) {
-                    return None;
-                }
-                // Clicking the page scrim outside the sheet closes the sheet.
-                if pos.y >= HEIGHT && !self.sheet.sheet_rect.contains(pos) {
-                    return Some(
-                        canvas::Action::publish(Message::ArrangeMarkup(Change::Done)).and_capture(),
-                    );
-                }
-                if bar_hit(&self.fit, pos).is_none()
-                    && self.sheet.hit_card(pos).is_none()
-                    && self.sheet.hit_default_well(pos).is_none()
-                {
-                    return (cursor.is_over(bounds) && pos.y < HEIGHT)
-                        .then(canvas::Action::capture);
-                }
-                *held = true;
-                Change::Press { pos, size }
-            }
-            Mouse(mouse::Event::CursorMoved { position }) if *held && self.state.drag.is_some() => {
-                Change::Move {
-                    pos: *position - origin,
-                    size,
-                }
-            }
-            Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if *held => {
-                *held = false;
-                Change::Release {
-                    pos: pos.unwrap_or(Point::new(-1.0, -1.0)),
-                    size,
-                }
-            }
-            _ => return None,
-        };
-        Some(canvas::Action::publish(Message::ArrangeMarkup(change)).and_capture())
-    }
-
-    fn draw(
-        &self,
-        _: &bool,
-        renderer: &Renderer,
-        theme: &Theme,
-        bounds: Rectangle,
-        _: mouse::Cursor,
-    ) -> Vec<Geometry> {
-        let Some(drag) = self.state.drag.filter(|drag| drag.started) else {
-            return Vec::new();
-        };
-        let mut frame = Frame::new(renderer, bounds.size());
-        let accent = bar::accent(theme);
-        let dragging_item = match drag.source {
-            DragSource::Item { item, .. } => Some(item),
-            DragSource::DefaultSet => None,
-        };
-        let (target, magnetic_span) = magnetic_target(
-            &self.fit,
-            &self.sheet,
-            bounds.width,
-            drag.position,
-            self.count,
-            dragging_item,
-        );
-        if let Some(Target::Gap(index)) = target {
-            // Live drop-zone ring around the 40 pt markup strip
-            let drop_zone = Path::rounded_rectangle(
-                Point::new(3.0, 3.0),
-                Size::new((bounds.width - 6.0).max(20.0), HEIGHT - 6.0),
-                10.0.into(),
-            );
-            frame.stroke(
-                &drop_zone,
-                Stroke::default()
-                    .with_color(accent.scale_alpha(0.75))
-                    .with_width(1.5),
-            );
-            // Magnetic combine highlight around the parent tool capsule when
-            // dragging one of its settings into its magnetic snap zone.
-            if let Some((left, right)) = magnetic_span {
-                let magnet = Path::rounded_rectangle(
-                    Point::new((left - 3.0).max(4.0), 4.0),
-                    Size::new((right - left + 6.0).max(24.0), HEIGHT - 8.0),
-                    10.0.into(),
-                );
-                frame.fill(&magnet, accent.scale_alpha(0.14));
-                frame.stroke(
-                    &magnet,
-                    Stroke::default().with_color(accent).with_width(2.0),
-                );
-            }
-            if matches!(drag.source, DragSource::Item { .. }) {
-                let x = self
-                    .fit
-                    .slots
-                    .iter()
-                    .find(|slot| slot.index == index)
-                    .map_or_else(
-                        || {
-                            self.fit
-                                .slots
-                                .last()
-                                .map_or(START, |slot| slot.x + slot.width + 2.0)
-                        },
-                        |slot| slot.x - 1.0,
-                    );
-                frame.stroke(
-                    &Path::line(Point::new(x, 6.0), Point::new(x, HEIGHT - 6.0)),
-                    Stroke::default()
-                        .with_color(accent)
-                        .with_width(2.0)
-                        .with_line_cap(canvas::LineCap::Round),
-                );
-                frame.fill(&Path::circle(Point::new(x, 6.0), 2.5), accent);
-                frame.fill(&Path::circle(Point::new(x, HEIGHT - 6.0), 2.5), accent);
-            }
-        }
-
-        let ghost_w = drag.ghost_width.clamp(72.0, 220.0);
-        let ghost_h = 30.0;
-        let top_left = drag.position - Vector::new(ghost_w / 2.0, ghost_h / 2.0);
-        // Subtle drop shadow halo
-        let shadow = Path::rounded_rectangle(
-            top_left + Vector::new(0.0, 4.0),
-            Size::new(ghost_w, ghost_h),
-            9.0.into(),
-        );
-        frame.fill(
-            &shadow,
-            Color::BLACK.scale_alpha(if theme.extended_palette().is_dark {
-                0.35
-            } else {
-                0.14
-            }),
-        );
-        let ghost = Path::rounded_rectangle(top_left, Size::new(ghost_w, ghost_h), 8.0.into());
-        frame.fill(&ghost, bar::menu_fill(theme).scale_alpha(0.96));
-        frame.stroke(&ghost, Stroke::default().with_color(accent).with_width(1.5));
-        let label = match drag.source {
-            DragSource::Item { item, .. } => capsules::label(item),
-            DragSource::DefaultSet => crate::fl!("toolbar-reset"),
-        };
-        frame.fill_text(canvas::Text {
-            content: label,
-            position: drag.position,
-            color: bar::title(theme),
-            size: iced::Pixels(12.0),
-            align_x: iced::alignment::Horizontal::Center.into(),
-            align_y: iced::alignment::Vertical::Center,
-            ..Default::default()
-        });
-        vec![frame.into_geometry()]
-    }
-
-    fn mouse_interaction(
-        &self,
-        _: &bool,
-        _bounds: Rectangle,
-        _cursor: mouse::Cursor,
-    ) -> mouse::Interaction {
-        // Only return a non-None interaction while actively dragging so Iced's
-        // `Stack` does not levitate the cursor and block wheel scrolling over
-        // the sheet's scrollable cards underneath. Individual cards supply the
-        // `Grab` hover cursor via `mouse_area`.
-        if self.state.drag.is_some() {
-            mouse::Interaction::Grabbing
-        } else {
-            mouse::Interaction::None
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1589,18 +1328,21 @@ mod tests {
     fn adding_a_setting_docks_it_but_dragging_can_undock_it() {
         let layout = MarkupBar::default();
         let item = Item::PenColor;
-        let docked = dropped(&layout, item, Target::Gap(click_destination(&layout, item)));
+        let docked = dropped(&layout, item, Some(click_destination(&layout, item)));
         assert_eq!(docked.items[1], item);
-        let undocked = dropped(&docked, item, Target::Gap(docked.items.len()));
+        let undocked = dropped(&docked, item, Some(docked.items.len()));
         assert_eq!(undocked.items.last(), Some(&item));
-        assert_eq!(dropped(&undocked, item, Target::Sheet), layout);
+        assert_eq!(dropped(&undocked, item, None), layout);
     }
 
     #[test]
     fn sheet_flow_keeps_every_tool_and_setting_inside_bounds_and_hittable() {
         for width in [420.0, 640.0, 950.0, 1400.0] {
-            let sheet = SheetLayout::compute(Size::new(width, 900.0), 0.0);
-            assert_eq!(sheet.cards.len(), Item::TOOLS.len() + Item::SETTINGS.len());
+            let sheet = SheetLayout::compute(Size::new(width, 900.0), 0.0, TargetBar::Window, &[]);
+            assert_eq!(
+                sheet.cards.len(),
+                Item::TOOLS.len() + Item::SETTINGS.len() + Action::ALL.len()
+            );
             for card in &sheet.cards {
                 let r = sheet.screen_rect(card.rect);
                 assert!(

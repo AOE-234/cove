@@ -17,6 +17,11 @@ pub struct Image<T = ()> {
 pub type DisplayListImage<'a> = Image<&'a DisplayList>;
 
 impl<T> Image<T> {
+    /// Compare retained references to a draw resource, including its mask.
+    pub fn same_resource(&self, other: &Self) -> bool {
+        self.inner == other.inner
+    }
+
     pub(crate) unsafe fn from_raw(image: *mut fz_image) -> Self {
         Self {
             inner: image,
@@ -76,6 +81,15 @@ impl<T> Image<T> {
             .map(|inner| unsafe { Pixmap::from_raw(inner) })
     }
 
+    /// Color keys and JPEG 2000 can supply alpha in the actual samples
+    /// instead of the separate mask drawn by the PDF interpreter.
+    pub fn may_have_alpha(&self) -> bool {
+        unsafe {
+            (*self.inner).use_colorkey() != 0
+                || fz_compressed_image_type(context(), self.inner) == FZ_IMAGE_JPX as i32
+        }
+    }
+
     pub fn interpolate(&self) -> bool {
         unsafe { (*self.inner).interpolate() > 0 }
     }
@@ -98,6 +112,17 @@ impl<T> Image<T> {
 }
 
 impl Image {
+    /// Build a PDF-style draw with an optional separate soft mask. The
+    /// planes stay independent so faint ink is never premultiplied.
+    pub fn from_samples(pixmap: &Pixmap, mask: Option<&Pixmap>) -> Result<Self, Error> {
+        if mask.is_some_and(|m| m.n() != 1 || !m.alpha()) || pixmap.alpha() || pixmap.n() != 3 {
+            return Err(Error::InvalidArgument("Invalid soft mask planes".into()));
+        }
+        let plane = mask.map_or(std::ptr::null_mut(), |m| m.inner);
+        unsafe { ffi_try!(mupdf_new_sampled_image(context(), pixmap.inner, plane)) }
+            .map(|inner| unsafe { Self::from_raw(inner) })
+    }
+
     pub fn from_pixmap(pixmap: &Pixmap) -> Result<Self, Error> {
         unsafe { ffi_try!(mupdf_new_image_from_pixmap(context(), pixmap.inner)) }
             .map(|inner| unsafe { Self::from_raw(inner) })

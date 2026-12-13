@@ -215,7 +215,7 @@ declare_class!(
             // TODO: center the cursor if the window had mouse grab when it
             // lost focus
             // Re-apply hidden cursor when returning to a window whose active
-            // tool (e.g. Laser Pointer) hides the system pointer.
+            // tool (e.g. Laser Pointer) hides the system pointer (Wish #128).
             if !self.view().cursor_visible() {
                 self.window().invalidateCursorRectsForView(&self.view());
             }
@@ -1210,11 +1210,7 @@ impl WindowDelegate {
             let point = view.convertPoint_fromView(mouse, None);
             let size = view.bounds().size;
             if (0.0..=size.width).contains(&point.x) && (0.0..=size.height).contains(&point.y) {
-                if view.cursor_visible() {
-                    unsafe { view.cursor_icon().set() };
-                } else {
-                    unsafe { super::cursor::invisible_cursor().set() };
-                }
+                unsafe { view.effective_cursor().set() };
             }
         }
     }

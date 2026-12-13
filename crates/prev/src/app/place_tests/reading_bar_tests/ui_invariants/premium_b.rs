@@ -39,7 +39,7 @@ fn has_step_arrows(app: &mut App) -> bool {
 }
 
 /// Item 1: a PDF search with a query always says what happened: "Searching…",
-/// "No matches" or "1 of N", in 12 pt. It says so
+/// "No matches" or "1 of N", in 12 pt. Since the 8c15d49a check it says so
 /// in the field beside the typed word, as it already did with tabs or the
 /// Mark up row, rather than in a small box hanging under the field. With no
 /// matches the arrows are gone, Clear stays, and the page stays put.
@@ -86,8 +86,8 @@ fn ui_invariant_pdf_find_always_shows_its_status() {
         "a search with no matches leaves the page where it was"
     );
 
-    // Matches (from page 4, the nearest forward page containing "1"
-    // is page 10, which is match 2 of 4; step arrows show at 1000 pt).
+    // Matches (wish #212: from page 4, the nearest forward page containing "1"
+    // is page 10, which is match 2 of 4; wish #211: step arrows show already at 1000 pt).
     search_pdf(&mut pdf, "1");
     finish(&mut pdf);
     let total = pdf.pdf().viewer().unwrap().search.matches.len();
@@ -334,18 +334,19 @@ fn ui_invariant_notes_sidebar_keeps_delete_all_in_markup_actions() {
 
 /// The Background choices a picture window's More menu lists, top to bottom.
 fn background_menu(app: &mut App) -> Vec<String> {
+    toolbar_click_label(app, "Canvas Backdrop");
     let labels = laid_out_labels(app);
     let heading = labels
         .iter()
-        .find(|(t, _)| t == "Background")
+        .find(|(t, _)| t == "Canvas Backdrop")
         .map(|(_, r)| *r)
-        .expect("a \"Background\" heading in More");
+        .expect("a Canvas Backdrop heading in More");
     let mut names: Vec<(String, Rectangle)> = labels
         .into_iter()
         .filter(|(t, r)| {
             ["Warm", "White", "Dark", "Checkerboard", "Light", "Check"].contains(&t.as_str())
-                && r.y > heading.y
-                && r.y < heading.y + 160.
+                && r.x + r.width < heading.x
+                && (r.y - heading.y).abs() < 160.
         })
         .collect();
     names.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));

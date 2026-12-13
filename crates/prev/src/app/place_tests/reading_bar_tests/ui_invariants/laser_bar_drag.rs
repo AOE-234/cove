@@ -1,6 +1,7 @@
-//! Dragging a scroll bar with the Laser on never draws with the Laser.
+//! Grabbing the scroll bar with Laser active must leave the cursor visible
+//! throughout the drag.
 //!
-//! What happened before this fix: a page bar (PDF, Markdown) widens when the
+//! What happened on d5089da: a page bar (PDF, Markdown) widens when the
 //! pointer comes within 22 points of the window's edge, but takes hold only
 //! within 14. A press in the 8 points between, just left of the widened
 //! thumb, went to the Laser layer. It drew nothing for the press itself, but
@@ -62,7 +63,7 @@ fn scroller_at(app: &mut App, x: f32) -> (Rectangle, Rectangle, Vector) {
 /// the page, and lets go. At every step the Laser draws nothing, and while
 /// the button is down the pointer is the arrow. A press 18 points in, on a
 /// page bar's widened strip but left of where it takes hold, holds nothing
-/// and scrolls nothing, as without the Laser, but is the bar's
+/// and scrolls nothing, as without the Laser (wish #136), but is the bar's
 /// all the same: the Laser stays out of it. Then the Laser draws on the page again. Returns how
 /// far the scroller starting at `x` moved, along `step`'s main direction.
 fn drag_from_bar(
@@ -142,7 +143,7 @@ fn down_then_off(app: &mut App, name: &str, x: f32, page: iced::Point, press: ic
 }
 
 #[test]
-fn ui_invariant_a_drag_from_the_pdf_scroll_bar_never_draws_with_the_laser() {
+fn ui_invariant_wish_151_a_drag_from_the_pdf_scroll_bar_never_draws_with_the_laser() {
     ui::motion::set_reduced(false);
     load_ui_fonts();
     for (press_in, holds) in [(18., false), (8., true)] {
@@ -165,7 +166,7 @@ fn ui_invariant_a_drag_from_the_pdf_scroll_bar_never_draws_with_the_laser() {
 }
 
 #[test]
-fn ui_invariant_a_drag_from_the_markdown_scroll_bar_never_draws_with_the_laser() {
+fn ui_invariant_wish_151_a_drag_from_the_markdown_scroll_bar_never_draws_with_the_laser() {
     ui::motion::set_reduced(false);
     load_ui_fonts();
     for (press_in, holds) in [(18., false), (8., true)] {
@@ -191,7 +192,7 @@ fn ui_invariant_a_drag_from_the_markdown_scroll_bar_never_draws_with_the_laser()
 }
 
 #[test]
-fn ui_invariant_a_drag_from_the_photo_and_svg_scroll_bars_never_draws_with_the_laser() {
+fn ui_invariant_wish_151_a_drag_from_the_photo_and_svg_scroll_bars_never_draws_with_the_laser() {
     ui::motion::set_reduced(false);
     load_ui_fonts();
     for name in ["Large photo.png", "Large diagram.svg"] {
@@ -207,8 +208,18 @@ fn ui_invariant_a_drag_from_the_photo_and_svg_scroll_bars_never_draws_with_the_l
         app.frame(TITLE_BAR, Size::new(1100., 700.), false);
         app.shortcut(Action::ActualSize);
         app.shortcut(Action::LaserPointer);
-        let (b, c, _) = scroller_at(&mut app, 0.);
-        assert!(c.height > b.height && c.width > b.width, "{name} scrolls both ways");
+        let (b, c, offset) = scroller_at(&mut app, 0.);
+        assert!(
+            c.height > b.height && c.width > b.width,
+            "{name} scrolls both ways"
+        );
+        // Actual Size keeps the image center in view, so both thumbs
+        // start halfway along their tracks. Grab each thumb at its center.
+        let center = Vector::new((c.width - b.width) / 2., (c.height - b.height) / 2.);
+        assert!(
+            (offset.x - center.x).abs() < 2. && (offset.y - center.y).abs() < 2.,
+            "{name} Actual Size moved the picture: {offset:?} vs {center:?}"
+        );
         let (right, bottom) = (b.x + b.width, b.y + b.height);
         let page = iced::Point::new(b.center_x(), b.center_y());
         // The right bar: down it, then off to the left.
@@ -217,7 +228,7 @@ fn ui_invariant_a_drag_from_the_photo_and_svg_scroll_bars_never_draws_with_the_l
             &format!("{name}, right bar"),
             b.x,
             page,
-            iced::Point::new(right - 5., b.y + 60.),
+            iced::Point::new(right - 5., b.center_y()),
         );
         assert!(moved > 100., "{name}: dragging the right bar scrolled {moved} points");
         // The bottom bar: along it, then up off it.
@@ -226,10 +237,98 @@ fn ui_invariant_a_drag_from_the_photo_and_svg_scroll_bars_never_draws_with_the_l
             &format!("{name}, bottom bar"),
             b.x,
             page,
-            iced::Point::new(b.x + 60., bottom - 5.),
+            iced::Point::new(b.center_x(), bottom - 5.),
             Vector::new(40., -4.),
             8,
         );
-        assert!(moved.abs() > 40., "{name}: dragging the bottom bar moved it {moved} points");
+        assert!(
+            moved > 100.,
+            "{name}: dragging the bottom bar moved it {moved} points"
+        );
+    }
+}
+
+#[test]
+fn ui_invariant_225_laser_follows_both_pdf_pages_and_leaves_split_controls_alone() {
+    use iced::Point;
+    use mouse::Interaction::{Hidden, Idle, Pointer, ResizingHorizontally};
+    ui::motion::set_reduced(true);
+    load_ui_fonts();
+    for paired in [true, false] {
+        let mut app = fixture(1100.);
+        if paired {
+            super::paired_pdfs::add(&mut app, "Other.pdf", &[(530, 690); 8]);
+            app.shortcut(Action::CompareTabs);
+        } else {
+            show_again(&mut app);
+        }
+        finish(&mut app);
+        app.shortcut(Action::LaserPointer);
+        let doc = app.doc();
+        let pdf = app.prev.pdf_mut(doc).unwrap();
+        pdf.set_laser_prefs(pdf.laser_color(), false, true, pdf.laser_duration(), pdf.laser_size());
+        let left = scroller_at(&mut app, 0.).0;
+        let right = scroller_at(&mut app, 560.).0;
+        assert!(left.x + left.width < right.x);
+        let divider = Point::new((left.x + left.width + right.x) / 2., left.center_y());
+        let point = |app: &mut App, position| {
+            batch(app, position, vec![CursorMoved { position }]);
+            reading_cursor(app)
+        };
+        assert_eq!(laser_red(&mut app), 0);
+        for pane in [left, right] {
+            let page = pane.center();
+            assert_eq!(point(&mut app, page), Hidden, "paired={paired} {pane:?}");
+            assert!(laser_red(&mut app) > 100);
+            assert_eq!(point(&mut app, divider), ResizingHorizontally);
+            assert_eq!(laser_red(&mut app), 0);
+            let bar = Point::new(pane.x + pane.width - 6., pane.y + 20.);
+            assert_eq!(point(&mut app, bar), Idle);
+            batch(&mut app, bar, vec![ButtonPressed(mouse::Button::Left)]);
+            assert_eq!(point(&mut app, page), Idle);
+            batch(&mut app, page, vec![ButtonReleased(mouse::Button::Left)]);
+            assert_eq!(point(&mut app, page), Hidden);
+            batch(&mut app, page, vec![ButtonPressed(mouse::Button::Left), ButtonReleased(mouse::Button::Left)]);
+            batch(&mut app, page, vec![mouse::Event::WheelScrolled {
+                delta: mouse::ScrollDelta::Pixels { x: 0., y: -60. },
+            }]);
+            assert_eq!(app.doc(), doc);
+            assert_eq!(reading_cursor(&mut app), Hidden);
+            app.deliver(vec![Message::Pdf(doc, P::Overflow(Some(pdf_window::Bar::Main)))]);
+            app.settle(vec![]);
+            assert_ne!(reading_cursor(&mut app), Hidden);
+            app.shortcut(Action::Escape);
+            assert_eq!(point(&mut app, page), Hidden);
+            assert_ne!(point(&mut app, Point::new(100., 22.)), Hidden);
+            if paired {
+                assert_ne!(point(&mut app, Point::new(page.x, pane.y - 15.)), Hidden);
+            }
+        }
+        batch(&mut app, divider, vec![ButtonPressed(mouse::Button::Left)]);
+        let moved = divider + Vector::new(50., 0.);
+        batch(&mut app, moved, vec![CursorMoved { position: moved }]);
+        batch(&mut app, moved, vec![ButtonReleased(mouse::Button::Left)]);
+        assert!(scroller_at(&mut app, 0.).0.width > left.width + 30.);
+        assert_eq!(point(&mut app, left.center()), Hidden);
+        if !paired {
+            let close = Point::new(right.x + right.width - 30., right.y + 23.);
+            assert_eq!(point(&mut app, close), Pointer);
+            batch(&mut app, close, vec![ButtonPressed(mouse::Button::Left), ButtonReleased(mouse::Button::Left)]);
+            assert!(!app.pdf().split_view_active());
+        }
+    }
+}
+
+#[test]
+fn ui_invariant_225_empty_split_has_no_laser() {
+    load_ui_fonts();
+    let mut app = fixture(1100.);
+    app.shortcut(Action::ToggleSplitView);
+    app.shortcut(Action::LaserPointer);
+    let plus = label_bounds(&mut app, "+").unwrap().center();
+    for (position, hidden) in [(iced::Point::new(240., 350.), true), (plus, false), (iced::Point::new(720., 250.), false)] {
+        batch(&mut app, position, vec![CursorMoved { position }]);
+        assert_eq!(reading_cursor(&mut app) == mouse::Interaction::Hidden, hidden);
+        assert_eq!(laser_red(&mut app) > 100, hidden);
     }
 }

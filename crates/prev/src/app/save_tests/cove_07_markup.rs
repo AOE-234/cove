@@ -31,7 +31,7 @@ fn fixture_with_content(annotations: &[&str], content: &[u8]) -> (tempfile::Temp
         .join(" ");
     // The font is its own numbered object, written after the annotations so
     // their numbers (5, 6, ...) stay as the tests expect. An inline font here
-    // let MuPDF crash the test program now and then: it frees a
+    // let MuPDF crash the test program now and then (problem 71): it frees a
     // closing document's object table before taking that document's inline
     // fonts out of its shared font cache, and a parallel test drawing the
     // same fixture compares against them in that gap. Fonts as numbered
@@ -577,3 +577,5 @@ fn share_customizer_opens_inline_and_persists_order_and_hidden() {
     driver.send(Message::CloseShareCustomizer(id));
     assert!(!driver.prev.windows[&id].share_customizer_open);
 }
+
+mod favorite_safety;

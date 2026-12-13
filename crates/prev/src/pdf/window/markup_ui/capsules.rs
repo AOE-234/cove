@@ -8,11 +8,13 @@ use super::marking_row::Mark;
 use super::options::{self, Glyph, choice, setting};
 use super::{ColorPalette, palette, *};
 
-pub(super) fn label(item: Item) -> String {
+pub(in crate::pdf::window) fn label(item: Item) -> String {
     if let Some(mark) = Mark::from_item(item) {
         return mark.label();
     }
     match item {
+        Item::Reading(_) => super::super::reading_bar::customize::Item::from_strip(item).label(),
+        Item::Favorite(_) => crate::fl!("toolbar-favorites"),
         Item::PenColor => crate::fl!("markup-pin-pen-color"),
         Item::PenThickness => crate::fl!("markup-pin-pen-thickness"),
         Item::EraserMode => crate::fl!("markup-pin-eraser-mode"),
@@ -33,6 +35,9 @@ pub(super) fn has_split(_item: Item) -> bool {
 }
 
 pub(super) fn tool_pill_width(item: Item, named: bool) -> f32 {
+    if matches!(item, Item::Favorite(_)) {
+        return if named { 124. } else { 40. };
+    }
     if named {
         (34.0 + ui::font::measure(&label(item), Type::LabelSmall)).ceil()
     } else {
@@ -155,14 +160,20 @@ pub(super) fn capsule<'a>(
     compact: bool,
     docked: bool,
     overflow: bool,
+    main: bool,
 ) -> Element<'a, Message> {
     let owner = Mark::from_item(item.parent().unwrap()).unwrap();
     let menu = owner.options().unwrap();
     let active = owner.active(viewer);
     let open = window.menu == Some(menu)
         && window.markup_option_anchor == Some(item)
-        && window.markup_option_in_more == overflow;
-    let toggle = Message::MarkupOption(item, menu, overflow);
+        && window.markup_option_in_more == overflow
+        && window.main_markup_anchor == main;
+    let toggle = if main {
+        Message::MainMarkupOption(item, menu, overflow)
+    } else {
+        Message::MarkupOption(item, menu, overflow)
+    };
     let mut values = Row::new().align_y(Center).spacing(2);
     let tools = viewer.edit.tools;
     let is_color = color_choices(window, item, viewer);
@@ -403,12 +414,11 @@ pub(super) fn capsule<'a>(
         .align_y(Center)
         .style(move |theme| outline(theme, 8.0, !docked));
     if has_popover {
-        ui::popover::popover(
+        super::marking_row::attached_tool(
             face,
             open.then(|| options::popover(window, menu, &viewer.edit)),
-            Message::Menu(None),
+            overflow,
         )
-        .into()
     } else {
         face.into()
     }
@@ -684,7 +694,7 @@ pub(super) fn setting_face(
 
 /// Face rendered inside each customizing-strip slot so tools keep their clean
 /// arrowless look and docked settings fuse smoothly beside their parent tool.
-pub(super) fn strip_preview(
+pub(in crate::pdf::window) fn strip_preview(
     window: &PdfWindow,
     item: Item,
     viewer: &PdfViewer,
@@ -693,6 +703,24 @@ pub(super) fn strip_preview(
     docked: bool,
     slot_width: f32,
 ) -> Element<'static, Message> {
+    if let Item::Favorite(id) = item {
+        return window.favorite_face(id, named, slot_width);
+    }
+    if let Item::Reading(_) = item {
+        let tool = super::super::reading_bar::customize::Item::from_strip(item);
+        let mut face = Row::new()
+            .align_y(Center)
+            .spacing(4)
+            .push(tool.glyph().image());
+        if named {
+            face = face.push(text(tool.label()).size(11.).wrapping(text::Wrapping::None));
+        }
+        return container(face)
+            .center_x(slot_width)
+            .center_y(30.)
+            .style(|theme| container::Style::default().color(bar::ink(theme)))
+            .into();
+    }
     if item.parent().is_some() {
         setting_face(window, viewer, item, compact, docked)
     } else {

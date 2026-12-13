@@ -53,7 +53,11 @@ impl RichKey {
 
 #[derive(Debug, Clone)]
 pub enum RichOutput {
-    Ready { picture: Picture, height: f32 },
+    Ready {
+        picture: Picture,
+        height: f32,
+        labels: Option<std::sync::Arc<prev_image::svg::DiagramText>>,
+    },
     Failed(String),
 }
 
@@ -142,7 +146,7 @@ fn render_mermaid(source: &str, dark: bool) -> RichOutput {
         Ok(svg) => svg,
         Err(err) => return RichOutput::Failed(friendly_mermaid_error(&err.to_string())),
     };
-    rasterize_generated_svg(&svg_text, 2.5)
+    rasterize_generated_svg(&svg_text, RichKind::Mermaid)
 }
 
 fn render_math(source: &str, dark: bool, font_size: u8) -> RichOutput {
@@ -174,7 +178,7 @@ fn render_math(source: &str, dark: bool, font_size: u8) -> RichOutput {
         Ok(svg) => svg,
         Err(err) => return RichOutput::Failed(concise_error(&err.to_string())),
     };
-    rasterize_generated_svg(&svg_text, 2.0)
+    rasterize_generated_svg(&svg_text, RichKind::Math)
 }
 
 fn stix_math_font() -> Result<&'static MathFont, &'static String> {
@@ -183,7 +187,7 @@ fn stix_math_font() -> Result<&'static MathFont, &'static String> {
         .as_ref()
 }
 
-fn rasterize_generated_svg(svg_text: &str, preferred_scale: f32) -> RichOutput {
+fn rasterize_generated_svg(svg_text: &str, kind: RichKind) -> RichOutput {
     let svg = match prev_image::svg::Svg::parse_generated(svg_text.as_bytes()) {
         Ok(svg) => svg,
         Err(err) => return RichOutput::Failed(concise_error(&err.to_string())),
@@ -192,7 +196,10 @@ fn rasterize_generated_svg(svg_text: &str, preferred_scale: f32) -> RichOutput {
     if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
         return RichOutput::Failed("Rendered image has zero size".to_owned());
     }
-    let mut scale = preferred_scale;
+    let mut scale = match kind {
+        RichKind::Mermaid => 2.5,
+        RichKind::Math => 2.0,
+    };
     let max_dim = w.max(h);
     if max_dim * scale > MAX_RENDER_SIDE {
         scale = (MAX_RENDER_SIDE / max_dim).min(scale);
@@ -212,6 +219,10 @@ fn rasterize_generated_svg(svg_text: &str, preferred_scale: f32) -> RichOutput {
             handle: Handle::from_rgba(frame.width, frame.height, frame.pixels),
         },
         height: h,
+        labels: (kind == RichKind::Mermaid)
+            .then(|| svg.diagram_text())
+            .filter(|text| !text.lines.is_empty())
+            .map(std::sync::Arc::new),
     }
 }
 
@@ -324,7 +335,7 @@ mod tests {
         for dark in [false, true] {
             let out = render_rich(&RichKey::mermaid(flowchart, dark));
             match out {
-                RichOutput::Ready { picture, height } => {
+                RichOutput::Ready { picture, height, .. } => {
                     assert!(picture.width > 50.0, "expected diagram width");
                     assert!(height > 20.0, "expected diagram height");
                 }
@@ -334,7 +345,7 @@ mod tests {
 
         let seq = "sequenceDiagram\n  Reader->>Cove: Open notes.md\n  Cove-->>Reader: Crisp diagram";
         match render_rich(&RichKey::mermaid(seq, false)) {
-            RichOutput::Ready { picture, height } => {
+            RichOutput::Ready { picture, height, .. } => {
                 assert!(picture.width > 50.0);
                 assert!(height > 20.0);
             }
@@ -346,6 +357,32 @@ mod tests {
     fn broken_mermaid_returns_clean_error_instead_of_panicking() {
         let out = render_rich(&RichKey::mermaid("not_a_diagram ??? !!! {{{", false));
         assert!(matches!(out, RichOutput::Failed(_)), "{out:?}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mermaid_carets_follow_the_rendered_glyphs_in_both_themes() {
+        for dark in [false, true] {
+            for (source, expected) in [
+                ("flowchart LR\n A[Café intake] --> B[Filtered office]", "Café intake"),
+                ("sequenceDiagram\n Gauge->>River: Send measurement", "measurement"),
+            ] {
+                let RichOutput::Ready { labels: Some(labels), .. } =
+                    render_rich(&RichKey::mermaid(source, dark))
+                else {
+                    panic!("missing selectable diagram text for {source}");
+                };
+                assert!(labels.text.contains(expected), "{labels:?}");
+                for line in &labels.lines {
+                    assert!(line.top >= 0. && line.bottom <= 1. && line.top < line.bottom);
+                    for pair in line.stops.windows(2) {
+                        let [(x, a), (next_x, b)] = [pair[0], pair[1]];
+                        assert!((0.0..=1.0).contains(&x) && x < next_x && next_x <= 1.);
+                        assert!(!labels.text[a..b].is_empty());
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -360,7 +397,7 @@ mod tests {
             for dark in [false, true] {
                 let out = render_rich(&RichKey::math(expr, dark, 16));
                 match out {
-                    RichOutput::Ready { picture, height } => {
+                    RichOutput::Ready { picture, height, .. } => {
                         assert!(picture.width > 10.0, "expr={expr}");
                         assert!(height > 8.0, "expr={expr}");
                     }

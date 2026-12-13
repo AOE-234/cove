@@ -81,7 +81,7 @@ fn finish(app: &mut App) {
         }
         // Only a true hang fails here: under a full suite's load a
         // document has taken over 40 s to finish drawing and searching
-        // (under heavy CI load), and passed alone in about 13 s.
+        // (8 Dec on GitHub, 11 Dec here), and passed alone in about 13 s.
         assert!(
             start.elapsed() < Duration::from_secs(120),
             "fixture never settled within 120 s"
@@ -90,7 +90,7 @@ fn finish(app: &mut App) {
     }
 }
 
-/// These checks' sample pages hold only a page number, so with
+/// Wish 205: these checks' sample pages hold only a page number, so with
 /// Live Text on Find would go on to read their pictures, and every check
 /// that waits for Find to settle would wait for the Mac's text recognition
 /// (and could time out on a busy Mac). The moment a search finishes, no
@@ -313,6 +313,7 @@ fn reading_menu_and_marking_strip_deliver_their_named_commands() {
             );
         }};
     }
+    toolbar_click_label(&mut app, "Page Layout");
     pick!(
         prev::fl!("reading-one-page"),
         P::ModeSelected(pdf_window::ModeChoice(ViewMode::Continuous))
@@ -331,12 +332,15 @@ fn reading_menu_and_marking_strip_deliver_their_named_commands() {
     );
     assert!(label_bounds(&mut app, &prev::fl!("reading-built-in-assistant")).is_none());
     assert!(label_bounds(&mut app, &prev::fl!("reading-other-toolbars")).is_none());
+    toolbar_click_label(&mut app, "Page Layout");
     pick!(prev::fl!("reading-tips"), P::Tips(true));
     pick!(prev::fl!("pdf-undo"), P::ReadingShortcut(Action::Undo));
+    toolbar_click_label(&mut app, "Page Tools");
     pick!(
         prev::fl!("pdf-rotate-left"),
         P::PageAction(PageAction::RotateLeft)
     );
+    toolbar_click_label(&mut app, "Page Tools");
     pick!(
         prev::fl!("reading-bookmark"),
         P::ReadingShortcut(Action::ToggleBookmark)
@@ -373,7 +377,7 @@ fn reading_menu_and_marking_strip_deliver_their_named_commands() {
         prev::fl!("markup-tool-redact"),
         P::Edit(E::SetTool(Tool::Redact))
     );
-    // Note moved to the reading toolbar while staying available in Markup Customize & More.
+    // Note moved to the reading toolbar (Wish #119) while staying available in Markup Customize & More.
     app.deliver(vec![Message::Pdf(app.doc(), P::ReadingAddNoteButton)]);
     app.settle(vec![]);
     assert_eq!(app.pdf().viewer().unwrap().edit.tool, Tool::Note);
@@ -1520,7 +1524,7 @@ fn the_short_more_menu_scrolls_below_the_bar_and_its_button_stays_reachable() {
         "54-point bar, 6-point gap and 9-point menu padding"
     );
     assert!(bounds.y + bounds.height <= 311.);
-    let heading = label_bounds(&mut app, &prev::fl!("reading-pages")).unwrap();
+    let heading = label_bounds(&mut app, "Page Layout").unwrap();
     assert!(heading.y >= bounds.y);
     let thumb_pixels = |app: &mut App| {
         let picture = reading_image(app, false);
@@ -1568,18 +1572,18 @@ fn standard_and_overflow_menu_commands_share_the_same_row_pitch() {
     app.deliver(vec![Message::Pdf(app.doc(), P::Overflow(Some(Bar::Main)))]);
     app.settle(vec![]);
     let open_file = "Open File".to_owned();
-    let export = prev::fl!("menu-export");
     let customize = prev::fl!("toolbar-customize");
     let undo = label_bounds(&mut app, &prev::fl!("pdf-undo")).unwrap();
     let mut rows = laid_out_labels(&mut app);
     rows.retain(|(_, b)| (b.x - undo.x).abs() < 0.01 && b.y >= undo.y);
     rows.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
-    let settings_label = prev::fl!("menu-settings");
+    let settings_label = prev::fl!("reading-tips");
     assert!(label_bounds(&mut app, &prev::fl!("reading-tools")).is_some());
     assert_eq!(rows.last().unwrap().0, settings_label);
     for pair in rows.windows(2) {
         let divider = pair[1].0 == open_file
-            || pair[1].0 == export
+            || pair[1].0 == "Page Layout"
+            || pair[1].0 == "Laser Pointer"
             || pair[1].0 == customize
             || pair[1].0 == settings_label;
         let pitch = pair[1].1.center_y() - pair[0].1.center_y();
@@ -1920,9 +1924,8 @@ fn full_screen_keeps_the_larger_controls_and_spaces_them_evenly() {
                 "{width}: Search {search:?} width {} (expected ~{expected_search})",
                 search.1 - search.0
             );
-            // The name and page line sit before Search, and the
-            // space before the name, between it and Search, and after Search
-            // is the same.
+            // Leave equal space before the name and page line, between them and
+            // Search, and after Search.
             let ahead: Vec<_> = runs.iter().filter(|r| r.1 <= search.0).collect();
             let name = ahead[ahead.len() - 1];
             let last_control = ahead[ahead.len() - 2];
@@ -3015,18 +3018,18 @@ fn expanded_fullscreen_leaves_windowed_customizing_and_offers_fullscreen_customi
         !app.pdf().is_customizing(),
         "entering wide full screen must leave windowed customizing"
     );
-    // Wide full-screen More menu keeps Customize Toolbar… available.
+    // Wide full-screen More menu keeps Customize Toolbar… available (Wish #125).
     toolbar_click(&mut app, iced::Point::new(1492., 27.));
-    assert!(label_bounds(&mut app, "Page layout").is_some());
+    assert!(label_bounds(&mut app, "Page Layout").is_some());
     assert!(
         label_bounds(&mut app, "Customize Toolbar…").is_some(),
-        "Wide full-screen More menu must offer Customize Toolbar…"
+        "Wish #125: wide full-screen More menu must offer Customize Toolbar…"
     );
     toolbar_click_label(&mut app, "Customize Toolbar…");
     assert!(app.pdf().is_customizing());
     assert!(
         label_bounds(&mut app, &prev::fl!("toolbar-customize-title-full-screen")).is_some(),
-        "Wide full-screen Customize must open the Full-Screen Toolbar tray"
+        "Wish #125: wide full-screen Customize must open the Full-Screen Toolbar tray"
     );
     // Clicking Laser Pointer in the full-screen tray adds it only to full_screen_bar,
     // leaving reading_bar_layout() and [reading-bar] completely untouched.
@@ -3072,18 +3075,18 @@ fn search_fixture(width: f32, height: f32) -> App {
                 "BT /F1 30 Tf 72 722 Td (Week 4 Field Guide) Tj /F1 17 Tf 0 -33 Td (Tide pools and estuaries) Tj ET\n",
             );
             for (line, heading) in [
-                "Where does the current enter the bay?",
-                "How fast is the current at high tide?",
-                "Mark the strongest current on the map.",
-                "How does the wind change the current?",
-                "Describe the surface current.",
-                "Compare the current at both inlets.",
-                "Which current carries drifting kelp?",
-                "Sketch the path of the current.",
-                "Measure the current near the pier.",
-                "Trace the current past the rocks.",
-                "When does the current reverse?",
-                "Summarize the daily current cycle.",
+                "What does glucose supply to a cell?",
+                "How do cells take in glucose?",
+                "Where is glucose stored after a meal?",
+                "How does exercise change glucose use?",
+                "Describe glucose transport.",
+                "Compare glucose and glycogen.",
+                "Explain how insulin affects glucose.",
+                "Sketch a glucose response curve.",
+                "Name two sources of glucose.",
+                "Trace glucose through glycolysis.",
+                "What happens when glucose is scarce?",
+                "Summarize blood glucose regulation.",
             ]
             .into_iter()
             .enumerate()
@@ -3133,9 +3136,9 @@ fn compact_search_opens_on_click_and_cmd_f() {
     let mut app = search_fixture(420., 320.);
     toolbar_click(&mut app, COMPACT_SEARCH);
     assert!(app.pdf().search_focused());
-    type_text_in_app(&mut app, "current");
+    type_text_in_app(&mut app, "glucose");
     finish(&mut app);
-    assert_eq!(query(&app), "current");
+    assert_eq!(query(&app), "glucose");
     assert!(label_bounds(&mut app, "1 of 12").is_some());
     app.settle(vec![named_key(keyboard::key::Named::Escape)]);
     assert!(!app.pdf().search_focused());
@@ -3143,7 +3146,7 @@ fn compact_search_opens_on_click_and_cmd_f() {
     app.pointer = mouse::Cursor::Unavailable;
     let active = reading_image(&mut app, false);
     assert_eq!(active.get_pixel(674, 34).0, [230, 223, 213, 255]);
-    assert_eq!(query(&app), "current");
+    assert_eq!(query(&app), "glucose");
     app.shortcut(Action::Find);
     assert!(app.pdf().search_focused());
     type_text_in_app(&mut app, "q");
@@ -3168,7 +3171,7 @@ fn escape_closes_only_the_dropdown() {
 fn cmd_g_moves_with_the_dropdown_closed() {
     let mut app = search_fixture(420., 320.);
     app.shortcut(Action::Find);
-    type_text_in_app(&mut app, "current");
+    type_text_in_app(&mut app, "glucose");
     finish(&mut app);
     let current = |app: &App| app.pdf().viewer().unwrap().search.current;
     assert_eq!(current(&app), Some(0));
@@ -3211,7 +3214,7 @@ fn popovers_are_exclusive() {
 fn clear_keeps_the_dropdown_and_focus() {
     let mut app = search_fixture(420., 320.);
     app.shortcut(Action::Find);
-    type_text_in_app(&mut app, "current");
+    type_text_in_app(&mut app, "glucose");
     finish(&mut app);
     let status = label_bounds(&mut app, "1 of 12").unwrap();
     let cleared = (385..405)
@@ -3235,19 +3238,19 @@ fn clear_keeps_the_dropdown_and_focus() {
 fn resizing_keeps_every_typed_character() {
     let mut app = search_fixture(420., 320.);
     app.shortcut(Action::Find);
-    type_text_in_app(&mut app, "cur");
+    type_text_in_app(&mut app, "glu");
     app.frame(TITLE_BAR, Size::new(600., 320.), false);
     assert!(app.pdf().search_focused());
-    type_text_in_app(&mut app, "rent");
+    type_text_in_app(&mut app, "cose");
     app.frame(TITLE_BAR, Size::new(420., 320.), false);
     finish(&mut app);
-    assert_eq!(query(&app), "current");
+    assert_eq!(query(&app), "glucose");
     assert!(label_bounds(&mut app, "1 of 12").is_some());
     assert!(app.pdf().search_focused());
     app.shortcut(Action::Escape);
     for width in [600., 420.] {
         app.frame(TITLE_BAR, Size::new(width, 320.), false);
-        assert_eq!(query(&app), "current");
+        assert_eq!(query(&app), "glucose");
         assert!(!app.pdf().search_focused());
     }
 }
@@ -3322,10 +3325,10 @@ fn narrow_more_keeps_daily_commands_only_once() {
     for title in [
         "Undo",
         "Redo",
-        "Rotate Left",
         "Bookmark This Page",
-        "One page",
-        "Two pages",
+        "Page Layout",
+        "Page Tools",
+        "Split View",
     ] {
         assert_eq!(
             rows.iter().filter(|(label, _)| label == title).count(),
@@ -3346,8 +3349,8 @@ fn more_hover_press_and_open_anchor_have_distinct_pixels() {
     let mut app = fixture(889.);
     let anchor = iced::Point::new(865., 27.);
     toolbar_click(&mut app, anchor);
-    let rotate = label_bounds(&mut app, &prev::fl!("pdf-rotate-left")).unwrap();
-    let sample = iced::Point::new(rotate.x - 26., rotate.center_y());
+    let bookmark = label_bounds(&mut app, &prev::fl!("reading-bookmark")).unwrap();
+    let sample = iced::Point::new(bookmark.x - 26., bookmark.center_y());
     for (dark, resting, hover, pressed, active_tile) in [
         (
             false,
@@ -3363,16 +3366,17 @@ fn more_hover_press_and_open_anchor_have_distinct_pixels() {
         let tile_spot = iced::Point::new(851., 18.);
         let open_anchor = menu_color(&mut app, dark, tile_spot);
         assert_eq!(open_anchor, active_tile);
-        move_pointer(&mut app, rotate.center());
+        move_pointer(&mut app, bookmark.center());
         assert_eq!(menu_color(&mut app, dark, sample), hover);
         app.mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
         assert_eq!(menu_color(&mut app, dark, sample), pressed);
         move_pointer(&mut app, anchor);
         assert_ne!(menu_color(&mut app, dark, tile_spot), open_anchor);
         move_pointer(&mut app, iced::Point::new(460., 360.));
-        // Release outside without sending Rotate left or changing the document.
+        // Release outside without changing the bookmark.
         app.mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
     }
+    toolbar_click_label(&mut app, "Page Layout");
     let two = label_bounds(&mut app, &prev::fl!("pdf-view-two-pages")).unwrap();
     let sample = iced::Point::new(two.x - 24., two.center_y());
     move_pointer(&mut app, two.center());
@@ -3395,11 +3399,17 @@ fn more_rows_do_not_leave_a_gap_in_the_hover_highlight() {
     finish(&mut app);
     assert_eq!(app.pdf().can_undo(), (true, true));
     toolbar_click(&mut app, iced::Point::new(868., 27.));
-    let rows = ["Undo", "Redo", "Rotate Left", "Bookmark This Page"]
-        .map(|name| label_bounds(&mut app, name).unwrap());
-    let x = rows[0].x - 26.;
-    // Probe each row center plus the exact seam pixels between consecutive rows
-    // (10 targeted probes instead of 78 redundant full-window CPU screenshots).
+    let rows = [
+        "Page Layout",
+        "Paper",
+        "Split View",
+        "Reading Locks",
+        "Page Tools",
+    ]
+    .map(|name| label_bounds(&mut app, name).unwrap());
+    // Read the highlight between the icon and its label, clear of the
+    // flyout's shadow. Probe each row and both sides of every shared seam.
+    let x = rows[0].x - 6.;
     let mut probe_ys: Vec<f32> = rows.iter().map(|r| r.center_y()).collect();
     for pair in rows.windows(2) {
         let seam = ((pair[0].y + pair[0].height) + pair[1].y) * 0.5;
@@ -3408,15 +3418,17 @@ fn more_rows_do_not_leave_a_gap_in_the_hover_highlight() {
         probe_ys.push(seam + 1.0);
     }
     for y in probe_ys {
-        move_pointer(&mut app, iced::Point::new(x + 20., y));
+        move_pointer(&mut app, iced::Point::new(x, y));
         let frame = reading_image(&mut app, false);
         let highlighted = rows
             .iter()
             .filter(|row| {
-                frame
-                    .get_pixel((x * 2.) as u32, (row.center_y() * 2.) as u32)
-                    .0[..3]
-                    == [237, 231, 223]
+                [x - 1., x, x + 1.].iter().all(|sample| {
+                    frame
+                        .get_pixel((sample * 2.) as u32, (row.center_y() * 2.) as u32)
+                        .0[..3]
+                        == [237, 231, 223]
+                })
             })
             .count();
         assert_eq!(highlighted, 1, "menu hover crossing y={y:.1}");
@@ -3427,14 +3439,14 @@ fn more_rows_do_not_leave_a_gap_in_the_hover_highlight() {
 fn scrolling_more_menu_keeps_right_end_of_rows_hoverable() {
     let mut app = search_fixture(420., 320.);
     toolbar_click(&mut app, NARROW_MORE);
-    let rotate = label_bounds(&mut app, &prev::fl!("pdf-rotate-left")).unwrap();
+    let bookmark = label_bounds(&mut app, &prev::fl!("reading-bookmark")).unwrap();
     // The popover sits flush right inside the 420-pt window with an 8-pt inset
     // and 9-pt inner horizontal padding, so the shortcut label sits near x=388.
-    let right_end = iced::Point::new(388., rotate.center_y());
+    let right_end = iced::Point::new(388., bookmark.center_y());
     move_pointer(&mut app, right_end);
     let frame = reading_image(&mut app, false);
-    let probe_x = ((rotate.x - 24.) * 2.) as u32;
-    let probe_y = (rotate.center_y() * 2.) as u32;
+    let probe_x = ((bookmark.x - 24.) * 2.) as u32;
+    let probe_y = (bookmark.center_y() * 2.) as u32;
     assert_eq!(
         frame.get_pixel(probe_x, probe_y).0[..3],
         [237, 231, 223],
@@ -3477,6 +3489,7 @@ fn more_menu_stays_open_for_mode_rotate_and_undo_and_closes_on_outside_click() {
     use prev::pdf::layout::ViewMode;
     let mut app = fixture(889.);
     toolbar_click(&mut app, iced::Point::new(868., 27.));
+    toolbar_click_label(&mut app, "Page Layout");
     assert!(label_bounds(&mut app, &prev::fl!("pdf-view-two-pages")).is_some());
 
     // Switching One page <-> Two pages keeps the More menu open.
@@ -3487,6 +3500,8 @@ fn more_menu_stays_open_for_mode_rotate_and_undo_and_closes_on_outside_click() {
         "More menu should stay open after clicking Two pages"
     );
 
+    toolbar_click_label(&mut app, "Page Layout");
+    toolbar_click_label(&mut app, "Page Tools");
     // Rotate left, Undo, and Redo also keep the More menu open.
     toolbar_click_label(&mut app, &prev::fl!("pdf-rotate-left"));
     finish(&mut app);
@@ -3503,14 +3518,14 @@ fn more_menu_stays_open_for_mode_rotate_and_undo_and_closes_on_outside_click() {
     toolbar_click_label(&mut app, &prev::fl!("pdf-redo"));
     finish(&mut app);
     assert!(
-        label_bounds(&mut app, &prev::fl!("pdf-view-two-pages")).is_some(),
+        label_bounds(&mut app, "Page Layout").is_some(),
         "More menu should stay open after clicking Redo"
     );
 
     // Clicking outside the menu dismisses it.
     toolbar_click(&mut app, iced::Point::new(120., 240.));
     assert!(
-        label_bounds(&mut app, &prev::fl!("pdf-view-two-pages")).is_none(),
+        label_bounds(&mut app, "Page Layout").is_none(),
         "Clicking outside should close the More menu"
     );
 }
@@ -3644,9 +3659,12 @@ fn package_a_page_tools_opens_on_hover_and_stays_open_across_the_seam() {
         toolbar_click(&mut app, iced::Point::new(width - 21., 27.));
         let page_tools = label_bounds(&mut app, "Page Tools").unwrap();
         move_pointer(&mut app, page_tools.center());
-        let first = label_bounds(&mut app, &prev::fl!("pages-insert-blank")).unwrap();
+        let first = label_bounds(&mut app, &prev::fl!("menu-rotate-left")).unwrap();
         let row = label_bounds(&mut app, "Page Tools").unwrap();
-        assert_eq!(first.x < row.x, width >= 480.);
+        assert!(
+            first.x + first.width < row.x,
+            "Page Tools must open to the left even at {width}"
+        );
         assert!((first.center_y() - row.center_y()).abs() < 14.);
         // Enter the child in one-point steps across the overlapping surfaces.
         let mut x = row.center_x();

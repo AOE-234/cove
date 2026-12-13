@@ -3,7 +3,7 @@ mod common;
 use prev_pdf::{engine::Engine, geometry::Rect, mupdf_engine::MupdfEngine};
 
 #[test]
-fn match_numbers_follow_words_through_all_four_page_turns() {
+fn sol_match_numbers_follow_words_through_all_four_page_turns() {
     let objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),

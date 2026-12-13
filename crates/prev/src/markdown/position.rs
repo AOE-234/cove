@@ -19,6 +19,12 @@ pub struct Anchor {
 }
 
 impl Geometry {
+    /// Leave the same space above headings reached by a link or the outline.
+    pub fn heading_y(&self, index: usize) -> Option<f32> {
+        let (top, _) = self.blocks.get(index).copied().flatten()?;
+        Some((top - 24.).clamp(0., self.extent.max(0.)))
+    }
+
     pub fn anchor(&self) -> Anchor {
         let block = self.blocks.iter().enumerate().find_map(|(i, bounds)| {
             let (top, height) = (*bounds)?;

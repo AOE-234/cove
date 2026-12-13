@@ -157,6 +157,17 @@ pub(super) fn contact_sheet_frames(out: &Path) {
     more.deliver(vec![Message::Pdf(more.doc(), P::Overflow(Some(Bar::Main)))]);
     more.settle(vec![]);
     both(&mut more, "75-pc-pdf-more-menu");
+    for (name, label) in [
+        ("75-pc-pdf-layout", "Page Layout"),
+        ("75-pc-pdf-paper", "Paper"),
+        ("75-pc-pdf-split", "Split View"),
+        ("75-pc-pdf-locks", "Reading Locks"),
+        ("75-pc-pdf-tools", "Page Tools"),
+    ] {
+        toolbar_click_label(&mut more, label);
+        both(&mut more, name);
+        toolbar_click_label(&mut more, label);
+    }
 
     // C7: Settings, General (top and bottom), Storage, Agents with outside
     // control off, and Appearance.
@@ -172,14 +183,54 @@ pub(super) fn contact_sheet_frames(out: &Path) {
     settings.prev.settings.bookmarks = deep.join("Bookmarks for every course.json");
     settings.prev.reset_storage_drafts();
     for (tab, name) in [
-        (settings_view::SettingsTab::General, "76-pc-settings-general"),
-        (settings_view::SettingsTab::Storage, "78-pc-settings-storage"),
-        (settings_view::SettingsTab::Agents, "79-pc-settings-agents-off"),
-        (settings_view::SettingsTab::Appearance, "80-pc-settings-appearance"),
+        (
+            settings_view::SettingsTab::General,
+            "76-pc-settings-general",
+        ),
+        (
+            settings_view::SettingsTab::Reading,
+            "76-pc-settings-reading",
+        ),
+        (
+            settings_view::SettingsTab::Shortcuts,
+            "76-pc-settings-shortcuts",
+        ),
+        (
+            settings_view::SettingsTab::Assistant,
+            "76-pc-settings-assistant",
+        ),
+        (
+            settings_view::SettingsTab::Storage,
+            "78-pc-settings-storage",
+        ),
+        (
+            settings_view::SettingsTab::AssistantAgents,
+            "79-pc-settings-agents-off",
+        ),
+        (
+            settings_view::SettingsTab::Appearance,
+            "80-pc-settings-appearance",
+        ),
     ] {
         settings.prev.settings_tab = tab;
         settings.settle(vec![]);
         both(&mut settings, name);
+        if tab == settings_view::SettingsTab::Shortcuts {
+            use prev::shortcuts::ToolKey;
+            let stone = ui::scheme::theme_with_tone(
+                "Cove".into(), ui::scheme::COVE_SEED, false, true, ui::scheme::CoveTone::SoftStone,
+            );
+            render_with_theme(&mut settings, stone, out, "76-pc-settings-shortcuts-stone.png");
+            use crate::app::shortcut_editor::Edit;
+            settings.deliver(vec![Message::ShortcutEdit(settings.id, Edit::Record(Action::Tool(ToolKey::Pen)))]);
+            settings.settle(vec![]);
+            both(&mut settings, "76-pc-shortcuts-record");
+            settings.deliver(vec![Message::Key(settings.id, Key::Character("e".into()), Modifiers::empty())]);
+            settings.settle(vec![]);
+            both(&mut settings, "76-pc-shortcuts-conflict");
+            settings.deliver(vec![Message::ShortcutEdit(settings.id, Edit::Cancel)]);
+            settings.settle(vec![]);
+        }
         if tab == settings_view::SettingsTab::General {
             // Scrolled to the end, where the last note meets the footer.
             let scrolled = iced::Point::new(480., 400.);
@@ -190,6 +241,11 @@ pub(super) fn contact_sheet_frames(out: &Path) {
             both(&mut settings, "77-pc-settings-general-end");
         }
     }
+
+    settings.prev.settings_tab = settings_view::SettingsTab::Reading;
+    settings.prev.more_reading_options = true;
+    settings.frame(TITLE_BAR, Size::new(420., 720.), false);
+    both(&mut settings, "76-pc-settings-reading-narrow");
 
     // C8: a cream diagram with its own page, and white marks on a clear
     // canvas (dark backdrop, chosen swatch ringed in dark mode).

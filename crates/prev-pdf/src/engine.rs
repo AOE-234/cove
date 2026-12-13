@@ -138,7 +138,7 @@ pub trait Document {
     fn was_repaired(&self) -> bool;
     /// The document with its changes, written whole with only what it
     /// still uses, so no earlier copy of a changed or removed value (a
-    /// grade typed over, a deleted note) survives in the file.
+    /// grade typed over, a deleted note) survives in the file (wish 181).
     /// A signed document is appended to instead, keeping its signatures
     /// valid, unless pages were removed or something redacted.
     fn save(&mut self) -> Result<Vec<u8>>;
@@ -243,7 +243,7 @@ impl std::fmt::Debug for Lifted {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemovedPage {
     pub(crate) object: i32,
-    /// The form fields that went with it, in the order they
+    /// The form fields that went with it (wish 179), in the order they
     /// were taken off the form, to put back where they were.
     pub(crate) fields: Vec<DetachedField>,
     /// The page's own objects as they were, kept here only: a save leaves
@@ -254,7 +254,7 @@ pub struct RemovedPage {
 
 /// Objects written out as PDF text with their numbers (and a stream's
 /// bytes as stored), to put back after a save has left them out of the
-/// file: a removed page's, or those a save left out.
+/// file: a removed page's, or those a save left out (wish 181).
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct KeptObjects(pub(crate) std::sync::Arc<Vec<KeptObject>>);
 
@@ -329,21 +329,40 @@ impl Reduce {
 
 /// A parsed page, safe to share with render threads.
 pub trait PageDisplay: Send + Sync {
+    fn image_at(&self, _point: Point) -> Option<crate::sharpen::ImageId> {
+        None
+    }
+    /// Read-only display variant. Called off the interface thread.
+    fn sharpened(&self, _changes: &[crate::sharpen::Enhancement]) -> Result<Arc<dyn PageDisplay>> {
+        Err(Error::Engine("This page cannot be sharpened.".into()))
+    }
     /// Page bounds in points; the origin is the page's top-left.
     fn size(&self) -> Size;
     /// Renders `area` of the page at `scale` device pixels per point.
     fn render(&self, scale: f32, area: PixelRect) -> Result<Bitmap>;
+    /// Image and painted backdrop bounds to keep in their original colors
+    /// when changing the viewer's paper. None keeps the entire page.
+    fn original_color_areas(&self) -> Option<&[OriginalColorArea]> {
+        None
+    }
     fn text(&self) -> Result<TextLayout>;
     /// Every match of `needle` in reading order, matched as Find matches
     /// (ignoring case and accents; see [`crate::find`]).
     fn search(&self, needle: &str) -> Result<Vec<Hit>> {
         Ok(self.text()?.search(needle))
     }
-    /// Whether Find should read the picture of this page as well: it has
-    /// next to no text, or letters the file does not name.
-    fn needs_reading(&self) -> Result<bool> {
-        Ok(self.text()?.needs_reading())
+    /// Whether reading the picture can still add matches to this search.
+    fn needs_reading(&self, matched: bool) -> Result<bool> {
+        Ok(self.text()?.needs_reading(matched))
     }
+}
+
+/// A region of the composited page whose colors carry meaning. Highlights
+/// may have rounded ends with some unpainted paper inside their bounds.
+#[derive(Clone, Copy, Debug)]
+pub struct OriginalColorArea {
+    pub rect: Rect,
+    pub highlight: bool,
 }
 
 /// An RGBA image, 8 bits per channel, not premultiplied.

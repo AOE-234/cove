@@ -1,4 +1,4 @@
-//! The Markdown bar's Cursor and Hand buttons draw their icons at
+//! Wish #147: the Markdown bar's Cursor and Hand buttons draw their icons at
 //! the symbols' own proportions, never squashed into a box of another shape.
 //! Measured on the drawn 2× window. Synthetic files only.
 

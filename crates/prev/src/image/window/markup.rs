@@ -67,6 +67,7 @@ pub(super) fn wrap(index: usize) -> impl Fn(pdf_window::Message) -> Message + Cl
     move |message| match message {
         pdf_window::Message::ToggleFloatingBars => Message::ToggleFloatingBars,
         pdf_window::Message::OpenSettings => Message::OpenSettings,
+        pdf_window::Message::Reading(control) => Message::Reading(control),
         message => Message::Markup(index, message),
     }
 }
@@ -255,6 +256,7 @@ impl ImageWindow {
             }
         };
         let (mut window, opening) = PdfWindow::open_image_markup(file.clone());
+        window.reading = self.reading;
         window.set_color_prefs(self.color_prefs.clone());
         window.set_markup_tools(self.markup_tools);
         if let Some((zoom, fraction)) = start {
@@ -297,6 +299,7 @@ impl ImageWindow {
                 && let Some(markup) = item.markup.as_mut()
             {
                 let then = match on_open {
+                    OnOpen::Tool(action) => markup.window.shortcut(action),
                     OnOpen::Paste => markup.window.shortcut(Action::Paste),
                     OnOpen::Drop(x, y, dropped) => Some(
                         markup

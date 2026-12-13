@@ -209,8 +209,17 @@ mod native {
 
     /// Asks the user for files to open. Cancelling yields an empty list.
     pub async fn open_files() -> Result<Vec<PathBuf>, String> {
+        pick_documents(true).await
+    }
+
+    #[cfg(target_os = "macos")]
+    pub async fn open_split_file() -> Result<Vec<PathBuf>, String> {
+        pick_documents(false).await
+    }
+
+    async fn pick_documents(multiple: bool) -> Result<Vec<PathBuf>, String> {
         let all: Vec<&str> = [PDF, IMAGES, SVG, filetype::MARKDOWN_EXTENSIONS].concat();
-        let files = starting(AsyncFileDialog::new())
+        let picker = starting(AsyncFileDialog::new())
             .set_title(crate::fl!("dialog-open"))
             .add_filter(crate::fl!("dialog-filter-all"), &all)
             .add_filter(crate::fl!("dialog-filter-pdf"), PDF)
@@ -219,9 +228,12 @@ mod native {
             .add_filter(
                 crate::fl!("dialog-filter-markdown"),
                 filetype::MARKDOWN_EXTENSIONS,
-            )
-            .pick_files()
-            .await;
+            );
+        let files = if multiple {
+            picker.pick_files().await
+        } else {
+            picker.pick_file().await.map(|file| vec![file])
+        };
         let files: Vec<PathBuf> = files
             .unwrap_or_default()
             .iter()

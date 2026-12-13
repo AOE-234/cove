@@ -407,13 +407,8 @@ declare_class!(
         fn reset_cursor_rects(&self) {
             trace_scope!("resetCursorRects");
             let bounds = self.bounds();
-            let cursor_state = self.ivars().cursor_state.borrow();
             // We correctly invoke `addCursorRect` only from inside `resetCursorRects`
-            if cursor_state.visible {
-                self.addCursorRect_cursor(bounds, &cursor_state.cursor);
-            } else {
-                self.addCursorRect_cursor(bounds, &invisible_cursor());
-            }
+            self.addCursorRect_cursor(bounds, &self.effective_cursor());
         }
     }
 
@@ -857,8 +852,10 @@ declare_class!(
         #[method(mouseMoved:)]
         fn mouse_moved(&self, event: &NSEvent) {
             if window_under_pointer(&self.window()) {
-                if !self.window().isKeyWindow() && self.cursor_visible() {
-                    unsafe { self.cursor_icon().set() };
+                if !self.window().isKeyWindow() {
+                    // Cursor rectangles are inactive here. This also applies
+                    // to the transparent cursor beneath a Laser or eraser.
+                    unsafe { self.effective_cursor().set() };
                 }
                 self.mouse_motion(event);
             }
@@ -880,12 +877,18 @@ declare_class!(
         }
 
         #[method(mouseEntered:)]
-        fn mouse_entered(&self, _event: &NSEvent) {
+        fn mouse_entered(&self, event: &NSEvent) {
             trace_scope!("mouseEntered:");
             if window_under_pointer(&self.window()) {
                 self.queue_event(WindowEvent::CursorEntered {
                     device_id: DEVICE_ID,
                 });
+                // Entry may be the only event when the pointer stops just
+                // inside an inactive window. CursorEntered has no position.
+                // Leave held-button motion to the native drag events.
+                if unsafe { NSEvent::pressedMouseButtons() } == 0 {
+                    self.mouse_motion(event);
+                }
             }
         }
 
@@ -1224,6 +1227,10 @@ impl WinitView {
 
     pub(super) fn cursor_visible(&self) -> bool {
         self.ivars().cursor_state.borrow().visible
+    }
+
+    pub(super) fn effective_cursor(&self) -> Retained<NSCursor> {
+        if self.cursor_visible() { self.cursor_icon() } else { invisible_cursor() }
     }
 
     pub(super) fn set_cursor_icon(&self, icon: Retained<NSCursor>) {

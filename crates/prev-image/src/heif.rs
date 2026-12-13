@@ -161,7 +161,7 @@ pub fn decode_threads() -> Option<usize> {
     None
 }
 
-/// Chosen by measuring on a recent Apple Silicon Mac; see `crates/prev-speed`.
+/// Chosen by measuring on Apple silicon; see `crates/prev-speed`.
 #[cfg(target_os = "macos")]
 const DECODE_THREADS_MAX: usize = 16;
 

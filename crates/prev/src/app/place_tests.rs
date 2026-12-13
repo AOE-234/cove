@@ -3,7 +3,7 @@
 //! as iced keeps it, goes into full screen (the title bar's strip gone,
 //! the window larger) and back. The scrolled document stays where it was,
 //! as the strip carries the eligible PDF scroller across. Everything else
-//! starts afresh, as in an earlier installed build, whose view these
+//! starts afresh, as in the installed build (2fb9840), whose view these
 //! tests can also show (see [`title_strip`]) to compare against: a press,
 //! a drag or a focused field from before the change does nothing after it.
 
@@ -17,7 +17,7 @@ thread_local! {
 }
 
 /// The window's title bar strip as the app shows it, or, while
-/// [`INSTALLED`] is set, word for word as the earlier build showed it: the strip
+/// [`INSTALLED`] is set, word for word as 2fb9840 showed it: the strip
 /// only while there is a title bar, and the body alone in full screen.
 pub(super) fn title_strip<'a>(
     height: f32,
@@ -1073,7 +1073,7 @@ fn counter_in_view(app: &mut App) -> bool {
     !shown.is_empty() && targets && app.pdf().viewer().unwrap().selected_pages.is_empty()
 }
 
-/// The owner's case: a PDF of pages all alike, in Continuous, read partway
+/// A PDF of pages all alike, in Continuous, read partway
 /// down, goes into full screen or out of it with the green button. At
 /// fit width, fit page, actual size and 300%, from partway down a page
 /// and from just above a page, in the gap between two, the line at the
@@ -1728,7 +1728,7 @@ fn a_pdf_made_shorter_keeps_its_counter_in_view_after_full_screen() {
     }
 }
 
-/// The owner's case with the page sidebar open and scrolled by hand: going
+/// With the page sidebar open and scrolled by hand: going
 /// into full screen or out of it, the pages keep their place, and the
 /// sidebar, and every other scroller in the window, starts afresh, exactly
 /// where the installed build has it. Only the pages' place is carried.
@@ -1891,7 +1891,7 @@ fn only_the_reading_pdf_may_keep_its_place() {
         point: Some(Point::new(0.0, 300.0)),
     });
     let window = &owners.prev.windows[&owners.id];
-    assert!(keep_scrolling(window).is_some(), "the owner's case");
+    assert!(keep_scrolling(window).is_some(), "continuous scrolling");
     assert_eq!(may_keep(window), keep_scrolling(window));
     let mut marked = App::open("scan.png", picture);
     let task = marked.prev.update(Message::Image(
@@ -1983,8 +1983,8 @@ fn check_resize_commands(width: u32, sizes: &[(u32, u32)], page: usize) {
         app.frame(TITLE_BAR, Size::new(width as f32, 700.0), false);
         let viewer = app.pdf().viewer().unwrap();
         let y = match width {
-            // 48.44% of the way down the page, where 2199 was before
-            // the change that left Preview's scroll bar strip beside pages with the
+            // 48.44% of the way down the page, where 2199 was before wish
+            // 157 left Preview's scroll bar strip beside pages with the
             // sidebar closed, which fits them a little smaller.
             705 => {
                 let area = viewer.layout.page_area(page).unwrap();
@@ -2188,7 +2188,7 @@ fn sliver_transition(enter: bool, order: &str) -> App {
         let v = app.pdf().viewer().unwrap();
         // 1195 points down the 1600 point page: back in the window, a
         // sliver of the next page under the title strip's 28 points shows.
-        // (1200 before pages were fitted a little smaller with the
+        // (1200 before wish 157 fitted pages a little smaller with the
         // sidebar closed, leaving Preview's scroll bar strip beside them.)
         app.wheel_to(
             (v.layout.page_area(2).unwrap().y
@@ -2545,7 +2545,7 @@ fn reading_place_zoom_with_no_rounding_report() {
         }),
     ]);
     assert_eq!(app.pdf().viewer().unwrap().layout.zoom, 2.0);
-    // The page
+    // In Fit Width, the page
     // fills the reading area, 900 less the two 4 pt margins and the scroll
     // bar's 8 pt track, 884 px, where the pointer 446 px in is over
     // 302.71 pt; at 2x that is 4 + 807.2 - 450 = 361.2, drawn at 361.
@@ -2571,7 +2571,7 @@ fn reading_place_clamped_page_down_keeps_the_choice_for_zoom() {
         factor: 1.5,
         anchor: (450.0, 600.0),
     }));
-    // The held point is 446/884 of the way across the page that
+    // Wish 168: the held point is 446/884 of the way across the page that
     // just fills the reading area (see the test above): 4 + 302.71 pt at
     // 1.5x, less the 450 px anchor, is 159.4, drawn at 159.
     assert_eq!(app.offset(), Vector::new(159.0, 1768.0));

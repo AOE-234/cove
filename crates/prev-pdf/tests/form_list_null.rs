@@ -1,4 +1,5 @@
-//! Regression check: undoing a page removal failed with "a form list changed" when the
+//! Wish 196, found while checking wish
+//! 192: undoing a page removal failed with "a form list changed" when the
 //! form's field list held a PDF `null` after the page's field, and the page
 //! came back without its field in the form. The PDF standard allows a
 //! `null` there; MuPDF hands it back as no object. Here forms whose field

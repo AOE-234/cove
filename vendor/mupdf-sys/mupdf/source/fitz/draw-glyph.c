@@ -347,7 +347,9 @@ fz_render_glyph(fz_context *ctx, fz_font *font, int gid, fz_matrix *ctm, fz_colo
 		{
 			val = fz_render_ft_glyph(ctx, font, gid, subpix_ctm, aa);
 		}
-		else if (fz_font_t3_procs(ctx, font))
+		/* A detached display list still owns the prepared glyphs.
+		 * The PDF may already have released its Type 3 source programs. */
+		else if (font && font->t3lists)
 		{
 			/* We drop the glyphcache here, and execute the t3
 			 * glyph code. The danger here is that some other
@@ -464,7 +466,7 @@ fz_render_glyph_pixmap(fz_context *ctx, fz_font *font, int gid, fz_matrix *ctm, 
 	{
 		val = fz_render_ft_glyph_pixmap(ctx, font, gid, subpix_ctm, aa);
 	}
-	else if (fz_font_t3_procs(ctx, font))
+	else if (font && font->t3lists)
 	{
 		val = fz_render_t3_glyph_pixmap(ctx, font, gid, subpix_ctm, NULL, scissor, aa);
 	}

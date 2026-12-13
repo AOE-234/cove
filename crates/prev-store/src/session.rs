@@ -1,0 +1,324 @@
+//! A local, opt-in description of windows after a clean quit. This is not
+//! recovery storage. There is deliberately no field for edits or credentials.
+//! Consume a layout before using it, so a crash never replays it next time.
+
+use crate::{atomic::FileIdentity, paths, places::Place};
+use serde::{Deserialize, Serialize};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+
+const VERSION: u8 = 1;
+const MAX_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_WINDOWS: usize = 64;
+const MAX_FILES: usize = 1024;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Window {
+    pub frame: Option<Frame>,
+    pub active: usize,
+    pub tabs: Vec<Tab>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Frame {
+    pub width: f32,
+    pub height: f32,
+    pub origin: Option<[f32; 2]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tab {
+    pub files: Vec<Reference>,
+    pub current: usize,
+    pub view: View,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "format", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum View {
+    Pdf {
+        place: Option<Place>,
+    },
+    Markdown {
+        y: f32,
+        size: u8,
+        full_width: bool,
+        outline: bool,
+    },
+    Photos {
+        zoomed: Option<[f32; 3]>,
+        /// A surviving member of an explicit group is still a group.
+        /// Do not rediscover skipped files by scanning its directory.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        listed_only: bool,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reference {
+    pub path: PathBuf,
+    #[serde(with = "Revision")]
+    pub identity: FileIdentity,
+}
+
+// Use exactly the file revision that protects an ordinary save. Keep the
+// serialization here, so other stores and public file formats are unaffected.
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "FileIdentity", deny_unknown_fields)]
+struct Revision {
+    len: u64,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+    #[cfg(unix)]
+    mtime_sec: i64,
+    #[cfg(unix)]
+    mtime_nsec: i64,
+    #[cfg(not(unix))]
+    modified: Option<std::time::SystemTime>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    version: u8,
+    enabled: bool,
+    windows: Vec<Window>,
+}
+
+impl Record {
+    fn valid(&self) -> bool {
+        self.version == VERSION
+            && (self.enabled || self.windows.is_empty())
+            && self.windows.len() <= MAX_WINDOWS
+            && self.windows.iter().all(Window::valid)
+            && self
+                .windows
+                .iter()
+                .flat_map(|w| &w.tabs)
+                .map(|t| t.files.len())
+                .sum::<usize>()
+                <= MAX_FILES
+    }
+}
+
+impl Window {
+    fn valid(&self) -> bool {
+        self.active < self.tabs.len()
+            && self.frame.is_none_or(|frame| {
+                frame.width.is_finite()
+                    && frame.height.is_finite()
+                    && frame.width > 0.0
+                    && frame.height > 0.0
+                    && frame
+                        .origin
+                        .is_none_or(|[x, y]| x.is_finite() && y.is_finite())
+            })
+            && self.tabs.iter().all(|t| {
+                matches!(self.tabs[0].view, View::Pdf { .. }) == matches!(t.view, View::Pdf { .. })
+                    && t.valid()
+            })
+    }
+}
+
+impl Tab {
+    fn valid(&self) -> bool {
+        self.current < self.files.len()
+            && self
+                .files
+                .iter()
+                .all(|file| file.path.is_absolute() && file.path.to_str().is_some())
+            && match self.view {
+                View::Pdf { place } => {
+                    self.files.len() == 1
+                        && place.is_none_or(|p| {
+                            p.x.is_finite()
+                                && p.y.is_finite()
+                                && p.zoom.is_finite()
+                                && p.zoom > 0.0
+                                && !p.sidebar_only
+                        })
+                }
+                View::Markdown { y, size, .. } => {
+                    self.files.len() == 1 && y.is_finite() && y >= 0.0 && (10..=40).contains(&size)
+                }
+                View::Photos { zoomed, .. } => zoomed.is_none_or(|[zoom, x, y]| {
+                    zoom.is_finite() && zoom > 0.0 && x.is_finite() && y.is_finite()
+                }),
+            }
+    }
+}
+
+/// Only the process that last read or wrote this revision may replace it.
+/// The lock is held only for the short local transaction, never while a
+/// document is opening or saving.
+#[derive(Default)]
+pub struct Store {
+    path: Option<PathBuf>,
+    expected: Option<FileIdentity>,
+    enabled: bool,
+}
+
+impl Store {
+    pub fn new(path: Option<PathBuf>) -> Self {
+        Self {
+            path,
+            ..Self::default()
+        }
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub fn begin(&mut self) -> io::Result<Vec<Window>> {
+        self.enabled = false;
+        let Some(path) = &self.path else {
+            return Ok(vec![]);
+        };
+        paths::refuse_real_folder_in_tests(path);
+        self.expected = identity(path)?;
+        let Some(expected) = &self.expected else {
+            return Ok(vec![]);
+        };
+        if expected.len > MAX_BYTES {
+            return Err(invalid());
+        }
+        let mut options = OpenOptions::new();
+        options.read(true);
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(0x0004 | 0x0100); // O_NONBLOCK | O_NOFOLLOW
+        }
+        let file = options.open(path)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file() || FileIdentity::from_metadata(&metadata) != *expected {
+            return Err(invalid());
+        }
+        let mut text = String::new();
+        file.take(MAX_BYTES + 1).read_to_string(&mut text)?;
+        if text.len() as u64 > MAX_BYTES {
+            return Err(invalid());
+        }
+        let record: Record = toml::from_str(&text).map_err(|_| invalid())?;
+        if !record.valid() {
+            return Err(invalid());
+        }
+        if !record.windows.is_empty() {
+            self.set_enabled(true)?;
+        }
+        self.enabled = record.enabled;
+        Ok(record.windows)
+    }
+
+    /// Both switch positions forget any previous references.
+    pub fn set_enabled(&mut self, enabled: bool) -> io::Result<()> {
+        self.write(enabled, vec![])?;
+        self.enabled = enabled;
+        Ok(())
+    }
+
+    pub fn finish(&mut self, windows: Vec<Window>) -> io::Result<()> {
+        if self.enabled {
+            self.write(true, windows)?;
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, enabled: bool, windows: Vec<Window>) -> io::Result<()> {
+        let path = self.path.as_deref().ok_or_else(invalid)?;
+        paths::refuse_real_folder_in_tests(path);
+        let record = Record {
+            version: VERSION,
+            enabled,
+            windows,
+        };
+        if !record.valid() {
+            return Err(invalid());
+        }
+        let text = toml::to_string(&record).map_err(|_| invalid())?;
+        if text.len() as u64 > MAX_BYTES {
+            return Err(invalid());
+        }
+        let parent = path.parent().ok_or_else(invalid)?;
+        fs::create_dir_all(parent)?;
+        let lock_path = path.with_extension("lock");
+        identity(&lock_path)?;
+        let mut options = private_options();
+        let lock = options.create(true).truncate(false).open(&lock_path)?;
+        lock.try_lock().map_err(io::Error::from)?;
+        if identity(path)? != self.expected {
+            return Err(io::Error::other("the session changed in another instance"));
+        }
+        // The existing document writer intentionally uses document permissions.
+        // Session paths must be private even in the temporary file, from creation.
+        let temp = path.with_extension(format!("{}.pending", std::process::id()));
+        let mut file = private_options().create_new(true).open(&temp)?;
+        let result = (|| {
+            file.write_all(text.as_bytes())?;
+            file.sync_all()?;
+            let written = FileIdentity::from_metadata(&file.metadata()?);
+            drop(file);
+            if identity(path)? != self.expected {
+                return Err(invalid());
+            }
+            fs::rename(&temp, path)?;
+            self.expected = Some(written);
+            #[cfg(unix)]
+            if let Ok(folder) = File::open(parent) {
+                let _ = folder.sync_all();
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&temp);
+        }
+        result
+    }
+}
+
+fn private_options() -> OpenOptions {
+    let mut options = OpenOptions::new();
+    options.write(true).read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+        #[cfg(target_os = "macos")]
+        options.custom_flags(0x0004 | 0x0100);
+    }
+    options
+}
+
+fn identity(path: &Path) -> io::Result<Option<FileIdentity>> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if !metadata.is_file() {
+        return Err(invalid());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if metadata.mode() & 0o077 != 0 || metadata.nlink() != 1 {
+            return Err(invalid());
+        }
+    }
+    Ok(Some(FileIdentity::from_metadata(&metadata)))
+}
+
+fn invalid() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "invalid private session")
+}
+
+#[cfg(test)]
+mod tests;

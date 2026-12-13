@@ -144,19 +144,7 @@ impl OrientedLine {
         }
         let u = TextLayout::line_direction(&line.chars);
         let d = TextLayout::line_down(&line.chars, u);
-        let (mut u_min, mut u_max) = (f32::INFINITY, f32::NEG_INFINITY);
-        let (mut d_min, mut d_max) = (f32::INFINITY, f32::NEG_INFINITY);
-        for ch in &line.chars {
-            let q = ch.quad;
-            for p in [q.ul, q.ur, q.ll, q.lr] {
-                let pu = p.x * u.0 + p.y * u.1;
-                let pd = p.x * d.0 + p.y * d.1;
-                u_min = u_min.min(pu);
-                u_max = u_max.max(pu);
-                d_min = d_min.min(pd);
-                d_max = d_max.max(pd);
-            }
-        }
+        let (u_min, u_max, d_min, d_max) = Self::extents(line, u, d, None);
         if !u_min.is_finite() || !d_min.is_finite() {
             return None;
         }
@@ -176,13 +164,26 @@ impl OrientedLine {
         (p.x * self.u.0 + p.y * self.u.1, p.x * self.d.0 + p.y * self.d.1)
     }
 
-    fn project_line_extents(&self, line: &TextLine) -> (f32, f32, f32, f32) {
+    /// A line has already been measured in its own axes. Nearby angles can
+    /// belong to the same paragraph, but only identical axes give the same box.
+    fn extents(
+        line: &TextLine,
+        u: (f32, f32),
+        d: (f32, f32),
+        measured: Option<&Self>,
+    ) -> (f32, f32, f32, f32) {
+        if let Some(m) = measured
+            && m.u == u && m.d == d
+        {
+            return (m.u_min, m.u_max, m.d_min, m.d_max);
+        }
         let (mut u_min, mut u_max) = (f32::INFINITY, f32::NEG_INFINITY);
         let (mut d_min, mut d_max) = (f32::INFINITY, f32::NEG_INFINITY);
         for ch in &line.chars {
             let q = ch.quad;
             for p in [q.ul, q.ur, q.ll, q.lr] {
-                let (pu, pd) = self.project(p);
+                let pu = p.x * u.0 + p.y * u.1;
+                let pd = p.x * d.0 + p.y * d.1;
                 u_min = u_min.min(pu);
                 u_max = u_max.max(pu);
                 d_min = d_min.min(pd);
@@ -190,6 +191,10 @@ impl OrientedLine {
             }
         }
         (u_min, u_max, d_min, d_max)
+    }
+
+    fn project_line_extents(&self, line: &TextLine, measured: &Self) -> (f32, f32, f32, f32) {
+        Self::extents(line, self.u, self.d, Some(measured))
     }
 
     fn distance_to(&self, p: Point) -> (f32, f32, f32) {
@@ -229,6 +234,17 @@ impl VisualBlock {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Hit {
     pub quads: Vec<Quad>,
+    pub snippet: Snippet,
+    pub from_ocr: bool,
+}
+
+/// The original spelling on either side of a Find mark. Kept with the
+/// boxes so that a page arriving late can never shift a preview to another hit.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Snippet {
+    pub prefix: String,
+    pub matched: String,
+    pub suffix: String,
 }
 
 impl Hit {
@@ -257,7 +273,7 @@ impl Hit {
 
 impl From<Quad> for Hit {
     fn from(quad: Quad) -> Self {
-        Hit { quads: vec![quad] }
+        Hit { quads: vec![quad], ..Hit::default() }
     }
 }
 
@@ -265,8 +281,36 @@ impl From<Rect> for Hit {
     fn from(rect: Rect) -> Self {
         Hit {
             quads: vec![rect.into()],
+            ..Hit::default()
         }
     }
+}
+
+/// Read outwards from the match, stopping at the last whole word.
+fn context_words(chars: impl Iterator<Item = char>, limit: usize) -> Vec<char> {
+    let mut out = Vec::new();
+    for ch in chars {
+        let ch = if ch.is_whitespace() { ' ' } else { ch };
+        if ch == ' ' && out.last() == Some(&' ') {
+            continue;
+        }
+        if out.len() == limit {
+            if ch != ' ' && out.last() != Some(&' ')
+                && let Some(space) = out.iter().rposition(|&c| c == ' ')
+            {
+                out.truncate(space);
+            }
+            while out.last() == Some(&' ') {
+                out.pop();
+            }
+            if !out.is_empty() {
+                out.push('…');
+            }
+            break;
+        }
+        out.push(ch);
+    }
+    out
 }
 
 impl TextLayout {
@@ -292,10 +336,19 @@ impl TextLayout {
         unreadable >= 4 && unreadable * 20 >= letters
     }
 
-    /// Whether Find should read the picture of the page too: next to no
-    /// text (a scan), or letters the file does not name.
-    pub fn needs_reading(&self) -> bool {
-        self.non_whitespace_char_count() < 16 || self.has_unreadable()
+    /// Empty pages and tiny watermarks or page numbers can hide a scan.
+    pub fn looks_scanned(&self) -> bool {
+        self.non_whitespace_char_count() < 16
+    }
+
+    /// Find reads scans only when their own words did not match. On
+    /// ordinary pages unreadable letters can add hits above a native hit.
+    pub fn needs_reading(&self, matched: bool) -> bool {
+        if self.looks_scanned() {
+            !matched
+        } else {
+            self.has_unreadable()
+        }
     }
 
     /// Number of non-whitespace characters on the page.
@@ -316,11 +369,13 @@ impl TextLayout {
             return Vec::new();
         };
         let units = self.find_units();
-        let mut hits: Vec<Hit> = Vec::new();
-        for range in crate::find::find(&units, &pattern) {
-            let mut quads: Vec<Quad> = Vec::new();
+        let ranges = crate::find::find(&units, &pattern);
+        let mut hits: Vec<Hit> = Vec::with_capacity(ranges.len());
+        for range in ranges {
+            // Most hits span one line. A wrapped phrase can still grow.
+            let mut quads = Vec::with_capacity(1);
             let mut current: Option<(usize, Rect)> = None;
-            for unit in &units[range] {
+            for unit in &units[range.clone()] {
                 let Some((line, index)) = unit.source else {
                     continue;
                 };
@@ -342,12 +397,69 @@ impl TextLayout {
             if let Some((_, rect)) = current {
                 quads.push(rect.into());
             }
-            let hit = Hit { quads };
-            if !hit.quads.is_empty() && !hits.iter().any(|earlier| earlier.same_place(&hit)) {
+            let mut hit = Hit { quads, ..Hit::default() };
+            let Some(first) = hit.quads.first() else {
+                continue;
+            };
+            // Each quad above is an axis-aligned rectangle. Duplicates
+            // must overlap on their first line before any later lines matter.
+            let duplicate = hits.iter().any(|earlier| {
+                let other = &earlier.quads[0];
+                other.lr.y > first.ul.y
+                    && other.ul.y < first.lr.y
+                    && other.lr.x > first.ul.x
+                    && other.ul.x < first.lr.x
+                    && earlier.same_place(&hit)
+            });
+            if !duplicate {
+                hit.snippet = self.snippet(&units, range);
                 hits.push(hit);
             }
         }
         hits
+    }
+
+    fn snippet(
+        &self,
+        units: &[crate::find::Unit<Option<(usize, usize)>>],
+        range: std::ops::Range<usize>,
+    ) -> Snippet {
+        // Each folded unit points back to a glyph. Read just the nearby
+        // units, skipping line-break hyphens and repeated units of a ligature.
+        let original = |i: usize| {
+            let unit = &units[i];
+            if unit.joiner || (i > 0 && unit.source.is_some() && unit.source == units[i - 1].source) {
+                return None;
+            }
+            Some(unit.source.map_or(' ', |(line, at)| self.lines[line].chars[at].character))
+        };
+        let mut start = range.start;
+        while start > 0 && units[start].source.is_some() && units[start - 1].source == units[start].source {
+            start -= 1;
+        }
+        let mut matched = String::new();
+        for ch in (start..range.end).filter_map(original) {
+            if ch.is_whitespace() {
+                if !matched.ends_with(' ') {
+                    matched.push(' ');
+                }
+            } else {
+                matched.push(ch);
+            }
+        }
+        let room = 56usize.saturating_sub(matched.chars().count());
+        let before = (0..start).rev().filter_map(original);
+        let after = (range.end..units.len()).filter_map(original);
+        let mut prefix = context_words(before.clone(), room / 2);
+        let suffix = context_words(after, room.saturating_sub(prefix.len()));
+        if suffix.len() < room / 2 {
+            prefix = context_words(before, room - suffix.len());
+        }
+        Snippet {
+            prefix: prefix.into_iter().rev().collect(),
+            matched,
+            suffix: suffix.into_iter().collect(),
+        }
     }
 
     /// The page's characters folded for Find, in reading order, with a
@@ -355,7 +467,10 @@ impl TextLayout {
     /// starts with a letter, and the break after it, are joiners.
     fn find_units(&self) -> Vec<crate::find::Unit<Option<(usize, usize)>>> {
         use crate::find::{Unit, fold};
-        let mut units: Vec<Unit<Option<(usize, usize)>>> = Vec::new();
+        // One unit per letter and line break is a close estimate even
+        // when folding drops soft hyphens or expands a ligature.
+        let capacity = self.lines.iter().map(|line| line.chars.len() + 1).sum();
+        let mut units: Vec<Unit<Option<(usize, usize)>>> = Vec::with_capacity(capacity);
         // A soft hyphen (U+00AD) marks a word broken across lines; Find
         // drops it, so remember it to join the word's two halves.
         let mut soft_hyphen = false;
@@ -914,7 +1029,7 @@ impl TextLayout {
                 if !same_orientation(wide, oc) {
                     continue;
                 }
-                let (cu_min, cu_max, cd_min, cd_max) = wide.project_line_extents(&self.lines[c_idx]);
+                let (cu_min, cu_max, cd_min, cd_max) = wide.project_line_extents(&self.lines[c_idx], oc);
                 let cd_mid = 0.5 * (cd_min + cd_max);
                 let same_row = (cd_min < n_d_max && cd_max > n_d_min)
                     || (cd_mid - n_d_mid).abs() <= 0.5 * max_h;
@@ -951,7 +1066,7 @@ impl TextLayout {
                 if max_h > 1.8 * min_h {
                     continue;
                 }
-                let (bu_min, bu_max, bd_min, bd_max) = oa.project_line_extents(&self.lines[b_idx]);
+                let (bu_min, bu_max, bd_min, bd_max) = oa.project_line_extents(&self.lines[b_idx], &ob);
                 let bd_mid = 0.5 * (bd_min + bd_max);
                 let center_dy = bd_mid - oa.d_mid;
                 if center_dy <= 0.35 * min_h || bd_min < oa.d_min - 0.15 * min_h {
@@ -974,7 +1089,7 @@ impl TextLayout {
                 if !aligned {
                     continue;
                 }
-                let (au_min, au_max, ad_min, ad_max) = ob.project_line_extents(&self.lines[a_idx]);
+                let (au_min, au_max, ad_min, ad_max) = ob.project_line_extents(&self.lines[a_idx], &oa);
                 let ad_mid = 0.5 * (ad_min + ad_max);
                 if spans_two_columns(a_idx, &oa, b_idx, bu_min, bu_max, bd_min, bd_max, bd_mid, max_h)
                     || spans_two_columns(
@@ -1071,17 +1186,12 @@ impl TextLayout {
                 thickness_sum += o.thickness;
                 thickness_count += 1;
             }
-            for ch in &line.chars {
-                let q = ch.quad;
-                for p in [q.ul, q.ur, q.ll, q.lr] {
-                    let pu = p.x * u.0 + p.y * u.1;
-                    let pd = p.x * d.0 + p.y * d.1;
-                    u_min = u_min.min(pu);
-                    u_max = u_max.max(pu);
-                    d_min = d_min.min(pd);
-                    d_max = d_max.max(pd);
-                }
-            }
+            let (left, right, top, bottom) =
+                OrientedLine::extents(line, u, d, oriented[idx].as_ref());
+            u_min = u_min.min(left);
+            u_max = u_max.max(right);
+            d_min = d_min.min(top);
+            d_max = d_max.max(bottom);
         }
         if !u_min.is_finite() {
             u_min = 0.0;
@@ -1360,7 +1470,7 @@ impl TextLayout {
             && oa.u.0 * ob.u.0 + oa.u.1 * ob.u.1 > 0.95
             && oa.d.0 * ob.d.0 + oa.d.1 * ob.d.1 > 0.95
         {
-            let (bu_min, bu_max, bd_min, bd_max) = oa.project_line_extents(&self.lines[b_line]);
+            let (bu_min, bu_max, bd_min, bd_max) = oa.project_line_extents(&self.lines[b_line], &ob);
             let min_h = oa.thickness.min(ob.thickness);
             let max_h = oa.thickness.max(ob.thickness);
             let bd_mid = 0.5 * (bd_min + bd_max);
@@ -1403,7 +1513,7 @@ impl TextLayout {
                     {
                         continue;
                     }
-                    let (cu_min, cu_max, cd_min, cd_max) = oa.project_line_extents(&self.lines[idx]);
+                    let (cu_min, cu_max, cd_min, cd_max) = oa.project_line_extents(&self.lines[idx], oc);
                     let cd_mid = 0.5 * (cd_min + cd_max);
                     let cu_mid = 0.5 * (cu_min + cu_max);
                     if cd_mid >= row_d_min - 0.25 * max_h
@@ -1453,7 +1563,7 @@ impl TextLayout {
                     let (mut u0, mut u1) = (f32::INFINITY, f32::NEG_INFINITY);
                     let (mut d0, mut d1) = (f32::INFINITY, f32::NEG_INFINITY);
                     for &li in &block.lines {
-                        let (lu0, lu1, ld0, ld1) = oa.project_line_extents(&self.lines[li]);
+                        let (lu0, lu1, ld0, ld1) = OrientedLine::extents(&self.lines[li], oa.u, oa.d, oriented[li].as_ref());
                         u0 = u0.min(lu0);
                         u1 = u1.max(lu1);
                         d0 = d0.min(ld0);
@@ -1485,7 +1595,7 @@ impl TextLayout {
                     };
                     if li != start.line && li != end.line {
                         if let Some(ol) = oriented[li] {
-                            let (lu0, lu1, ld0, ld1) = oa.project_line_extents(&self.lines[li]);
+                            let (lu0, lu1, ld0, ld1) = oa.project_line_extents(&self.lines[li], &ol);
                             let h = oa.thickness.max(ol.thickness);
                             let u_gap = if lu1 < lane_u_min {
                                 lane_u_min - lu1
@@ -1905,6 +2015,33 @@ mod tests {
     }
 
     #[test]
+    fn line_extents_use_the_comparing_lines_axes_even_for_a_small_slant() {
+        let flat = line_at("level", 50., 90., 8., 11.);
+        let mut tilted = line_at("label", 200., 140., 9., 12.);
+        for ch in &mut tilted.chars {
+            let q = &mut ch.quad;
+            for p in [&mut q.ul, &mut q.ur, &mut q.ll, &mut q.lr] {
+                p.y += 0.05 * p.x;
+            }
+        }
+        for axes in [&flat, &tilted] {
+            let axes = OrientedLine::from_line(axes).unwrap();
+            for line in [&flat, &tilted] {
+                let corners = line.chars.iter().flat_map(|ch| {
+                    let q = ch.quad;
+                    [q.ul, q.ur, q.ll, q.lr]
+                });
+                let mut expected = (f32::INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::NEG_INFINITY);
+                for (u, d) in corners.map(|p| axes.project(p)) {
+                    expected = (expected.0.min(u), expected.1.max(u), expected.2.min(d), expected.3.max(d));
+                }
+                let measured = OrientedLine::from_line(line).unwrap();
+                assert_eq!(axes.project_line_extents(line, &measured), expected);
+            }
+        }
+    }
+
+    #[test]
     fn late_overlay_markers_fold_into_their_visual_line_instead_of_selecting_the_page() {
         // Simulates a handout whose superscript `+` markers sit in a later
         // PDF layer emitted after the body items and bottom diagram.
@@ -2111,7 +2248,7 @@ mod tests {
         doubled.normalize_reading_order();
         assert_eq!(doubled.lines[0].chars.len(), 4);
         // So do double letters in a font whose letter boxes are wider
-        // than the letters' spacing (a formula sheet's "Ecell").
+        // than the letters' spacing (an MCAT sheet's "Ecell").
         let mut wide = line_at("cell", 0.0, 0.0, 1.9, 12.0);
         for ch in &mut wide.chars {
             let b = ch.quad.bounds();
@@ -2164,7 +2301,7 @@ mod tests {
 
     #[test]
     fn a_small_word_set_just_above_a_line_stays_its_own_line() {
-        // Formula sheet: a small "water" under a formula's ρ sits just above
+        // MCAT sheet: a small "water" under a formula's ρ sits just above
         // "Archimedes' Principle", in a maths font whose letter boxes are
         // far taller than its letters, so the two look like one row.
         let mut principle = line_at("Archimedes' Principle", 287.7, 664.3, 5.5, 42.6);
@@ -2224,12 +2361,14 @@ mod tests {
 
     #[test]
     fn lines_beside_a_drop_cap_number_stay_whole_lines() {
-        // A two-line section number must not interleave the adjacent lines.
+        // A scanned class reading starts each section with a number two
+        // lines tall. Joined to it, the two lines beside it read shuffled
+        // and Find missed a "Mary" there that the old search found.
         let mut text = TextLayout {
             lines: vec![
-                line_at("At the west harbor we found a map and", 51.0, 233.0, 4.6, 10.0),
+                line_at("And he found a cave there and brought", 51.0, 233.0, 4.6, 10.0),
                 line_at("18", 17.0, 233.0, 13.0, 27.0),
-                line_at("set off at noon to visit Pine Cove.", 51.0, 245.0, 4.8, 10.0),
+                line_at("her into it, and said to Mary, come", 51.0, 245.0, 4.8, 10.0),
             ],
         };
         text.normalize_reading_order();
@@ -2238,9 +2377,9 @@ mod tests {
             .iter()
             .map(|line| line.chars.iter().map(|ch| ch.character).collect())
             .collect();
-        assert!(read.contains(&"At the west harbor we found a map and".to_string()), "{read:?}");
-        assert!(read.contains(&"set off at noon to visit Pine Cove.".to_string()), "{read:?}");
-        assert_eq!(text.search("Pine").len(), 1);
+        assert!(read.contains(&"And he found a cave there and brought".to_string()), "{read:?}");
+        assert!(read.contains(&"her into it, and said to Mary, come".to_string()), "{read:?}");
+        assert_eq!(text.search("Mary").len(), 1);
         // A footnote mark beside a word still joins its line.
         let mut marked = TextLayout {
             lines: vec![
@@ -2254,25 +2393,26 @@ mod tests {
 
     #[test]
     fn tightly_set_lines_stay_whole_lines() {
-        // These 11 pt boxes sit only 7–8 pt apart. Interleaving their
-        // letters can create a spurious match across the two lines.
+        // A tightly spaced slide sets these lines 7–8 pt apart in
+        // boxes 11 pt tall. Shuffled together they read "…cium STIM…" and
+        // Find marked a stray "mM" there.
         let mut text = TextLayout {
             lines: vec![
                 line_at(
-                    "The stadium lights are wired to the relay BEAM1",
+                    "Low calcium concentration in ER activates STIM1",
                     705.9,
                     299.6,
                     4.7,
                     11.3,
                 ),
                 line_at(
-                    "switches along the western side of the stadium",
+                    "protein which promotes opening of ORAI calcium",
                     705.9,
                     306.8,
                     4.9,
                     11.3,
                 ),
-                line_at("near the main ticket booth", 705.9, 314.7, 5.2, 11.4),
+                line_at("channel in plasma membrane", 705.9, 314.7, 5.2, 11.4),
             ],
         };
         text.normalize_reading_order();
@@ -2284,13 +2424,48 @@ mod tests {
         assert_eq!(
             read,
             [
-                "The stadium lights are wired to the relay BEAM1",
-                "switches along the western side of the stadium",
-                "near the main ticket booth",
+                "Low calcium concentration in ER activates STIM1",
+                "protein which promotes opening of ORAI calcium",
+                "channel in plasma membrane",
             ]
         );
         assert!(text.search("mM").is_empty());
-        assert_eq!(text.search("BEAM1 switches").len(), 1);
+        assert_eq!(text.search("STIM1 protein").len(), 1);
+    }
+
+    #[test]
+    fn repeated_phrases_only_collapse_when_every_line_overlaps() {
+        let mut text = layout(&["one", "two", "one", "two", "one", "two", "one", "two"]);
+        // Two distinct places, then a duplicate of the first across
+        // both lines, then a phrase sharing only the first line.
+        text.lines[4] = text.lines[0].clone();
+        text.lines[5] = text.lines[1].clone();
+        text.lines[6] = text.lines[0].clone();
+        let hits = text.search("one two");
+        assert_eq!(hits.len(), 3);
+        assert_eq!(hits[0].quads[1].bounds().y0, 20.);
+        assert_eq!(hits[1].quads[1].bounds().y0, 60.);
+        assert_eq!(hits[2].quads[1].bounds().y0, 140.);
+    }
+
+    #[test]
+    fn search_context_keeps_word_boundaries_original_glyphs_and_each_match() {
+        let text = layout(&["Café on the shore near the quiet cove and its old harbor",
+            "in the middle of a very long afternoon Café by the sea Café"]);
+        let hits = text.search("cafe");
+        assert_eq!(hits.len(), 3);
+        assert_eq!(hits[0].snippet.prefix, "");
+        assert_eq!(hits[0].snippet.matched, "Café");
+        assert!(hits[0].snippet.suffix.ends_with("harbor…"));
+        assert!(hits[1].snippet.prefix.ends_with("afternoon "));
+        assert_eq!(hits[1].snippet.suffix, " by the sea Café");
+        assert_eq!(hits[2].snippet.suffix, "");
+        assert!(hits.iter().all(|h| !h.from_ocr));
+        let wrapped = layout(&["in ﬂower glyco-", "gen levels rose"]);
+        let hit = &wrapped.search("glycogen")[0].snippet;
+        assert_eq!((&*hit.prefix, &*hit.matched, &*hit.suffix), ("in ﬂower ", "glycogen", " levels rose"));
+        assert_eq!(wrapped.search("flower")[0].snippet.matched, "ﬂower");
+        assert_eq!(wrapped.search("levels rose")[0].snippet.suffix, "");
     }
 
     #[test]
@@ -2402,7 +2577,7 @@ mod tests {
 
     #[test]
     fn diagram_vertical_drift_and_rotated_axis_do_not_hijack_label_selection() {
-        // Drifting 1-2 pt above or below a diagram label must never
+        // Wish #214: drifting 1-2 pt above or below a diagram label must never
         // snap horizontally across the figure to a distant label or a vertical
         // axis label spanning the same y band.
         let vert_chars: Vec<TextChar> = "Concentration"
@@ -2449,7 +2624,7 @@ mod tests {
 
     #[test]
     fn diagram_whitespace_overshoot_stays_on_anchor_label_until_entering_neighbor() {
-        // Overshooting slightly into the empty gap between "Glucose"
+        // Wish #214: overshooting slightly into the empty gap between "Glucose"
         // and "ATP" must stay cleanly on "Glucose" rather than jumping to "ATP"
         // and sweeping across unrelated labels stored between them in stream order.
         let text = TextLayout {
@@ -2498,7 +2673,7 @@ mod tests {
 
     #[test]
     fn diagram_interleaved_callout_boxes_stay_contiguous_and_never_flicker_in_line_gaps() {
-        // Two side-by-side multi-line callout boxes emitted row-by-row
+        // Wish #214: two side-by-side multi-line callout boxes emitted row-by-row
         // with staggered right-box y coordinates.
         let mut text = TextLayout {
             lines: vec![
@@ -2534,7 +2709,7 @@ mod tests {
 
     #[test]
     fn diagram_vertical_branch_excludes_off_column_branch_and_slanted_label_uses_oriented_quad() {
-        // Dragging down a left pathway branch (boxes separated by arrows)
+        // Wish #214: dragging down a left pathway branch (boxes separated by arrows)
         // excludes an interleaved right pathway branch far to the right.
         let pathway = TextLayout {
             lines: vec![

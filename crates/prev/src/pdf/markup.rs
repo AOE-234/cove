@@ -617,7 +617,7 @@ pub fn recognize(points: &[Point]) -> Sketched {
     }
 }
 
-/// The annotation a finished stroke becomes with the draw or sketch tool.
+/// Batch reference for the incremental ink path.
 /// A freehand stroke evened out and made dense: pointer positions come
 /// rounded and far apart, which drawn as they are gives a jagged line.
 /// Each point moves toward its neighbours (weights 1, 2, 1), twice, then
@@ -660,41 +660,151 @@ pub fn smooth(points: &[Point]) -> Vec<Point> {
     dense
 }
 
+/// Build a complete mark from sampled points using the same path as the pen.
 pub fn stroke_annotation(points: &[Point], sketch: bool, style: Style) -> Option<Annotation> {
-    let points = thin(points, 0.75);
-    if points.is_empty() {
-        return None;
+    let (&first, rest) = points.split_first()?;
+    let mut ink = LiveStroke::new(first);
+    for &point in rest {
+        ink.push(point);
     }
-    let rect = bounds(&points);
-    let recognized = if sketch {
-        recognize(&points)
-    } else {
-        Sketched::Freehand
-    };
-    let kind = match recognized {
-        Sketched::Line => Kind::Line {
-            start: points[0],
-            end: points[points.len() - 1],
-            endings: (LineEnd::None, LineEnd::None),
-        },
-        Sketched::Rectangle => Kind::Square,
-        Sketched::Oval => Kind::Circle,
-        Sketched::Freehand => Kind::Ink(vec![smooth(&points)]),
-    };
-    let rect = match &kind {
-        Kind::Line { start, end, .. } => normalized(*start, *end),
-        Kind::Ink(strokes) => bounds(&strokes[0]),
-        _ => rect,
-    };
-    let mut annotation = Annotation::new(new_id(), kind, rect);
-    annotation.style = style;
-    annotation.style.fill = None;
-    Some(annotation)
+    Some(ink.finish(sketch, style))
+}
+
+/// Sparse samples for sketch recognition and the exact dense curve that
+/// will be saved. Only the tip can change as samples arrive.
+#[derive(Debug, Clone)]
+pub(super) struct LiveStroke {
+    pub id: String,
+    samples: Vec<Point>,
+    provisional: bool,
+    pub curve: Vec<Point>,
+}
+
+impl LiveStroke {
+    pub fn new(point: Point) -> Self {
+        Self {
+            id: new_id(),
+            samples: vec![point],
+            provisional: false,
+            curve: vec![point],
+        }
+    }
+
+    pub fn push(&mut self, point: Point) {
+        if self.samples.last() == Some(&point) || !point.x.is_finite() || !point.y.is_finite() {
+            return;
+        }
+        // Preserve the exact pointer tip even inside the thinning radius.
+        // The next point is measured from the last accepted sample.
+        if self.provisional {
+            self.samples.pop();
+        }
+        let anchor = *self.samples.last().unwrap();
+        self.provisional = point != anchor && (point.x - anchor.x).hypot(point.y - anchor.y) < 0.75;
+        if point != anchor {
+            self.samples.push(point);
+        }
+        let n = self.samples.len();
+        if n < 3 {
+            self.curve.clone_from(&self.samples);
+            return;
+        }
+
+        // Two passes of [1,2,1] affect two neighbours. Each quadratic
+        // also uses the adjacent midpoints. Rebuild at most four arcs,
+        // with three extra samples of context at the start of the window.
+        let first = n.saturating_sub(5).max(1);
+        let offset = first.saturating_sub(3);
+        let mut tip = [Point::default(); 8];
+        let tip = &mut tip[..n - offset];
+        tip.copy_from_slice(&self.samples[offset..]);
+        for _ in 0..2 {
+            let mut a = tip[0];
+            for i in 1..tip.len() - 1 {
+                let (b, c) = (tip[i], tip[i + 1]);
+                tip[i] = Point::new((a.x + 2. * b.x + c.x) / 4., (a.y + 2. * b.y + c.y) / 4.);
+                a = b;
+            }
+        }
+        const STEPS: usize = 4;
+        self.curve.truncate(1 + (first - 1) * STEPS);
+        let mut start = *self.curve.last().unwrap();
+        for i in first - offset..tip.len() - 1 {
+            let (b, c) = (tip[i], tip[i + 1]);
+            let end = Point::new((b.x + c.x) * 0.5, (b.y + c.y) * 0.5);
+            for step in 1..=STEPS {
+                let t = step as f32 / STEPS as f32;
+                let u = 1. - t;
+                self.curve.push(Point::new(
+                    u * u * start.x + 2. * u * t * b.x + t * t * end.x,
+                    u * u * start.y + 2. * u * t * b.y + t * t * end.y,
+                ));
+            }
+            start = end;
+        }
+        self.curve.push(tip[tip.len() - 1]);
+    }
+
+    /// A replaced or removed provisional endpoint can change the last
+    /// four arcs. Keep the final endpoint and those arcs out of the cache.
+    pub fn stable_segments(&self) -> usize {
+        self.curve.len().saturating_sub(18)
+    }
+
+    pub fn finish(self, sketch: bool, style: Style) -> Annotation {
+        let shape = if sketch {
+            recognize(&self.samples)
+        } else {
+            Sketched::Freehand
+        };
+        let kind = match shape {
+            Sketched::Line => Kind::Line {
+                start: self.samples[0],
+                end: *self.samples.last().unwrap(),
+                endings: (LineEnd::None, LineEnd::None),
+            },
+            Sketched::Rectangle => Kind::Square,
+            Sketched::Oval => Kind::Circle,
+            Sketched::Freehand => Kind::Ink(vec![self.curve]),
+        };
+        let rect = match &kind {
+            Kind::Line { start, end, .. } => normalized(*start, *end),
+            Kind::Ink(strokes) => bounds(&strokes[0]),
+            _ => bounds(&self.samples),
+        };
+        let mut annotation = Annotation::new(self.id, kind, rect);
+        annotation.style = style;
+        annotation.style.fill = None;
+        annotation
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ink_tip_matches_the_entire_smoothed_stroke_at_every_sample() {
+        let mut raw = vec![Point::new(1.0, 4.0)];
+        let mut ink = LiveStroke::new(raw[0]);
+        for i in 1..560 {
+            let t = i as f32 * 0.037;
+            let point = match i % 9 {
+                0 => *ink.samples.last().unwrap(),
+                2 | 4 => {
+                    let a = ink.samples.last().unwrap();
+                    Point::new(a.x + 0.4, a.y - 0.12)
+                }
+                5 => ink.samples[ink.samples.len() - 2],
+                _ => Point::new(11. + 20. * t.sin(), 42. * (1.7 * t).cos()),
+            };
+            let stable = ink.curve[..=ink.stable_segments()].to_vec();
+            raw.push(point);
+            ink.push(point);
+            assert!(ink.curve.starts_with(&stable));
+            assert_eq!(ink.curve, smooth(&thin(&raw, 0.75)), "sample {i}");
+        }
+    }
 
     #[test]
     fn smoothing_evens_out_steps_and_keeps_the_ends() {

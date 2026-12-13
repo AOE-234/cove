@@ -1,7 +1,7 @@
-//! Photo and PDF tests that save kept a version of their
+//! Problem 51: Photo and PDF tests that save kept a version of their
 //! temporary files in the person's real
-//! `~/Library/Application Support/prev-dev/versions`.
-//! The app's own tests must never reach that folder, whether or not
+//! `~/Library/Application Support/prev-dev/versions` (2,990 entries by
+//! 8 Dec). The app's own tests must never reach that folder, whether or not
 //! a test remembered to point the stores elsewhere.
 
 use std::collections::BTreeSet;

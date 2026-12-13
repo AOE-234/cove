@@ -58,7 +58,9 @@ over a zoomable view scrolled instead of zooming.
 - `iced_widget/src/scrollable.rs`: a change of modifier keys ends the
   scroll transaction, in which a scrollable just scrolled keeps wheel
   events from its content, so Ctrl and the wheel reach a view that zooms
-  with them.
+  with them. The reader can also lock direct input by axis, adjust wheel
+  speed and give a new viewport its existing document offset before the
+  first frame. Once the widget is mounted, its own scrolling takes over.
 
 The full diffs are `iced_graphics-rtl.patch`, `iced_widget-rtl.patch`,
 `iced_widget-button.patch`, `iced_widget-tooltip.patch` and

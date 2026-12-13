@@ -21,7 +21,7 @@ use prev_store::settings::{MarkupTools, RedactFill};
 use super::{PdfMessage, PdfViewer, Request};
 use crate::i18n::Describe;
 use crate::pdf::history::{Change, Entry, History, Step};
-use crate::pdf::layout;
+use crate::pdf::{layout, paper};
 use crate::pdf::markup::{self, Handle, Shape, Tool};
 
 mod circle;
@@ -99,7 +99,7 @@ pub(super) enum Drag {
     },
     Stroke {
         page: usize,
-        points: Vec<Point>,
+        ink: markup::LiveStroke,
         sketch: bool,
     },
     Create {
@@ -164,6 +164,9 @@ pub struct Editing {
     pub style: Style,
     /// Style for new text boxes.
     pub text_style: Style,
+    /// Local template for explicit placement only. Never seed an existing editor,
+    /// a context-menu note, a paste or an edit in a different document.
+    pub(crate) favorite_text: Option<String>,
     pub tools: MarkupTools,
     pub(crate) image_mode: bool,
     pub selected: Option<(usize, String)>,
@@ -361,6 +364,7 @@ impl Default for Editing {
                 line_width: 1.0,
                 ..Style::default()
             },
+            favorite_text: None,
             tools: MarkupTools::default(),
             image_mode: false,
             selected: None,
@@ -603,6 +607,17 @@ impl PdfViewer {
         }
     }
 
+    pub(in crate::pdf) fn live_ink(&self) -> Option<(usize, &markup::LiveStroke, Style)> {
+        let Drag::Stroke { page, ink, sketch } = self.edit.drag.as_ref()? else {
+            return None;
+        };
+        let mut style = self.edit.pen_style();
+        if *sketch {
+            style.dashed = false;
+        }
+        Some((*page, ink, style))
+    }
+
     /// The annotation being created or moved, as it would look now. A
     /// press that has not moved yet shows nothing new.
     pub fn preview(&self) -> Option<(usize, Annotation)> {
@@ -621,18 +636,8 @@ impl PdfViewer {
             return None;
         }
         match self.edit.drag.as_ref()? {
-            Drag::Stroke {
-                page,
-                points,
-                sketch,
-            } => {
-                let mut annotation =
-                    markup::stroke_annotation(points, false, self.edit.pen_style())?;
-                if *sketch {
-                    annotation.style.dashed = false;
-                }
-                Some((*page, annotation))
-            }
+            // Freehand ink is borrowed by the canvas, never cloned for preview.
+            Drag::Stroke { .. } => None,
             Drag::Create {
                 page,
                 creation: Creation::Shape(shape),
@@ -918,7 +923,7 @@ impl PdfViewer {
                 self.edit.selected = None;
                 self.edit.drag = hit.map(|(page, point)| Drag::Stroke {
                     page,
-                    points: vec![point],
+                    ink: markup::LiveStroke::new(point),
                     sketch: self.edit.tool == Tool::Sketch,
                 });
                 return Some(Task::batch(tasks));
@@ -1178,16 +1183,20 @@ impl PdfViewer {
         let receiver = self.handle.lift(page, annotation.id.clone());
         let pool = std::sync::Arc::clone(&self.pool);
         let id = annotation.id.clone();
-        self.current(
+        let mode = self.paper_mode();
+        let ink = paper::moving_ink(annotation, mode);
+        let images = self.image_edits(page).to_vec();
+        self.picture(
             async move {
                 let lifted = receiver.await.ok()?.ok()?;
-                let without =
-                    pool.render(Arc::clone(&lifted.without), scale, pixels, 1, Ticket::new());
+                let background = paper::screen_images(Arc::clone(&lifted.without), mode, &images);
+                let without = pool.render(background, scale, pixels, 1, Ticket::new());
                 let handle = |bitmap: Bitmap| {
                     ImageHandle::from_rgba(bitmap.width, bitmap.height, bitmap.pixels)
                 };
                 if render_alone {
-                    let alone = pool.render(lifted.alone, scale, pixels, 1, Ticket::new());
+                    let overlay = paper::for_ink(lifted.alone, ink);
+                    let alone = pool.render(overlay, scale, pixels, 1, Ticket::new());
                     let (without, alone) = (without.await.ok()?.ok()?, alone.await.ok()?.ok()?);
                     Some((handle(without), Some(handle(alone)), Source(lifted.without)))
                 } else {
@@ -1511,9 +1520,18 @@ impl PdfViewer {
         );
         let receiver = self.handle.draft(page, shaped.clone(), fresh);
         let pool = std::sync::Arc::clone(&self.pool);
-        self.current(
+        let mode = self.paper_mode();
+        let ink = paper::moving_ink(&shaped, mode);
+        let images = self.image_edits(page).to_vec();
+        let opaque = matches!(shaped.kind, Kind::Markup { .. });
+        self.picture(
             async move {
                 let display = receiver.await.ok()?.ok()?;
+                let display = if opaque {
+                    paper::screen_images(display, mode, &images)
+                } else {
+                    paper::for_ink(display, ink)
+                };
                 let bitmap = pool
                     .render(display, scale, pixels, 1, Ticket::new())
                     .await
@@ -1628,7 +1646,7 @@ impl PdfViewer {
         };
         let point = self.layout.to_page(page, x, y).unwrap_or_default();
         match drag {
-            Drag::Stroke { points, .. } => points.push(point),
+            Drag::Stroke { ink, .. } => ink.push(point),
             Drag::Create { current, .. } | Drag::Move { current, .. } => *current = point,
             Drag::Out { .. } | Drag::Area { .. } | Drag::Erase { .. } => {}
         }
@@ -1664,12 +1682,14 @@ impl PdfViewer {
             Drag::Erase { last } => self.erase_segment(last, Point::new(x, y)),
             Drag::Stroke {
                 page,
-                points,
+                mut ink,
                 sketch,
-            } => match markup::stroke_annotation(&points, sketch, self.edit.pen_style()) {
-                Some(annotation) => self.add(page, annotation, None, false),
-                None => Task::none(),
-            },
+            } => {
+                if let Some(end) = self.layout.to_page(page, x, y) {
+                    ink.push(end);
+                }
+                self.add(page, ink.finish(sketch, self.edit.pen_style()), None, false)
+            }
             Drag::Create {
                 page,
                 creation,
@@ -1793,6 +1813,17 @@ impl PdfViewer {
                 let mut annotation = Annotation::new(new_id(), Kind::FreeText, rect);
                 annotation.style = style;
                 annotation.subject = Some("Text Box".into());
+                if self.edit.favorite_text.is_some() {
+                    // Like a context-menu text box, this stays editable and
+                    // unwritten until the normal editor accepts the draft.
+                    self.open_text(page, &annotation);
+                    if let Some(edit) = &mut self.edit.text {
+                        edit.fresh = true;
+                        edit.unwritten_box = true;
+                    }
+                    self.edit.prefill_favorite();
+                    return Task::none();
+                }
                 self.add(page, annotation, None, true)
             }
             Creation::Area => {
@@ -1815,6 +1846,7 @@ impl PdfViewer {
                 let size = markup::NOTE_SIZE;
                 let rect = self.placed(page, size, size, self.layout.to_document(page, start));
                 self.open_new_note(page, rect);
+                self.edit.prefill_favorite();
                 Task::none()
             }
         }
@@ -1835,6 +1867,8 @@ impl PdfViewer {
         if page >= self.page_count() || self.page_change_pending() {
             return;
         }
+        // The page menu bypasses the normal document press. Keep the new editor in view.
+        self.search.cancel_pending_jump();
         if note {
             self.open_new_note(page, centered(point, markup::NOTE_SIZE, markup::NOTE_SIZE));
         } else {
@@ -2518,12 +2552,13 @@ impl PdfViewer {
 
     /// Renders a new thumbnail for a changed page, keeping the old one
     /// until it arrives.
-    fn refresh_preview(
+    pub(super) fn refresh_preview(
         &mut self,
         page: usize,
         display: &Arc<dyn prev_pdf::engine::PageDisplay>,
     ) -> Task<PdfMessage> {
-        self.previews_requested.remove(&page);
+        // A scroll can already have queued this exact revision. Let
+        // request_preview reuse it and replace only an older revision.
         let kept = self.previews.remove(&page);
         let task = self.request_preview(page, display, 2);
         if let Some(kept) = kept {
@@ -2742,6 +2777,7 @@ impl PdfViewer {
                 self.edit.drag = None;
                 let circle = self.finish_circle_erase();
                 let commit = Task::batch([circle, self.commit_text()]);
+                self.edit.favorite_text = None;
                 self.edit.tool = tool;
                 if let Tool::Highlight(style) = tool {
                     let setting = ToolSetting::HighlightStyle(style);
@@ -2774,6 +2810,7 @@ impl PdfViewer {
                 if !self.edit.image_mode {
                     let setting = match change {
                         StyleChange::TextColor(color) => Some(ToolSetting::TextColor(color)),
+                        StyleChange::Font(font) => Some(ToolSetting::TextFont(font)),
                         StyleChange::FontSize(size) => Some(ToolSetting::TextSize(size)),
                         _ => None,
                     };
@@ -2866,6 +2903,8 @@ impl PdfViewer {
                     let edits = action.is_edit();
                     edit.content.perform(action);
                     if edits {
+                        // Typing can resume after Next, without a new canvas press.
+                        self.search.cancel_pending_jump();
                         self.edit.text_clean_snapshot = None;
                         edit.runs = prev_pdf::rich::retext(&edit.runs, &edit.content.text());
                     }
@@ -2876,6 +2915,7 @@ impl PdfViewer {
                 if let Some(edit) = self.edit.text.as_mut()
                     && let Some(range) = crate::pdf::rich_editor::selection(&edit.content)
                 {
+                    self.search.cancel_pending_jump();
                     self.edit.text_clean_snapshot = None;
                     edit.runs =
                         prev_pdf::rich::restyle(&edit.runs, &edit.content.text(), range, change);
@@ -2950,28 +2990,16 @@ impl PdfViewer {
                     match action {
                         Action::Edit(Edit::Enter)
                         | Action::Edit(Edit::Insert('\r' | '\n' | '\t')) => {}
-                        Action::Edit(Edit::Paste(text)) => {
-                            let cleaned: String =
-                                text.chars().filter(|c| !matches!(c, '\r' | '\n')).collect();
-                            self.edit
-                                .note_title_content
-                                .perform(Action::Edit(Edit::Paste(Arc::new(cleaned))));
-                            let raw = self.edit.note_title_content.text();
-                            let body = raw.trim_end_matches('\n');
-                            let clamped = clean_note_title(body);
-                            if clamped != body {
-                                self.edit.note_title_content =
-                                    text_editor::Content::with_text(&clamped);
-                                self.edit
-                                    .note_title_content
-                                    .perform(Action::Move(Motion::DocumentEnd));
-                            }
-                            edit.title = clamped;
-                        }
-                        Action::Edit(edit_action) => {
-                            self.edit
-                                .note_title_content
-                                .perform(Action::Edit(edit_action));
+                        Action::Edit(change) => {
+                            self.search.cancel_pending_jump();
+                            let change = match change {
+                                Edit::Paste(text) => {
+                                    let cleaned = text.chars().filter(|c| !matches!(c, '\r' | '\n')).collect();
+                                    Edit::Paste(Arc::new(cleaned))
+                                }
+                                other => other,
+                            };
+                            self.edit.note_title_content.perform(Action::Edit(change));
                             let raw = self.edit.note_title_content.text();
                             let body = raw.trim_end_matches('\n');
                             let clamped = clean_note_title(body);
@@ -2993,6 +3021,7 @@ impl PdfViewer {
             }
             EditMessage::FieldInput(value) => {
                 if let Some(edit) = self.edit.field.as_mut() {
+                    self.search.cancel_pending_jump();
                     edit.value = value;
                 }
                 Task::none()

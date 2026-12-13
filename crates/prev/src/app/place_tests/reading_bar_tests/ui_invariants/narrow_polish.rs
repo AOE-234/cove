@@ -1,4 +1,4 @@
-//! Narrow-bar and tab-strip layout checks.
+//! Notes from the real-window check of 8c15d49a, and wish #206.
 //!
 //! - A tab's hover label sat over the left end of the open Search
 //!   drop-down while the pointer rested on a tab.
@@ -6,7 +6,7 @@
 //!   bar the two move together.
 //! - A single PDF with no tabs showed its match count in a small box
 //!   hanging under the Search field.
-//! - The tab strip, scrolled to keep the open tab in view, cut
+//! - Wish #206: the tab strip, scrolled to keep the open tab in view, cut
 //!   the first tab's name off at its edge ("…9.md").
 use super::search_text::{
     Field, markdown_with_many_matches, open, open_second_tab, search_box, tab_row, type_and_step,
@@ -153,18 +153,18 @@ fn ui_invariant_a_single_pdf_keeps_the_count_in_the_field() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// With five notes open as tabs in a narrow window, the tab
+/// Wish #206: with five notes open as tabs in a narrow window, the tab
 /// strip scrolls to keep the open tab in view; no tab's name shows cut off
 /// at the strip's edge.
 #[test]
-fn ui_invariant_no_tab_name_is_cut_at_the_strip_edge() {
+fn ui_invariant_wish_206_no_tab_name_is_cut_at_the_strip_edge() {
     ui::motion::set_reduced(true);
     load_ui_fonts();
     let mut failures = Vec::new();
     let mut app = markdown_with_many_matches(1000.);
     let names = [
         "Second notes.md",
-        "Week 14 Coastlines Section.md",
+        "Week 14 Metabolism Section.md",
         "Week 14 Lipid Transport Notes.md",
         "Week 14 Enzyme Kinetics Notes.md",
     ];
@@ -214,7 +214,7 @@ fn ui_invariant_no_tab_name_is_cut_at_the_strip_edge() {
             let theme =
                 ui::scheme::theme("Reading".into(), Color::from_rgb8(184, 87, 59), dark, true);
             let (w, h, rgba) = render_app_rgba(&mut app, theme);
-            if let Some(out) = std::env::var_os("COVE_NARROW_POLISH_EVIDENCE") {
+            if let Some(out) = std::env::var_os("COVE_206_EVIDENCE") {
                 let out = PathBuf::from(out);
                 std::fs::create_dir_all(&out).unwrap();
                 let shade = if dark { "dark" } else { "light" };
@@ -269,19 +269,18 @@ fn ui_invariant_no_tab_name_is_cut_at_the_strip_edge() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// Both Previous and Next arrows must stay
-/// clickable in PDF (including 4-digit match counts and tabs) and Markdown,
-/// across ordinary widths and inside the narrow Search drop-down.
+/// Keep both search arrows clickable in PDF and Markdown at ordinary widths and in
+/// the narrow drop-down, even with tabs and a four-digit match count.
 #[test]
-fn ui_invariant_search_arrows_stay_clickable_with_four_digit_counts_and_tabs() {
+fn ui_invariant_wish_211_search_arrows_stay_clickable_with_four_digit_counts_and_tabs() {
     use prev::pdf::viewer::PdfMessage;
     use prev::pdf::window::Message as P;
 
     ui::motion::set_reduced(true);
     load_ui_fonts();
 
-    // Build a PDF with 1,200+ matches for "f" (4-digit match count).
-    let mut pdf = pdf_fixture_with(1000., "Coastal Geology Field Guide.pdf", |path| {
+    // Build a PDF with at least 1,200 matches for a single letter.
+    let mut pdf = pdf_fixture_with(1000., "Final Field Survey Map.pdf", |path| {
         let mut objects = vec![
             b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
             b"<< /Type /Pages /Count 4 /Kids [3 0 R 4 0 R 5 0 R 6 0 R] >>".to_vec(),
@@ -309,7 +308,7 @@ fn ui_invariant_search_arrows_stay_clickable_with_four_digit_counts_and_tabs() {
         std::fs::write(path, pdf_fixtures::assemble_pdf(&objects)).unwrap();
     });
     open_second_tab(&mut pdf, Field::Pdf);
-    // Select the first tab ("Coastal Geology Field Guide.pdf").
+    // Select the first tab ("Final Field Survey Map.pdf").
     let first_tab = pdf.prev.windows[&pdf.id].tabs[0].id;
     pdf.deliver(vec![Message::Strip(
         pdf.id,
@@ -349,7 +348,7 @@ fn ui_invariant_search_arrows_stay_clickable_with_four_digit_counts_and_tabs() {
         finish(&mut pdf);
         let box_rect = search_box(&mut pdf)
             .unwrap_or_else(|| panic!("PDF {width} pt: search box missing"));
-        if let Some(out) = std::env::var_os("COVE_SEARCH_ARROWS_EVIDENCE")
+        if let Some(out) = std::env::var_os("COVE_211_EVIDENCE")
             && (width == 1000. || width == 480. || width == 440.)
         {
             let out = PathBuf::from(out);
@@ -360,7 +359,7 @@ fn ui_invariant_search_arrows_stay_clickable_with_four_digit_counts_and_tabs() {
         let (has_prev, has_next) = click_pdf_row(&mut pdf, box_rect);
         assert!(
             has_prev && has_next,
-            "PDF {width} pt (Coastal Geology Field Guide.pdf, 1 of {total}): missing step arrows (prev={has_prev}, next={has_next}, box={box_rect:?})"
+            "PDF {width} pt (Final Field Survey Map.pdf, 1 of {total}): missing step arrows (prev={has_prev}, next={has_next}, box={box_rect:?})"
         );
     }
 
@@ -414,25 +413,25 @@ fn ui_invariant_search_arrows_stay_clickable_with_four_digit_counts_and_tabs() {
     }
 }
 
-/// Find highlights match Cove's warm palette with strong contrast
-/// and never expand horizontally over neighboring letters.
+/// Test narrow letter highlights in a bold heading and smaller body text. Marks
+/// must stay clear of neighbouring letters.
 #[test]
-fn ui_invariant_find_highlights_stay_clear_of_neighboring_letters() {
+fn ui_invariant_wish_213_find_highlights_stay_clear_of_neighboring_letters() {
     use prev::ui::reading::find_marks;
 
     ui::motion::set_reduced(true);
     load_ui_fonts();
 
-    let mut pdf = pdf_fixture_with(1000., "Coastal Geology Field Guide.pdf", |path| {
+    let mut pdf = pdf_fixture_with(1000., "Final Field Survey Map.pdf", |path| {
         let mut objects = vec![
             b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
             b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_vec(),
             b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> /Contents 4 0 R >>".to_vec(),
         ];
         let stream = "\
-BT /F2 28 Tf 48 700 Td (Coastal Field Survey Reference) Tj ET\n\
-BT /F1 14 Tf 48 666 Td (Note: The field survey follows 7 of the following 14 coastal transects.) Tj ET\n\
-BT /F1 14 Tf 48 634 Td (Offshore reefs and tidal flats shift swiftly from flood to ebb.) Tj ET";
+BT /F2 28 Tf 48 700 Td (DRAFT 01 Final Field Survey Map) Tj ET\n\
+BT /F1 14 Tf 48 666 Td (Note: The final map will consist of 7 of the following 14 sections.) Tj ET\n\
+BT /F1 14 Tf 48 634 Td (Shifting sand and flooding affect the flow of fresh water.) Tj ET";
         objects.push(pdf_fixtures::stream_object("", stream.as_bytes()));
         objects.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec());
         objects.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>".to_vec());
@@ -478,7 +477,7 @@ BT /F1 14 Tf 48 634 Td (Offshore reefs and tidal flats shift swiftly from flood 
         }
     }
 
-    if let Some(out) = std::env::var_os("COVE_FIND_MARKS_EVIDENCE") {
+    if let Some(out) = std::env::var_os("COVE_213_EVIDENCE") {
         let out = PathBuf::from(out);
         std::fs::create_dir_all(&out).unwrap();
         for dark in [false, true] {
@@ -486,11 +485,11 @@ BT /F1 14 Tf 48 634 Td (Offshore reefs and tidal flats shift swiftly from flood 
             let shade = if dark { "dark" } else { "light" };
             render_with_theme(&mut pdf, theme, &out, &format!("pdf-f-{shade}.png"));
         }
-        // Also capture a full-word search ("field") to inspect multi-letter highlights.
-        type_word(&mut pdf, Field::Pdf, "field");
+        // Also capture a full-word search ("final") to inspect multi-letter highlights.
+        type_word(&mut pdf, Field::Pdf, "final");
         finish(&mut pdf);
         let light = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, false, true);
-        render_with_theme(&mut pdf, light, &out, "pdf-field-light.png");
+        render_with_theme(&mut pdf, light, &out, "pdf-final-light.png");
 
         // And Markdown Light & Dark with search highlights.
         let mut md = markdown_with_many_matches(1000.);

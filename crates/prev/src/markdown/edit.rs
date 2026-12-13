@@ -1,4 +1,4 @@
-//! Markdown Edit Mode (design spec §4.5): Source / Split / Preview editing with
+//! Markdown Edit Mode: Source / Split / Preview editing with
 //! syntax highlighting, Undo/Redo, and Cove's atomic external-change-safe save.
 
 use std::ops::Range;
@@ -21,7 +21,10 @@ pub enum EditPane {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PendingLeave {
     Close,
-    FollowLink(PathBuf),
+    FollowLink {
+        path: PathBuf,
+        section: Option<String>,
+    },
     HistoryBack,
     HistoryForward,
     JumpHistory(bool, usize),
@@ -49,6 +52,7 @@ pub struct EditState {
     pub pane: EditPane,
     pub content: text_editor::Content,
     pub editor_id: iced::widget::Id,
+    pub sheet_id: iced::widget::Id,
     /// Exact text last loaded from or saved to disk.
     pub saved_text: String,
     /// File identity recorded when `saved_text` was loaded or written.
@@ -70,7 +74,7 @@ pub struct EditState {
     /// True when the last save attempt failed or hit an external replacement conflict.
     pub last_save_failed: bool,
     /// The notice a failed save showed, taken down when a later save
-    /// succeeds while it still shows.
+    /// succeeds while it still shows (wish 208).
     pub save_failed_notice: Option<String>,
     /// Simple undo/redo snapshots for Source edits (supports ⌘Z, ⇧⌘Z, ⌘Y).
     undo_stack: Vec<String>,
@@ -84,6 +88,7 @@ impl Default for EditState {
             pane: EditPane::Source,
             content: text_editor::Content::new(),
             editor_id: iced::widget::Id::unique(),
+            sheet_id: iced::widget::Id::unique(),
             saved_text: String::new(),
             disk_identity: None,
             saving: false,
@@ -213,7 +218,7 @@ pub fn atomic_save_markdown(
         Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
             SaveOutcome::ExternalConflict
         }
-        // A file locked in Finder. ⌘S tries again, so
+        // A file locked in Finder (wish 208). ⌘S tries again, so
         // unlocking it is the way on.
         Err(err) if crate::saving::refused_as_locked(path, &err) => {
             SaveOutcome::Failed(crate::fl!("markdown-save-failed-locked"))

@@ -7,7 +7,7 @@ use super::*;
 use prev_store::settings::{ColorChoice, CoveTone};
 
 /// The outside check's colour reading of one region of a 2× drawn window
-/// (`sample_fg_bg` in the contrast-measuring script): the background is the
+/// (`sample_fg_bg` in `work/premium-pass/measure.py`): the background is the
 /// region's median colour; the ink is the median of the pixels furthest from
 /// it, among those more than 22 levels away. Returns (ink, background, ratio).
 fn rendered_ink(rgba: &[u8], width: u32, height: u32, region: Rectangle) -> ([u8; 3], [u8; 3], f64) {

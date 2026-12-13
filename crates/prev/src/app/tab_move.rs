@@ -1,7 +1,7 @@
-//! Moving a tab out of its window: pulled out of the tab row and
+//! Moving a tab out of its window (wish 144): pulled out of the tab row and
 //! let go over another Cove window of the same kind, it joins that window;
 //! let go anywhere else, it gets a window of its own there, over its own
-//! window's page too when that window keeps other tabs.
+//! window's page too when that window keeps other tabs (wish 184).
 //!
 //! The tab itself moves: the same `Tab` value, with its document, its
 //! unsaved edits, undo history, save state and document thread. Nothing is
@@ -39,7 +39,7 @@ pub(super) enum Under {
     /// that window.
     Takes(window::Id, iced::Point),
     /// The tab's own window, in front there: over its page, with other
-    /// tabs left in it, the tab gets a window of its own;
+    /// tabs left in it, the tab gets a window of its own (wish 184);
     /// elsewhere on it the tab stays where it was.
     Own,
     /// A Cove window showing a choice, a sheet or a menu, or closing: the
@@ -58,6 +58,8 @@ pub(super) enum Destination {
     NewWindow(Option<iced::Point>),
     /// Another window, at this place among its tabs, or last.
     Window(window::Id, Option<usize>),
+    /// Dock without changing the receiving window’s active document.
+    Companion(window::Id),
 }
 
 impl Prev {
@@ -71,7 +73,17 @@ impl Prev {
         from: iced::Point,
         to: iced::Point,
     ) -> Task<Message> {
-        // Let go on a card another PDF window shows for it: it
+        // A full-screen window may fill its own vacant side. No tab may
+        // detach or move across windows in full screen.
+        #[cfg(target_os = "macos")]
+        if let Some(win) = self.windows.get(&id).filter(|w| w.fullscreen) {
+            return match win.vacant_at(to) {
+                Some(ticket) if self.locate(doc).is_some_and(|(owner,_)| owner == id) =>
+                    self.fill_pane(ticket, doc),
+                _ => Task::none(),
+            };
+        }
+        // Let go on a card another PDF window shows for it (wish 172): it
         // does what the card says.
         let screen = self
             .windows
@@ -85,9 +97,29 @@ impl Prev {
             self.close_preview();
             return dropped;
         }
+        if self.own_thumbnail_target(id, doc, to) {
+            // If an insert was blocked, never detach or split the tab as
+            // a fallback for dropping it over a page gap.
+            self.clear_incoming();
+            self.close_preview();
+            return dropped;
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(ticket) = self.windows.get(&id).and_then(|w| w.vacant_at(to))
+            && self.over_own_page(id, doc, to) {
+            self.clear_incoming();
+            self.close_preview();
+            return Task::batch([dropped, self.fill_pane(ticket, doc)]);
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(left) = self.pair_drop(id, doc, to) {
+            self.clear_incoming();
+            self.close_preview();
+            return Task::batch([dropped, self.split_carried_tab(id, doc, left)]);
+        }
         // Let go away from every tab row, with a tab of a window that
         // keeps others: the picture under the pointer stays until the new
-        // window opens there. Otherwise it goes now.
+        // window opens there (wish 170). Otherwise it goes now.
         let opens_window = self
             .drag_preview
             .as_ref()
@@ -150,7 +182,7 @@ impl Prev {
                     });
                 self.move_tab(doc, Destination::Window(target, index))
             }
-            // Over its own window's page, it does, as anywhere else.
+            // A tab dropped on its own document area opens in a new window.
             Under::Own | Under::Nothing => {
                 // The new window's top bar is under the pointer, as far in
                 // from its left as the tab was in from the old window's.
@@ -178,6 +210,7 @@ impl Prev {
         at: Option<iced::Point>,
         grab: iced::Vector,
     ) -> Task<Message> {
+        if self.windows.get(&id).is_some_and(|w| w.fullscreen) { return Task::none(); }
         let over = at
             .filter(|_| self.locate(doc).map(|(owner, _)| owner) == Some(id))
             .filter(|_| self.can_move_tab(doc))
@@ -201,9 +234,11 @@ impl Prev {
         let preview = self.follow_preview(id, doc, screen, over.is_some());
         let cards = self.tab_drop_moved(id, doc, screen, over.is_some());
         // Over its own window's page: the card saying it opens in a new
-        // window there, the picture following the pointer faded
+        // window there (wish 184), the picture following the pointer faded
         // so the card shows through it, as over another window's cards.
-        let own = at.is_some_and(|at| self.over_own_page(id, doc, at));
+        let own = at.is_some_and(|at| {
+            self.over_own_page(id, doc, at) && !self.own_thumbnail_target(id, doc, at)
+        });
         if own {
             self.new_window_card = Some(id);
             #[cfg(target_os = "macos")]
@@ -219,7 +254,7 @@ impl Prev {
                     name: name.clone(),
                     left,
                     // A tab carried over a row joins it wherever let go
-                    // there.
+                    // there (wish 164).
                     settled: true,
                     group: Vec::new(),
                 });
@@ -230,7 +265,7 @@ impl Prev {
         Task::batch([preview, cards])
     }
 
-    /// Whether tab `doc` of window `id`, pulled out of its row
+    /// Wish 184: whether tab `doc` of window `id`, pulled out of its row
     /// and at `at` (window `id`'s coordinates), is over its own window's
     /// page, below its tab row, where letting go gives it a window of its
     /// own. Only with other tabs left in that window, not in full screen,
@@ -263,7 +298,7 @@ impl Prev {
     }
 
     /// The Open in New Window card goes, and the picture following the
-    /// pointer shows fully again.
+    /// pointer shows fully again (wish 184).
     pub(super) fn end_new_window_card(&mut self) {
         if self.new_window_card.take().is_some() {
             #[cfg(target_os = "macos")]
@@ -273,7 +308,7 @@ impl Prev {
 
     /// Whether window `id` shows its tab row: with two tabs or more, and
     /// with one while another Cove window of its kind is open, so that tab
-    /// can be dragged into that window and back. Not in full
+    /// can be dragged into that window and back (wish 164). Not in full
     /// screen with one tab, where no tab leaves its window.
     pub(super) fn shows_tab_row(&self, id: window::Id) -> bool {
         let Some(window) = self.windows.get(&id) else {
@@ -341,7 +376,7 @@ impl Prev {
         })
     }
 
-    /// Window > Merge All Windows: every Cove window's tabs join
+    /// Window > Merge All Windows (wish 164): every Cove window's tabs join
     /// window `into`, after its own, window by window from front to back,
     /// and the emptied windows close. PDFs and Markdown or photos keep to
     /// their own windows, as a tab dragged between them does: the other
@@ -397,7 +432,7 @@ impl Prev {
             return Task::none();
         }
         // Each move brings its target forward; the window the command came
-        // from ends in front, as the one the user is looking at.
+        // from ends in front, as the active window.
         Task::batch(tasks).chain(tools::bring_forward(into))
     }
 
@@ -451,7 +486,7 @@ impl Prev {
 
     /// What is under `screen`, where a tab of window `source` (of `kind`)
     /// is carried or let go: the front Cove window there decides, as it is
-    /// the one the user sees; a window behind it never gets the tab. Another
+    /// the visible target; a window behind it never gets the tab. Another
     /// window takes it only over its tab row. Windows are taken front to
     /// back in the order they last had the focus; a window in full screen
     /// is on a space of its own, not here.
@@ -482,7 +517,7 @@ impl Prev {
             if window.fullscreen
                 || !window.native_open
                 || !iced::Rectangle::new(corner, window.size).contains(screen)
-                // A window the user cannot see (behind another app's, minimized,
+                // A window the reader cannot see (behind another app's, minimized,
                 // or on another desktop) takes no tab either.
                 || (id != source && !self.shown_at_pointer(id, source))
             {
@@ -520,14 +555,6 @@ impl Prev {
         let Some(window) = self.windows.get(&id) else {
             return true;
         };
-        #[cfg(target_os = "macos")]
-        let customizing_share = window.share_customizer_open;
-        #[cfg(not(target_os = "macos"))]
-        let customizing_share = false;
-        let combining = self
-            .combine_dialog
-            .as_ref()
-            .is_some_and(|dialog| dialog.window == Some(id));
         let showing = match &window.active_tab().content {
             Content::Document(Document { pdf: Some(pdf), .. }) => pdf.blocks_title_bar_drag(),
             Content::Document(Document {
@@ -541,11 +568,8 @@ impl Prev {
             _ => false,
         };
         window.closing_native
-            || window.settings_open
-            || customizing_share
-            || combining
+            || self.keyboard_layer(id, window) != KeyboardLayer::Reader
             || showing
-            || self.has_agent_prompt(id)
             || self.window_closing(id)
             || window.tabs.iter().any(|tab| {
                 self.closing.contains_key(&tab.id) || self.close_prompts.contains_key(&tab.id)
@@ -562,7 +586,7 @@ impl Prev {
         let Some((source, index)) = self.locate(doc) else {
             return Task::none();
         };
-        if let Destination::Window(target, _) = destination
+        if let Destination::Window(target, _) | Destination::Companion(target) = destination
             && (target == source || self.window_busy(target))
         {
             return Task::none();
@@ -589,7 +613,6 @@ impl Prev {
             window.strip.show_active();
         }
         let size = window.size;
-        let kind = window.kind;
         // A new window shows its page once it knows its title bar; one
         // that learns it later builds its page afresh, at the top. The
         // new window's is the same as this one's.
@@ -598,6 +621,18 @@ impl Prev {
 
         let mut tasks = vec![settle];
         match destination {
+            Destination::Companion(target) => {
+                let window = self.windows.get_mut(&target).unwrap();
+                tab.set_fullscreen(window.fullscreen);
+                tab.set_pointer_inside(window.pointer_inside);
+                tab.set_pdf_active(true);
+                window.tabs.push(tab);
+                if window.tabs.len() == 2 { window.strip.reveal(); }
+                #[cfg(target_os = "macos")]
+                tasks.push(self.sync_title_bar(target, false));
+                tasks.push(tools::bring_forward(target));
+                if let Some(carry) = carry { tasks.push(self.return_to(doc, carry)); }
+            }
             Destination::Window(target, at) => {
                 if let Some(old) = self.active(target) {
                     tasks.push(self.settle_leaving(old));
@@ -629,7 +664,6 @@ impl Prev {
                 tab.set_pdf_active(true);
                 let (_, min_size) = window_sizes(&tab.content, self.recent().len());
                 let mut window = Window::new(tab, size);
-                debug_assert_eq!(window.kind, kind);
                 window.position = corner;
                 window.kept_frame = true;
                 window.focus_on_open = true;
@@ -669,7 +703,7 @@ impl Prev {
         Task::batch(tasks)
     }
 
-    /// Moves tab `doc` to place `to` among its window's tabs.
+    /// Moves tab `doc` to place `to` among its window's tabs (wish 165).
     /// The tab shown stays shown; nothing else about any tab changes.
     pub(super) fn reorder_tab(&mut self, doc: DocId, to: usize) -> Task<Message> {
         let Some((id, from)) = self.locate(doc) else {
@@ -693,7 +727,7 @@ impl Prev {
 
     /// What the views of tab `doc` keep that its new window's will not,
     /// noted before it moves. A PDF keeps it itself.
-    fn carry(&mut self, doc: DocId) -> Option<Carry> {
+    pub(super) fn carry(&mut self, doc: DocId) -> Option<Carry> {
         if let Some(pdf) = self.pdf_mut(doc) {
             pdf.carry_place();
             return None;

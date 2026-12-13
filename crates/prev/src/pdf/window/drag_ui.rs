@@ -38,7 +38,7 @@ pub struct CanvasDropHover {
     pub file_count: usize,
 }
 
-/// The cards a Cove window, or a tab pulled out of one, brings up
+/// Wish 186: the cards a Cove window, or a tab pulled out of one, brings up
 /// over a PDF's pages: Add to This PDF for one PDF or a saved photo, and
 /// Open in New Tab for as many tabs as it brings (none for a photo, which
 /// cannot be a tab here).
@@ -74,8 +74,8 @@ pub struct Fade {
 
 impl Fade {
     /// How long cards take to come up, and to go.
-    pub const IN: f32 = 0.14;
-    pub const OUT: f32 = 0.12;
+    pub const IN: f32 = 0.10;
+    pub const OUT: f32 = 0.08;
 
     pub fn new(start: std::time::Instant, from: f32, to: f32, seconds: f32) -> Self {
         Self {
@@ -113,7 +113,7 @@ impl Fade {
     }
 }
 
-/// How a drop card is drawn: `lit` once letting go there does
+/// How a drop card is drawn (wish 186): `lit` once letting go there does
 /// what it says; until then `fill` (0 to 1) shows how far the pointer has
 /// come to rest on it, the accent coming up in its edge and fill; `fade`
 /// is the whole card's opacity.
@@ -143,7 +143,7 @@ fn mix(a: iced::Color, b: iced::Color, t: f32) -> iced::Color {
     }
 }
 
-/// Draws `content` and keeps asking for frames until `until`, so
+/// Wish 186: draws `content` and keeps asking for frames until `until`, so
 /// the fades read when drawn ([`Fade`]) move smoothly at 120 Hz.
 struct Redraws<'a, M> {
     content: iced::Element<'a, M>,
@@ -269,13 +269,13 @@ impl<'a, M: 'a> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Redra
 
 /// Width of the left window edge that auto-opens the Pages thumbnail sidebar
 /// during a file/page drag so users can drop directly between specific pages.
-const LEFT_EDGE_SIDEBAR_TRIGGER: f32 = 56.0;
+pub const PAGES_REVEAL_WIDTH: f32 = 56.0;
 /// Top/bottom edge band inside the thumbnails viewport that auto-scrolls the
 /// page list smoothly while dragging a file over it.
 const THUMB_DRAG_SCROLL_ZONE: f32 = 56.0;
 const THUMB_DRAG_SCROLL_MIN_STEP: f32 = 2.5;
 const THUMB_DRAG_SCROLL_MAX_STEP: f32 = 14.0;
-const THUMB_DRAG_SCROLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(14);
+const THUMB_DRAG_STEP_SECONDS: f32 = 0.016;
 
 const DROP_FOOTER_GAP: f32 = 14.0;
 const DROP_FOOTER_HEIGHT: f32 = 30.0;
@@ -288,7 +288,7 @@ const DROP_SIDE_ROOM: f32 = 24.0;
 /// Card titles and the lines under them.
 const DROP_TITLE_SIZE: f32 = 15.0;
 const DROP_LINE_SIZE: f32 = 12.5;
-/// Stacked cards: their titles and lines, the room inside them
+/// Stacked cards (wish 169): their titles and lines, the room inside them
 /// on each side, and the gap between the symbol and the lines.
 const DROP_ROW_TITLE_SIZE: f32 = 13.0;
 const DROP_ROW_LINE_SIZE: f32 = 12.0;
@@ -297,8 +297,7 @@ const DROP_ROW_ICON_GAP: f32 = 8.0;
 /// The card symbol's square ([`DropCardSymbol`]).
 const DROP_SYMBOL: f32 = 30.0;
 
-/// The user on the drop cards in a narrow window: "very ugly please
-/// fix this". Each line of the cards and the hint stays on one line: the
+/// Keep each card label and hint on one line. Use the
 /// first of `choices`, longest first, that fits `room` at `size` in `font`,
 /// or else the last, shortest one. A normal window shows the full wording.
 pub(super) fn fitting_line(choices: &[String], size: f32, font: iced::Font, room: f32) -> String {
@@ -329,18 +328,18 @@ pub(super) fn line_width(line: &str, size: f32, font: iced::Font) -> f32 {
 }
 
 /// The narrowest a side-by-side drop card gets. A canvas too narrow for two
-/// of them stacks the cards instead.
+/// of them stacks the cards instead (wish 169).
 const DROP_CARD_MIN: f32 = 156.0;
 /// The gap between the two side-by-side cards.
 const DROP_CARD_GAP: f32 = 16.0;
-/// Stacked cards: their height, the gap between them, the room
+/// Stacked cards (wish 169): their height, the gap between them, the room
 /// kept clear on each side of them, and the widest they get.
 const DROP_ROW_HEIGHT: f32 = 52.0;
 const DROP_ROW_GAP: f32 = 8.0;
 const DROP_ROW_SIDE_ROOM: f32 = 10.0;
 const DROP_ROW_MAX: f32 = 340.0;
 
-/// Whether `canvas` is too narrow for the two drop cards side by
+/// Wish 169: whether `canvas` is too narrow for the two drop cards side by
 /// side, as in Cove's smallest window with the sidebar open. They then
 /// stack as two short rows, Add to This PDF on top.
 pub fn drop_cards_stacked(canvas: iced::Rectangle) -> bool {
@@ -349,7 +348,8 @@ pub fn drop_cards_stacked(canvas: iced::Rectangle) -> bool {
 
 /// Exact rectangles `(add_card, open_card)` in window coordinates for the
 /// two drop cards above the fixed-height footer hint, centred in `canvas`.
-/// Side by side they are up to `232 × 128 pt` with a `16 pt` gap. Add to This PDF is on the left, Open in New Tab on the
+/// Side by side they are up to `232 × 128 pt` with a `16 pt` gap. Wish 163,
+/// Add to This PDF is on the left, Open in New Tab on the
 /// right. In a canvas too narrow for that ([`drop_cards_stacked`]), they are
 /// rows, Add to This PDF on top.
 pub fn drop_card_bounds(canvas: iced::Rectangle) -> (iced::Rectangle, iced::Rectangle) {
@@ -385,9 +385,9 @@ pub fn drop_card_bounds(canvas: iced::Rectangle) -> (iced::Rectangle, iced::Rect
 }
 
 /// How a drop card is drawn in a canvas: its size, whether it is a short
-/// row, and the sizes and room of its lines. The cards a dragged
+/// row (wish 169), and the sizes and room of its lines. The cards a dragged
 /// file brings up and the one a tab pulled over its own window brings up
-/// share it, so they look the same.
+/// (wish 184) share it, so they look the same.
 #[derive(Debug, Clone, Copy)]
 struct DropCard {
     width: f32,
@@ -403,7 +403,7 @@ impl DropCard {
     fn for_canvas(canvas: iced::Rectangle) -> Self {
         let (left_rect, _) = drop_card_bounds(canvas);
         let (width, height) = (left_rect.width, left_rect.height);
-        // In a canvas too narrow for two cards side by side they
+        // Wish 169: in a canvas too narrow for two cards side by side they
         // are rows, the symbol beside the two lines, which are smaller.
         let stacked = drop_cards_stacked(canvas);
         let (title_size, line_size) = if stacked {
@@ -431,7 +431,7 @@ impl DropCard {
     }
 
     /// The one card a tab pulled over its own window's page brings up
-    ///: as wide as a card gets beside another, or as the canvas
+    /// (wish 184): as wide as a card gets beside another, or as the canvas
     /// leaves room for, alone in the middle.
     fn alone(canvas: iced::Rectangle) -> Self {
         let width = (canvas.width - 2.0 * DROP_SIDE_ROOM).clamp(DROP_CARD_MIN, 232.0);
@@ -443,7 +443,7 @@ impl DropCard {
         card
     }
 
-    /// How wide a line of the card may be, so that in a narrow
+    /// Wish 169: how wide a line of the card may be, so that in a narrow
     /// window the lines drop their less needed part rather than wrap or
     /// spill.
     fn line_room(&self) -> f32 {
@@ -456,7 +456,7 @@ impl DropCard {
 
     /// The card: its symbol, `title` and the quieter `subtitle`, in the
     /// accent when lit (what letting go here does), coming up in it as the
-    /// pointer rests on it, and as strong as `look`'s fade.
+    /// pointer rests on it, and as strong as `look`'s fade (wish 186).
     fn view<'a, M: 'a>(
         self,
         icon: crate::ui::Icon,
@@ -554,7 +554,7 @@ impl DropCard {
                     if active { accent } else { bar::title(theme) }.scale_alpha(alpha),
                 ),
                 border: iced::border::rounded(if stacked { 12 } else { 14 })
-                    .width(1.0 + share)
+                    .width(1.0 + 1.5 * share)
                     .color(border_color.scale_alpha(alpha)),
                 shadow: iced::Shadow {
                     color: iced::Color::from_rgba(
@@ -627,7 +627,7 @@ fn drop_hint_pill<'a, M: 'a>(hint: String, room: f32, fade: Fade) -> iced::Eleme
 }
 
 /// `cards` with `hint` a set gap below them, centred on the translucent
-/// veil over the canvas. The veil fades as `fade` says, and the
+/// veil over the canvas. Wish 186: the veil fades as `fade` says, and the
 /// cards grow gently into place as they come up.
 fn drop_veil<'a, M: 'a>(
     cards: iced::Element<'a, M>,
@@ -659,7 +659,7 @@ fn drop_veil<'a, M: 'a>(
 }
 
 /// The lines of the card a tab pulled over its own window's page shows
-///, longest first: its title, the line under it, and the hint.
+/// (wish 184), longest first: its title, the line under it, and the hint.
 pub const NEW_WINDOW_TITLE: [&str; 2] = ["Open in New Window", "New Window"];
 pub const NEW_WINDOW_LINE: [&str; 2] = ["Moves this tab to its own window", "Own window"];
 pub const NEW_WINDOW_HINT: [&str; 2] = [
@@ -670,7 +670,7 @@ pub const NEW_WINDOW_HINT: [&str; 2] = [
 /// A tab pulled out of its row
 /// and over its own window's page brings up this card over `area` (the
 /// window below its tab row): Open in New Window, as the cards a file or
-/// another window's tab brings up look, its lines each on
+/// another window's tab brings up look (wishes 169, 172), its lines each on
 /// one line that fits at every window size. It is the one card, in the
 /// accent: letting go anywhere there does what it says.
 pub fn new_window_overlay<'a, M: 'a>(area: iced::Size) -> iced::Element<'a, M> {
@@ -711,7 +711,7 @@ pub fn new_window_overlay<'a, M: 'a>(area: iced::Size) -> iced::Element<'a, M> {
 }
 
 /// The lines of the card a Cove window, or a tab pulled out of one, brings
-/// up over another Markdown, photo or drawing window's page,
+/// up over another Markdown, photo or drawing window's page (wish 186),
 /// longest first: its title and the line under it, for one tab and for
 /// several.
 pub const JOIN_TITLE: [&str; 2] = ["Open in New Tab", "New Tab"];
@@ -720,7 +720,7 @@ pub const JOIN_LINE: [&str; 2] = ["Moves it to this window", "This window"];
 pub const JOIN_LINES: [&str; 2] = ["Moves all tabs to this window", "This window"];
 pub const JOIN_HINT: [&str; 1] = ["Esc to cancel"];
 
-/// Where the one join card sits in `area`, so that the pointer
+/// Where the one join card sits in `area` (wish 186), so that the pointer
 /// on it is on what is drawn.
 pub fn join_card_bounds(area: iced::Size) -> iced::Rectangle {
     let card = DropCard::alone(iced::Rectangle::new(iced::Point::ORIGIN, area));
@@ -816,7 +816,20 @@ impl PdfWindow {
     }
 
     fn thumbnail_gap(&self, y: f32) -> Option<usize> {
+        if self.thumb_drag_y.is_some_and(|last| (last - y).abs() <= 4.)
+            && let Some(gap) = self.sidebar_drop_gap()
+        {
+            return Some(gap);
+        }
         self.thumbnail_gap_for(y)
+    }
+
+    fn clear_thumbnail_hover(&mut self) {
+        self.drop_hover = None;
+        self.thumb_drag_y = None;
+        self.thumb_rows = None;
+        self.thumb_scroll_target = None;
+        self.last_thumb_scroll_at = None;
     }
 
     /// The thumbnails viewport bounds, or an immediate estimate on the first
@@ -844,6 +857,32 @@ impl PdfWindow {
         self.document_point(x, y).is_some()
     }
 
+    /// The Pages rail and explicit choices to insert or open a file
+    /// always take precedence over a side-by-side drop.
+    #[cfg(target_os = "macos")]
+    pub fn split_drop_left_edge(&self, at: iced::Point, image: bool) -> Option<f32> {
+        if at.x <= PAGES_REVEAL_WIDTH
+            || (self.markup_bar && image)
+            || self.rename_in_progress()
+            || !self.is_over_pages(at.x, at.y)
+            || self.drops_on_pages(at.x, at.y)
+        {
+            return None;
+        }
+        let canvas = self.canvas_bounds.get();
+        let (add, open) = drop_card_bounds(canvas);
+        (!add.contains(at) && !open.contains(at)).then_some(canvas.x.max(PAGES_REVEAL_WIDTH))
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn preview_split_drop(&mut self) {
+        self.drag_over(None);
+        self.drop_leaving = None;
+        self.drop_fade_in = None;
+        self.drop_cards = None;
+        self.open_drop_card_bounds.set(iced::Rectangle::default());
+    }
+
     /// Something is dragged over the window at `x`, `y`, or has left it
     /// (`None`): over the thumbnails, a line shows where it would go; over
     /// the PDF canvas with files, the Two-Card Drop Overlay appears.
@@ -866,10 +905,7 @@ impl PdfWindow {
         info: crate::dnd::DragPayloadInfo,
     ) -> Task<Message> {
         let Some((x, y)) = at else {
-            self.drop_hover = None;
-            self.thumb_drag_y = None;
-            self.thumb_scroll_target = None;
-            self.last_thumb_scroll_at = None;
+            self.clear_thumbnail_hover();
             self.canvas_drop_hover = None;
             self.add_drop_card_bounds.set(iced::Rectangle::default());
             if let Some(prev) = self.drag_prev_sidebar.take() {
@@ -878,48 +914,52 @@ impl PdfWindow {
             return Task::none();
         };
         if self.image_mode || self.rename_in_progress() || !matches!(self.state, State::Ready(_)) {
-            self.drop_hover = None;
-            self.thumb_drag_y = None;
-            self.thumb_scroll_target = None;
-            self.last_thumb_scroll_at = None;
+            self.clear_thumbnail_hover();
             self.canvas_drop_hover = None;
             return Task::none();
         }
         // Auto-reveal the Pages thumbnail sidebar when dragging near the left
-        // edge so the user can drop a PDF directly between specific pages even if
+        // edge so the reader can drop a PDF directly between specific pages even if
         // the sidebar was closed or showing another tab.
         let left_edge_min_y = self.canvas_bounds.get().y.max(54.0);
         if self.sidebar != Some(super::Sidebar::Thumbnails)
             && x >= 0.0
-            && x <= LEFT_EDGE_SIDEBAR_TRIGGER
+            && x <= PAGES_REVEAL_WIDTH
             && y >= left_edge_min_y
+            && self.drop_cards.is_none_or(|cards| cards.add)
             && !(self.markup_bar && info.is_single_image)
         {
             self.drag_prev_sidebar.get_or_insert(self.sidebar);
+            // The previous scrollable left its measured bounds behind
+            // when the rail was closed. It will be rebuilt at the top.
+            self.thumbnails_bounds.set(iced::Rectangle::default());
+            self.thumbnails_view = (0., 0.);
             self.sidebar = Some(super::Sidebar::Thumbnails);
         }
-        let on_thumbs = self
-            .drops_on_pages(x, y)
-            .then(|| self.thumbnail_gap(y))
-            .flatten();
-        self.drop_hover = on_thumbs;
-        if on_thumbs.is_some() {
-            self.thumb_drag_y = Some(y);
+        if self.drops_on_pages(x, y) && self.drop_cards.is_none_or(|cards| cards.add) {
+            self.index_drag_rows();
+            let previous = self.thumb_drag_y.replace(y);
+            self.drop_hover = self.thumbnail_gap_for(y);
             self.canvas_drop_hover = None;
-            // Rate-limit mouse-move triggered scroll steps so 120 Hz trackpad
-            // wiggles never stack multiple jumps; continuous 60 Hz subscription
-            // ticks keep scrolling smoothly even while holding the cursor still.
-            if self
-                .last_thumb_scroll_at
-                .is_none_or(|at| at.elapsed() >= THUMB_DRAG_SCROLL_INTERVAL)
-            {
+            self.drop_fade_in = None;
+            self.drop_leaving = None;
+            self.add_drop_card_bounds.set(iced::Rectangle::default());
+            self.open_drop_card_bounds.set(iced::Rectangle::default());
+            // Mouse events set the speed. The frame timer alone advances
+            // it, so a moving pointer never scrolls faster than a still one.
+            let speed = self.thumb_drag_scroll_delta(y);
+            let old = previous.map_or(0., |pos| self.thumb_drag_scroll_delta(pos));
+            if speed == 0. {
+                self.thumb_scroll_target = None;
+                self.last_thumb_scroll_at = None;
+            } else if self.last_thumb_scroll_at.is_none() || old * speed <= 0. {
+                self.thumb_scroll_target = None;
+                self.last_thumb_scroll_at = None;
                 return self.auto_scroll_thumbnails_for_drag(y);
             }
             return Task::none();
         }
-        self.thumb_drag_y = None;
-        self.thumb_scroll_target = None;
-        self.last_thumb_scroll_at = None;
+        self.clear_thumbnail_hover();
         self.update_canvas_drop_hover_with_info(Some((x, y)), info);
         Task::none()
     }
@@ -928,76 +968,68 @@ impl PdfWindow {
     /// hovering inside the top or bottom edge band of the thumbnails list.
     fn thumb_drag_scroll_delta(&self, y: f32) -> f32 {
         let bounds = self.effective_thumbnails_bounds();
-        let top_edge = bounds.y + THUMB_DRAG_SCROLL_ZONE;
-        let bottom_edge = bounds.y + bounds.height - THUMB_DRAG_SCROLL_ZONE;
+        let zone = THUMB_DRAG_SCROLL_ZONE.min(bounds.height * 0.25).max(1.);
+        let top_edge = bounds.y + zone;
+        let bottom_edge = bounds.y + bounds.height - zone;
         let step = |depth: f32| {
             let t = depth.clamp(0.0, 1.0).powf(1.4);
             THUMB_DRAG_SCROLL_MIN_STEP
                 + (THUMB_DRAG_SCROLL_MAX_STEP - THUMB_DRAG_SCROLL_MIN_STEP) * t
         };
         if y < top_edge {
-            -step((top_edge - y) / THUMB_DRAG_SCROLL_ZONE)
+            -step((top_edge - y) / zone)
         } else if y > bottom_edge {
-            step((y - bottom_edge) / THUMB_DRAG_SCROLL_ZONE)
+            step((y - bottom_edge) / zone)
         } else {
             0.0
         }
     }
 
-    /// Whether the app should drive smooth 60 Hz auto-scroll ticks while a
-    /// dragged file hovers in the top or bottom edge zone of the sidebar.
+    fn thumbnail_scroll_limit(&self) -> f32 {
+        let height = self.effective_thumbnails_bounds().height;
+        self.viewer().map_or(0., |viewer| {
+            (self.gap_top(viewer.page_count()) + 3. - height).max(0.)
+        })
+    }
+
     pub fn wants_thumb_drag_scroll(&self) -> bool {
-        self.drop_hover.is_some()
-            && self
-                .thumb_drag_y
-                .is_some_and(|y| self.thumb_drag_scroll_delta(y).abs() > 0.0)
-    }
-
-    /// Advances smooth edge auto-scroll by one 60 Hz tick while dragging a file
-    /// near the top or bottom edge of the Pages thumbnail sidebar.
-    pub fn tick_thumb_drag_scroll(&mut self) -> Task<Message> {
-        let Some(y) = self.thumb_drag_y else {
-            return Task::none();
+        let Some(y) = self
+            .thumb_drag_y
+            .filter(|_| self.sidebar_drop_gap().is_some())
+        else {
+            return false;
         };
-        if self.drop_hover.is_none() {
-            return Task::none();
-        }
-        self.auto_scroll_thumbnails_for_drag(y)
-    }
-
-    /// Nudges the Pages thumbnail list up or down while a drag hovers near the
-    /// top or bottom edge so users can reach any page gap in a long PDF.
-    ///
-    /// Crucially, this sends `scroll_to` without mutating `thumbnails_view.0`
-    /// ahead of the rendered scrollable: `Message::ThumbnailsScrolled` updates
-    /// both `thumbnails_view.0` and `drop_hover` once the viewport actually
-    /// moves, so the insertion marker and release gap always agree.
-    fn auto_scroll_thumbnails_for_drag(&mut self, y: f32) -> Task<Message> {
-        let bounds = self.effective_thumbnails_bounds();
-        let delta = self.thumb_drag_scroll_delta(y);
-        if delta.abs() < 0.01 {
-            self.thumb_scroll_target = None;
-            self.last_thumb_scroll_at = None;
-            return Task::none();
-        }
-        let Some(viewer) = self.viewer() else {
-            return Task::none();
-        };
-        let width = self.thumbnail_width();
-        let total_height: f32 = viewer
-            .info
-            .page_sizes
-            .iter()
-            .map(|size| super::thumbnail_height(size, width) + super::THUMBNAIL_SPACING)
-            .sum();
-        let max_offset = (total_height - bounds.height).max(0.0);
+        let velocity = self.thumb_drag_scroll_delta(y);
         let base = self.thumb_scroll_target.unwrap_or(self.thumbnails_view.0);
-        let next = (base + delta).clamp(0.0, max_offset);
-        if (next - base).abs() < 0.5 {
+        velocity < 0. && base > 0. || velocity > 0. && base < self.thumbnail_scroll_limit()
+    }
+
+    pub fn tick_thumb_drag_scroll(&mut self) -> Task<Message> {
+        if let Some(y) = self.thumb_drag_y.filter(|_| self.wants_thumb_drag_scroll()) {
+            return self.auto_scroll_thumbnails_for_drag(y);
+        }
+        Task::none()
+    }
+
+    /// Integrate the elapsed time, bounding a late frame. Only an actual
+    /// scroll report changes the offset used by the line and the release.
+    fn auto_scroll_thumbnails_for_drag(&mut self, y: f32) -> Task<Message> {
+        let now = std::time::Instant::now();
+        let elapsed = self
+            .last_thumb_scroll_at
+            .map_or(THUMB_DRAG_STEP_SECONDS, |at| {
+                now.saturating_duration_since(at)
+                    .as_secs_f32()
+                    .clamp(0.001, 0.024)
+            });
+        let delta = self.thumb_drag_scroll_delta(y) * (elapsed / THUMB_DRAG_STEP_SECONDS);
+        let base = self.thumb_scroll_target.unwrap_or(self.thumbnails_view.0);
+        let next = (base + delta).clamp(0., self.thumbnail_scroll_limit());
+        self.last_thumb_scroll_at = Some(now);
+        if next == base {
             return Task::none();
         }
         self.thumb_scroll_target = Some(next);
-        self.last_thumb_scroll_at = Some(std::time::Instant::now());
         iced::widget::operation::scroll_to(
             self.thumbnails_id.clone(),
             iced::widget::scrollable::AbsoluteOffset {
@@ -1010,10 +1042,11 @@ impl PdfWindow {
     /// Snapshots the active drop target synchronously when a drop is released,
     /// before async file decoding runs, and clears transient hover visuals.
     pub fn take_drop_target(&mut self, x: f32, y: f32, to_panel: bool) -> DropTarget {
-        let hovered_gap = self.drop_hover.take();
-        let last_thumb_y = self.thumb_drag_y.take();
-        self.thumb_scroll_target = None;
-        self.last_thumb_scroll_at = None;
+        let at_gap = self
+            .drops_on_pages(x, y)
+            .then(|| self.thumbnail_gap(y))
+            .flatten();
+        self.clear_thumbnail_hover();
         let overlay_hover = self.canvas_drop_hover.take();
         let add_card = self.add_card_rect();
         self.add_drop_card_bounds.set(iced::Rectangle::default());
@@ -1023,15 +1056,7 @@ impl PdfWindow {
             }
             return DropTarget::Default;
         }
-        if self.drops_on_pages(x, y) {
-            let same_spot = last_thumb_y.is_some_and(|ly| (ly - y).abs() <= 4.0);
-            let gap = if same_spot && let Some(gap) = hovered_gap {
-                gap
-            } else {
-                self.thumbnail_gap(y)
-                    .or(hovered_gap)
-                    .unwrap_or_else(|| self.viewer().map_or(0, |v| v.page_count()))
-            };
+        if let Some(gap) = at_gap {
             // Keep the auto-opened Pages sidebar visible so the user immediately
             // sees the newly inserted pages in place.
             self.drag_prev_sidebar = None;
@@ -1075,7 +1100,7 @@ impl PdfWindow {
     }
 
     /// Where the Add to This PDF card is drawn: as last laid out, or where
-    /// [`drop_card_bounds`] puts it (the left card).
+    /// [`drop_card_bounds`] puts it (the left card, wish 163).
     fn add_card_rect(&self) -> iced::Rectangle {
         let probed = self.add_drop_card_bounds.get();
         if probed.width > 1.0 && probed.height > 1.0 {
@@ -1089,7 +1114,7 @@ impl PdfWindow {
     /// misses past its outer edges still combine cleanly, without intruding
     /// onto the "Open in New Tab" card: past its left, top and bottom when
     /// it is the left card, past its left, right and top when it is the top
-    /// row of `stacked` cards.
+    /// row of `stacked` cards (wish 169).
     fn point_in_add_card(add_card: iced::Rectangle, stacked: bool, x: f32, y: f32) -> bool {
         let (left, right, top, bottom) = if stacked {
             (20.0, 20.0, 16.0, 2.0)
@@ -1143,13 +1168,12 @@ impl PdfWindow {
         });
     }
 
-    /// A Cove window, or a tab pulled out of one, is
+    /// Wishes 172 and 186: a Cove window, or a tab pulled out of one, is
     /// over this window at `x`, `y`, or has left (`None`). The cards it
     /// brings (`cards`) fade in at once, the Pages sidebar opens at the
-    /// left edge as for a file. Until the pointer has settled on a card or
-    /// gap (`chosen`), none is chosen and letting go does nothing here;
-    /// `settle` (0 to 1) is how far it has come to rest on the one under
-    /// it, which comes up in the accent as it does.
+    /// left edge as for a file. Only cards wait for a deliberate pause;
+    /// the sidebar shows its insertion line immediately. A card's
+    /// `settle` (0 to 1) controls its accent as it becomes chosen.
     pub fn window_drag_over(
         &mut self,
         at: Option<(f32, f32)>,
@@ -1174,8 +1198,12 @@ impl PdfWindow {
                 is_single_image: false,
             },
         );
-        if self.drop_unchosen {
-            self.drop_hover = None;
+        if self.sidebar_drop_gap().is_some() {
+            // A narrow, labelled gap is already an explicit destination.
+            // Remove the cards, even if they were mid-fade on the last frame.
+            self.drop_unchosen = false;
+            self.drop_settle = 1.;
+            return task;
         }
         let now = std::time::Instant::now();
         match (shown, self.canvas_drop_hover) {
@@ -1199,7 +1227,7 @@ impl PdfWindow {
         task
     }
 
-    /// What a Cove window over this window at `x`, `y` would land
+    /// Wish 186: what a Cove window over this window at `x`, `y` would land
     /// on now, with the cards it brought up: a gap among the pages in the
     /// Pages sidebar, or a card. Nothing changes; the app watches how long
     /// the pointer stays on one before it counts as chosen.
@@ -1209,10 +1237,7 @@ impl PdfWindow {
             return None;
         }
         if cards.add && self.drops_on_pages(x, y) {
-            let gap = self
-                .thumbnail_gap(y)
-                .unwrap_or_else(|| self.viewer().map_or(0, PdfViewer::page_count));
-            return Some(DropTarget::PagesGap(gap));
+            return self.thumbnail_gap(y).map(DropTarget::PagesGap);
         }
         self.canvas_drop_hover?;
         let canvas = self.canvas_bounds.get();
@@ -1227,7 +1252,7 @@ impl PdfWindow {
     }
 
     /// Where the Open in New Tab card is drawn for `cards`: beside Add to
-    /// This PDF, or alone in the middle.
+    /// This PDF, or alone in the middle (wish 186).
     fn open_card_rect(&self, cards: WindowCards) -> iced::Rectangle {
         let canvas = self.canvas_bounds.get();
         if cards.add {
@@ -1242,13 +1267,13 @@ impl PdfWindow {
     }
 
     /// Lays the page canvas out at `bounds`, as drawing the window does:
-    /// for the app's headless tests, which draw nothing.
+    /// for the app's headless tests, which draw nothing (wish 172).
     #[doc(hidden)]
     pub fn lay_out_canvas(&self, bounds: iced::Rectangle) {
         self.canvas_bounds.set(bounds);
     }
 
-    /// Where a Cove window let go at `x`, `y` lands: on a card
+    /// Where a Cove window let go at `x`, `y` lands (wish 172): on a card
     /// the overlay shows, or on a gap among the pages in the Pages sidebar,
     /// once the pointer has moved since they came up. Anywhere else, or
     /// before, `None`: the window was only moved. The cards go.
@@ -1293,7 +1318,7 @@ impl PdfWindow {
         target
     }
 
-    /// Pages of another Cove window are on their way here, as a
+    /// Pages of another Cove window are on their way here (wish 172), as a
     /// dropped file's are once read: their place is kept at the gap `target` names or at the end. They arrive
     /// as [`Message::InsertRead`] with the id returned, and go in by the
     /// same steps, one ⌘Z undoing them. No id when pages cannot go in now.
@@ -1316,7 +1341,7 @@ impl PdfWindow {
     }
 
     /// This whole document as a PDF with every edit accepted in it, for its
-    /// pages to be copied into another window. Typing is
+    /// pages to be copied into another window (wish 172). Typing is
     /// committed first; the worker takes it before writing, and validates
     /// the PDF it writes. The drop's pages never go into this document's
     /// file; only its own committed typing is saved to it, by the usual
@@ -1355,8 +1380,11 @@ impl PdfWindow {
 
     /// The drop cards over the canvas: up while something is dragged over
     /// it, or fading out where they were once a Cove window's drag has
-    /// left.
+    /// left (wish 186).
     pub(super) fn drop_overlay(&self) -> Option<iced::Element<'_, Message>> {
+        if self.sidebar_drop_gap().is_some() {
+            return None;
+        }
         if let Some(hover) = self.canvas_drop_hover {
             let fade = self
                 .drop_fade_in
@@ -1394,8 +1422,8 @@ impl PdfWindow {
         let card = DropCard::for_canvas(canvas);
         let stacked = card.stacked;
 
-        // Open in New Tabs alone is the one card in the middle,
-        // as the Open in New Window card is.
+        // Open in New Tabs alone (wish 186) is the one card in the middle,
+        // as the Open in New Window card is (wish 184).
         let open_shape = if both.add {
             card
         } else {
@@ -1453,7 +1481,7 @@ impl PdfWindow {
             ui::font::TEXT,
             hint_room - 2.0 * DROP_HINT_PADDING,
         );
-        // The card under the pointer comes up in the accent as the
+        // Wish 186: the card under the pointer comes up in the accent as the
         // pointer settles on it, and is lit once letting go there does what
         // it says. A file from Finder lights the card under it at once.
         let look = |which: CanvasDropCard| {
@@ -1473,7 +1501,7 @@ impl PdfWindow {
                 fade,
             }
         };
-        // Add to This PDF on the left, Open in New Tab on the right.
+        // Wish 163: Add to This PDF on the left, Open in New Tab on the right.
         let add_card = ui::probe::probe(
             card.view(
                 Icon::NoteAdd,
@@ -1498,11 +1526,11 @@ impl PdfWindow {
         );
         let card_pair: iced::Element<'a, Message> = if both.tabs == 0 {
             // A photo or drawing from another Cove window can only be
-            // added here.
+            // added here (wish 172).
             add_card.into()
         } else if !both.add {
             // Several PDFs from another Cove window can only open here as
-            // tabs.
+            // tabs (wish 186).
             ui::probe::probe(open_card, &self.open_drop_card_bounds)
         } else if stacked {
             column![add_card, open_card].spacing(DROP_ROW_GAP).into()
@@ -1517,7 +1545,7 @@ impl PdfWindow {
 
     /// Which card the pointer of a Cove window's drag is on, if any: a
     /// card lights only with the pointer on it, not merely nearer it than
-    /// the other.
+    /// the other (wish 186).
     fn window_drop_spot_card(&self) -> Option<CanvasDropCard> {
         let (x, y) = self.drop_pointer?;
         match self.window_drop_spot(x, y)? {

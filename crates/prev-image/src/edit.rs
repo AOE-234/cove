@@ -230,6 +230,17 @@ impl EditStack {
         }
     }
 
+    /// A menu press is a separate Undo step, even after a slider edit.
+    pub fn sharpen(&mut self) -> bool {
+        let mut color = self.current_color();
+        if color.sharpness >= 1. {
+            return false;
+        }
+        color.sharpness = (color.sharpness + 0.5).min(1.);
+        self.push(Operation::Color(color));
+        true
+    }
+
     /// The color adjustment in effect at the end, if the last edit is one.
     pub fn current_color(&self) -> ColorAdjust {
         match self.operations().last() {
@@ -262,7 +273,16 @@ impl EditStack {
         let image = self
             .operations()
             .iter()
-            .fold(image, |image, operation| operation.apply(image));
+            .enumerate()
+            // Consecutive color snapshots are undo points for the same
+            // controls. Apply the latest once, including previous exposure.
+            .filter(|(i, op)| {
+                !matches!(
+                    (op, self.operations().get(i + 1)),
+                    (Operation::Color(_), Some(Operation::Color(_)))
+                )
+            })
+            .fold(image, |image, (_, operation)| operation.apply(image));
         Frame {
             width: image.width(),
             height: image.height(),
@@ -428,6 +448,32 @@ mod tests {
             "warmer means more red than blue"
         );
         assert_eq!(warm.pixels[3], 255, "alpha is untouched");
+    }
+
+    #[test]
+    fn sharpen_is_a_distinct_undo_step_after_color_and_never_doubles_exposure() {
+        let mut stack = EditStack::default();
+        let initial = ColorAdjust {
+            exposure: 0.75,
+            sharpness: 0.25,
+            ..Default::default()
+        };
+        stack.set_color(initial);
+        let before = stack.apply(&sample());
+        assert!(stack.sharpen());
+        let expected = ColorAdjust {
+            sharpness: 0.75,
+            ..initial
+        };
+        assert_eq!(stack.current_color(), expected);
+        assert_eq!(stack.apply(&sample()), apply(&[Operation::Color(expected)]));
+        assert!(stack.undo());
+        assert_eq!(stack.apply(&sample()), before);
+        assert!(stack.redo());
+        assert_eq!(stack.current_color(), expected);
+        assert!(stack.sharpen());
+        assert_eq!(stack.current_color().sharpness, 1.);
+        assert!(!stack.sharpen());
     }
 
     #[test]

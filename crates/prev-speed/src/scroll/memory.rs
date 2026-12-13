@@ -225,7 +225,7 @@ pub fn run(dir: &Path, steps: usize, documents: usize) {
                     w.apply(vec![Message::Viewer(PdfMessage::Zoom(zoom))]);
                     pump(&mut w, cursor);
                 }
-                let previous = w.shown.expect("laid out");
+                let previous = w.window.viewer().expect("laid out").view;
                 let bottom = w.window.viewer().unwrap().layout.content.height;
                 if previous.y + previous.height * 2.0 >= bottom {
                     direction = -1.0;
@@ -248,8 +248,7 @@ pub fn run(dir: &Path, steps: usize, documents: usize) {
                 loop {
                     let ready = w.arrived();
                     w.apply(ready);
-                    let (_, missing, total) =
-                        drawn(w.window.viewer().unwrap(), w.shown.as_ref().unwrap());
+                    let (_, missing, total, _) = drawn(w.window.viewer().unwrap());
                     if total > 0 && missing == 0 {
                         sharp += 1;
                         break;
@@ -261,8 +260,9 @@ pub fn run(dir: &Path, steps: usize, documents: usize) {
                 }
                 pump(&mut w, cursor);
                 g.present(&mut w);
-                travel +=
-                    f64::from((w.shown.as_ref().unwrap().y - previous.y).abs() / previous.height);
+                travel += f64::from(
+                    (w.window.viewer().unwrap().view.y - previous.y).abs() / previous.height,
+                );
                 frames += 1;
                 if (i + 1) % 32 == 0 {
                     let iced::Renderer::Primary(r) = &w.renderer else {

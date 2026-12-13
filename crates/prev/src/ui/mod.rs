@@ -43,7 +43,7 @@ pub mod style {
 
 /// scramble-ui's popovers, each owning the pointer over its surface, as Cove's
 /// reading-bar popovers do, so the page beneath (an eraser or the laser) can
-/// never hide the pointer over an open menu.
+/// never hide the pointer over an open menu (wish #143).
 pub mod popover {
     pub use scramble_ui::popover::*;
 
@@ -74,7 +74,7 @@ pub mod component {
     const STACKED_ROOM: f32 = 460.0;
 
     /// Over `base`, the question for closing a window whose last save
-    /// failed, `supporting` saying what failed: Export a Copy…,
+    /// failed (wish 207), `supporting` saying what failed: Export a Copy…,
     /// Close Without Saving and Cancel, each on one line. Side by side they
     /// did not fit the dialog's width, and Export a Copy… broke onto a
     /// second line. With room they stack like a Mac alert (centered icon,
@@ -287,23 +287,41 @@ pub mod component {
     pub fn connected_with_tips<'a, Message: Clone + 'a>(
         buttons: Vec<(button::Button<'a, Message>, Option<text::Fragment<'a>>)>,
     ) -> Element<'a, Message> {
+        connected_group(buttons, |button, label| match label {
+            Some(label) => tip(button, label),
+            None => button.into(),
+        })
+    }
+
+    /// Longer reading explanations share the same delay as More.
+    pub fn connected_with_help<'a, Message: Clone + 'a>(
+        buttons: Vec<(button::Button<'a, Message>, &'static str)>,
+    ) -> Element<'a, Message> {
+        connected_group(buttons, |button, help| {
+            super::reading::controls::settings_help(button, help)
+        })
+    }
+
+    fn connected_group<'a, Message: Clone + 'a, T>(
+        buttons: Vec<(button::Button<'a, Message>, T)>,
+        decorate: impl Fn(button::Button<'a, Message>, T) -> Element<'a, Message>,
+    ) -> Element<'a, Message> {
         use button::Position;
         let count = buttons.len();
-        crate::ui::dir::row(buttons.into_iter().enumerate().map(
-            |(index, (button, label))| {
-                let position = match (index, count) {
-                    (_, 1) => Position::Alone,
-                    (0, _) => Position::First,
-                    (index, count) if index + 1 == count => Position::Last,
-                    _ => Position::Middle,
-                };
-                let button = button.position(position);
-                match label {
-                    Some(label) => tip(button, label),
-                    None => button.into(),
-                }
-            },
-        ))
+        crate::ui::dir::row(
+            buttons
+                .into_iter()
+                .enumerate()
+                .map(|(index, (button, label))| {
+                    let position = match (index, count) {
+                        (_, 1) => Position::Alone,
+                        (0, _) => Position::First,
+                        (index, count) if index + 1 == count => Position::Last,
+                        _ => Position::Middle,
+                    };
+                    decorate(button.position(position), label)
+                }),
+        )
         .spacing(2)
         .align_y(iced::Center)
         .into()
@@ -322,16 +340,31 @@ pub mod component {
     /// library's tab row, laid out and drawn the same, whose icon tabs
     /// name themselves in Cove's tooltip card rather than the library's.
     pub fn tabs<'a, Message: Clone + 'a>(tabs: Vec<Tab<'a, Message>>) -> Element<'a, Message> {
+        tabs_with_type(tabs, Type::TitleSmall)
+    }
+
+    pub fn tabs_with_type<'a, Message: Clone + 'a>(
+        tabs: Vec<Tab<'a, Message>>,
+        label_type: Type,
+    ) -> Element<'a, Message> {
         use iced::widget::{rule, space};
         use iced::{Fill, Theme};
         use scramble_ui::button::{Kind, Shape};
         use scramble_ui::{Scheme, icon};
+        // Six Settings tabs have one much longer label. Give Appearance
+        // the extra width it needs at the 420 pt window minimum.
+        let settings = tabs.len() == 6 && tabs.iter().all(|tab| tab.icon.is_none());
         let tabs = crate::ui::dir::row(tabs.into_iter().map(|tab| {
+            let width = if settings {
+                iced::Length::FillPortion(match tab.label.chars().count() {
+                    10.. => 13, 9 => 10, _ => 9,
+                })
+            } else { Fill };
             let selected = tab.selected;
             let label: Element<'a, Message> = match tab.icon {
                 Some(glyph) if selected => icon::filled(glyph, 22).into(),
                 Some(glyph) => icon::icon(glyph, 22).into(),
-                None => font::styled(tab.label, Type::TitleSmall).into(),
+                None => font::styled(tab.label, label_type).into(),
             };
             let indicator = container(space().height(3))
                 .width(Fill)
@@ -359,7 +392,7 @@ pub mod component {
                 None => body.into(),
             };
             crate::ui::dir::column([body, indicator.into()])
-                .width(Fill)
+                .width(width)
                 .into()
         }));
         crate::ui::dir::column([
@@ -378,6 +411,7 @@ pub mod component {
 }
 
 pub mod bound;
+pub(crate) mod key_button;
 pub mod color_picker;
 pub mod drag_region;
 pub mod export;

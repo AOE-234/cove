@@ -1,3 +1,5 @@
+//! Zoom anchors for pages that fit or exceed the reading area.
+//!
 //! Pages that fit across the view stay centred as they zoom. Once they are
 //! wider than the view, a pinch or Command-scroll zooms around the point
 //! under the pointer, and the keyboard and the zoom buttons around the
@@ -342,4 +344,86 @@ fn a_page_that_fits_down_follows_the_pointer_once_it_fills_the_view() {
         large.view.y,
         small.view.y
     );
+}
+
+#[test]
+fn walkthrough_restoring_fit_page_and_fixed_zoom_at_a_new_pane_size() {
+    let (_dir, mut viewer) = navigation_pdf();
+    let full = Area {
+        x: 0.,
+        y: 0.,
+        width: 900.,
+        height: 614.,
+    };
+    let narrow = Area {
+        width: 446.,
+        ..full
+    };
+    let _ = viewer.update(PdfMessage::ViewChanged(full));
+    let _ = viewer.update(PdfMessage::Zoom(Zoom::FitWidth));
+    let fitted = viewer.layout.zoom;
+    let mut old = viewer.reading_place().unwrap();
+    old.fit = None;
+    viewer.restore_place(old);
+    assert_eq!(viewer.fit, Fit::Width);
+    for zoom in [Zoom::FitPage, Zoom::To(fitted), Zoom::To(1.5)] {
+        let _ = viewer.update(PdfMessage::ViewChanged(full));
+        let _ = viewer.update(PdfMessage::Zoom(zoom));
+        let fit = viewer.fit;
+        viewer.place_to_restore = viewer.reading_place();
+        let _ = viewer.update(PdfMessage::ViewChanged(narrow));
+        assert_eq!(viewer.fit, fit);
+        match fit {
+            Fit::Zoom(value) => assert_eq!(viewer.layout.zoom, value),
+            Fit::Page => {
+                let page = viewer.layout.page_area(viewer.current).unwrap();
+                assert!(page.width <= narrow.width && page.height <= narrow.height);
+                assert_eq!(viewer.view.x, 0.);
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+
+#[test]
+fn walkthrough_locked_search_only_pans_for_a_word_outside_the_visible_width() {
+    use crate::ui::reading::controls::ViewLocks;
+    let (_dir, mut viewer) = navigation_pdf();
+    let full = Area {
+        x: 0.,
+        y: 0.,
+        width: 900.,
+        height: 614.,
+    };
+    let _ = viewer.update(PdfMessage::ViewChanged(full));
+    let _ = viewer.update(PdfMessage::Zoom(Zoom::FitWidth));
+    let zoom = viewer.layout.zoom;
+    viewer.set_locks(ViewLocks {
+        zoom: true,
+        horizontal: true,
+        vertical: true,
+    });
+    let _ = viewer.update(PdfMessage::ViewChanged(Area {
+        width: 668.,
+        ..full
+    }));
+    viewer.search.matches = [
+        (1, Rect::new(305., 200., 360., 214.).into()),
+        (2, Rect::new(520., 200., 570., 214.).into()),
+    ]
+    .into();
+    let _ = viewer.update(PdfMessage::NextMatch);
+    assert_eq!(viewer.current, 1);
+    assert_eq!(viewer.view.x, 0.);
+    let _ = viewer.update(PdfMessage::NextMatch);
+    assert_eq!(viewer.current, 2);
+    let right = viewer
+        .layout
+        .to_document(2, Point::new(570., 214.))
+        .unwrap()
+        .0;
+    assert!(viewer.view.x > 0. && right <= viewer.view.right() - layout::BAR_RESERVE);
+    assert_eq!(viewer.layout.zoom, zoom);
+    let _ = viewer.update(PdfMessage::ViewChanged(full));
+    assert_eq!(viewer.view.x, 0.);
 }

@@ -2,6 +2,45 @@
 
 All notable changes to **Cove** are listed here. Cove is built on [prev](https://github.com/scrambletoolsllc/prev) (v2.4.2) and [MuPDF](https://mupdf.com).
 
+## 0.14.0 (2026-12-12)
+
+### Custom Keyboard Shortcuts
+- **Customize 105 actions in Settings ▸ Shortcuts.** Assign custom single-letter or `⌘` shortcuts across Markup & Grading Tools, Reading & Navigation, View & Split View, and Document & Window. Filter actions by name, click any chip to record a binding, catch conflicts before saving, reset individual rows, or click **Restore All Defaults**.
+- **Safe single-letter bindings and live menu updates.** Bare letters stay out of global Mac menu shortcuts so they never interrupt typing in PDF forms, sticky notes, or search fields. Tooltips and Mac menus update live as soon as you change a shortcut.
+
+### 4× PDF Diagram Sharpening & Photo Sharpen
+- **Sharpen blurry PDF images at up to 4× resolution on right-click.** Right-click any blurry embedded PDF diagram or figure (including faint transparent diagrams, clicking anywhere inside the figure's bounds) and choose **Sharpen Image** or **Sharpen More** to sharpen color and alpha masks separately at up to 4× resolution without touching the original file. Revert in one click with **Restore Original Image** (or **Clear All Sharpened Images**).
+- **Save Enhanced Copy…** Write sharpened figures into a validated new PDF copy that preserves text, links, forms, annotations, bookmarks, and shared-image isolation.
+- **Undoable Photo Sharpen.** Right-clicking a photo adds an undoable sharpness step, and undoing back to the saved state leaves the original file untouched on close.
+
+### Contextual Search Results Sidebar
+- **Scan all matches by page.** Default `⌘F` stays compact and fast. Click the match count or press `⇧⌘F` (**Edit ▸ Find ▸ Show All Results**) to open a contextual results sidebar grouped by page, starting at your current reading page.
+- **Clearer hits and sidebar memory.** Matched phrases appear in bold, OCR hits from scanned pages display a `"From scan"` tag, clicking a result jumps directly to that location, and closing search restores your previous sidebar automatically.
+- **Slideshow shortcut.** Slideshow moves to `⌥⌘P` (preserving any custom shortcut you already configured).
+
+### Simpler Split View & Independent Linked Scroll Speeds
+- **Non-invasive Split View layout.** **Side by Side** and **Top & Bottom** sit cleanly in the Split View menu, and dragging a file, tab, or window to the side produces the exact same clean layout with no extra secondary top bar and only a quiet corner close button.
+- **Keeps your reading position.** Turning on Split View (`⌘\`) keeps your first document right where you were reading (never jumping back to page 1) and opens a clean blank `+` second pane. Click `+` to choose **Open Tabs**, **This Document Again** (starting right on your current page), **Recent Files**, or **Open File…**, or drop a Finder file, another Cove window, a tab pill, or a dragged filename straight into the pane.
+- **Linked scrolling with independent pane speeds.** Choose **Same Distance** or **Keep Pages Aligned**, and set each pane's own scroll speed independently from `0.5×` to `2×` (for example, scrolling a long reference at `1.5×` while shorter notes move at `0.5×`).
+- **Reliable Pages sidebar dragging and snappier drag feedback.** Dragging a PDF or tab onto the Pages thumbnail sidebar gives steady insertion-line feedback, smooth edge auto-scroll, and exact page placement, alongside faster window and tab drag animations and the **Add to This PDF** and **Open in New Tab** window-onto-window drop cards.
+
+### Consistent Sideways Menus, Hover Help, Settings & Reading Controls
+- **Consistent sideways `⋯` submenus and unified Mac Menu Bar.** Every submenu in the `⋯` More menu opens sideways consistently to the left, keeping the top-level menu calm and compact. PDF, Markdown, and Photo share one predictable layout for **Page Layout**, **Paper**, **Split View**, **Reading Locks**, and format-specific tools.
+- **Delayed hover help.** Hovering slightly longer (~700 ms) over menu options shows a brief plain-English explanation card without crowding the menu.
+- **Reorganized Settings.** Settings is now grouped into **General · Reading · Appearance · Shortcuts · Assistant · Storage**.
+- **Scroll Speed, PDF Page Margins, and Reading Locks.** Choose **Scroll Speed** (`Slow`, `Normal`, or `Fast`) and **PDF Page Margins** (`Edge to Edge`, `Small`, or `Wide`). Per-document **Reading Locks** (`Lock Zoom`, `Lock Horizontal Scroll`, and `Lock Vertical Scroll`) show a quick-unlock badge and a brief notice when a locked gesture is blocked.
+
+### Paper Modes, Session Recovery & Markup Favorites
+- **Night and Hearth PDF paper.** Read PDFs on **Night** or **Hearth** paper without changing the underlying file, with legible dark chart captions and links.
+- **Reopen Closed Tabs & window restoration.** Press `⇧⌘T` to reopen closed tabs, and optionally restore open windows after a clean quit.
+- **Shared toolbar layouts and named markup favorites.** Save shared toolbar layouts and reusable named markup favorites.
+
+### Live Pen Drawing, Laser Pointer, Reading History & Polish
+- **Smoother live pen drawing.** Pen strokes draw smoothly with low latency and clip cleanly at the page edge in real time while drawing.
+- **Smooth Laser gravity and Edge Bounce toggle.** Gentle bottom-edge exits settle calmly, fast bounces roll smoothly to rest, and **Edge Bounce** can be toggled off in Laser Options or **Settings ▸ Reading** (respecting macOS Reduce Motion).
+- **Split View pointer fix.** With the Laser Pointer active in Split View, the macOS pointer stays hidden over both PDF panes while staying visible over scrollbars, pane dividers, badges, and menus.
+- **Reading history, Start screen, and faster jumps.** Back and Forward remember exact reading positions (with Back returning to the beginning when history runs out). Hovering shortened filenames reveals the full name, Start shows cleaner previews and distinguishing folder names on matching tabs, and rapid navigation and Find are faster with fewer blank pages during quick jumps.
+
 ## 0.13.2 (2026-12-11)
 
 This is the first downloadable 0.13 release. The 0.13.0 and 0.13.1 builds stopped during testing. This update installs the missing PDF test tool on GitHub and waits for drag events in the window tests. It includes all the changes below.
@@ -41,7 +80,7 @@ This is the first downloadable 0.13 release. The 0.13.0 and 0.13.1 builds stoppe
 
 ### Reading, Zoom & Page Layout
 - **Centred-then-pointer zoom:** When you pinch or use `⌘ + Scroll` on a PDF (or on a photo you are marking up), the page stays centred while it fits the reading area, then zooms smoothly around the pointer once it fills the width. Keyboard zoom (`⌘+` / `⌘−`) and zoom buttons still zoom around the centre, and photo and SVG windows still zoom into the point under the pointer.
-- **PDF page centring:** With the sidebar open, PDF pages sit centred between the sidebar and the scroll bar's resting track. With the sidebar closed, pages match Apple Preview's placement—centred in the window with a slightly wider strip on the right for the scroll bar. In both layouts, pages never shift sideways when the scroll bar widens under the pointer.
+- **PDF page centring:** With the sidebar open, PDF pages sit centred between the sidebar and the scroll bar's resting track. With the sidebar closed, pages match Apple Preview's placement, centred in the window with a slightly wider strip on the right for the scroll bar. In both layouts, pages never shift sideways when the scroll bar widens under the pointer.
 - **Mixed-width PDF pages and Fit Width:** In a PDF with a few wider pages, the document opens at its usual page width instead of shrinking every page to the widest one; pages stay centred as you scroll, a wider page arrives centred too, and no sideways scroll bar appears while the pages on screen fit. In Continuous and Two Pages, Fit Width fits the page (or pair) in view when you press it, keeps that zoom while you scroll, and fits the page in view again if you resize the window or toggle the sidebar.
 
 ### Reading Bar, Full Screen & Markup
@@ -52,7 +91,7 @@ This is the first downloadable 0.13 release. The 0.13.0 and 0.13.1 builds stoppe
 - **Sticky Add Note:** Clicking **Add Note** keeps note-placement mode on until you turn it off, instead of switching back after one note.
 - **Eraser highlight option:** Circle Eraser and Stroke Eraser can now erase text highlights when you turn on **Also erase highlights** in Eraser Options (off by default, so normal ink erasing leaves highlights alone). Partial highlight erasing preserves untouched highlight ends and restores cleanly on Undo.
 - **Laser Pointer fixes and new icon:** Separate laser drags stay separate instead of connecting across the page, dragging with the Laser Pointer no longer selects text underneath, and the Laser Pointer uses a new pointer-pen-and-beam icon across the toolbars, the **More (`⋯`)** menu, and **Customize Toolbar**.
-- **Scroll bar works with the Laser Pointer on:** You can point at and drag the scroll bar while the Laser Pointer is on—in PDFs (including both Split View panes and a zoomed page's bottom scroll bar), Markdown, photos, and SVGs. A press that starts on the scroll bar keeps the arrow pointer until you release and never draws a Laser dot or trail, even if the drag drifts off the bar.
+- **Scroll bar works with the Laser Pointer on:** You can point at and drag the scroll bar while the Laser Pointer is on in PDFs (including both Split View panes and a zoomed page's bottom scroll bar), Markdown, photos, and SVGs. A press that starts on the scroll bar keeps the arrow pointer until you release and never draws a Laser dot or trail, even if the drag drifts off the bar.
 - **Simpler Eraser and Markup menus:** Eraser Options now shows two flat rows with a check mark on the active eraser and one switch below a divider. In the Notes sidebar, **New Folder…** and **Delete All…** live inside a **Markup Actions** menu, and **Bookmarks** uses a matching **Bookmark Actions** menu with clearer labels (**Bookmark This Page**, **Remove Bookmark from This Page**).
 
 ### Search, Rename & Panels

@@ -5,7 +5,7 @@
 //! own white background over it; other makers leave text outside the area
 //! they show, draw it fully transparent, or draw it in the colour of what
 //! lies under it. MuPDF's text extraction keeps all of it, so Find used to
-//! highlight words in blank space.
+//! highlight words in blank space (wish 185).
 //!
 //! [`Visibility::of`] replays the page's drawing once and notes, for every
 //! letter drawn, what happened to it: painted over later by solid page
@@ -19,6 +19,8 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+
+pub(crate) mod paper;
 
 use mupdf::device::DefaultColorspaces;
 use mupdf::path::PathWalker;
@@ -735,9 +737,8 @@ fn cell_range(bounds: Bounds, page: Bounds) -> Option<(i32, i32, i32, i32)> {
 }
 
 impl Visibility {
-    /// Replays `list` to learn what can be seen. `None` when the page could
-    /// not be replayed or is too busy to check quickly; then every letter
-    /// counts as visible, as before.
+    /// Replays `list` to learn what can be seen. `None` keeps every letter
+    /// when the page needs no filtering or cannot be checked reliably.
     pub(crate) fn of(list: &DisplayList, on_paper: bool) -> Option<Visibility> {
         let recorder = Rc::new(RefCell::new(Recorder::default()));
         {
@@ -746,6 +747,21 @@ impl Visibility {
         }
         let recorder = Rc::try_unwrap(recorder).ok()?.into_inner();
         if recorder.overflow {
+            return None;
+        }
+        // Ordinary dark text on plain paper: nothing can cover a letter
+        // or match its background. Avoid indexing every glyph and paint.
+        // Keep the full check for clips, masks, OCR and pale ink.
+        if recorder.paints.iter().all(|paint| paint.cover.is_none())
+            && recorder.glyphs.iter().all(|g| {
+                g.kind == Kind::Filled
+                    && g.plain
+                    && !g.in_mask
+                    && !g.invisible()
+                    && g.clip == Bounds::ALL
+                    && g.rgb.is_some_and(|rgb| !same_colour(rgb, [1.0; 3]))
+            })
+        {
             return None;
         }
         let page = Bounds::from_rect(list.bounds());

@@ -364,7 +364,7 @@ fn two_card_drop_overlay_targets_new_tab_by_default_and_single_undo_adds_multipl
     window.sidebar = None;
     let canvas = iced::Rectangle::new(iced::Point::ORIGIN, iced::Size::new(900.0, 640.0));
     window.canvas_bounds.set(canvas);
-    // Add to This PDF is the left card, Open in New Tab the right.
+    // Wish 163: Add to This PDF is the left card, Open in New Tab the right.
     let (add_card, open_card) = super::drop_card_bounds(canvas);
 
     // 1. Hovering the right card (or anywhere outside the add card) defaults to Open in New Tab.
@@ -1145,4 +1145,86 @@ fn the_join_cards_lines_fit_it_at_every_size() {
             }
         }
     }
+}
+
+#[test]
+fn pages_sidebar_every_thumbnail_half_and_gap_is_live_even_at_a_scrolled_edge() {
+    let (_dir, mut pdf) = open_form(3);
+    pdf.sidebar = Some(Sidebar::Thumbnails);
+    let area = iced::Rectangle::new(Point::new(0., 96.), iced::Size::new(232., 576.));
+    pdf.thumbnails_bounds.set(area);
+    let info = crate::dnd::DragPayloadInfo {
+        file_count: 1,
+        is_single_image: false,
+    };
+    let height = crate::pdf::window::thumbnail_height(
+        &pdf.viewer().unwrap().info.page_sizes[0],
+        pdf.thumbnail_width(),
+    );
+    let row = height + crate::pdf::window::THUMBNAIL_SPACING;
+    for (offset, here, gap) in [
+        (0., 1., 0),
+        (0., 7. + 0.5 * height - 8., 0),
+        (0., 7. + 0.5 * height + 8., 1),
+        (0., row - 13., 1),
+        (0., row + 9., 1),
+        (3. * row - 56., 56., 3),
+        (4. * row + 3., height - 7., 5),
+        (
+            row * SOURCE_PAGES as f32 - area.height,
+            area.height - 1.,
+            SOURCE_PAGES,
+        ),
+    ] {
+        pdf.thumbnails_view = (offset, area.height);
+        for x in [0.5, 14., 116., 226., 231.5] {
+            let y = area.y + here;
+            let _ = pdf.drag_over_with_info(Some((x, y)), info);
+            assert_eq!(pdf.dragging_gap(), Some(gap), "offset {offset}, ({x},{y})");
+            assert!(pdf.drop_overlay().is_none());
+            assert_eq!(pdf.take_drop_target(x, y, false), DropTarget::PagesGap(gap));
+        }
+    }
+    let _ = pdf.drag_over_with_info(None, info);
+    assert!(
+        !pdf.drops_on_pages(100., area.y - 14.),
+        "keep the toolbar separate"
+    );
+}
+
+#[test]
+fn pages_sidebar_has_no_fading_cards_or_repeat_scroll_steps_from_mouse_updates() {
+    let (_dir, mut pdf) = open_form(3);
+    pdf.sidebar = Some(Sidebar::Thumbnails);
+    let area = iced::Rectangle::new(Point::new(0., 96.), iced::Size::new(232., 576.));
+    pdf.thumbnails_bounds.set(area);
+    pdf.canvas_bounds.set(iced::Rectangle::new(
+        Point::new(232., 54.),
+        iced::Size::new(760., 618.),
+    ));
+    pdf.thumbnails_view = (360., area.height);
+    let _ = pdf.window_drag_over(Some((511., 282.)), WindowCards::BOTH, false, 0.);
+    assert!(pdf.drop_overlay().is_some());
+    let _ = pdf.window_drag_over(Some((115., 668.)), WindowCards::BOTH, false, 0.);
+    assert!(
+        pdf.dragging_gap().is_some(),
+        "show a line without any dwell"
+    );
+    assert!(
+        pdf.drop_overlay().is_none(),
+        "cards cannot fade over the insertion line"
+    );
+    let requested = pdf.thumb_scroll_target.unwrap();
+    for _ in 0..20 {
+        let _ = pdf.window_drag_over(Some((115., 668.)), WindowCards::BOTH, false, 0.);
+    }
+    assert_eq!(pdf.thumb_scroll_target, Some(requested));
+    let _ = pdf.window_drag_over(Some((115., 101.)), WindowCards::BOTH, false, 0.);
+    assert!(
+        pdf.thumb_scroll_target.is_some_and(|n| n < 360.),
+        "a direction reversal starts at the rendered position"
+    );
+    let _ = pdf.window_drag_over(None, WindowCards::BOTH, false, 0.);
+    assert!(!pdf.wants_thumb_drag_scroll());
+    assert!(pdf.dragging_gap().is_none());
 }

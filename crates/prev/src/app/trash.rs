@@ -1,4 +1,4 @@
-//! Moving files to the Trash from Cove: the files picked on the
+//! Moving files to the Trash from Cove (wish 173): the files picked on the
 //! Start screen, or the open file from File > Move to Trash.
 //!
 //! The order keeps the person's work safe:
@@ -220,6 +220,23 @@ impl Prev {
                 .collect(),
             photo,
         };
+        // Use the same snapshot for this check and the eventual move.
+        // A password prompt (or a delayed file watcher) can still name
+        // the old PDF after something else has taken its place.
+        for (path, observed) in &question.files {
+            let changed = all_showing(&self.windows, path).into_iter().any(|doc| {
+                self.pdf_mut(doc)
+                    .and_then(|pdf| pdf.file_stamp())
+                    .is_some_and(|stamp| Some(&pdf_file_identity(stamp)) != observed.as_ref())
+            });
+            if changed {
+                self.trash_batches.push(Batch {
+                    stayed: vec![(path.clone(), refusal_words(&Refusal::Replaced))],
+                    ..Batch::default()
+                });
+                return Task::none();
+            }
+        }
         if !self.settings.ask_before_trash {
             return self.begin_trash(question);
         }
@@ -276,13 +293,7 @@ impl Prev {
         let Some(stamp) = pdf.file_stamp() else {
             return;
         };
-        let written = FileIdentity {
-            len: stamp.len,
-            dev: stamp.dev,
-            ino: stamp.ino,
-            mtime_sec: stamp.mtime_sec,
-            mtime_nsec: stamp.mtime_nsec,
-        };
+        let written = pdf_file_identity(stamp);
         for question in self.trash_questions.values_mut() {
             for (file, identity) in &mut question.files {
                 if *file == path && identity.is_some() {
@@ -338,7 +349,7 @@ impl Prev {
             // The file is checked against how it was when Cove asked, when
             // it moves. Only a tab that will write its edits first changes
             // it; Cove's own save then refuses a file another app replaced
-            // (an open file with nothing to save is checked too).
+            // (wish 177: an open file with nothing to save is checked too).
             let writes = docs
                 .iter()
                 .any(|doc| self.save_state(*doc) != SaveState::Saved);
@@ -374,7 +385,7 @@ impl Prev {
 
     /// Cove is about to quit with every edit written. Tabs close only as
     /// it quits, so the files still waiting for them move now, and any
-    /// that can't are named in the note.
+    /// that can't are named in the note (wish 177).
     pub(super) fn trash_before_quit(&mut self) -> Task<Message> {
         self.settle_trash_now(true)
     }

@@ -25,6 +25,9 @@ pub struct Editor {
     pub generation: u64,
     /// The generation whose result was last written to disk.
     pub saved_generation: u64,
+    /// Applied operations at the last successful write. The redo tail
+    /// and the monotonic generation used to reject late renders are separate.
+    saved_operations: Option<Vec<Operation>>,
     /// Whether this session already kept the original as a version.
     pub original_kept: bool,
 }
@@ -69,6 +72,7 @@ impl Editor {
             preview_source: Arc::new(preview_source),
             generation: 0,
             saved_generation: 0,
+            saved_operations: Some(Vec::new()),
             original_kept: false,
         }
     }
@@ -83,6 +87,17 @@ impl Editor {
 
     pub fn is_saved(&self) -> bool {
         self.generation == self.saved_generation
+            || self.saved_operations.as_deref() == Some(self.stack.operations())
+    }
+
+    pub(super) fn saved(&mut self, generation: u64, operations: Option<Vec<Operation>>) {
+        if generation >= self.saved_generation {
+            self.saved_generation = generation;
+            self.saved_operations = operations.or_else(|| {
+                (generation == self.generation).then(|| self.stack.operations().to_vec())
+            });
+            self.original_kept = true;
+        }
     }
 
     /// Applies a change to the stack; returns whether anything changed.
@@ -138,6 +153,10 @@ impl Revision {
         Self(Arc::new(std::sync::Mutex::new(identity)))
     }
 
+    pub fn snapshot(&self) -> Option<prev_store::atomic::FileIdentity> {
+        self.0.try_lock().ok().map(|identity| identity.clone())
+    }
+
     pub fn matches(&self, path: &Path) -> bool {
         self.0
             .try_lock()
@@ -162,7 +181,7 @@ impl Revision {
         keep_version(path, keep_original)?;
         *identity = prev_store::atomic::write_if_unchanged(path, &bytes, Some(&identity)).map_err(
             |error| {
-                // A photo locked in Finder. The window tries
+                // A photo locked in Finder (wish 208). The window tries
                 // again at the next save, so unlocking it is the way on.
                 if crate::saving::refused_as_locked(path, &error) {
                     let name = path.file_name().unwrap_or(path.as_os_str());
@@ -621,6 +640,34 @@ pub fn selection_to_crop(selection: (f32, f32, f32, f32), size: (u32, u32)) -> O
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn walkthrough_saved_photo_tracks_the_written_branch_across_late_saves() {
+        let mut editor = Editor::new(Frame {
+            width: 1,
+            height: 1,
+            pixels: vec![255; 4],
+            delay: Duration::ZERO,
+        });
+        editor.change(EditStack::sharpen);
+        let saving = editor.stack.operations().to_vec();
+        editor.change(EditStack::undo);
+        assert!(editor.is_saved());
+        editor.saved(1, Some(saving));
+        assert!(!editor.is_saved(), "the earlier write just reached disk");
+        editor.change(EditStack::redo);
+        assert!(editor.is_saved());
+        editor.change(EditStack::sharpen);
+        assert!(!editor.is_saved());
+        editor.change(EditStack::undo);
+        assert!(editor.is_saved());
+        editor.change(EditStack::undo);
+        editor.change(|stack| {
+            stack.push(Operation::Rotate(1));
+            true
+        });
+        assert!(!editor.is_saved(), "same depth but a different branch");
+    }
 
     #[test]
     fn markup_is_burned_in() {

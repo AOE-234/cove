@@ -14,8 +14,6 @@ use iced::{Element, Event, Length, Point, Rectangle, Size, Theme, Vector, keyboa
 
 use super::motion;
 
-/// Pixels per wheel line, as iced's scrollables use.
-const LINE: f32 = 60.0;
 /// Time constant of the glide, in seconds: most of a notch's distance is
 /// covered in about three of these.
 const TAU: f32 = 0.06;
@@ -24,17 +22,28 @@ const LONGEST_FRAME: f32 = 0.1;
 
 pub struct Smooth<'a, Message> {
     content: Element<'a, Message>,
+    owner: u64,
 }
 
 /// `content`, with mouse wheel scrolling inside it made smooth.
 pub fn smooth<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    smooth_for(0, content)
+}
+
+/// Stop an unfinished wheel glide when the content under it changes owners.
+pub fn smooth_for<'a, Message: 'a>(
+    owner: u64,
+    content: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message> {
     Element::new(Smooth {
         content: content.into(),
+        owner,
     })
 }
 
 #[derive(Default)]
 struct State {
+    owner: u64,
     /// Distance still to scroll, in pixels, as a pixel scroll delta.
     remaining: Vector,
     /// Where the wheel was turned; the glide scrolls what is there.
@@ -61,7 +70,10 @@ impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for Smooth<'a, Mess
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(State::default())
+        tree::State::new(State {
+            owner: self.owner,
+            ..State::default()
+        })
     }
 
     fn children(&self) -> Vec<Tree> {
@@ -69,6 +81,12 @@ impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for Smooth<'a, Mess
     }
 
     fn diff(&self, tree: &mut Tree) {
+        let state = tree.state.downcast_mut::<State>();
+        if state.owner != self.owner {
+            state.owner = self.owner;
+            state.remaining = Vector::ZERO;
+            state.last = None;
+        }
         tree.diff_children(std::slice::from_ref(&self.content));
     }
 
@@ -121,19 +139,17 @@ impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for Smooth<'a, Mess
             }
             // With Ctrl held the wheel zooms, a step per notch.
             Event::Mouse(mouse::Event::WheelScrolled {
-                delta: ScrollDelta::Lines { x, y },
+                delta: delta @ ScrollDelta::Lines { .. },
             }) if !state.modifiers.command() && !motion::reduced() => {
                 if let Some(position) = cursor.position() {
-                    // Shift turns the wheel sideways, as scrollables do
-                    // for lines but not for pixels.
-                    let (x, y) = if state.modifiers.shift() {
-                        (*y, *x)
-                    } else {
-                        (*x, *y)
-                    };
+                    // Use the same platform axes as unsmoothed lines. The
+                    // receiver applies its own speed and locks to each pixel step.
+                    let travel = iced::widget::scrollable::wheel_distance(
+                        *delta, state.modifiers.shift(), 1.0,
+                    );
                     state.remaining = Vector::new(
-                        gather(state.remaining.x, x * LINE),
-                        gather(state.remaining.y, y * LINE),
+                        gather(state.remaining.x, -travel.x),
+                        gather(state.remaining.y, -travel.y),
                     );
                     state.at = position;
                     shell.request_redraw();
@@ -257,6 +273,24 @@ impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for Smooth<'a, Mess
 #[cfg(test)]
 mod tests {
     use super::gather;
+
+    #[test]
+    fn switching_owners_stops_only_the_wheel_glide() {
+        use super::*;
+        let content = |owner| smooth_for::<()>(owner, iced::widget::Space::new());
+        let mut tree = Tree::new(&content(1));
+        let state = tree.state.downcast_mut::<State>();
+        state.remaining = Vector::new(12., -136.);
+        state.last = Some(Instant::now());
+        state.modifiers = keyboard::Modifiers::SHIFT;
+        tree.diff(&content(1));
+        assert_eq!(tree.state.downcast_ref::<State>().remaining.y, -136.);
+        tree.diff(&content(2));
+        let state = tree.state.downcast_ref::<State>();
+        assert_eq!(state.remaining, Vector::ZERO);
+        assert!(state.last.is_none());
+        assert!(state.modifiers.shift());
+    }
 
     #[test]
     fn notches_add_up_and_a_turn_back_starts_over() {

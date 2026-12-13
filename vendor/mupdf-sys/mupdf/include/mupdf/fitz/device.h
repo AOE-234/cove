@@ -61,6 +61,8 @@ enum
 	FZ_DEVFLAG_BBOX_DEFINED = 2048,
 	FZ_DEVFLAG_GRIDFIT_AS_TILED = 4096,
 	FZ_DEVFLAG_DASH_PATTERN_UNDEFINED = 8192,
+	/* Cove: single, untiled pattern cells are resources, not page images. */
+	FZ_DEVFLAG_PATTERN_CONTENT = 16384,
 };
 
 enum

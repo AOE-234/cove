@@ -62,6 +62,7 @@ pub struct SvgTileDraw<'a> {
 pub struct ImageCanvas<'a, Message> {
     handle: Option<&'a Handle>,
     svg_tile: Option<SvgTileDraw<'a>>,
+    zoom_locked: bool,
     is_svg: bool,
     pixel_grid: bool,
     placement: Placement,
@@ -87,6 +88,7 @@ impl<'a, Message> ImageCanvas<'a, Message> {
         Self {
             handle,
             svg_tile: None,
+            zoom_locked: false,
             is_svg: false,
             pixel_grid: false,
             placement,
@@ -98,6 +100,11 @@ impl<'a, Message> ImageCanvas<'a, Message> {
             device_scale: 1.0,
             on_event: Box::new(on_event),
         }
+    }
+
+    pub fn lock_zoom(mut self, locked: bool) -> Self {
+        self.zoom_locked = locked;
+        self
     }
 
     pub fn svg(mut self, is_svg: bool) -> Self {
@@ -359,7 +366,8 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for ImageCanvas<'_, Message
             }
             Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
                 if state.modifiers.command()
-                    && crate::pdf::canvas::wheel_zoom_ready(&mut state.last_plain_wheel, delta)
+                    && (self.zoom_locked
+                        || crate::pdf::canvas::wheel_zoom_ready(&mut state.last_plain_wheel, delta))
                 {
                     let Some(position) = cursor.position_over(*viewport) else {
                         return;

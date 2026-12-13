@@ -19,14 +19,180 @@ use iced::keyboard::key::Named;
 use muda::accelerator::{Accelerator, Code, Modifiers};
 use muda::{AboutMetadata, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 
+use crate::image::window::CanvasBackdrop;
+use crate::pdf::PaperMode;
+use crate::pdf::window::PageAction;
 use crate::shortcuts::{self, Action};
+use crate::ui::reading::controls::{
+    Control, LOCKS, Layout, MODES, Panel, Reading, SPEED_HEADING, SPEEDS,
+};
+use crate::ui::reading::controls::{CLOSE_SPLIT, Pane, Rate, SIDE_BY_SIDE, SWAP_SIDES, TOP_AND_BOTTOM};
+use prev_store::settings::{SplitOrientation, WidthMargins};
 
 thread_local! {
     /// The menu bar in use; AppKit only borrows it.
+    static TOOL_KEYS: RefCell<Vec<(shortcuts::ToolKey, MenuItem)>> = const { RefCell::new(Vec::new()) };
     static CLOSE_ITEM: RefCell<Option<MenuItem>> = const { RefCell::new(None) };
     static ITEMS: RefCell<HashMap<&'static str, MenuItem>> = RefCell::new(HashMap::new());
+    static READING: RefCell<Vec<(Control, muda::CheckMenuItem)>> = const { RefCell::new(Vec::new()) };
+    static PAPER: RefCell<Vec<(PaperMode, muda::CheckMenuItem)>> = const { RefCell::new(Vec::new()) };
+    static LAYOUT: RefCell<Vec<(Layout, muda::CheckMenuItem)>> = const { RefCell::new(Vec::new()) };
+    static GROUPS: RefCell<Option<FormatMenus>> = const { RefCell::new(None) };
+    static CHOICES: RefCell<Vec<(&'static str, muda::CheckMenuItem)>> = const { RefCell::new(Vec::new()) };
     static TAB_CONTEXT: Cell<Option<bool>> = const { Cell::new(None) };
     static MENU: RefCell<Option<Menu>> = const { RefCell::new(None) };
+}
+
+/// Only replace format-specific submenus on a format change. Keep native
+/// File, Edit (including the responder chain), Window and Help intact.
+struct FormatMenus {
+    view: Submenu,
+    tools: Submenu,
+    layouts: [Submenu; 3],
+    papers: [Submenu; 3],
+    split: SplitMenu,
+    actions: [Submenu; 3],
+    zoom: [MenuItem; 2],
+    inspector: MenuItem,
+    current: usize,
+}
+
+/// Keep the first two commands stable. Additional controls belong only
+/// to the open split and expand as soon as the reader turns on linking.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+struct SplitChoices {
+    active: Option<SplitOrientation>,
+    swap: bool,
+    link: bool,
+    linked: bool,
+}
+
+struct SplitMenu {
+    menu: Submenu,
+    visible: SplitChoices,
+    swap: MenuItem,
+    link: muda::CheckMenuItem,
+    modes: [muda::CheckMenuItem; 2],
+    rates: [Submenu; 2],
+    close: MenuItem,
+}
+
+impl SplitMenu {
+    fn refresh(&mut self, state: MenuState) -> muda::Result<()> {
+        let next = SplitChoices {
+            active: state.split_active,
+            swap: state.can_swap(),
+            link: state.linkable_pair || state.markdown_linkable || state.linked,
+            linked: state.linked,
+        };
+        if next == self.visible {
+            return Ok(());
+        }
+        for index in (2..self.menu.items().len()).rev() {
+            self.menu.remove_at(index);
+        }
+        if let Some(layout) = next.active {
+            let separator = PredefinedMenuItem::separator;
+            if next.swap {
+                self.menu.append(&self.swap)?;
+            }
+            if next.link {
+                self.menu.append_items(&[&separator(), &self.link])?;
+                if next.linked {
+                    for mode in &self.modes {
+                        self.menu.append(mode)?;
+                    }
+                    for pane in [Pane::First, Pane::Second] {
+                        let rates = &self.rates[pane as usize];
+                        rates.set_text(format!("{} speed", pane.name(layout)));
+                        self.menu.append(rates)?;
+                    }
+                }
+            }
+            self.menu.append_items(&[&separator(), &self.close])?;
+        }
+        self.visible = next;
+        Ok(())
+    }
+}
+
+// Stable identifiers survive label and orientation changes.
+const RATE_IDS: [[&str; 6]; 2] = [
+    [
+        "first-50",
+        "first-75",
+        "first-100",
+        "first-125",
+        "first-150",
+        "first-200",
+    ],
+    [
+        "second-50",
+        "second-75",
+        "second-100",
+        "second-125",
+        "second-150",
+        "second-200",
+    ],
+];
+
+fn rate_controls(pane: Pane) -> impl Iterator<Item = (&'static str, Control)> {
+    RATE_IDS[pane as usize]
+        .into_iter()
+        .zip(Rate::ALL)
+        .map(move |(id, rate)| (id, Control::PaneSpeed(pane, rate)))
+}
+
+impl FormatMenus {
+    fn select(&mut self, next: usize) -> muda::Result<()> {
+        if self.current == next {
+            return Ok(());
+        }
+        for (parent, choices) in [
+            (&self.view, &self.layouts),
+            (&self.view, &self.papers),
+            (&self.tools, &self.actions),
+        ] {
+            if choices[self.current].id() == choices[next].id() {
+                continue;
+            }
+            if let Some(at) = parent
+                .items()
+                .iter()
+                .position(|child| child.id() == choices[self.current].id())
+            {
+                parent.insert(&choices[next], at)?;
+                parent.remove(&choices[self.current])?;
+            }
+        }
+        // Text Size already contains the zoom commands in Markdown, and
+        // Image Display contains Details. Keep each accelerator unique.
+        let index = |id: &str| {
+            self.view
+                .items()
+                .iter()
+                .position(|child| child.id().as_ref() == id)
+        };
+        if next == 1 {
+            for zoom in &self.zoom {
+                self.view.remove(zoom)?;
+            }
+        } else if self.current == 1
+            && let Some(at) = index(self.layouts[next].id().as_ref())
+        {
+            self.view
+                .insert_items(&[&self.zoom[0], &self.zoom[1]], at)?;
+        }
+        if next == 2 {
+            self.view.remove(&self.inspector)?;
+        } else if self.current == 2
+            && let Some(at) = index("slideshow")
+        {
+            self.view.insert(&self.inspector, at)?;
+        }
+        self.current = next;
+        Ok(())
+    }
 }
 
 type Handler = Box<dyn Fn(Action) + Send>;
@@ -48,10 +214,7 @@ pub fn set_handler(handler: impl Fn(Action) + Send + 'static) {
             return;
         }
         let name = id.split_once(':').map_or(id, |(name, _)| name);
-        let Some(action) = ACTIONS
-            .iter()
-            .find(|(id, _)| *id == name)
-            .map(|(_, action)| *action)
+        let Some(action) = menu_action(name)
         else {
             return;
         };
@@ -59,6 +222,23 @@ pub fn set_handler(handler: impl Fn(Action) + Send + 'static) {
             handler(action);
         }
     }));
+}
+
+fn menu_action(id: &str) -> Option<Action> {
+    if let Some(key) = id.strip_prefix("markup-tool-") {
+        return shortcuts::NAMES.iter().find_map(|&(a, n)|
+            (key == n && matches!(a, Action::Tool(_))).then_some(a));
+    }
+    ACTIONS
+        .iter()
+        .find(|(name, _)| *name == id)
+        .map(|(_, a)| *a)
+        .or_else(|| {
+            [Pane::First, Pane::Second]
+                .into_iter()
+                .flat_map(rate_controls)
+                .find_map(|(key, control)| (id == key).then_some(Action::Reading(control)))
+        })
 }
 
 /// Menu item id and action. Each item shows the action's shortcut in
@@ -70,6 +250,7 @@ const ACTIONS: &[(&str, Action)] = &[
     ("combine-files", Action::CombineFiles),
     ("new-window", Action::NewWindow),
     ("new-tab", Action::NewTab),
+    ("reopen-closed-tab", Action::ReopenClosedTab),
     ("start-screen", Action::StartScreen),
     ("close-whole-window", Action::CloseWholeWindow),
     ("merge-all-windows", Action::MergeAllWindows),
@@ -98,6 +279,7 @@ const ACTIONS: &[(&str, Action)] = &[
     ("insert-blank-page", Action::InsertBlankPage),
     ("select-all", Action::SelectAll),
     ("find", Action::Find),
+    ("show-all-results", Action::ShowAllResults),
     ("find-next", Action::FindNext),
     ("find-previous", Action::FindPrevious),
     ("hide-sidebar", Action::HideSidebar),
@@ -109,11 +291,78 @@ const ACTIONS: &[(&str, Action)] = &[
     ("zoom-out", Action::ZoomOut),
     ("actual-size", Action::ActualSize),
     ("zoom-to-fit", Action::ZoomToFit),
+    ("image-fit", Action::ZoomToFit),
     ("fit-width", Action::FitWidth),
     ("inspector", Action::Inspector),
+    ("image-details", Action::Inspector),
     ("slideshow", Action::Slideshow),
     ("laser-pointer", Action::LaserPointer),
     ("split-view", Action::ToggleSplitView),
+    (
+        "split-side",
+        Action::SplitOrientation(SplitOrientation::Vertical),
+    ),
+    (
+        "split-stack",
+        Action::SplitOrientation(SplitOrientation::Horizontal),
+    ),
+    ("swap-sides", Action::SwapSides),
+    ("width-focused", Action::ReadingWidth(false)),
+    ("width-full", Action::ReadingWidth(true)),
+    ("pointer-cursor", Action::Pointer(false)),
+    ("pointer-hand", Action::Pointer(true)),
+    (
+        "backdrop-warm",
+        Action::CanvasBackdrop(CanvasBackdrop::Warm),
+    ),
+    (
+        "backdrop-light",
+        Action::CanvasBackdrop(CanvasBackdrop::Light),
+    ),
+    (
+        "backdrop-dark",
+        Action::CanvasBackdrop(CanvasBackdrop::Dark),
+    ),
+    (
+        "backdrop-check",
+        Action::CanvasBackdrop(CanvasBackdrop::Check),
+    ),
+    ("resize-image", Action::ResizeImage),
+    ("flip-horizontal", Action::FlipHorizontal),
+    ("flip-vertical", Action::FlipVertical),
+    ("copy-pages", Action::Page(PageAction::Copy)),
+    ("paste-pages", Action::Page(PageAction::Paste)),
+    ("select-pages", Action::Page(PageAction::SelectAll)),
+    ("delete-pages", Action::Page(PageAction::Delete)),
+    ("redact", Action::Page(PageAction::Redact)),
+    ("compare-tabs", Action::CompareTabs),
+    ("link-scrolling", Action::LinkScrolling),
+    ("scroll-slow", Action::Reading(SPEEDS[0])),
+    ("scroll-normal", Action::Reading(SPEEDS[1])),
+    ("scroll-fast", Action::Reading(SPEEDS[2])),
+    ("equal-distance", Action::Reading(MODES[0])),
+    ("match-page", Action::Reading(MODES[1])),
+    ("lock-zoom", Action::Reading(Control::Zoom)),
+    ("lock-horizontal", Action::Reading(Control::Horizontal)),
+    ("lock-vertical", Action::Reading(Control::Vertical)),
+    ("unlock-all", Action::Reading(Control::Unlock)),
+    ("one-page", Action::Layout(Layout::OnePage)),
+    ("two-pages", Action::Layout(Layout::TwoPages)),
+    (
+        "margins-edge",
+        Action::Layout(Layout::Margins(WidthMargins::Edge)),
+    ),
+    (
+        "margins-small",
+        Action::Layout(Layout::Margins(WidthMargins::Small)),
+    ),
+    (
+        "margins-wide",
+        Action::Layout(Layout::Margins(WidthMargins::Wide)),
+    ),
+    ("paper-original", Action::Paper(PaperMode::Original)),
+    ("paper-night", Action::Paper(PaperMode::Night)),
+    ("paper-hearth", Action::Paper(PaperMode::Hearth)),
     ("customize-toolbar", Action::CustomizeToolbar),
     ("first-page", Action::FirstPage),
     ("last-page", Action::LastPage),
@@ -139,6 +388,12 @@ fn accelerator(action: Action) -> Option<Accelerator> {
 }
 
 fn native_accelerator(binding: &shortcuts::Binding) -> Option<Accelerator> {
+    // AppKit resolves key equivalents before the focused field sees text.
+    // This includes Shift+letter and all key-only tab aliases. Option by
+    // itself also composes text on macOS, so route it through iced.
+    if !binding.command() && !binding.control() && (!binding.alt() || binding.character().is_some()) {
+        return None;
+    }
     let mut modifiers = Modifiers::empty();
     if binding.command() {
         modifiers |= Modifiers::META;
@@ -319,14 +574,16 @@ pub fn install() {
     }
 }
 
-fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
+/// Construct the native hierarchy on the main thread without installing it.
+/// The headless parity test walks the same menu objects used at startup.
+pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
     use crate::fl;
     let separator = PredefinedMenuItem::separator;
     let mut items = HashMap::new();
     let about = AboutMetadata {
         name: Some("Cove".into()),
-        version: Some("0.13.2".into()),
-        short_version: Some("Build 13.2".into()),
+        version: Some(env!("COVE_VERSION").into()),
+        short_version: Some(concat!("Build ", env!("COVE_BUILD")).into()),
         credits: Some(
             "Built on prev by Scramble Tools (AGPL-3.0-or-later)\nhttps://github.com/AOE-234/cove"
                 .into(),
@@ -371,6 +628,11 @@ fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
             &separator(),
             &new_window_menu,
             &new_tab_menu,
+            &item(
+                "reopen-closed-tab",
+                fl!("menu-reopen-closed-tab"),
+                &mut items,
+            ),
             &item("open", fl!("menu-open"), &mut items),
             &item("combine-files", "Combine Files…".to_owned(), &mut items),
             &separator(),
@@ -425,22 +687,168 @@ fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
             paste.as_ref(),
             select_all.as_ref(),
             &separator(),
-            &item(
-                "insert-file",
-                "Insert Pages from File…".to_owned(),
-                &mut items,
-            ),
-            &item(
-                "insert-blank-page",
-                "Insert Blank Page".to_owned(),
-                &mut items,
-            ),
-            &separator(),
-            &item("find", fl!("menu-find"), &mut items),
-            &item("find-next", fl!("menu-find-next"), &mut items),
-            &item("find-previous", fl!("menu-find-previous"), &mut items),
+            &Submenu::with_items(
+                fl!("menu-find"),
+                true,
+                &[
+                    &item("find", fl!("menu-find"), &mut items),
+                    &item("show-all-results", "Show All Results".into(), &mut items),
+                    &item("find-next", fl!("menu-find-next"), &mut items),
+                    &item("find-previous", fl!("menu-find-previous"), &mut items),
+                ],
+            )?,
         ],
     )?;
+    let paper = Submenu::new(Panel::Paper.label(), true);
+    let mut choices = Vec::new();
+    for (id, mode, label) in [
+        ("paper-original", PaperMode::Original, fl!("menu-paper-original")),
+        ("paper-night", PaperMode::Night, fl!("menu-paper-night")),
+        ("paper-hearth", PaperMode::Hearth, fl!("menu-paper-hearth")),
+    ] {
+        let entry = muda::CheckMenuItem::with_id(id, label, false, false, accelerator(Action::Paper(mode)));
+        paper.append(&entry)?;
+        choices.push((mode, entry));
+    }
+    PAPER.with_borrow_mut(|items| *items = choices);
+    // View ▸ Page Layout: the same choices as `…` ▸ Page Layout.
+    let mut layouts = Vec::new();
+    let mut layout = |id: &'static str, choice: Layout, label: String| {
+        let entry = muda::CheckMenuItem::with_id(id, label, false, false, accelerator(Action::Layout(choice)));
+        layouts.push((choice, entry.clone()));
+        entry
+    };
+    let one_page = layout("one-page", Layout::OnePage, fl!("reading-one-page"));
+    let two_pages = layout("two-pages", Layout::TwoPages, fl!("pdf-view-two-pages"));
+    let edge = layout(
+        "margins-edge",
+        Layout::Margins(WidthMargins::Edge),
+        fl!("settings-width-edge"),
+    );
+    let small = layout(
+        "margins-small",
+        Layout::Margins(WidthMargins::Small),
+        fl!("settings-width-small"),
+    );
+    let wide = layout(
+        "margins-wide",
+        Layout::Margins(WidthMargins::Wide),
+        fl!("settings-width-wide"),
+    );
+    LAYOUT.with_borrow_mut(|items| *items = layouts);
+    let margins =
+        Submenu::with_items(fl!("settings-width-margins"), true, &[&edge, &small, &wide])?;
+    let actual = item("actual-size", fl!("menu-actual-size"), &mut items);
+    let fit = item("zoom-to-fit", fl!("reading-fit-page"), &mut items);
+    let width = item("fit-width", fl!("menu-fit-width"), &mut items);
+    let inspector = item("inspector", fl!("menu-inspector"), &mut items);
+    let zoom_in = item("zoom-in", fl!("menu-zoom-in"), &mut items);
+    let zoom_out = item("zoom-out", fl!("menu-zoom-out"), &mut items);
+    let page_layout = Submenu::with_items(
+        Panel::Layout.label(),
+        true,
+        &[
+            &one_page,
+            &two_pages,
+            &separator(),
+            &width,
+            &fit,
+            &actual,
+            &separator(),
+            &margins,
+        ],
+    )?;
+    let mut choices = Vec::new();
+    let mut check = |id: &'static str, label: String| {
+        let action = ACTIONS.iter().find(|(key, _)| *key == id).unwrap().1;
+        let entry = muda::CheckMenuItem::with_id(id, label, false, false, accelerator(action));
+        choices.push((id, entry.clone()));
+        entry
+    };
+    let text_size = Submenu::with_items(
+        fl!("reading-text-size"),
+        true,
+        &[&zoom_in, &zoom_out, &actual],
+    )?;
+    let reading_width = Submenu::with_items(
+        fl!("reading-width-label"),
+        true,
+        &[
+            &check("width-focused", fl!("reading-width-focused")),
+            &check("width-full", fl!("reading-width-full")),
+        ],
+    )?;
+    let pointer = Submenu::with_items(
+        fl!("reading-pointer"),
+        true,
+        &[
+            &check("pointer-cursor", fl!("reading-pointer-cursor")),
+            &check("pointer-hand", fl!("reading-pointer-hand")),
+        ],
+    )?;
+    let markdown_layout = Submenu::with_items(
+        Panel::Layout.label(),
+        true,
+        &[&text_size, &reading_width, &pointer],
+    )?;
+    let image_fit = item("image-fit", fl!("menu-zoom-to-fit"), &mut items);
+    let details = item("image-details", fl!("reading-image-details"), &mut items);
+    let image_layout = Submenu::with_items(
+        Panel::Display.label(),
+        true,
+        &[&image_fit, &actual, &details],
+    )?;
+    let backdrop = Submenu::new(Panel::Backdrop.label(), true);
+    for (id, value) in [
+        ("backdrop-warm", CanvasBackdrop::Warm),
+        ("backdrop-light", CanvasBackdrop::Light),
+        ("backdrop-dark", CanvasBackdrop::Dark),
+        ("backdrop-check", CanvasBackdrop::Check),
+    ] {
+        backdrop.append(&check(id, value.label()))?;
+    }
+    let mut reading = Vec::new();
+    let mut control_item = |control: Control| {
+        let action = Action::Reading(control);
+        let id = ACTIONS.iter().find(|(_, a)| *a == action).unwrap().0;
+        let entry =
+            muda::CheckMenuItem::with_id(id, control.label(), false, false, accelerator(action));
+        reading.push((control, entry.clone()));
+        entry
+    };
+    let speed = Submenu::new(SPEED_HEADING, true);
+    for control in SPEEDS {
+        speed.append(&control_item(control))?;
+    }
+    let modes = MODES.map(&mut control_item);
+    let close_split = item("split-view", CLOSE_SPLIT.into(), &mut items);
+    let side = check("split-side", SIDE_BY_SIDE.into());
+    let stack = check("split-stack", TOP_AND_BOTTOM.replace('&', "&&"));
+    let link = check("link-scrolling", fl!("menu-link-scrolling"));
+    let swap = item("swap-sides", SWAP_SIDES.into(), &mut items);
+    let split = Submenu::with_items(Panel::Split.label(), true, &[&side, &stack])?;
+    CHOICES.with_borrow_mut(|slot| *slot = choices);
+    let locks = Submenu::new(Panel::Locks.label(), true);
+    for &control in &LOCKS[..3] {
+        locks.append(&control_item(control))?;
+    }
+    locks.append(&item(
+        "unlock-all",
+        Control::Unlock.label().to_owned(),
+        &mut items,
+    ))?;
+    let rates = [
+        Submenu::new("Left speed", true),
+        Submenu::new("Right speed", true),
+    ];
+    for pane in [Pane::First, Pane::Second] {
+        for (id, control) in rate_controls(pane) {
+            let entry = muda::CheckMenuItem::with_id(id, control.label(), true, false, None);
+            rates[pane as usize].append(&entry)?;
+            reading.push((control, entry));
+        }
+    }
+    READING.with_borrow_mut(|items| *items = reading);
     let view = Submenu::with_items(
         fl!("menu-view"),
         true,
@@ -451,14 +859,16 @@ fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
             &item("notes", fl!("menu-notes"), &mut items),
             &item("bookmarks", fl!("menu-bookmarks"), &mut items),
             &separator(),
-            &item("zoom-in", fl!("menu-zoom-in"), &mut items),
-            &item("zoom-out", fl!("menu-zoom-out"), &mut items),
-            &item("actual-size", fl!("menu-actual-size"), &mut items),
-            &item("zoom-to-fit", fl!("menu-zoom-to-fit"), &mut items),
-            &item("fit-width", fl!("menu-fit-width"), &mut items),
+            &zoom_in,
+            &zoom_out,
+            &page_layout,
+            &paper,
             &separator(),
-            &item("inspector", fl!("menu-inspector"), &mut items),
-            &item("split-view", fl!("menu-split-view"), &mut items),
+            &split,
+            &locks,
+            &speed,
+            &separator(),
+            &inspector,
             &item("slideshow", fl!("menu-slideshow"), &mut items),
             &item("laser-pointer", fl!("laser-pointer"), &mut items),
             &PredefinedMenuItem::fullscreen(Some(&fl!("menu-full-screen"))),
@@ -486,24 +896,91 @@ fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
             &item("bookmark", fl!("menu-bookmark"), &mut items),
         ],
     )?;
+    let left = item("rotate-left", fl!("menu-rotate-left"), &mut items);
+    let right = item("rotate-right", fl!("menu-rotate-right"), &mut items);
+    let crop = item("crop", fl!("menu-crop"), &mut items);
+    let page_tools = Submenu::with_items(
+        PAGE_TOOLS,
+        true,
+        &[
+            &left,
+            &right,
+            &separator(),
+            &item("insert-blank-page", fl!("pages-insert-blank"), &mut items),
+            &item("insert-file", fl!("pages-insert-file"), &mut items),
+            &item("copy-pages", "Copy Pages".into(), &mut items),
+            &item("paste-pages", "Paste Pages".into(), &mut items),
+            &item("select-pages", fl!("pages-select-all"), &mut items),
+            &item("delete-pages", "Delete Pages".into(), &mut items),
+            &separator(),
+            &crop,
+            &item("recognize-text", "Recognize Text".into(), &mut items),
+            &item("redact", fl!("pages-apply-redactions"), &mut items),
+        ],
+    )?;
+    let image_tools = Submenu::with_items(
+        Panel::Tools.label(),
+        true,
+        &[
+            &crop,
+            &item("adjust-color", fl!("menu-adjust-color"), &mut items),
+            &item("resize-image", fl!("reading-resize"), &mut items),
+            &separator(),
+            &left,
+            &right,
+            &item(
+                "flip-horizontal",
+                fl!("reading-flip-horizontal"),
+                &mut items,
+            ),
+            &item("flip-vertical", fl!("reading-flip-vertical"), &mut items),
+        ],
+    )?;
     let tools = Submenu::with_items(
         fl!("menu-tools"),
         true,
         &[
             &item("markup", fl!("menu-markup"), &mut items),
             &separator(),
-            &item("rotate-left", fl!("menu-rotate-left"), &mut items),
-            &item("rotate-right", fl!("menu-rotate-right"), &mut items),
-            &item("crop", fl!("menu-crop"), &mut items),
-            &item("adjust-color", fl!("menu-adjust-color"), &mut items),
-            &separator(),
-            &item(
-                "recognize-text",
-                "Recognize Text on This Page".to_owned(),
-                &mut items,
-            ),
+            &page_tools,
         ],
     )?;
+    // Add a single submenu only for tools with native equivalents. Use a
+    // separate ID namespace: marking a redaction must never apply one.
+    let mut tool_keys = Vec::new();
+    for &(action, name) in shortcuts::NAMES {
+        if let Action::Tool(tool) = action && let Some(key) = accelerator(action) {
+            let entry = MenuItem::with_id(format!("markup-tool-{name}"), shortcuts::title(action), false, Some(key));
+            tool_keys.push((tool, entry));
+        }
+    }
+    if !tool_keys.is_empty() {
+        let submenu = Submenu::new("Tool Shortcuts", true);
+        for (_, entry) in &tool_keys { submenu.append(entry)?; }
+        tools.insert(&submenu, 1)?;
+    }
+    TOOL_KEYS.with_borrow_mut(|keys| *keys = tool_keys);
+    GROUPS.with_borrow_mut(|slot| {
+        *slot = Some(FormatMenus {
+            view: view.clone(),
+            tools: tools.clone(),
+            layouts: [page_layout, markdown_layout, image_layout],
+            papers: [paper.clone(), paper, backdrop],
+            split: SplitMenu {
+                menu: split,
+                visible: SplitChoices::default(),
+                swap,
+                link,
+                modes,
+                rates,
+                close: close_split,
+            },
+            actions: [page_tools.clone(), page_tools, image_tools],
+            zoom: [zoom_in, zoom_out],
+            inspector,
+            current: 0,
+        })
+    });
     let window = Submenu::with_items(
         fl!("menu-window"),
         true,
@@ -538,6 +1015,10 @@ fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
 }
 
 const KEY_ONLY_PREFIX: &str = "Cove tab key ";
+
+/// Tools ▸ Page Tools, matching `…` ▸ Page Tools; Image Tools while a
+/// picture is in front, matching its `…` ▸ Image Tools.
+pub const PAGE_TOOLS: &str = "Page Tools";
 
 // Extra equivalents also run before a focused editor sees the keys.
 fn add_key_only_tab_items(window: &Submenu) -> muda::Result<()> {
@@ -606,9 +1087,12 @@ fn configure_native_tab_items() {
 pub struct MenuState {
     pub has_window: bool,
     pub multiple_tabs: bool,
+    pub reopen_closed: bool,
     /// Two Cove windows or more whose tabs could share one.
     pub merge_windows: bool,
     pub settings_open: bool,
+    /// A choice such as Combine, Share customization or a permission prompt.
+    pub dialog_open: bool,
     pub save: bool,
     pub rename: bool,
     pub reveal: bool,
@@ -621,16 +1105,37 @@ pub struct MenuState {
     pub redo: bool,
     pub find: bool,
     pub find_steps: bool,
+    pub show_all_results: bool,
     pub hide_sidebar: bool,
     pub thumbnails: bool,
     pub contents: bool,
     pub notes: bool,
     pub bookmarks: bool,
     pub zoom: bool,
+    pub reading: Reading,
+    pub horizontal: bool,
     pub inspector: bool,
     pub slideshow: bool,
     pub laser_pointer: bool,
     pub split_view: bool,
+    pub paper: Option<PaperMode>,
+    /// Some while a PDF shows pages: whether two show side by side.
+    pub two_pages: Option<bool>,
+    /// Some while a PDF shows pages: the margin preference.
+    pub margins: Option<WidthMargins>,
+    /// A picture is in front, so Tools ▸ Page Tools reads Image Tools.
+    pub backdrop: Option<CanvasBackdrop>,
+    pub markdown_width: Option<bool>,
+    pub hand: bool,
+    pub split_active: Option<SplitOrientation>,
+    pub linked: bool,
+    pub markdown_linkable: bool,
+    pub delete_pages: bool,
+    pub paste_pages: bool,
+    pub redact: bool,
+    pub compare_tabs: bool,
+    pub paired: bool,
+    pub linkable_pair: bool,
     pub customize_toolbar: bool,
     pub history: bool,
     pub pages: bool,
@@ -646,7 +1151,46 @@ pub struct MenuState {
 }
 
 impl MenuState {
+    // In the Markdown editor the source and preview occupy fixed roles.
+    fn can_swap(self) -> bool {
+        self.split_active.is_some()
+            && (self.markdown_width.is_none()
+                || self.markdown_linkable
+                || self.reading.comparison.is_some())
+    }
+
+    fn format(self) -> usize {
+        if self.backdrop.is_some() {
+            2
+        } else if self.markdown_width.is_some() {
+            1
+        } else {
+            0
+        }
+    }
+
+    fn checked(self, id: &str) -> bool {
+        match id {
+            "split-side" => self.split_active == Some(SplitOrientation::Vertical),
+            "split-stack" => self.split_active == Some(SplitOrientation::Horizontal),
+            "link-scrolling" => self.linked,
+            "compare-tabs" => self.paired,
+            "width-focused" => self.markdown_width == Some(false),
+            "width-full" => self.markdown_width == Some(true),
+            "pointer-cursor" => self.markdown_width.is_some() && !self.hand,
+            "pointer-hand" => self.hand,
+            "backdrop-warm" => self.backdrop == Some(CanvasBackdrop::Warm),
+            "backdrop-light" => self.backdrop == Some(CanvasBackdrop::Light),
+            "backdrop-dark" => self.backdrop == Some(CanvasBackdrop::Dark),
+            "backdrop-check" => self.backdrop == Some(CanvasBackdrop::Check),
+            _ => false,
+        }
+    }
+
     pub fn enabled_for(self, id: &str) -> bool {
+        if self.dialog_open {
+            return matches!(id, "quit" | "new-window" | "close");
+        }
         if self.settings_open {
             return matches!(
                 id,
@@ -656,6 +1200,7 @@ impl MenuState {
         match id {
             "settings" | "quit" | "new-window" | "new-tab" | "open" | "combine-files"
             | "start-screen" => true,
+            "reopen-closed-tab" => self.reopen_closed,
             "close" => self.has_window,
             "close-whole-window" => self.has_window && self.multiple_tabs,
             "previous-tab" | "next-tab" => self.has_window && self.multiple_tabs,
@@ -669,17 +1214,44 @@ impl MenuState {
             "undo" => self.undo,
             "redo" => self.redo,
             "find" => self.find,
+            "show-all-results" => self.show_all_results,
             "find-next" | "find-previous" => self.find_steps,
             "hide-sidebar" => self.hide_sidebar,
             "thumbnails" => self.thumbnails,
             "contents" => self.contents,
             "notes" => self.notes,
             "bookmarks" => self.bookmarks,
-            "zoom-in" | "zoom-out" | "actual-size" | "zoom-to-fit" | "fit-width" => self.zoom,
-            "inspector" => self.inspector,
+            "zoom-in" | "zoom-out" | "actual-size" | "image-fit" | "zoom-to-fit" | "fit-width" => {
+                self.zoom && !self.reading.locks.zoom
+            }
+            "inspector" | "image-details" => self.inspector,
             "slideshow" => self.slideshow,
             "laser-pointer" => self.laser_pointer,
             "split-view" => self.split_view,
+            "paper-original" | "paper-night" | "paper-hearth" => self.paper.is_some(),
+            "one-page" | "two-pages" => self.two_pages.is_some(),
+            "margins-edge" | "margins-small" | "margins-wide" => self.margins.is_some(),
+            "compare-tabs" => self.compare_tabs,
+            "link-scrolling" => self.linkable_pair || self.markdown_linkable || self.linked,
+            "split-side" | "split-stack" => self.split_view,
+            "swap-sides" => self.can_swap(),
+            "width-focused" | "width-full" | "pointer-hand" | "pointer-cursor" => {
+                self.markdown_width.is_some()
+            }
+            "backdrop-warm" | "backdrop-dark" | "backdrop-light" | "backdrop-check" => {
+                self.backdrop.is_some()
+            }
+            "copy-pages" | "select-pages" => self.insert_pages,
+            "delete-pages" => self.delete_pages,
+            "paste-pages" => self.paste_pages,
+            "redact" => self.redact,
+            "resize-image" | "flip-horizontal" | "flip-vertical" => self.adjust_color,
+            "equal-distance" | "match-page" => self.linked,
+            "lock-horizontal" => self.zoom && self.horizontal,
+            "unlock-all" => self.zoom && self.reading.locks.any(),
+            "scroll-slow" | "scroll-normal" | "scroll-fast" | "lock-zoom" | "lock-vertical" => {
+                self.zoom
+            }
             "customize-toolbar" => self.customize_toolbar,
             "back" | "forward" => self.history,
             "first-page" | "previous-page" | "next-page" | "last-page" => self.pages,
@@ -737,7 +1309,86 @@ pub fn set_close_tab_label(multiple: bool) {
 }
 
 pub fn sync_menu_state(state: MenuState) {
+    crate::recents_macos::set_open_enabled(state.enabled_for("open"));
     set_close_tab_label(state.multiple_tabs);
+    TOOL_KEYS.with_borrow(|items| {
+        for (tool, item) in items {
+            let enabled = state.enabled_for("markup") && (state.backdrop.is_none() || tool.photo());
+            if item.is_enabled() != enabled { item.set_enabled(enabled); }
+        }
+    });
+    LAYOUT.with_borrow(|items| {
+        for (choice, item) in items {
+            let chosen = match choice {
+                Layout::OnePage => state.two_pages == Some(false),
+                Layout::TwoPages => state.two_pages == Some(true),
+                Layout::Margins(margins) => state.margins == Some(*margins),
+            };
+            // As with Paper: the chosen entry stays checked, not toggled off.
+            let enabled = !chosen && state.enabled_for(item.id().as_ref());
+            if item.is_enabled() != enabled {
+                item.set_enabled(enabled);
+            }
+            if item.is_checked() != chosen {
+                item.set_checked(chosen);
+            }
+        }
+    });
+    GROUPS.with_borrow_mut(|slot| {
+        if let Some(groups) = slot
+            && !state.settings_open
+            && !state.dialog_open
+            && let Err(error) = groups
+                .select(state.format())
+                .and_then(|()| groups.split.refresh(state))
+        {
+            eprintln!("Could not update the reading menus: {error}");
+        }
+    });
+    CHOICES.with_borrow(|items| {
+        for (id, item) in items {
+            let enabled = state.enabled_for(id);
+            let checked = state.checked(id);
+            if item.is_enabled() != enabled {
+                item.set_enabled(enabled);
+            }
+            if item.is_checked() != checked {
+                item.set_checked(checked);
+            }
+        }
+    });
+    READING.with_borrow(|items| {
+        for (control, item) in items {
+            let checked = state.reading.selected(*control);
+            let enabled = state.enabled_for(item.id().as_ref())
+                && !(checked
+                    && matches!(
+                        control,
+                        Control::Speed(_) | Control::Link(_) | Control::PaneSpeed(..)
+                    ))
+                && (!matches!(control, Control::PaneSpeed(..)) || state.linked);
+            if item.is_enabled() != enabled {
+                item.set_enabled(enabled);
+            }
+            if item.is_checked() != checked {
+                item.set_checked(checked);
+            }
+        }
+    });
+    PAPER.with_borrow(|items| {
+        for (mode, item) in items {
+            let chosen = state.paper == Some(*mode);
+            // CheckMenuItem toggles itself on click. Keep the chosen entry
+            // checked even if the window state would otherwise be unchanged.
+            let enabled = !chosen && state.enabled_for(item.id().as_ref());
+            if item.is_enabled() != enabled {
+                item.set_enabled(enabled);
+            }
+            if item.is_checked() != chosen {
+                item.set_checked(chosen);
+            }
+        }
+    });
     ITEMS.with_borrow(|items| {
         for (&id, item) in items {
             let enabled = state.enabled_for(id);
@@ -920,6 +1571,7 @@ mod reading_bar_menu_tests {
             ("zoom-out", Action::ZoomOut),
             ("actual-size", Action::ActualSize),
             ("find", Action::Find),
+            ("show-all-results", Action::ShowAllResults),
             ("find-next", Action::FindNext),
             ("find-previous", Action::FindPrevious),
             ("go-to-page", Action::GoToPage),
@@ -934,9 +1586,11 @@ mod reading_bar_menu_tests {
 
     #[test]
     fn menu_state_disables_inapplicable_items_and_guards_settings() {
+        assert!(ACTIONS.contains(&("reopen-closed-tab", Action::ReopenClosedTab)));
         let settings = MenuState {
             has_window: true,
             settings_open: true,
+            reopen_closed: true,
             rotate: true,
             crop: true,
             ..Default::default()
@@ -947,6 +1601,7 @@ mod reading_bar_menu_tests {
         assert!(!settings.enabled_for("rotate-right"));
         assert!(!settings.enabled_for("crop"));
         assert!(!settings.enabled_for("find"));
+        assert!(!settings.enabled_for("reopen-closed-tab"));
 
         let single_tab = MenuState {
             has_window: true,
@@ -956,6 +1611,7 @@ mod reading_bar_menu_tests {
         assert!(single_tab.enabled_for("close"));
         assert!(!single_tab.enabled_for("close-whole-window"));
         assert!(!single_tab.enabled_for("next-tab"));
+        assert!(!single_tab.enabled_for("reopen-closed-tab"));
 
         let no_windows = MenuState::default();
         assert!(no_windows.enabled_for("settings"));
@@ -963,5 +1619,24 @@ mod reading_bar_menu_tests {
         assert!(no_windows.enabled_for("open"));
         assert!(!no_windows.enabled_for("close"));
         assert!(!no_windows.enabled_for("print"));
+    }
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::*;
+
+    #[test]
+    fn shortcuts_leave_printable_letters_to_the_focused_view() {
+        assert_eq!(menu_action("markup-tool-redact"), Some(Action::Tool(shortcuts::ToolKey::Redact)));
+        assert_eq!(menu_action("redact"), Some(Action::Page(PageAction::Redact)));
+        for letter in 'a'..='z' {
+            for prefix in ["", "Shift+", "Alt+"] {
+                let key = shortcuts::Binding::parse(&format!("{prefix}{letter}")).unwrap();
+                assert!(native_accelerator(&key).is_none(), "{key:?}");
+            }
+        }
+        let key = shortcuts::Binding::parse("⇧⌘J").unwrap();
+        assert_eq!(native_accelerator(&key), Some(Accelerator::new(Modifiers::SHIFT | Modifiers::META, Code::KeyJ)));
     }
 }

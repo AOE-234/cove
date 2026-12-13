@@ -27,7 +27,7 @@ fn marked_packet(path: &Path) {
 }
 
 pub(super) fn notes() -> App {
-    let mut app = App::open_with("GEOG 210 Field Guide.pdf", marked_packet, |app, task| {
+    let mut app = App::open_with("Seashore Field Guide.pdf", marked_packet, |app, task| {
         app.held = Some(Held::new());
         app.absorb(task);
     });
@@ -69,7 +69,7 @@ fn cove_05_color_modes_choose_the_seed_and_preserve_the_reading_paper() {
 }
 
 #[test]
-fn cove_05_heading_hover_covers_both_lines_and_selects_the_number() {
+fn cove_05_heading_hover_hugs_the_filename_and_still_selects_the_number() {
     load_toolbar_picture_fonts();
     let mut app = fixture(900.);
     let name = label_bounds(&mut app, "Coastal survey.pdf").unwrap();
@@ -84,11 +84,13 @@ fn cove_05_heading_hover_covers_both_lines_and_selects_the_number() {
         move_pointer(&mut app, name.center());
         let name_hover = reading_image(&mut app, dark);
         let x = (name.x * 2.).round() as u32 - 4;
-        for y in [name.center_y(), page.center_y()] {
-            let y = (y * 2.).round() as u32;
-            assert_ne!(hover.get_pixel(x, y), rest.get_pixel(x, y));
-            assert_eq!(hover.get_pixel(x, y), name_hover.get_pixel(x, y));
-        }
+        // Wish #224 separates the name from the editable page control.
+        let title_y = (name.center_y() * 2.).round() as u32;
+        let page_y = (page.center_y() * 2.).round() as u32;
+        assert_ne!(name_hover.get_pixel(x, title_y), rest.get_pixel(x, title_y));
+        assert_eq!(name_hover.get_pixel(x, page_y), rest.get_pixel(x, page_y));
+        assert_eq!(hover.get_pixel(x, title_y), rest.get_pixel(x, title_y));
+        assert_eq!(hover.get_pixel(x, page_y), rest.get_pixel(x, page_y));
         assert_eq!(label_bounds(&mut app, "Coastal survey.pdf"), Some(name));
         assert_eq!(label_bounds(&mut app, "Page"), Some(page));
     }
@@ -162,7 +164,7 @@ fn cove_05_secondary_presses_stay_on_the_clicked_widget() {
     let _ = app.pass(&[Event::Keyboard(keyboard::Event::ModifiersChanged(
         Modifiers::empty(),
     ))]);
-    let name = label_bounds(&mut app, "GEOG 210 Field Guide.pdf")
+    let name = label_bounds(&mut app, "Seashore Field Guide.pdf")
         .unwrap()
         .center();
     app.pointer = mouse::Cursor::Available(name);

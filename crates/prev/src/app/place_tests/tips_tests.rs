@@ -27,7 +27,7 @@ fn tips_open_from_more_and_close_with_each_dismissal() {
     toolbar_click(&mut app, iced::Point::new(868., 27.));
     toolbar_click_label(&mut app, "Cove Tips");
     assert!(tips_are_open(&mut app));
-    assert!(label_bounds(&mut app, "Page layout").is_none());
+    assert!(label_bounds(&mut app, "Page Layout").is_none());
     let subtitle = label_bounds(&mut app, &prev::fl!("tips-subtitle")).unwrap();
     toolbar_click(&mut app, subtitle.center());
     assert!(tips_are_open(&mut app));

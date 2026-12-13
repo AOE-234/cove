@@ -1,4 +1,5 @@
-//! Reader Find regressions across synthetic fixtures.
+//! Independent reader regressions for wish 185. Run unchanged on installed
+//! a2d6544d and candidate 11a93f6f; fixtures contain no user documents.
 mod common;
 
 use common::{assemble_pdf, stream_object};
@@ -19,7 +20,7 @@ fn hits(name: &str, bytes: &[u8], word: &str) -> Vec<prev_pdf::geometry::Rect> {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join(name);
     std::fs::write(&path, bytes).unwrap();
-    if let Ok(out) = std::env::var("COVE_FIND_FIXTURES") {
+    if let Ok(out) = std::env::var("COVE_SOL_FIXTURES") {
         std::fs::create_dir_all(&out).unwrap();
         std::fs::write(std::path::Path::new(&out).join(name), bytes).unwrap();
     }
@@ -110,7 +111,7 @@ fn cove_typed_grade_and_filled_field_stay_findable_after_save() {
         .into_iter()
         .find(|f| f.name == "name")
         .unwrap();
-    doc.set_field(0, name.id, "Sample insulin").unwrap();
+    doc.set_field(0, name.id, "Lab insulin").unwrap();
     let mut note = Annotation::new(
         new_id(),
         Kind::FreeText,

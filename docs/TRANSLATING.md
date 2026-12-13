@@ -29,7 +29,7 @@ from the US English source.
   use, such as for API key, token, model, server, address and the
   system's keychain, rather than a word-for-word coinage, and the same
   term each time it comes up.
-- Keep names as they are: prev, Anthropic, OpenAI, Google Gemini, Ollama
+- Keep names as they are: prev, Anthropic, OpenAI, Google, Ollama
   and the like.
 - Short labels, such as buttons and menu entries, stay short.
 

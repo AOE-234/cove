@@ -339,8 +339,7 @@ pub fn copy(bytes: &Arc<Vec<u8>>, longest: impl FnOnce((u32, u32)) -> u32) -> Op
     Some(Copy { frame, size })
 }
 
-/// The main display's size in pixels (3456 × 2234 on a 16-inch MacBook
-/// Pro at its default setting), the most a window there can show.
+/// The main display's size in pixels (3456 × 2234 on a 2× display), the most a window there can show.
 pub fn main_display_pixels() -> Option<(u32, u32)> {
     // SAFETY: the mode is copied, so released by `Owned`.
     let mode = Owned::new(unsafe { CGDisplayCopyDisplayMode(CGMainDisplayID()) })?;

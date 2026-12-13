@@ -1,11 +1,11 @@
-//! Non-invasive floating selection pill (margin-rail design) shared by
+//! Non-invasive floating selection pill (margin rail) shared by
 //! the PDF and Markdown readers.
 //!
 //! By default, places a slim `28 pt` vertical rail in the empty margin beside
 //! the first selected line so adjacent lines above and below stay 100% clear.
 //! Falls back to a `28 pt` tall horizontal pill 6 pt above (or below near the
 //! top bar) when no margin room fits. Holding Shift fades the pill to 25% and
-//! makes it completely click-through so the user can extend selections underneath.
+//! makes it completely click-through so the reader can extend selections underneath.
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::Tree;

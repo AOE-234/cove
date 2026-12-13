@@ -1,5 +1,5 @@
-//! A Cove window dragged by its top bar, or a tab pulled out of
-//! one, let go on the cards another PDF window shows for it, with
+//! Wish 172: a Cove window dragged by its top bar, or a tab pulled out of
+//! one, let go on the cards another PDF window shows for it; wish 186: with
 //! no waiting, any number of tabs, onto a tab bar or a Markdown or photo
 //! window's page too. Headless, through the real app and real document
 //! threads; the pointer and the mouse button are set as macOS would report
@@ -26,8 +26,8 @@ const GRAB: Vector = Vector::new(300.0, 20.0);
 /// documents, retain a non-last active tab, and leave each grade in its own
 /// file. This uses the application message/task driver and reopens all files.
 #[test]
-fn join_keeps_each_grade_and_the_first_active_tab() {
-    let mut s = setup("First.pdf", None);
+fn sol_186_join_keeps_each_grade_and_the_first_active_tab() {
+    let mut s = setup("Map first.pdf", None);
     let (second_path, second_doc) = second_tab(&mut s);
     s.driver.edit(s.source, fill(&second_path, "Second 72"));
     s.driver.edit(s.target, fill(&s.target_path, "Target 63"));
@@ -113,9 +113,9 @@ fn join_keeps_each_grade_and_the_first_active_tab() {
 /// hover tick and release. Neither Add nor a whole-window tab join may use
 /// the formerly lit target in that case.
 #[test]
-fn release_rejects_a_newly_hidden_target_for_add_and_join() {
+fn sol_186_release_rejects_a_newly_hidden_target_for_add_and_join() {
     for row in [false, true] {
-        let mut s = setup("Release.pdf", None);
+        let mut s = setup("Map release.pdf", None);
         let source_before = std::fs::read(&s.source_path).unwrap();
         let target_before = std::fs::read(&s.target_path).unwrap();
         let pointer = if row {
@@ -422,7 +422,7 @@ fn click_field(driver: &mut Driver, id: window::Id, name: &str) {
 
 /// Moving a window over another PDF's pages never adds pages by accident:
 /// passing over a card, or stopping on it and letting go before it lights,
-/// leaves both documents as they were. The cards come up at once,
+/// leaves both documents as they were. Wish 186: the cards come up at once,
 /// with no pause first.
 #[test]
 fn moving_a_window_over_pages_adds_nothing_unless_a_card_is_chosen() {
@@ -500,7 +500,7 @@ fn a_window_let_go_on_add_copies_its_pages_with_the_typed_grade() {
     assert!(!s.driver.pdf(s.source).unwrap().is_typing());
     // The drop's pages never go into the dragged file. Only its own typed
     // grade may be saved there, by the usual autosave, as when switching
-    // tabs (from review).
+    // tabs (Council review of 9c29d7e7, finding 2).
     assert_eq!(page_count_on_disk(&s.source_path), 1);
     for ((name, value), (_, before)) in fields_on_disk(&s.source_path, 0).iter().zip(&source_fields)
     {
@@ -735,11 +735,11 @@ fn esc_and_resizing_bring_no_drop() {
     TEST_POINTER.set(None);
 }
 
-/// A PDF window the user cannot see (behind another app's window, minimized, or
+/// A PDF window the reader cannot see (behind another app's window, minimized, or
 /// on another desktop) never takes a dragged window: staying there brings
 /// no cards, and letting go on its Add card adds nothing. Cards already up
 /// go once it is out of sight, and a let-go after that adds nothing
-/// (from review).
+/// (Council review of 9c29d7e7, finding 1).
 #[test]
 fn a_pdf_window_out_of_sight_never_takes_the_drop() {
     let mut s = setup("Student A.pdf", None);
@@ -830,7 +830,7 @@ fn second_tab(s: &mut Setup) -> (PathBuf, DocId) {
     (second, c)
 }
 
-/// A window holding several PDFs, dragged by its top bar over
+/// Wish 186: a window holding several PDFs, dragged by its top bar over
 /// another PDF window's tab bar, opens a gap there at once; let go before
 /// the pointer settles, it is only moved. Settled and let go, all its tabs
 /// join that window in order, the one it showed still shown, with the
@@ -913,7 +913,7 @@ fn a_window_of_several_tabs_joins_another_by_its_tab_bar_bringing_them_all() {
     TEST_POINTER.set(None);
 }
 
-/// A window of several PDFs over another PDF's pages brings up
+/// Wish 186: a window of several PDFs over another PDF's pages brings up
 /// only Open in New Tabs (their pages cannot all be added at once); settled
 /// on it and let go, all its tabs join that window.
 #[test]
@@ -945,7 +945,8 @@ fn a_window_of_several_pdfs_over_pages_opens_them_all_as_tabs() {
     TEST_POINTER.set(None);
 }
 
-/// A Markdown window dragged by its top bar
+/// Markdown and photo windows showed nothing when another
+/// window was dragged over them. A Markdown window dragged by its top bar
 /// over another Markdown window's page brings up one Open in New Tab card
 /// at once; let go before settling on it, it is only moved; settled and
 /// let go, its tab joins that window. A PDF window there brings nothing.
@@ -1024,7 +1025,7 @@ fn a_markdown_window_over_another_markdowns_page_joins_its_tabs() {
     TEST_POINTER.set(None);
 }
 
-/// Found in the real-window trial: a window carried slowly
+/// Wish 186, found in the real-window trial: a window carried slowly
 /// across the Add card, never resting on it, is only moved. Staying over
 /// the card for longer than it takes to choose it is not enough; the
 /// pointer has to come to rest there.
@@ -1056,9 +1057,10 @@ fn a_window_carried_slowly_across_add_never_adds() {
     TEST_POINTER.set(None);
 }
 
-// ---- Window-drop behaviour checks ----
+// ---- Wish 186 fails-before checks: written against behaviour only, so the
+// same tests build on the installed build (a2d6544d) and on drag-186. ----
 
-/// Over another PDF's pages, the cards are up within a few
+/// Wish 186: over another PDF's pages, the cards are up within a few
 /// frames of arriving, with no pause first.
 #[test]
 fn fails_before_186_cards_come_up_without_waiting() {
@@ -1072,7 +1074,7 @@ fn fails_before_186_cards_come_up_without_waiting() {
     TEST_POINTER.set(None);
 }
 
-/// A PDF window held still on another PDF's Add card until it is
+/// Wish 186: a PDF window held still on another PDF's Add card until it is
 /// chosen, and let go there, adds its page: no extra move needed.
 #[test]
 fn fails_before_186_settling_on_add_and_letting_go_adds() {
@@ -1094,7 +1096,7 @@ fn fails_before_186_settling_on_add_and_letting_go_adds() {
     TEST_POINTER.set(None);
 }
 
-/// A window of two PDFs held over another PDF window's tab bar
+/// Wish 186: a window of two PDFs held over another PDF window's tab bar
 /// and let go there joins it with both tabs.
 #[test]
 fn fails_before_186_a_two_tab_window_joins_by_the_tab_bar() {
@@ -1134,7 +1136,7 @@ fn fails_before_186_a_two_tab_window_joins_by_the_tab_bar() {
     TEST_POINTER.set(None);
 }
 
-/// A window of two PDFs held on another PDF's pages, on the card
+/// Wish 186: a window of two PDFs held on another PDF's pages, on the card
 /// in the middle, and let go there opens both there as tabs.
 #[test]
 fn fails_before_186_a_two_tab_window_opens_its_tabs_on_pages() {
@@ -1212,7 +1214,7 @@ fn fails_before_186_a_markdown_window_joins_another_from_its_page() {
     TEST_POINTER.set(None);
 }
 
-/// On a real window the dragged window vanished in one frame,
+/// Wish 186: on a real window the dragged window vanished in one frame,
 /// as macOS runs no window animation while a window is held. Cove fades it
 /// itself: over the pages it is still mostly shown the moment the cards
 /// come up, a faint ghost a fade later, and fully shown again a fade after
@@ -1220,7 +1222,7 @@ fn fails_before_186_a_markdown_window_joins_another_from_its_page() {
 #[test]
 fn the_dragged_window_fades_over_frames_not_at_once() {
     let mut s = setup("Student A.pdf", None);
-    // Animations on, as in the user's settings.
+    // Exercise the animated transition.
     s.driver.prev.settings.animations = true;
     s.driver.prev.system_animations = true;
     let source = s.source;
@@ -1251,7 +1253,7 @@ fn the_dragged_window_fades_over_frames_not_at_once() {
     TEST_POINTER.set(None);
 }
 
-/// A tab pulled out of its row and let go where no window is,
+/// Wish 204: a tab pulled out of its row and let go where no window is,
 /// its let-go never reaching the row (the Mac can hand a release
 /// elsewhere), still lands as a let-go there would: it opens in a window of
 /// its own, and nothing is left hanging under the pointer. Before, the tab
@@ -1314,7 +1316,7 @@ fn a_torn_off_tab_whose_let_go_is_lost_still_gets_its_window() {
     assert_eq!(s.pages(s.target), 1, "no pages were added anywhere");
 }
 
-/// Each frame of a window drag redraws only the dragged window
+/// Wish 191: each frame of a window drag redraws only the dragged window
 /// and the windows it showed something in, never a Cove window it never
 /// came near; the drag's last frame (let go) redraws them all.
 #[test]
@@ -1349,7 +1351,7 @@ fn a_drag_frame_redraws_only_the_windows_it_shows_something_in() {
     TEST_POINTER.set(None);
 }
 
-/// A picture of the dragged window that arrives after its drag
+/// Wish 191: a picture of the dragged window that arrives after its drag
 /// ended is not kept, so the next drag cannot fly an old picture.
 #[test]
 fn a_window_picture_arriving_after_its_drag_ended_is_not_kept() {
@@ -1388,7 +1390,7 @@ fn a_window_picture_arriving_after_its_drag_ended_is_not_kept() {
     TEST_POINTER.set(None);
 }
 
-/// Seen once on a real window and not reproduced: after a top-bar
+/// Wish 200, seen once on a real window and not reproduced: after a top-bar
 /// drag of window C was cut short (another program moved the pointer with
 /// the button held), and another window was then joined into C's window by
 /// its tab bar while the two sat at exactly the same place, C's window
@@ -1483,4 +1485,369 @@ fn a_window_joined_into_after_a_drag_cut_short_still_drags_by_its_top_bar() {
             .run_until(LIMIT, |driver| driver.prev.window_drop.is_none())
     );
     TEST_POINTER.set(None);
+}
+
+#[test]
+fn wish_224_window_settles_in_a_blank_pane_without_adding_pages_or_stealing_focus() {
+    let mut s = setup("Answer sheet.pdf", None);
+    let before = std::fs::read(&s.target_path).unwrap();
+    s.driver.send(Message::Pdf(
+        s.target_doc,
+        pdf_window::Message::ToggleSplitView,
+    ));
+    let window = &s.driver.prev.windows[&s.target];
+    let ticket = window.choosing().unwrap().ticket;
+    let vacancy = Rectangle {
+        x: s.canvas.width / 2. + 4.,
+        width: s.canvas.width / 2. - 4.,
+        ..s.canvas
+    };
+    window.companion_bounds.set(vacancy);
+    s.move_on(s.on_target(vacancy.center()));
+    wait_for_choice(&mut s.driver, s.target);
+    assert_eq!(
+        s.driver.prev.window_drop.as_ref().unwrap().over,
+        Some(Over::Vacant(ticket))
+    );
+    assert!(!s.cards_up());
+    s.let_go();
+    assert_eq!(s.driver.prev.active(s.target), Some(s.target_doc));
+    assert_eq!(
+        s.driver.prev.windows[&s.target]
+            .pair()
+            .unwrap()
+            .other(s.target_doc),
+        Some(s.source_doc)
+    );
+    assert_eq!(s.pages(s.target), 1);
+    assert_eq!(std::fs::read(&s.target_path).unwrap(), before);
+    TEST_POINTER.set(None);
+}
+
+#[test]
+fn wish_224_open_targets_settle_before_page_insertion_and_keep_both_cards() {
+    use crate::app::window_drop::Spot;
+    let s = setup("Example.pdf", None);
+    let pdf = s.driver.prev.windows[&s.target].active_tab();
+    assert!(matches!(&pdf.content,Content::Document(d) if d.pdf.is_some()));
+    assert_ne!(s.card(true), s.card(false));
+    assert_eq!(
+        Spot::Card(s.target, DropTarget::OpenInNewTab).settle(),
+        Duration::from_millis(160)
+    );
+    assert_eq!(
+        Spot::Card(s.target, DropTarget::AddToThisPdf).settle(),
+        Duration::from_millis(240)
+    );
+    assert_eq!(Fade::IN, 0.10);
+    assert_eq!(Fade::OUT, 0.08);
+    assert_eq!(prev::drag_preview_macos::FLIGHT_SECONDS, 0.19);
+}
+
+// The visible insertion line is itself a choice. Moving between gaps or
+// holding at an auto-scrolling edge must not restart a canvas-card timer.
+#[test]
+fn pages_sidebar_window_can_release_on_the_first_frame_after_switching_gaps() {
+    let mut s = setup("Source.pdf", None);
+    let before = std::fs::read(&s.source_path).unwrap();
+    s.driver
+        .edit(s.target, fill(&s.target_path, "Keep on original"));
+    s.move_on(s.card(true));
+    assert!(s.cards_up());
+    s.move_on(s.on_target(Point::new(18., 453.)));
+    assert!(!s.cards_up());
+    let top = Point::new(115., s.canvas.y + 56.);
+    s.move_on(s.on_target(top));
+    let drop = s.driver.prev.window_drop.as_ref().unwrap();
+    assert!(
+        drop.chosen,
+        "the gap must work as soon as its line is shown"
+    );
+    assert!(matches!(
+        drop.spot,
+        Some((window_drop::Spot::Card(_, DropTarget::PagesGap(0)), _))
+    ));
+    s.let_go();
+    let target = s.target;
+    assert!(s.driver.run_until(LIMIT, |d| {
+        d.pdf(target)
+            .and_then(PdfWindow::viewer)
+            .is_some_and(|v| v.page_count() == 2 && !v.page_change_pending())
+    }));
+    s.save_target();
+    assert!(
+        fields_on_disk(&s.target_path, 1)
+            .iter()
+            .any(|(_, v)| v == "Keep on original")
+    );
+    assert_eq!(page_count_on_disk(&s.target_path), 2);
+    assert_eq!(std::fs::read(&s.source_path).unwrap(), before);
+    TEST_POINTER.set(None);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn split_edge_background_tab_uses_the_visible_document_for_commands() {
+    let mut s = setup("Background.pdf", None);
+    let (front_path, front) = second_tab(&mut s);
+    let id = s.source;
+    let other = s.source_doc;
+    let win = &s.driver.prev.windows[&id];
+    let before = std::fs::read(&s.source_path).unwrap();
+    win.strip.bounds.set(Some(Rectangle::new(
+        Point::new(0., 54.),
+        Size::new(win.size.width, 36.),
+    )));
+    let side = Point::new(31., 340.);
+    assert_eq!(s.driver.prev.pair_drop(id, other, side), Some(true));
+    let task = s
+        .driver
+        .prev
+        .drag_tab_out(id, other, Point::new(60., 72.), side);
+    s.driver.add(task);
+    let win = &s.driver.prev.windows[&id];
+    assert_eq!(win.active_tab().id, front);
+    assert_eq!(win.pair().and_then(|p| p.other(front)), Some(other));
+    assert!(!win.comparison(id).unwrap().left_active);
+    s.driver.edit(id, fill(&front_path, "Visible"));
+    s.driver.send(Message::Perform(id, Action::Save));
+    assert!(
+        s.driver
+            .run_until(LIMIT, |d| d.prev.save_state(front) == SaveState::Saved)
+    );
+    assert!(
+        fields_on_disk(&front_path, 0)
+            .iter()
+            .any(|(_, v)| v == "Visible")
+    );
+    assert_eq!(std::fs::read(&s.source_path).unwrap(), before);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn split_edge_takes_a_single_window_after_the_hint_and_keeps_the_receiver_active() {
+    let mut s = setup("Key on the right.pdf", None);
+    let target = s.target;
+    let left = s.target_doc;
+    let right = s.source_doc;
+    let before = std::fs::read(&s.source_path).unwrap();
+    s.move_on(s.card(true));
+    s.move_on(s.on_target(Point::new(s.canvas.width - 22., 340.)));
+    assert!(s.driver.prev.side_preview(target).is_some());
+    assert!(!s.driver.pdf(target).unwrap().has_canvas_drop_overlay());
+    wait_for_choice(&mut s.driver, target);
+    s.let_go();
+    assert_eq!(s.driver.prev.active(target), Some(left));
+    let win = &s.driver.prev.windows[&target];
+    assert_eq!(win.pair().and_then(|p| p.other(left)), Some(right));
+    let split = win.comparison(target).unwrap();
+    assert!(split.left_active);
+    assert_eq!(split.orientation, settings::SplitOrientation::Vertical);
+    assert_eq!(split.ratio, 0.5);
+    assert!(!split.linked);
+    assert!(s.driver.prev.side_preview(target).is_none());
+    assert_eq!(s.pages(target), 1);
+    assert_eq!(std::fs::read(&s.source_path).unwrap(), before);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn split_edge_finder_prefers_the_sidebar_and_interprets_the_confirmed_side_only() {
+    use prev::dnd::{DragEvent, DragPayloadInfo};
+    let mut s = setup("Practice.pdf", None);
+    let target = s.target;
+    let surface = 22801;
+    s.driver.prev.windows.get_mut(&target).unwrap().surface = Some(surface);
+    let incoming = student(s.target_path.parent().unwrap(), &s.source_path, "Left.pdf");
+    let send = |d: &mut Driver, event: DragEvent, file_count| {
+        let task = d.prev.handle_surface_drag(
+            event,
+            surface,
+            DragPayloadInfo {
+                file_count,
+                is_single_image: false,
+            },
+        );
+        d.add(task);
+    };
+    let enter = |x| DragEvent::Entered {
+        surface,
+        x,
+        y: 240.,
+        accepted: true,
+    };
+    let to = |x| DragEvent::Moved {
+        surface,
+        x,
+        y: 240.,
+    };
+    let release = |x| DragEvent::Dropped {
+        surface,
+        x,
+        y: 240.,
+        mime: prev::dnd::URI_LIST_MIME.into(),
+        data: prev::drag::uri_list(&incoming),
+        action: prev::drag::Action::Copy,
+    };
+    let right = f64::from(s.canvas.width - 21.);
+    send(&mut s.driver, enter(right), 2);
+    assert!(s.driver.prev.side_preview(target).is_none());
+    send(&mut s.driver, DragEvent::Left { surface }, 2);
+    let mut shifted = s.canvas;
+    shifted.x = 220.;
+    shifted.width -= shifted.x;
+    s.driver.pdf(target).unwrap().lay_out_canvas(shifted);
+    send(&mut s.driver, enter(238.), 1);
+    assert!(s.driver.prev.side_preview(target).is_some());
+    send(&mut s.driver, DragEvent::Left { surface }, 1);
+    s.driver.pdf(target).unwrap().lay_out_canvas(s.canvas);
+    send(&mut s.driver, enter(right), 1);
+    assert!(s.driver.prev.side_preview(target).is_some());
+    send(&mut s.driver, to(25.), 1);
+    assert!(s.driver.prev.side_preview(target).is_none());
+    assert!(s.driver.pdf(target).unwrap().drops_on_pages(25., 240.));
+    send(&mut s.driver, to(right), 1);
+    assert!(s.driver.prev.side_preview(target).is_some());
+    assert!(s.driver.pdf(target).unwrap().sidebar_drop_gap().is_none());
+    send(&mut s.driver, release(85.), 1);
+    assert!(s.driver.prev.windows[&target].comparison_state.is_none());
+    assert!(s.driver.prev.side_preview(target).is_none());
+    assert_eq!(s.pages(target), 1);
+    send(&mut s.driver, enter(85.), 1);
+    assert!(s.driver.prev.side_preview(target).is_some());
+    assert!(!s.driver.pdf(target).unwrap().has_canvas_drop_overlay());
+    send(&mut s.driver, release(85.), 1);
+    assert!(s.driver.run_until(LIMIT, |d| {
+        d.prev.windows[&target].comparison(target).is_some()
+    }));
+    let win = &s.driver.prev.windows[&target];
+    let split = win.comparison(target).unwrap();
+    assert_eq!(win.active_tab().id, s.target_doc);
+    assert!(!split.left_active);
+    assert_eq!(split.orientation, settings::SplitOrientation::Vertical);
+    assert_eq!(split.ratio, 0.5);
+    assert_eq!(s.pages(target), 1);
+    assert!(s.driver.prev.side_preview(target).is_none());
+}
+
+#[test]
+fn pages_sidebar_finder_file_preserves_the_receivers_grade_and_the_donor_bytes() {
+    use prev::dnd::DragEvent;
+    let mut s = setup("Finder example.pdf", None);
+    let before = std::fs::read(&s.source_path).unwrap();
+    let target = s.target;
+    let surface = 23301;
+    s.driver.prev.windows.get_mut(&target).unwrap().surface = Some(surface);
+    s.driver
+        .edit(target, fill(&s.target_path, "Original first"));
+    let drag = |event| Message::External(External::Drag(event));
+    s.driver.send(drag(DragEvent::Entered {
+        surface,
+        x: 21.,
+        y: 160.,
+        accepted: true,
+    }));
+    s.driver.send(drag(DragEvent::Moved {
+        surface,
+        x: 121.,
+        y: 490.,
+    }));
+    let pdf = s.driver.pdf(target).unwrap();
+    assert!(pdf.drops_on_pages(121., 490.));
+    assert!(!pdf.has_canvas_drop_overlay());
+    s.driver.send(drag(DragEvent::Dropped {
+        surface,
+        x: 121.,
+        y: 490.,
+        mime: prev::dnd::URI_LIST_MIME.into(),
+        data: prev::drag::uri_list(&s.source_path),
+        action: prev::drag::Action::Copy,
+    }));
+    assert!(s.driver.run_until(LIMIT, |d| {
+        d.pdf(target)
+            .and_then(PdfWindow::viewer)
+            .is_some_and(|v| v.page_count() == 2 && !v.page_change_pending())
+    }));
+    s.save_target();
+    assert!(
+        fields_on_disk(&s.target_path, 0)
+            .iter()
+            .any(|(_, v)| v == "Original first")
+    );
+    assert!(
+        fields_on_disk(&s.target_path, 1)
+            .iter()
+            .all(|(_, v)| v.is_empty())
+    );
+    assert_eq!(std::fs::read(&s.source_path).unwrap(), before);
+    assert_eq!(s.driver.prev.windows[&target].tabs.len(), 1);
+}
+
+#[test]
+fn pages_sidebar_takes_another_tab_in_this_window_or_another_without_moving_it() {
+    for own in [false, true] {
+        let mut s = setup("Old sheet.pdf", None);
+        let (path, doc) = second_tab(&mut s);
+        let before = std::fs::read(&path).unwrap();
+        let receiver = if own { s.source } else { s.target };
+        let original = if own { s.source_doc } else { s.target_doc };
+        let receiver_path = if own { &s.source_path } else { &s.target_path };
+        s.driver
+            .send(Message::Strip(s.source, StripMessage::Select(s.source_doc)));
+        s.driver.edit(receiver, fill(receiver_path, "Keep me here"));
+        s.driver.send(Message::Pdf(
+            original,
+            pdf_window::Message::ShowSidebar(Some(pdf_window::Sidebar::Thumbnails)),
+        ));
+        let local = Point::new(104., 187.);
+        let at = if own {
+            local
+        } else {
+            s.on_target(local) - Vector::new(s.home.x, s.home.y)
+        };
+        s.driver.send(Message::Strip(
+            s.source,
+            StripMessage::Carry {
+                doc,
+                at: Some(at),
+                grab: Vector::new(90., 10.),
+            },
+        ));
+        next_drag_frame(&mut s.driver);
+        let drop = s.driver.prev.window_drop.as_ref().unwrap();
+        assert_eq!(drop.armed, Some(receiver), "own={own}");
+        assert!(
+            drop.chosen,
+            "tab drop must follow the insertion line, own={own}"
+        );
+        assert!(s.driver.prev.new_window_card.is_none());
+        s.driver.send(Message::Strip(
+            s.source,
+            StripMessage::DragOut {
+                doc,
+                from: Point::new(306., 66.),
+                to: at,
+            },
+        ));
+        assert!(
+            s.driver.run_until(LIMIT, |d| d
+                .pdf(receiver)
+                .and_then(PdfWindow::viewer)
+                .is_some_and(|v| v.page_count() == 2 && !v.page_change_pending())),
+            "own={own}"
+        );
+        assert_eq!(s.driver.prev.doc(receiver), original);
+        assert_eq!(s.driver.prev.locate(doc).unwrap().0, s.source);
+        s.driver.send(Message::Perform(receiver, Action::Save));
+        assert!(
+            s.driver
+                .run_until(LIMIT, |d| d.prev.save_state(original) == SaveState::Saved)
+        );
+        assert!(
+            fields_on_disk(receiver_path, 1)
+                .iter()
+                .any(|(_, v)| v == "Keep me here")
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
 }

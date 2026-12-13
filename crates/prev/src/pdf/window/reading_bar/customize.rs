@@ -4,18 +4,35 @@ use super::{BarScale, Glyph, LEFT, OrdinaryBar, RIGHT};
 use iced::keyboard::Key;
 use iced::keyboard::key::Named;
 use iced::{Point, Rectangle, Size, Vector};
-use prev_store::settings::{FullScreenBar, ReadingBar};
+use prev_store::settings::{FullScreenBar, MarkupBar, MarkupItem, ReadingBar, ReadingTool};
 
 macro_rules! items {
     ($($item:ident => ($key:literal, $glyph:ident, $label:literal)),+ $(,)?) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-        pub(crate) enum Item { $($item),+ }
+        pub(crate) enum Item { $($item),+, Markup(MarkupItem) }
 
         impl Item {
             pub const ALL: [Self; 20] = [$(Self::$item),+];
 
-            pub fn key(self) -> &'static str {
-                match self { $(Self::$item => $key),+ }
+            pub fn key(self) -> String {
+                match self {
+                    $(Self::$item => $key.to_owned()),+,
+                    Self::Markup(mark) => mark.toolbar_key().expect("normalized toolbar item"),
+                }
+            }
+
+            pub fn on_strip(self) -> MarkupItem {
+                match self {
+                    $(Self::$item => MarkupItem::Reading(ReadingTool::$item)),+,
+                    Self::Markup(item) => item,
+                }
+            }
+
+            pub fn from_strip(item: MarkupItem) -> Self {
+                match item {
+                    $(MarkupItem::Reading(ReadingTool::$item) => Self::$item),+,
+                    mark => Self::Markup(mark),
+                }
             }
 
             pub fn from_key(key: &str) -> Option<Self> {
@@ -23,15 +40,31 @@ macro_rules! items {
                 if key.eq_ignore_ascii_case("notes") {
                     return Some(Self::AddNote);
                 }
-                Self::ALL.into_iter().find(|item| key.eq_ignore_ascii_case(item.key()))
+                $(if key.eq_ignore_ascii_case($key) { return Some(Self::$item); })+
+                MarkupItem::from_toolbar_key(key).map(Self::Markup)
             }
 
             pub fn glyph(self) -> Glyph {
-                match self { $(Self::$item => Glyph::$glyph),+ }
+                match self {
+                    $(Self::$item => Glyph::$glyph),+,
+                    Self::Markup(_) => unreachable!("markup has its own toolbar face"),
+                }
+            }
+
+            pub fn width_at(self, scale: BarScale) -> f32 {
+                match self {
+                    Self::Markup(item) if item.parent().is_some() => 52.,
+                    Self::Markup(MarkupItem::Favorite(_)) => 25.,
+                    Self::Markup(_) => 18.,
+                    _ => self.glyph().width_at(scale),
+                }
             }
 
             pub fn label(self) -> String {
-                match self { $(Self::$item => crate::fl!($label)),+ }
+                match self {
+                    $(Self::$item => crate::fl!($label)),+,
+                    Self::Markup(item) => super::super::markup_ui::capsules::label(item),
+                }
             }
         }
     };
@@ -104,14 +137,10 @@ impl Layout {
     }
 
     pub fn is_standard(&self) -> bool {
-        self.left.iter().map(|item| item.glyph()).eq(LEFT)
-            && self
-                .right
-                .iter()
-                .map(|item| item.glyph())
-                .eq(RIGHT[..7].iter().copied())
+        *self == Self::standard()
     }
 
+    #[cfg(test)]
     pub(super) fn tray(&self) -> Vec<Item> {
         Item::ALL
             .into_iter()
@@ -144,12 +173,8 @@ impl Layout {
 
     pub fn to_settings(&self) -> Option<ReadingBar> {
         (!self.is_standard()).then(|| ReadingBar {
-            left: self.left.iter().map(|item| item.key().to_owned()).collect(),
-            right: self
-                .right
-                .iter()
-                .map(|item| item.key().to_owned())
-                .collect(),
+            left: self.left.iter().map(|item| item.key()).collect(),
+            right: self.right.iter().map(|item| item.key()).collect(),
         })
     }
 
@@ -182,7 +207,7 @@ impl Layout {
         self.left.iter().chain(&self.right).copied()
     }
 
-    fn apply(&self, item: Item, target: Target) -> Option<Self> {
+    pub(super) fn apply(&self, item: Item, target: Target) -> Option<Self> {
         if target == Target::Nowhere {
             return None;
         }
@@ -203,7 +228,7 @@ impl Layout {
     }
 }
 
-/// Movable tool arrangement for the wide full-screen PDF reading bar.
+/// Movable tool arrangement for the wide full-screen PDF reading bar (Wish #125).
 /// Kept completely separate from `[reading-bar]` so full-screen edits never disturb
 /// windowed presets and missing settings render pixel-identical to standard full screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -248,6 +273,7 @@ impl FullLayout {
             && self.right == Self::DEFAULT_RIGHT
     }
 
+    #[cfg(test)]
     pub(super) fn tray(&self) -> Vec<Item> {
         Item::ALL
             .into_iter()
@@ -284,17 +310,9 @@ impl FullLayout {
 
     pub fn to_settings(&self) -> Option<FullScreenBar> {
         (!self.is_standard()).then(|| FullScreenBar {
-            left: self.left.iter().map(|item| item.key().to_owned()).collect(),
-            middle: self
-                .middle
-                .iter()
-                .map(|item| item.key().to_owned())
-                .collect(),
-            right: self
-                .right
-                .iter()
-                .map(|item| item.key().to_owned())
-                .collect(),
+            left: self.left.iter().map(|item| item.key()).collect(),
+            middle: self.middle.iter().map(|item| item.key()).collect(),
+            right: self.right.iter().map(|item| item.key()).collect(),
         })
     }
 
@@ -333,7 +351,7 @@ impl FullLayout {
             .copied()
     }
 
-    fn apply(&self, item: Item, target: Target) -> Option<Self> {
+    pub(super) fn apply(&self, item: Item, target: Target) -> Option<Self> {
         if target == Target::Nowhere || matches!(item, Item::OnePage | Item::TwoPages) {
             return None;
         }
@@ -379,6 +397,11 @@ pub(crate) struct Gap {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Target {
     Gap(Gap),
+    Strip {
+        index: usize,
+        x: f32,
+        dock: Option<(f32, f32)>,
+    },
     Tray,
     Nowhere,
 }
@@ -386,12 +409,14 @@ pub(crate) enum Target {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Source {
     Bar(Zone, usize),
+    Strip,
     Tray,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Drag {
-    pub item: Item,
+    /// The only drag without a single item is the default markup set.
+    pub item: Option<Item>,
     pub source: Source,
     pub press: Point,
     pub grab: Vector,
@@ -405,14 +430,16 @@ pub(crate) struct Customizing {
     pub target: TargetBar,
     pub drag: Option<Drag>,
     pub selected: Option<Item>,
+    pub strip_selected: bool,
+    pub scroll_y: f32,
+    pub tray_selected: Option<Item>,
 }
 
 impl Customizing {
     pub fn for_target(target: TargetBar) -> Self {
         Self {
             target,
-            drag: None,
-            selected: None,
+            ..Default::default()
         }
     }
 
@@ -434,14 +461,37 @@ impl Customizing {
         g: &Geometry,
         locate: impl Fn(Item) -> Option<(Zone, usize)>,
     ) -> bool {
-        let rect = g
+        let hit = g
             .tools
             .iter()
-            .chain(&g.tiles)
-            .find(|(_, rect)| rect.contains(p));
-        if let Some(&(item, rect)) = rect {
-            let source =
-                locate(item).map_or(Source::Tray, |(zone, index)| Source::Bar(zone, index));
+            .find(|(_, rect)| rect.contains(p))
+            .map(|&(item, rect)| {
+                (
+                    item,
+                    rect,
+                    locate(item).map_or(Source::Tray, |(z, i)| Source::Bar(z, i)),
+                )
+            })
+            .or_else(|| {
+                g.strip_tools
+                    .iter()
+                    .find(|(_, rect)| rect.contains(p))
+                    .map(|&(item, rect)| (item, rect, Source::Strip))
+            })
+            .or_else(|| {
+                g.tiles
+                    .iter()
+                    .find(|(_, rect)| rect.contains(p))
+                    .map(|&(item, rect)| (item, rect, Source::Tray))
+            });
+        let hit = hit
+            .map(|(item, rect, source)| (Some(item), rect, source))
+            .or_else(|| {
+                g.defaults
+                    .filter(|rect| rect.contains(p))
+                    .map(|rect| (None, rect, Source::Tray))
+            });
+        if let Some((item, rect, source)) = hit {
             self.drag = Some(Drag {
                 item,
                 source,
@@ -452,7 +502,7 @@ impl Customizing {
                 target: Target::Nowhere,
             });
         }
-        rect.is_some() || g.bar.contains(p)
+        hit.is_some() || g.bar.contains(p)
     }
 
     pub(super) fn moved(&mut self, p: Point, g: &Geometry, window: Size) {
@@ -460,7 +510,7 @@ impl Customizing {
             drag.at = p;
             drag.started |= p.distance(drag.press) > 4.;
             if drag.started {
-                drag.target = g.target(p, window, drag.source);
+                drag.target = g.target(p, window, drag);
             }
         }
     }
@@ -471,66 +521,270 @@ impl Customizing {
         }
     }
 
+    /// The same drop operation handles either size of reading bar. A tray
+    /// addition never consumes an existing copy on the opposite row.
     pub(super) fn released(
         &mut self,
         p: Option<Point>,
         g: &Geometry,
         window: Size,
-        layout: &Layout,
-    ) -> Option<Layout> {
-        let drag = self.drag.take()?;
-        let p = p.filter(|p| Rectangle::with_size(window).contains(*p))?;
-        if drag.started {
-            let target = g.target(p, window, drag.source);
-            let changed = layout.apply(drag.item, target)?;
-            if self.selected == Some(drag.item) && target == Target::Tray {
+        reading: &mut Layout,
+        full: &mut FullLayout,
+        strip: &mut MarkupBar,
+    ) -> bool {
+        let Some(drag) = self.drag.take() else {
+            return false;
+        };
+        let Some(p) = p.filter(|p| Rectangle::with_size(window).contains(*p)) else {
+            return false;
+        };
+        let moved = drag.started || p.distance(drag.press) > 4.;
+        let Some(item) = drag.item else {
+            if (!moved && g.defaults.is_some_and(|rect| rect.contains(p)))
+                || (moved && matches!(g.target(p, window, &drag), Target::Strip { .. }))
+            {
                 self.selected = None;
+                self.tray_selected = None;
+                let before = std::mem::take(strip);
+                return *strip != before;
             }
-            return Some(changed);
-        }
-        self.selected = Some(drag.item);
-        if drag.source == Source::Tray {
-            return layout.apply(
-                drag.item,
-                Target::Gap(Gap {
-                    zone: Zone::Right,
-                    index: layout.right.len(),
-                    x: 0.,
-                }),
-            );
-        }
-        None
+            return false;
+        };
+        let destination = if moved {
+            g.target(p, window, &drag)
+        } else if drag.source == Source::Tray {
+            return self.add(item, matches!(item, Item::Markup(_)), reading, full, strip);
+        } else {
+            self.select(item, drag.source == Source::Strip);
+            return false;
+        };
+        self.place(item, drag.source, destination, reading, full, strip)
     }
 
-    pub(super) fn released_full(
+    pub(super) fn select(&mut self, item: Item, strip: bool) {
+        self.tray_selected = None;
+        self.selected = Some(item);
+        self.strip_selected = strip;
+    }
+
+    fn reading_end(&self, reading: &Layout, full: &FullLayout) -> Target {
+        let index = if self.target == TargetBar::FullScreen {
+            full.right.len()
+        } else {
+            reading.right.len()
+        };
+        Target::Gap(Gap {
+            zone: Zone::Right,
+            index,
+            x: 0.,
+        })
+    }
+
+    pub(super) fn add(
         &mut self,
-        p: Option<Point>,
-        g: &Geometry,
-        window: Size,
-        layout: &FullLayout,
-    ) -> Option<FullLayout> {
-        let drag = self.drag.take()?;
-        let p = p.filter(|p| Rectangle::with_size(window).contains(*p))?;
-        if drag.started {
-            let target = g.target(p, window, drag.source);
-            let changed = layout.apply(drag.item, target)?;
-            if self.selected == Some(drag.item) && target == Target::Tray {
-                self.selected = None;
-            }
-            return Some(changed);
+        item: Item,
+        to_strip: bool,
+        reading: &mut Layout,
+        full: &mut FullLayout,
+        strip: &mut MarkupBar,
+    ) -> bool {
+        if to_strip && strip.items.contains(&item.on_strip())
+            || !to_strip
+                && match self.target {
+                    TargetBar::Window => reading.location(item).is_some(),
+                    TargetBar::FullScreen => full.location(item).is_some(),
+                }
+        {
+            self.select(item, to_strip);
+            return false;
         }
-        self.selected = Some(drag.item);
-        if drag.source == Source::Tray {
-            return layout.apply(
-                drag.item,
-                Target::Gap(Gap {
-                    zone: Zone::Right,
-                    index: layout.right.len(),
+        let target = if to_strip {
+            Target::Strip {
+                index: super::super::markup_ui::arranging::click_destination(
+                    strip,
+                    item.on_strip(),
+                ),
+                x: 0.,
+                dock: None,
+            }
+        } else {
+            self.reading_end(reading, full)
+        };
+        self.place(item, Source::Tray, target, reading, full, strip)
+    }
+
+    pub(super) fn place(
+        &mut self,
+        item: Item,
+        source: Source,
+        target: Target,
+        reading: &mut Layout,
+        full: &mut FullLayout,
+        strip: &mut MarkupBar,
+    ) -> bool {
+        if target == Target::Nowhere
+            || (matches!(target, Target::Gap(_))
+                && self.target == TargetBar::FullScreen
+                && matches!(item, Item::OnePage | Item::TwoPages))
+        {
+            return false;
+        }
+        let mut changed = false;
+        if matches!(source, Source::Bar(..)) || matches!(target, Target::Gap(_)) {
+            match self.target {
+                TargetBar::Window => {
+                    if let Some(layout) = reading.apply(item, target) {
+                        *reading = layout;
+                        changed = true;
+                    }
+                }
+                TargetBar::FullScreen => {
+                    if let Some(layout) = full.apply(item, target) {
+                        *full = layout;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if source == Source::Strip || matches!(target, Target::Strip { .. }) {
+            let index = match target {
+                Target::Strip { index, .. } => Some(index),
+                _ => None,
+            };
+            let next = super::super::markup_ui::arranging::dropped(strip, item.on_strip(), index);
+            changed |= next != *strip;
+            *strip = next;
+        }
+        match target {
+            Target::Gap(_) => self.select(item, false),
+            Target::Strip { .. } => self.select(item, true),
+            Target::Tray => {
+                self.selected = None;
+                self.tray_selected = None;
+            }
+            Target::Nowhere => {}
+        }
+        changed
+    }
+
+    pub(super) fn keyboard(
+        &mut self,
+        key: &Key,
+        reverse: bool,
+        reading: &mut Layout,
+        full: &mut FullLayout,
+        strip: &mut MarkupBar,
+        tray: &[Item],
+    ) -> bool {
+        if self.drag.is_some() {
+            return false;
+        }
+        if key.as_ref() == Key::Named(Named::Tab) {
+            let mut entries: Vec<_> = match self.target {
+                TargetBar::Window => reading.tools().map(|i| (i, false, false)).collect(),
+                TargetBar::FullScreen => full.tools().map(|i| (i, false, false)).collect(),
+            };
+            entries.extend(
+                strip
+                    .items
+                    .iter()
+                    .map(|&i| (Item::from_strip(i), true, false)),
+            );
+            entries.extend(tray.iter().map(|&i| (i, false, true)));
+            if entries.is_empty() {
+                return false;
+            }
+            let i = entries.iter().position(|&(i, strip, tray)| {
+                if tray {
+                    self.tray_selected == Some(i)
+                } else {
+                    self.selected == Some(i) && self.strip_selected == strip
+                }
+            });
+            let at = if reverse {
+                (i.unwrap_or(0) + entries.len() - 1) % entries.len()
+            } else {
+                i.map_or(0, |i| (i + 1) % entries.len())
+            };
+            let (item, on_strip, in_tray) = entries[at];
+            self.select(item, on_strip);
+            if in_tray {
+                self.selected = None;
+                self.tray_selected = Some(item);
+            }
+            return false;
+        }
+        if let Some(item) = self.tray_selected {
+            return match key.as_ref() {
+                Key::Named(Named::ArrowUp) => self.add(item, false, reading, full, strip),
+                Key::Named(Named::ArrowDown) => self.add(item, true, reading, full, strip),
+                Key::Named(Named::Space) => {
+                    self.add(item, matches!(item, Item::Markup(_)), reading, full, strip)
+                }
+                _ => false,
+            };
+        }
+        let Some(item) = self.selected else {
+            return false;
+        };
+        if self.strip_selected {
+            let Some(index) = strip.items.iter().position(|&i| i == item.on_strip()) else {
+                return false;
+            };
+            let destination = match key.as_ref() {
+                Key::Named(Named::ArrowUp) => self.reading_end(reading, full),
+                Key::Named(Named::Delete | Named::Backspace) => Target::Tray,
+                Key::Named(Named::ArrowLeft) if index > 0 => Target::Strip {
+                    index: index - 1,
                     x: 0.,
-                }),
+                    dock: None,
+                },
+                Key::Named(Named::ArrowRight) if index + 1 < strip.items.len() => Target::Strip {
+                    index: index + 2,
+                    x: 0.,
+                    dock: None,
+                },
+                _ => return false,
+            };
+            return self.place(item, Source::Strip, destination, reading, full, strip);
+        }
+        if key.as_ref() == Key::Named(Named::ArrowDown) {
+            let Some((z, i)) = (match self.target {
+                TargetBar::Window => reading.location(item),
+                TargetBar::FullScreen => full.location(item),
+            }) else {
+                return false;
+            };
+            let index =
+                super::super::markup_ui::arranging::click_destination(strip, item.on_strip());
+            return self.place(
+                item,
+                Source::Bar(z, i),
+                Target::Strip {
+                    index,
+                    x: 0.,
+                    dock: None,
+                },
+                reading,
+                full,
+                strip,
             );
         }
-        None
+        match self.target {
+            TargetBar::Window => {
+                if let Some(layout) = self.key(key, reading) {
+                    *reading = layout;
+                    return true;
+                }
+            }
+            TargetBar::FullScreen => {
+                if let Some(layout) = self.key_full(key, full) {
+                    *full = layout;
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// Returns true when Escape should leave customize mode.
@@ -539,11 +793,20 @@ impl Customizing {
     }
 
     pub fn takes_key(&self, key: &Key) -> bool {
-        self.selected.is_some()
-            && matches!(
-                key.as_ref(),
-                Key::Named(Named::ArrowLeft | Named::ArrowRight | Named::Delete | Named::Backspace)
-            )
+        matches!(key.as_ref(), Key::Named(Named::Tab))
+            || ((self.selected.is_some() || self.tray_selected.is_some())
+                && matches!(
+                    key.as_ref(),
+                    Key::Named(
+                        Named::ArrowUp
+                            | Named::ArrowDown
+                            | Named::ArrowLeft
+                            | Named::ArrowRight
+                            | Named::Delete
+                            | Named::Backspace
+                            | Named::Space
+                    )
+                ))
     }
 
     pub fn key(&mut self, key: &Key, layout: &Layout) -> Option<Layout> {
@@ -575,9 +838,7 @@ impl Customizing {
             Key::Named(Named::ArrowLeft) if zone == Zone::Right => {
                 (Zone::Middle, layout.middle.len())
             }
-            Key::Named(Named::ArrowLeft) if zone == Zone::Middle => {
-                (Zone::Left, layout.left.len())
-            }
+            Key::Named(Named::ArrowLeft) if zone == Zone::Middle => (Zone::Left, layout.left.len()),
             Key::Named(Named::ArrowRight) if index + 1 < layout.zone(zone).len() => {
                 (zone, index + 2)
             }
@@ -593,22 +854,6 @@ impl Customizing {
         };
         layout.apply(item, Target::Gap(Gap { zone, index, x: 0. }))
     }
-}
-
-pub(super) const SIDE: f32 = 20.;
-pub(super) const HEADER: f32 = 40.;
-pub(super) const TILE_WIDTH: f32 = 76.;
-pub(super) const TILE_HEIGHT: f32 = 62.;
-pub(super) const TILE_GAP: f32 = 6.;
-pub(super) const BOTTOM: f32 = 12.;
-
-pub(super) fn columns(width: f32) -> usize {
-    (((width - 2. * SIDE + TILE_GAP) / (TILE_WIDTH + TILE_GAP)).floor() as usize).max(1)
-}
-
-pub(super) fn tray_height(width: f32, tiles: usize) -> f32 {
-    let rows = tiles.div_ceil(columns(width)).max(1) as f32;
-    2. + HEADER + rows * TILE_HEIGHT + (rows - 1.) * TILE_GAP + BOTTOM
 }
 
 pub(super) struct Placement {
@@ -633,7 +878,7 @@ pub(super) fn place_zones(fit: &OrdinaryBar, layout: &Layout, scale: BarScale) -
             .enumerate()
             .filter(|(_, item)| !fit.hidden.contains(item))
             .map(|(index, item)| {
-                let width = item.glyph().width_at(scale) + fit.gap;
+                let width = item.width_at(scale) + fit.gap;
                 let placement = Placement {
                     item,
                     index,
@@ -654,7 +899,7 @@ pub(super) fn place_zones(fit: &OrdinaryBar, layout: &Layout, scale: BarScale) -
     x += fit.between;
     x += fit.search_width;
     if fit.compact {
-        // The Search icon sits beside the name.
+        // The Search icon sits beside the name (wish #145).
         x += Glyph::SearchTool.width_at(scale) + fit.gap;
     }
     x += fit.remaining - fit.between;
@@ -667,20 +912,27 @@ pub(super) fn place_zones(fit: &OrdinaryBar, layout: &Layout, scale: BarScale) -
     }
 }
 
-pub(super) struct Geometry {
+pub(in crate::pdf::window) struct Geometry {
     pub bar: Rectangle,
     pub tools: Vec<(Item, Rectangle)>,
     pub gaps: Vec<Gap>,
     pub tray: Rectangle,
+    pub strip_tools: Vec<(Item, Rectangle)>,
+    pub strip_count: usize,
+    pub strip_indices: Vec<usize>,
     pub tiles: Vec<(Item, Rectangle)>,
+    pub defaults: Option<Rectangle>,
 }
 
 impl Geometry {
-    fn target(&self, p: Point, window: Size, source: Source) -> Target {
+    fn target(&self, p: Point, window: Size, drag: &Drag) -> Target {
         if !Rectangle::with_size(window).contains(p) {
             return Target::Nowhere;
         }
         if p.y <= self.bar.height {
+            if drag.item.is_none() {
+                return Target::Nowhere;
+            }
             // Right gaps come last, so min_by_key's first-wins rule is
             // reversed here before comparing distances.
             return self
@@ -691,8 +943,44 @@ impl Geometry {
                 .copied()
                 .map_or(Target::Nowhere, Target::Gap);
         }
-        match source {
-            Source::Bar(..) => Target::Tray,
+        if p.y < self.tray.y {
+            let slots = &self.strip_tools;
+            let mut dock = None;
+            let mut before = slots
+                .iter()
+                .position(|(_, rect)| p.x < rect.center_x())
+                .unwrap_or(slots.len());
+            if let Some(parent) = drag.item.and_then(|item| item.on_strip().parent())
+                && let Some(start) = slots.iter().position(|(i, _)| i.on_strip() == parent)
+            {
+                let mut end = start;
+                while end + 1 < slots.len() && slots[end + 1].0.on_strip().parent() == Some(parent)
+                {
+                    end += 1;
+                }
+                let left = slots[start].1.x;
+                let right = slots[end].1.x + slots[end].1.width;
+                if (left - 18. ..=right + 18.).contains(&p.x) {
+                    before = end + 1;
+                    dock = Some((left, right));
+                }
+            }
+            let x = slots.get(before).map_or_else(
+                || slots.last().map_or(8., |(_, r)| r.x + r.width + 1.),
+                |(_, r)| r.x - 1.,
+            );
+            return Target::Strip {
+                index: self
+                    .strip_indices
+                    .get(before)
+                    .copied()
+                    .unwrap_or(self.strip_count),
+                x,
+                dock,
+            };
+        }
+        match drag.source {
+            Source::Bar(..) | Source::Strip => Target::Tray,
             Source::Tray => Target::Nowhere,
         }
     }
@@ -736,35 +1024,16 @@ pub(super) fn geometry(
             });
         }
     }
-    let items = layout.tray();
-    let tray = Rectangle {
-        x: 0.,
-        y: bar_height,
-        width,
-        height: tray_height(width, items.len()),
-    };
-    let columns = columns(width);
-    let tiles = items
-        .into_iter()
-        .enumerate()
-        .map(|(index, item)| {
-            (
-                item,
-                Rectangle {
-                    x: SIDE + (index % columns) as f32 * (TILE_WIDTH + TILE_GAP),
-                    y: tray.y + 1. + HEADER + (index / columns) as f32 * (TILE_HEIGHT + TILE_GAP),
-                    width: TILE_WIDTH,
-                    height: TILE_HEIGHT,
-                },
-            )
-        })
-        .collect();
     Geometry {
         bar: Rectangle::with_size(Size::new(width, bar_height)),
         tools,
         gaps,
-        tray,
-        tiles,
+        tray: Rectangle::default(),
+        tiles: Vec::new(),
+        defaults: None,
+        strip_tools: Vec::new(),
+        strip_count: 0,
+        strip_indices: Vec::new(),
     }
 }
 
@@ -807,46 +1076,31 @@ pub(super) fn full_geometry(
             });
         }
     }
-    let items = layout.tray();
-    let tray = Rectangle {
-        x: 0.,
-        y: bar_height,
-        width,
-        height: tray_height(width, items.len()),
-    };
-    let columns = columns(width);
-    let tiles = items
-        .into_iter()
-        .enumerate()
-        .map(|(index, item)| {
-            (
-                item,
-                Rectangle {
-                    x: SIDE + (index % columns) as f32 * (TILE_WIDTH + TILE_GAP),
-                    y: tray.y + 1. + HEADER + (index / columns) as f32 * (TILE_HEIGHT + TILE_GAP),
-                    width: TILE_WIDTH,
-                    height: TILE_HEIGHT,
-                },
-            )
-        })
-        .collect();
     Geometry {
         bar: Rectangle::with_size(Size::new(width, bar_height)),
         tools,
         gaps,
-        tray,
-        tiles,
+        tray: Rectangle::default(),
+        tiles: Vec::new(),
+        defaults: None,
+        strip_tools: Vec::new(),
+        strip_count: 0,
+        strip_indices: Vec::new(),
     }
 }
 
 #[derive(Debug, Clone)]
 pub enum Customize {
     Open,
-    Press(Point, f32),
-    Move(Point, f32, Size),
-    Release(Option<Point>, f32, Size),
+    Press(Point, Size),
+    Move(Point, Size),
+    Release(Option<Point>, Size),
     Leave,
     Key(Key),
+    BackTab,
+    Tab { backward: bool, size: Size },
+    Scroll(f32),
+    ResetStrip,
     Reset,
     Done,
 }
@@ -859,7 +1113,34 @@ pub(super) mod tests {
     fn sized(layout: &Layout, width: f32) -> Geometry {
         let scale = BarScale::Windowed;
         let fit = OrdinaryBar::fit(width, false, scale, 144., 73., layout);
-        geometry(width, &fit, layout, scale, 54.)
+        let mut g = geometry(width, &fit, layout, scale, 54.);
+        crate::pdf::window::markup_ui::arranging::SheetLayout::compute(
+            Size::new(width, 646.),
+            0.,
+            TargetBar::Window,
+            &[],
+        )
+        .attach(&mut g, &MarkupBar::default());
+        g
+    }
+
+    fn release_reading(
+        state: &mut Customizing,
+        point: Point,
+        g: &Geometry,
+        window: Size,
+        layout: &Layout,
+    ) -> Option<Layout> {
+        let mut after = layout.clone();
+        let changed = state.released(
+            Some(point),
+            g,
+            window,
+            &mut after,
+            &mut FullLayout::standard(),
+            &mut MarkupBar::default(),
+        );
+        changed.then_some(after)
     }
 
     fn point(positions: &[(Item, Rectangle)], item: Item) -> Point {
@@ -882,7 +1163,7 @@ pub(super) mod tests {
         let window = Size::new(geometry.bar.width, 700.);
         state.moved(end, geometry, window);
         assert!(state.active_drag().is_some());
-        state.released(Some(end), geometry, window, layout)
+        release_reading(&mut state, end, geometry, window, layout)
     }
 
     fn gap(g: &Geometry, zone: Zone, index: usize) -> Point {
@@ -908,7 +1189,8 @@ pub(super) mod tests {
         assert_eq!(
             layout.tray(),
             [
-                Bookmark, AddNote, Undo, Redo, RotateLeft, ZoomOut, ZoomIn, OnePage, TwoPages, Laser
+                Bookmark, AddNote, Undo, Redo, RotateLeft, ZoomOut, ZoomIn, OnePage, TwoPages,
+                Laser
             ]
         );
         assert_eq!(Item::from_key("notes"), Some(AddNote));
@@ -919,7 +1201,9 @@ pub(super) mod tests {
     fn drag_from_tray_to_every_gap() {
         let layout = Layout::standard();
         let g = sized(&layout, 889.);
-        assert_eq!(g.tray.height, 116.);
+        assert_eq!(g.tray.y, 54. + 40.);
+        assert!(g.tray.y + g.tray.height <= 700.);
+        assert!(g.tray.contains(point(&g.tiles, Bookmark)));
         assert_eq!(g.gaps.len(), 12);
         for gap in &g.gaps {
             let after = drag(&layout, Bookmark, Point::new(gap.x, g.bar.center_y()), &g).unwrap();
@@ -992,7 +1276,7 @@ pub(super) mod tests {
         assert!(state.press(start, &g, &layout));
         state.moved(end, &g, window);
         assert!(state.active_drag().is_none());
-        assert!(state.released(Some(end), &g, window, &layout).is_none());
+        assert!(release_reading(&mut state, end, &g, window, &layout).is_none());
         assert_eq!(state.selected, Some(RotateRight));
         assert!(state.drag.is_none());
     }
@@ -1004,9 +1288,7 @@ pub(super) mod tests {
         let mut state = Customizing::default();
         let p = point(&g.tiles, Bookmark);
         assert!(state.press(p, &g, &layout));
-        let changed = state
-            .released(Some(p), &g, Size::new(889., 700.), &layout)
-            .unwrap();
+        let changed = release_reading(&mut state, p, &g, Size::new(889., 700.), &layout).unwrap();
         assert_eq!(changed.right.last(), Some(&Bookmark));
         assert_eq!(state.selected, Some(Bookmark));
     }
@@ -1076,7 +1358,7 @@ pub(super) mod tests {
             state.press(p, &g, &layout);
             let end = Point::new((random() % 1840) as f32, (random() % 800) as f32);
             state.moved(end, &g, window);
-            if let Some(after) = state.released(Some(end), &g, window, &layout) {
+            if let Some(after) = release_reading(&mut state, end, &g, window, &layout) {
                 layout = after;
             }
             let items: Vec<_> = layout.tools().collect();
@@ -1084,11 +1366,8 @@ pub(super) mod tests {
                 items.len(),
                 items.iter().collect::<std::collections::HashSet<_>>().len()
             );
-            assert!(
-                !items
-                    .iter()
-                    .any(|item| matches!(item.glyph(), Glyph::More | Glyph::Search))
-            );
+            assert!(!items.iter().any(|item| !matches!(item, Item::Markup(_))
+                && matches!(item.glyph(), Glyph::More | Glyph::Search)));
         }
     }
 
@@ -1217,7 +1496,7 @@ pub(super) mod tests {
         let mut state = Customizing {
             target: TargetBar::FullScreen,
             selected: Some(ZoomOut),
-            drag: None,
+            ..Default::default()
         };
         let moved_left = state
             .key_full(&Key::Named(Named::ArrowLeft), &standard)

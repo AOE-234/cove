@@ -41,7 +41,7 @@ fn run() -> Result<()> {
     })?;
 
     // The whole MuPDF folder, headers and third-party code included: a
-    // change to any of them rebuilds the library. The build
+    // change to any of them rebuilds the library (wish 161). The build
     // copies the folder into OUT_DIR and never writes into it.
     println!("cargo:rerun-if-changed=mupdf");
     println!("cargo:rerun-if-changed=wrapper");

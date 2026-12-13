@@ -1,14 +1,11 @@
-//! Every top bar spaces the file name evenly, in every format and at
-//! every width.
+//! Measure equal visual spacing across window sizes and file formats.
 //!
 //! Measured on drawn 2× pixels in every top bar that shows a file name: the
 //! clear space from the last control before the name to the name, from the
 //! name to Search, and from Search to the first control after it are equal,
 //! ink to ink. Photo and SVG have no Search: the space before the name equals
 //! the space after it. The Start screen has the Cove mark where the name sits.
-//! The name's hover plate has equal paddings: left equals right around the
-//! ink, and top (to the name's cap top) equals bottom (from the second line's
-//! baseline).
+//! Wish #224 keeps the same optical spacing but hugs the name and chevron only.
 use super::*;
 
 /// Equal within this much, ink to ink.
@@ -22,7 +19,6 @@ const GROUP_BREAK: u32 = 14;
 const BAR: f32 = 54.;
 /// The name and the line under it, in every format's window bar.
 const NAME_SIZE: f32 = 15.;
-const SECOND_SIZE: f32 = 12.5;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Format {
@@ -50,7 +46,7 @@ impl Format {
 const WIDTHS: [f32; 7] = [420., 760., 1000., 1312., 1512., 1728., 1920.];
 const STEMS: [&str; 3] = [
     "Draft",
-    "Field Trial",
+    "Coast Trail",
     "Daniel P. Whitby, Marion T. Ashe, Harold A. Quill - Thorne Principles of Coastal Geology, Eighth Edition",
 ];
 
@@ -297,19 +293,21 @@ struct Plate {
     bottom: f32,
 }
 
-/// The hovered plate's paddings around the heading's ink: horizontally
-/// from the outermost ink of both lines, vertically from the name's cap top
-/// and the second line's baseline.
-fn plate(shot: &Shot, h: Heading, ink: (f32, f32), shown: &str, second: &str) -> Plate {
-    let (left, right) = ((ink.0 * 2.) as u32, (ink.1 * 2.) as u32);
-    let second_box = h.second.expect("a line under the name");
-    let mid_y = ((h.name.y + h.bottom()) / 2. * 2.) as u32;
+/// Measure only the name row against the unhovered ink. The 9 pt chevron
+/// and its gap take another 13 pt at the end of this line.
+fn plate(shot: &Shot, original: &Shot, h: Heading, shown: &str) -> Plate {
+    let rows = (h.name.y * 2.) as u32..((h.name.y + h.name.height) * 2.) as u32;
+    let name = ((h.name.x - 1.) * 2.) as u32..((h.name.x + h.name.width + 1.) * 2.) as u32;
+    let mut ink = name.filter(|&x| original.inked(x, rows.clone()));
+    let left = ink.next().unwrap();
+    let right = ink.next_back().unwrap() + 1;
+    let mid_y = (h.name.center_y() * 2.) as u32;
     let paper = |x: u32| shot.paper(x);
     let same = |x: u32, y: u32| !Shot::differs(shot.px(x, y), paper(x), 3);
     let plate_left = (0..left).rev().find(|&x| same(x, mid_y)).unwrap() + 1;
     let plate_right = (right..shot.w).find(|&x| same(x, mid_y)).unwrap();
-    // A flat-topped capital in the name, and a flat-bottomed character in
-    // the line under it.
+    assert!((right + 3..plate_right).any(|x| rows.clone().any(|y| Shot::differs(shot.px(x,y), paper(x), 55))), "missing filename chevron");
+    // Measure cap height and baseline on the same capital.
     let font = ui::reading::name_font();
     let (cap_index, _) = shown
         .chars()
@@ -326,16 +324,8 @@ fn plate(shot: &Shot, h: Heading, ink: (f32, f32), shown: &str, second: &str) ->
                 .any(|x| Shot::differs(shot.px(x, y), shot.px(x, name_rows.start), 24))
         })
         .expect("cap top");
-    let (base_index, _) = second
-        .chars()
-        .enumerate()
-        .find(|(_, c)| "1247EFHIKLMNPRTZhiklmnr".contains(*c))
-        .expect("a flat-bottomed character under the name");
-    let (a, b) = glyph_span(second, SECOND_SIZE, ui::font::TEXT, base_index);
-    let cols = ((second_box.x + a + 0.5) * 2.) as u32..((second_box.x + b - 0.5) * 2.) as u32;
-    let second_rows = (second_box.y * 2.) as u32..((second_box.y + second_box.height) * 2.) as u32;
-    let reference = second_rows.end;
-    let baseline = second_rows
+    let reference = name_rows.start;
+    let baseline = name_rows
         .clone()
         .rev()
         .find(|&y| {
@@ -349,7 +339,7 @@ fn plate(shot: &Shot, h: Heading, ink: (f32, f32), shown: &str, second: &str) ->
     let plate_bottom = (baseline..shot.h).find(|&y| same(centre, y)).unwrap();
     Plate {
         left: (left - plate_left) as f32 / 2.,
-        right: (plate_right - right) as f32 / 2.,
+        right: (plate_right - right) as f32 / 2. - 13.,
         top: (cap_top - plate_top) as f32 / 2.,
         bottom: (plate_bottom - baseline) as f32 / 2.,
     }
@@ -361,7 +351,7 @@ fn evidence() -> Option<PathBuf> {
 
 /// The plate's padding beside the ink and above the cap top / below the
 /// baseline, the same in every format.
-const PLATE: (f32, f32) = (6., 7.);
+const PLATE: (f32, f32) = (5., 4.);
 
 #[test]
 fn ui_invariant_every_bar_spaces_name_and_search_evenly() {
@@ -407,7 +397,7 @@ fn check(formats: &[Format], start_screen: bool, part: &str) {
                     }
                     for width in WIDTHS {
                         size(&mut app, width, fullscreen);
-                        let (h, shown, second) = heading(&mut app, stem, format.extension());
+                        let (h, shown, _) = heading(&mut app, stem, format.extension());
                         // Layout does not depend on the theme: the open markup row is
                         // checked in light only.
                         let themes: &[bool] = if markup { &[false] } else { &[false, true] };
@@ -466,7 +456,7 @@ fn check(formats: &[Format], start_screen: bool, part: &str) {
                                 let hovered = Shot::take(&mut app, dark);
                                 app.pointer = mouse::Cursor::Unavailable;
                                 app.settle(vec![Event::Mouse(mouse::Event::CursorLeft)]);
-                                let p = plate(&hovered, h, found.ink, &shown, &second);
+                                let p = plate(&hovered, &shot, h, &shown);
                                 table.push_str(&format!(
                                     "PLATE | {at} | {:.1} | {:.1} | {:.1} | {:.1}\n",
                                     p.left, p.right, p.top, p.bottom
@@ -569,11 +559,14 @@ fn check(formats: &[Format], start_screen: bool, part: &str) {
     );
 }
 
+/// Wide windows place the zoom pair left of the title and Search with evenly
+/// spaced controls.
+///
 /// Measured on drawn 2× pixels, light and dark, windowed and full screen:
 /// once a window is wide enough, Zoom Out and Zoom In (in Markdown, whose
 /// zoom is its text size, the text size stepper) sit just before the name.
 /// Their tips name them with their shortcuts. The space before them joins
-/// the equal spaces, each at least `ZOOM_SPACE`, and they sit
+/// the equal spaces of wish #145, each at least `ZOOM_SPACE`, and they sit
 /// on the bar's centre line with the other tools. Narrower, they tuck away
 /// whole (never one without the other), and once shown they stay as the
 /// window widens.
@@ -652,7 +645,7 @@ mod zoom_pair {
     }
 
     #[test]
-    fn ui_invariant_zoom_pair_before_the_name() {
+    fn ui_invariant_wish_187_zoom_pair_before_the_name() {
         ui::motion::set_reduced(true);
         load_ui_fonts();
         let out = evidence();
@@ -677,7 +670,7 @@ mod zoom_pair {
                             let shot = Shot::take(&mut app, dark);
                             let found = spaces(&shot, h, format.has_search());
                             // Test renders draw no window buttons; the bars keep
-                            // their room (full screen too).
+                            // their room (full screen too, as in wish #145).
                             let before = groups(&shot, 0, (found.ink.0 * 2.) as u32);
                             let zoom =
                                 zoom_before_name(&mut app, format, &before, &at, &mut failures);
@@ -792,7 +785,7 @@ mod zoom_pair {
 
     /// The buttons zoom as the existing zoom does, in every format.
     #[test]
-    fn ui_invariant_zoom_buttons_zoom_every_format() {
+    fn ui_invariant_wish_187_zoom_buttons_zoom_every_format() {
         ui::motion::set_reduced(true);
         load_ui_fonts();
         for format in [Format::Pdf, Format::Markdown, Format::Photo, Format::Svg] {

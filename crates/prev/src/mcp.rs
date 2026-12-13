@@ -1,5 +1,4 @@
-//! `prev --mcp`: an MCP server on stdin and stdout for agents such as
-//! Claude Code. It holds no tools of its own: it relays the agent's calls
+//! `prev --mcp` relays calls from an MCP client over stdin and stdout
 //! to the running prev over the control channel, starting prev first if
 //! it is not running.
 

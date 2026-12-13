@@ -123,7 +123,7 @@ pub(super) fn glyph_mask(glyph: Glyph, scale: BarScale) -> Option<&'static [u8]>
 }
 
 /// Clears a small circular knockout at the bottom-right of a square alpha mask
-/// and stamps a crisp anti-aliased `×` badge (Stroke Eraser).
+/// and stamps a crisp anti-aliased `×` badge (Stroke Eraser, Wish #120).
 fn stamp_x_badge(mask: &mut [u8]) {
     if mask.len() < 2 {
         return;

@@ -1,8 +1,5 @@
-//! The labelled markup row, with its tools centred in the window and More
-//! (⋯) alone at the right edge. The markup row is
-//! the earlier one (40 pt, icon-and-name tools, the same overflow rule);
-//! only the tools are centred in the window, and More (⋯) stays alone at the
-//! right edge. Synthetic files only.
+//! Centre the 40 pt icon-and-name tools using the existing overflow rule. More (⋯)
+//! stays at the right edge. Synthetic files only.
 
 use super::premium_a::{color_box, image_of, rgb};
 use super::*;
@@ -10,7 +7,7 @@ use super::*;
 /// The 40 pt markup row runs from the bottom of the 54 pt reading bar.
 const ROW_TOP: f32 = 54.;
 const ROW_MIDDLE: f32 = ROW_TOP + 20.;
-/// The row's side padding, and the room the earlier overflow rule keeps for
+/// The row's side padding, and the room 5431ed0's overflow rule keeps for
 /// More (`arranging::START` and `arranging::MORE_WIDTH`).
 const PAD: f32 = 8.;
 const MORE_ROOM: f32 = 35.;
@@ -109,7 +106,7 @@ fn row(app: &mut App) -> Extent {
     }
 }
 
-/// The smallest gap the earlier overflow rule leaves between the last tool and
+/// The smallest gap 5431ed0's overflow rule leaves between the last tool and
 /// More: the room it keeps (35 pt) less More's own width. Centring never
 /// makes it smaller, because the tools slide left before they reach it.
 fn min_clear_gap(more: (f32, f32)) -> f32 {
@@ -118,7 +115,7 @@ fn min_clear_gap(more: (f32, f32)) -> f32 {
 
 /// At 1,000 and 800 pt the tools are centred in the window within half a
 /// point, every tool keeps its name, and More sits alone at the right edge,
-/// 8 pt in, exactly where the earlier build put it. The selected Pen's tile is drawn
+/// 8 pt in, exactly where 5431ed0 put it. The selected Pen's tile is drawn
 /// at its tool's place in Cove, System and Custom colours, light and dark.
 #[test]
 fn ui_invariant_markup_row_old_tools_centred_with_more_at_the_edge() {
@@ -197,11 +194,11 @@ fn ui_invariant_markup_row_old_tools_centred_with_more_at_the_edge() {
     }
 }
 
-/// Narrow windows keep the earlier overflow rule: tools move into More in the
+/// Narrow windows keep 5431ed0's overflow rule: tools move into More in the
 /// same order and at the same widths. While there is room the tools stay
 /// centred; when centring would reach into the room the rule keeps for More,
 /// they slide left just enough and never cover it. The clear gap before More
-/// is never under 35 pt less More's width (the same minimum as before).
+/// is never under 35 pt less More's width (the same minimum as 5431ed0).
 #[test]
 fn ui_invariant_markup_row_old_centred_never_meets_more_when_narrow() {
     load_ui_fonts();

@@ -110,7 +110,7 @@ fn save(img: ::image::RgbaImage, out: &Path, name: &str) {
 }
 
 /// A Start window listing `names` as recent files.
-fn start_listing(names: &[&str]) -> App {
+pub(super) fn start_listing(names: &[&str]) -> App {
     let mut app = start_app(960., true);
     let files = names
         .iter()
@@ -131,7 +131,7 @@ fn start_listing(names: &[&str]) -> App {
 
 /// A photo window of several similarly named photos, with its thumbnail
 /// sidebar open.
-fn photo_folder() -> App {
+pub(super) fn photo_folder() -> App {
     let mut app = photo_app(1040.);
     let names = [
         "Lab bench before titration.png",
@@ -194,11 +194,11 @@ pub(super) fn views(out: &Path) {
     let doc = pdf.doc();
     pdf.deliver(vec![
         Message::Pdf(doc, P::ToggleMarkupBar),
-        Message::Pdf(doc, P::Overflow(Some(pdf_window::Bar::Markup))),
+        Message::Pdf(doc, P::Overflow(Some(pdf_window::Bar::Main))),
     ]);
     finish(&mut pdf);
-    let item = label_bounds(&mut pdf, &prev::fl!("markup-customize-menu"))
-        .expect("Customize Markup Toolbar menu item");
+    let item = label_bounds(&mut pdf, &prev::fl!("toolbar-customize"))
+        .expect("Customize Toolbar menu item");
     toolbar_click(&mut pdf, item.center());
     finish(&mut pdf);
     pdf.pointer = mouse::Cursor::Unavailable;

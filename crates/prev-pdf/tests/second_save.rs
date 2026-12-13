@@ -1,5 +1,6 @@
-//! An iPad PDF can save once and fail on the next edit.
-//! Apple's PDF writer leaves the accessibility tags pointing
+//! On some PDFs created on iPad the first change saved
+//! but the second failed ("Could not save: An FFI function call returned a
+//! null ptr…"). Apple's PDF writer leaves the accessibility tags pointing
 //! at objects it never wrote (`/ParentTree 51 0 R`, object 51 at offset
 //! 0). Cove's first save writes the file whole, and MuPDF writes those
 //! dangling pointers as plain `null`; reading such a `null` back stopped
@@ -56,13 +57,13 @@ fn assemble_like_ipad(objects: &[Option<Vec<u8>>]) -> Vec<u8> {
     out
 }
 
-/// A two-page sample with a grade box (form field `grade`), tagged for
+/// A two-page homework with a grade box (form field `grade`), tagged for
 /// accessibility as an iPad tags it: its structure tree's `ParentTree` and
 /// `IDTree` are objects 12 and 13, which the file never wrote, or, with
 /// `null_already`, are `null` in it, as Cove's own first save leaves them.
-/// It also holds a link destination nothing leads to,
+/// Like the homeworks, it also holds a link destination nothing leads to,
 /// and its tags lead to its second page.
-fn sample(null_already: bool) -> Vec<u8> {
+fn homework(null_already: bool) -> Vec<u8> {
     let trees = if null_already {
         "/ParentTree null /IDTree null"
     } else {
@@ -92,7 +93,7 @@ fn sample(null_already: bool) -> Vec<u8> {
         // 5
         Some(common::stream_object(
             "",
-            b"BT /F1 20 Tf 72 720 Td (Sample 2 - page 1) Tj ET\n",
+            b"BT /F1 20 Tf 72 720 Td (Homework 2 - page 1) Tj ET\n",
         )),
         // 6
         Some(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec()),
@@ -111,7 +112,7 @@ fn sample(null_already: bool) -> Vec<u8> {
         // 11
         Some(common::stream_object(
             "",
-            b"BT /F1 20 Tf 72 720 Td (Sample 2 - page 2) Tj ET\n",
+            b"BT /F1 20 Tf 72 720 Td (Homework 2 - page 2) Tj ET\n",
         )),
         // 12, 13: never written
         None,
@@ -121,7 +122,7 @@ fn sample(null_already: bool) -> Vec<u8> {
 }
 
 fn open(dir: &tempfile::TempDir, bytes: &[u8]) -> (DocumentHandle, PathBuf) {
-    let path = dir.path().join("Sample 2 (rev).pdf");
+    let path = dir.path().join("Homework 2 (W24).pdf");
     std::fs::write(&path, bytes).unwrap();
     let (handle, opened) = DocumentHandle::open(Arc::new(MupdfEngine), path.clone());
     match flatten(block_on(opened)).unwrap() {
@@ -173,20 +174,20 @@ fn grade_field(handle: &DocumentHandle) -> i32 {
 }
 
 /// Page turns, typed grades, a note and a form grade, one after another,
-/// each saved, on a sample as the iPad writes it and on one Cove has
+/// each saved, on a homework as the iPad writes it and on one Cove has
 /// saved once: every save works and the file is sound. Read back from the
 /// last file, the pages are turned as left, the typed grade shows its
 /// latest words, the note and the form grade are there.
 #[test]
-fn an_ipad_sample_saves_after_every_change_in_a_row() {
+fn an_ipad_homework_saves_after_every_change_in_a_row() {
     for null_already in [false, true] {
         let case = if null_already {
-            "a sample Cove saved once"
+            "a homework Cove saved once"
         } else {
-            "a sample as the iPad wrote it"
+            "a homework as the iPad wrote it"
         };
         let dir = tempfile::tempdir().unwrap();
-        let (handle, path) = open(&dir, &sample(null_already));
+        let (handle, path) = open(&dir, &homework(null_already));
 
         turn(&handle, 0, 1);
         save(&handle, &path, &format!("{case}: a page turn"));
@@ -254,21 +255,21 @@ fn an_ipad_sample_saves_after_every_change_in_a_row() {
     }
 }
 
-/// Removing a page the tags lead to, and adding a sample's pages to
-/// another, cut and copy the same kind of entries: on a sample Cove has
+/// Removing a page the tags lead to, and adding a homework's pages to
+/// another, cut and copy the same kind of entries: on a homework Cove has
 /// saved once, both save and read back.
 #[test]
-fn an_ipad_sample_saved_once_loses_and_gains_pages_and_saves() {
+fn an_ipad_homework_saved_once_loses_and_gains_pages_and_saves() {
     let dir = tempfile::tempdir().unwrap();
-    let (handle, path) = open(&dir, &sample(true));
+    let (handle, path) = open(&dir, &homework(true));
     flatten(block_on(handle.pages(PageEdit::Remove(vec![1])))).unwrap();
     save(&handle, &path, "a page removed");
     flatten(block_on(handle.pages(PageEdit::Insert {
         at: 1,
-        bytes: Arc::new(sample(true)),
+        bytes: Arc::new(homework(true)),
     })))
     .unwrap();
-    save(&handle, &path, "a sample's pages added");
+    save(&handle, &path, "a homework's pages added");
     turn(&handle, 2, 1);
     save(&handle, &path, "a page turn after that");
     let document = MupdfEngine.open(&path).unwrap();

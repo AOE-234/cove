@@ -1,4 +1,4 @@
-//! A grading session on a two-field form: a score typed
+//! Independent check of wish 181. A grading session on a two-field form: a score typed
 //! over twice, a note written and reworded, a note deleted, undo and redo
 //! across several saves. After every save the file, read by qpdf with
 //! every stream uncompressed and also as written, must hold only the

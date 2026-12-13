@@ -217,7 +217,11 @@ fn tips_list() -> Element<'static, Message> {
                 key(Action::Forward)
             ),
             tip!("tips-zoom", "tips-zoom-body", ZoomIn),
-            tip!("tips-tool-letters", "tips-tool-letters-body", Edit),
+            tip(Icon::Edit, crate::fl!("tips-tool-letters"),
+                crate::shortcuts::CATALOG.iter()
+                    .filter(|(_, group, _)| *group == crate::shortcuts::TOOLS)
+                    .filter_map(|(a, _, name)| key(*a).map(|k| format!("{k} {name}")))
+                    .collect::<Vec<_>>().join(" · "), std::iter::empty()),
         ],
     );
     let moving = section(

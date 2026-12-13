@@ -93,10 +93,10 @@ impl<M> Widget<M, Theme, iced::Renderer> for Tile {
         let quad = renderer::Quad {
             bounds: if let Some(ink) = self.ink {
                 Rectangle {
-                    x: bounds.x + ink.left - super::PLATE_X,
+                    x: bounds.x + ink.name.0 - super::PLATE_X,
                     y: bounds.y + ink.cap_top - super::PLATE_Y,
-                    width: ink.right - ink.left + 2. * super::PLATE_X,
-                    height: ink.baseline - ink.cap_top + 2. * super::PLATE_Y,
+                    width: ink.name.1 - ink.name.0 + 2. * super::PLATE_X + super::CHEVRON_SPACE,
+                    height: ink.name_baseline - ink.cap_top + 2. * super::PLATE_Y,
                 }
             } else {
                 self.outset.map_or_else(
@@ -135,6 +135,14 @@ impl<M> Widget<M, Theme, iced::Renderer> for Tile {
                 ink(theme)
             };
             renderer.fill_quad(quad, shade.scale_alpha(alpha));
+        }
+        #[cfg(target_os = "macos")]
+        if self.ink.is_some() && (self.active || pointer.hovered)
+            && let Some(handle) = super::symbols_macos::tinted_sf_symbol_medium("chevron.down", 9., 12, title(theme))
+        {
+            let r = quad.bounds;
+            let rect = Rectangle { x: r.x + r.width - super::PLATE_X - 11., y: r.center_y() - 6., width: 12., height: 12. };
+            renderer.draw_image(Image::new(handle), rect, rect);
         }
     }
 }
@@ -213,8 +221,9 @@ impl<M> Widget<M, Theme, iced::Renderer> for ArrangedTile {
 #[cfg(target_os = "macos")]
 pub(super) fn heading_pointer<M>(
     pointer: std::rc::Rc<std::cell::Cell<TileState>>,
+    ink: HeadingInk,
 ) -> iced::widget::Canvas<impl iced::widget::canvas::Program<M>, M> {
-    struct Watch(std::rc::Rc<std::cell::Cell<TileState>>);
+    struct Watch(std::rc::Rc<std::cell::Cell<TileState>>, HeadingInk);
     impl<M> iced::widget::canvas::Program<M> for Watch {
         type State = TileState;
         fn update(
@@ -225,6 +234,7 @@ pub(super) fn heading_pointer<M>(
             cursor: mouse::Cursor,
         ) -> Option<iced::widget::canvas::Action<M>> {
             let previous = *state;
+            let bounds = Rectangle { width: self.1.name.1 + super::CHEVRON_SPACE, height: self.1.name_baseline + super::PLATE_Y, ..bounds };
             // A tooltip overlay can hide the cursor from the heading
             // during a redraw. Only real pointer movement clears a hover.
             if cursor.position().is_some() {
@@ -263,7 +273,7 @@ pub(super) fn heading_pointer<M>(
             Vec::new()
         }
     }
-    iced::widget::canvas(Watch(pointer))
+    iced::widget::canvas(Watch(pointer, ink))
         .width(Length::Fill)
         .height(Length::Fill)
 }
@@ -545,7 +555,7 @@ mod title_drag_tests {
         .unwrap();
         let make = || {
             Element::new(TitleDrag::new(
-                button(iced::widget::text("Plan.pdf"))
+                button(iced::widget::text("Exam.pdf"))
                     .on_press(Msg::Rename)
                     .into(),
                 Some(Msg::Drag),

@@ -88,7 +88,7 @@ struct MupdfDocument {
     /// The password the document was opened with, if it needed one.
     password: Option<String>,
     /// What the last save left out of the file, for the document read
-    /// back from it to carry.
+    /// back from it to carry (wish 181).
     left_out: Option<KeptObjects>,
     /// What an earlier save left out, carried over from the document this
     /// was read back from: put back before an undo that may need it.
@@ -110,9 +110,9 @@ impl MupdfDocument {
         }
     }
 
-    /// Puts back, of what an earlier save left out, what the
+    /// Puts back, of what an earlier save left out (wish 181), what the
     /// objects `roots` lead to, before an undo that brings them back; the
-    /// rest stays left out.
+    /// rest stays left out (wish 182).
     fn bring_back(&mut self, roots: &[i32]) -> Result<()> {
         if let Some(kept) = self.carried.take() {
             let rest = mupdf_pages::bring_back(&mut self.document, &kept, roots);
@@ -493,14 +493,14 @@ impl Document for MupdfDocument {
         let mut options = mupdf::pdf::PdfWriteOptions::default();
         // A signature covers the file's bytes as signed, so a signed
         // document is appended to, as long as nothing was taken out of it
-        // and it can be.
+        // (wish 179) and it can be.
         let append = !self.rewrite
             && self.document.can_be_saved_incrementally()
             && mupdf_pages::is_signed(&self.document)?;
         if append {
             // Nothing is left out of an appended save, but what an earlier
             // whole save left out is still not in the document: it goes on
-            // to the document read back, for undo.
+            // to the document read back, for undo (wish 182).
             self.left_out = self.carried.clone();
             options.set_incremental(true);
             let mut bytes = Vec::new();
@@ -511,7 +511,8 @@ impl Document for MupdfDocument {
         }
         // Whole, from a copy, with only what the document still uses: no
         // earlier revision with a grade typed over or a note deleted
-        //, and pages no longer in the document cut loose. Objects keep their numbers (no renumbering above level
+        // (wish 181), and pages no longer in the document cut loose (wish
+        // 179). Objects keep their numbers (no renumbering above level
         // 1), so the edits that can be undone still name the right ones
         // once Cove carries on from the file written; what is left out
         // stays in memory for undo.
@@ -530,7 +531,7 @@ impl Document for MupdfDocument {
     fn carry(&mut self, kept: KeptObjects) -> Result<()> {
         // Only with their numbers held: otherwise a new note could take
         // one, and an undo put back the wrong thing. Without them, an
-        // undo that needs them says it cannot.
+        // undo that needs them says it cannot (wish 182).
         mupdf_pages::reserve(&mut self.document, &kept)?;
         self.carried = Some(kept);
         Ok(())
@@ -544,7 +545,7 @@ impl Document for MupdfDocument {
         let removed = mupdf_pages::remove_page(&mut self.document, page)?;
         // Like redaction: what the page held, its form fields and grades
         // among it, must not survive in an earlier revision of the file
-        // or as objects nothing leads to.
+        // or as objects nothing leads to (wish 179).
         self.rewrite = true;
         Ok(removed)
     }
@@ -649,22 +650,29 @@ fn page_display(document: &PdfDocument, transparent: bool) -> Result<Arc<dyn Pag
     Ok(Arc::new(MupdfPage::new(list, bounds, transparent)))
 }
 
+type EnhancedDisplay = (Vec<crate::sharpen::Enhancement>, Arc<dyn PageDisplay>);
+
 struct MupdfPage {
+    /// One cached variant per source display, shared across tiles and panes.
+    enhanced: std::sync::Mutex<Option<EnhancedDisplay>>,
     list: DisplayList,
     bounds: mupdf::Rect,
     /// Renders on a transparent background instead of white paper.
     transparent: bool,
     /// The text a reader can see, worked out once (see `visible_text`).
     text: OnceLock<std::result::Result<Arc<TextLayout>, String>>,
+    original_colors: OnceLock<Option<Vec<crate::engine::OriginalColorArea>>>,
 }
 
 impl MupdfPage {
     fn new(list: DisplayList, bounds: mupdf::Rect, transparent: bool) -> Self {
         MupdfPage {
+            enhanced: Default::default(),
             list,
             bounds,
             transparent,
             text: OnceLock::new(),
+            original_colors: OnceLock::new(),
         }
     }
 
@@ -710,6 +718,23 @@ fn offset_quad(quad: mupdf::Quad, origin: &mupdf::Rect) -> Quad {
 }
 
 impl PageDisplay for MupdfPage {
+    fn image_at(&self, point: Point) -> Option<crate::sharpen::ImageId> {
+        crate::sharpen::hit(&self.list, self.bounds, point)
+    }
+
+    fn sharpened(&self, edits: &[crate::sharpen::Enhancement]) -> Result<Arc<dyn PageDisplay>> {
+        let mut cached = self.enhanced.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((current, page)) = &*cached
+            && current == edits
+        {
+            return Ok(page.clone());
+        }
+        let list = crate::sharpen::enhanced(&self.list, self.bounds, edits)?;
+        let variant: Arc<dyn PageDisplay> =
+            Arc::new(Self::new(list, self.bounds, self.transparent));
+        *cached = Some((edits.to_vec(), variant.clone()));
+        Ok(variant)
+    }
     fn size(&self) -> Size {
         Size::new(self.bounds.width(), self.bounds.height())
     }
@@ -746,6 +771,15 @@ impl PageDisplay for MupdfPage {
         Ok(rgb_to_rgba(&pixmap, area.width, area.height))
     }
 
+    fn original_color_areas(&self) -> Option<&[crate::engine::OriginalColorArea]> {
+        if self.transparent {
+            return None;
+        }
+        self.original_colors
+            .get_or_init(|| crate::mupdf_visibility::paper::areas(&self.list, self.bounds))
+            .as_deref()
+    }
+
     fn text(&self) -> Result<TextLayout> {
         Ok(TextLayout::clone(&*self.visible_text()?))
     }
@@ -754,8 +788,8 @@ impl PageDisplay for MupdfPage {
         Ok(self.visible_text()?.search(needle))
     }
 
-    fn needs_reading(&self) -> Result<bool> {
-        Ok(self.visible_text()?.needs_reading())
+    fn needs_reading(&self, matched: bool) -> Result<bool> {
+        Ok(self.visible_text()?.needs_reading(matched))
     }
 }
 

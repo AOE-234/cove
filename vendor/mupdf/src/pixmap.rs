@@ -91,6 +91,12 @@ pub struct Pixmap {
 }
 
 impl Pixmap {
+    /// A single coverage plane for a draw device's image clip.
+    pub fn new_alpha(w: i32, h: i32) -> Result<Self, Error> {
+        unsafe { ffi_try!(mupdf_new_pixmap(context(), std::ptr::null_mut(), 0, 0, w, h, true)) }
+            .map(|inner| Self { inner })
+    }
+
     pub(crate) unsafe fn from_raw(pixmap: *mut fz_pixmap) -> Self {
         Self { inner: pixmap }
     }
@@ -165,6 +171,19 @@ impl Pixmap {
     /// Number of components per pixel.
     pub fn n(&self) -> u8 {
         unsafe { (*self.inner).n }
+    }
+
+    /// Match the PDF image's sampling rule when the draw device uses the
+    /// decoded tile directly (notably for magnification above 2x).
+    pub fn set_interpolate(&mut self, enabled: bool) {
+        let bit = FZ_PIXMAP_FLAG_INTERPOLATE as u8;
+        unsafe {
+            if enabled {
+                (*self.inner).flags |= bit;
+            } else {
+                (*self.inner).flags &= !bit;
+            }
+        }
     }
 
     /// Indicates whether the pixmap contains transparency information.

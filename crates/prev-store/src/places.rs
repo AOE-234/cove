@@ -31,6 +31,15 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
+/// A measured percentage alone cannot say whether the next pane should refit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SavedFit {
+    Width,
+    Page,
+    Fixed,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Place {
     pub page: usize,
@@ -38,6 +47,8 @@ pub struct Place {
     pub x: f32,
     pub y: f32,
     pub zoom: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit: Option<SavedFit>,
     #[serde(default)]
     pub layout: Layout,
     /// Remembered sidebar state for this exact file (`None` = closed).
@@ -157,6 +168,7 @@ impl Places {
                 x: 0.0,
                 y: 0.0,
                 zoom: entry.place.zoom,
+                fit: entry.place.fit,
                 layout: entry.place.layout,
                 // Brand-new files inherit folder zoom/layout only — never force the sidebar open.
                 sidebar: None,
@@ -224,6 +236,7 @@ mod tests {
             x: -1.25,
             y: 123.5,
             zoom: 1.25,
+            fit: None,
             layout: Layout::TwoPages,
             sidebar: None,
             sidebar_only: false,
@@ -335,15 +348,16 @@ mod tests {
         let store = dir.path().join("places.toml");
         let mut places = Places::new(Some(store.clone()));
 
-        let reading_a = PathBuf::from("/archive/vol3/sample-a.pdf");
-        let reading_b = PathBuf::from("/archive/vol3/sample-b.pdf");
-        let other_folder = PathBuf::from("/archive/vol4/sample-c.pdf");
+        let reading_a = PathBuf::from("/course/week3/student-a.pdf");
+        let reading_b = PathBuf::from("/course/week3/student-b.pdf");
+        let other_folder = PathBuf::from("/course/week4/student-c.pdf");
 
         let saved_a = Place {
             page: 4,
             x: 18.0,
             y: 220.0,
             zoom: 1.45,
+            fit: None,
             layout: Layout::Continuous,
             sidebar: Some(SavedSidebar::Contents),
             sidebar_only: false,
@@ -358,6 +372,7 @@ mod tests {
                 x: 0.0,
                 y: 0.0,
                 zoom: 1.45,
+                fit: None,
                 layout: Layout::Continuous,
                 sidebar: None,
                 sidebar_only: false,
@@ -373,9 +388,9 @@ mod tests {
         let store = dir.path().join("places.toml");
         let mut places = Places::new(Some(store.clone()));
 
-        let pdf_a = PathBuf::from("/archive/vol3/chapter-1.pdf");
-        let notes = PathBuf::from("/archive/vol3/notes.md");
-        let pdf_b = PathBuf::from("/archive/vol3/chapter-2.pdf");
+        let pdf_a = PathBuf::from("/course/week3/lecture-1.pdf");
+        let notes = PathBuf::from("/course/week3/notes.md");
+        let pdf_b = PathBuf::from("/course/week3/lecture-2.pdf");
 
         places
             .remember(
@@ -385,6 +400,7 @@ mod tests {
                     x: 0.0,
                     y: 40.0,
                     zoom: 1.5,
+                    fit: None,
                     layout: Layout::TwoPages,
                     sidebar: None,
                     sidebar_only: false,
@@ -401,6 +417,7 @@ mod tests {
                     x: 0.0,
                     y: 0.0,
                     zoom: 1.0,
+                    fit: None,
                     layout: Layout::Continuous,
                     sidebar: Some(SavedSidebar::Outline),
                     sidebar_only: true,
@@ -426,6 +443,7 @@ mod tests {
                     x: 0.0,
                     y: 0.0,
                     zoom: 1.0,
+                    fit: None,
                     layout: Layout::Continuous,
                     sidebar: None,
                     sidebar_only: true,

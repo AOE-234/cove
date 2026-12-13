@@ -3,7 +3,13 @@ use super::*;
 use iced::futures::{StreamExt, channel::oneshot, stream::FuturesUnordered};
 use std::time::Duration;
 
-pub type Probed = (usize, PathBuf, Result<Option<FileKind>, String>);
+#[derive(Clone, Debug)]
+pub struct Probed {
+    order: usize,
+    pub(super) path: PathBuf,
+    pub(super) kind: Result<Option<FileKind>, String>,
+    pub(super) metadata: Option<std::fs::Metadata>,
+}
 
 #[derive(Default)]
 struct Group {
@@ -29,7 +35,7 @@ pub(super) struct Batch {
 
 type Probe = fn(&Path) -> std::io::Result<Option<FileKind>>;
 
-fn probe_paths(
+pub(super) fn probe_paths(
     paths: Vec<PathBuf>,
     detect: Probe,
 ) -> impl iced::futures::Stream<Item = (Vec<Probed>, bool)> + Send {
@@ -44,15 +50,29 @@ fn probe_paths(
                 .spawn(move || {
                     let canonical = prev_store::paths::canonical(&requested);
                     let kind = detect(&canonical).map_err(|error| error.to_string());
-                    let _ = sender.send((index, canonical, kind));
+                    // Explicit pictures may spend the entire visit as
+                    // thumbnails. Remember the revision here on the probe
+                    // thread, never by looking up the filename again at quit.
+                    // The Mac's Recent Files rows can use this same lookup.
+                    let metadata = match kind {
+                        Ok(Some(FileKind::Image(_) | FileKind::Svg)) => canonical.metadata().ok(),
+                        #[cfg(target_os = "macos")]
+                        Ok(Some(_)) => canonical.metadata().ok(),
+                        _ => None,
+                    };
+                    let _ = sender.send(Probed {
+                        order: index,
+                        path: canonical,
+                        kind,
+                        metadata,
+                    });
                 });
             async move {
-                receiver.await.unwrap_or_else(|_| {
-                    (
-                        index,
-                        path,
-                        Err("File probe stopped before identifying the file.".into()),
-                    )
+                receiver.await.unwrap_or_else(|_| Probed {
+                    order: index,
+                    path,
+                    kind: Err("File probe stopped before identifying the file.".into()),
+                    metadata: None,
                 })
             }
         })
@@ -72,7 +92,7 @@ fn probe_paths(
                 _ => break,
             }
         }
-        ready.sort_unstable_by_key(|(index, ..)| *index);
+        ready.sort_unstable_by_key(|file| file.order);
         let done = pending.is_empty();
         Some(((ready, done), pending))
     })
@@ -128,6 +148,7 @@ impl Prev {
     }
 
     pub(super) fn new_start_window(&mut self) -> Task<Message> {
+        self.session.cancel_launch();
         #[cfg(target_os = "macos")]
         let refreshed = self.refresh_recent_files();
         #[cfg(not(target_os = "macos"))]
@@ -138,10 +159,10 @@ impl Prev {
         ])
     }
 
-    fn tab_target(&self, id: window::Id, kind: Kind) -> bool {
+    pub(super) fn tab_target(&self, id: window::Id, kind: Kind) -> bool {
         self.windows.get(&id).is_some_and(|window| {
             window.kind == kind
-                && !window.settings_open
+                && self.keyboard_layer(id, window) == KeyboardLayer::Reader
                 && !window.closing_native
                 && !self
                     .close_prompts
@@ -196,6 +217,7 @@ impl Prev {
         if self.quit_in_progress() || paths.is_empty() {
             return Task::none();
         }
+        self.session.cancel_launch();
         let prefer_tabs = !matches!(from, OpenFrom::NewWindow)
             && (self.settings.open_in_tabs || matches!(from, OpenFrom::NewTab(_)));
         let target = |kind| {
@@ -273,12 +295,22 @@ impl Prev {
     fn open_probed(&mut self, batch: &mut Batch, ready: Vec<Probed>) -> Task<Message> {
         let mut entries = Vec::new();
         let mut photo_slot = None;
-        for (order, path, kind) in ready {
+        let mut photo_revisions = BTreeMap::new();
+        #[cfg(target_os = "macos")]
+        let mut recents = Vec::new();
+        for Probed {
+            order,
+            path,
+            kind,
+            metadata,
+        } in ready
+        {
             if !batch.seen.insert(path.clone()) {
                 continue;
             }
             // The probe already resolved aliases and the on-disk spelling.
-            let existing = showing(&self.windows, &path);
+            let existing =
+                showing(&self.windows, &path).or_else(|| self.session.sleeping_owner(&path));
             let window_kind = existing.and_then(|doc| self.locate(doc)).map_or_else(
                 || match kind {
                     Ok(Some(FileKind::Pdf)) => Kind::Reading,
@@ -303,8 +335,14 @@ impl Prev {
                 }
             }
             #[cfg(target_os = "macos")]
-            if matches!(kind, Ok(Some(_))) {
-                prev::recents_macos::note_probed_file(&path);
+            if let Some(info) = &metadata
+                && prev::recents_macos::note_probed_file(&path, info)
+            {
+                recents.push(start::RecentFile::new(
+                    path.clone(),
+                    info,
+                    self.previews_on(),
+                ));
             }
             if let Some(doc) = existing {
                 entries.push((order, Incoming::Existing(doc, path)));
@@ -316,6 +354,12 @@ impl Prev {
                 _ => None,
             };
             if let Some(source) = photo {
+                if let Some(info) = &metadata {
+                    photo_revisions.insert(
+                        path.clone(),
+                        prev_store::atomic::FileIdentity::from_metadata(info),
+                    );
+                }
                 let index = *photo_slot.get_or_insert_with(|| {
                     entries.push((order, Incoming::Photos(Vec::new())));
                     entries.len() - 1
@@ -352,13 +396,33 @@ impl Prev {
                 self.checked_open = batch.proof.take();
             }
             if let Incoming::Existing(doc, path) = entry {
+                // Finder can ask for an already open document while a
+                // decision is pending on a different tab. Bring the question
+                // forward without changing the tab, image or document owner.
+                if let Some((id, _)) = self.locate(doc)
+                    && !matches!(
+                        self.keyboard_layer(id, &self.windows[&id]),
+                        KeyboardLayer::Reader | KeyboardLayer::Settings
+                    )
+                {
+                    #[cfg(target_os = "macos")]
+                    {
+                        self.checked_open = None;
+                    }
+                    if first.is_none() && !batch.focused {
+                        batch.focused = true;
+                        tasks.push(tools::bring_forward(id));
+                    }
+                    continue;
+                }
+                tasks.push(self.wake_session_tab(doc));
                 #[cfg(target_os = "macos")]
                 if self.checked_open.take().is_some() {
                     self.warn_preview(doc);
                 }
                 // `Select` takes the item number, not the place in the
                 // folder's sorted order (`paths()`); mixing them showed the
-                // folder's other picture.
+                // folder's other picture (wish 148).
                 let index = self
                     .images_mut(doc)
                     .and_then(|images| images.index_of(&path));
@@ -422,6 +486,11 @@ impl Prev {
                 }
             }
         }
+        if let Some(doc) = batch.photo
+            && !photo_revisions.is_empty()
+        {
+            self.session.probed_photos(doc, photo_revisions);
+        }
         if let Some((doc, existing)) = first.filter(|_| !batch.focused) {
             batch.focused = true;
             let focus = if existing {
@@ -441,6 +510,8 @@ impl Prev {
                 tasks.extend(self.start_windows().into_iter().map(window::close));
             }
         }
+        #[cfg(target_os = "macos")]
+        tasks.push(self.opened_recents(recents));
         Task::batch(tasks)
     }
 
@@ -481,6 +552,11 @@ impl Prev {
         let Some(id) = target.filter(|&id| self.tab_target(id, Kind::of(&content))) else {
             return self.open_window_with_doc(content);
         };
+        self.insert_tab(content, id)
+    }
+
+    /// The caller has validated the destination, including an explicit cross-format split.
+    pub(super) fn insert_tab(&mut self, content: Content, id: window::Id) -> (DocId, Task<Message>) {
         let mut tab = self.new_tab(content);
         let doc = tab.id;
         let window = self.windows.get_mut(&id).unwrap();
@@ -513,6 +589,82 @@ mod tests {
     use crate::app::save_tests::Driver;
     use std::sync::atomic::{AtomicBool, Ordering};
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn dropping_a_picture_into_an_open_viewer_updates_the_same_recent_files_list() {
+        let files = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+        let [first, second] = ["First.svg", "Second.svg"].map(|name| {
+            let path = files.path().join(name);
+            std::fs::write(
+                &path,
+                br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="9"/></svg>"#,
+            )
+            .unwrap();
+            path.canonicalize().unwrap()
+        });
+        let mut driver = Driver::new();
+        let task = driver.prev.open_paths(vec![first.clone()]);
+        driver.add(task);
+        assert!(driver.run_until(Duration::from_secs(5), |d| d.prev.open_batches.is_empty()));
+        let doc = driver.prev.tab_showing(&first).unwrap();
+        let _ = driver.prev.drop_in(
+            doc,
+            20.,
+            100.,
+            prev::drag::Action::Copy,
+            prev::drag::Dropped::Files(vec![second.clone()]),
+            true,
+        );
+        assert_eq!(
+            driver.prev.recent_menu_entries(),
+            [("Second.svg".into(), second), ("First.svg".into(), first)]
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn reader_recents_follow_opens_without_a_start_window_or_a_second_disk_scan() {
+        // The system temp and drag folders are intentionally absent from Recents.
+        // These two scratch documents stand in for ordinary Finder files.
+        let files = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+        let transient = tempfile::tempdir().unwrap();
+        let write = |file: PathBuf| {
+            std::fs::write(&file, b"# Reading\n").unwrap();
+            file.canonicalize().unwrap()
+        };
+        let first = write(files.path().join("First.md"));
+        let second = write(files.path().join("Second.md"));
+        let disposable = write(transient.path().join("Drag.md"));
+        let mut driver = Driver::new();
+        let open = |driver: &mut Driver, file: &Path| {
+            let task = driver.prev.open_paths(vec![file.to_owned()]);
+            driver.add(task);
+            assert!(driver.run_until(Duration::from_secs(5), |d| d.prev.open_batches.is_empty()));
+            assert!(!driver.prev.start_shown());
+        };
+        let paths = |driver: &Driver| {
+            driver
+                .prev
+                .recent_menu_entries()
+                .into_iter()
+                .map(|(_, p)| p)
+                .collect::<Vec<_>>()
+        };
+        let pending = driver.prev.recent_reads;
+        driver.prev.recent_slow = true;
+        open(&mut driver, &first);
+        assert_eq!(paths(&driver), [first.clone()]);
+        open(&mut driver, &second);
+        assert_eq!(paths(&driver), [second.clone(), first.clone()]);
+        let _ = driver
+            .prev
+            .update(Message::RecentFilesRead(pending, Some(vec![])));
+        assert_eq!(paths(&driver), [second.clone(), first.clone()]);
+        open(&mut driver, &first);
+        open(&mut driver, &disposable);
+        assert_eq!(paths(&driver), [first, second]);
+    }
+
     static RELEASE_SLOW: AtomicBool = AtomicBool::new(false);
 
     fn gated(path: &Path) -> std::io::Result<Option<FileKind>> {
@@ -527,7 +679,7 @@ mod tests {
         filetype::detect_path(path)
     }
 
-    /// A photo and a drawing from one folder, opened one after the
+    /// Wish 148: a photo and a drawing from one folder, opened one after the
     /// other and then again, each as Finder or a path hands them over. The
     /// drawing sorts first, so the folder's "1 of 2" order differs from the
     /// order the photo's tab loaded them in.
@@ -585,7 +737,7 @@ mod tests {
         }
     }
 
-    /// The number an agent reads for the shown picture is
+    /// Wish 148, round 2: the number an agent reads for the shown picture is
     /// its "N of M" place, the numbering "go to image N" takes.
     #[test]
     fn the_shown_picture_number_is_its_place_in_the_folder_order() {

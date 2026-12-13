@@ -185,6 +185,36 @@ fn search_streams_matches_per_page() {
 }
 
 #[test]
+fn sparse_pages_only_need_recognition_when_their_native_words_did_not_match() {
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, _) = open_ready(&dir);
+    // Both short pages look like scans. Only the second says "two".
+    let events: Vec<_> = block_on(handle.search("two".into(), Ticket::new()).collect());
+    assert!(events.iter().any(|event| matches!(event, SearchEvent::Matches { page: 1, .. })));
+    assert!(!events.contains(&SearchEvent::NeedsReading { page: 1 }));
+    assert!(events.contains(&SearchEvent::NeedsReading { page: 2 }));
+}
+
+#[test]
+fn a_long_search_keeps_the_display_the_reader_is_using() {
+    let dir = tempfile::tempdir().unwrap();
+    let kids: String = (3..67).map(|id| format!("{id} 0 R ")).collect();
+    let mut objects = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        format!("<< /Type /Pages /Count 64 /Kids [{kids}] >>").into_bytes(),
+    ];
+    objects.resize(66, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> >>".to_vec());
+    let (handle, opened) = DocumentHandle::open(engine(), fixture(&dir, &common::assemble_pdf(&objects)));
+    assert!(matches!(flatten(block_on(opened)).unwrap(), Opened::Ready(_)));
+    let current = flatten(block_on(handle.display(10))).unwrap();
+    let events: Vec<_> = block_on(handle.search_from(10, "page".into(), Ticket::new()).collect());
+    assert_eq!(events.last(), Some(&SearchEvent::Finished));
+    assert!(events.contains(&SearchEvent::Progress { searched: 64, total: 64 }));
+    let after = flatten(block_on(handle.display(10))).unwrap();
+    assert!(Arc::ptr_eq(&current, &after), "Find evicted the visible page");
+}
+
+#[test]
 fn a_new_search_replaces_the_old_one() {
     let dir = tempfile::tempdir().unwrap();
     let (handle, _) = open_ready(&dir);
@@ -548,7 +578,7 @@ mod short_save {
         }
     }
 
-    /// A save whose bytes open fine, with every page, but have
+    /// Wish 162: a save whose bytes open fine, with every page, but have
     /// lost a note (as MuPDF's cross-document race once lost a typed grade)
     /// is refused before it replaces the file.
     struct LosesNotesEngine;

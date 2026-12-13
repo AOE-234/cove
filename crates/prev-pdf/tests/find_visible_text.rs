@@ -1,7 +1,9 @@
-//! Find meets only text a reader can see.
+//! Find meets only text a reader can see (wish 185).
 //!
-//! A printed table can repeat a heading and then paint over the copy.
-//! Each page below is a small synthetic PDF that
+//! Searching a PDF printed by Chrome produced four
+//! highlights floating in blank space beside "Question 7": Chrome had
+//! written the table's repeated heading there and then painted the page's
+//! white background over it. Each page below is a small made-up PDF that
 //! hides (or deliberately does not hide) text in one of the ways real
 //! PDFs do. The tests use only `display.search` and `.bounds()`, so they
 //! also run against the code from before the fix, where the hidden cases
@@ -73,14 +75,14 @@ fn a_heading_painted_over_with_the_page_background_is_not_found() {
     // As Chrome prints a table whose heading repeats on every page: the
     // copy on the table's first page is drawn, then covered.
     let pdf = page_pdf(
-        b"0 0 0 rg BT /F1 10 Tf 60 750 Td (Harbor log \\(cont.\\). Compare lighthouse and lightkeeper reports.) Tj ET\n\
+        b"0 0 0 rg BT /F1 10 Tf 60 750 Td (Question 7 \\(cont.\\). Describe glycogenesis and glycogenolysis.) Tj ET\n\
 1 1 1 rg 40 700 532 72 re f\n\
-0 0 0 rg BT /F1 24 Tf 60 740 Td (Harbor log) Tj ET\n\
-BT /F1 12 Tf 60 650 Td (Compare the latest lighthouse and lightkeeper reports.) Tj ET\n",
+0 0 0 rg BT /F1 24 Tf 60 740 Td (Question 7) Tj ET\n\
+BT /F1 12 Tf 60 650 Td (Describe the processes of glycogenesis and glycogenolysis.) Tj ET\n",
         "",
         Vec::new(),
     );
-    let hits = found(&pdf, "light");
+    let hits = found(&pdf, "glycogen");
     assert_eq!(hits.len(), 2, "only the two words on show: {hits:?}");
     for hit in &hits {
         assert!(
@@ -89,7 +91,7 @@ BT /F1 12 Tf 60 650 Td (Compare the latest lighthouse and lightkeeper reports.) 
         );
     }
     // The heading that covered it is still found.
-    assert_eq!(found(&pdf, "Harbor log").len(), 1);
+    assert_eq!(found(&pdf, "Question 7").len(), 1);
 }
 
 #[test]
@@ -106,6 +108,22 @@ fn text_in_the_colour_beneath_it_is_not_found() {
     let hits = found(&pdf, "keyword");
     assert_eq!(hits.len(), 1, "{hits:?}");
     assert!(hits[0].y0 > top_of(540.0) && hits[0].y1 < top_of(500.0));
+}
+
+#[test]
+fn text_only_pages_still_check_white_and_invisible_letters() {
+    // Check each reason independently, so neither can mask a missed check.
+    for extra in [
+        "0.99 0.99 0.99 rg BT /F1 12 Tf 60 600 Td (pale keyword) Tj ET",
+        "BT /F1 12 Tf 3 Tr 60 500 Td (invisible keyword) Tj ET",
+        "",
+    ] {
+        let text = format!("BT /F1 12 Tf 60 700 Td (ordinary keyword) Tj ET\n{extra}\n");
+        let pdf = page_pdf(text.as_bytes(), "", Vec::new());
+        let hits = found(&pdf, "keyword");
+        assert_eq!(hits.len(), 1, "{extra}");
+        assert!(hits[0].y0 < top_of(700.));
+    }
 }
 
 #[test]
@@ -231,7 +249,7 @@ fn unusual_labels_in_the_page_do_not_stop_find() {
 
 #[test]
 fn a_space_between_words_drawn_one_by_one_keeps_a_phrase_findable() {
-    // As on presentation slides: a see-through text layer over two
+    // A transparent text layer over two
     // pictures, written a word at a time, with the space between the
     // words falling over the gap between the pictures. A space shows
     // nothing either way, so it must never split the phrase.

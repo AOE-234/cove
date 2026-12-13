@@ -119,6 +119,7 @@ pub struct MarkupTools {
     #[serde(serialize_with = "serialize_color")]
     pub text_color: [u8; 3],
     pub text_size: f32,
+    pub text_font: super::FavoriteFont,
     #[serde(serialize_with = "serialize_color")]
     pub note_color: [u8; 3],
     pub eraser_mode: EraserMode,
@@ -138,6 +139,7 @@ impl Default for MarkupTools {
             line_color: GRADING_RED,
             text_color: [0x00, 0x00, 0x00],
             text_size: 14.0,
+            text_font: super::FavoriteFont::default(),
             note_color: CREAM_CORAL,
             eraser_mode: EraserMode::default(),
             erase_highlights: false,
@@ -222,6 +224,7 @@ pub(super) fn lenient_markup_tools<'de, D: serde::Deserializer<'de>>(
         line_color,
         text_color,
         text_size: read_size("text-size", defaults.text_size, 6.0, 72.0),
+        text_font: choice(&table, "text-font"),
         note_color,
         eraser_mode: choice(&table, "eraser-mode"),
         erase_highlights: choice(&table, "erase-highlights"),

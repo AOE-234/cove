@@ -4,6 +4,7 @@
 
 mod chrome;
 mod code;
+mod diagram;
 pub mod edit;
 pub(crate) mod find;
 mod inline_math;
@@ -58,6 +59,7 @@ const PICTURE: Id = Id::new("markdown-picture");
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    Reading(crate::ui::reading::controls::Control),
     Loaded(Result<String, String>),
     FileLoaded(PathBuf, Result<String, String>),
     FileChanged,
@@ -76,6 +78,9 @@ pub enum Message {
     Outline,
     JumpTo(usize),
     Scrolled(scrollable::Viewport),
+    SplitScrolled(scrollable::Viewport),
+    LinkScrolling,
+    Paper(crate::pdf::PaperMode),
     Measured(position::Geometry),
     Restore(position::Geometry, position::Anchor),
     FocusSearch,
@@ -88,7 +93,7 @@ pub enum Message {
     #[cfg(target_os = "macos")]
     Rename,
     #[cfg(target_os = "macos")]
-    Renamed(prev_pdf::worker::RenameMove),
+    Renamed(PathBuf, prev_pdf::worker::RenameMove),
     #[cfg(target_os = "macos")]
     RevealFile,
     #[cfg(target_os = "macos")]
@@ -122,8 +127,6 @@ pub enum Message {
     CopySelected,
     PillCopy,
     PillCopiedDone(u64),
-    ShiftHeld(bool),
-    CommandHeld(bool),
     TogglePan,
     SetPanMode(bool),
     PanBy(f32, f32),
@@ -211,8 +214,6 @@ pub enum Message {
     OpenMenu(crate::ui::reading::open_menu::OpenMenuEvent),
     /// Emitted when the user picks a recent file or Finder from `…` -> `Open File`.
     OpenFileRequest(crate::ui::reading::open_menu::OpenRequest),
-    /// Compact `Split View` submenu events (`Side by Side` / `Top & Bottom`).
-    SplitMenu(crate::ui::reading::open_menu::SplitMenuEvent),
     /// Popover dismissed via an Escape keypress (suppresses the paired
     /// `Message::EscapeCaptured` so one Escape press only closes the popover).
     EscapeDismiss(Box<Message>),
@@ -237,8 +238,22 @@ pub enum LeaveChoice {
 #[derive(Debug, Clone)]
 pub(super) struct HistoryEntry {
     pub path: PathBuf,
-    pub label: String,
-    pub scroll_y: f32,
+    pub heading: Option<String>,
+    place: ReadingPlace,
+}
+
+/// Text can wrap differently by the time a reader comes back. A block
+/// belongs only to the revision in which it was measured. The previous
+/// distance remains the fallback for changed files and unmeasured views.
+#[derive(Debug, Clone)]
+enum ReadingPlace {
+    // Until the new file is laid out, any measured distance belongs to
+    // the file we just left. This also matters if Back arrives mid-load.
+    Link(Option<String>),
+    Measured {
+        y: f32,
+        passage: Option<(prev_store::atomic::FileIdentity, position::Anchor)>,
+    },
 }
 
 /// Changes the app applies on the window's behalf.
@@ -296,27 +311,32 @@ pub struct MarkdownWindow {
     selection_pill_enabled: bool,
     pub(super) back: Vec<HistoryEntry>,
     pub(super) forward: Vec<HistoryEntry>,
-    pending_scroll_y: Option<f32>,
+    pending_place: Option<ReadingPlace>,
     drag_started: bool,
     pub(super) edit: edit::EditState,
     /// Reading-side Split View state (vertical side-by-side or horizontal top/bottom).
     split_active: bool,
+    pub paper: crate::pdf::PaperMode,
+    // (offset, travel) for each pane. Record the follower's new position
+    // before dispatch so its next viewport notification cannot echo back.
+    split_positions: [Option<(f32, f32)>; 2],
+    pub reading: crate::ui::reading::controls::Reading,
     split_orientation: prev_store::settings::SplitOrientation,
     split_ratio: f32,
     split_drag_start: Option<f32>,
     split_scroll_id: Id,
     split_viewport_bounds: Cell<iced::Rectangle>,
+    split_controls: ui::reading::split::Bounds,
     /// Whether the last drawn bar showed Search as a button with its
     /// drop-down open.
     search_drop_down: Cell<bool>,
     /// Where the page's scroll bar is, and the split pane's, for the Laser
-    /// to leave them to the pointer.
+    /// to leave them to the pointer (wish #151).
     doc_bars: crate::pdf::window::laser::NotedBars,
     split_bars: crate::pdf::window::laser::NotedBars,
     /// Reading-side Notability-style Laser Pointer state (never mutates file).
     pub laser: crate::pdf::window::laser::LaserState,
     open_menu: crate::ui::reading::open_menu::OpenMenuState,
-    split_menu: crate::ui::reading::open_menu::SplitMenuState,
     recent_files: Vec<(String, PathBuf)>,
     escape_handled: bool,
 }
@@ -511,21 +531,24 @@ impl MarkdownWindow {
             selection_pill_enabled: true,
             back: Vec::new(),
             forward: Vec::new(),
-            pending_scroll_y: None,
+            pending_place: None,
             drag_started: false,
             edit: edit::EditState::default(),
             split_active: false,
+            paper: crate::pdf::PaperMode::Original,
+            split_positions: [None; 2],
+            reading: Default::default(),
             split_orientation: prev_store::settings::SplitOrientation::default(),
             split_ratio: 0.5,
             split_drag_start: None,
             split_scroll_id: Id::unique(),
             split_viewport_bounds: Cell::default(),
+            split_controls: Default::default(),
             search_drop_down: Cell::default(),
             doc_bars: Default::default(),
             split_bars: Default::default(),
             laser: crate::pdf::window::laser::LaserState::default(),
             open_menu: crate::ui::reading::open_menu::OpenMenuState::default(),
-            split_menu: crate::ui::reading::open_menu::SplitMenuState::default(),
             recent_files: Vec::new(),
             escape_handled: false,
         };
@@ -550,6 +573,22 @@ impl MarkdownWindow {
 
     pub fn set_pointer_inside(&mut self, _inside: bool) {}
 
+    pub fn position_reference(&mut self, action: ui::reading::split::Reference) -> Task<Message> {
+        if self.edit.active {
+            return Task::none();
+        }
+        let Some(orientation) = action.apply(
+            self.split_active,
+            &mut self.reading,
+            &mut self.split_ratio,
+            self.split_orientation,
+        ) else {
+            return Task::none();
+        };
+        self.split_drag_start = None;
+        self.update(Message::ToggleSplitOrientation(orientation))
+    }
+
     pub fn split_view_active(&self) -> bool {
         self.split_active
     }
@@ -569,10 +608,15 @@ impl MarkdownWindow {
         self.recent_files = recents;
     }
 
-    /// Restores the remembered per-file outline sidebar state.
+    /// Restores the remembered per-file outline sidebar state (Wish #130).
     pub fn restore_outline(&mut self, open: bool) {
         self.chrome.outline = open;
         self.chrome.outline_dirty = false;
+    }
+
+    /// No text, editing state or history goes into a saved session.
+    pub fn session_file(&self) -> Option<(&prev_store::atomic::FileIdentity, bool)> {
+        Some((self.edit.disk_identity.as_ref()?, self.chrome.outline))
     }
 
     pub fn take_outline_change(&mut self) -> Option<bool> {
@@ -587,11 +631,13 @@ impl MarkdownWindow {
         &mut self,
         color: [u8; 3],
         tail: bool,
+        gravity: bool,
         duration: prev_store::settings::LaserTrailDuration,
         size: prev_store::settings::LaserSize,
     ) {
         self.laser.color = color;
         self.laser.tail = tail;
+        self.laser.gravity = gravity;
         self.laser.duration = duration;
         self.laser.size = size;
         if !tail {
@@ -629,6 +675,7 @@ impl MarkdownWindow {
     }
 
     pub fn leave_tab(&mut self) -> Task<Message> {
+        self.set_modifiers(iced::keyboard::Modifiers::empty());
         self.chrome.more = false;
         self.chrome.name = None;
         self.chrome.search = false;
@@ -677,6 +724,21 @@ impl MarkdownWindow {
         crate::share_macos::ShareStatus::default()
     }
 
+    /// Limit keyboard navigation to the save question in this document.
+    pub fn edit_sheet_id(&self) -> Option<&Id> {
+        (self.edit.confirm_show_theirs || self.edit.conflict_sheet || self.edit.pending_leave.is_some())
+            .then_some(&self.edit.sheet_id)
+    }
+
+    /// A conflict can cover a pending close. Dismiss only the front question.
+    pub fn cancel_edit_sheet(&self) -> Message {
+        if self.edit.confirm_show_theirs || self.edit.conflict_sheet {
+            Message::DismissConflict
+        } else {
+            Message::LeaveDecision(LeaveChoice::Cancel)
+        }
+    }
+
     pub fn is_editing(&self) -> bool {
         self.edit.active
     }
@@ -719,49 +781,102 @@ impl MarkdownWindow {
             .map(|(_, _, title)| title.clone())
     }
 
-    pub(super) fn push_history(&mut self) {
-        let file = self
-            .path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("Markdown")
-            .to_owned();
-        let label = match self.current_heading_title() {
-            Some(heading) if !heading.trim().is_empty() => format!("{file} — {heading}"),
-            _ => file,
-        };
-        let entry = HistoryEntry {
-            path: self.path.clone(),
-            label,
-            scroll_y: self.geometry.y,
-        };
-        if self.back.last().is_some_and(|last| {
-            last.path == entry.path && (last.scroll_y - entry.scroll_y).abs() < 4.0
+    fn can_go_back(&self) -> bool {
+        !self.back.is_empty() || self.geometry.y >= 0.5
+    }
+
+    /// Only the same loaded reader can keep a link trip across full screen.
+    /// A local link can replace the file without changing the enclosing tab.
+    pub fn link_place_to_keep(&self) -> Option<u64> {
+        use std::hash::{Hash, Hasher};
+        if self.back.is_empty() && self.forward.is_empty()
+            || self.is_editing()
+            || self.split_active
+            || self.error.is_some()
+        {
+            return None;
+        }
+        let mut identity = std::hash::DefaultHasher::new();
+        self.scroll_id.hash(&mut identity);
+        self.blocks.first()?.hash(&mut identity);
+        self.path.hash(&mut identity);
+        Some(identity.finish())
+    }
+
+    fn remember(stops: &mut Vec<HistoryEntry>, entry: HistoryEntry) {
+        if stops.last().is_some_and(|last| {
+            last.path == entry.path
+                && match (&last.place, &entry.place) {
+                    (ReadingPlace::Measured { y: a, .. }, ReadingPlace::Measured { y: b, .. }) => {
+                        (a - b).abs() < 4.
+                    }
+                    (ReadingPlace::Link(a), ReadingPlace::Link(b)) => a == b,
+                    _ => false,
+                }
         }) {
             return;
         }
-        self.back.push(entry);
-        if self.back.len() > 50 {
-            self.back.remove(0);
+        if stops.len() >= 50 {
+            stops.remove(0);
         }
+        stops.push(entry);
+    }
+
+    pub(super) fn push_history(&mut self) {
+        let entry = self.current_history_entry();
+        Self::remember(&mut self.back, entry);
         self.forward.clear();
     }
 
     fn current_history_entry(&self) -> HistoryEntry {
-        let file = self
-            .path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("Markdown")
-            .to_owned();
-        let label = match self.current_heading_title() {
-            Some(heading) if !heading.trim().is_empty() => format!("{file} — {heading}"),
-            _ => file,
-        };
+        if let Some(place) = &self.pending_place {
+            return HistoryEntry {
+                path: self.path.clone(),
+                heading: match place {
+                    ReadingPlace::Link(section) => section.clone(),
+                    ReadingPlace::Measured { .. } => None,
+                },
+                place: place.clone(),
+            };
+        }
+        let passage = self.rendered_revision().and_then(|revision| {
+            let anchor = self.geometry.anchor();
+            (self.geometry.y > 0. && anchor.block.is_some()).then(|| (revision.clone(), anchor))
+        });
         HistoryEntry {
             path: self.path.clone(),
-            label,
-            scroll_y: self.geometry.y,
+            heading: self.current_heading_title().filter(|title| !title.trim().is_empty()),
+            place: ReadingPlace::Measured {
+                y: self.geometry.y,
+                passage,
+            },
+        }
+    }
+
+    fn rendered_revision(&self) -> Option<&prev_store::atomic::FileIdentity> {
+        // Use the text already rendered. Reading the editor buffer here
+        // would allocate a copy of the entire document on every jump.
+        let revision = self.edit.disk_identity.as_ref()?;
+        (self.source == self.edit.saved_text).then_some(revision)
+    }
+
+    fn return_to_passage(&self, place: ReadingPlace) -> Task<Message> {
+        match place {
+            ReadingPlace::Link(section) => {
+                match section.as_deref().and_then(|s| self.heading_index(s)) {
+                    Some(block) => self.show_linked_heading(block),
+                    None => self.to_y(0.),
+                }
+            }
+            ReadingPlace::Measured { y, passage } => {
+                if let Some((revision, anchor)) = passage
+                    && self.rendered_revision() == Some(&revision)
+                    && !self.blocks.is_empty()
+                {
+                    return self.restore(anchor);
+                }
+                self.to_y(y)
+            }
         }
     }
 
@@ -769,16 +884,16 @@ impl MarkdownWindow {
         self.chrome.history_menu = None;
         self.chrome.context = None;
         if prev_store::paths::canonical(&entry.path) == prev_store::paths::canonical(&self.path) {
-            return self.to_y(entry.scroll_y);
+            return self.return_to_passage(entry.place);
         }
-        self.switch_file(entry.path, Some(entry.scroll_y))
+        self.switch_file(entry.path, entry.place)
     }
 
-    fn switch_file(&mut self, path: PathBuf, scroll_y: Option<f32>) -> Task<Message> {
+    fn switch_file(&mut self, path: PathBuf, place: ReadingPlace) -> Task<Message> {
         self.watching.store(false, Ordering::Relaxed);
         self.watching = Arc::new(AtomicBool::new(true));
         self.path = path.clone();
-        self.pending_scroll_y = scroll_y;
+        self.pending_place = Some(place);
         self.chrome.name = None;
         self.chrome.selection = None;
         self.chrome.hovered_link = None;
@@ -816,12 +931,15 @@ impl MarkdownWindow {
     }
 
     fn execute_history_back(&mut self) -> Task<Message> {
-        let Some(target) = self.back.pop() else {
+        if !self.can_go_back() {
             return Task::none();
-        };
+        }
         let here = self.current_history_entry();
-        self.forward.push(here);
-        self.navigate_to_entry(target)
+        Self::remember(&mut self.forward, here);
+        match self.back.pop() {
+            Some(target) => self.navigate_to_entry(target),
+            None => self.to_y(0.),
+        }
     }
 
     fn execute_history_forward(&mut self) -> Task<Message> {
@@ -829,7 +947,7 @@ impl MarkdownWindow {
             return Task::none();
         };
         let here = self.current_history_entry();
-        self.back.push(here);
+        Self::remember(&mut self.back, here);
         self.navigate_to_entry(target)
     }
 
@@ -867,9 +985,9 @@ impl MarkdownWindow {
                 self.effects.push(Effect::CloseConfirmed);
                 Task::none()
             }
-            edit::PendingLeave::FollowLink(path) => {
+            edit::PendingLeave::FollowLink { path, section } => {
                 self.push_history();
-                self.switch_file(path, Some(0.0))
+                self.switch_file(path, ReadingPlace::Link(section))
             }
             edit::PendingLeave::HistoryBack => self.execute_history_back(),
             edit::PendingLeave::HistoryForward => self.execute_history_forward(),
@@ -918,16 +1036,18 @@ impl MarkdownWindow {
         )
     }
 
-    fn jump_to_anchor(&mut self, fragment: &str) -> Task<Message> {
+    fn heading_index(&self, fragment: &str) -> Option<usize> {
         let wanted = edit::slugify_heading(fragment);
         if wanted.is_empty() {
-            return Task::none();
+            return None;
         }
-        let target = self
-            .headings()
+        self.headings()
             .find(|(_, _, title)| edit::slugify_heading(title) == wanted)
-            .map(|(idx, _, _)| idx);
-        if let Some(idx) = target {
+            .map(|(idx, _, _)| idx)
+    }
+
+    fn jump_to_anchor(&mut self, fragment: &str) -> Task<Message> {
+        if let Some(idx) = self.heading_index(fragment) {
             self.update(Message::JumpTo(idx))
         } else {
             Task::none()
@@ -946,6 +1066,11 @@ impl MarkdownWindow {
         self.chrome.font_draft = None;
         if self.font_size == size {
             return Task::none();
+        }
+        if self.reading.locks.zoom {
+            return self.update(Message::Reading(
+                crate::ui::reading::controls::Control::Blocked,
+            ));
         }
         let anchor = self.geometry.anchor();
         self.font_size = size;
@@ -1018,7 +1143,7 @@ impl MarkdownWindow {
                 let disk_id = file_signature(&self.path);
                 let preserve_unsaved = self.edit.is_dirty() && !self.edit.confirm_show_theirs;
                 if preserve_unsaved {
-                    // File changed on disk while the user has unsaved edits: NEVER overwrite buffer!
+                    // File changed on disk with unsaved edits: NEVER overwrite buffer!
                     self.edit.external_change = true;
                     return Task::none();
                 }
@@ -1044,8 +1169,8 @@ impl MarkdownWindow {
                 // A reload may change images, so load them all again.
                 self.images_requested.clear();
                 let rich_task = self.request_all_rich();
-                let restore = if let Some(y) = self.pending_scroll_y.take() {
-                    self.to_y(y)
+                let restore = if let Some(place) = self.pending_place.take() {
+                    self.return_to_passage(place)
                 } else {
                     self.restore(anchor)
                 };
@@ -1083,7 +1208,7 @@ impl MarkdownWindow {
                     return Task::none();
                 }
                 if self.edit.is_dirty() {
-                    // Do not touch buffer; show banner under edit strip (design spec §4.5).
+                    // Do not touch buffer; show banner under edit strip.
                     if file_signature(&self.path) != self.edit.disk_identity {
                         self.edit.external_change = true;
                     }
@@ -1132,14 +1257,22 @@ impl MarkdownWindow {
                                 "md" | "markdown" | "mdown" | "mkd"
                             )
                         });
-                        if is_md && !self.chrome.command_held {
+                        if is_md && !self.is_command_panning() {
+                            let section = url.split_once('#').map(|(_, s)| s);
+                            if let Some(fragment) = section
+                                && path == self.path
+                            {
+                                return self.jump_to_anchor(fragment);
+                            }
+                            let follow = edit::PendingLeave::FollowLink {
+                                path,
+                                section: section.map(str::to_owned),
+                            };
                             if self.has_unsaved_edits() {
-                                self.edit.pending_leave =
-                                    Some(edit::PendingLeave::FollowLink(path));
+                                self.edit.pending_leave = Some(follow);
                                 return Task::none();
                             }
-                            self.push_history();
-                            return self.switch_file(path, Some(0.0));
+                            return self.perform_pending_leave(follow);
                         }
                         self.effects.push(Effect::OpenPath(path));
                         Task::none()
@@ -1150,7 +1283,8 @@ impl MarkdownWindow {
             }
             Message::Back => {
                 let Some(target) = self.back.last() else {
-                    return Task::none();
+                    // Returning to the beginning stays inside this document.
+                    return self.execute_history_back();
                 };
                 let crosses_file = prev_store::paths::canonical(&target.path)
                     != prev_store::paths::canonical(&self.path);
@@ -1209,6 +1343,9 @@ impl MarkdownWindow {
                 }
                 operation::focus(self.edit.editor_id.clone())
             }
+            // A queued editor event from the previous view can arrive
+            // after the question has appeared, just like a menu shortcut.
+            Message::EditAction(_) if self.edit_sheet_id().is_some() => Task::none(),
             Message::EditAction(action) => {
                 if self.edit.perform(action) && self.edit.pane == edit::EditPane::Split {
                     return self.sync_preview_from_buffer();
@@ -1229,7 +1366,7 @@ impl MarkdownWindow {
                         identity,
                     } => {
                         // The save went through: a failed save's notice,
-                        // still showing, no longer holds.
+                        // still showing, no longer holds (wish 208).
                         if let Some(failed) = self.edit.save_failed_notice.take()
                             && self.notice.as_ref() == Some(&failed)
                         {
@@ -1392,6 +1529,23 @@ impl MarkdownWindow {
                 self.notice = result.err();
                 Task::none()
             }
+            Message::Paper(mode) => {
+                self.paper = mode;
+                Task::none()
+            }
+            Message::LinkScrolling => {
+                if self.split_active && !self.edit.active {
+                    self.reading.linked.enabled ^= true;
+                }
+                Task::none()
+            }
+            Message::SplitScrolled(viewport) => self.follow_split(1, viewport),
+            Message::Reading(control) => {
+                if control.opens_panel() {
+                    self.open_menu.close();
+                }
+                self.reading.update(control).map(Message::Reading)
+            }
             Message::ZoomIn => {
                 self.chrome.context = None;
                 self.set_font(step_size(self.font_size, true))
@@ -1439,8 +1593,6 @@ impl MarkdownWindow {
             | Message::CopySelected
             | Message::PillCopy
             | Message::PillCopiedDone(_)
-            | Message::ShiftHeld(_)
-            | Message::CommandHeld(_)
             | Message::TogglePan
             | Message::SetPanMode(_)
             | Message::PanBy(_, _)
@@ -1465,7 +1617,7 @@ impl MarkdownWindow {
             #[cfg(target_os = "macos")]
             Message::RenameInput(_)
             | Message::Rename
-            | Message::Renamed(_)
+            | Message::Renamed(..)
             | Message::RevealFile => self.update_name(message),
             #[cfg(target_os = "macos")]
             Message::Share => {
@@ -1636,6 +1788,9 @@ impl MarkdownWindow {
                 }
                 self.split_active = !self.split_active;
                 if !self.split_active {
+                    self.reading.linked = Default::default();
+                    self.split_positions = [None; 2];
+                    self.reading.pane = Default::default();
                     self.split_drag_start = None;
                 }
                 Task::none()
@@ -1643,22 +1798,11 @@ impl MarkdownWindow {
             Message::ToggleSplitOrientation(orientation) => {
                 self.chrome.more = false;
                 self.chrome.context = None;
+                self.split_orientation = orientation;
                 if self.edit.active {
-                    if self.edit.pane == edit::EditPane::Split
-                        && self.split_orientation == orientation
-                    {
-                        return self.update(Message::SetEditPane(edit::EditPane::Source));
-                    }
-                    self.split_orientation = orientation;
                     return self.update(Message::SetEditPane(edit::EditPane::Split));
                 }
-                if self.split_active && self.split_orientation == orientation {
-                    self.split_active = false;
-                    self.split_drag_start = None;
-                } else {
-                    self.split_orientation = orientation;
-                    self.split_active = true;
-                }
+                self.split_active = true;
                 Task::none()
             }
             Message::SetSplitOrientation(orientation) => {
@@ -1692,7 +1836,6 @@ impl MarkdownWindow {
             Message::Laser(event) => {
                 self.chrome.more = false;
                 self.open_menu.close();
-                self.split_menu.close();
                 self.chrome.context = None;
                 if self.edit.active
                     && matches!(
@@ -1712,30 +1855,16 @@ impl MarkdownWindow {
                 self.update(*inner)
             }
             Message::OpenMenu(event) => {
-                if !matches!(
-                    event,
-                    crate::ui::reading::open_menu::OpenMenuEvent::LeaveRoot
-                        | crate::ui::reading::open_menu::OpenMenuEvent::LeaveTarget(_)
-                ) {
-                    self.split_menu.close();
+                if event.opens_root() {
+                    self.reading.close_panel();
                 }
                 if let Some(request) = self.open_menu.apply(event) {
                     self.chrome.more = false;
-                    self.split_menu.close();
                     return Task::done(Message::OpenFileRequest(request));
                 }
                 Task::none()
             }
             Message::OpenFileRequest(_) => Task::none(),
-            Message::SplitMenu(event) => {
-                if !matches!(event, crate::ui::reading::open_menu::SplitMenuEvent::Leave) {
-                    self.open_menu.close();
-                }
-                if let Some(orientation) = self.split_menu.apply(event) {
-                    return self.update(Message::ToggleSplitOrientation(orientation));
-                }
-                Task::none()
-            }
         }
     }
 
@@ -1774,9 +1903,14 @@ impl MarkdownWindow {
     }
 
     /// How far down the page is scrolled, for its tab to be shown at the
-    /// same place in another window.
+    /// same place in another window (wish 144).
     pub fn scroll_place(&self) -> f32 {
         self.geometry.y
+    }
+
+    /// Re-measure and restore the top paragraph after a split changes width.
+    pub fn preserve_reading_position(&self) -> Task<Message> {
+        self.restore(self.geometry.anchor())
     }
 
     /// As if the page had been scrolled to `y`; for the app's tests.
@@ -1808,8 +1942,14 @@ impl MarkdownWindow {
         (self.chrome.search, self.chrome.search_focused)
     }
 
+    pub fn set_modifiers(&mut self, modifiers: iced::keyboard::Modifiers) {
+        self.chrome.modifiers = modifiers;
+    }
+
     pub fn is_command_panning(&self) -> bool {
-        self.chrome.command_held
+        // Leave Control-Command (Look Up) and Option-Command shortcuts alone.
+        let keys = self.chrome.modifiers;
+        keys.command() && !keys.control() && !keys.alt()
     }
 
     pub fn has_selection(&self) -> bool {
@@ -1831,6 +1971,9 @@ impl MarkdownWindow {
     }
 
     pub fn shortcut(&mut self, action: Action) -> Option<Task<Message>> {
+        if self.edit_sheet_id().is_some() {
+            return Some(Task::none());
+        }
         let task = match action {
             Action::ZoomIn => self.update(Message::ZoomIn),
             Action::ZoomOut => self.update(Message::ZoomOut),
@@ -1872,6 +2015,12 @@ impl MarkdownWindow {
             Action::RevealInFinder => self.update(Message::RevealFile),
             Action::Tips => self.update(Message::Tips(true)),
             Action::ToggleSplitView => self.update(Message::ToggleSplitView),
+            Action::Paper(mode) => self.update(Message::Paper(mode)),
+            Action::LinkScrolling => self.update(Message::LinkScrolling),
+            Action::Pointer(hand) => self.update(Message::SetPanMode(hand)),
+            Action::ReadingWidth(full) if full != self.full_width => {
+                self.update(Message::ToggleFullWidth)
+            }
             Action::LaserPointer if !self.edit.active => {
                 self.update(Message::Laser(crate::pdf::window::laser::Event::Toggle))
             }
@@ -1938,8 +2087,7 @@ impl MarkdownWindow {
             || self.chrome.name.is_some()
             || self.chrome.context.is_some()
             || self.chrome.history_menu.is_some()
-            || self.edit.conflict_sheet
-            || self.edit.pending_leave.is_some()
+            || self.edit_sheet_id().is_some()
             || self.chrome.tips
             || self.export_open()
     }
@@ -1955,16 +2103,26 @@ impl MarkdownWindow {
         strip: Option<Element<'a, Message>>,
         width: f32,
     ) -> Element<'a, Message> {
+        self.view_with_companion(theme, side, strip, width, None)
+    }
+
+    pub fn view_with_companion<'a>(
+        &'a self,
+        theme: &Theme,
+        side: Option<Element<'a, Message>>,
+        strip: Option<Element<'a, Message>>,
+        width: f32,
+        companion: Option<ui::reading::split::Companion<'a>>,
+    ) -> Element<'a, Message> {
         let overlay_open = self.laser.options_open
             || self.chrome.more
             || self.chrome.name.is_some()
             || self.chrome.context.is_some()
             || self.chrome.history_menu.is_some()
-            || self.edit.conflict_sheet
-            || self.edit.pending_leave.is_some()
+            || self.edit_sheet_id().is_some()
             || self.chrome.tips;
         component::with_tooltips_suppressed(overlay_open, || {
-            self.view_with_inner(theme, side, strip, width)
+            self.view_with_inner(theme, side, strip, width, companion)
         })
     }
 
@@ -1974,6 +2132,7 @@ impl MarkdownWindow {
         side: Option<Element<'a, Message>>,
         strip: Option<Element<'a, Message>>,
         width: f32,
+        companion: Option<ui::reading::split::Companion<'a>>,
     ) -> Element<'a, Message> {
         let inspector_width = self.inspector_width.value.min(width * 0.55);
         let body_width = if self.inspector {
@@ -1981,6 +2140,13 @@ impl MarkdownWindow {
         } else {
             width
         };
+        // The alternate paper is scoped to the reading panes. Keep chrome,
+        // the source editor, exported pictures and print on the app theme.
+        *self.theme.borrow_mut() = Some(theme.clone());
+        let paper_theme = (self.paper != crate::pdf::PaperMode::Original).then(|| {
+            ui::scheme::theme("Reading".into(), ui::Scheme::of(theme).primary, true, true)
+        });
+        let page_theme = paper_theme.as_ref().unwrap_or(theme);
         let reading_body: Element<'_, Message> = match &self.error {
             Some(error) => container(component::empty_state(
                 Icon::Error,
@@ -1992,70 +2158,49 @@ impl MarkdownWindow {
             .style(bar::paper)
             .into(),
             None if self.split_active => {
-                let first_w = (self.split_ratio.clamp(0.25, 0.75) * 1000.0).round() as u16;
-                let second_w = 1000u16.saturating_sub(first_w).max(1);
-                let content_w = self.reading_page_width(body_width);
-                let split_pane: Element<'_, Message> = match self.split_orientation {
-                    prev_store::settings::SplitOrientation::Vertical => {
-                        let primary_w = (content_w * self.split_ratio).max(220.0);
-                        let secondary_w = (content_w * (1.0 - self.split_ratio)).max(220.0);
-                        let divider = iced::widget::stack![
-                            container(
-                                container(iced::widget::space()).width(1).height(Fill).style(|t| {
-                                    container::Style::default().background(bar::hairline(t))
-                                }),
-                            )
-                            .width(ui::resize::HANDLE_WIDTH)
-                            .height(Fill)
-                            .center_x(ui::resize::HANDLE_WIDTH),
-                            ui::resize::handle(Message::SplitResized),
-                        ]
-                        .width(ui::resize::HANDLE_WIDTH)
-                        .height(Fill);
-                        iced::widget::row![
-                            container(self.document(theme, primary_w))
-                                .width(iced::Length::FillPortion(first_w))
-                                .height(Fill),
-                            divider,
-                            container(self.split_document(theme, secondary_w))
-                                .width(iced::Length::FillPortion(second_w))
-                                .height(Fill),
-                        ]
-                        .width(Fill)
-                        .height(Fill)
-                        .into()
-                    }
-                    prev_store::settings::SplitOrientation::Horizontal => {
-                        let divider = iced::widget::stack![
-                            container(
-                                container(iced::widget::space()).width(Fill).height(1).style(|t| {
-                                    container::Style::default().background(bar::hairline(t))
-                                }),
-                            )
-                            .width(Fill)
-                            .height(ui::resize::HANDLE_WIDTH)
-                            .center_y(ui::resize::HANDLE_WIDTH),
-                            ui::resize::handle(Message::SplitResized).height(),
-                        ]
-                        .width(Fill)
-                        .height(ui::resize::HANDLE_WIDTH);
-                        iced::widget::column![
-                            container(self.document(theme, content_w))
-                                .width(Fill)
-                                .height(iced::Length::FillPortion(first_w)),
-                            divider,
-                            container(self.split_document(theme, content_w))
-                                .width(Fill)
-                                .height(iced::Length::FillPortion(second_w)),
-                        ]
-                        .width(Fill)
-                        .height(Fill)
-                        .into()
-                    }
-                };
+                let width = self.reading_page_width(body_width);
+                let (primary, secondary) =
+                    if self.split_orientation == prev_store::settings::SplitOrientation::Vertical {
+                        let usable = (width - ui::resize::HANDLE_WIDTH).max(0.);
+                        self.reading.pane.order(
+                            (usable * self.split_ratio).max(220.),
+                            (usable * (1. - self.split_ratio)).max(220.),
+                        )
+                    } else {
+                        (width, width)
+                    };
+                let split_pane = self.split_controls.view(
+                    self.document(page_theme, primary),
+                    self.split_document(page_theme, secondary),
+                    self.reading.pane,
+                    self.split_orientation,
+                    self.split_ratio,
+                    Message::SplitResized,
+                    Message::ToggleSplitView,
+                );
                 ui::probe::probe(split_pane, &self.split_viewport_bounds).into()
             }
-            None => self.document(theme, body_width),
+            None => self.document(page_theme, companion.as_ref().map_or(body_width, |c| c.primary_width(body_width))),
+        };
+        #[cfg(target_os = "macos")]
+        let reading_body: Element<'_, Message> = ui::bound::Bound::new((), reading_body)
+            .observe(move |event, cursor, bounds| {
+                // AppKit emits a synthetic Command-wheel only where pinch is
+                // armed. Route a locked pinch to the notice, even over Laser.
+                if matches!(
+                    event,
+                    iced::Event::Mouse(iced::mouse::Event::CursorMoved { .. })
+                ) {
+                    winit::platform::pinch::set_zooms(
+                        self.reading.locks.zoom && cursor.is_over(bounds),
+                    );
+                }
+                None
+            })
+            .into();
+        let reading_body: Element<'_, Message> = match paper_theme {
+            Some(theme) => iced::widget::themer(Some(theme), reading_body).into(),
+            None => reading_body,
         };
         let laser_paused = self.laser.options_open
             || self.chrome.more
@@ -2072,16 +2217,33 @@ impl MarkdownWindow {
             };
             let stacked: Element<'_, Message> = iced::widget::stack![
                 reading_body,
-                crate::pdf::window::laser::overlay(&self.laser, laser_paused, bars.clone())
+                crate::pdf::window::laser::overlay_with_pinch_zoom(
+                    &self.laser,
+                    laser_paused,
+                    self.reading.locks.zoom,
+                    bars.clone(),
+                    self.split_active.then_some(&self.split_controls),
+                )
                     .map(Message::Laser),
             ]
             .width(Fill)
             .height(Fill)
             .into();
             let bars = if laser_paused { Vec::new() } else { bars };
-            crate::pdf::window::laser::veil(stacked, !laser_paused, bars, &self.laser)
+            crate::pdf::window::laser::veil(
+                stacked,
+                !laser_paused,
+                bars,
+                &self.laser,
+                self.split_active.then_some(&self.split_controls),
+            )
         } else {
             reading_body
+        };
+        let reading_body = iced::widget::stack![reading_body, self.reading.badge(Message::Reading)];
+        let reading_body = match companion {
+            Some(c) => c.view(reading_body.into(), Message::Side),
+            None => reading_body.into(),
         };
         let body = self.with_outline(reading_body, body_width);
         let bar = self.toolbar(width, strip.is_some());
@@ -2540,8 +2702,72 @@ impl MarkdownWindow {
         }
     }
 
+    fn page_style(&self, theme: &Theme) -> container::Style {
+        if self.paper == crate::pdf::PaperMode::Original {
+            return bar::reading_page(theme).color(reading_text(theme));
+        }
+        let [r, g, b, _] = self.paper.page();
+        container::Style::default()
+            .background(iced::Color::from_rgb8(r, g, b))
+            .color(reading_text(theme))
+    }
+
+    fn follow_split(&mut self, source: usize, viewport: scrollable::Viewport) -> Task<Message> {
+        if !self.split_active || self.edit.active {
+            return Task::none();
+        }
+        let y = viewport.absolute_offset().y;
+        let extent = (viewport.content_bounds().height - viewport.bounds().height).max(0.);
+        let Some((before, old_extent)) = self.split_positions[source].replace((y, extent)) else {
+            return Task::none();
+        };
+        let other = 1 - source;
+        let Some((offset, travel)) = self.split_positions[other] else {
+            return Task::none();
+        };
+        if !self.reading.linked.enabled
+            || self.reading.locks.vertical
+            || extent != old_extent
+            || extent <= 0.
+        {
+            return Task::none();
+        }
+        let scale = match self.reading.mode {
+            prev_store::settings::LinkedScrollMode::EqualDistance => 1.,
+            prev_store::settings::LinkedScrollMode::MatchPagePosition => travel / extent,
+        };
+        let side = if source == 0 {
+            self.reading.pane
+        } else {
+            self.reading.pane.other()
+        };
+        let target =
+            (offset + (y - before) * scale * self.reading.linked.ratio(side)).clamp(0., travel);
+        if (target - offset).abs() < 0.001 {
+            return Task::none();
+        }
+        self.split_positions[other] = Some((target, travel));
+        let id = if other == 0 {
+            &self.scroll_id
+        } else {
+            &self.split_scroll_id
+        };
+        operation::scroll_to(id.clone(), scrollable::AbsoluteOffset { x: 0., y: target })
+    }
+
+    pub fn comparison_canvas(&self, theme: &Theme, width: f32) -> Element<'_, Message> {
+        if let Some(error) = &self.error {
+            return container(text(error.as_str())).center(Fill).into();
+        }
+        if self.paper == crate::pdf::PaperMode::Original {
+            return self.document(theme, width);
+        }
+        let paper = ui::scheme::theme("Reading".into(), ui::Scheme::of(theme).primary, true, true);
+        let page = self.document(&paper, width);
+        iced::widget::themer(Some(paper), page).into()
+    }
+
     fn document(&self, theme: &Theme, viewport_width: f32) -> Element<'_, Message> {
-        *self.theme.borrow_mut() = Some(theme.clone());
         let zoom = self.zoom();
         let side = if viewport_width < 600. { 24. } else { 40. };
         let available = (self.reading_page_width(viewport_width) - 2. * side).max(160.);
@@ -2564,16 +2790,35 @@ impl MarkdownWindow {
             });
         #[cfg(target_os = "macos")]
         let scroll_view: Element<'_, Message> = crate::pdf::window::reading_scroll::decorate(
-            crate::pdf::window::reading_scroll::page(container(page).center_x(Fill))
-                .id(self.scroll_id.clone())
-                .on_scroll(Message::Scrolled)
-                .width(Fill)
-                .height(Fill),
+            crate::ui::renew::Carried::new(
+                self.reading
+                    .configure(
+                        crate::pdf::window::reading_scroll::page(container(page).center_x(Fill)),
+                        Message::Reading,
+                    )
+                    .id(self.scroll_id.clone())
+                    .initial_offset(scrollable::AbsoluteOffset {
+                        x: 0.,
+                        y: self.geometry.y,
+                    })
+                    .on_scroll(Message::Scrolled)
+                    .width(Fill)
+                    .height(Fill),
+            ),
             crate::pdf::window::reading_scroll::Kind::Page,
         );
         #[cfg(not(target_os = "macos"))]
-        let scroll_view: Element<'_, Message> = component::scroll(container(page).center_x(Fill))
+        let scroll_view: Element<'_, Message> = self
+            .reading
+            .configure(
+                component::scroll(container(page).center_x(Fill)),
+                Message::Reading,
+            )
             .id(self.scroll_id.clone())
+            .initial_offset(scrollable::AbsoluteOffset {
+                x: 0.,
+                y: self.geometry.y,
+            })
             .on_scroll(Message::Scrolled)
             .width(Fill)
             .height(Fill)
@@ -2586,10 +2831,10 @@ impl MarkdownWindow {
         let article = container(links::pan_surface(
             scroll_view,
             self.chrome.pan_mode,
-            self.chrome.command_held,
+            self.is_command_panning(),
             Message::PanBy,
         ))
-        .style(|t| bar::reading_page(t).color(reading_text(t)));
+        .style(move |t| self.page_style(t));
         let base = self.with_context(article.into());
         // Always keep a stable Stack root so showing/hiding the selection pill
         // never replaces the root widget type or resets Rich text drag state.
@@ -2618,15 +2863,36 @@ impl MarkdownWindow {
         });
         #[cfg(target_os = "macos")]
         let split_scroll: Element<'_, Message> = crate::pdf::window::reading_scroll::decorate(
-            crate::pdf::window::reading_scroll::page(container(page).center_x(Fill))
+            self.reading
+                .reference()
+                .configure(
+                    crate::pdf::window::reading_scroll::page(container(page).center_x(Fill)),
+                    Message::Reading,
+                )
                 .id(self.split_scroll_id.clone())
+                .initial_offset(scrollable::AbsoluteOffset {
+                    x: 0.,
+                    y: self.split_positions[1].map_or(0., |p| p.0),
+                })
+                .on_scroll(Message::SplitScrolled)
                 .width(Fill)
                 .height(Fill),
             crate::pdf::window::reading_scroll::Kind::Page,
         );
         #[cfg(not(target_os = "macos"))]
-        let split_scroll: Element<'_, Message> = component::scroll(container(page).center_x(Fill))
+        let split_scroll: Element<'_, Message> = self
+            .reading
+            .reference()
+            .configure(
+                component::scroll(container(page).center_x(Fill)),
+                Message::Reading,
+            )
             .id(self.split_scroll_id.clone())
+            .initial_offset(scrollable::AbsoluteOffset {
+                x: 0.,
+                y: self.split_positions[1].map_or(0., |p| p.0),
+            })
+            .on_scroll(Message::SplitScrolled)
             .width(Fill)
             .height(Fill)
             .into();
@@ -2638,95 +2904,8 @@ impl MarkdownWindow {
         let article = container(split_scroll)
             .width(Fill)
             .height(Fill)
-            .style(|t| bar::reading_page(t).color(reading_text(t)));
-        let next = self.split_orientation.toggled();
-        let (flip_symbol, flip_tip) = match self.split_orientation {
-            prev_store::settings::SplitOrientation::Vertical => (
-                "rectangle.split.1x2",
-                "Switch to Top & Bottom Split",
-            ),
-            prev_store::settings::SplitOrientation::Horizontal => (
-                "rectangle.split.2x1",
-                "Switch to Side by Side Split",
-            ),
-        };
-        let flip_btn = bar::hover(
-            iced::widget::button(
-                container(bar::sf_symbol(
-                    flip_symbol,
-                    Icon::TwoPager,
-                    11.5,
-                    13,
-                    false,
-                    bar::SymbolTint::Ink,
-                ))
-                .width(20)
-                .height(20)
-                .center_x(20)
-                .center_y(20),
-            )
-            .padding(0)
-            .style(|t, status| bar::menu_row_style(t, status, false))
-            .on_press(Message::SetSplitOrientation(next)),
-            flip_tip.to_owned(),
-        );
-        let close_btn = bar::hover(
-            iced::widget::button(
-                container(ui::icon::icon(Icon::Close, 13))
-                    .width(20)
-                    .height(20)
-                    .center_x(20)
-                    .center_y(20),
-            )
-            .padding(0)
-            .style(|t, status| bar::menu_row_style(t, status, false))
-            .on_press(Message::ToggleSplitView),
-            "Close Split View".to_owned(),
-        );
-        let badge = container(
-            iced::widget::row![
-                flip_btn,
-                text("Reference")
-                    .size(11.5)
-                    .wrapping(text::Wrapping::None)
-                    .style(|t| text::Style {
-                        color: Some(bar::ink(t)),
-                    }),
-                close_btn,
-            ]
-            .spacing(4)
-            .align_y(iced::Center),
-        )
-        .padding(Padding {
-            top: 3.0,
-            right: 4.0,
-            bottom: 3.0,
-            left: 5.0,
-        })
-        .style(|t| {
-            container::Style::default()
-                .background(bar::paper(t).background.unwrap_or(iced::Color::WHITE.into()))
-                .border(
-                    iced::border::rounded(14)
-                        .width(1.0)
-                        .color(bar::hairline(t)),
-                )
-        });
-        let overlay = container(badge)
-            .width(Fill)
-            .height(Fill)
-            .padding(Padding {
-                top: 10.0,
-                right: 16.0,
-                bottom: 10.0,
-                left: 10.0,
-            })
-            .align_x(iced::Right)
-            .align_y(iced::Top);
-        iced::widget::stack![article, overlay]
-            .width(Fill)
-            .height(Fill)
-            .into()
+            .style(move |t| self.page_style(t));
+        article.into()
     }
 
     fn inspector_view(&self) -> Element<'_, Message> {
@@ -3009,6 +3188,12 @@ impl<'a> Viewer<'a> {
         bar::hover(btn, crate::fl!("reading-copy"))
     }
 
+    fn next_text_block(&self) -> usize {
+        let block = self.text_index.get();
+        self.text_index.set(block + 1);
+        block
+    }
+
     fn mermaid_block(
         &self,
         settings: markdown::Settings,
@@ -3016,6 +3201,9 @@ impl<'a> Viewer<'a> {
         index: usize,
     ) -> Element<'a, Message> {
         use iced::widget::{button, mouse_area, row, space, stack};
+        // Reserve a slot even while drawing, and while showing the source.
+        // Later paragraphs must keep their identity as the diagram loads.
+        let block = self.next_text_block();
         let showing_source = self.interactive && self.rich_show_source.contains(&index);
         let mut is_current = false;
         let card: Element<'a, Message> = if showing_source {
@@ -3025,61 +3213,37 @@ impl<'a> Viewer<'a> {
             is_current = current;
             let key = rich::RichKey::mermaid(code, self.dark);
             match self.lookup_rich(&key) {
-                Some(rich::RichOutput::Ready { picture, height }) => {
+                Some(rich::RichOutput::Ready { picture, height, labels }) => {
                     let avail = (self.table_width - 40.0).max(160.0);
                     let natural_w = picture.width * self.zoom;
                     let natural_h = height * self.zoom;
-                    let body: Element<'a, Message> = if !self.interactive {
-                        let draw_w = natural_w.min(avail);
-                        let draw_h = natural_h * (draw_w / natural_w.max(1.0));
-                        container(
-                            image(picture.handle.clone())
-                                .width(draw_w)
-                                .height(draw_h)
-                                .content_fit(iced::ContentFit::Contain),
-                        )
-                        .id(PICTURE)
-                        .center_x(Fill)
-                        .into()
-                    } else if natural_w <= avail {
-                        container(
-                            image(picture.handle.clone())
-                                .width(natural_w)
-                                .height(natural_h)
-                                .content_fit(iced::ContentFit::Contain),
-                        )
-                        .id(PICTURE)
-                        .center_x(Fill)
-                        .into()
-                    } else if natural_w * 0.75 <= avail {
-                        let draw_w = avail;
-                        let draw_h = natural_h * (draw_w / natural_w.max(1.0));
-                        container(
-                            image(picture.handle.clone())
-                                .width(draw_w)
-                                .height(draw_h)
-                                .content_fit(iced::ContentFit::Contain),
-                        )
-                        .id(PICTURE)
-                        .center_x(Fill)
-                        .into()
+                    let scroll = self.interactive && natural_w * 0.75 > avail;
+                    let (w, h) = if scroll {
+                        (natural_w * 0.75, natural_h * 0.75)
                     } else {
-                        let draw_w = natural_w * 0.75;
-                        let draw_h = natural_h * 0.75;
-                        scrollable(
-                            container(
-                                image(picture.handle.clone())
-                                    .width(draw_w)
-                                    .height(draw_h)
-                                    .content_fit(iced::ContentFit::Contain),
-                            )
-                            .id(PICTURE),
-                        )
-                        .direction(scrollable::Direction::Horizontal(
-                            scrollable::Scrollbar::default().width(6).scroller_width(6),
-                        ))
-                        .width(Fill)
-                        .into()
+                        let width = natural_w.min(avail);
+                        (width, natural_h * (width / natural_w.max(1.0)))
+                    };
+                    let mut content: Element<'a, Message> = image(picture.handle.clone())
+                        .width(w)
+                        .height(h)
+                        .content_fit(iced::ContentFit::Contain)
+                        .into();
+                    if self.interactive && let Some(labels) = labels {
+                        content = diagram::selectable(
+                            content, labels, block, self.selected, picture.handle.id(),
+                        );
+                    }
+                    let diagram = container(content).id(PICTURE);
+                    let body: Element<'a, Message> = if scroll {
+                        scrollable(diagram)
+                            .direction(scrollable::Direction::Horizontal(
+                                scrollable::Scrollbar::default().width(6).scroller_width(6),
+                            ))
+                            .width(Fill)
+                            .into()
+                    } else {
+                        diagram.center_x(Fill).into()
                     };
                     container(body)
                         .width(Fill)
@@ -3205,7 +3369,7 @@ impl<'a> Viewer<'a> {
         let (has_match, current) = self.finder.count_block(source);
         let key = rich::RichKey::math(source, self.dark, self.font_size);
         let content: Element<'a, Message> = match self.lookup_rich(&key) {
-            Some(rich::RichOutput::Ready { picture, height }) => {
+            Some(rich::RichOutput::Ready { picture, height, .. }) => {
                 let avail = self.table_width.max(160.0);
                 let inner: Element<'a, Message> = if !self.interactive && picture.width > avail {
                     let draw_w = avail;
@@ -3321,9 +3485,10 @@ impl<'a> Viewer<'a> {
         weight: Option<iced::font::Weight>,
     ) -> Element<'b, Message> {
         let (mut spans, current) = self.finder.mark(spans);
-        let block = self.text_index.get();
-        self.text_index.set(block + 1);
+        let block = self.next_text_block();
+        let mut has_links = false;
         for span in &mut spans {
+            has_links |= span.link.is_some();
             if self.finder.current_highlight(span) {
                 span.color = Some(self.match_ink);
             } else if span.color.is_none() {
@@ -3382,8 +3547,16 @@ impl<'a> Viewer<'a> {
             text
         };
         let text = links::pointing(text);
-        let text = if let Some((_, url)) = hovered {
-            link_hover_tooltip(text, url)
+        let text = if self.interactive && has_links {
+            // Keep the text at the same place in the widget tree. A hover can
+            // arrive with mouse-down; wrapping the text then loses the press
+            // before mouse-up. The passive hint never handles the click.
+            let layer = iced::widget::stack![text];
+            match hovered {
+                Some((_, url)) => layer.push(link_hover_tooltip(url)),
+                None => layer,
+            }
+            .into()
         } else {
             text
         };
@@ -3669,11 +3842,11 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer<'a> {
     }
 }
 
-/// Subtle non-invasive hover tooltip for Markdown links (design spec §4.4):
+/// Subtle non-invasive hover tooltip for Markdown links:
 /// external links (`http://`, `https://`, `mailto:`) show a tiny 9 pt `↗` arrow
 /// in `primary` inside the overlay tooltip (zero text reflow!) + clean domain +
-/// middle-truncated monospace path; internal links show a concise 1-line hint.
-fn link_hover_tooltip<'a>(content: Element<'a, Message>, url: &str) -> Element<'a, Message> {
+/// middle-truncated monospace path. Long local names wrap inside the card.
+fn link_hover_tooltip<'a>(url: &str) -> Element<'a, Message> {
     use iced::widget::{column, container, row, text, tooltip};
 
     let lower = url.to_ascii_lowercase();
@@ -3753,16 +3926,22 @@ fn link_hover_tooltip<'a>(content: Element<'a, Message>, url: &str) -> Element<'
                     .unwrap_or(url);
                 crate::fl!("link-open-file", file = file)
             };
-            container(text(hint).size(11.5).style(|t| text::Style {
-                color: Some(bar::title(t)),
-            }))
+            container(
+                text(hint)
+                    .size(11.5)
+                    .wrapping(text::Wrapping::WordOrGlyph)
+                    .style(|t| text::Style {
+                        color: Some(bar::title(t)),
+                    }),
+            )
             .max_width(320)
             .padding([6, 10])
             .style(bar::menu_surface)
             .into()
         };
 
-    tooltip(content, card, tooltip::Position::FollowCursor)
+    let target = iced::widget::space().width(Fill).height(Fill);
+    tooltip(target, card, tooltip::Position::FollowCursor)
         .gap(8)
         .delay(Duration::from_millis(450))
         .into()

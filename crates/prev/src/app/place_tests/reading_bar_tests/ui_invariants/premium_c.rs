@@ -203,7 +203,7 @@ fn ui_invariant_settings_share_button_and_light_only_tone() {
 fn ui_invariant_agent_switches_are_disabled_while_outside_control_is_off() {
     let mut start = start_app(960., false);
     start.prev.windows.get_mut(&start.id).unwrap().settings_open = true;
-    start.prev.settings_tab = settings_view::SettingsTab::Agents;
+    start.prev.settings_tab = settings_view::SettingsTab::AssistantAgents;
     start.prev.settings.outside_control = false;
     start.settle(vec![]);
     let reading = prev::fl!("settings-ask-reading");

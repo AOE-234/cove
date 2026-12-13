@@ -1,11 +1,10 @@
-//! A whole Cove window, dragged by its top bar, or a tab pulled
+//! Wish 172: a whole Cove window, dragged by its top bar, or a tab pulled
 //! out of one, dropped onto another Cove PDF window's pages as a file from
 //! Finder is: the same cards come up (Add to This PDF, Open in New Tab, and
 //! the left edge or Pages sidebar to go in between pages), and letting go
 //! on one does what it says.
 //!
-//! As Safari
-//! and Finder join windows' tabs:
+//! Joining windows follows the tab behaviour in Safari and Finder.
 //!
 //! - Nothing waits. Over another window's tab bar a gap opens at once where
 //!   the tabs will land, the dragged window turning into its tab there;
@@ -13,7 +12,8 @@
 //!   or drawing window's page one Open in New Tab card does.
 //! - Any window joins, whatever its tabs: all of them come along, in
 //!   order, the one it showed still shown.
-//! - Nothing lands by accident. Letting go does something only on what the
+//! - A visible Pages gap is an immediate copy destination.
+//!   Everywhere else, letting go does something only on what the
 //!   pointer has settled on: the tab bar for a moment (`SETTLE_ROW`, its
 //!   tab firming from faint to solid), a card by resting on it a little
 //!   longer (`SETTLE_CARD` within `STILL`, the card filling with the accent
@@ -44,7 +44,8 @@ pub(super) const SETTLE_ROW: Duration = Duration::from_millis(150);
 /// How long the pointer stays on a card (or a gap among the pages) before
 /// letting go there does what it says: the card fills with the accent
 /// meanwhile, and is lit once it would.
-pub(super) const SETTLE_CARD: Duration = Duration::from_millis(300);
+pub(super) const SETTLE_CARD: Duration = Duration::from_millis(240);
+pub(super) const SETTLE_OPEN: Duration = Duration::from_millis(160);
 /// How far the pointer may wander while resting on a card: a window
 /// carried slowly across one never counts as resting there.
 const STILL: f32 = 6.0;
@@ -75,9 +76,13 @@ pub(super) enum Origin {
 /// What the pointer is over, in the window `target`'s own coordinates.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Over {
+    #[cfg(target_os = "macos")]
+    Edge(window::Id, paired::Edge),
+    #[cfg(target_os = "macos")]
+    Vacant(paired::Ticket),
     /// A PDF's pages.
     Pages(window::Id, Point),
-    /// A Markdown, photo or drawing window's page.
+    /// A Markdown, photo or drawing window's page (wish 186).
     Join(window::Id, Point),
     /// A tab bar.
     Row(window::Id, Point),
@@ -86,6 +91,10 @@ pub(super) enum Over {
 impl Over {
     fn target(self) -> window::Id {
         match self {
+            #[cfg(target_os = "macos")]
+            Over::Vacant(ticket) => ticket.window,
+            #[cfg(target_os = "macos")]
+            Over::Edge(id, _) => id,
             Over::Pages(id, _) | Over::Join(id, _) | Over::Row(id, _) => id,
         }
     }
@@ -94,6 +103,10 @@ impl Over {
 /// What letting go would choose, once the pointer has settled on it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Spot {
+    #[cfg(target_os = "macos")]
+    Edge(window::Id, paired::Edge),
+    #[cfg(target_os = "macos")]
+    Vacant(paired::Ticket),
     Row(window::Id),
     Card(window::Id, DropTarget),
     Join(window::Id),
@@ -104,7 +117,11 @@ impl Spot {
     pub(super) fn settle(self) -> Duration {
         match self {
             Spot::Row(_) => SETTLE_ROW,
-            Spot::Card(..) | Spot::Join(_) => SETTLE_CARD,
+            #[cfg(target_os = "macos")]
+            Spot::Vacant(_) | Spot::Edge(..) => SETTLE_OPEN,
+            Spot::Join(_) | Spot::Card(_, DropTarget::OpenInNewTab) => SETTLE_OPEN,
+            Spot::Card(_, DropTarget::PagesGap(_)) => Duration::ZERO,
+            Spot::Card(..) => SETTLE_CARD,
         }
     }
 
@@ -112,7 +129,7 @@ impl Spot {
     /// cards add pages or take the window in, so passing slowly over one is
     /// not a choice; the tab bar follows the pointer, as Safari's does.
     fn needs_rest(self) -> bool {
-        !matches!(self, Spot::Row(_))
+        !matches!(self, Spot::Row(_) | Spot::Card(_, DropTarget::PagesGap(_)))
     }
 }
 
@@ -127,7 +144,7 @@ pub(super) enum Offer {
 }
 
 /// The Open in New Tab card over a Markdown, photo or drawing window's page
-///, as the app draws it.
+/// (wish 186), as the app draws it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct JoinCard {
     pub window: window::Id,
@@ -168,17 +185,17 @@ pub(crate) struct WindowDrop {
     /// A picture of it was asked for, to fly into a tab bar.
     pub pictured: bool,
     /// This drag, among all drags: a picture taken for an earlier one,
-    /// arriving late, is not this one's.
+    /// arriving late, is not this one's (wish 191).
     pub serial: u64,
     /// The windows this drag has shown anything in, and the dragged one:
-    /// only these are redrawn with each of its frames.
+    /// only these are redrawn with each of its frames (wish 191).
     pub touched: std::collections::BTreeSet<window::Id>,
     /// Frames in a row a carried tab's button has read up with no
-    /// let-go from its tab row.
+    /// let-go from its tab row (wish 204).
     pub up_frames: u8,
 }
 
-/// The next drag's number.
+/// The next drag's number (wish 191).
 fn next_serial() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -280,13 +297,30 @@ impl Prev {
                 true
             }
         };
-        // Over a tab row the tab joins it: no cards.
+        // Over a tab row the tab joins it (wish 164): no cards.
         let disarm = if row { self.disarm() } else { Task::none() };
+        // A fast tab drag can cross the sidebar and finish before the
+        // next timer event. Resolve a visible destination on the move.
+        let mut tasks = vec![disarm];
         if start {
-            Task::batch([disarm, tick()])
-        } else {
-            disarm
+            tasks.push(tick());
         }
+        if !row
+            && let Some(drop) = &self.window_drop
+            && !drop.cancelled
+            && let Some(over @ Over::Pages(target, local)) = self.drop_over(drop, screen)
+            && self
+                .pdf_shown_in(target)
+                .is_some_and(|pdf| pdf.drops_on_pages(local.x, local.y))
+            && self.cards_for(drop).is_some_and(|cards| cards.add)
+        {
+            if drop.armed != Some(target) {
+                tasks.push(self.disarm());
+                self.arm(over);
+            }
+            tasks.push(self.show_drop(over, 1.));
+        }
+        Task::batch(tasks)
     }
 
     /// The window drag looks at the pointer again.
@@ -314,7 +348,7 @@ impl Prev {
                 pointer_now().unwrap_or(drop.pointer)
             }
             // Its row says where it is carried, and when it is let go or
-            // taken back. A let-go its row never hears
+            // taken back (wish 164). Wish 204: a let-go its row never hears
             // (the Mac can hand a release elsewhere) would leave the tab and
             // its picture hanging under a still pointer; with the button up
             // two frames running and no let-go, it lands where the pointer
@@ -334,7 +368,7 @@ impl Prev {
                 drop.pointer
             }
         };
-        // The picture following a carried tab fades on smoothly.
+        // The picture following a carried tab fades on smoothly (wish 186).
         #[cfg(target_os = "macos")]
         prev::drag_preview_macos::step_preview();
         let now = Instant::now();
@@ -358,7 +392,11 @@ impl Prev {
             drop.rest = pointer;
         }
         let settle = drop.spot.map_or(0.0, |(spot, since)| {
-            now.saturating_duration_since(since).as_secs_f32() / spot.settle().as_secs_f32()
+            if spot.settle().is_zero() {
+                1.
+            } else {
+                now.saturating_duration_since(since).as_secs_f32() / spot.settle().as_secs_f32()
+            }
         });
         drop.chosen = settle >= 1.0;
         let armed = drop.armed;
@@ -379,7 +417,7 @@ impl Prev {
             tasks.push(self.show_drop(over, settle.min(1.0)));
         }
         tasks.push(self.fade_dragged());
-        // The picture to fly into a tab bar is taken as soon as
+        // Wish 191: the picture to fly into a tab bar is taken as soon as
         // the dragged window overlaps another Cove window, before any tab
         // bar is reached, so its taking never holds up a frame there.
         if let Some(drop) = self.window_drop.clone()
@@ -390,7 +428,7 @@ impl Prev {
             tasks.push(self.take_picture(&drop));
         }
         // Only the dragged window and the windows this drag showed anything
-        // in are redrawn with this frame, not every Cove window.
+        // in are redrawn with this frame, not every Cove window (wish 191).
         let card = self.join_card.map(|card| card.window);
         if let Some(drop) = self.window_drop.as_mut() {
             drop.touched.insert(drop.source);
@@ -419,7 +457,7 @@ impl Prev {
         })
     }
 
-    /// The tab carried by drag `self.window_drop`, whose let-go
+    /// Wish 204: the tab carried by drag `self.window_drop`, whose let-go
     /// its row never heard, lands where the pointer is now.
     fn tab_let_go_unheard(&mut self) -> Task<Message> {
         let Some(drop) = self.window_drop.clone() else {
@@ -447,7 +485,15 @@ impl Prev {
             // The window under the dragged one.
             Origin::TopBar { .. } => self.window_beneath(pointer, drop.source)?,
             Origin::Tab => match self.window_under(pointer, drop.source, source.kind) {
-                Under::Takes(..) | Under::Own | Under::Busy => return None,
+                Under::Own => {
+                    let corner = source.position?;
+                    let local = pointer - iced::Vector::new(corner.x, corner.y);
+                    if !self.own_thumbnail_target(drop.source, drop.doc, local) {
+                        return None;
+                    }
+                    (drop.source, local)
+                }
+                Under::Takes(..) | Under::Busy => return None,
                 Under::Nothing => self.window_beneath(pointer, drop.source)?,
             },
         };
@@ -455,6 +501,10 @@ impl Prev {
             return None;
         }
         let window = &self.windows[&target];
+        #[cfg(target_os = "macos")]
+        if let Some(ticket) = window.vacant_at(local) {
+            return self.tab(drop.doc).is_some_and(Tab::can_share_pane).then_some(Over::Vacant(ticket));
+        }
         let shows_document = matches!(window.active_tab().content, Content::Document(_));
         let on_row = window.strip.bounds.get().is_some_and(|row| {
             local.x >= row.x
@@ -468,16 +518,26 @@ impl Prev {
                 && shows_document;
             return joins.then_some(Over::Row(target, local));
         }
+        #[cfg(target_os = "macos")]
+        if target != drop.source
+            && drop.docs.len() == 1
+            && self.tab(drop.doc).is_some_and(Tab::can_share_pane)
+            && let Some(edge) = window.split_edge(local, false)
+        {
+            return Some(Over::Edge(target, edge));
+        }
         if let Some(pdf) = self.pdf_shown_in(target) {
             let cards = self.cards_for(drop)?;
             let over_pages =
                 pdf.is_over_pages(local.x, local.y) || pdf.drops_on_pages(local.x, local.y);
             // The left edge opens the Pages sidebar, as for a dragged file.
-            let left_edge =
-                cards.add && local.x <= 56.0 && local.y >= 54.0 && local.y <= window.size.height;
+            let left_edge = cards.add
+                && local.x <= pdf_window::PAGES_REVEAL_WIDTH
+                && local.y >= 54.0
+                && local.y <= window.size.height;
             return (over_pages || left_edge).then_some(Over::Pages(target, local));
         }
-        // A Markdown, photo or drawing window's page takes the
+        // Wish 186: a Markdown, photo or drawing window's page takes the
         // tabs of another such window.
         let (top, area) = self.page_area(target)?;
         let joins = window.kind == Kind::Viewer
@@ -488,9 +548,22 @@ impl Prev {
         joins.then_some(Over::Join(target, local))
     }
 
+    /// The receiver must be visible and distinct from the carried tab.
+    /// Never insert a document into itself or into a hidden neighbour.
+    pub(super) fn own_thumbnail_target(&self, id: window::Id, doc: DocId, at: Point) -> bool {
+        self.active(id).is_some_and(|shown| shown != doc)
+            && self.locate(doc).is_some_and(|(owner, _)| owner == id)
+            && self.can_move_tab(doc)
+            && !self.window_busy(id)
+            && self
+                .pdf_shown_in(id)
+                .is_some_and(|p| p.drops_on_pages(at.x, at.y))
+            && matches!(self.drop_offer(doc), Some(Offer::Pdf))
+    }
+
     /// The cards window drag `drop` brings up over a PDF's pages: Add to
     /// This PDF for one PDF or saved photo, Open in New Tab for PDFs, as
-    /// many as it brings.
+    /// many as it brings (wish 186).
     fn cards_for(&self, drop: &WindowDrop) -> Option<WindowCards> {
         let source = self.windows.get(&drop.source)?;
         let add = drop.docs.len() == 1 && self.drop_offer(drop.doc).is_some();
@@ -520,6 +593,10 @@ impl Prev {
     /// What letting go at `over` would choose.
     fn spot_at(&self, over: Over) -> Option<Spot> {
         match over {
+            #[cfg(target_os = "macos")]
+            Over::Vacant(ticket) => Some(Spot::Vacant(ticket)),
+            #[cfg(target_os = "macos")]
+            Over::Edge(id, edge) => Some(Spot::Edge(id, edge)),
             Over::Row(id, _) => Some(Spot::Row(id)),
             Over::Pages(id, local) => {
                 let pdf = self.pdf_shown_in(id)?;
@@ -558,7 +635,7 @@ impl Prev {
     /// Whether window `id` is what the screen shows under the pointer, with
     /// only the dragged window `skip` above it: not covered by another
     /// app's window, not minimized, and on this desktop. Cove's own list
-    /// knows none of that, and a window the user cannot see must never take
+    /// knows none of that, and a window the reader cannot see must never take
     /// pages.
     pub(super) fn shown_at_pointer(&self, id: window::Id, skip: window::Id) -> bool {
         #[cfg(test)]
@@ -638,6 +715,25 @@ impl Prev {
         let target = over.target();
         let chosen = drop.chosen;
         match over {
+            #[cfg(target_os = "macos")]
+            Over::Edge(_, _) => {
+                if self.join_card.is_some_and(|card| card.window == target) {
+                    self.join_card = None;
+                }
+                if let Some(window) = self.windows.get(&target) {
+                    window.strip.set_incoming(None);
+                    let doc = window.active_tab().id;
+                    if let Some(pdf) = self.pdf_mut(doc) {
+                        pdf.preview_split_drop();
+                    }
+                }
+                Task::none()
+            }
+            #[cfg(target_os = "macos")]
+            Over::Vacant(_) => {
+                if let Some(window) = self.windows.get(&target) { window.strip.set_incoming(None); }
+                self.clear_cards(target)
+            }
             Over::Pages(_, local) => {
                 if let Some(window) = self.windows.get(&target) {
                     window.strip.set_incoming(None);
@@ -651,8 +747,21 @@ impl Prev {
                 let Some(pdf) = self.pdf_mut(doc) else {
                     return Task::none();
                 };
-                pdf.window_drag_over(Some((local.x, local.y)), cards, chosen, settle)
-                    .map(move |message| Message::Pdf(doc, message))
+                let hover = pdf
+                    .window_drag_over(Some((local.x, local.y)), cards, chosen, settle)
+                    .map(move |message| Message::Pdf(doc, message));
+                if cards.add
+                    && let Some(gap) = pdf.sidebar_drop_gap()
+                    && let Some(drag) = self.window_drop.as_mut()
+                {
+                    drag.over = Some(over);
+                    drag.chosen = true;
+                    drag.spot = Some((
+                        Spot::Card(target, DropTarget::PagesGap(gap)),
+                        Instant::now(),
+                    ));
+                }
+                hover
             }
             Over::Join(..) => {
                 let on_card = matches!(drop.spot, Some((Spot::Join(id), _)) if id == target);
@@ -685,7 +794,7 @@ impl Prev {
                     .map(|tab| tab.content.title())
                     .unwrap_or_default();
                 // Every tab the window brings waits in the gap, in the order
-                // they land, the first under the pointer.
+                // they land, the first under the pointer (wish 191).
                 let group = if drop.docs.len() > 1 {
                     drop.docs
                         .iter()
@@ -745,7 +854,7 @@ impl Prev {
             .map(move |message| Message::Pdf(doc, message))
     }
 
-    /// The join card over window `target`, if up, fades out.
+    /// The join card over window `target`, if up, fades out (wish 186).
     fn join_card_leaves(&mut self, target: window::Id) {
         if let Some(card) = self.join_card.as_mut().filter(|card| card.window == target)
             && !fade_is_out(card.look.fade)
@@ -756,7 +865,7 @@ impl Prev {
         }
     }
 
-    /// What is dragged shows as the drag says: a window over a
+    /// What is dragged shows as the drag says (wish 186): a window over a
     /// tab bar turns into its tab there; over cards it is a faint ghost, so
     /// they show through it; anywhere else it shows fully. Each change
     /// fades smoothly.
@@ -767,7 +876,7 @@ impl Prev {
         match drop.origin {
             Origin::Tab => {
                 // Over its own window's page the card there fades it too
-                //.
+                // (wish 184).
                 #[cfg(target_os = "macos")]
                 prev::drag_preview_macos::set_faded(
                     drop.armed.is_some() || self.new_window_card.is_some(),
@@ -808,7 +917,7 @@ impl Prev {
     }
 
     /// A picture of the window moved by its top bar shrinks into the tab
-    /// it becomes (`into`), or grows back out of it, as Safari's
+    /// it becomes (`into`), or grows back out of it (wish 186), as Safari's
     /// windows do. The first time, the picture is taken first.
     fn fly_with_tab(&mut self, drop: &WindowDrop, into: bool) -> Task<Message> {
         if !drop.pictured {
@@ -938,7 +1047,7 @@ impl Prev {
         prev_frame_timing::scope_redraw([]);
         // Only for the drag that asked for it: one arriving after its drag
         // ended is dropped, so the next drag never flies an old picture
-        //.
+        // (wish 191).
         let Some(drop) = self
             .window_drop
             .clone()
@@ -1120,13 +1229,39 @@ impl Prev {
         {
             return (Task::none(), None);
         }
-        // Only where the pointer settled: let go a step past it, on
-        // something it has not settled on, it is only moved.
-        let spot = self.spot_at(over);
-        if spot.is_none() || spot != drop.spot.map(|(spot, _)| spot) {
+        // A stationary pointer can see a new gap before the next window
+        // tick. Require the line that is shown now, in the same receiver.
+        let Some((previous, _)) = drop.spot else {
+            return (Task::none(), None);
+        };
+        let confirmed = match self.spot_at(over) {
+            Some(Spot::Card(id, DropTarget::PagesGap(gap))) => {
+                matches!(previous, Spot::Card(window, DropTarget::PagesGap(_)) if window == id)
+                    && self.pdf_shown_in(id).and_then(PdfWindow::sidebar_drop_gap) == Some(gap)
+            }
+            Some(spot) => spot == previous,
+            None => false,
+        };
+        if !confirmed {
             return (Task::none(), None);
         }
         match over {
+            #[cfg(target_os = "macos")]
+            Over::Edge(target, edge) => {
+                let task = self.open_on_side(target, edge, paired::Choice::Tab(drop.doc));
+                let moved = self.locate(drop.doc).is_some_and(|(id, _)| id == target);
+                (task, moved.then_some(Dropped::Moved))
+            }
+            #[cfg(target_os = "macos")]
+            Over::Vacant(ticket) => {
+                let dock = self.fill_pane(ticket, drop.doc);
+                if self.locate(drop.doc).map(|p|p.0) != Some(ticket.window) {
+                    return (dock, None);
+                }
+                let rest = drop.docs.iter().copied().filter(|&d| d != drop.doc)
+                    .map(|d| self.move_tab(d, tab_move::Destination::Companion(ticket.window)));
+                (Task::batch(std::iter::once(dock).chain(rest)), Some(Dropped::Moved))
+            }
             Over::Row(target, _) => {
                 let window = &self.windows[&target];
                 let index = window
@@ -1185,7 +1320,7 @@ impl Prev {
     }
 
     /// The dragged window, small, flies from under the pointer into window
-    /// `target`'s tab bar, where its tabs go.
+    /// `target`'s tab bar, where its tabs go (wish 186).
     fn fly_into_row(&mut self, drop: &WindowDrop, target: window::Id) -> Task<Message> {
         let Some(to) = self.row_end(target) else {
             return Task::none();
@@ -1296,7 +1431,7 @@ impl Prev {
         let (commit_there, bytes) = source.export_document();
         let commit_there = commit_there.map(move |message| Message::Pdf(doc, message));
         let Some(bytes) = bytes else {
-            // The dragged PDF is busy with a page change: say so where the user
+            // The dragged PDF is busy with a page change: say so where the reader
             // let go, rather than nothing happening.
             if let Some(pdf) = self.pdf_mut(target_doc) {
                 pdf.cancel_pending_insert(id);
@@ -1350,14 +1485,14 @@ thread_local! {
     /// The pointer and button as a test sets them.
     pub(super) static TEST_POINTER: std::cell::Cell<Option<Point>> = const { std::cell::Cell::new(None) };
     pub(super) static TEST_BUTTON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// The button carrying a tab, when a test says.
+    /// The button carrying a tab, when a test says (wish 204).
     pub(super) static TEST_TAB_BUTTON: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
     /// Windows a test puts out of sight: behind another app's window,
     /// minimized, or on another desktop.
     pub(super) static TEST_HIDDEN: std::cell::RefCell<Vec<window::Id>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Whether the button carrying a tab is down. Tests say so
+/// Whether the button carrying a tab is down (wish 204). Tests say so
 /// with [`TEST_TAB_BUTTON`]; one that does not is holding it.
 fn tab_button_down() -> bool {
     #[cfg(test)]

@@ -23,14 +23,21 @@ use super::viewer::{PdfMessage, PdfViewer, Zoom};
 use crate::ui::reading::find_marks;
 use prev_pdf::annotation::{FieldKind, Kind};
 
+mod ink;
+
 const LINE_SCROLL_ZOOM: f32 = 1.1;
 
 pub struct PageCanvas<'a, Message> {
     viewer: &'a PdfViewer,
     scroller_reports: bool,
+    pub(super) wheel_speed: f32,
     on_message: Box<dyn Fn(PdfMessage) -> Message + 'a>,
     #[cfg(target_os = "macos")]
     pub(super) on_context: Option<fn(f32, f32) -> Message>,
+    /// AppKit has one pinch permission for the whole window. Both canvases
+    /// see the same move, so neither may disarm its visible neighbor.
+    #[cfg(target_os = "macos")]
+    pub(super) pinch_peer: Option<&'a std::cell::Cell<Rectangle>>,
     /// Page background, black in slideshow.
     backdrop: Option<Color>,
     /// True while the reading-side laser pointer overlay is active.
@@ -46,11 +53,14 @@ impl<'a, Message> PageCanvas<'a, Message> {
         Self {
             viewer,
             scroller_reports,
+            wheel_speed: 1.,
             on_message: Box::new(on_message),
             backdrop: None,
             laser_active: false,
             #[cfg(target_os = "macos")]
             on_context: None,
+            #[cfg(target_os = "macos")]
+            pinch_peer: None,
         }
     }
 
@@ -67,6 +77,8 @@ impl<'a, Message> PageCanvas<'a, Message> {
 
 #[derive(Default)]
 struct State {
+    ink: std::cell::RefCell<Option<ink::InkCache>>,
+    last_ink: Option<(f32, f32)>,
     pressed: bool,
     /// Where a pan last had the pointer, in window coordinates.
     pan_from: Option<iced::Point>,
@@ -329,7 +341,11 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
 
         // Report the visible area whenever it changes: scrolling and resizing.
         let view = visible_area(bounds, viewport);
-        if state.reported_view != Some(view) && view.width > 0.0 && view.height > 0.0 {
+        // A cached tab's scroller can have its old offset at exactly the
+        // same size. Reconcile it with any position carried from another pane.
+        let restoring = self.viewer.place_to_restore.is_some()
+            && matches!(event, Event::Window(window::Event::RedrawRequested(_)));
+        if (state.reported_view != Some(view) || restoring) && view.width > 0.0 && view.height > 0.0 {
             state.reported_view = Some(view);
             // The scroller reports precise offsets, including resizes, on redraw.
             // Keep the canvas report for fitting content and for a changed
@@ -381,8 +397,13 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 state.pointer = Some(*position);
                 let over = cursor.is_over(*viewport);
                 // A pinch zooms only over the page, not lists and sliders.
+                // The scroller translates its own cursor and marks it as
+                // unavailable over its neighbor. That pane's bounds and the
+                // original move both use window coordinates.
                 #[cfg(target_os = "macos")]
-                winit::platform::pinch::set_zooms(over);
+                winit::platform::pinch::set_zooms(
+                    over || self.pinch_peer.is_some_and(|rect| rect.get().contains(*position)),
+                );
                 // The Eraser hides the OS cursor over pages and draws its own
                 // custom ring/circle in `draw`, so every pointer move must
                 // schedule a redraw or the eraser cursor freezes on screen.
@@ -646,6 +667,11 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                     click::Kind::Triple => 3,
                 };
                 let (x, y) = to_document(position);
+                state.last_ink =
+                    matches!(self.viewer.edit.tool, Tool::Draw | Tool::Sketch).then_some((x, y));
+                if state.last_ink.is_some() {
+                    shell.request_redraw();
+                }
                 state.last_eraser_drag = (self.viewer.edit.tool == Tool::Eraser).then_some((x, y));
                 shell.publish((self.on_message)(PdfMessage::Press {
                     x,
@@ -682,6 +708,14 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                     }
                     state.last_eraser_drag = Some((x, y));
                 }
+                if state.last_ink.is_some() {
+                    if state.last_ink == Some((x, y)) {
+                        return;
+                    }
+                    state.last_ink = Some((x, y));
+                    shell.request_redraw();
+                    shell.capture_event();
+                }
                 shell.publish((self.on_message)(PdfMessage::Drag { x, y }));
             }
             // A drag out of the window took the pointer, and with it the
@@ -694,7 +728,11 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                     self.viewer.edit.tool == Tool::Eraser || self.viewer.eraser_active();
                 state.pressed = false;
                 state.last_eraser_drag = None;
-                if was_eraser {
+                if let Some((x, y)) = state.last_ink.take() {
+                    // AppKit may take the mouse-up outside this window.
+                    // Conclude the stroke at the last delivered sample.
+                    shell.publish((self.on_message)(PdfMessage::Release { x, y }));
+                } else if was_eraser {
                     shell.publish((self.on_message)(PdfMessage::CancelPress));
                 }
             }
@@ -702,6 +740,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 state.pointer = None;
                 if state.pressed || self.viewer.eraser_active() {
                     state.pressed = false;
+                    state.last_ink = None;
                     state.last_eraser_drag = None;
                     shell.publish((self.on_message)(PdfMessage::CancelPress));
                 }
@@ -711,8 +750,8 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             {
                 state.pressed = false;
                 state.last_eraser_drag = None;
-                if let Some(position) = cursor.land().position() {
-                    let (x, y) = to_document(position);
+                let ink_end = state.last_ink.take();
+                if let Some((x, y)) = cursor.land().position().map(to_document).or(ink_end) {
                     shell.publish((self.on_message)(PdfMessage::Release { x, y }));
                 } else {
                     shell.publish((self.on_message)(PdfMessage::CancelPress));
@@ -725,7 +764,8 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             }
             Event::Mouse(mouse::Event::WheelScrolled { delta })
                 if state.modifiers.command()
-                    && wheel_zoom_ready(&mut state.last_plain_wheel, delta) =>
+                    && (self.viewer.locks.zoom
+                        || wheel_zoom_ready(&mut state.last_plain_wheel, delta)) =>
             {
                 let Some(position) = cursor.position_over(*viewport) else {
                     return;
@@ -734,7 +774,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 if lines != 0.0 {
                     let factor = LINE_SCROLL_ZOOM.powf(lines);
                     let anchor = (position.x - viewport.x, position.y - viewport.y);
-                    self.viewer.wheel_zoom_queued.set(true);
+                    self.viewer.wheel_zoom_queued.set(!self.viewer.locks.zoom);
                     shell.publish((self.on_message)(PdfMessage::Zoom(Zoom::By {
                         factor,
                         anchor,
@@ -753,20 +793,15 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                     // Keep this wheel in message order with the zoom. Scrolling
                     // the widget now would move its old layout, then the pending
                     // zoom operation would overwrite that offset.
-                    let (dx, dy) = match *delta {
-                        ScrollDelta::Pixels { x, y } => (-x, -y),
-                        // Match Iced's lines-to-pixels conversion and Shift
-                        // handling. macOS already adjusts the axes for Shift.
-                        ScrollDelta::Lines { x, y } => {
-                            let (x, y) = if !cfg!(target_os = "macos") && state.modifiers.shift() {
-                                (y, x)
-                            } else {
-                                (x, y)
-                            };
-                            (-60.0 * x, -60.0 * y)
-                        }
-                    };
-                    shell.publish((self.on_message)(PdfMessage::ScrollBy { dx, dy }));
+                    let travel = iced::widget::scrollable::wheel_distance(
+                        *delta,
+                        state.modifiers.shift(),
+                        self.wheel_speed,
+                    );
+                    shell.publish((self.on_message)(PdfMessage::ScrollBy {
+                        dx: travel.x,
+                        dy: travel.y,
+                    }));
                     shell.capture_event();
                 }
             }
@@ -822,7 +857,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
 
     fn draw(
         &self,
-        _tree: &Tree,
+        tree: &Tree,
         renderer: &mut iced::Renderer,
         theme: &Theme,
         _style: &renderer::Style,
@@ -874,7 +909,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             } else {
                 crate::ui::elevation::shadow(&crate::ui::Scheme::of(theme), 2)
             };
-            // Quads soften their edges over about a pixel, so the white
+            // Quads soften their edges over about a pixel, so the paper
             // backing sits a device pixel inside the page, where the tiles
             // drawn over it hide that edge.
             let inset = 1.0 / viewer.device_scale.max(0.01);
@@ -890,7 +925,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                     shadow,
                     snap: false,
                 },
-                Background::Color(Color::WHITE),
+                Background::Color(viewer.paper_color()),
             );
             let area = viewer.layout.page_area(page).unwrap_or_default();
             let tiles: Vec<_> = visible_tiles(&area, &view, viewer.device_scale)
@@ -997,7 +1032,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                         ),
                     )
                 };
-                // Find's marks: soft rounded tints, and the
+                // Find's marks (wish 185): soft rounded tints, and the
                 // current match drawn last, in amber with a ring and glow
                 // that draw in as it becomes current.
                 let (current, others): (Vec<_>, Vec<_>) =
@@ -1177,7 +1212,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             if let Some((_, _, Some(survivor))) = viewer.circle_lift(page)
                 && let Some(mapping) = mapping_for(page)
             {
-                overlay::circle_ink(&mut frame, survivor, &mapping);
+                overlay::circle_ink(&mut frame, survivor, &mapping, viewer.paper_mode());
             }
             if viewer.edit.tool == Tool::Eraser
                 && let Some(mapping) = mapping_for(page)
@@ -1214,18 +1249,66 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 }
             }
         }
-        for &(page, _) in &pages {
-            if let Some(mapping) = mapping_for(page) {
-                for annotation in viewer.pending_overlays(page) {
-                    overlay::paint(&mut frame, annotation, &mapping, viewer.device_scale);
-                }
+        // Keep the real samples outside the page so a pen may leave and
+        // re-enter at any angle. Clip only the drawing, including the
+        // period between mouse-up and arrival of the committed tiles.
+        let live = viewer.live_ink();
+        let mut ink = tree.state.downcast_ref::<State>().ink.borrow_mut();
+        if live.is_none() {
+            *ink = None;
+        }
+        for &(page, rect) in &pages {
+            let active = live.filter(|(p, _, _)| *p == page);
+            let mut pending = viewer.pending_overlays(page).peekable();
+            if active.is_none() && pending.peek().is_none() {
+                continue;
             }
+            let Some(clip) = rect.intersection(viewport) else {
+                continue;
+            };
+            let Some(mapping) = mapping_for(page) else {
+                continue;
+            };
+            renderer.with_layer(clip, |renderer| {
+                renderer.with_translation(iced::Vector::new(viewport.x, viewport.y), |renderer| {
+                    if pending.peek().is_some() {
+                        let mut committed =
+                            iced::widget::canvas::Frame::new(renderer, viewport.size());
+                        for annotation in pending {
+                            overlay::paint(
+                                &mut committed,
+                                annotation,
+                                &mapping,
+                                viewer.device_scale,
+                                viewer.paper_mode(),
+                            );
+                        }
+                        renderer.draw_geometry(committed.into_geometry());
+                    }
+                    if let Some((_, stroke, style)) = active {
+                        ink.get_or_insert_default().draw(
+                            renderer,
+                            viewport.size(),
+                            stroke,
+                            &mapping,
+                            style,
+                            viewer.paper_mode(),
+                        );
+                    }
+                });
+            });
         }
         if let Some((page, annotation)) = &preview
             && let Some(mapping) = mapping_for(*page)
             && !lifted(*page, &annotation.id)
         {
-            overlay::paint(&mut frame, annotation, &mapping, viewer.device_scale);
+            overlay::paint(
+                &mut frame,
+                annotation,
+                &mapping,
+                viewer.device_scale,
+                viewer.paper_mode(),
+            );
         }
         let pin_color = |annotation: &prev_pdf::annotation::Annotation| {
             super::window::markup_ui::palette::note_dot(
@@ -1416,7 +1499,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                         shadow: crate::ui::elevation::shadow(&scheme, 3),
                         snap: false,
                     },
-                    Background::Color(Color::WHITE),
+                    Background::Color(viewer.paper_color()),
                 );
                 renderer.draw_image(
                     Image::new(image).filter_method(FilterMethod::Linear),
@@ -1527,7 +1610,7 @@ mod lookup_tests {
         Context(f32, f32),
     }
 
-    fn two_page_pdf_with_word() -> (tempfile::TempDir, PdfViewer) {
+    pub(super) fn two_page_pdf_with_word() -> (tempfile::TempDir, PdfViewer) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("lookup.pdf");
         // Minimal two-page PDF (612 x 792 pt each).
@@ -2641,13 +2724,13 @@ mod lookup_tests {
         );
         assert!(
             crate::lookup_macos::take_recorded().is_empty(),
-            "Unfocused PDF canvas must never trigger Dictionary Look Up"
+            "Wish #133: unfocused PDF canvas must never trigger Dictionary Look Up"
         );
         assert!(
             !messages
                 .iter()
                 .any(|m| matches!(m, PdfMessage::Peek { .. })),
-            "Unfocused PDF canvas must never trigger Link Peek"
+            "Wish #133: unfocused PDF canvas must never trigger Link Peek"
         );
         let _ = ui.into_cache();
     }
@@ -2662,3 +2745,7 @@ mod force_click_tests;
 #[allow(dead_code)]
 #[path = "../../../../vendor/winit/src/platform/pinch.rs"]
 mod pinch_tests;
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "canvas/ink_tests.rs"]
+mod ink_tests;

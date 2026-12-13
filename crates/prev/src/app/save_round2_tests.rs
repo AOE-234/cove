@@ -1,5 +1,5 @@
 //! The second round on saving: each test is one of the reproductions in
-//! "Review of the saving fixes", made part of the suite, plus
+//! "Review of the saving fixes (1c1c7ac)", made part of the suite, plus
 //! the ordinary flows that review found holding. Every file is a
 //! disposable one in a temporary folder; no window is shown.
 
@@ -201,7 +201,7 @@ fn all_notes(path: &Path) -> Vec<String> {
         .collect()
 }
 
-// A failed write to the original is never tried again, by
+// Finding 1: a failed write to the original is never tried again, by
 // anything, and nothing prev writes there opens with pages missing.
 
 /// Close with a note while the folder cannot be written: the window stays
@@ -365,7 +365,7 @@ fn the_document_thread_never_writes_again_after_a_failed_write() {
     assert_eq!(notes_on_disk(&copy), ["Grade"]);
 }
 
-// A whole-document export never changes the original's
+// Finding 2: a whole-document export never changes the original's
 // password, nor what a later write puts in it.
 
 /// A protected form, exported whole; then the name typed, the field left
@@ -478,7 +478,7 @@ fn a_copys_password_never_reaches_the_original() {
     }
 }
 
-// A slow write never holds up the window.
+// Finding 4: a slow write never holds up the window.
 
 /// The version-history step of a write is held for three seconds (a slow
 /// disk); meanwhile an ordinary event, which refreshes what the window
@@ -536,7 +536,7 @@ fn a_slow_write_never_holds_up_the_window() {
     assert_eq!(notes_on_disk(&path), ["Slow grade"]);
 }
 
-// A colour change made with the keyboard never holds up Close
+// Finding 5: a colour change made with the keyboard never holds up Close
 // or Quit.
 
 /// An arrow key on a colour slider changes the colour without a release;
@@ -701,7 +701,7 @@ fn export_a_copy_holds_every_page_whatever_is_selected() {
     assert!(std::fs::read(&path).unwrap() == before);
 }
 
-// Print: what is printed is the document shown, edits
+// Finding 3, Print: what is printed is the document shown, edits
 // included, not the file on disk.
 
 fn printed_copy(driver: &mut Driver, id: window::Id) -> (tempfile::TempDir, PathBuf) {
@@ -806,7 +806,7 @@ fn a_repaired_file_still_saves() {
     assert!(!MupdfEngine.open(&path).unwrap().was_repaired());
 }
 
-// A case an earlier version got wrong, kept.
+// What held on 1c1c7ac, kept.
 
 /// A note, a highlight, a checked box, a page turn and a name being typed
 /// (left in its field, or Tab pressed after it), then Close, Quit, Share
@@ -1096,7 +1096,7 @@ fn quitting_with_one_locked_file_keeps_prev_open_until_discarded() {
     assert!(ended, "the next Quit did not finish");
 }
 
-/// A save that meets a file locked in Finder says so in plain
+/// Wish 197: a save that meets a file locked in Finder says so in plain
 /// words, not the system's "Operation not permitted", and points to a copy
 /// rather than to unlocking it, as the window writes nothing more after a
 /// failed save; the lasting notice and the Export a Copy / Close Without
@@ -1166,7 +1166,8 @@ fn a_save_to_a_file_locked_in_finder_says_it_is_locked() {
 
 /// A second save asked for while the first is still writing to a locked
 /// file (the automatic save, then Command-S) is turned away because the
-/// first failed; the banner keeps the first, more specific reason (after an earlier failed save).
+/// first failed; the banner keeps the first, more specific reason (Council
+/// of 5f0b0545, finding 1).
 #[test]
 fn a_second_save_on_a_locked_file_keeps_the_locked_sentence() {
     let (_dir, path) = form_fixture_in_folder();
@@ -1212,7 +1213,7 @@ fn finder_lock(path: &Path, locked: bool) {
     );
 }
 
-/// A photo locked in Finder says so in plain words, not the
+/// Wish 208: a photo locked in Finder says so in plain words, not the
 /// system's "Operation not permitted", and asks to unlock it: a Photo
 /// window tries again at the next save, so once unlocked, ⌘S writes the
 /// edit.
@@ -1268,7 +1269,7 @@ fn a_photo_locked_in_finder_says_so_and_saves_once_unlocked() {
     );
 }
 
-/// Saving a second, writable photo in the same
+/// Wish 208 (review follow-up): saving a second, writable photo in the same
 /// Photo window must not clear the locked-file warning for the first photo
 /// while the first photo is still unsaved; unlocking and saving the first
 /// photo clears its warning.
@@ -1378,7 +1379,7 @@ fn saving_another_photo_keeps_the_locked_photos_warning_until_that_photo_saves()
     );
 }
 
-/// A Markdown file locked in Finder says so in plain words, not
+/// Wish 208: a Markdown file locked in Finder says so in plain words, not
 /// the system's "Operation not permitted", and asks to unlock it: ⌘S tries
 /// again, so once unlocked it writes the edit.
 #[test]

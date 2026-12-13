@@ -44,6 +44,35 @@ remove the path override and vendored crate, regenerate the lockfile and
 Flatpak sources, and check whether Windows ARM64 still needs its packaging
 adjustment. That script currently targets the vendored crate.
 
+The local image filter in `pdf-op-filter.c` preserves the sampling flag on
+a replacement's soft mask as well as its color image. `wrapper/image.c`
+wraps owned color and coverage samples as PDF-style image buffers. This lets
+the screen and the saved copy use the same tile decoder at small sizes.
+
+Save Enhanced Copy opts into an image-only filter in `pdf-op-filter.c`
+and `pdf-clean.c`. The normal sanitizer can round text and transform
+coordinates across pixel boundaries. The image filter uses the MuPDF lexer
+to pair each original image or form invocation with its private replacement.
+It keeps the surrounding instructions verbatim when every invocation agrees.
+Inline images, mismatches and streams larger than 16 MiB keep the sanitizer
+output. Forms can inherit page resources. A Type 3 font that inherits its
+images keeps the original names for its glyphs. Ordinary saves and redaction
+use their existing paths. Run `cargo test -p prev-pdf --lib sharpen` to check
+shared images, inherited resources, inline data and coordinate precision.
+
+Both raster paths in `mupdf/source/fitz/draw-glyph.c` identify Type 3 fonts
+by the prepared glyph lists they draw. The source programs go away when
+the PDF closes. The lists live as long as the font, including in detached
+previews. `sharpen_detached_copy_keeps_type3_text_above_the_picture` checks
+that a new preview can still draw previously uncached glyphs.
+
+When a pattern fits within one cell, `pdf-op-run.c` paints the cell
+directly. `FZ_DEVFLAG_PATTERN_CONTENT` in `fitz/device.h` marks this range
+through `list-device.c` and the Rust device wrapper. It has no drawing
+effect. This keeps pattern artwork out of the list of replaceable images
+even when a clipped icon shares its image with a figure. Exercise both
+paths with `sharpen_with_a_clipped_pattern_keeps_the_icon_and_other_use_intact`.
+
 ## mupdf 0.8.0 (the Rust wrapper around MuPDF)
 
 Copied from crates.io (source, examples, manifest, licence and readme; its
@@ -54,12 +83,11 @@ License: AGPL-3.0 (see `mupdf/LICENSE`).
 
 **Why:** Find works out which letters a reader can see by watching MuPDF
 draw each page through a Rust drawing device (`NativeDevice`,
-`crates/prev-pdf/src/mupdf_visibility.rs`). The wrapper's bridge
+`crates/prev-pdf/src/mupdf_visibility.rs`, wish 185). The wrapper's bridge
 functions for that device are called from C, where a Rust panic cannot
 unwind: it aborts the whole program. Several of them unwrapped values that
 come from the document, so a PDF with alternate text, a structure tag or a
-layer name that is not valid UTF-8 closed Cove (a real-world PDF triggered this
-during testing).
+layer name that is not valid UTF-8 closed Cove during testing.
 
 **Change:** all in `src/device/native.rs`. `with_rust_device` stops any panic
 with `catch_unwind` (the call then does nothing, and returns its default).
@@ -73,6 +101,11 @@ passes its own). `crates/prev-pdf/tests/find_visible_text.rs`
 
 When upgrading, check whether upstream's trampolines still unwrap, keep the
 test, and drop the copy once they do not.
+
+The image, pixmap and PDF filter bindings also support independent soft
+masks on per-occurrence replacements. The callback returns an owned image
+so it cannot silently reuse the old mask. Run the `prev-pdf` sharpening
+tests on upgrades, including the shared-mask and reduced-zoom comparisons.
 
 ## smithay-clipboard 0.7.3
 

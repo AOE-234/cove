@@ -21,7 +21,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png"]
 
 [dev-dependencies]
 # Tests keep every file prev makes in a folder of their own, never in the
-# person's real Application Support folder.
+# person's real Application Support folder (problem 51).
 prev-store = { workspace = true, features = ["isolated-test-folders"] }
 
 [features]

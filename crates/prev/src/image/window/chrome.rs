@@ -7,6 +7,7 @@ use std::cell::Cell;
 
 use super::{Edit, Fit, ImageWindow, Message, Panel, Source, editor, spawn};
 use crate::shortcuts::{self, Action};
+use crate::ui::reading::controls::{self, Panel as Group};
 use crate::ui::reading::{self as bar, Glyph, document as doc, popover};
 use crate::ui::{self, Icon, component};
 
@@ -26,7 +27,7 @@ pub enum Backdrop {
 impl Backdrop {
     const ALL: [Self; 4] = [Self::Warm, Self::Light, Self::Dark, Self::Check];
 
-    fn label(self) -> String {
+    pub fn label(self) -> String {
         match self {
             Self::Warm => crate::fl!("reading-backdrop-warm"),
             Self::Light => crate::fl!("reading-backdrop-light"),
@@ -177,7 +178,7 @@ impl ImageWindow {
         self.is_svg() || self.shown().is_some_and(|shown| shown.image.transparent)
     }
 
-    pub(super) fn backdrop(&self) -> Backdrop {
+    pub fn backdrop(&self) -> Backdrop {
         self.chrome.backdrop.unwrap_or_else(|| {
             if self.is_svg() {
                 if self.shown().is_some_and(|s| s.image.svg_paints_background) {
@@ -537,7 +538,7 @@ impl ImageWindow {
                         Message::FitToWindow,
                     )
                 };
-                let key = shortcuts::label(key).unwrap_or_default();
+                let key = shortcuts::label(key);
                 let factor = self
                     .markup()
                     .and_then(|markup| {
@@ -546,7 +547,7 @@ impl ImageWindow {
                     .unwrap_or_else(|| self.zoom());
                 let zoom = (factor * 100.).round() as u32;
                 let now = crate::fl!("reading-now-zoom", percent = zoom);
-                let tip = format!("{label} ({key})\n{now}");
+                let tip = key.map_or_else(|| format!("{label}\n{now}"), |key| format!("{label} ({key})\n{now}"));
                 if !fit {
                     return container(bar::document_tool(Icon::OneToOne, tip, false, Some(action)))
                         .width(doc::PITCH)
@@ -557,7 +558,7 @@ impl ImageWindow {
             }
             Tool::Rotate => (
                 Glyph::RotateLeft,
-                crate::fl!("reading-rotate-left"),
+                shortcuts::hint(crate::fl!("reading-rotate-left"), Action::RotateLeft),
                 editable.then_some(Message::Edit(Edit::RotateLeft)),
                 false,
             ),
@@ -565,7 +566,7 @@ impl ImageWindow {
                 let tip = if self.laser.active {
                     crate::fl!("laser-options")
                 } else {
-                    format!("{}  L", crate::fl!("laser-pointer"))
+                    crate::shortcuts::hint(crate::fl!("laser-pointer"), Action::LaserPointer)
                 };
                 if hidden {
                     return bar::boxed_glyph(
@@ -596,7 +597,7 @@ impl ImageWindow {
             }
             Tool::Markup => (
                 Glyph::Pen,
-                crate::fl!("reading-markup"),
+                shortcuts::hint(crate::fl!("reading-markup"), Action::ShowMarkup),
                 self.can_edit_current().then_some(Message::ToggleMarkup),
                 // Not active while the photo is still being prepared.
                 self.markup_ready_shown(),
@@ -627,7 +628,7 @@ impl ImageWindow {
                 // marks pixel edges, and only from 600% zoom.
                 return container(bar::document_tool(
                     Icon::GridOn,
-                    crate::fl!("reading-pixel-grid"),
+                    shortcuts::hint(crate::fl!("reading-pixel-grid"), Action::PixelGrid),
                     self.chrome.pixel_grid,
                     Some(Message::TogglePixelGrid),
                 ))
@@ -678,7 +679,7 @@ impl ImageWindow {
                 doc::LEADING,
             )
         });
-        // Zoom Out and Zoom In before the name once every tool
+        // Wish #187: Zoom Out and Zoom In before the name once every tool
         // is on the bar and the three equal spaces keep `doc::ZOOM_SPACE`
         // with the name at its full width.
         let (zoom_left, zoom_right) = doc::zoom_margins();
@@ -704,7 +705,7 @@ impl ImageWindow {
             Some(Message::DragTitle),
             self.chrome.name.is_some(),
         );
-        // With no Search here, the clear space before the name
+        // Wish #145: with no Search here, the clear space before the name
         // equals the space after it, ink to ink, so the name sits centred
         // between the window buttons (or the filmstrip button) and the tools.
         let before = self.name_margin_before(multiple) + fit.ink.left;
@@ -1014,29 +1015,39 @@ impl ImageWindow {
                 } else {
                     space().width(14.0).into()
                 };
-                return button(
-                    row![
-                        container(chip).center_x(16).center_y(16),
-                        text(backdrop.label())
-                            .size(13)
-                            .wrapping(text::Wrapping::None)
-                            .width(Fill),
-                        check,
-                    ]
-                    .spacing(8)
-                    .height(Fill)
-                    .align_y(Center),
-                )
-                .width(Fill)
-                .height(28)
-                .padding([0, 7])
-                .on_press(Message::Backdrop(backdrop))
-                .style(|t, status| bar::menu_row_style(t, status, false))
-                .into();
+                let help = match backdrop {
+                    Backdrop::Warm => {
+                        "Match the background to the window’s light or dark theme."
+                    }
+                    Backdrop::Light => "Preview the image against white.",
+                    Backdrop::Dark => "Preview the image against a dark background.",
+                    Backdrop::Check => "Use a checkerboard to see which parts are transparent.",
+                };
+                return controls::explain(
+                    button(
+                        row![
+                            container(chip).center_x(16).center_y(16),
+                            text(backdrop.label())
+                                .size(13)
+                                .wrapping(text::Wrapping::None)
+                                .width(Fill),
+                            check,
+                        ]
+                        .spacing(8)
+                        .height(Fill)
+                        .align_y(Center),
+                    )
+                    .width(Fill)
+                    .height(28)
+                    .padding([0, 7])
+                    .on_press(Message::Backdrop(backdrop))
+                    .style(|t, status| bar::menu_row_style(t, status, false)),
+                    help,
+                );
             }
             bar::hover(
                 doc::segment(chip, backdrop == chosen, Message::Backdrop(backdrop)),
-                backdrop.tip(),
+                shortcuts::hint(backdrop.tip(), Action::CycleBackdrop(false)),
             )
         }).collect();
         if labels {
@@ -1054,16 +1065,24 @@ impl ImageWindow {
     }
 
     fn more(&self, hidden: &[Tool]) -> Element<'_, Message> {
+        let commands = self.reading.commands(self.open_menu.is_open());
+        let group = |panel, value: &str, enabled| {
+            self.reading
+                .flyout(panel, value, enabled, Message::Reading, |p| {
+                    self.more_panel(p)
+                })
+        };
         let editable = self.can_edit_current() && !self.marked();
         let svg = self.is_svg();
         let loaded = self.shown().is_some();
         // Back to Start in one step, first in the menu.
         let mut menu = column![
-            doc::menu_row(
+            commands.row(
                 Icon::GridView,
                 crate::fl!("menu-start-screen"),
                 "",
                 Some(Message::StartScreen),
+                "View recent documents and choose a file to open.",
             ),
             doc::divider(),
         ];
@@ -1081,128 +1100,48 @@ impl ImageWindow {
                     .width(Fill)
                     .padding(2)
                     .style(doc::field),
-                );
-        }
-        if !svg || hidden.contains(&Tool::Backdrop) {
-            menu = menu
-                .push(doc::menu_label(crate::fl!("reading-backdrop")))
-                .push(self.backdrop_control(true))
+                )
                 .push(doc::divider());
         }
-        let undo_key = shortcuts::label(Action::Undo).unwrap_or_default();
-        let redo_key = shortcuts::label(Action::Redo).unwrap_or_default();
-        let crop_key = shortcuts::label(Action::Crop).unwrap_or_default();
-        let color_key = shortcuts::label(Action::AdjustColor).unwrap_or_default();
-        let inspector_key = shortcuts::label(Action::Inspector).unwrap_or_default();
         let copy_key = shortcuts::label(Action::Copy).unwrap_or_default();
         let save_key = shortcuts::label(Action::Save).unwrap_or_default();
-        let export_key = shortcuts::label(Action::Export).unwrap_or_default();
-        let print_key = shortcuts::label(Action::Print).unwrap_or_default();
         if !svg {
             let editor = self
                 .shown()
                 .and_then(|shown| shown.editor.as_ref())
                 .filter(|_| editable);
             menu = menu
-                .push(doc::menu_row(
-                    Icon::Undo,
-                    crate::fl!("image-undo"),
-                    &undo_key,
-                    editor
-                        .is_some_and(|e| e.stack.can_undo())
-                        .then_some(Message::Edit(Edit::Undo)),
+                .push(commands.pair(
+                    (
+                        Icon::Undo,
+                        crate::fl!("image-undo"),
+                        Action::Undo,
+                        editor
+                            .is_some_and(|e| e.stack.can_undo())
+                            .then_some(Message::Edit(Edit::Undo)),
+                    ),
+                    (
+                        Icon::Redo,
+                        crate::fl!("image-redo"),
+                        Action::Redo,
+                        editor
+                            .is_some_and(|e| e.stack.can_redo())
+                            .then_some(Message::Edit(Edit::Redo)),
+                    ),
                 ))
-                .push(doc::menu_row(
-                    Icon::Redo,
-                    crate::fl!("image-redo"),
-                    &redo_key,
-                    editor
-                        .is_some_and(|e| e.stack.can_redo())
-                        .then_some(Message::Edit(Edit::Redo)),
-                ))
-                .push(doc::menu_row(
-                    Icon::Crop,
-                    crate::fl!("reading-crop"),
-                    &crop_key,
-                    editable.then_some(Message::StartCrop),
-                ))
-                .push(doc::menu_row(
-                    Icon::Tune,
-                    crate::fl!("reading-adjust-color"),
-                    &color_key,
-                    editable.then_some(Message::TogglePanel(Panel::AdjustColor)),
-                ))
-                .push(doc::menu_row(
-                    Icon::AspectRatio,
-                    crate::fl!("reading-resize"),
-                    "",
-                    editable.then_some(Message::TogglePanel(Panel::AdjustSize)),
-                ))
-                .push(doc::divider())
-                .push(doc::menu_label(crate::fl!("reading-rotate-flip")))
-                .push(
-                    container(
-                        row![
-                            container(bar::boxed_glyph(
-                                Glyph::RotateLeft,
-                                crate::fl!("reading-rotate-left"),
-                                editable.then_some(Message::Edit(Edit::RotateLeft)),
-                                false,
-                                44.,
-                                bar::BarScale::Standard
-                            ))
-                            .width(Fill)
-                            .center_x(Fill),
-                            container(bar::boxed_glyph(
-                                Glyph::Rotate,
-                                crate::fl!("reading-rotate-right"),
-                                editable.then_some(Message::Edit(Edit::RotateRight)),
-                                false,
-                                44.,
-                                bar::BarScale::Standard
-                            ))
-                            .width(Fill)
-                            .center_x(Fill),
-                            container(bar::document_tool(
-                                Icon::Flip,
-                                crate::fl!("reading-flip-horizontal"),
-                                false,
-                                editable.then_some(Message::Edit(Edit::FlipHorizontal))
-                            ))
-                            .width(Fill)
-                            .center_x(Fill),
-                            container(bar::document_tool(
-                                Icon::FlipVertical,
-                                crate::fl!("reading-flip-vertical"),
-                                false,
-                                editable.then_some(Message::Edit(Edit::FlipVertical))
-                            ))
-                            .width(Fill)
-                            .center_x(Fill),
-                        ]
-                        .width(Fill)
-                        .align_y(Center),
-                    )
-                    .padding(2)
-                    .style(doc::field),
-                )
                 .push(doc::divider());
         }
+        let fit = match self.fit {
+            Fit::Fit => crate::fl!("menu-zoom-to-fit"),
+            _ => String::new(),
+        };
+        menu = menu.push(group(Group::Display, &fit, true));
+        menu = menu.push(group(Group::Backdrop, &self.backdrop().label(), true));
         #[cfg(target_os = "macos")]
         let assistant = Message::OpenReadingAssistant;
         #[cfg(not(target_os = "macos"))]
         let assistant = Message::ToggleAssistant;
-        let split_key = crate::shortcuts::label(Action::ToggleSplitView).unwrap_or_default();
-        let split_active = !self.marked() && self.split_pane.is_some();
-        let split_row = bar::open_menu::split_view_row(
-            &self.split_menu,
-            split_active,
-            self.split_orientation,
-            &split_key,
-            true,
-            9.,
-            Message::SplitMenu,
-        );
+        let split_active = !self.marked() && (self.split_pane.is_some() || self.reading.comparison.is_some());
         let laser_active = self.laser.active;
         let laser_row = button(
             row![
@@ -1228,7 +1167,7 @@ impl ImageWindow {
                         }),
                     }),
                 space().width(Fill),
-                text("L").size(bar::MENU_SHORTCUT_SIZE).style(|t| text::Style {
+                text(crate::shortcuts::label(crate::shortcuts::Action::LaserPointer).unwrap_or_default()).size(bar::MENU_SHORTCUT_SIZE).style(|t| text::Style {
                     color: Some(doc::menu_hint(t)),
                 }),
             ]
@@ -1242,30 +1181,30 @@ impl ImageWindow {
         .style(move |t, status| bar::menu_row_style(t, status, laser_active))
         .on_press(Message::Laser(crate::pdf::window::laser::Event::Toggle));
         menu = menu
-            .push(split_row)
-            .push(laser_row)
+            .push(group(
+                Group::Split,
+                if split_active { "On" } else { "" },
+                !self.marked(),
+            ))
+            .push(self.reading.locks_row(Message::Reading, true))
+            .extend((!svg).then(|| group(Group::Tools, "", true)))
+            .push(doc::divider())
+            .push(commands.laser(laser_row, laser_active))
             .push(bar::open_menu::open_file_row(
                 &self.open_menu,
                 &self.recent_files,
-                true,
                 9.,
                 Message::OpenMenu,
             ))
-            .push(doc::divider())
-            .push(doc::menu_row(
+            .push(commands.row(
                 Icon::SmartToy,
                 crate::fl!("assistant-title"),
                 "",
                 Some(assistant),
-            ))
-            .push(doc::menu_row(
-                Icon::Info,
-                crate::fl!("reading-inspector"),
-                &inspector_key,
-                Some(Message::TogglePanel(Panel::Inspector)),
+                "Open or choose your reading assistant.",
             ))
             .push(doc::divider())
-            .push(doc::menu_row(
+            .push(commands.row(
                 Icon::ContentCopy,
                 if svg {
                     "Copy as PNG @2x".to_owned()
@@ -1274,61 +1213,219 @@ impl ImageWindow {
                 },
                 &copy_key,
                 (!self.is_early_preview() && self.shown().is_some()).then_some(Message::CopyImage),
+                if svg {
+                    "Copy a PNG at twice the original width and height."
+                } else {
+                    "Copy the image so you can paste it elsewhere."
+                },
             ));
         menu = if svg {
-            menu.push(doc::menu_row(
+            menu.push(commands.row(
                 Icon::ContentCopy,
                 "Copy SVG Source",
                 "",
                 Some(Message::CopySvg),
+                "Copy the original SVG code to the clipboard.",
             ))
             .push(doc::divider())
-            .push(doc::menu_row(
+            .push(commands.row(
                 Icon::FileExport,
                 "Export PNG @2x…",
                 "",
                 loaded.then_some(Message::QuickExportSvg2x),
+                "Save a PNG at twice the original width and height.",
             ))
         } else {
-            menu.push(doc::menu_row(
+            menu.push(commands.row(
                 Icon::Output,
                 crate::fl!("reading-save"),
                 &save_key,
                 (self.edited() && self.can_edit_current()).then_some(Message::Save),
+                "Save your changes to this file.",
             ))
         };
-        let settings_key = shortcuts::label(Action::Settings).unwrap_or_default();
+        let ready = loaded || self.is_early_preview();
         doc::menu(
-            menu.push(doc::menu_row(
-                Icon::FileExport,
-                if svg {
-                    crate::fl!("reading-export-image")
-                } else {
-                    crate::fl!("reading-export")
-                },
-                &export_key,
-                (loaded || self.is_early_preview()).then_some(Message::Export),
-            ))
-            .push(doc::menu_row(
-                Icon::Print,
-                crate::fl!("reading-print"),
-                &print_key,
-                (loaded || self.is_early_preview()).then_some(Message::Print),
-            ))
-            .push(doc::menu_row(
-                Icon::Lightbulb,
-                crate::fl!("reading-cove-tips"),
-                "",
-                Some(Message::Tips(true)),
+            menu.push(commands.pair(
+                (
+                    Icon::FileExport,
+                    if svg {
+                        crate::fl!("reading-export-image")
+                    } else {
+                        crate::fl!("reading-export")
+                    },
+                    Action::Export,
+                    ready.then_some(Message::Export),
+                ),
+                (
+                    Icon::Print,
+                    crate::fl!("reading-print"),
+                    Action::Print,
+                    ready.then_some(Message::Print),
+                ),
             ))
             .push(doc::divider())
-            .push(doc::menu_row(
-                Icon::Settings,
-                crate::fl!("menu-settings"),
-                &settings_key,
-                Some(Message::OpenSettings),
-            )),
+            .push(commands.footer(Message::Tips(true), Message::OpenSettings)),
         )
+    }
+
+    /// The image options beside the More menu.
+    fn more_panel(&self, group: Group) -> Element<'_, Message> {
+        let editable = self.can_edit_current() && !self.marked();
+        let rows = match group {
+            Group::Backdrop => column![self.backdrop_control(true)],
+            Group::Display => {
+                let free = !self.reading.locks.zoom;
+                column![]
+                    .push(controls::explain(
+                        controls::choice_row(
+                            Icon::FitPage,
+                            crate::fl!("menu-zoom-to-fit"),
+                            &shortcuts::label(Action::ZoomToFit).unwrap_or_default(),
+                            self.fit == Fit::Fit,
+                            free.then_some(Message::FitToWindow),
+                        ),
+                        "Show the entire image in the available space.",
+                    ))
+                    .push(controls::explain(
+                        controls::choice_row(
+                            Icon::OneToOne,
+                            crate::fl!("menu-actual-size"),
+                            &shortcuts::label(Action::ActualSize).unwrap_or_default(),
+                            self.fit == Fit::Zoom(1.),
+                            free.then_some(Message::ActualSize),
+                        ),
+                        "Return the image to its original size.",
+                    ))
+                    .push(doc::divider())
+                    .push(controls::explain(
+                        doc::menu_row(
+                            Icon::Info,
+                            crate::fl!("reading-image-details"),
+                            &shortcuts::label(Action::Inspector).unwrap_or_default(),
+                            Some(Message::TogglePanel(Panel::Inspector)),
+                        ),
+                        "Show or hide information about this image.",
+                    ))
+                    .push(doc::divider())
+                    .push(self.reading.speed_section(Message::Reading))
+            }
+            Group::Tools => column![
+                controls::explain(
+                    doc::menu_row(
+                        Icon::Crop,
+                        crate::fl!("reading-crop"),
+                        &shortcuts::label(Action::Crop).unwrap_or_default(),
+                        editable.then_some(Message::StartCrop),
+                    ),
+                    "Choose which part of the picture to keep."
+                ),
+                controls::explain(
+                    doc::menu_row(
+                        Icon::Tune,
+                        crate::fl!("reading-adjust-color"),
+                        &shortcuts::label(Action::AdjustColor).unwrap_or_default(),
+                        editable.then_some(Message::TogglePanel(Panel::AdjustColor)),
+                    ),
+                    "Adjust light and color in the photo."
+                ),
+                controls::explain(
+                    doc::menu_row(
+                        Icon::AspectRatio,
+                        crate::fl!("reading-resize"),
+                        &shortcuts::label(Action::ResizeImage).unwrap_or_default(),
+                        editable.then_some(Message::TogglePanel(Panel::AdjustSize)),
+                    ),
+                    "Change the picture’s pixel dimensions."
+                ),
+                doc::divider(),
+                doc::menu_label(crate::fl!("reading-rotate-flip")),
+                container(
+                    row![
+                        controls::explain(
+                            container(bar::boxed_glyph(
+                                Glyph::RotateLeft,
+                                shortcuts::hint(
+                                    crate::fl!("reading-rotate-left"),
+                                    Action::RotateLeft
+                                ),
+                                editable.then_some(Message::Edit(Edit::RotateLeft)),
+                                false,
+                                44.,
+                                bar::BarScale::Standard
+                            ))
+                            .width(Fill)
+                            .center_x(Fill),
+                            "Turn the photo a quarter turn to the left."
+                        ),
+                        controls::explain(
+                            container(bar::boxed_glyph(
+                                Glyph::Rotate,
+                                shortcuts::hint(
+                                    crate::fl!("reading-rotate-right"),
+                                    Action::RotateRight
+                                ),
+                                editable.then_some(Message::Edit(Edit::RotateRight)),
+                                false,
+                                44.,
+                                bar::BarScale::Standard
+                            ))
+                            .width(Fill)
+                            .center_x(Fill),
+                            "Turn the photo a quarter turn to the right."
+                        ),
+                        controls::explain(
+                            container(bar::document_tool(
+                                Icon::Flip,
+                                shortcuts::hint(
+                                    crate::fl!("reading-flip-horizontal"),
+                                    Action::FlipHorizontal
+                                ),
+                                false,
+                                editable.then_some(Message::Edit(Edit::FlipHorizontal))
+                            ))
+                            .width(Fill)
+                            .center_x(Fill),
+                            "Mirror the photo from left to right."
+                        ),
+                        controls::explain(
+                            container(bar::document_tool(
+                                Icon::FlipVertical,
+                                shortcuts::hint(
+                                    crate::fl!("reading-flip-vertical"),
+                                    Action::FlipVertical
+                                ),
+                                false,
+                                editable.then_some(Message::Edit(Edit::FlipVertical))
+                            ))
+                            .width(Fill)
+                            .center_x(Fill),
+                            "Flip the photo from top to bottom."
+                        ),
+                    ]
+                    .width(Fill)
+                    .align_y(Center),
+                )
+                .padding(2)
+                .style(doc::field),
+            ],
+            Group::Split => self.reading.split_rows(
+                controls::SplitActions {
+                    active: self
+                        .reading
+                        .comparison
+                        .or_else(|| self.split_pane.is_some().then_some(self.split_orientation)),
+                    close: Message::ToggleSplitView,
+                    orient: Message::ToggleSplitOrientation,
+                    swap: Some(Message::Side(crate::ui::Outside::new(Action::SwapSides))),
+                    link: None,
+                },
+                Message::Reading,
+            ),
+            Group::Locks => unreachable!("shared reading controls own these rows"),
+            Group::Layout | Group::Paper => column![],
+        };
+        controls::panel(group, rows)
     }
 
     pub(super) fn sidebar_view(&self) -> Element<'_, Message> {
@@ -1381,7 +1478,7 @@ impl ImageWindow {
                         blur_radius: 3.,
                     })
             });
-            let name = item
+            let stem = item
                 .path
                 .file_stem()
                 .and_then(|name| name.to_str())
@@ -1391,9 +1488,10 @@ impl ImageWindow {
             } else {
                 ui::font::TEXT
             };
-            let name = bar::fit_name(name, |name| {
+            let name = bar::fit_name(stem, |name| {
                 doc::measure(name, FILMSTRIP_NAME_SIZE, font) <= 98.
             });
+            let shortened = name != stem;
             let label = text(name)
                 .size(FILMSTRIP_NAME_SIZE)
                 .font(font)
@@ -1427,6 +1525,12 @@ impl ImageWindow {
             let entry = doc::on_context(entry.into(), move |at| {
                 Message::FilmstripContext(Some((index, at)))
             });
+            let entry = if shortened && !ui::component::tooltips_suppressed() {
+                let name = item.path.file_name().unwrap_or_default().to_string_lossy();
+                bar::file_reveal(entry, name.into_owned(), None, bar::FilePlacement::Beside)
+            } else {
+                entry
+            };
             Element::new(ui::bound::Bound::new((index, item.load), entry))
         });
         let list = mouse_area(column(entries).spacing(6).padding(10).width(Fill))
@@ -1713,27 +1817,33 @@ impl ImageWindow {
             menu = menu
                 .push(doc::divider())
                 .push(doc::menu_row(
+                    Icon::Tune,
+                    "Sharpen Image",
+                    "",
+                    (editable && self.color.sharpness < 1.).then_some(Message::Edit(Edit::Sharpen)),
+                ))
+                .push(doc::menu_row(
                     Icon::RotateLeft,
                     crate::fl!("reading-rotate-left"),
-                    "",
+                    &shortcuts::label(Action::RotateLeft).unwrap_or_default(),
                     editable.then_some(Message::Edit(Edit::RotateLeft)),
                 ))
                 .push(doc::menu_row(
                     Icon::RotateRight,
                     crate::fl!("reading-rotate-right"),
-                    "",
+                    &shortcuts::label(Action::RotateRight).unwrap_or_default(),
                     editable.then_some(Message::Edit(Edit::RotateRight)),
                 ))
                 .push(doc::menu_row(
                     Icon::Crop,
                     crate::fl!("reading-crop"),
-                    "",
+                    &shortcuts::label(Action::Crop).unwrap_or_default(),
                     editable.then_some(Message::StartCrop),
                 ))
                 .push(doc::menu_row(
                     Icon::Edit,
                     crate::fl!("reading-markup"),
-                    "",
+                    &shortcuts::label(Action::ShowMarkup).unwrap_or_default(),
                     self.can_edit_current().then_some(Message::ToggleMarkup),
                 ));
         }

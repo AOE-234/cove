@@ -87,6 +87,14 @@ fn built_date() -> String {
 }
 
 fn main() {
+    // One version pair for About, Settings and the signed Mac bundle.
+    let [version, build] = include_str!("COVE_VERSION")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .try_into()
+        .expect("COVE_VERSION must contain the release and build numbers");
+    println!("cargo:rustc-env=COVE_VERSION={version}");
+    println!("cargo:rustc-env=COVE_BUILD={build}");
     println!("cargo:rustc-env=PREV_COMMIT={}", commit());
     println!("cargo:rustc-env=PREV_BUILT={}", built_at());
     println!("cargo:rustc-env=COVE_BUILT_DATE={}", built_date());

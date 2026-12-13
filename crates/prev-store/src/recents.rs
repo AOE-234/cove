@@ -97,6 +97,12 @@ impl Recents {
 
     /// Records `file` at the top of the recent list, deduplicating earlier occurrences.
     pub fn note(&self, file: &Path) -> io::Result<()> {
+        self.note_replacing(file, None)
+    }
+
+    /// A successful rename changes two names in a single locked write.
+    /// A different file can occupy the former path immediately afterwards.
+    pub fn note_replacing(&self, file: &Path, previous: Option<&Path>) -> io::Result<()> {
         if self.path.is_none() || file.as_os_str().is_empty() {
             return Ok(());
         }
@@ -108,7 +114,7 @@ impl Recents {
                 if merged.len() >= LIMIT {
                     break;
                 }
-                if entry != file {
+                if entry != file && previous != Some(entry.as_path()) {
                     merged.push(entry);
                 }
             }
@@ -172,6 +178,22 @@ impl Recents {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renamed_entries_do_not_return_when_the_mac_list_is_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recent.toml");
+        let store = Recents::new(Some(path.clone()));
+        let [old, new, keep, other] =
+            ["one/Report.md", "one/Reviewed.md", "two/Report.md", "Later.png"]
+                .map(|p| dir.path().join(p));
+        for name in [&old, &keep, &new, &other] {
+            store.note(name).unwrap();
+        }
+        store.note_replacing(&new, Some(&old)).unwrap();
+        let reopened = Recents::new(Some(path)).list();
+        assert_eq!(reopened, vec![new, other, keep]);
+    }
 
     #[test]
     fn notes_dedupes_removes_and_clears_persistently() {

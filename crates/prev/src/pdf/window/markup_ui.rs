@@ -5,7 +5,9 @@ use std::sync::Arc;
 #[cfg(target_os = "macos")]
 pub(super) mod arranging;
 #[cfg(target_os = "macos")]
-mod capsules;
+pub(super) mod capsules;
+#[cfg(target_os = "macos")]
+pub(super) mod favorites;
 #[cfg(target_os = "macos")]
 mod marking_row;
 #[cfg(target_os = "macos")]
@@ -20,7 +22,7 @@ use iced::widget::{
     text_input,
 };
 use iced::{Center, Color, Element, Fill, Length, Task, Theme};
-use prev_pdf::annotation::{Align, Annotation, FieldKind, Font, Kind, Rgb, TextMarkup};
+use prev_pdf::annotation::{Align, Annotation, FieldKind, Font, Kind, Rgb, Style, TextMarkup};
 use prev_pdf::engine::Bitmap;
 use prev_pdf::rich::RunChange;
 use prev_store::signatures::{Signature, SignatureStore};
@@ -380,25 +382,61 @@ impl PdfWindow {
         )))
     }
 
+    fn toggle_menu(&mut self, menu: Option<Menu>) -> Task<Message> {
+        self.page_tools_pinned = false;
+        self.menu = if self.menu == menu { None } else { menu };
+        self.color_picker = None;
+        if self.menu == Some(Menu::Signatures) {
+            return load_signatures();
+        }
+        Task::none()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn close_other_groups(&mut self) {
+        self.markup_extras.close();
+        self.close_page_tools();
+        self.reading.close_panel();
+        self.open_menu.close();
+    }
+
     pub(super) fn markup_update(&mut self, message: Message) -> Task<Message> {
         match message {
             #[cfg(target_os = "macos")]
-            Message::MarkupOption(item, menu, in_more) => {
-                let toggled = self.menu == Some(menu)
+            Message::ToolbarMenu(row, menu, overflow) => {
+                self.close_other_groups();
+                if self.main_markup_anchor != (row == Bar::Main)
+                    || self.markup_option_in_more != overflow
+                {
+                    self.menu = None;
+                }
+                self.main_markup_anchor = row == Bar::Main;
+                self.markup_option_in_more = overflow && menu.is_some();
+                self.markup_option_anchor = None;
+                self.toggle_menu(menu)
+            }
+            #[cfg(target_os = "macos")]
+            Message::MarkupOption(item, menu, in_more)
+            | Message::MainMarkupOption(item, menu, in_more) => {
+                self.close_other_groups();
+                let main = matches!(message, Message::MainMarkupOption(..));
+                let toggled = self.main_markup_anchor == main
+                    && self.menu == Some(menu)
                     && self.markup_option_anchor == Some(item)
                     && self.markup_option_in_more == in_more;
                 if !in_more {
                     self.close_overflow();
                 }
                 self.menu = (!toggled).then_some(menu);
+                self.main_markup_anchor = main;
                 self.markup_option_anchor = (!toggled).then_some(item);
-                self.markup_option_in_more = in_more;
+                self.markup_option_in_more = in_more && !toggled;
                 self.color_picker = None;
                 if toggled {
                     return Task::none();
                 }
                 // Clicking a tool's options chevron selects the tool and opens
-                // its options popover (design spec §3.1).
+                // its options popover.
                 let target_tool = match item {
                     prev_store::settings::MarkupItem::Pen => Some(Tool::Draw),
                     prev_store::settings::MarkupItem::Eraser => Some(Tool::Eraser),
@@ -418,16 +456,29 @@ impl PdfWindow {
                 Task::none()
             }
             #[cfg(target_os = "macos")]
-            Message::ToggleMoreShapes => {
-                self.markup_more_shapes_open = !self.markup_more_shapes_open;
+            Message::MarkupExtras(event) => {
+                if self.overflow == Some(Bar::Markup) {
+                    self.markup_extras.update(event);
+                    if self.markup_extras.is_open() {
+                        self.close_overflow_tool();
+                    }
+                }
                 Task::none()
             }
             Message::ToggleMarkupBar => {
                 #[cfg(target_os = "macos")]
                 {
-                    self.markup_customizing = None;
+                    self.cancel_customizing();
+                    if self.overflow == Some(Bar::Markup) {
+                        self.close_overflow();
+                    }
                 }
                 self.markup_bar = !self.markup_bar;
+                #[cfg(target_os = "macos")]
+                if self.strip_laser_options {
+                    self.laser.options_open = false;
+                    self.strip_laser_options = false;
+                }
                 if !self.page_tools_pinned {
                     self.menu = None;
                 }
@@ -447,13 +498,11 @@ impl PdfWindow {
                 Task::none()
             }
             Message::Menu(menu) => {
-                self.page_tools_pinned = false;
-                self.menu = if self.menu == menu { None } else { menu };
-                self.color_picker = None;
-                if self.menu == Some(Menu::Signatures) {
-                    return load_signatures();
+                #[cfg(target_os = "macos")]
+                if matches!(menu, Some(Menu::Shapes | Menu::Signatures)) {
+                    return self.markup_update(Message::ToolbarMenu(Bar::Markup, menu, false));
                 }
-                Task::none()
+                self.toggle_menu(menu)
             }
             Message::OpenColorPicker(palette, initial) => {
                 if self
@@ -1058,7 +1107,7 @@ impl PdfWindow {
     pub(super) fn markup_toolbar<'a>(&'a self, viewer: &'a PdfViewer) -> Element<'a, Message> {
         #[cfg(target_os = "macos")]
         if !self.image_mode {
-            if self.markup_customizing.is_some() {
+            if self.customizing.is_some() {
                 return space().width(Fill).height(arranging::HEIGHT).into();
             }
             return container(iced::widget::responsive(move |size| {
@@ -1078,6 +1127,11 @@ impl PdfWindow {
 
     /// The markup bar at `width`, with groups that do not fit in "More".
     fn markup_bar_at<'a>(&'a self, viewer: &'a PdfViewer, width: f32) -> Element<'a, Message> {
+        #[cfg(target_os = "macos")]
+        if !self.image_mode {
+            return self.reading_marking_row(viewer, width);
+        }
+
         let tool = viewer.edit.tool;
         let tool_button = |glyph: Icon, label: String, this: Tool| {
             component::toggle_tool(glyph, label, tool == this, edit(EditMessage::SetTool(this)))
@@ -1099,21 +1153,12 @@ impl PdfWindow {
                     }),
             )
         };
-        let shape_tool = match tool {
-            Tool::Shape(shape) => Some(shape),
-            _ => None,
+        let shape_tool = if let Tool::Shape(shape) = tool {
+            Some(shape)
+        } else {
+            None
         };
-        let shapes = Shape::ALL
-            .iter()
-            .map(|shape| {
-                Entry::item(
-                    shape.label(),
-                    edit(EditMessage::SetTool(Tool::Shape(*shape))),
-                )
-                .icon(shape_icon(*shape))
-                .checked(shape_tool == Some(*shape))
-            })
-            .collect();
+        let shapes = Self::shape_entries(tool);
         let highlight_tool = match tool {
             Tool::Highlight(style) => Some(style),
             _ => None,
@@ -1159,13 +1204,11 @@ impl PdfWindow {
             .keep_open(),
         );
 
-        let selected = viewer
-            .selected_annotation()
-            .map(|(_, annotation)| annotation);
-        let style = selected.map_or(viewer.edit.style, |annotation| annotation.style);
-        let text_style = selected
-            .filter(|annotation| annotation.kind == Kind::FreeText)
-            .map_or(viewer.edit.text_style, |annotation| annotation.style);
+        let (style, text_style) = Self::marking_styles(viewer);
+        let border_colors = Self::shape_colors(style.color, StyleChange::Color);
+        let fill_colors = Self::shape_colors(style.fill, StyleChange::Fill);
+        let text_menu = Self::text_options(text_style, true);
+        let signatures = self.signature_menu();
         // Styles stay open to try a few.
         let mut line_style: Vec<Entry<Message>> = LINE_WIDTHS
             .iter()
@@ -1189,119 +1232,6 @@ impl PdfWindow {
             .checked(style.dashed)
             .keep_open(),
         );
-        let colors = |current: Option<Rgb>, make: fn(Option<Rgb>) -> StyleChange| {
-            let none = swatch(
-                None,
-                current.is_none(),
-                edit(EditMessage::Style(make(None))),
-            );
-            let swatches = std::iter::once(none)
-                .chain(SWATCHES.iter().map(|(color, _)| {
-                    swatch(
-                        Some(*color),
-                        current == Some(*color),
-                        edit(EditMessage::Style(make(Some(*color)))),
-                    )
-                }))
-                .collect();
-            vec![Entry::swatches(swatches, 6).keep_open()]
-        };
-        let border_colors = colors(style.color, StyleChange::Color);
-        let fill_colors = colors(style.fill, StyleChange::Fill);
-        // Font names, not translated.
-        let fonts = [
-            (Font::Helvetica, "Helvetica"),
-            (Font::Times, "Times"),
-            (Font::Courier, "Courier"),
-        ];
-        let mut text_menu = vec![Entry::heading(crate::fl!("markup-menu-font"))];
-        text_menu.extend(fonts.into_iter().map(|(font, label)| {
-            Entry::item(label, edit(EditMessage::Style(StyleChange::Font(font))))
-                .checked(text_style.font == font)
-                .keep_open()
-        }));
-        text_menu.push(Entry::heading(crate::fl!("markup-menu-size")));
-        text_menu.push(
-            Entry::segments(
-                FONT_SIZES
-                    .iter()
-                    .map(|size| Segment {
-                        icon: None,
-                        label: format!("{size}"),
-                        selected: text_style.font_size == *size,
-                        message: edit(EditMessage::Style(StyleChange::FontSize(*size))),
-                    })
-                    .collect(),
-            )
-            .keep_open(),
-        );
-        text_menu.push(Entry::heading(crate::fl!("markup-menu-color")));
-        text_menu.push(
-            Entry::swatches(
-                SWATCHES
-                    .iter()
-                    .take(8)
-                    .map(|(color, _)| {
-                        swatch(
-                            Some(*color),
-                            text_style.text_color == *color,
-                            edit(EditMessage::Style(StyleChange::TextColor(*color))),
-                        )
-                    })
-                    .collect(),
-                8,
-            )
-            .keep_open(),
-        );
-        text_menu.push(Entry::heading(crate::fl!("markup-menu-alignment")));
-        text_menu.push(
-            Entry::segments(
-                [
-                    (Align::Left, Icon::FormatAlignLeft),
-                    (Align::Center, Icon::FormatAlignCenter),
-                    (Align::Right, Icon::FormatAlignRight),
-                ]
-                .into_iter()
-                .map(|(align, glyph)| Segment {
-                    icon: Some(glyph),
-                    label: String::new(),
-                    selected: text_style.align == align,
-                    message: edit(EditMessage::Style(StyleChange::Align(align))),
-                })
-                .collect(),
-            )
-            .keep_open(),
-        );
-
-        let signatures = self.signature_menu();
-        #[cfg(target_os = "macos")]
-        if !self.image_mode {
-            return self.reading_marking_row(
-                viewer,
-                width,
-                marking_row::Menus {
-                    shapes,
-                    signatures,
-                    line: line_style,
-                    stroke: border_colors,
-                    fill: fill_colors,
-                    text: text_menu
-                        .into_iter()
-                        .filter(|entry| match entry {
-                            Entry::Heading(value) => {
-                                value != &crate::fl!("markup-menu-size")
-                                    && value != &crate::fl!("markup-menu-color")
-                            }
-                            Entry::Segments { segments, .. } => {
-                                segments.iter().all(|segment| segment.icon.is_some())
-                            }
-                            Entry::Swatches { .. } => false,
-                            _ => true,
-                        })
-                        .collect(),
-                },
-            );
-        }
         // The menus above read in the interface's direction; the bar does
         // not mirror.
         let _fixed = crate::ui::dir::fixed();
@@ -1538,6 +1468,126 @@ impl PdfWindow {
             ));
         }
         container(bar).height(Fill).align_y(Center).into()
+    }
+
+    fn marking_styles(viewer: &PdfViewer) -> (Style, Style) {
+        let selected = viewer
+            .selected_annotation()
+            .map(|(_, annotation)| annotation);
+        let style = selected.map_or(viewer.edit.style, |annotation| annotation.style);
+        let text_style = selected
+            .filter(|annotation| annotation.kind == Kind::FreeText)
+            .map_or(viewer.edit.text_style, |annotation| annotation.style);
+        (style, text_style)
+    }
+
+    fn shape_colors(
+        current: Option<Rgb>,
+        make: fn(Option<Rgb>) -> StyleChange,
+    ) -> Vec<Entry<Message>> {
+        let none = swatch(
+            None,
+            current.is_none(),
+            edit(EditMessage::Style(make(None))),
+        );
+        let swatches = std::iter::once(none)
+            .chain(SWATCHES.iter().map(|(color, _)| {
+                swatch(
+                    Some(*color),
+                    current == Some(*color),
+                    edit(EditMessage::Style(make(Some(*color)))),
+                )
+            }))
+            .collect();
+        vec![Entry::swatches(swatches, 6).keep_open()]
+    }
+
+    fn text_options(text_style: Style, include_size_and_color: bool) -> Vec<Entry<Message>> {
+        // Font names, not translated.
+        let fonts = [
+            (Font::Helvetica, "Helvetica"),
+            (Font::Times, "Times"),
+            (Font::Courier, "Courier"),
+        ];
+        let mut text_menu = vec![Entry::heading(crate::fl!("markup-menu-font"))];
+        text_menu.extend(fonts.into_iter().map(|(font, label)| {
+            Entry::item(label, edit(EditMessage::Style(StyleChange::Font(font))))
+                .checked(text_style.font == font)
+                .keep_open()
+        }));
+        if include_size_and_color {
+            text_menu.push(Entry::heading(crate::fl!("markup-menu-size")));
+            text_menu.push(
+                Entry::segments(
+                    FONT_SIZES
+                        .iter()
+                        .map(|size| Segment {
+                            icon: None,
+                            label: format!("{size}"),
+                            selected: text_style.font_size == *size,
+                            message: edit(EditMessage::Style(StyleChange::FontSize(*size))),
+                        })
+                        .collect(),
+                )
+                .keep_open(),
+            );
+            text_menu.push(Entry::heading(crate::fl!("markup-menu-color")));
+            text_menu.push(
+                Entry::swatches(
+                    SWATCHES
+                        .iter()
+                        .take(8)
+                        .map(|(color, _)| {
+                            swatch(
+                                Some(*color),
+                                text_style.text_color == *color,
+                                edit(EditMessage::Style(StyleChange::TextColor(*color))),
+                            )
+                        })
+                        .collect(),
+                    8,
+                )
+                .keep_open(),
+            );
+        }
+        text_menu.push(Entry::heading(crate::fl!("markup-menu-alignment")));
+        text_menu.push(
+            Entry::segments(
+                [
+                    (Align::Left, Icon::FormatAlignLeft),
+                    (Align::Center, Icon::FormatAlignCenter),
+                    (Align::Right, Icon::FormatAlignRight),
+                ]
+                .into_iter()
+                .map(|(align, glyph)| Segment {
+                    icon: Some(glyph),
+                    label: String::new(),
+                    selected: text_style.align == align,
+                    message: edit(EditMessage::Style(StyleChange::Align(align))),
+                })
+                .collect(),
+            )
+            .keep_open(),
+        );
+        text_menu
+    }
+
+    fn shape_entries(tool: Tool) -> Vec<Entry<Message>> {
+        let shape_tool = match tool {
+            Tool::Shape(shape) => Some(shape),
+            _ => None,
+        };
+        Shape::ALL
+            .iter()
+            .map(|shape| {
+                Entry::item(
+                    crate::shortcuts::hint(shape.label(), Action::Tool(crate::shortcuts::ToolKey::Draw(*shape))),
+                    edit(EditMessage::SetTool(Tool::Shape(*shape))),
+                )
+                .icon(shape_icon(*shape))
+                .checked(shape_tool == Some(*shape))
+            })
+            .collect()
     }
 
     fn signature_menu(&self) -> Vec<Entry<Message>> {
@@ -1831,14 +1881,20 @@ impl PdfWindow {
         Task::none()
     }
 
+    /// Both note menus can start editing without a press on the canvas.
+    /// Cancel Find at the user's choice, before a sidebar lookup can wait.
+    fn begin_note_edit(&mut self, page: usize, id: &str) -> Option<Task<Message>> {
+        let viewer = self.viewer_mut()?;
+        viewer.search.cancel_pending_jump();
+        let edit = viewer.edit.text.as_ref()?;
+        (edit.page == page && edit.annotation.id == id)
+            .then(|| operation::focus(self.text_editor_id.clone()))
+    }
+
     #[cfg(target_os = "macos")]
     pub(super) fn edit_page_note(&mut self, page: usize, id: &str) -> Task<Message> {
-        if self
-            .viewer()
-            .and_then(|v| v.edit.text.as_ref())
-            .is_some_and(|edit| edit.page == page && edit.annotation.id == id)
-        {
-            return operation::focus(self.text_editor_id.clone());
+        if let Some(focus) = self.begin_note_edit(page, id) {
+            return focus;
         }
         let commit = self.commit_typing();
         let Some(viewer) = self.viewer_mut() else {
@@ -1942,12 +1998,8 @@ impl PdfWindow {
         }
         self.note_color_strip = None;
         self.note_custom_picker = None;
-        if self
-            .viewer()
-            .and_then(|viewer| viewer.edit.text.as_ref())
-            .is_some_and(|edit| edit.page == page && edit.annotation.id == id)
-        {
-            return operation::focus(self.text_editor_id.clone());
+        if let Some(focus) = self.begin_note_edit(page, &id) {
+            return focus;
         }
         let commit = self.commit_typing();
         // Edit in place without jumping or scrolling the user away from their reading page.

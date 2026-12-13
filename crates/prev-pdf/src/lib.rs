@@ -12,5 +12,6 @@ mod mupdf_visibility;
 pub use mupdf_pages::{PictureDocument, image_document, image_page_document, select_pages};
 pub mod pages;
 pub mod rich;
+pub mod sharpen;
 pub mod text;
 pub mod worker;

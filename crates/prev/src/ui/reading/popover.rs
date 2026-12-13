@@ -17,19 +17,22 @@ const POPOVER_WIDTH: f32 = 320.;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Placement {
-    Name { bar_bottom: f32 },
-    More { page_tools: bool },
-    PageTools { left: bool, pinned: bool },
+    Name {
+        bar_bottom: f32,
+    },
+    More,
     Submenu {
-        left: bool,
         pinned: bool,
         width: f32,
         inset: f32,
     },
     DocumentMore,
+    MarkupMore,
+    /// A tool editor normally attached below a toolbar button, here in More.
+    ToolCard,
     /// The Search drop-down under a narrow bar's Search button, its top
     /// `top` points down the window: under the bar, or under the tab row
-    /// when one shows.
+    /// when one shows (wish #201).
     Search { top: f32 },
     Context(Point),
     /// Centered below the anchor button with a 6 pt gap and 8 pt window-edge margin.
@@ -258,32 +261,38 @@ impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay
                     (bounds.height - bar_bottom - POPOVER_BAR_GAP - WINDOW_INSET).max(0.0);
                 layout::Limits::new(Size::new(width, 0.0), Size::new(width, max_height))
             }
-            Placement::More { .. } | Placement::Context(_) => {
-                layout::Limits::new(Size::ZERO, bounds)
+            Placement::More | Placement::Context(_) => layout::Limits::new(Size::ZERO, bounds),
+            Placement::MarkupMore => {
+                let top = self.anchor.y + self.anchor.height + POPOVER_BAR_GAP;
+                layout::Limits::new(
+                    Size::ZERO,
+                    Size::new(bounds.width, (bounds.height - top - 8.).max(0.)),
+                )
             }
             Placement::DocumentMore => layout::Limits::new(
                 Size::ZERO,
                 Size::new(bounds.width, (bounds.height - 66.).max(0.)),
             ),
+            Placement::ToolCard => layout::Limits::new(
+                Size::ZERO,
+                Size::new((bounds.width - 8.).max(0.), (bounds.height - 64.).max(0.)),
+            ),
             Placement::Search { top } => layout::Limits::new(
                 Size::ZERO,
                 Size::new(bounds.width, (bounds.height - top - 8.).max(0.)),
             ),
-            Placement::PageTools { .. } => {
-                let width = if bounds.width >= MORE_WIDTH + PAGE_TOOLS_WIDTH {
-                    PAGE_TOOLS_WIDTH
+            Placement::Submenu { width, inset, .. } => {
+                // All first-level menus fit to the left of More even at
+                // 420 points. Nested recents use the next column when it
+                // fits, and share the left column on a small screen.
+                let available = if inset >= 9. {
+                    (self.anchor.x - inset + OVERLAP).max(162.)
                 } else {
-                    // At the minimum window width both menus still fit.
-                    (bounds.width - MORE_WIDTH + OVERLAP).max(0.)
+                    width
                 };
-                layout::Limits::new(Size::new(width, 0.), Size::new(width, bounds.height))
-            }
-            Placement::Submenu { width, .. } => {
-                let width = width.min((bounds.width - 16.).max(0.));
-                layout::Limits::new(
-                    Size::new(width, 0.),
-                    Size::new(width, (bounds.height - 16.).max(0.)),
-                )
+                let width = width.min(available).min((bounds.width - 16.).max(0.));
+                let height = (bounds.height - super::document::HEIGHT - 10.).max(0.);
+                layout::Limits::new(Size::new(width, 0.), Size::new(width, height))
             }
             Placement::AnchoredCenter { width } | Placement::BelowEnd { width } => {
                 let width = width.min((bounds.width - 16.).max(0.));
@@ -307,16 +316,14 @@ impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay
                     .clamp(WINDOW_INSET, (max_x - WINDOW_INSET).max(WINDOW_INSET)),
                 bar_bottom + POPOVER_BAR_GAP,
             ),
-            Placement::More { page_tools } => {
+            Placement::More => {
                 let inset = if bounds.width >= size.width + 16. {
                     8.
                 } else {
                     0.
                 };
                 let right_limit = (max_x - inset).max(inset);
-                let x = if page_tools && bounds.width < 480. {
-                    0.
-                } else if crate::ui::dir::rtl() {
+                let x = if crate::ui::dir::rtl() {
                     (self.anchor.x + self.anchor.width - size.width).clamp(inset, right_limit)
                 } else {
                     self.anchor.x.clamp(inset, right_limit)
@@ -329,28 +336,39 @@ impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay
                 };
                 Point::new(x, y)
             }
+            Placement::MarkupMore => Point::new(
+                (max_x - 8.).max(0.),
+                (self.anchor.y + self.anchor.height + POPOVER_BAR_GAP).min(max_y),
+            ),
             Placement::DocumentMore => Point::new((max_x - 8.).max(0.), 58.),
             Placement::Context(point) => {
                 Point::new(point.x.clamp(0., max_x), point.y.clamp(0., max_y))
             }
             Placement::Search { top } => Point::new(self.anchor.x.clamp(0., max_x), top),
-            Placement::PageTools { left, .. } => {
-                // More insets each row by nine points. Leave a four-point
-                // bridge under that outer margin between the two surfaces.
-                let x = if left {
-                    self.anchor.x - 9. - size.width + OVERLAP
+            Placement::ToolCard => {
+                // A full palette can be wider than the free column. When
+                // possible, clear the clicked row above or below as well.
+                let left = self.anchor.x - 9. + OVERLAP - size.width;
+                let top = super::document::HEIGHT.min(max_y);
+                let bottom = (max_y - 6.).max(top);
+                let below = self.anchor.y + self.anchor.height;
+                let above = self.anchor.y - size.height;
+                let y = if left < 0. && below <= bottom {
+                    below
+                } else if left < 0. && above >= top {
+                    above
                 } else {
-                    self.anchor.x + self.anchor.width + 9. - OVERLAP
+                    self.anchor.y.clamp(top, bottom)
                 };
-                Point::new(x.clamp(0., max_x), self.anchor.y.clamp(0., max_y))
+                Point::new(left.clamp(0., max_x), y)
             }
-            Placement::Submenu { left, inset, .. } => {
-                let x = if left {
-                    self.anchor.x - inset - size.width + OVERLAP
-                } else {
-                    self.anchor.x + self.anchor.width + inset - OVERLAP
-                };
-                Point::new(x.clamp(0., max_x), self.anchor.y.clamp(0., max_y))
+            Placement::Submenu { inset, .. } => {
+                let x = self.anchor.x - inset - size.width + OVERLAP;
+                let y = self.anchor.y.clamp(
+                    super::document::HEIGHT.min(max_y),
+                    (max_y - 6.).max(super::document::HEIGHT.min(max_y)),
+                );
+                Point::new(x.clamp(0., max_x), y)
             }
             Placement::BelowEnd { .. } => {
                 let x = if crate::ui::dir::rtl() {
@@ -422,21 +440,11 @@ impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay
         shell: &mut Shell<'_, M>,
     ) {
         let bounds = layout.bounds();
-        let submenu_flyout = match self.placement {
-            Placement::PageTools { left, pinned } | Placement::Submenu { left, pinned, .. } => {
-                Some((left, pinned))
-            }
-            _ => None,
-        };
-        if let Some((left, pinned)) = submenu_flyout {
-            // Span the full vertical overlap between the anchor row and the
-            // flyout card so moving diagonally toward any submenu row stays open.
-            let bridge_x = if left {
-                bounds.x + bounds.width
-            } else {
-                self.anchor.x + self.anchor.width
-            };
-            let other_x = if left { self.anchor.x } else { bounds.x };
+        if let Placement::Submenu { pinned, .. } = self.placement {
+            // Bridge the inset between the parent row and the flyout,
+            // including a diagonal crossing to the first or last choice.
+            let bridge_x = bounds.x + bounds.width;
+            let other_x = self.anchor.x;
             let bridge_top = self.anchor.y.min(bounds.y);
             let bridge_bottom = (self.anchor.y + self.anchor.height).max(bounds.y + bounds.height);
             let bridge = Rectangle {
@@ -456,14 +464,30 @@ impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay
             {
                 shell.publish(self.on_dismiss.clone());
             }
-            // The parent More overlay owns outside presses and Escape.
+            // A field in a flyout (Markdown text size) must get its
+            // keystrokes and focus changes even with the pointer elsewhere.
+            // Escape reaches More only when the field did not use it.
+            if matches!(
+                event,
+                Event::Keyboard(_) | Event::Window(iced::window::Event::Unfocused)
+            ) {
+                self.content.as_widget_mut().update(
+                    self.tree, event, layout, cursor, renderer, clipboard, shell, &bounds,
+                );
+                return;
+            }
+            // The parent More overlay owns outside presses.
             // Still notify inner MouseAreas with Cursor::Unavailable on outside
             // mouse moves so row hover state resets cleanly instead of getting
             // stuck when returning to Open in New Tab / Open in New Window.
             if !cursor.is_over(bounds) {
                 if matches!(
                     event,
-                    Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft)
+                    Event::Mouse(
+                        mouse::Event::CursorMoved { .. }
+                            | mouse::Event::CursorLeft
+                            | mouse::Event::ButtonPressed(_)
+                    )
                 ) {
                     self.content.as_widget_mut().update(
                         self.tree,
@@ -476,9 +500,6 @@ impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay
                         &bounds,
                     );
                 }
-                return;
-            }
-            if matches!(event, Event::Keyboard(_)) {
                 return;
             }
         }
@@ -589,7 +610,8 @@ fn claim(
 
 /// A popover's surface, and the menus and hover tips opened from it (Page
 /// Tools or Open File from More, Open in New Tab from Open File), each owning
-/// the pointer over the menu surfaces beneath it as well as its own.
+/// the pointer over the menu surfaces beneath it as well as its own (wish
+/// #143).
 ///
 /// iced asks only the innermost of nested overlays for the pointer, so a
 /// submenu that left the menus beneath to answer let the page under them all
@@ -902,30 +924,173 @@ impl<'a, M: 'a> Widget<M, Theme, iced::Renderer> for Solid<'a, M> {
 }
 
 /// Draws `content` directly under `anchor`, at least as wide as it, as a
-/// passive status line: it takes no clicks, keys or scrolling, so the page
-/// under it keeps working. `overlap` pulls it up so its top outline sits on
+/// status line. Only an interactive child (the PDF match count) takes clicks.
+/// `overlap` pulls it up so its top outline sits on
 /// the anchor's bottom outline.
 pub(crate) fn attached_below<'a, M: 'a>(
     anchor: impl Into<Element<'a, M>>,
     content: Option<Element<'a, M>>,
     overlap: f32,
 ) -> Element<'a, M> {
-    Element::new(AttachedBelow {
+    Element::new(Attached {
         anchor: anchor.into(),
         content,
-        overlap,
+        kind: Attachment::Status { overlap },
     })
 }
 
-struct AttachedBelow<'a, M> {
-    anchor: Element<'a, M>,
-    content: Option<Element<'a, M>>,
-    overlap: f32,
+/// A file name can span several lines. Give it the same passive surface
+/// as Find status, but choose the free side once we know its real size.
+pub(super) fn file_card<'a, M: 'a>(
+    anchor: impl Into<Element<'a, M>>,
+    card: impl Into<Element<'a, M>>,
+    placement: super::FilePlacement,
+) -> Element<'a, M> {
+    Element::new(Attached {
+        anchor: anchor.into(),
+        content: Some(card.into()),
+        kind: Attachment::Hover {
+            placement,
+            explanation: false,
+        },
+    })
 }
 
-impl<'a, M: 'a> Widget<M, Theme, iced::Renderer> for AttachedBelow<'a, M> {
+fn explanation_style(theme: &Theme) -> iced::widget::container::Style {
+    let mut card = crate::ui::style::tooltip(theme);
+    let scheme = crate::ui::Scheme::of(theme);
+    if scheme.dark {
+        card.background = Some(scheme.surface_container_highest.into());
+        card.text_color = Some(scheme.on_surface);
+        card.border = card
+            .border
+            .width(1.)
+            .color(scheme.outline.scale_alpha(0.55));
+    }
+    card
+}
+
+#[test]
+fn walkthrough_delayed_help_has_readable_theme_colors() {
+    use crate::ui::scheme::{COVE_SEED, CoveTone, contrast_ratio, theme_with_tone};
+    for dark in [false, true] {
+        for tone in [CoveTone::WarmCream, CoveTone::SoftStone] {
+            let theme = theme_with_tone("Cove".into(), COVE_SEED, dark, true, tone);
+            let card = explanation_style(&theme);
+            let Some(iced::Background::Color(fill)) = card.background else {
+                panic!()
+            };
+            let contrast = contrast_ratio(fill, card.text_color.unwrap());
+            assert!(contrast >= 4.5, "{dark} {tone:?} {contrast}");
+            if dark {
+                assert_eq!(
+                    fill,
+                    crate::ui::Scheme::of(&theme).surface_container_highest
+                );
+                assert!(card.border.width > 0.);
+            } else {
+                assert_eq!(
+                    card.background,
+                    crate::ui::style::tooltip(&theme).background
+                );
+            }
+        }
+    }
+}
+
+pub(crate) fn explanation<'a, M: 'a>(
+    anchor: impl Into<Element<'a, M>>,
+    text: impl Into<String>,
+    placement: super::FilePlacement,
+) -> Element<'a, M> {
+    let card = super::tip_body(text.into()).style(explanation_style).into();
+    Element::new(Attached {
+        anchor: anchor.into(),
+        content: Some(card),
+        kind: Attachment::Hover {
+            placement,
+            explanation: true,
+        },
+    })
+}
+
+#[derive(Clone, Copy)]
+enum Attachment {
+    Status {
+        overlap: f32,
+    },
+    Hover {
+        placement: super::FilePlacement,
+        explanation: bool,
+    },
+}
+
+#[derive(Default)]
+struct FileHover {
+    opens: Option<iced::time::Instant>,
+    shown: bool,
+}
+
+impl FileHover {
+    fn update<M>(
+        &mut self,
+        event: &Event,
+        over: bool,
+        delay: std::time::Duration,
+        shell: &mut Shell<'_, M>,
+    ) {
+        let was_shown = self.shown;
+        let now = if let Event::Window(iced::window::Event::RedrawRequested(now)) = event {
+            *now
+        } else {
+            iced::time::Instant::now()
+        };
+        match event {
+            Event::Mouse(mouse::Event::CursorMoved { .. }) if over => {
+                self.opens.get_or_insert(now + delay);
+            }
+            Event::Window(iced::window::Event::RedrawRequested(_)) if over => {}
+            Event::Mouse(_)
+            | Event::Keyboard(_)
+            | Event::Window(
+                iced::window::Event::Unfocused | iced::window::Event::RedrawRequested(_),
+            ) => {
+                *self = Self::default();
+            }
+            _ => return,
+        }
+        if let Some(opens) = self.opens {
+            self.shown = self.shown || now >= opens;
+            if !self.shown {
+                shell.request_redraw_at(opens);
+            }
+        }
+        if was_shown != self.shown {
+            shell.invalidate_layout();
+            shell.request_redraw();
+        }
+    }
+}
+
+struct Attached<'a, M> {
+    anchor: Element<'a, M>,
+    content: Option<Element<'a, M>>,
+    kind: Attachment,
+}
+
+impl<'a, M: 'a> Widget<M, Theme, iced::Renderer> for Attached<'a, M> {
     fn tag(&self) -> tree::Tag {
-        tree::Tag::stateless()
+        match self.kind {
+            Attachment::Status { .. } => tree::Tag::stateless(),
+            Attachment::Hover { .. } => tree::Tag::of::<FileHover>(),
+        }
+    }
+
+    fn state(&self) -> tree::State {
+        match self.kind {
+            Attachment::Status { .. } => tree::State::None,
+            Attachment::Hover { .. } => tree::State::new(FileHover::default()),
+        }
     }
 
     fn children(&self) -> Vec<Tree> {
@@ -985,6 +1150,17 @@ impl<'a, M: 'a> Widget<M, Theme, iced::Renderer> for AttachedBelow<'a, M> {
         shell: &mut Shell<'_, M>,
         viewport: &Rectangle,
     ) {
+        if let Attachment::Hover { explanation, .. } = self.kind {
+            let delay = if explanation {
+                std::time::Duration::from_millis(700)
+            } else {
+                super::TIP_DELAY
+            };
+            let over = cursor.is_over(layout.bounds()) && cursor.is_over(*viewport);
+            tree.state
+                .downcast_mut::<FileHover>()
+                .update(event, over, delay, shell);
+        }
         self.anchor.as_widget_mut().update(
             &mut tree.children[0],
             event,
@@ -1051,16 +1227,22 @@ impl<'a, M: 'a> Widget<M, Theme, iced::Renderer> for AttachedBelow<'a, M> {
         let Some(content) = self.content.as_mut() else {
             return anchor_overlay;
         };
+        if let Attachment::Hover { .. } = self.kind
+            && (!tree.state.downcast_ref::<FileHover>().shown || anchor_overlay.is_some())
+        {
+            return anchor_overlay;
+        }
         let bounds = layout.bounds();
         let attached = overlay::Element::new(Box::new(AttachedOverlay {
             content,
             tree: &mut rest[0],
+            panel: *viewport,
             anchor: Rectangle {
                 x: bounds.x + translation.x,
                 y: bounds.y + translation.y,
                 ..bounds
             },
-            overlap: self.overlap,
+            kind: self.kind,
         }));
         Some(match anchor_overlay {
             Some(other) => overlay::Group::with_children(vec![attached, other]).overlay(),
@@ -1073,11 +1255,61 @@ struct AttachedOverlay<'a, 'b, M> {
     content: &'a mut Element<'b, M>,
     tree: &'a mut Tree,
     anchor: Rectangle,
-    overlap: f32,
+    panel: Rectangle,
+    kind: Attachment,
 }
 
 impl<M> overlay::Overlay<M, Theme, iced::Renderer> for AttachedOverlay<'_, '_, M> {
+    fn update(
+        &mut self,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: Cursor,
+        renderer: &iced::Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+    ) {
+        if matches!(self.kind, Attachment::Status { .. }) {
+            self.content.as_widget_mut().update(
+                self.tree, event, layout, cursor, renderer, clipboard, shell, &layout.bounds(),
+            );
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        layout: Layout<'_>,
+        cursor: Cursor,
+        renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        if matches!(self.kind, Attachment::Status { .. }) {
+            return self.content.as_widget().mouse_interaction(
+                self.tree, layout, cursor, &layout.bounds(), renderer,
+            );
+        }
+        mouse::Interaction::None
+    }
+
+    fn overlay<'c>(
+        &'c mut self,
+        layout: Layout<'c>,
+        renderer: &iced::Renderer,
+    ) -> Option<overlay::Element<'c, M, Theme, iced::Renderer>> {
+        if matches!(self.kind, Attachment::Status { .. }) {
+            return self.content.as_widget_mut().overlay(
+                self.tree, layout, renderer, &layout.bounds(), Vector::ZERO,
+            );
+        }
+        None
+    }
+
     fn layout(&mut self, renderer: &iced::Renderer, bounds: Size) -> layout::Node {
+        let overlap = match self.kind {
+            Attachment::Status { overlap } => overlap,
+            Attachment::Hover { placement, explanation } => {
+                return self.file_layout(renderer, bounds, placement, explanation);
+            }
+        };
         let room = (bounds.width - self.anchor.x).max(self.anchor.width);
         let limits = layout::Limits::new(
             Size::new(self.anchor.width, 0.),
@@ -1094,7 +1326,7 @@ impl<M> overlay::Overlay<M, Theme, iced::Renderer> for AttachedOverlay<'_, '_, M
         };
         node.move_to(Point::new(
             x,
-            self.anchor.y + self.anchor.height - self.overlap,
+            self.anchor.y + self.anchor.height - overlap,
         ))
     }
 
@@ -1121,5 +1353,107 @@ impl<M> overlay::Overlay<M, Theme, iced::Renderer> for AttachedOverlay<'_, '_, M
         self.content
             .as_widget_mut()
             .operate(self.tree, layout, renderer, operation);
+    }
+}
+
+impl<M> AttachedOverlay<'_, '_, M> {
+    fn file_layout(
+        &mut self,
+        renderer: &iced::Renderer,
+        bounds: Size,
+        placement: super::FilePlacement,
+        explanation: bool,
+    ) -> layout::Node {
+        use super::{FilePlacement, document};
+        let pad = super::TIP_MARGIN;
+        let gap = super::TIP_GAP;
+        let a = self.anchor;
+        let beside = !matches!(placement, FilePlacement::Below);
+        // In a cascade the parent menu occupies the inside edge. Use
+        // the full submenu bounds so even a very long name can be read
+        // without hiding the choices that led here.
+        let menu = matches!(placement, FilePlacement::Menu | FilePlacement::Submenu);
+        let area = if menu { self.panel } else { a };
+        let edge = area.x + area.width;
+        let left = area.x - gap - pad;
+        let right = if matches!(placement, FilePlacement::Submenu) {
+            0.
+        } else {
+            bounds.width - edge - gap - pad
+        };
+        let room = if beside && left >= 164. {
+            left
+        } else if beside && right >= 244. {
+            right
+        } else if menu {
+            area.width + (left.max(right) + gap).max(0.)
+        } else {
+            bounds.width - 2. * pad
+        };
+        let room = if explanation { room.min(218.) } else { room };
+        let limits = layout::Limits::new(
+            Size::ZERO,
+            Size::new(room.max(0.), (bounds.height - 2. * pad).max(0.)),
+        );
+        let card = self
+            .content
+            .as_widget_mut()
+            .layout(self.tree, renderer, &limits);
+        let Size { width, height } = card.size();
+        let below = area.y + area.height + gap;
+        let above = area.y - gap - height;
+        let fits_below = below + height + pad <= bounds.height;
+        // In a short, narrow window the two menus can use all the space
+        // below the toolbar. A wider, two-line note above them leaves every
+        // choice visible. Keep both the window buttons and More clear.
+        if explanation
+            && menu
+            && left < width
+            && right < width
+            && !fits_below
+            && above < document::HEIGHT + pad
+            && area.y >= document::HEIGHT
+        {
+            let start = document::TRAFFIC_LIGHT_ROOM + gap;
+            let end = bounds.width - document::PITCH - document::END - gap;
+            let room = (end - start).max(0.);
+            let limits = layout::Limits::new(Size::ZERO, Size::new(room, document::HEIGHT));
+            let card = self
+                .content
+                .as_widget_mut()
+                .layout(self.tree, renderer, &limits);
+            let x = start + (room - card.size().width) * 0.5;
+            let y = (document::HEIGHT - card.size().height) * 0.5;
+            return card.move_to(Point::new(x, y));
+        }
+        let prefer_side = beside || (!fits_below && above < pad);
+        let mut side_y = a.center_y() - height / 2.;
+        if menu {
+            side_y = side_y.max(area.y);
+        }
+        let (x, y) = if prefer_side && left >= width {
+            (area.x - gap - width, side_y)
+        } else if prefer_side && right >= width {
+            (edge + gap, side_y)
+        } else {
+            let x = match placement {
+                FilePlacement::Submenu => edge - width,
+                _ => a.center_x() - width / 2.,
+            };
+            let y = if fits_below {
+                below
+            } else if above >= pad {
+                above
+            } else if a.center_y() <= bounds.height / 2. {
+                a.y + a.height + gap
+            } else {
+                a.y - height - gap
+            };
+            (x, y)
+        };
+        card.move_to(Point::new(
+            x.clamp(pad, (bounds.width - width - pad).max(pad)),
+            y.clamp(pad, (bounds.height - height - pad).max(pad)),
+        ))
     }
 }

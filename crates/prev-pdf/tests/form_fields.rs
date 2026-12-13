@@ -1,4 +1,4 @@
-//! Pages added from one form PDF to another keep form fields of
+//! Wish 174: pages added from one form PDF to another keep form fields of
 //! their own. Fields that share a name are one field to Preview, Acrobat
 //! and pdftk, which show one value in all of them, so a grade typed on one
 //! student's page would show on every student's page once the file left

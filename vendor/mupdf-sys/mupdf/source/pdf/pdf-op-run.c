@@ -762,7 +762,16 @@ pdf_show_pattern(fz_context *ctx, pdf_run_processor *pr, pdf_pattern *pat, int p
 				pr->gbot = pr->gtop;
 
 				pdf_gsave(ctx, pr);
-				pdf_process_contents(ctx, (pdf_processor*)pr, pat->document, pat->resources, pat->contents, NULL, NULL);
+				/* Cove: the single-cell optimization has no begin/end_tile.
+				 * Retain that distinction for display list observers without
+				 * changing the grid fit or rasterizing a larger tile. */
+				fz_render_flags(ctx, pr->dev, FZ_DEVFLAG_PATTERN_CONTENT, 0);
+				fz_try(ctx)
+					pdf_process_contents(ctx, (pdf_processor*)pr, pat->document, pat->resources, pat->contents, NULL, NULL);
+				fz_always(ctx)
+					fz_render_flags(ctx, pr->dev, 0, FZ_DEVFLAG_PATTERN_CONTENT);
+				fz_catch(ctx)
+					fz_rethrow(ctx);
 				pdf_grestore(ctx, pr);
 
 				while (pr->gtop > pr->gbot)

@@ -10,7 +10,7 @@ fn back_from_a_far_search_hit_restores_the_exact_reading_position() {
         dy: 92.25,
     });
     let before = (viewer.current, viewer.view);
-    viewer.search.matches = vec![(2, Rect::new(50., 360., 78., 371.).into())];
+    viewer.search.matches = [(2, Rect::new(50., 360., 78., 371.).into())].into();
     let _ = viewer.update(PdfMessage::NextMatch);
     assert_eq!(viewer.current, 2);
     assert!(viewer.can_go_back());
@@ -31,7 +31,7 @@ fn visible_search_results_on_either_facing_page_leave_forward_history_intact() {
     let before = (viewer.view, viewer.back.clone(), viewer.forward.clone());
     assert!(!before.2.is_empty());
     let hit = prev_pdf::text::Hit::from(Rect::new(50., 60., 78., 71.));
-    viewer.search.matches = vec![(0, hit.clone()), (1, hit)];
+    viewer.search.matches = [(0, hit.clone()), (1, hit)].into();
     for page in [0, 1] {
         let _ = viewer.update(PdfMessage::NextMatch);
         assert_eq!(
@@ -139,4 +139,141 @@ fn a_force_click_cancels_the_pdf_link_press_before_release() {
     assert_eq!(viewer.current, 0);
     assert_eq!(viewer.peek.as_ref().unwrap().page, 1);
     assert!(viewer.back.is_empty());
+}
+
+/// History and the beginning of the file are different destinations. At the
+/// beginning another Back must do nothing, leaving the return trip intact.
+#[test]
+fn back_without_a_link_returns_to_the_start_and_forward_retraces_both_axes() {
+    for mode in [ViewMode::Continuous, ViewMode::SinglePage, ViewMode::TwoPages] {
+        let (_dir, mut viewer) = navigation_pdf();
+        let _ = viewer.update(PdfMessage::SetMode(mode));
+        let _ = viewer.update(PdfMessage::Zoom(Zoom::To(1.75)));
+        let zoom = viewer.layout.zoom;
+        let _ = viewer.update(PdfMessage::NextPage);
+        let _ = viewer.update(PdfMessage::ScrollBy {dx: 104.5,dy: 221.25});
+        let place = (viewer.current, viewer.view);
+        assert!(place.0 > 0 && place.1.y > 0.);
+        assert!(viewer.back.is_empty());
+        assert!(viewer.can_go_back(), "Back from {place:?} in {mode:?}");
+        let _ = viewer.update(PdfMessage::Back);
+        assert_eq!((viewer.current, viewer.view.x, viewer.view.y), (0, 0., 0.), "{mode:?}");
+        assert_eq!(viewer.layout.zoom, zoom);
+        assert_eq!(viewer.mode, mode);
+        assert!(!viewer.can_go_back() && viewer.can_go_forward());
+        let _ = viewer.update(PdfMessage::Back);
+        assert_eq!(viewer.forward.len(), 1);
+        let _ = viewer.update(PdfMessage::Forward);
+        assert_eq!(viewer.current, place.0);
+        assert!((viewer.view.y - place.1.y).abs() < 0.01 && (viewer.view.x - place.1.x).abs() < 0.01,
+            "{mode:?}: {:?} vs {:?}", viewer.view, place.1);
+        assert!(!viewer.can_go_forward());
+    }
+}
+
+#[test]
+fn following_links_remembers_both_ends_and_skips_noop_destinations() {
+    let (_dir, mut viewer) = navigation_pdf();
+    let _ = viewer.update(PdfMessage::ScrollBy {dx: 0., dy: 145.5});
+    let origin = viewer.view;
+    let jump = |index, y| PdfMessage::FollowLink(LinkTarget::Page {
+        index, point: Some(Point::new(0., y)),
+    });
+    let _ = viewer.update(jump(0, 362.));
+    let within_page = viewer.view;
+    assert!(within_page.y > origin.y);
+    let _ = viewer.update(jump(2, 45.));
+    let end = viewer.view;
+    assert_eq!(viewer.current, 2);
+    let _ = viewer.update(PdfMessage::Back);
+    assert!((viewer.view.y - within_page.y).abs() < 0.01);
+    let _ = viewer.update(jump(0, 362.));
+    let _ = viewer.update(jump(99, 54.));
+    assert!(viewer.can_go_forward(), "a dead or identical link is not a new branch");
+    let _ = viewer.update(PdfMessage::Forward);
+    assert!((viewer.view.y - end.y).abs() < 0.01);
+    let _ = viewer.update(PdfMessage::Back);
+    let _ = viewer.update(PdfMessage::Back);
+    assert!((viewer.view.y - origin.y).abs() < 0.01);
+    let _ = viewer.update(PdfMessage::Back);
+    assert_eq!(viewer.view.y, 0.);
+    let _ = viewer.update(PdfMessage::Forward);
+    assert!((viewer.view.y - origin.y).abs() < 0.01);
+    let _ = viewer.update(jump(1, 123.));
+    assert_eq!(viewer.current, 1);
+    assert!(!viewer.can_go_forward());
+}
+
+#[test]
+fn repeated_returns_to_the_beginning_keep_history_bounded() {
+    let (_dir, mut viewer) = navigation_pdf();
+    for _ in 0..HISTORY + 5 {
+        let _ = viewer.update(PdfMessage::ScrollBy {dx:0.,dy:104.});
+        let _ = viewer.update(PdfMessage::Back);
+    }
+    assert!(viewer.forward.len() <= HISTORY && !viewer.forward.is_empty());
+    let _ = viewer.update(PdfMessage::Forward);
+    assert!((viewer.view.y - 104.).abs() < 0.01);
+    assert!(!viewer.can_go_forward(), "identical stops should not require more clicks");
+}
+
+#[test]
+fn wave_one_direct_mutations_respect_locks_but_search_and_page_jumps_work() {
+    use crate::ui::reading::controls::ViewLocks;
+    let (_dir, mut viewer) = navigation_pdf();
+    assert_eq!(viewer.locks, ViewLocks::default());
+    let _ = viewer.update(PdfMessage::Zoom(Zoom::To(3.)));
+    let locks = ViewLocks {
+        zoom: true,
+        horizontal: true,
+        vertical: true,
+    };
+    viewer.set_locks(locks);
+    let before = viewer.view;
+    for message in [
+        PdfMessage::Zoom(Zoom::By {
+            factor: 1.2,
+            anchor: (140., 80.),
+        }),
+        PdfMessage::Zoom(Zoom::FitPage),
+        PdfMessage::ScrollBy { dx: 89., dy: 33. },
+        PdfMessage::Pan { dx: 37., dy: 44. },
+        PdfMessage::UserViewChanged(Area {
+            x: before.x + 12.,
+            y: before.y + 45.,
+            ..before
+        }),
+    ] {
+        let _ = viewer.update(message);
+        assert_eq!(viewer.view, before);
+        assert_eq!(viewer.layout.zoom, 3.);
+    }
+    assert_eq!(
+        viewer.edge_velocity(before.right(), before.bottom()),
+        (0., 0.)
+    );
+    let _ = viewer.update(PdfMessage::GoTo {
+        page: 1,
+        point: None,
+    });
+    assert_eq!(viewer.current, 1);
+    assert!(viewer.view.y > before.y);
+    viewer.search.matches = [(2, Rect::new(50., 360., 78., 371.).into())].into();
+    let _ = viewer.update(PdfMessage::NextMatch);
+    assert_eq!(viewer.current, 2);
+    let hit = viewer.view;
+    viewer.set_locks(ViewLocks {
+        vertical: false,
+        ..locks
+    });
+    let _ = viewer.update(PdfMessage::Pan { dx: 10., dy: -40. });
+    assert_eq!((viewer.view.x, viewer.view.y), (hit.x, hit.y - 40.));
+    viewer.set_locks(ViewLocks {
+        horizontal: false,
+        ..locks
+    });
+    let _ = viewer.update(PdfMessage::Pan { dx: 10., dy: -40. });
+    assert_eq!((viewer.view.x, viewer.view.y), (hit.x + 10., hit.y - 40.));
+    let (_dir, reopened) = navigation_pdf();
+    assert_eq!(reopened.locks, ViewLocks::default());
 }

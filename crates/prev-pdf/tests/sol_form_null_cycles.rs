@@ -1,4 +1,4 @@
-//! Regression check: inspect saved field trees,
+//! Independent regression for wish 196: inspect saved field trees,
 //! calculation order, page membership and values after removal/undo/redo.
 mod common;
 
@@ -164,7 +164,7 @@ fn check_values(path: &Path, nested: bool, live_pages: &[usize], edited: bool) {
 }
 
 #[test]
-fn null_slots_and_two_fields_on_one_page_survive_repeated_saved_undo_redo() {
+fn sol_null_slots_and_two_fields_on_one_page_survive_repeated_saved_undo_redo() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("flat.pdf");
     let handle = open(&path, false);
@@ -218,7 +218,7 @@ fn null_slots_and_two_fields_on_one_page_survive_repeated_saved_undo_redo() {
 }
 
 #[test]
-fn nested_shared_fields_keep_widget_and_parent_order_across_saved_undo_redo() {
+fn sol_nested_shared_fields_keep_widget_and_parent_order_across_saved_undo_redo() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("nested.pdf");
     let handle = open(&path, true);

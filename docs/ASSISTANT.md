@@ -1,7 +1,7 @@
 # The assistant and AI agents
 
 prev's features are open to language models in two ways, with one set of
-tools: outside agents, such as Claude Code, control prev through the
+tools: outside agents control prev through the
 Model Context Protocol (MCP), and the assistant panel inside prev chats
 with a model added in Settings. The [guide](https://prev.run/guide.html#assistant)
 describes both for users; this document covers how they work.
@@ -25,7 +25,7 @@ describes both for users; this document covers how they work.
   for the user's answer tells the agent so as MCP progress.
 - **The assistant panel.** `crates/prev-assist` talks to the model
   through rig-core, pinned and known to that crate alone: Anthropic,
-  OpenAI (its Responses API), Google Gemini, Ollama, and any
+  OpenAI (its Responses API), Google, Ollama, and any
   OpenAI-compatible server (Chat Completions). A chat runs on its own
   thread with a tokio runtime; prev sends it what the user says and the
   tool definitions, and gets back the reply and the reasoning as they

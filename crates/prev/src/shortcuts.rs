@@ -2,6 +2,9 @@
 //! macOS and Ctrl elsewhere and Option is Alt, changed by the `[keys]`
 //! table of the settings file.
 
+mod editor;
+pub use editor::*;
+
 use iced::keyboard::{Key, Modifiers, key::Named};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -10,12 +13,13 @@ pub enum Action {
     CombineFiles,
     NewWindow,
     NewTab,
+    ReopenClosedTab,
     /// Shows the Start screen over the current window, which is kept.
-    /// From the File menu and each More menu; it has no shortcut.
+    /// Available from File and each More menu.
     StartScreen,
     CloseWholeWindow,
-    /// Gathers every Cove window's tabs into one window. From
-    /// the Window menu; it has no shortcut.
+    /// Gathers every Cove window's tabs into one window (wish 164). From
+    /// the Window menu.
     MergeAllWindows,
     NextTab,
     PreviousTab,
@@ -25,7 +29,7 @@ pub enum Action {
     Rename,
     RevealInFinder,
     /// Moves the open file, or the files picked on the Start screen, to
-    /// the Trash, after asking. From the File menu, with no
+    /// the Trash, after asking (wish 173). From the File menu, with no
     /// shortcut of its own: ⌘⌫ there would take the key from text fields
     /// and from deleting pages. ⌘⌫ works in the Start screen's list and on
     /// photos instead.
@@ -37,15 +41,35 @@ pub enum Action {
     Print,
     ToggleFullscreen,
     ToggleSplitView,
+    SplitOrientation(prev_store::settings::SplitOrientation),
+    SwapSides,
+    Pointer(bool),
+    ReadingWidth(bool),
+    CanvasBackdrop(crate::image::window::CanvasBackdrop),
+    ResizeImage,
+    FlipHorizontal,
+    FlipVertical,
+    Page(crate::pdf::window::PageAction),
+    CompareTabs,
+    LinkScrolling,
+    Reading(crate::ui::reading::controls::Control),
+    /// View ▸ Page Layout: One Page, Two Pages or a page margin. From the
+    /// menu bar; `…` ▸ Page Layout sends the same choices directly.
+    Layout(crate::ui::reading::controls::Layout),
+    Paper(crate::pdf::PaperMode),
     Escape,
     Slideshow,
     LaserPointer,
+    Tool(ToolKey),
+    CycleBackdrop(bool),
+    PixelGrid,
     Copy,
     Paste,
     InsertPagesFromFile,
     InsertBlankPage,
     SelectAll,
     Find,
+    ShowAllResults,
     FindNext,
     FindPrevious,
     ZoomIn,
@@ -95,6 +119,28 @@ const MAC_CONTROL: u8 = 8;
 /// The default shortcuts: (modifiers, key, action); modifiers must match
 /// exactly. The first for each action is the one menus and hints show.
 const TABLE: &[(u8, Chord, Action)] = &[
+    (NONE, Chord::Character("m"), Action::Pointer(true)),
+    (NONE, Chord::Character("v"), Action::Pointer(false)),
+    (NONE, Chord::Character("l"), Action::LaserPointer),
+    (NONE, Chord::Character("b"), Action::CycleBackdrop(false)),
+    (SHIFT, Chord::Character("b"), Action::CycleBackdrop(true)),
+    (NONE, Chord::Character("g"), Action::PixelGrid),
+    (NONE, Chord::Character("p"), Action::Tool(ToolKey::Pen)),
+    (
+        NONE,
+        Chord::Character("h"),
+        Action::Tool(ToolKey::Highlight),
+    ),
+    (NONE, Chord::Character("n"), Action::Tool(ToolKey::Note)),
+    (NONE, Chord::Character("t"), Action::Tool(ToolKey::Text)),
+    (NONE, Chord::Character("s"), Action::Tool(ToolKey::Shape)),
+    (NONE, Chord::Character("e"), Action::Tool(ToolKey::Eraser)),
+    (
+        NONE,
+        Chord::Character("x"),
+        Action::Tool(ToolKey::StrokeEraser),
+    ),
+    (NONE, Chord::Character("r"), Action::Tool(ToolKey::Redact)),
     (CTRL, Chord::Character("o"), Action::Open),
     (
         CTRL | ALT,
@@ -103,6 +149,7 @@ const TABLE: &[(u8, Chord, Action)] = &[
     ),
     (CTRL, Chord::Character("n"), Action::NewWindow),
     (CTRL, Chord::Character("t"), Action::NewTab),
+    (CTRL | SHIFT, Chord::Character("t"), Action::ReopenClosedTab),
     (
         CTRL | SHIFT,
         Chord::Character("w"),
@@ -139,7 +186,8 @@ const TABLE: &[(u8, Chord, Action)] = &[
     (CTRL, Chord::Character("p"), Action::Print),
     (NONE, Chord::Named(Named::F11), Action::ToggleFullscreen),
     (NONE, Chord::Named(Named::Escape), Action::Escape),
-    (CTRL | SHIFT, Chord::Character("f"), Action::Slideshow),
+    (CTRL | ALT, Chord::Character("p"), Action::Slideshow),
+    (CTRL | SHIFT, Chord::Character("f"), Action::ShowAllResults),
     (CTRL, Chord::Character("c"), Action::Copy),
     (CTRL, Chord::Character("v"), Action::Paste),
     (CTRL, Chord::Character("a"), Action::SelectAll),
@@ -178,78 +226,6 @@ const TABLE: &[(u8, Chord, Action)] = &[
     (CTRL, Chord::Character("["), Action::Back),
     (CTRL, Chord::Character("]"), Action::Forward),
     (CTRL | ALT, Chord::Character("e"), Action::EditMarkdown),
-];
-
-/// Each action's name in the `[keys]` table of the settings file. Escape
-/// closes and cancels, so it stays on Escape.
-pub const NAMES: &[(Action, &str)] = &[
-    (Action::Open, "open"),
-    (Action::CombineFiles, "combine-files"),
-    (Action::NewWindow, "new-window"),
-    (Action::NewTab, "new-tab"),
-    (Action::CloseWholeWindow, "close-whole-window"),
-    (Action::MergeAllWindows, "merge-all-windows"),
-    (Action::NextTab, "next-tab"),
-    (Action::PreviousTab, "previous-tab"),
-    (Action::SelectTab(1), "select-tab-1"),
-    (Action::SelectTab(2), "select-tab-2"),
-    (Action::SelectTab(3), "select-tab-3"),
-    (Action::SelectTab(4), "select-tab-4"),
-    (Action::SelectTab(5), "select-tab-5"),
-    (Action::SelectTab(6), "select-tab-6"),
-    (Action::SelectTab(7), "select-tab-7"),
-    (Action::SelectTab(8), "select-tab-8"),
-    (Action::CloseWindow, "close-window"),
-    (Action::Save, "save"),
-    (Action::Rename, "rename"),
-    (Action::RevealInFinder, "reveal-in-finder"),
-    (Action::MoveToTrash, "move-to-trash"),
-    (Action::CustomizeToolbar, "customize-toolbar"),
-    (Action::Tips, "tips"),
-    (Action::Quit, "quit"),
-    (Action::Settings, "settings"),
-    (Action::Print, "print"),
-    (Action::ToggleFullscreen, "full-screen"),
-    (Action::ToggleSplitView, "split-view"),
-    (Action::Slideshow, "slideshow"),
-    (Action::LaserPointer, "laser-pointer"),
-    (Action::Copy, "copy"),
-    (Action::Paste, "paste"),
-    (Action::InsertPagesFromFile, "insert-file"),
-    (Action::InsertBlankPage, "insert-blank-page"),
-    (Action::SelectAll, "select-all"),
-    (Action::Find, "find"),
-    (Action::FindNext, "find-next"),
-    (Action::FindPrevious, "find-previous"),
-    (Action::ZoomIn, "zoom-in"),
-    (Action::ZoomOut, "zoom-out"),
-    (Action::ActualSize, "actual-size"),
-    (Action::ZoomToFit, "zoom-to-fit"),
-    (Action::FitWidth, "fit-width"),
-    (Action::HideSidebar, "hide-sidebar"),
-    (Action::Thumbnails, "thumbnails"),
-    (Action::Contents, "contents"),
-    (Action::NotesSidebar, "notes"),
-    (Action::BookmarksSidebar, "bookmarks"),
-    (Action::ShowMarkup, "markup"),
-    (Action::ToggleBookmark, "bookmark"),
-    (Action::GoToPage, "go-to-page"),
-    (Action::RotateLeft, "rotate-left"),
-    (Action::RotateRight, "rotate-right"),
-    (Action::Crop, "crop"),
-    (Action::RecognizeText, "recognize-text"),
-    (Action::Undo, "undo"),
-    (Action::Redo, "redo"),
-    (Action::AdjustColor, "adjust-color"),
-    (Action::Inspector, "inspector"),
-    (Action::Export, "export"),
-    (Action::NextPage, "next-page"),
-    (Action::PreviousPage, "previous-page"),
-    (Action::Back, "back"),
-    (Action::Forward, "forward"),
-    (Action::EditMarkdown, "edit-markdown"),
-    (Action::FirstPage, "first-page"),
-    (Action::LastPage, "last-page"),
 ];
 
 /// The settings file's name for this system's own table in `[keys]`.
@@ -347,6 +323,19 @@ impl Binding {
     /// elsewhere.
     pub fn parse(text: &str) -> Result<Self, String> {
         let text = text.trim();
+        // Also accept the compact labels copied from the Mac menus.
+        let expanded;
+        let plain = text.trim_start_matches(['⌃', '⌥', '⇧', '⌘']);
+        let text = if plain.len() < text.len() && (!plain.starts_with('+') || plain == "+") {
+            expanded = text[..text.len() - plain.len()]
+                .chars()
+                .map(|c| format!("{c}+"))
+                .collect::<String>()
+                + plain;
+            &expanded
+        } else {
+            text
+        };
         // A trailing "+" is the key itself, as in "Ctrl++".
         let (rest, last) = match text.strip_suffix("++") {
             Some(rest) => (rest, "+"),
@@ -592,7 +581,15 @@ impl Action {
 /// The shortcut for `action` as the platform writes it: "Ctrl+Shift+S",
 /// or "⇧⌘S" on macOS. `None` when no shortcut is set for it.
 pub fn label(action: Action) -> Option<String> {
-    binding(action).map(|binding| platform_label(&binding.written()))
+    binding(action).map(|binding| binding.label())
+}
+
+/// Toolbar help follows the same live binding as the dispatcher.
+pub fn hint(name: String, action: Action) -> String {
+    match label(action) {
+        Some(key) => format!("{name}  {key}"),
+        None => name,
+    }
 }
 
 /// A shortcut written as "Ctrl+Shift+Z", as the platform writes it: macOS
@@ -629,6 +626,14 @@ mod tests {
     #[test]
     fn command_shortcuts() {
         assert_eq!(
+            lookup(&character("t"), Modifiers::COMMAND),
+            Some(Action::NewTab)
+        );
+        assert_eq!(
+            lookup(&character("T"), Modifiers::COMMAND | Modifiers::SHIFT),
+            Some(Action::ReopenClosedTab)
+        );
+        assert_eq!(
             lookup(&character("o"), Modifiers::COMMAND),
             Some(Action::Open)
         );
@@ -642,6 +647,10 @@ mod tests {
         );
         assert_eq!(
             lookup(&character("F"), Modifiers::COMMAND | Modifiers::SHIFT),
+            Some(Action::ShowAllResults)
+        );
+        assert_eq!(
+            lookup(&character("p"), Modifiers::COMMAND | Modifiers::ALT),
             Some(Action::Slideshow)
         );
         assert_eq!(
@@ -725,6 +734,20 @@ mod tests {
             .filter(|(_, candidate)| *candidate == action)
             .map(|(binding, _)| binding.written())
             .collect()
+    }
+
+    #[test]
+    fn search_results_and_slideshow_respect_explicit_keys() {
+        let keys = toml::from_str("slideshow = 'Cmd+Shift+F'").unwrap();
+        let (map, problems) = build(&keys, SYSTEM);
+        assert!(problems.is_empty());
+        assert_eq!(bound(&map, Action::Slideshow), ["Ctrl+Shift+F"]);
+        assert!(bound(&map, Action::ShowAllResults).is_empty());
+        let keys = toml::from_str("show-all-results = 'Cmd+J'\nslideshow = 'Cmd+Shift+Y'").unwrap();
+        let (map, problems) = build(&keys, SYSTEM);
+        assert!(problems.is_empty());
+        assert_eq!(bound(&map, Action::ShowAllResults), ["Ctrl+J"]);
+        assert_eq!(bound(&map, Action::Slideshow), ["Ctrl+Shift+Y"]);
     }
 
     #[test]

@@ -152,6 +152,11 @@ fn real_folders_of(app: &str) -> Vec<PathBuf> {
     .collect()
 }
 
+/// Window layouts stay local, even when the settings folder roams.
+pub fn session_file() -> Option<PathBuf> {
+    state_dir().map(|dir| dir.join("session.toml"))
+}
+
 /// A folder named by a Windows environment variable, such as `APPDATA`.
 #[cfg(windows)]
 fn real_known_dir(variable: &str) -> Option<PathBuf> {
@@ -424,7 +429,7 @@ mod tests {
     }
 }
 
-/// Test runs kept saved versions in the person's real
+/// Problem 51: test runs kept saved versions in the person's real
 /// `~/Library/Application Support/prev-dev/versions`. Every folder a test
 /// build would use by default must be somewhere else.
 #[cfg(all(test, target_os = "macos"))]

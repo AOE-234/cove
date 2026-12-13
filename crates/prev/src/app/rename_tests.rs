@@ -1,4 +1,4 @@
-//! Headless end-to-end tests for simple rename from the name popover.
+//! Headless end-to-end tests for simple rename from the name popover (wish #38).
 //! Every test checks the real files on disk with `qpdf --check`, `pdftotext`,
 //! inode comparison, and a fresh `MupdfEngine::open`.
 
@@ -482,7 +482,7 @@ fn rename_then_close_closes_without_prompt_and_keeps_file_correct() {
 
 #[test]
 fn rename_then_share_targets_new_path_with_grade_and_preserves_stale_latch() {
-    let (_dir, old) = pdf_in_folder("student.pdf", "Document 4");
+    let (_dir, old) = pdf_in_folder("student.pdf", "Homework 4");
     let new = old.with_file_name("Maya_A_minus.pdf");
     let mut driver = Driver::new();
     let id = driver.open(&old);
@@ -526,7 +526,7 @@ fn rename_then_share_targets_new_path_with_grade_and_preserves_stale_latch() {
     assert!(driver.run_until(AMPLE, |d| d.prev.share_wait.is_none()));
     assert_eq!(prev::share_macos::take_settled(), Some(true));
     assert!(!old.exists());
-    verify_pdf_on_disk(&new, "Document 4");
+    verify_pdf_on_disk(&new, "Homework 4");
     assert_eq!(field_on_disk(&new, "name").value, "A- 92");
     assert_eq!(notes_on_disk(&new), ["Checked"]);
 
@@ -1625,7 +1625,7 @@ fn reviewer_redaction_after_reopen() {
 // A default SVG
 // export must keep a see-through shape visible (JPEG) and see-through (PNG).
 #[test]
-fn svg_cutout_survives_jpeg_and_switching_back_to_png() {
+fn astra_panel_svg_cutout_survives_jpeg_and_switching_back_to_png() {
     use image_window::Message as Image;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("minus-sign.svg");
@@ -1648,11 +1648,103 @@ fn svg_cutout_survives_jpeg_and_switching_back_to_png() {
         let image = ::image::open(&copy).unwrap().to_rgba8();
         let pixel = image.get_pixel(image.width() / 2, image.height() / 2).0;
         println!("{} center {:?}, body {:?}", format, pixel, image.get_pixel(10, 10).0);
-        if let Ok(dir) = std::env::var("COVE_EXPORT_EVIDENCE") {
+        if let Ok(dir) = std::env::var("ASTRA_EXPORT_EVIDENCE") {
             std::fs::copy(copy, std::path::Path::new(&dir).join(format!("cutout.{format}"))).unwrap();
         }
         center.push(pixel);
     }
     assert_eq!(std::fs::read(path).unwrap(), svg);
     assert!(center[0][0] < 40 && center[1][3] == 0, "minus sign must remain visible in JPEG and transparent in PNG");
+}
+
+fn rename_from_reader(markdown: bool) {
+    use prev::image::window::Message as I;
+    use prev::markdown::Message as M;
+    // Ordinary recent files must be outside the disposable drag folder.
+    let root = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let stem = if markdown { "Report.md" } else { "Figure.png" };
+    let old = root.path().canonicalize().unwrap().join(stem);
+    let new = old.with_file_name(format!("Reviewed {stem}"));
+    if markdown {
+        std::fs::write(&old, "# Report\n").unwrap();
+    } else {
+        ::image::RgbaImage::new(32, 24).save(&old).unwrap();
+    }
+    let original = std::fs::read(&old).unwrap();
+    let mut d = Driver::new();
+    let request = d.prev.open_paths(vec![old.clone()]);
+    d.add(request);
+    assert!(d.run_until(AMPLE, |d| {
+        let Some(doc) = d.prev.tab_showing(&old) else {
+            return false;
+        };
+        let Some((window, _)) = d.prev.locate(doc) else {
+            return false;
+        };
+        match &d.prev.windows[&window].active_tab().content {
+            Content::Document(reader) => {
+                reader.markdown.as_ref().is_some_and(|m| m.has_content())
+                    || d.images(window).is_some_and(|i| i.shown_image().is_some())
+            }
+            _ => false,
+        }
+    }));
+    let doc = d.prev.tab_showing(&old).unwrap();
+    assert_eq!(
+        d.prev.recent_menu_entries(),
+        [(stem.to_owned(), old.clone())]
+    );
+    let submit = |d: &mut Driver, name: String| {
+        if markdown {
+            for action in [M::Name(true), M::RenameInput(name), M::Rename] {
+                d.send(Message::Markdown(doc, action));
+            }
+        } else {
+            for action in [I::Named(true), I::ImageNamed(name), I::ImageRename] {
+                d.send(Message::Image(doc, action));
+            }
+        }
+    };
+    submit(&mut d, format!("Reviewed {stem}"));
+    assert!(d.run_until(AMPLE, |d| d.prev.tab_showing(&new) == Some(doc)));
+    assert!(!old.exists());
+    assert_eq!(std::fs::read(&new).unwrap(), original);
+    assert!(!d.prev.start_shown());
+    assert_eq!(
+        d.prev.recent_menu_entries(),
+        [(format!("Reviewed {stem}"), new.clone())]
+    );
+    // A collision cannot rewrite the menu or either file. A
+    // notice confirms the refusal has finished.
+    std::fs::write(&old, b"unrelated").unwrap();
+    submit(&mut d, stem.to_owned());
+    assert!(d.run_until(AMPLE, |d| d.prev.windows.values().any(|w| {
+        let Content::Document(reader) = &w.active_tab().content else {
+            return false;
+        };
+        reader
+            .images
+            .as_ref()
+            .is_some_and(|i| !i.notices().is_empty())
+            || reader
+                .markdown
+                .as_ref()
+                .is_some_and(|m| m.notice().is_some())
+    })));
+    assert_eq!(
+        d.prev.recent_menu_entries(),
+        [(format!("Reviewed {stem}"), new.clone())]
+    );
+    assert_eq!(std::fs::read(&old).unwrap(), b"unrelated");
+    assert_eq!(std::fs::read(&new).unwrap(), original);
+}
+
+#[test]
+fn renaming_a_markdown_file_updates_the_other_readers_recent_files() {
+    rename_from_reader(true);
+}
+
+#[test]
+fn renaming_a_photo_updates_the_other_readers_recent_files() {
+    rename_from_reader(false);
 }

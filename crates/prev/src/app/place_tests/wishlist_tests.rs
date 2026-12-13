@@ -29,6 +29,16 @@ fn search_fixture() -> App {
                 hits: vec![target.clone()],
             },
         ));
+        // The worker signals progress after reporting the page's matches
+        // and whether its picture also needs to be read.
+        app.tell_pdf(PdfMessage::SearchEvent(
+            1,
+            SearchEvent::Progress {
+                searched: page + 1,
+                total: 3,
+            },
+        ));
+        assert_eq!(app.pdf().viewer().unwrap().search.current, Some(0));
     }
     assert_eq!(app.pdf().viewer().unwrap().search.matches.len(), 3);
     app.shortcut(Action::Find);
@@ -70,10 +80,13 @@ fn pdf_return_steps_both_ways_and_page_tools_owns_the_key_when_open() {
     assert_eq!(app.pdf().viewer().unwrap().current, 0);
     app.settle(vec![named(Named::Enter, Modifiers::SHIFT)]);
     assert_eq!(app.pdf().viewer().unwrap().current, 2);
+    assert_eq!(app.pdf().viewer().unwrap().search.current, Some(2));
     app.settle(vec![named(Named::Enter, Modifiers::empty())]);
     assert_eq!(app.pdf().viewer().unwrap().current, 0);
+    assert_eq!(app.pdf().viewer().unwrap().search.current, Some(0));
     app.settle(vec![named(Named::Enter, Modifiers::SHIFT | Modifiers::ALT)]);
     assert_eq!(app.pdf().viewer().unwrap().current, 1);
+    assert_eq!(app.pdf().viewer().unwrap().search.current, Some(1));
 
     app.deliver(vec![
         Message::Pdf(
@@ -199,10 +212,7 @@ fn settings_keyboard_switches_tabs_without_typing_into_the_pdf_search_underneath
         Key::Named(Named::Tab),
         Modifiers::CTRL,
     )]);
-    assert_eq!(
-        app.prev.settings_tab,
-        settings_view::SettingsTab::Appearance
-    );
+    assert_eq!(app.prev.settings_tab, settings_view::SettingsTab::Reading);
     app.deliver(vec![Message::Key(
         app.id,
         Key::Named(Named::Tab),
@@ -396,7 +406,7 @@ fn markdown_and_photo_popovers_dismiss_on_actions_and_tips_escape() {
     md.shortcut(Action::HideSidebar);
 }
 
-/// Typing into an open Markdown file makes File > Save available,
+/// Wish 175: typing into an open Markdown file makes File > Save available,
 /// and choosing it writes the typing into the file; Edit > Undo and Redo
 /// are available whenever they would act.
 #[cfg(target_os = "macos")]

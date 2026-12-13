@@ -26,7 +26,7 @@ use prev::pdf::layout::{self, Area};
 use prev::pdf::viewer::{PdfMessage, PdfViewer};
 use prev::pdf::window::{Message, PdfWindow};
 
-/// A full-screen window on a 16-inch MacBook Pro, in points, at 2×.
+/// A full-screen window in logical points at 2×.
 const WINDOW: (f32, f32) = (1728.0, 1117.0);
 const DEVICE_SCALE: f32 = 2.0;
 const FRAME: Duration = Duration::from_micros(8_333);
@@ -114,8 +114,6 @@ struct Window {
     tasks: Tasks,
     renderer: iced::Renderer,
     cache: Option<Cache>,
-    /// The view the canvas last reported: where the frame drawn is.
-    shown: Option<Area>,
 }
 
 impl Window {
@@ -127,9 +125,6 @@ impl Window {
 
     fn apply(&mut self, messages: Vec<Message>) {
         for message in messages {
-            if let Message::Viewer(PdfMessage::ViewChanged(area)) = &message {
-                self.shown = Some(*area);
-            }
             let task = self.window.update(message);
             self.push(task);
         }
@@ -190,13 +185,21 @@ impl Window {
 
 /// What the canvas draws for `view`, as `canvas.rs` chooses it, with each
 /// image's id and bytes; and the share of the view's tiles not yet sharp.
-fn drawn(viewer: &PdfViewer, view: &Area) -> (Vec<(Id, u64)>, usize, usize) {
+fn drawn(viewer: &PdfViewer) -> (Vec<(Id, u64)>, usize, usize, bool) {
+    // The scroller also sends UserViewChanged and CanvasView. Read the
+    // accepted offset, snapped to points as in Area::drawn, after delivery.
+    let view = &Area {
+        x: viewer.view.x.round(),
+        y: viewer.view.y.round(),
+        ..viewer.view
+    };
     let bytes = |handle: &Handle| match handle {
         Handle::Rgba { width, height, .. } => u64::from(*width) * u64::from(*height) * 4,
         _ => 0,
     };
     let mut images = Vec::new();
     let (mut missing, mut total) = (0, 0);
+    let mut empty_page = false;
     for page in viewer.layout.visible_pages(view) {
         let Some(area) = viewer.layout.page_area(page) else {
             continue;
@@ -205,6 +208,8 @@ fn drawn(viewer: &PdfViewer, view: &Area) -> (Vec<(Id, u64)>, usize, usize) {
             .into_iter()
             .map(|tile| viewer.tile(&viewer.tile_key(page, &tile)))
             .collect();
+        let before = images.len();
+        let has_tiles = !tiles.is_empty();
         total += tiles.len();
         missing += tiles.iter().filter(|tile| tile.is_none()).count();
         if tiles.iter().any(Option::is_none) {
@@ -228,8 +233,9 @@ fn drawn(viewer: &PdfViewer, view: &Area) -> (Vec<(Id, u64)>, usize, usize) {
         for handle in tiles.into_iter().flatten() {
             images.push((handle.id(), bytes(handle)));
         }
+        empty_page |= has_tiles && images.len() == before;
     }
-    (images, missing, total)
+    (images, missing, total, empty_page)
 }
 
 #[derive(Default)]
@@ -244,6 +250,8 @@ struct Frames {
     /// Longest run of late frames, in frames.
     late_run: usize,
     worst_missing: f64,
+    empty_frames: usize,
+    travel: f32,
 }
 
 fn percentile(values: &[f64], share: f64) -> f64 {
@@ -267,6 +275,7 @@ fn scroll(window: &mut Window, steps: &[f32], cursor: mouse::Cursor) -> Frames {
     #[cfg(target_os = "macos")]
     let mut replay = pacing::Replay::from_env();
     let mut frames = Frames::default();
+    let mut last_y = window.window.viewer().map(|v| v.view.y);
     let mut previous: HashSet<Id> = HashSet::new();
     let mut run = 0;
     let started = Instant::now();
@@ -323,8 +332,12 @@ fn scroll(window: &mut Window, steps: &[f32], cursor: mouse::Cursor) -> Frames {
         frames.view.push(ms(view));
         frames.draw.push(ms(drew));
         frames.total.push(ms(total));
-        if let (Some(viewer), Some(shown)) = (window.window.viewer(), window.shown) {
-            let (images, missing, total) = drawn(viewer, &shown);
+        if let Some(viewer) = window.window.viewer() {
+            let (images, missing, total, empty_page) = drawn(viewer);
+            frames.empty_frames += usize::from(empty_page);
+            if let Some(y) = last_y.replace(viewer.view.y) {
+                frames.travel += (viewer.view.y - y).abs();
+            }
             let new: u64 = images
                 .iter()
                 .filter(|(id, _)| !previous.contains(id))
@@ -333,7 +346,7 @@ fn scroll(window: &mut Window, steps: &[f32], cursor: mouse::Cursor) -> Frames {
             previous = images.iter().map(|(id, _)| *id).collect();
             frames.gpu_mb.push(new as f64 / 1e6);
             if std::env::var_os("PREV_SPEED_DEBUG").is_some() && index % 30 == 0 {
-                let pages = viewer.layout.visible_pages(&shown);
+                let pages = viewer.layout.visible_pages(&viewer.view);
                 let with_display = pages
                     .iter()
                     .filter(|page| {
@@ -341,8 +354,7 @@ fn scroll(window: &mut Window, steps: &[f32], cursor: mouse::Cursor) -> Frames {
                     })
                     .count();
                 eprintln!(
-                    "frame {index}: view y {:.0} (viewer's {:.0}), pages {pages:?}, with preview or tiles {with_display}, tiles missing {missing}/{total}, arrived {}, request to arrival of the last 20: {:?} ms",
-                    shown.y,
+                    "frame {index}: view y {:.0}, pages {pages:?}, with preview or tiles {with_display}, tiles missing {missing}/{total}, arrived {}, request to arrival of the last 20: {:?} ms",
                     viewer.view.y,
                     viewer.tile_latencies.len(),
                     viewer
@@ -374,6 +386,7 @@ fn scroll(window: &mut Window, steps: &[f32], cursor: mouse::Cursor) -> Frames {
 
 fn report(label: &str, frames: &Frames) {
     let count = frames.total.len();
+    assert!(frames.travel > 0.0, "scroll never moved the viewer");
     println!(
         "  {label:12} frame median {:.2} ms, p99 {:.2}, worst {:.1} (events {:.2}/{:.1}, update {:.2}/{:.1}, view+layout {:.2}/{:.1}, draw {:.2}/{:.1}: median/worst); over 8.3 ms: {}",
         percentile(&frames.total, 0.5),
@@ -400,6 +413,10 @@ fn report(label: &str, frames: &Frames) {
         frames.late_run as f64 * 8.333,
         frames.worst_missing * 100.0,
     );
+    println!(
+        "               actual travel {:.0} pt, frames with a visible page lacking any image: {}",
+        frames.travel, frames.empty_frames
+    );
 }
 
 /// Opens `path` in a window, settled at Fit Width, ready to scroll.
@@ -420,7 +437,6 @@ fn open_with_renderer(path: &Path, cursor: mouse::Cursor, renderer: iced::Render
         tasks: Tasks::new(),
         renderer,
         cache: None,
-        shown: None,
     };
     window.push(task);
     // Open, at the screen's scale, and drawn until settled.

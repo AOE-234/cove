@@ -1,7 +1,7 @@
 //! What a PDF window does with its place when its size changes, settled:
 //! the window's view under the title bar strip the app puts over it, laid
 //! out headless at one size and then another with the same widget state,
-//! as iced keeps it. The viewer's scrolling is the earlier build's; these tests say
+//! as iced keeps it. The viewer's scrolling is 2fb9840's; these tests say
 //! what it does, and the app's own tests (`app/place_tests.rs`) that full
 //! screen is an ordinary resize to it.
 
@@ -306,9 +306,9 @@ fn scrolled_in(mode: ViewMode) -> (Harness, (usize, Point)) {
 /// top of the view: larger, smaller, back, and maximised in both
 /// directions with the title bar unchanged. Sideways the point can move
 /// when the window gets wide enough to show more of the page's side. In
-/// Single Page, as the earlier build does, the page stays and is shown from its top.
+/// Single Page, as 2fb9840 does, the page stays and is shown from its top.
 #[test]
-fn a_settled_resize_keeps_the_place_as_the_earlier_build_does() {
+fn a_settled_resize_keeps_the_place_as_2fb9840_does() {
     for mode in [
         ViewMode::Continuous,
         ViewMode::TwoPages,
@@ -339,7 +339,7 @@ fn a_settled_resize_keeps_the_place_as_the_earlier_build_does() {
 
 /// A window dragged larger and smaller, each size settled before the
 /// next, keeps the place. At the default zoom, which follows the window's
-/// width, the earlier build creeps down by about a seventh of a point a size (4.15
+/// width, 2fb9840 creeps down by about a seventh of a point a size (4.15
 /// points after these 30 sizes; at a fixed zoom it does not creep).
 #[test]
 fn a_settled_drag_resize_keeps_the_place() {
@@ -360,11 +360,11 @@ fn a_settled_drag_resize_keeps_the_place() {
 }
 
 /// Not a promise of this build: when a drag's sizes come faster than the
-/// scrolling each asks for, the earlier build's viewer reads the scroller's old
+/// scrolling each asks for, 2fb9840's viewer reads the scroller's old
 /// offset against pages already laid out at a newer width, and drifts
 /// (here from page 3 to page 2). Kept to show it; run with `--ignored`.
 #[test]
-#[ignore = "The earlier build loses the place when a drag outruns its scrolling"]
+#[ignore = "2fb9840 loses the place when a drag outruns its scrolling"]
 fn a_drag_faster_than_its_scrolling_keeps_the_place() {
     let (mut harness, place) = scrolled(WINDOW);
     harness.drag(Size::new(1300.0, 900.0), 12, false);
@@ -503,13 +503,12 @@ fn clicking_a_partly_visible_thumbnail_does_not_reorder_pages() {
     assert_eq!(std::fs::read(&path).unwrap(), original);
 }
 
-/// Zoomed out, the gap left of the page (to the window
-/// edge, or the sidebar when it is open) equals the gap from the page to
-/// the scroll bar's resting track, sidebar closed, open and closed again,
-/// windowed and full screen, in Continuous and Two Pages.
+/// Zoomed-out pages sit halfway between the left edge of the reading pane and the
+/// resting scroll track. Exercise both sidebar states in windowed and full-screen
+/// Continuous and Two Pages layouts.
 #[test]
 fn a_zoomed_out_page_centres_between_the_left_edge_and_the_scroll_bar() {
-    /// The scroll bar track's reach in from the right edge.
+    /// The scroll bar track's reach in from the right edge (wish 154).
     const TRACK: f32 = 8.0;
     for (screen, title_bar, height) in [("windowed", TITLE_BAR, 800.0), ("full screen", 0.0, 982.0)]
     {
@@ -553,16 +552,11 @@ fn a_zoomed_out_page_centres_between_the_left_edge_and_the_scroll_bar() {
     }
 }
 
-/// The page started 10 pt from the window's left edge
-/// and ended 20 pt short of the scroll bar. Fit Width now leaves the same
-/// gap on its left (to the sidebar or the window edge) as on its right (to
-/// the scroll bar's resting track), sidebar open or closed, windowed or in
-/// full screen, in Continuous and Two Pages, with nothing to scroll
-/// sideways. The
-/// gap is only 4 pt, so the page nearly touches both sides.
+/// Fit Width leaves a 4 pt gap on each side without horizontal scrolling. Check
+/// both sidebar states, windowed and full screen, in Continuous and Two Pages.
 #[test]
 fn fit_width_leaves_equal_gaps_to_the_window_edge_and_the_scroll_bar() {
-    /// The scroll bar track's reach in from the right edge.
+    /// The scroll bar track's reach in from the right edge (wish 154).
     const TRACK: f32 = 8.0;
     for (screen, title_bar, height) in [("windowed", TITLE_BAR, 800.0), ("full screen", 0.0, 982.0)]
     {
@@ -734,8 +728,7 @@ fn the_add_card_is_on_the_left_and_drops_follow_the_drawn_cards() {
     }
 }
 
-/// A card's second line wrapped, and the hint wrapped
-/// and spilled out of its pill. Across window widths from Cove's smallest
+/// Check that hints stay inside their pills from the smallest window
 /// (420 pt) to full screen, heights from its smallest (320 pt) to full
 /// screen, sidebar open and closed, with Cove's own fonts: each line of the
 /// two cards and of the hint is one line that fits the room it has, inside
@@ -914,7 +907,7 @@ fn drop_cards_and_hint_fit_neatly_at_every_window_size() {
     assert_eq!(checked, 80);
 }
 
-/// A Cove window of several PDFs over this PDF's pages can only
+/// Wish 186: a Cove window of several PDFs over this PDF's pages can only
 /// open them here as tabs, so only the Open in New Tabs card comes up: one
 /// card, its lines on one line each inside it, all inside the canvas, at
 /// every window size. The pointer on it is on it (never on an Add card
@@ -1020,7 +1013,7 @@ fn a_window_of_several_pdfs_brings_up_only_open_in_new_tabs_and_it_fits() {
     assert_eq!(checked, 30);
 }
 
-/// A photo or drawing in another Cove window, resting over this
+/// Wish 172: a photo or drawing in another Cove window, resting over this
 /// PDF's pages, can only be added here, so only the Add to This PDF card
 /// comes up: one card, its lines on one line each inside it, with the hint
 /// below, all inside the canvas, at every window size. Until the pointer

@@ -111,6 +111,52 @@ pub enum ExportMessage {
     Done(Result<String, String>),
 }
 
+/// Positions of the gaps and paper centres in the scrolling thumbnail
+/// column. The label below each sheet belongs to the gap after it.
+pub(super) struct ThumbnailRows {
+    map: u64,
+    width: f32,
+    tops: Vec<f32>,
+    centres: Vec<f32>,
+}
+
+impl ThumbnailRows {
+    fn new(viewer: &PdfViewer, width: f32) -> Self {
+        let mut tops = Vec::with_capacity(viewer.page_count() + 1);
+        let mut centres = Vec::with_capacity(viewer.page_count());
+        let mut top = 0.;
+        for size in &viewer.info.page_sizes {
+            let height = thumbnail_height(size, width);
+            tops.push(top);
+            centres.push(top + super::THUMBNAIL_LEAD + height * 0.5);
+            top += height + THUMBNAIL_SPACING;
+        }
+        tops.push(top);
+        Self {
+            map: viewer.page_map(),
+            width,
+            tops,
+            centres,
+        }
+    }
+
+    /// A three-point buffer either side of a decision keeps a steady
+    /// pointer from flipping the line as the scroller rounds its position.
+    fn at(&self, y: f32, previous: Option<usize>) -> usize {
+        let gap = self.centres.partition_point(|mid| *mid <= y);
+        if let Some(last) = previous
+            && last.abs_diff(gap) == 1
+            && self
+                .centres
+                .get(last.min(gap))
+                .is_some_and(|c| (*c - y).abs() < 3.)
+        {
+            return last;
+        }
+        gap
+    }
+}
+
 /// A single accepted file/image page-insertion request with its own target gap.
 pub(super) struct PendingInsert {
     id: u64,
@@ -502,14 +548,58 @@ impl PdfWindow {
         Task::none()
     }
 
-    /// Whether a drop lands inside the thumbnails viewport. The toolbar
-    /// above it remains a document-opening target.
+    /// The whole rail, including margins, the scrollbar and the narrow
+    /// divider. Do not turn a toolbar or a tab into a page insertion.
     pub fn drops_on_pages(&self, x: f32, y: f32) -> bool {
-        self.sidebar == Some(super::Sidebar::Thumbnails)
-            && matches!(self.state, State::Ready(_))
-            && self
-                .effective_thumbnails_bounds()
-                .contains(iced::Point::new(x, y))
+        if self.sidebar != Some(super::Sidebar::Thumbnails)
+            || !matches!(self.state, State::Ready(_))
+            || self.image_mode
+        {
+            return false;
+        }
+        let area = self.effective_thumbnails_bounds();
+        x >= (area.x - 4.).max(0.)
+            && x <= area.x + area.width + 4.
+            && y >= area.y
+            && y <= area.y + area.height
+    }
+
+    pub fn sidebar_drop_gap(&self) -> Option<usize> {
+        self.drop_hover
+            .filter(|_| self.sidebar == Some(super::Sidebar::Thumbnails))
+    }
+
+    pub(super) fn index_drag_rows(&mut self) {
+        if self.drag_rows().is_none() {
+            self.thumb_rows = self
+                .viewer()
+                .map(|v| ThumbnailRows::new(v, self.thumbnail_width()));
+        }
+    }
+
+    fn drag_rows(&self) -> Option<&ThumbnailRows> {
+        let viewer = self.viewer()?;
+        self.thumb_rows.as_ref().filter(|r| {
+            r.map == viewer.page_map()
+                && r.width == self.thumbnail_width()
+                && r.centres.len() == viewer.page_count()
+        })
+    }
+
+    pub(super) fn gap_top(&self, gap: usize) -> f32 {
+        if let Some(y) = self.drag_rows().and_then(|rows| rows.tops.get(gap)) {
+            return *y;
+        }
+        let width = self.thumbnail_width();
+        self.viewer().map_or(0., |viewer| {
+            viewer
+                .info
+                .page_sizes
+                .iter()
+                .take(gap)
+                .map(|size| thumbnail_height(size, width) + THUMBNAIL_SPACING)
+                .sum()
+        })
     }
 
     // Thumbnails.
@@ -677,11 +767,14 @@ impl PdfWindow {
         let State::Ready(viewer) = &self.state else {
             return None;
         };
+        if let Some(rows) = self.drag_rows() {
+            return Some(rows.at(y, self.drop_hover));
+        }
         let width = self.thumbnail_width();
         let mut top = 0.0;
         for (page, size) in viewer.info.page_sizes.iter().enumerate() {
             let height = thumbnail_height(size, width) + THUMBNAIL_SPACING;
-            if y < top + height / 2.0 {
+            if y < top + super::THUMBNAIL_LEAD + (height - THUMBNAIL_SPACING) / 2.0 {
                 return Some(page);
             }
             top += height;
@@ -770,8 +863,19 @@ impl PdfWindow {
         let item = |glyph: Icon, label: String, action: PageAction| {
             Entry::item(label, Message::PageAction(action)).icon(glyph)
         };
-        // Rotating is on the toolbar beside this menu.
         let mut items = vec![
+            #[cfg(target_os = "macos")]
+            item(
+                Icon::RotateLeft,
+                crate::fl!("menu-rotate-left"),
+                PageAction::RotateLeft,
+            ),
+            #[cfg(target_os = "macos")]
+            item(
+                Icon::RotateRight,
+                crate::fl!("menu-rotate-right"),
+                PageAction::RotateRight,
+            ),
             item(
                 Icon::NoteAdd,
                 crate::fl!("pages-insert-blank"),
@@ -795,8 +899,13 @@ impl PdfWindow {
                 PageAction::Paste,
             ));
         }
-        if viewer.edit.area.is_some() {
-            items.push(item(Icon::Crop, crate::fl!("pages-crop"), PageAction::Crop));
+        #[cfg(target_os = "macos")]
+        if !has_copied_pages() {
+            items.push(item(
+                Icon::ContentPaste,
+                "Paste Pages".into(),
+                PageAction::Paste,
+            ));
         }
         items.push(item(
             Icon::SelectAll,
@@ -808,7 +917,18 @@ impl PdfWindow {
             crate::fl!("pdf-context-delete-pages", count = count),
             PageAction::Delete,
         ));
-        if self.redaction_count() > 0 {
+        if cfg!(target_os = "macos") || viewer.edit.area.is_some() {
+            items.push(item(Icon::Crop, crate::fl!("pages-crop"), PageAction::Crop));
+        }
+        #[cfg(target_os = "macos")]
+        items.push(
+            Entry::item(
+                "Recognize Text",
+                Message::ReadingShortcut(crate::shortcuts::Action::RecognizeText),
+            )
+            .icon(Icon::TextFields),
+        );
+        if cfg!(target_os = "macos") || self.redaction_count() > 0 {
             items.push(item(
                 Icon::RemoveSelection,
                 crate::fl!("pages-apply-redactions"),
@@ -1100,7 +1220,7 @@ impl PdfWindow {
             let compact = bounds.height < 480.0 || bounds.width < 520.0;
             // On macOS, keep the card cleanly below the entire 54 pt reading
             // bar and traffic lights so the bar is never sliced in half
-            //.
+            // (wish #210).
             let top_inset: f32 = if cfg!(target_os = "macos") {
                 if compact { 54.0 + 8.0 } else { 54.0 + 16.0 }
             } else if compact {
@@ -1307,11 +1427,7 @@ fn is_noop_move(pages: &[usize], gap: usize) -> bool {
     pages.len() - 1 == last - first && (first..=last + 1).contains(&gap)
 }
 
-/// Zero-cost O(1) overlay drawing the coral insertion line & dot over the
-/// thumbnail list without invalidating the `lazy` thumbnail widgets when the
-/// hovered gap changes during an external Finder/Desktop file drag or internal
-/// page reorder. Always paints directly on the exact actionable `target_y` so
-/// the visual line, floating cue pill, and drop gap can never disagree.
+/// Float a single line over the list. No row moves or rebuilds when it changes.
 pub(super) fn drop_indicator_overlay<'a>(
     target_y: Option<f32>,
     width: f32,
@@ -1350,28 +1466,44 @@ pub(super) fn drop_indicator_overlay<'a>(
                 return;
             };
             let bounds = layout.bounds();
-            let line_y = bounds.y + y_offset;
-            if line_y < bounds.y - 6.0 || line_y > bounds.y + bounds.height + 6.0 {
+            let Some(clip) = bounds.intersection(viewport) else {
+                return;
+            };
+            if clip.height < 10. || clip.width < 20. {
                 return;
             }
-            let clip = bounds.intersection(viewport).unwrap_or(bounds);
-            let line_w = self.width.min((bounds.width - 16.0).max(20.0));
-            let line_x = bounds.x + (bounds.width - line_w) * 0.5;
-            let line = iced::Rectangle::new(Point::new(line_x, line_y), iced::Size::new(line_w, 3.0));
-            let dot = iced::Rectangle::new(
-                Point::new(line.x - 3.5, line.center_y() - 3.5),
-                iced::Size::new(7.0, 7.0),
-            );
-            let coral = ui::reading::accent(theme);
+            // A partially visible sheet can have its chosen gap just
+            // outside the viewport. Leave its line pinned at that edge.
+            let y = (bounds.y + y_offset + 1.5).clamp(clip.y + 5., clip.y + clip.height - 5.);
+            let width = (self.width + 10.).min(clip.width - 16.);
+            let left = bounds.center_x() - width * 0.5;
+            let line = iced::Rectangle::new(Point::new(left, y - 1.5), iced::Size::new(width, 3.));
+            let accent = ui::reading::accent(theme);
             renderer.with_layer(clip, |renderer| {
-                for (rect, radius) in [(line, 1.5), (dot, 3.5)] {
+                renderer.fill_quad(
+                    iced::advanced::renderer::Quad {
+                        bounds: line,
+                        border: iced::border::rounded(1.5),
+                        shadow: iced::Shadow {
+                            color: accent.scale_alpha(0.42),
+                            offset: iced::Vector::ZERO,
+                            blur_radius: 6.,
+                        },
+                        ..Default::default()
+                    },
+                    accent,
+                );
+                for x in [left, left + width] {
                     renderer.fill_quad(
                         iced::advanced::renderer::Quad {
-                            bounds: rect,
-                            border: iced::border::rounded(radius),
+                            bounds: iced::Rectangle::new(
+                                Point::new(x - 3.5, y - 3.5),
+                                iced::Size::new(7., 7.),
+                            ),
+                            border: iced::border::rounded(3.5),
                             ..Default::default()
                         },
-                        coral,
+                        accent,
                     );
                 }
             });
@@ -1390,63 +1522,6 @@ pub(super) fn drop_indicator_overlay<'a>(
     }
 
     Element::new(Overlay { target_y, width })
-}
-
-/// The marker fits the existing three-point gap. Its dot paints two points
-/// beyond it so the thumbnail list does not shift while dragging.
-pub(super) fn drop_marker<'a>(shown: bool, width: f32) -> Element<'a, Message> {
-    if !shown {
-        return space().width(width).height(3).into();
-    }
-    struct Marker(f32);
-    impl iced::advanced::Widget<Message, iced::Theme, iced::Renderer> for Marker {
-        fn size(&self) -> iced::Size<iced::Length> {
-            iced::Size::new(self.0.into(), 3.0.into())
-        }
-
-        fn layout(
-            &mut self,
-            _: &mut iced::advanced::widget::Tree,
-            _: &iced::Renderer,
-            limits: &iced::advanced::layout::Limits,
-        ) -> iced::advanced::layout::Node {
-            iced::advanced::layout::Node::new(limits.resolve(
-                self.0,
-                3.0,
-                iced::Size::new(self.0, 3.0),
-            ))
-        }
-
-        fn draw(
-            &self,
-            _: &iced::advanced::widget::Tree,
-            renderer: &mut iced::Renderer,
-            theme: &iced::Theme,
-            _: &iced::advanced::renderer::Style,
-            layout: iced::advanced::Layout<'_>,
-            _: iced::mouse::Cursor,
-            _: &iced::Rectangle,
-        ) {
-            use iced::advanced::Renderer as _;
-            let line = layout.bounds();
-            let dot = iced::Rectangle::new(
-                Point::new(line.x - 3.5, line.center_y() - 3.5),
-                iced::Size::new(7.0, 7.0),
-            );
-            let coral = ui::reading::accent(theme);
-            for (bounds, radius) in [(line, 1.5), (dot, 3.5)] {
-                renderer.fill_quad(
-                    iced::advanced::renderer::Quad {
-                        bounds,
-                        border: iced::border::rounded(radius),
-                        ..Default::default()
-                    },
-                    coral,
-                );
-            }
-        }
-    }
-    Element::new(Marker(width))
 }
 
 /// A one-page PDF of `image` fitted on a page of `size`.

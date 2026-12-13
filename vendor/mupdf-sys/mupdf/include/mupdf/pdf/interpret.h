@@ -412,6 +412,9 @@ pdf_sanitize_filter_options;
 */
 pdf_processor *pdf_new_sanitize_filter(fz_context *ctx, pdf_document *doc, pdf_processor *chain, int struct_parents, fz_matrix transform, pdf_filter_options *options, void *sopts);
 
+/* Cove: non-destructive image substitution only. Never use for redaction. */
+pdf_processor *pdf_new_image_instance_filter(fz_context *ctx, pdf_document *doc, pdf_processor *chain, int struct_parents, fz_matrix transform, pdf_filter_options *options, void *sopts);
+
 typedef struct
 {
 	void *opaque;

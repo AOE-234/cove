@@ -1,4 +1,4 @@
-//! What a whole-file save left out is kept in memory
+//! Wish 182: what a whole-file save left out (wish 181) is kept in memory
 //! for undo, and an undo puts back only what it brings back: a note and
 //! what it uses, never the rest, such as a page's text a redaction removed,
 //! which a signed form's next save would append to the file. An undo that
@@ -137,7 +137,7 @@ fn notes(handle: &DocumentHandle) -> Vec<String> {
         .collect()
 }
 
-/// A signed form is redacted
+/// The reviewer's case (wish 182, Done when): a signed form is redacted
 /// and saved, then a note added, deleted and brought back with ⌘Z, and
 /// saved again. The redacted words stay out of the file, and the note is
 /// back on the page. The same on an unsigned form.

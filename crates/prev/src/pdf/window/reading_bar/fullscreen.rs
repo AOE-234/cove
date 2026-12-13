@@ -13,7 +13,7 @@ const POINTER: [Glyph; 2] = [Glyph::Select, Glyph::Hand];
 
 /// The narrowest and widest even gap in the spacious full-screen tier, ink to ink.
 const GAPS: std::ops::RangeInclusive<u8> = 28..=34;
-/// Narrowest compact full-screen gap for Larger Text MacBook displays (e.g. 16-inch at 1312 pt).
+/// Narrowest compact full-screen gap for 1312 pt displays using Larger Text.
 const COMPACT_GAP_MIN: f32 = 16.;
 /// Narrowest clear space on each side of Search in the compact full-screen tier.
 const COMPACT_SEARCH_CLEAR_MIN: f32 = 22.;
@@ -164,7 +164,7 @@ fn spacing_with_search(
     for item in layout.tools() {
         if !hidden.contains(&item) {
             visible_count += 1;
-            ink += item.glyph().width_at(scale);
+            ink += item.width_at(scale);
         }
     }
     // Four points at each outer edge. Every free button contributes one
@@ -189,8 +189,8 @@ fn spacing_with_search(
         return Some((spacious_title, gap, side, search_width));
     }
 
-    // Compact full-screen tier for MacBook displays running Larger Text scaling
-    // (such as a 16-inch MacBook Pro at 1312 pt or 1168 pt logical width):
+    // Compact full-screen tier for displays running Larger Text scaling
+    // (such as 1312 pt or 1168 pt logical width):
     // keep every full-screen tool and the full 160 pt Search pill visible by
     // smoothly compressing icon gaps (16..28 pt) and Search clear space (22..65 pt).
     let compact_fixed = base_fixed + 2. * COMPACT_SEARCH_CLEAR_MIN;
@@ -212,7 +212,7 @@ fn spacing_with_search(
     Some((title_width, gap, side, pill))
 }
 
-/// While a search is typed, Search widens to `pill` (room for
+/// Wish #188: while a search is typed, Search widens to `pill` (room for
 /// the word with its arrows and Clear) when the same tools still fit, the
 /// gaps giving way before the name. It never sends another tool to `…`, so
 /// the bar does not rearrange under the keyboard.
@@ -292,7 +292,11 @@ pub(super) fn fit_layout(
             hidden,
         });
     }
-    for &item in &HIDE_ORDER {
+    for item in layout
+        .tools()
+        .filter(|i| matches!(i, Item::Markup(_)))
+        .chain(HIDE_ORDER)
+    {
         if layout.location(item).is_some() && !keep_visible.contains(&item) {
             hidden.push(item);
             if let Some((title_width, gap, side, search_width)) =
@@ -400,7 +404,7 @@ pub(super) fn place_full_zones(fit: &FullFit, layout: &FullLayout, scale: BarSca
             .enumerate()
             .filter(|(_, item)| !fit.hidden.contains(item))
             .map(|(index, item)| {
-                let width = item.glyph().width_at(scale) + fit.gap;
+                let width = item.width_at(scale) + fit.gap;
                 let placement = Placement {
                     item,
                     index,
@@ -452,12 +456,14 @@ impl PdfWindow {
         &self,
         viewer: &PdfViewer,
         customizing: bool,
+        width: f32,
     ) -> (FullLayout, Vec<Item>) {
         if customizing {
             return (self.full_screen_bar.clone(), Vec::new());
         }
-        let need_temp_laser =
-            self.laser.active && self.full_screen_bar.location(Item::Laser).is_none();
+        let need_temp_laser = self.laser.active
+            && self.full_screen_bar.location(Item::Laser).is_none()
+            && !self.visible_on_strip(Item::Laser.on_strip(), width);
         let need_temp_note = viewer.edit.tool == crate::pdf::markup::Tool::Note
             && !self.markup_bar
             && self.full_screen_bar.location(Item::AddNote).is_none();
@@ -490,7 +496,8 @@ impl PdfWindow {
             .customizing
             .as_ref()
             .filter(|state| state.target == TargetBar::FullScreen);
-        let (bar_layout, keep_visible) = self.full_screen_bar_effective(viewer, arranged.is_some());
+        let (bar_layout, keep_visible) =
+            self.full_screen_bar_effective(viewer, arranged.is_some(), width);
         let fit = fit_layout(width, name, natural, scale, &bar_layout, &keep_visible)?;
         let fit = if viewer.search.query.is_empty() || arranged.is_some() {
             fit
@@ -513,33 +520,11 @@ impl PdfWindow {
             viewer.reading_pointer.set(ReadingPointer::Select);
         }
         let render_zone = |placed: Vec<Placement>| {
-            iced::widget::Row::with_children(placed.into_iter().map(|placement| {
-                let glyph = self.ordinary_glyph(viewer, placement.item);
-                match arranged {
-                    Some(state) => {
-                        let button = bar::arranged_glyph(
-                            glyph,
-                            placement.width,
-                            0.,
-                            scale,
-                            bar::Arrangement::Tool {
-                                selected: state.selected == Some(placement.item),
-                                dragging: state.active_drag().is_some(),
-                                source: state
-                                    .active_drag()
-                                    .is_some_and(|drag| drag.item == placement.item),
-                            },
-                        );
-                        #[cfg(test)]
-                        return container(button)
-                            .id(layout_tests::arranged_tool_id(placement.item))
-                            .into();
-                        #[cfg(not(test))]
-                        button
-                    }
-                    None => self.reading_button(viewer, glyph, gap),
-                }
-            }))
+            iced::widget::Row::with_children(
+                placed
+                    .into_iter()
+                    .map(|placement| self.placed_tool(viewer, placement, arranged, gap)),
+            )
             .align_y(Center)
         };
         let inert = arranged.is_some();
@@ -607,7 +592,6 @@ impl PdfWindow {
                                 | Item::AddNote
                         )
                     })
-                    .map(|item| self.ordinary_glyph(viewer, item))
                     .collect()
             } else {
                 Vec::new()

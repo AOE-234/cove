@@ -45,6 +45,9 @@ mod early;
 mod folder;
 mod markup;
 
+pub use chrome::Backdrop as CanvasBackdrop;
+pub use folder::image_source_by_extension;
+
 const THUMBNAIL_SIZE: u32 = 480;
 const SIDEBAR_WIDTH: Width = Width::new(132., 132., 132.);
 /// Space around a sidebar thumbnail: list padding and the frame.
@@ -168,6 +171,12 @@ pub struct LoadedImage {
     reduced: Option<(u32, Handle)>,
     transparent: bool,
     revision: Option<editor::Revision>,
+}
+
+impl LoadedImage {
+    pub fn session_identity(&self) -> Option<prev_store::atomic::FileIdentity> {
+        self.revision.as_ref()?.snapshot()
+    }
 }
 
 enum ItemState {
@@ -354,6 +363,9 @@ struct Item {
     /// Last verified disk revision for this item, used when reloading an
     /// unloaded thumbnail for a bound filmstrip edit.
     known_revision: Option<editor::Revision>,
+    /// A restored entry is a label only until its own decode is verified.
+    /// Leave it blocked on failure, even when a neighbor loaded successfully.
+    awaiting_restore: bool,
     /// Explicitly opened or visited by the user (unvisited folder siblings
     /// stay out of already-open lookups and session restore); cleared when
     /// the picture is moved to Trash.
@@ -414,6 +426,7 @@ pub enum Panel {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Edit {
+    Sharpen,
     RotateLeft,
     RotateRight,
     FlipHorizontal,
@@ -433,6 +446,7 @@ pub enum Edit {
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    Reading(crate::ui::reading::controls::Control),
     /// Turns floating, auto-hiding toolbars on or off; the app handles it.
     ToggleFloatingBars,
     /// Opens the settings window; the app handles it.
@@ -539,7 +553,7 @@ pub enum Message {
     DragTitle,
     TrashCurrent,
     /// ⌘⌫ on a photo: the app asks first, as the setting says, and then
-    /// sends `TrashIfCurrent`.
+    /// sends `TrashIfCurrent` (wish 173).
     AskTrash,
     /// Moves the photo shown to the Trash if it is still the file at this
     /// path: the one the person was asked about.
@@ -626,8 +640,6 @@ pub enum Message {
     OpenMenu(crate::ui::reading::open_menu::OpenMenuEvent),
     /// Emitted when the user picks a recent file or Finder from `…` -> `Open File`.
     OpenFileRequest(crate::ui::reading::open_menu::OpenRequest),
-    /// Compact `Split View` submenu events (`Side by Side` / `Top & Bottom`).
-    SplitMenu(crate::ui::reading::open_menu::SplitMenuEvent),
 }
 
 /// Read-only secondary viewport for same-document Photo/SVG Split View.
@@ -703,7 +715,7 @@ pub struct ImageWindow {
     canvas_id: Id,
     sidebar_id: Id,
     /// Where the picture's scroll bars are, and the split pane's, for the
-    /// Laser to leave them to the pointer.
+    /// Laser to leave them to the pointer (wish #151).
     canvas_bars: pdf_window::laser::NotedBars,
     split_bars: pdf_window::laser::NotedBars,
     frame: usize,
@@ -731,8 +743,8 @@ pub struct ImageWindow {
     close_prompt: bool,
     /// The window should close; the app does it.
     closing: bool,
-    /// Pixel saves under way: the image and the edits' generation.
-    saves_running: Vec<(usize, u64)>,
+    /// Pixel saves under way, with the exact operations handed to each writer.
+    saves_running: Vec<(usize, u64, Vec<Operation>)>,
     /// Bound filmstrip edits waiting for an unloaded target photo to finish
     /// reloading its verified file before applying.
     pending_filmstrip_edits: Vec<(usize, Edit, Option<editor::Revision>)>,
@@ -742,7 +754,7 @@ pub struct ImageWindow {
     /// The last pixel save failed, and none has succeeded since.
     save_failed: bool,
     /// The notice a failed pixel save showed together with that photo's path,
-    /// taken down only when that same photo saves cleanly.
+    /// taken down only when that same photo saves cleanly (wish 208).
     save_failed_notice: Option<(PathBuf, String)>,
     /// The window is closing or prev quitting: edits are written as soon
     /// as their full-size image is drawn, without the autosave's wait.
@@ -785,10 +797,12 @@ pub struct ImageWindow {
     last_trashed_path: Option<PathBuf>,
     /// Optional read-only secondary reference pane for Photo/SVG Split View.
     split_pane: Option<SplitImagePane>,
+    pub reading: crate::ui::reading::controls::Reading,
     split_orientation: prev_store::settings::SplitOrientation,
     split_ratio: f32,
     split_drag_start: Option<f32>,
     split_bounds: std::cell::Cell<iced::Rectangle>,
+    split_controls: ui::reading::split::Bounds,
     /// Reading-side Notability-style Laser Pointer state (never mutates file).
     pub laser: pdf_window::laser::LaserState,
     /// Monotonic counter guarding background live-reload replies against stale swaps.
@@ -800,7 +814,6 @@ pub struct ImageWindow {
     /// Number of in-flight raster/SVG exports writing from this window.
     exports_running: usize,
     open_menu: crate::ui::reading::open_menu::OpenMenuState,
-    split_menu: crate::ui::reading::open_menu::SplitMenuState,
     recent_files: Vec<(String, PathBuf)>,
 }
 
@@ -1119,17 +1132,18 @@ impl ImageWindow {
             #[cfg(test)]
             last_trashed_path: None,
             split_pane: None,
+            reading: Default::default(),
             split_orientation: prev_store::settings::SplitOrientation::default(),
             split_ratio: 0.5,
             split_drag_start: None,
             split_bounds: std::cell::Cell::default(),
+            split_controls: Default::default(),
             laser: pdf_window::laser::LaserState::default(),
             live_reload_generation: 0,
             live_reload_in_flight: false,
             export_picker_open: 0,
             exports_running: 0,
             open_menu: crate::ui::reading::open_menu::OpenMenuState::default(),
-            split_menu: crate::ui::reading::open_menu::SplitMenuState::default(),
             recent_files: Vec::new(),
         };
         let task = window.load_next();
@@ -1150,6 +1164,12 @@ impl ImageWindow {
             spawn(move || folder::discover_siblings(&path, source)),
             move |result| Message::FolderDiscovered(generation, result.ok().flatten()),
         )
+    }
+
+    /// A single-photo open can browse again even if the listing is still
+    /// pending, or this directory had no other photos at the time.
+    pub fn folder_discovery_requested(&self) -> bool {
+        self.folder_discovery != 0
     }
 
     /// Whether this window is browsing a folder discovered from a single open.
@@ -1180,11 +1200,13 @@ impl ImageWindow {
         &mut self,
         color: [u8; 3],
         tail: bool,
+        gravity: bool,
         duration: prev_store::settings::LaserTrailDuration,
         size: prev_store::settings::LaserSize,
     ) {
         self.laser.color = color;
         self.laser.tail = tail;
+        self.laser.gravity = gravity;
         self.laser.duration = duration;
         self.laser.size = size;
         if !tail {
@@ -1230,7 +1252,7 @@ impl ImageWindow {
         if !self.item_decoded(index)
             || self.item_is_early_preview(index)
             || self.item_is_marked(index)
-            || self.saves_running.iter().any(|&(i, _)| i == index)
+            || self.saves_running.iter().any(|&(i, ..)| i == index)
             || self.pending_filmstrip_edits.iter().any(|(i, _, _)| *i == index)
             || self.restoring.is_some_and(|(i, _)| i == index)
             || self.save_failed
@@ -1329,6 +1351,19 @@ impl ImageWindow {
         Task::batch([reduced, self.schedule(), self.restart_animation()])
     }
 
+    pub fn position_reference(&mut self, action: ui::reading::split::Reference) -> Task<Message> {
+        let Some(orientation) = action.apply(
+            self.split_pane.is_some(),
+            &mut self.reading,
+            &mut self.split_ratio,
+            self.split_orientation,
+        ) else {
+            return Task::none();
+        };
+        self.split_drag_start = None;
+        self.open_split_view(orientation)
+    }
+
     fn open_split_view(
         &mut self,
         orientation: prev_store::settings::SplitOrientation,
@@ -1339,17 +1374,21 @@ impl ImageWindow {
         if self.split_pane.is_none() {
             let w = match orientation {
                 prev_store::settings::SplitOrientation::Vertical => {
-                    (self.view.2 * (1.0 - self.split_ratio)).max(160.0)
+                    (self.view.2 * self.reading.pane.other().share(self.split_ratio)).max(160.0)
                 }
                 prev_store::settings::SplitOrientation::Horizontal => self.view.2.max(160.0),
             };
             let h = match orientation {
                 prev_store::settings::SplitOrientation::Vertical => self.view.3.max(160.0),
                 prev_store::settings::SplitOrientation::Horizontal => {
-                    (self.view.3 * (1.0 - self.split_ratio)).max(160.0)
+                    (self.view.3 * self.reading.pane.other().share(self.split_ratio)).max(160.0)
                 }
             };
-            self.split_pane = Some(SplitImagePane::new(w, h));
+            let mut pane = SplitImagePane::new(w, h);
+            if self.reading.locks.zoom {
+                pane.fit = Fit::Zoom(self.zoom());
+            }
+            self.split_pane = Some(pane);
         }
         Task::none()
     }
@@ -1359,6 +1398,7 @@ impl ImageWindow {
         self.chrome.context = None;
         if self.split_pane.is_some() {
             self.split_pane = None;
+            self.reading.pane = Default::default();
             self.split_drag_start = None;
             return Task::none();
         }
@@ -1428,8 +1468,45 @@ impl ImageWindow {
     pub fn opened_paths(&self) -> impl Iterator<Item = &Path> {
         self.items
             .iter()
-            .filter(|item| item.visited)
+            .filter(|item| {
+                item.visited
+                    && !(item.awaiting_restore && matches!(item.state, ItemState::Failed(_)))
+            })
             .map(|item| item.path.as_path())
+    }
+
+    pub fn begin_session_restore(&mut self) {
+        for item in &mut self.items {
+            item.awaiting_restore = true;
+        }
+    }
+
+    pub fn is_current_load(&self, index: usize, load: u64) -> bool {
+        self.items
+            .get(index)
+            .is_some_and(|item| item.load == load && matches!(item.state, ItemState::Loading))
+    }
+
+    pub fn current_file_available(&self) -> bool {
+        !self.items[self.current].awaiting_restore
+    }
+
+    /// Only visited pictures with a known revision, in filmstrip order.
+    pub fn session_files(&self) -> impl Iterator<Item = (&Path, prev_store::atomic::FileIdentity)> {
+        self.order.iter().filter_map(|&index| {
+            let item = &self.items[index];
+            if !item.visited {
+                return None;
+            }
+            Some((item.path.as_path(), item.known_revision.as_ref()?.snapshot()?))
+        })
+    }
+
+    pub fn restore_session_view(&mut self, zoom: f32, x: f32, y: f32) -> Task<Message> {
+        self.fit = Fit::Zoom(zoom.clamp(view::MIN_ZOOM, view::MAX_ZOOM));
+        self.view.0 = x;
+        self.view.1 = y;
+        Task::batch([self.return_to(x, y), self.schedule()])
     }
 
     /// Adds another file from the same open request without moving any index
@@ -1616,17 +1693,24 @@ impl ImageWindow {
         let editor = self.shown().and_then(|s| s.editor.as_ref());
         crate::share_macos::ShareStatus {
             edited: editor.map_or(0, |e| e.generation),
-            saved: editor.map_or(0, |e| e.saved_generation),
+            saved: editor.map_or(0, |e| {
+                if e.is_saved() && !self.saves_running.iter().any(|&(i, ..)| i == self.current) {
+                    e.generation
+                } else {
+                    e.saved_generation
+                }
+            }),
             draft: self.has_unsaved_metadata()
                 || self.markup().is_some_and(|markup| {
                     // Markup counts as missing from the file even once
                     // exported, as the export may have gone to another file.
                     markup.window.has_annotations() || markup.window.is_typing()
                 }),
-            stale: self
-                .shown()
-                .and_then(|shown| shown.image.revision.as_ref())
-                .is_some_and(|revision| !revision.matches(self.current_path())),
+            stale: !self.current_file_available()
+                || self
+                    .shown()
+                    .and_then(|shown| shown.image.revision.as_ref())
+                    .is_some_and(|revision| !revision.matches(self.current_path())),
         }
     }
 
@@ -1717,9 +1801,7 @@ impl ImageWindow {
         let mut tasks = Vec::new();
         for (index, generation, drawn, rendering) in unsaved {
             if drawn {
-                if !self.saves_running.contains(&(index, generation)) {
-                    tasks.push(self.autosave(index, generation));
-                }
+                tasks.push(self.autosave(index, generation));
             } else if !rendering {
                 // Drawn full size, then written at once as flushing.
                 tasks.push(self.render_full(index));
@@ -2036,7 +2118,63 @@ impl ImageWindow {
         })
     }
 
+    pub fn sync_reading(&mut self) {
+        for item in &mut self.items {
+            if let Some(markup) = &mut item.markup {
+                markup.window.reading = self.reading;
+                markup.window.sync_locks();
+            }
+        }
+    }
+
+    fn reading_control(&mut self, control: crate::ui::reading::controls::Control) -> Task<Message> {
+        let before = self.reading.locks;
+        if control.opens_panel() {
+            self.open_menu.close();
+        }
+        let task = self.reading.update(control);
+        if !before.zoom && self.reading.locks.zoom {
+            self.fit = Fit::Zoom(self.zoom());
+            if let Some(pane) = self.split_pane.as_mut()
+                && let Some((w, h)) = self.items[self.current].size
+            {
+                let viewport = if pane.fit == Fit::Fit {
+                    ((pane.view.2 - 48.).max(1.), (pane.view.3 - 48.).max(1.))
+                } else {
+                    (pane.view.2, pane.view.3)
+                };
+                pane.fit = Fit::Zoom(view::resolve_zoom(pane.fit, (w as f32, h as f32), viewport));
+            }
+        }
+        if self.reading.locks != before {
+            self.sync_reading();
+        }
+        task.map(Message::Reading)
+    }
+
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        // File-based commands need a verified item. Keep navigation, close,
+        // and completions for other pictures in the same window working.
+        let target = match &message {
+            Message::Named(true)
+            | Message::DragTitle
+            | Message::TogglePanel(Panel::Inspector)
+            | Message::TrashCurrent => Some(self.current),
+            Message::FilmstripContext(Some((index, _)))
+            | Message::FilmstripEdit(index, _)
+            | Message::FilmstripCopyImage(index) => Some(*index),
+            #[cfg(target_os = "macos")]
+            Message::RevealFile | Message::ImageRename => Some(self.current),
+            #[cfg(target_os = "macos")]
+            Message::FilmstripReveal(index) => Some(*index),
+            _ => None,
+        };
+        if target
+            .and_then(|i| self.items.get(i))
+            .is_some_and(|item| item.awaiting_restore)
+        {
+            return Task::none();
+        }
         match message {
             #[cfg(target_os = "macos")]
             Message::OpenReadingAssistant => Task::none(),
@@ -2060,12 +2198,15 @@ impl ImageWindow {
                 let Some(item) = self.items.get_mut(index) else {
                     return Task::none();
                 };
-                if item.load != load {
+                if item.load != load
+                    || (item.awaiting_restore && !matches!(item.state, ItemState::Loading))
+                {
                     return Task::none();
                 }
                 let mut reduced = Task::none();
                 let state = match result {
                     Ok(mut image) => {
+                        item.awaiting_restore = false;
                         item.thumbnail = Some(image.thumbnail.clone());
                         item.thumbnail_early = false;
                         item.size = Some((image.width, image.height));
@@ -2149,6 +2290,12 @@ impl ImageWindow {
                 )
             }
             Message::Early(index, load, only_thumbnail, image) => {
+                // No preview can establish which revision was decoded.
+                let image = image.filter(|_| {
+                    self.items
+                        .get(index)
+                        .is_some_and(|item| !item.awaiting_restore)
+                });
                 self.early_arrived(index, load, only_thumbnail, image)
             }
             Message::FolderDiscovered(generation, siblings) => {
@@ -2187,6 +2334,11 @@ impl ImageWindow {
             }
             Message::FittedReady(index, load, target_px, payload) => {
                 self.fitted_loading.remove(&index);
+                let payload = payload.filter(|_| {
+                    self.items
+                        .get(index)
+                        .is_some_and(|item| !item.awaiting_restore)
+                });
                 let Some(payload) = payload else {
                     if let Some(item) = self.items.get_mut(index)
                         && item.load == load
@@ -2430,6 +2582,36 @@ impl ImageWindow {
                 }
                 Task::none()
             }
+            Message::Reading(control) => self.reading_control(control),
+            Message::ZoomIn
+            | Message::ZoomOut
+            | Message::FitToWindow
+            | Message::FitWidth
+            | Message::ActualSize
+            | Message::ZoomTo(_)
+            | Message::Canvas(CanvasEvent::ZoomBy { .. })
+            | Message::SplitCanvas(CanvasEvent::ZoomBy { .. })
+                if self.reading.locks.zoom =>
+            {
+                self.reading_control(crate::ui::reading::controls::Control::Blocked)
+            }
+            Message::Canvas(CanvasEvent::Pan { dx, dy })
+            | Message::SplitCanvas(CanvasEvent::Pan { dx, dy })
+                if self.reading.locks.filter(dx, dy) != (dx, dy) =>
+            {
+                let (dx, dy) = self.reading.locks.filter(dx, dy);
+                let notice = self.reading_control(crate::ui::reading::controls::Control::Blocked);
+                if (dx, dy) == (0., 0.) {
+                    return notice;
+                }
+                let event = CanvasEvent::Pan { dx, dy };
+                let pan = if matches!(message, Message::SplitCanvas(_)) {
+                    self.split_canvas_event(event)
+                } else {
+                    self.canvas_event(event)
+                };
+                Task::batch([notice, pan])
+            }
             Message::Canvas(event) => self.canvas_event(event),
             Message::Select(index) => self.select(index),
             Message::ToggleSidebar => {
@@ -2582,13 +2764,7 @@ impl ImageWindow {
             }
             Message::PictureSaved(path) => self.picture_saved(path),
             Message::ToggleSplitView => self.toggle_split_view(),
-            Message::ToggleSplitOrientation(orientation) => {
-                if self.split_pane.is_some() && self.split_orientation == orientation {
-                    self.toggle_split_view()
-                } else {
-                    self.open_split_view(orientation)
-                }
-            }
+            Message::ToggleSplitOrientation(orientation) => self.open_split_view(orientation),
             Message::SetSplitOrientation(orientation) => {
                 self.split_orientation = orientation;
                 Task::none()
@@ -2621,40 +2797,21 @@ impl ImageWindow {
             Message::Laser(event) => {
                 self.overflow_open = false;
                 self.open_menu.close();
-                self.split_menu.close();
                 self.chrome.context = None;
                 self.laser.apply(event);
                 Task::none()
             }
             Message::OpenMenu(event) => {
-                if !matches!(
-                    event,
-                    crate::ui::reading::open_menu::OpenMenuEvent::LeaveRoot
-                        | crate::ui::reading::open_menu::OpenMenuEvent::LeaveTarget(_)
-                ) {
-                    self.split_menu.close();
+                if event.opens_root() {
+                    self.reading.close_panel();
                 }
                 if let Some(request) = self.open_menu.apply(event) {
                     self.overflow_open = false;
-                    self.split_menu.close();
                     return Task::done(Message::OpenFileRequest(request));
                 }
                 Task::none()
             }
             Message::OpenFileRequest(_) => Task::none(),
-            Message::SplitMenu(event) => {
-                if !matches!(event, crate::ui::reading::open_menu::SplitMenuEvent::Leave) {
-                    self.open_menu.close();
-                }
-                if self.marked() {
-                    self.split_menu.close();
-                    return Task::none();
-                }
-                if let Some(orientation) = self.split_menu.apply(event) {
-                    return self.update(Message::ToggleSplitOrientation(orientation));
-                }
-                Task::none()
-            }
             Message::FileChangedOnDisk => self.check_disk_change(),
             Message::LiveReloaded(index, generation, result) => {
                 self.finish_live_reload(index, generation, result)
@@ -2723,13 +2880,11 @@ impl ImageWindow {
             }
             Message::AutosaveDue(index, generation) => self.autosave(index, generation),
             Message::Saved(index, generation, result) => {
-                if let Some(at) = self
+                let operations = self
                     .saves_running
                     .iter()
-                    .position(|running| *running == (index, generation))
-                {
-                    self.saves_running.remove(at);
-                }
+                    .position(|&(i, g, _)| (i, g) == (index, generation))
+                    .map(|at| self.saves_running.remove(at).2);
                 self.save_failed = result.is_err();
                 match result {
                     Ok(()) => {
@@ -2738,13 +2893,12 @@ impl ImageWindow {
                             .shown_mut(index)
                             .and_then(|shown| shown.editor.as_mut())
                         {
-                            editor.saved_generation = editor.saved_generation.max(generation);
-                            editor.original_kept = true;
+                            editor.saved(generation, operations);
                             photo_saved = editor.is_saved();
                         }
                         // Only take down the failed-save notice when the photo
                         // that failed has now saved cleanly through its latest
-                        // edit, never when a different photo saves.
+                        // edit, never when a different photo saves (wish 208).
                         if photo_saved
                             && let Some(item) = self.items.get(index)
                             && self
@@ -2983,11 +3137,11 @@ impl ImageWindow {
                 Task::batch([self.load_next(), self.refresh_inspector()])
             }
             Message::ToggleOverflow => {
+                self.reading.close_panel();
                 self.chrome.name = None;
                 self.chrome.context = None;
                 self.overflow_open = !self.overflow_open;
                 self.open_menu.close();
-                self.split_menu.close();
                 Task::none()
             }
             Message::ExportMenu(open) => {
@@ -3008,7 +3162,6 @@ impl ImageWindow {
             Message::CloseOverflow => {
                 self.overflow_open = false;
                 self.open_menu.close();
-                self.split_menu.close();
                 Task::none()
             }
             Message::SidebarResized(drag) => {
@@ -3211,7 +3364,7 @@ impl ImageWindow {
             choice.open = false;
         }
         self.inspector = None;
-        if self.panel != Some(Panel::Inspector) {
+        if self.panel != Some(Panel::Inspector) || self.items[index].awaiting_restore {
             self.panel = None;
         }
         self.current = index;
@@ -3834,6 +3987,7 @@ impl ImageWindow {
                     Task::none()
                 };
             }
+            Edit::Sharpen => editor.change(|stack| stack.sharpen()),
             Edit::ColorCommitted => true,
             Edit::Apply(Operation::Color(adjust)) => editor.change(|stack| {
                 if stack.current_color() == adjust {
@@ -3898,7 +4052,7 @@ impl ImageWindow {
         if is_current
             && matches!(
                 edit,
-                Edit::Undo | Edit::Redo | Edit::Apply(Operation::Color(_))
+                Edit::Undo | Edit::Redo | Edit::Sharpen | Edit::Apply(Operation::Color(_))
             )
         {
             self.color = self
@@ -4038,7 +4192,7 @@ impl ImageWindow {
             || self
                 .saves_running
                 .iter()
-                .any(|(running, _)| *running == index)
+                .any(|(running, ..)| *running == index)
         {
             return Task::none();
         }
@@ -4058,7 +4212,8 @@ impl ImageWindow {
         };
         let keep_original = !editor.original_kept;
         let frame = Arc::clone(frame);
-        self.saves_running.push((index, generation));
+        self.saves_running
+            .push((index, generation, editor.stack.operations().to_vec()));
         Task::perform(
             spawn(move || {
                 editor::save_revision(&revision, &path, &frame, save_format, keep_original)
@@ -4359,8 +4514,7 @@ impl ImageWindow {
         {
             shown.exported_generation = shown.exported_generation.max(generation);
             if crate::saving::same_file(path, &item.path) {
-                editor.saved_generation = editor.saved_generation.max(generation);
-                editor.original_kept = true;
+                editor.saved(generation, None);
                 if self.unsaved().next().is_none() {
                     self.save_failed = false;
                     self.flushing = false;
@@ -4531,7 +4685,7 @@ impl ImageWindow {
     }
 
     /// Where a zoomed photo is scrolled to, for its tab to be shown at the
-    /// same place in another window; a fitted photo has none.
+    /// same place in another window (wish 144); a fitted photo has none.
     pub fn scroll_place(&self) -> Option<(f32, f32)> {
         (self.fit != Fit::Fit).then_some((self.view.0, self.view.1))
     }
@@ -4576,7 +4730,7 @@ impl ImageWindow {
         };
         if !self.item_decoded(index)
             || self.item_is_early_preview(index)
-            || self.saves_running.iter().any(|&(i, _)| i == index)
+            || self.saves_running.iter().any(|&(i, ..)| i == index)
             || self.pending_filmstrip_edits.iter().any(|(i, _, _)| *i == index)
             || self.restoring.is_some_and(|(i, _)| i == index)
             || self.save_failed
@@ -4601,7 +4755,7 @@ impl ImageWindow {
     }
 
     /// Whether the photo at `index` has markup drawn on it that is not
-    /// exported, which moving it to the Trash would lose (Mark up
+    /// exported, which moving it to the Trash would lose (wish 183: Mark up
     /// merely open, with nothing drawn, is not).
     pub(super) fn item_has_drawn_markup(&self, index: usize) -> bool {
         self.items
@@ -4616,11 +4770,14 @@ impl ImageWindow {
         if self.order.is_empty() || !self.order.contains(&index) {
             return None;
         }
-        self.items.get(index).map(|item| item.path.clone())
+        self.items
+            .get(index)
+            .filter(|item| !item.awaiting_restore)
+            .map(|item| item.path.clone())
     }
 
     /// Says why the photo shown can't go to the Trash as it is, before Cove
-    /// asks: true when it can't. Its markup is exported to a
+    /// asks: true when it can't (wish 177). Its markup is exported to a
     /// copy or discarded, which only the person can choose.
     pub fn explain_trash_refusal(&mut self) -> bool {
         if self.item_has_drawn_markup(self.current) {
@@ -4648,7 +4805,7 @@ impl ImageWindow {
             return Task::none();
         }
         // Markup still being set up: the photo moves once it is ready, or
-        // once Mark up is closed.
+        // once Mark up is closed (wish 183).
         if self.items[index].markup_starting {
             return Task::none();
         }
@@ -4661,7 +4818,7 @@ impl ImageWindow {
             return Task::none();
         }
         // Mark up open with nothing drawn, or with everything exported, loses
-        // nothing: the photo itself is what counts.
+        // nothing: the photo itself is what counts (wish 183).
         if !self.item_clean_under_markup(index) {
             let changed_on_disk = self.items[index]
                 .known_revision
@@ -4757,7 +4914,32 @@ impl ImageWindow {
         self.can_edit_current() && !self.marked()
     }
 
+    pub fn blocks_shortcut_input(&self) -> bool {
+        self.blocks_title_bar_drag() || self.chrome.tips || self.cropping
+            || matches!(self.panel, Some(Panel::Inspector | Panel::AdjustSize)) || self.export_dialog_open()
+            || self.markup().is_some_and(|m| m.window.blocks_shortcut_input())
+    }
+
     pub fn shortcut(&mut self, action: Action) -> Option<Task<Message>> {
+        if let Action::Tool(tool) = action {
+            if !tool.photo() || self.is_svg() { return None; }
+            let index = self.current;
+            if !self.marked() {
+                let opening = self.toggle_markup();
+                if self.items[index].markup_starting {
+                    self.items[index].on_open = Some(dnd::OnOpen::Tool(action));
+                }
+                return Some(opening);
+            }
+            // A tool change must never replace a pending paste or drop.
+            if markup::preparing(&self.items[index]) {
+                let pending = &mut self.items[index].on_open;
+                if matches!(pending, None | Some(dnd::OnOpen::Tool(_))) {
+                    *pending = Some(dnd::OnOpen::Tool(action));
+                }
+                return Some(Task::none());
+            }
+        }
         if action == Action::Escape && self.close_prompt {
             return Some(self.close_choice(CloseChoice::Cancel));
         }
@@ -4820,6 +5002,21 @@ impl ImageWindow {
             Action::Crop => self.update(Message::StartCrop),
             Action::Undo => self.edit(Edit::Undo),
             Action::Redo => self.edit(Edit::Redo),
+            Action::CycleBackdrop(reverse) if self.is_svg() => {
+                self.cycle_backdrop(reverse);
+                Task::none()
+            }
+            Action::PixelGrid if self.is_svg() => self.update(Message::TogglePixelGrid),
+            Action::CanvasBackdrop(choice) => self.update(Message::Backdrop(choice)),
+            Action::ResizeImage if self.can_edit_without_markup() => {
+                self.update(Message::TogglePanel(Panel::AdjustSize))
+            }
+            Action::FlipHorizontal if self.can_edit_without_markup() => {
+                self.update(Message::Edit(Edit::FlipHorizontal))
+            }
+            Action::FlipVertical if self.can_edit_without_markup() => {
+                self.update(Message::Edit(Edit::FlipVertical))
+            }
             Action::AdjustColor => self.update(Message::TogglePanel(Panel::AdjustColor)),
             Action::Inspector => self.update(Message::TogglePanel(Panel::Inspector)),
             Action::Export => self.export(),
@@ -4880,7 +5077,7 @@ impl ImageWindow {
             && self.panel != Some(Panel::Inspector)
         {
             // With markup drawn this says why the photo stays, as File >
-            // Move to Trash does; the markup's own ⌘⌫ (deleting
+            // Move to Trash does (wish 183); the markup's own ⌘⌫ (deleting
             // what is picked) has already had the key above.
             return Some(Task::done(Message::AskTrash));
         }
@@ -4898,30 +5095,6 @@ impl ImageWindow {
         }
         match key.as_ref() {
             Key::Named(Named::Enter) if self.cropping => Some(self.update(Message::ApplyCrop)),
-            Key::Character(ch)
-                if ch.eq_ignore_ascii_case("l")
-                    && !modifiers.shift()
-                    && !self.cropping
-                    && !self
-                        .markup()
-                        .is_some_and(|m| m.window.is_typing_pdf_edit()) =>
-            {
-                Some(self.update(Message::Laser(pdf_window::laser::Event::Toggle)))
-            }
-            Key::Character(ch)
-                if self.is_svg() && ch.eq_ignore_ascii_case("b") && !self.cropping =>
-            {
-                self.cycle_backdrop(modifiers.shift());
-                Some(Task::none())
-            }
-            Key::Character(ch)
-                if self.is_svg()
-                    && ch.eq_ignore_ascii_case("g")
-                    && !modifiers.shift()
-                    && !self.cropping =>
-            {
-                Some(self.update(Message::TogglePixelGrid))
-            }
             Key::Named(Named::ArrowRight | Named::PageDown) => Some(self.step_photo(1)),
             Key::Named(Named::ArrowLeft | Named::PageUp) => Some(self.step_photo(-1)),
             Key::Named(Named::ArrowDown) => {
@@ -4929,6 +5102,11 @@ impl ImageWindow {
                     .placement()
                     .is_some_and(|p| p.content.1 > self.view.3 + 1.0)
                 {
+                    if self.reading.locks.vertical {
+                        return Some(
+                            self.reading_control(crate::ui::reading::controls::Control::Blocked),
+                        );
+                    }
                     Some(operation::scroll_by(
                         self.canvas_id.clone(),
                         scrollable::AbsoluteOffset { x: 0.0, y: 64.0 },
@@ -4942,6 +5120,11 @@ impl ImageWindow {
                     .placement()
                     .is_some_and(|p| p.content.1 > self.view.3 + 1.0)
                 {
+                    if self.reading.locks.vertical {
+                        return Some(
+                            self.reading_control(crate::ui::reading::controls::Control::Blocked),
+                        );
+                    }
                     Some(operation::scroll_by(
                         self.canvas_id.clone(),
                         scrollable::AbsoluteOffset { x: 0.0, y: -64.0 },
@@ -4965,6 +5148,68 @@ impl ImageWindow {
         self.markup_pointer(inside);
     }
 
+    pub fn comparison_canvas(&self) -> Element<'_, Message> {
+        match &self.items[self.current].state {
+            ItemState::Failed(error) => component::empty_state(
+                Icon::BrokenImage,
+                crate::fl!("image-open-failed"),
+                error.as_str(),
+            ),
+            _ => match self.placement() {
+                Some(placement) => pdf_window::laser::note_bars(
+                    self.reading
+                        .configure(
+                            scroll(
+                                ImageCanvas::new(
+                                    self.display_handle(),
+                                    placement,
+                                    self.next_frame,
+                                    Message::Canvas,
+                                )
+                                .lock_zoom(self.reading.locks.zoom)
+                                .svg(self.is_svg())
+                                .svg_tile(self.shown().and_then(|s| s.svg_tile.as_ref()).map(|t| {
+                                    SvgTileDraw {
+                                        handle: t.allocation.handle(),
+                                        origin_px: t.origin_px,
+                                        size_px: t.size_px,
+                                        tile_scale: t.scale,
+                                    }
+                                }))
+                                .pixel_grid(self.chrome.pixel_grid)
+                                .selection(
+                                    self.selecting && self.editable(),
+                                    self.selection.filter(|_| self.editable()),
+                                )
+                                .shadow(
+                                    !self.transparent()
+                                        && self.backdrop() != chrome::Backdrop::Check,
+                                )
+                                .cropping(self.cropping)
+                                .device_scale(self.device_scale),
+                            ),
+                            Message::Reading,
+                        )
+                        .id(self.canvas_id.clone())
+                        .initial_offset(scrollable::AbsoluteOffset {
+                            x: self.view.0,
+                            y: self.view.1,
+                        })
+                        .direction(Direction::Both {
+                            vertical: component::thin_scrollbar(),
+                            horizontal: component::thin_scrollbar(),
+                        })
+                        .style(style::scrollbar)
+                        .width(Fill)
+                        .height(Fill),
+                    pdf_window::laser::THIN,
+                    &self.canvas_bars,
+                ),
+                None => component::empty_state(Icon::Image, crate::fl!("image-opening"), ""),
+            },
+        }
+    }
+
     pub fn view(&self) -> Element<'_, Message> {
         self.view_with(None, None, 1040.)
     }
@@ -4977,6 +5222,16 @@ impl ImageWindow {
         strip: Option<Element<'a, Message>>,
         width: f32,
     ) -> Element<'a, Message> {
+        self.view_with_companion(side, strip, width, None)
+    }
+
+    pub fn view_with_companion<'a>(
+        &'a self,
+        side: Option<Element<'a, Message>>,
+        strip: Option<Element<'a, Message>>,
+        width: f32,
+        companion: Option<ui::reading::split::Companion<'a>>,
+    ) -> Element<'a, Message> {
         let overlay_open = self.laser.options_open
             || self.overflow_open
             || self.chrome.name.is_some()
@@ -4984,7 +5239,7 @@ impl ImageWindow {
             || self.chrome.filmstrip_context.is_some()
             || self.chrome.tips;
         component::with_tooltips_suppressed(overlay_open, || {
-            self.view_with_inner(side, strip, width)
+            self.view_with_inner(side, strip, width, companion)
         })
     }
 
@@ -4993,6 +5248,7 @@ impl ImageWindow {
         side: Option<Element<'a, Message>>,
         strip: Option<Element<'a, Message>>,
         width: f32,
+        companion: Option<ui::reading::split::Companion<'a>>,
     ) -> Element<'a, Message> {
         self.chrome.narrow.set(width < 640.);
         let index = self.current;
@@ -5005,58 +5261,13 @@ impl ImageWindow {
                 parts.overlay.map(wrap),
                 side,
                 strip,
+                None,
             );
         }
         // While a large photo is still being made ready for Markup, its bar
         // shows a spinner and "Preparing photo…" where the tools will be.
         let preparing = self.markup_preparing_shown().then(markup::preparing_bar);
-        let primary_canvas: Element<'_, Message> =
-            match &self.items[self.current].state {
-                ItemState::Failed(error) => component::empty_state(
-                    Icon::BrokenImage,
-                    crate::fl!("image-open-failed"),
-                    error.as_str(),
-                ),
-                _ => match self.placement() {
-                    Some(placement) => pdf_window::laser::note_bars(scroll(
-                        ImageCanvas::new(
-                            self.display_handle(),
-                            placement,
-                            self.next_frame,
-                            Message::Canvas,
-                        )
-                        .svg(self.is_svg())
-                        .svg_tile(self.shown().and_then(|s| s.svg_tile.as_ref()).map(|t| {
-                            SvgTileDraw {
-                                handle: t.allocation.handle(),
-                                origin_px: t.origin_px,
-                                size_px: t.size_px,
-                                tile_scale: t.scale,
-                            }
-                        }))
-                        .pixel_grid(self.chrome.pixel_grid)
-                        .selection(
-                            self.selecting && self.editable(),
-                            self.selection.filter(|_| self.editable()),
-                        )
-                        .shadow(!self.transparent() && self.backdrop() != chrome::Backdrop::Check)
-                        .cropping(self.cropping)
-                        .device_scale(self.device_scale),
-                    )
-                    .id(self.canvas_id.clone())
-                    .direction(Direction::Both {
-                        vertical: component::thin_scrollbar(),
-                        horizontal: component::thin_scrollbar(),
-                    })
-                    .style(style::scrollbar)
-                    .width(Fill)
-                    .height(Fill),
-                    pdf_window::laser::THIN,
-                    &self.canvas_bars,
-                    ),
-                    None => component::empty_state(Icon::Image, crate::fl!("image-opening"), ""),
-                },
-            };
+        let primary_canvas = self.comparison_canvas();
         let canvas: Element<'_, Message> = if let Some(pane) = self.split_pane.as_ref()
             && let Some((w, h)) = self
                 .items
@@ -5072,183 +5283,55 @@ impl ImageWindow {
             };
             let zoom = view::resolve_zoom(pane.fit, size, zoom_view);
             let split_placement = view::place(size, zoom, (pane.view.2, pane.view.3));
-            let split_scroll: Element<'_, Message> = pdf_window::laser::note_bars(scroll(
-                ImageCanvas::new(
-                    self.display_handle(),
-                    split_placement,
-                    self.next_frame,
-                    Message::SplitCanvas,
-                )
-                .svg(self.is_svg())
-                .pixel_grid(self.chrome.pixel_grid)
-                .shadow(!self.transparent() && self.backdrop() != chrome::Backdrop::Check)
-                .device_scale(self.device_scale),
-            )
-            .id(pane.scroll_id.clone())
-            .direction(Direction::Both {
-                vertical: component::thin_scrollbar(),
-                horizontal: component::thin_scrollbar(),
-            })
-            .style(style::scrollbar)
-            .width(Fill)
-            .height(Fill),
-            pdf_window::laser::THIN,
-            &self.split_bars,
-            );
-            let next = self.split_orientation.toggled();
-            let (flip_symbol, flip_tip) = match self.split_orientation {
-                prev_store::settings::SplitOrientation::Vertical => (
-                    "rectangle.split.1x2",
-                    "Switch to Top & Bottom Split",
-                ),
-                prev_store::settings::SplitOrientation::Horizontal => (
-                    "rectangle.split.2x1",
-                    "Switch to Side by Side Split",
-                ),
-            };
-            let flip_btn = ui::reading::hover(
-                iced::widget::button(
-                    container(ui::reading::sf_symbol(
-                        flip_symbol,
-                        Icon::TwoPager,
-                        11.5,
-                        13,
-                        false,
-                        ui::reading::SymbolTint::Ink,
-                    ))
-                    .width(20)
-                    .height(20)
-                    .center_x(20)
-                    .center_y(20),
-                )
-                .padding(0)
-                .style(|t, status| ui::reading::menu_row_style(t, status, false))
-                .on_press(Message::SetSplitOrientation(next)),
-                flip_tip.to_owned(),
-            );
-            let close_btn = ui::reading::hover(
-                iced::widget::button(
-                    container(ui::icon::icon(Icon::Close, 13))
-                        .width(20)
-                        .height(20)
-                        .center_x(20)
-                        .center_y(20),
-                )
-                .padding(0)
-                .style(|t, status| ui::reading::menu_row_style(t, status, false))
-                .on_press(Message::ToggleSplitView),
-                "Close Split View".to_owned(),
-            );
-            let badge = container(
-                iced::widget::row![
-                    flip_btn,
-                    iced::widget::text("Reference")
-                        .size(11.5)
-                        .wrapping(iced::widget::text::Wrapping::None)
-                        .style(|t| iced::widget::text::Style {
-                            color: Some(ui::reading::ink(t)),
-                        }),
-                    close_btn,
-                ]
-                .spacing(4)
-                .align_y(iced::Center),
-            )
-            .padding(iced::Padding {
-                top: 3.0,
-                right: 4.0,
-                bottom: 3.0,
-                left: 5.0,
-            })
-            .style(|t| {
-                container::Style::default()
-                    .background(
-                        ui::reading::paper(t)
-                            .background
-                            .unwrap_or(iced::Color::WHITE.into()),
+            let split_scroll: Element<'_, Message> = pdf_window::laser::note_bars(
+                self.reading
+                    .configure(
+                        scroll(
+                            ImageCanvas::new(
+                                self.display_handle(),
+                                split_placement,
+                                self.next_frame,
+                                Message::SplitCanvas,
+                            )
+                            .lock_zoom(self.reading.locks.zoom)
+                            .svg(self.is_svg())
+                            .pixel_grid(self.chrome.pixel_grid)
+                            .shadow(
+                                !self.transparent() && self.backdrop() != chrome::Backdrop::Check,
+                            )
+                            .device_scale(self.device_scale),
+                        ),
+                        Message::Reading,
                     )
-                    .border(
-                        iced::border::rounded(14)
-                            .width(1.0)
-                            .color(ui::reading::hairline(t)),
-                    )
-            });
-            let badge_overlay = container(badge)
-                .width(Fill)
-                .height(Fill)
-                .padding(iced::Padding {
-                    top: 10.0,
-                    right: 16.0,
-                    bottom: 10.0,
-                    left: 10.0,
-                })
-                .align_x(iced::Right)
-                .align_y(iced::Top);
-            let split_pane_el = iced::widget::stack![split_scroll, badge_overlay]
-                .width(Fill)
-                .height(Fill);
-            let first_w = (self.split_ratio.clamp(0.25, 0.75) * 1000.0).round() as u16;
-            let second_w = 1000u16.saturating_sub(first_w).max(1);
-            let split_layout: Element<'_, Message> = match self.split_orientation {
-                prev_store::settings::SplitOrientation::Vertical => {
-                    let divider = iced::widget::stack![
-                        container(
-                            container(space()).width(1).height(Fill).style(|t| {
-                                container::Style::default().background(ui::reading::hairline(t))
-                            }),
-                        )
-                        .width(ui::resize::HANDLE_WIDTH)
-                        .height(Fill)
-                        .center_x(ui::resize::HANDLE_WIDTH),
-                        ui::resize::handle(Message::SplitResized),
-                    ]
-                    .width(ui::resize::HANDLE_WIDTH)
-                    .height(Fill);
-                    iced::widget::row![
-                        container(primary_canvas)
-                            .width(iced::Length::FillPortion(first_w))
-                            .height(Fill),
-                        divider,
-                        container(split_pane_el)
-                            .width(iced::Length::FillPortion(second_w))
-                            .height(Fill),
-                    ]
+                    .id(pane.scroll_id.clone())
+                    .initial_offset(scrollable::AbsoluteOffset {
+                        x: pane.view.0,
+                        y: pane.view.1,
+                    })
+                    .direction(Direction::Both {
+                        vertical: component::thin_scrollbar(),
+                        horizontal: component::thin_scrollbar(),
+                    })
+                    .style(style::scrollbar)
                     .width(Fill)
-                    .height(Fill)
-                    .into()
-                }
-                prev_store::settings::SplitOrientation::Horizontal => {
-                    let divider = iced::widget::stack![
-                        container(
-                            container(space()).width(Fill).height(1).style(|t| {
-                                container::Style::default().background(ui::reading::hairline(t))
-                            }),
-                        )
-                        .width(Fill)
-                        .height(ui::resize::HANDLE_WIDTH)
-                        .center_y(ui::resize::HANDLE_WIDTH),
-                        ui::resize::handle(Message::SplitResized).height(),
-                    ]
-                    .width(Fill)
-                    .height(ui::resize::HANDLE_WIDTH);
-                    iced::widget::column![
-                        container(primary_canvas)
-                            .width(Fill)
-                            .height(iced::Length::FillPortion(first_w)),
-                        divider,
-                        container(split_pane_el)
-                            .width(Fill)
-                            .height(iced::Length::FillPortion(second_w)),
-                    ]
-                    .width(Fill)
-                    .height(Fill)
-                    .into()
-                }
-            };
+                    .height(Fill),
+                pdf_window::laser::THIN,
+                &self.split_bars,
+            );
+            let split_layout = self.split_controls.view(
+                primary_canvas,
+                split_scroll,
+                self.reading.pane,
+                self.split_orientation,
+                self.split_ratio,
+                Message::SplitResized,
+                Message::ToggleSplitView,
+            );
             ui::probe::probe(split_layout, &self.split_bounds).into()
         } else {
             primary_canvas
         };
-        self.frame_view(canvas, preparing, space().into(), side, strip)
+        self.frame_view(canvas, preparing, space().into(), side, strip, companion)
     }
 
     pub fn tab_strip_visible(&self) -> bool {
@@ -5264,6 +5347,7 @@ impl ImageWindow {
         overlay: Element<'a, Message>,
         side: Option<Element<'a, Message>>,
         strip: Option<Element<'a, Message>>,
+        companion: Option<ui::reading::split::Companion<'a>>,
     ) -> Element<'a, Message> {
         let bottom = markup_bar.is_some();
         let canvas = self.with_canvas_chrome(canvas);
@@ -5308,18 +5392,37 @@ impl ImageWindow {
             };
             let stacked: Element<'_, Message> = iced::widget::stack![
                 canvas,
-                pdf_window::laser::overlay_with_pinch_zoom(&self.laser, laser_paused, true, bars.clone())
-                    .map(Message::Laser),
+                pdf_window::laser::overlay_with_pinch_zoom(
+                    &self.laser,
+                    laser_paused,
+                    true,
+                    bars.clone(),
+                    self.split_pane.as_ref().map(|_| &self.split_controls)
+                )
+                .map(Message::Laser),
             ]
             .width(Fill)
             .height(Fill)
             .into();
             let bars = if laser_paused { Vec::new() } else { bars };
-            pdf_window::laser::veil(stacked, !laser_paused, bars, &self.laser)
+            pdf_window::laser::veil(
+                stacked,
+                !laser_paused,
+                bars,
+                &self.laser,
+                self.split_pane.as_ref().map(|_| &self.split_controls),
+            )
         } else {
             canvas
         };
-        content = content.push(canvas);
+        let canvas = match companion {
+            Some(c) => c.view(canvas, Message::Side),
+            None => canvas,
+        };
+        content = content.push(iced::widget::stack![
+            canvas,
+            self.reading.badge(Message::Reading)
+        ]);
         let mut window = iced::widget::column![self.toolbar()];
         if let Some(strip) = strip {
             window = window.push(strip);
@@ -5873,7 +5976,7 @@ fn meta_value(value: &metadata::Value) -> String {
 }
 
 /// Moves `path` to the system Trash safely (never permanently unlinking),
-/// through prev-store's one Trash step. Returns the resulting
+/// through prev-store's one Trash step (wish 173). Returns the resulting
 /// Trash path when reported by macOS.
 fn trash_file(path: &Path) -> Result<Option<PathBuf>, String> {
     prev_store::trash::move_to_trash(path, None).map_err(|refusal| refusal.to_string())
@@ -5909,6 +6012,37 @@ mod meta_tests {
             meta_value(&Value::ColorSpace(ColorSpace::Other(7))),
             "Other (7)"
         );
+    }
+
+    #[test]
+    fn photo_context_sharpen_is_undoable_and_redoable() {
+        use super::*;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.png");
+        image::RgbaImage::from_pixel(8, 8, image::Rgba([150, 160, 170, 255]))
+            .save(&path)
+            .unwrap();
+        let source = Source::Raster(prev_image::ImageFormat::Png);
+        let (mut win, _) = ImageWindow::open(vec![(path.clone(), source)]);
+        let _ = win.update(Message::Loaded(0, win.items[0].load, load(&path, source)));
+        let _ = win.update(Message::Edit(Edit::Sharpen));
+        assert_eq!(win.color.sharpness, 0.5);
+        assert!(!win.item_matches_clean_disk_file(0));
+        let _ = win.update(Message::Edit(Edit::Undo));
+        assert_eq!(win.color.sharpness, 0.);
+        assert!(!win.edited());
+        assert!(win.item_matches_clean_disk_file(0));
+        assert!(
+            win.shown()
+                .unwrap()
+                .editor
+                .as_ref()
+                .unwrap()
+                .stack
+                .is_empty()
+        );
+        let _ = win.update(Message::Edit(Edit::Redo));
+        assert_eq!(win.color.sharpness, 0.5);
     }
 
     #[test]
@@ -6031,7 +6165,7 @@ mod meta_tests {
         }
     }
 
-    /// A picture moved to Trash and put back at its old
+    /// Wish 148, round 2: a picture moved to Trash and put back at its old
     /// path is no longer this tab's, so opening it again opens it afresh
     /// instead of selecting the gone item.
     #[cfg(target_os = "macos")]
@@ -6114,6 +6248,9 @@ mod meta_tests {
         }));
         assert!(matches!(win.split_pane.as_ref().unwrap().fit, Fit::Zoom(_)));
         let _ = win.update(Message::ToggleSplitOrientation(SplitOrientation::Horizontal));
+        assert!(win.split_view_active(), "choosing this layout again keeps it open");
+        assert!(matches!(win.split_pane.as_ref().unwrap().fit, Fit::Zoom(_)));
+        let _ = win.update(Message::ToggleSplitView);
         assert!(!win.split_view_active());
 
         // Laser Pointer works cleanly without marking the photo edited

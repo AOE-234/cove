@@ -2,7 +2,34 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
+pub enum ReadingTool {
+    Sidebar,
+    Back,
+    Forward,
+    Assistant,
+    FitWidth,
+    FitPage,
+    RotateRight,
+    MarkUp,
+    Info,
+    Share,
+    Bookmark,
+    AddNote,
+    Undo,
+    Redo,
+    RotateLeft,
+    ZoomOut,
+    ZoomIn,
+    OnePage,
+    TwoPages,
+    Laser,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum MarkupItem {
+    Reading(ReadingTool),
+    Favorite(u32),
     Pen,
     Eraser,
     Highlight,
@@ -34,7 +61,7 @@ impl MarkupItem {
         Self::Redact,
     ];
     /// Default markup toolbar items: all eight tools in canonical order so Add Note
-    /// is always one click away under the Annotate pen icon.
+    /// is always one click away under the Annotate pen icon (Wish #127).
     pub const DEFAULT_TOOLS: [Self; 8] = Self::TOOLS;
     pub const SETTINGS: [Self; 9] = [
         Self::PenColor,
@@ -47,6 +74,44 @@ impl MarkupItem {
         Self::NoteColor,
         Self::RedactFill,
     ];
+
+    /// The main bar stores names. Keep its separate namespace so "mark-up"
+    /// (show or hide the strip) cannot mean "markup-pen" (start drawing).
+    pub fn toolbar_key(self) -> Option<String> {
+        Some(match self {
+            Self::Reading(_) => return None,
+            Self::Favorite(id) => format!("favorite-{id}"),
+            Self::Pen => "markup-pen".into(),
+            Self::Eraser => "markup-eraser".into(),
+            Self::Highlight => "markup-highlight".into(),
+            Self::Text => "markup-text".into(),
+            Self::Shape => "markup-shape".into(),
+            Self::Note => "markup-note".into(),
+            Self::Sign => "markup-sign".into(),
+            Self::Redact => "markup-redact".into(),
+            Self::PenColor => "markup-pen-color".into(),
+            Self::PenThickness => "markup-pen-thickness".into(),
+            Self::EraserMode => "markup-eraser-mode".into(),
+            Self::HighlightColor => "markup-highlight-color".into(),
+            Self::HighlightStyle => "markup-highlight-style".into(),
+            Self::TextColor => "markup-text-color".into(),
+            Self::TextSize => "markup-text-size".into(),
+            Self::NoteColor => "markup-note-color".into(),
+            Self::RedactFill => "markup-redact-fill".into(),
+        })
+    }
+
+    pub fn from_toolbar_key(key: &str) -> Option<Self> {
+        if let Some(id) = key.strip_prefix("favorite-") {
+            return id.parse().ok().filter(|id| *id != 0).map(Self::Favorite);
+        }
+        key.starts_with("markup-").then(|| {
+            Self::TOOLS
+                .into_iter()
+                .chain(Self::SETTINGS)
+                .find(|item| item.toolbar_key().as_deref() == Some(key))
+        })?
+    }
 
     pub fn parent(self) -> Option<Self> {
         match self {

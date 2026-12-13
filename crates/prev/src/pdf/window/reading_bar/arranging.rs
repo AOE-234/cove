@@ -1,22 +1,146 @@
-//! The tray and the input layer above the reading column.
-use super::customize::{
-    self, BOTTOM, Customize, FullLayout, HEADER, SIDE, TILE_GAP, TILE_HEIGHT, TILE_WIDTH, TargetBar,
-};
+//! One editor and one input layer span the reading bar and the markup strip.
+//! The document stays in its original widget tree underneath the sheet.
+use super::customize::{self, Customize, FullLayout, Geometry, TargetBar};
 use super::*;
+use crate::pdf::window::markup_ui::arranging::SheetLayout;
 use iced::advanced::{
     Clipboard, Layout as WidgetLayout, Renderer as _, Shell, Widget, layout, renderer, widget::Tree,
 };
 use iced::{Event, Point, Rectangle, Shadow, Size, Vector, mouse};
+use prev_store::settings::{Favorite, MarkupBar, MarkupItem, Settings};
+
+#[derive(Clone, Debug)]
+pub struct ToolbarSettings {
+    window: Layout,
+    full: FullLayout,
+    markup: MarkupBar,
+    favorites: Vec<Favorite>,
+}
+
+impl ToolbarSettings {
+    pub fn store(&self, settings: &mut Settings) {
+        settings.reading_bar = self.window.to_settings();
+        settings.reading_bar_full_screen = self.full.to_settings();
+        settings.markup_bar = (self.markup != MarkupBar::default()).then(|| self.markup.clone());
+        settings.toolbar_favorites.clone_from(&self.favorites);
+    }
+}
 
 impl PdfWindow {
+    pub fn set_toolbar_settings(&mut self, settings: &Settings) {
+        self.reading_bar = Layout::from_settings(settings.reading_bar.as_ref());
+        self.full_screen_bar = FullLayout::from_settings(settings.reading_bar_full_screen.as_ref());
+        self.markup_layout = settings.markup_bar.clone().unwrap_or_default();
+        self.refresh_favorites(&settings.toolbar_favorites);
+        self.prune_missing_favorites();
+    }
+
+    pub(in crate::pdf::window) fn prune_missing_favorites(&mut self) {
+        let present = |item: &MarkupItem| match item {
+            MarkupItem::Favorite(id) => self.toolbar_favorites.iter().any(|f| f.id == *id),
+            _ => true,
+        };
+        self.markup_layout.items.retain(present);
+        for zone in [
+            &mut self.reading_bar.left,
+            &mut self.reading_bar.right,
+            &mut self.full_screen_bar.left,
+            &mut self.full_screen_bar.middle,
+            &mut self.full_screen_bar.right,
+        ] {
+            zone.retain(|item| present(&item.on_strip()));
+        }
+    }
+
+    pub(in crate::pdf::window) fn toolbar_changed(&self) -> Task<Message> {
+        Task::done(Message::ToolbarChanged(Box::new(ToolbarSettings {
+            window: self.reading_bar.clone(),
+            full: self.full_screen_bar.clone(),
+            markup: self.markup_layout.clone(),
+            favorites: self.toolbar_favorites.clone(),
+        })))
+    }
+
+    pub(in crate::pdf::window) fn catalog_items(&self, target: TargetBar) -> Vec<Item> {
+        self.toolbar_favorites
+            .iter()
+            .map(|f| Item::Markup(MarkupItem::Favorite(f.id)))
+            .chain(MarkupItem::TOOLS.into_iter().map(Item::Markup))
+            .chain(Item::ALL.into_iter().filter(|i| {
+                target == TargetBar::Window || !matches!(i, Item::OnePage | Item::TwoPages)
+            }))
+            .chain(MarkupItem::SETTINGS.into_iter().map(Item::Markup))
+            .collect()
+    }
+
+    pub(in crate::pdf::window) fn main_has(&self, target: TargetBar, item: Item) -> bool {
+        match target {
+            TargetBar::Window => self.reading_bar.location(item).is_some(),
+            TargetBar::FullScreen => self.full_screen_bar.location(item).is_some(),
+        }
+    }
+
+    pub(in crate::pdf::window) fn main_standard(&self, target: TargetBar) -> bool {
+        match target {
+            TargetBar::Window => self.reading_bar.is_standard(),
+            TargetBar::FullScreen => self.full_screen_bar.is_standard(),
+        }
+    }
+
+    pub(in crate::pdf::window) fn tool_name(&self, item: Item) -> String {
+        if let Item::Markup(MarkupItem::Favorite(id)) = item {
+            return self
+                .favorite(id)
+                .map(|f| f.name.clone())
+                .unwrap_or_default();
+        }
+        item.label()
+    }
+
+    fn toolbar_geometry(&self, viewer: &PdfViewer, size: Size) -> Option<Geometry> {
+        let state = self.customizing.as_ref()?;
+        let width = size.width;
+        let h = self.reading_bar_height();
+        let mut geometry = match state.target {
+            TargetBar::Window => customize::geometry(
+                width,
+                &self.arrangement_fit(viewer, width)?,
+                &self.reading_bar,
+                self.bar_scale(),
+                h,
+            ),
+            TargetBar::FullScreen => customize::full_geometry(
+                width,
+                &self.arrangement_full_fit(viewer, width)?,
+                &self.full_screen_bar,
+                self.bar_scale(),
+                h,
+            ),
+        };
+        let available = Size::new(width, size.height - h);
+        if self.markup_customizing.is_some() {
+            geometry.tray = markup_ui::arranging::editor_rect(available) + Vector::new(0., h);
+            return Some(geometry);
+        }
+        let sheet = SheetLayout::compute(
+            available,
+            state.scroll_y,
+            state.target,
+            &self.toolbar_favorites,
+        );
+        sheet.attach(&mut geometry, &self.markup_layout);
+        Some(geometry)
+    }
+
     pub(in crate::pdf::window) fn customize(&mut self, event: Customize) -> Task<Message> {
         if matches!(event, Customize::Open) {
-            if self.viewer().is_none() {
+            if !self.can_customize_toolbar() || self.is_customizing() {
                 return Task::none();
             }
             self.close_overflow();
+            self.menu = None;
             self.name_popover = None;
-            self.markup_customizing = None;
+            self.laser.options_open = false;
             let search = self.search_dropdown(false);
             self.page_input = None;
             self.page_input_from = None;
@@ -27,138 +151,136 @@ impl PdfWindow {
             };
             self.customizing = Some(customize::Customizing::for_target(target));
             return Task::batch([
+                self.commit_typing(),
                 search,
                 unfocus_widget(self.page_input_id.clone()),
                 unfocus_widget(self.name_popover_id.clone()),
             ]);
         }
         if matches!(event, Customize::Done) {
-            self.customizing = None;
+            self.cancel_customizing();
             return Task::none();
         }
-        let Some(target) = self.customizing.as_ref().map(|state| state.target) else {
+        if self.markup_customizing.is_some() {
             return Task::none();
-        };
+        }
         let input = match &event {
-            Customize::Press(_, width)
-            | Customize::Move(_, width, _)
-            | Customize::Release(_, width, _) => {
-                let Some(viewer) = self.viewer() else {
-                    return Task::none();
-                };
-                let geometry = match target {
-                    TargetBar::Window => self.arrangement_fit(viewer, *width).map(|fit| {
-                        customize::geometry(
-                            *width,
-                            &fit,
-                            &self.reading_bar,
-                            self.bar_scale(),
-                            self.reading_bar_height(),
-                        )
-                    }),
-                    TargetBar::FullScreen => {
-                        self.arrangement_full_fit(viewer, *width).map(|fit| {
-                            customize::full_geometry(
-                                *width,
-                                &fit,
-                                &self.full_screen_bar,
-                                self.bar_scale(),
-                                self.reading_bar_height(),
-                            )
-                        })
-                    }
-                };
-                let Some(geometry) = geometry else {
-                    self.customizing = None;
+            Customize::Press(_, size) | Customize::Move(_, size) | Customize::Release(_, size) => {
+                let Some(geometry) = self.viewer().and_then(|v| self.toolbar_geometry(v, *size))
+                else {
+                    self.cancel_customizing();
                     return Task::none();
                 };
                 Some(geometry)
             }
             _ => None,
         };
-        let Some(state) = &mut self.customizing else {
+        let Some(target) = self.customizing.as_ref().map(|s| s.target) else {
             return Task::none();
         };
-        match target {
-            TargetBar::Window => {
-                let changed = match event {
-                    Customize::Press(point, _) => {
-                        state.press(point, input.as_ref().unwrap(), &self.reading_bar);
-                        None
-                    }
-                    Customize::Move(point, _, size) => {
-                        state.moved(point, input.as_ref().unwrap(), size);
-                        None
-                    }
-                    Customize::Release(point, _, size) => {
-                        state.released(point, input.as_ref().unwrap(), size, &self.reading_bar)
-                    }
-                    Customize::Leave => {
-                        state.left_window();
-                        None
-                    }
-                    Customize::Key(key) => {
-                        if state.drag.is_some() {
-                            None
-                        } else {
-                            state.key(&key, &self.reading_bar)
+        let viewport = if let Customize::Tab { size, .. } = &event {
+            Some(Size::new(
+                size.width,
+                size.height - self.reading_bar_height(),
+            ))
+        } else {
+            None
+        };
+        let tray = if matches!(
+            event,
+            Customize::Tab { .. } | Customize::Key(_) | Customize::BackTab
+        ) {
+            self.catalog_items(target)
+        } else {
+            Vec::new()
+        };
+        let state = self.customizing.as_mut().unwrap();
+        let changed = match event {
+            Customize::Press(point, _) => {
+                let g = input.as_ref().unwrap();
+                match state.target {
+                    TargetBar::Window => state.press(point, g, &self.reading_bar),
+                    TargetBar::FullScreen => state.press_full(point, g, &self.full_screen_bar),
+                };
+                false
+            }
+            Customize::Move(point, size) => {
+                state.moved(point, input.as_ref().unwrap(), size);
+                false
+            }
+            Customize::Release(point, size) => state.released(
+                point,
+                input.as_ref().unwrap(),
+                size,
+                &mut self.reading_bar,
+                &mut self.full_screen_bar,
+                &mut self.markup_layout,
+            ),
+            Customize::Leave => {
+                state.left_window();
+                false
+            }
+            Customize::Scroll(y) => {
+                state.scroll_y = y.max(0.);
+                false
+            }
+            Customize::Key(_) | Customize::BackTab | Customize::Tab { .. } => {
+                let reverse = matches!(
+                    event,
+                    Customize::BackTab | Customize::Tab { backward: true, .. }
+                );
+                let key = if let Customize::Key(key) = event {
+                    key
+                } else {
+                    Key::Named(Named::Tab)
+                };
+                state.keyboard(
+                    &key,
+                    reverse,
+                    &mut self.reading_bar,
+                    &mut self.full_screen_bar,
+                    &mut self.markup_layout,
+                    &tray,
+                )
+            }
+            Customize::Reset | Customize::ResetStrip => {
+                let mut changed = self.markup_layout != MarkupBar::default();
+                self.markup_layout = MarkupBar::default();
+                state.drag = None;
+                state.selected = None;
+                state.tray_selected = None;
+                if matches!(event, Customize::Reset) {
+                    match target {
+                        TargetBar::Window => {
+                            changed |= !self.reading_bar.is_standard();
+                            self.reading_bar = Layout::standard();
+                        }
+                        TargetBar::FullScreen => {
+                            changed |= !self.full_screen_bar.is_standard();
+                            self.full_screen_bar = FullLayout::standard();
                         }
                     }
-                    Customize::Reset => {
-                        state.drag = None;
-                        state.selected = None;
-                        (!self.reading_bar.is_standard()).then(Layout::standard)
-                    }
-                    Customize::Open | Customize::Done => unreachable!(),
-                };
-                if let Some(layout) = changed {
-                    self.reading_bar = layout.clone();
-                    Task::done(Message::ReadingBarChanged(layout))
-                } else {
-                    Task::none()
                 }
+                changed
             }
-            TargetBar::FullScreen => {
-                let changed = match event {
-                    Customize::Press(point, _) => {
-                        state.press_full(point, input.as_ref().unwrap(), &self.full_screen_bar);
-                        None
-                    }
-                    Customize::Move(point, _, size) => {
-                        state.moved(point, input.as_ref().unwrap(), size);
-                        None
-                    }
-                    Customize::Release(point, _, size) => state.released_full(
-                        point,
-                        input.as_ref().unwrap(),
-                        size,
-                        &self.full_screen_bar,
-                    ),
-                    Customize::Leave => {
-                        state.left_window();
-                        None
-                    }
-                    Customize::Key(key) => {
-                        if state.drag.is_some() {
-                            None
-                        } else {
-                            state.key_full(&key, &self.full_screen_bar)
-                        }
-                    }
-                    Customize::Reset => {
-                        state.drag = None;
-                        state.selected = None;
-                        (!self.full_screen_bar.is_standard()).then(FullLayout::standard)
-                    }
-                    Customize::Open | Customize::Done => unreachable!(),
-                };
-                if let Some(layout) = changed {
-                    self.full_screen_bar = layout.clone();
-                    Task::done(Message::FullScreenBarChanged(layout))
-                } else {
-                    Task::none()
-                }
-            }
+            Customize::Open | Customize::Done => unreachable!(),
+        };
+        if let Some(size) = viewport
+            && let Some(item) = state.tray_selected
+            && let Some(y) =
+                SheetLayout::compute(size, state.scroll_y, target, &self.toolbar_favorites)
+                    .reveal(item.on_strip())
+        {
+            state.scroll_y = y;
+            return iced::widget::operation::scroll_to(
+                "toolbar-catalog",
+                iced::widget::scrollable::AbsoluteOffset { x: 0., y },
+            );
+        }
+        if changed {
+            self.toolbar_changed()
+        } else {
+            Task::none()
         }
     }
 
@@ -169,32 +291,24 @@ impl PdfWindow {
         let Some(state) = &self.customizing else {
             return space().into();
         };
-        iced::widget::responsive(move |size| {
-            let geometry = match state.target {
-                TargetBar::Window => self.arrangement_fit(viewer, size.width).map(|fit| {
-                    customize::geometry(
-                        size.width,
-                        &fit,
-                        &self.reading_bar,
-                        self.bar_scale(),
-                        self.reading_bar_height(),
-                    )
-                }),
-                TargetBar::FullScreen => self.arrangement_full_fit(viewer, size.width).map(|fit| {
-                    customize::full_geometry(
-                        size.width,
-                        &fit,
-                        &self.full_screen_bar,
-                        self.bar_scale(),
-                        self.reading_bar_height(),
-                    )
-                }),
-            };
+        let sheet = iced::widget::column![
+            space().height(self.reading_bar_height()),
+            iced::widget::opaque(self.arranging_markup(viewer))
+        ]
+        .width(Fill)
+        .height(Fill);
+        let input = iced::widget::responsive(move |size| {
+            let geometry = self.toolbar_geometry(viewer, size);
             let ghost = state.active_drag().map(|drag| {
-                let glyph = self.ordinary_glyph(viewer, drag.item);
-                let width = glyph.width_at(BarScale::Windowed) + 14.;
-                let opacity = ghost_opacity(drag);
-                let ink = container(glyph.image_at_opacity(BarScale::Windowed, opacity))
+                let name = drag
+                    .item
+                    .map(|item| self.tool_name(item))
+                    .unwrap_or_else(|| crate::fl!("toolbar-reset-strip"));
+                let width = (measure(&name, 12., ui::font::TEXT).ceil() + 22.).clamp(72., 220.);
+                let label = label(fit_text(&name, 12., width - 18.))
+                    .size(12.)
+                    .wrapping(text::Wrapping::None);
+                let ink = container(label)
                     .center_x(width)
                     .center_y(36.)
                     .style(|theme| container::Style::default().color(bar::ink(theme)));
@@ -204,318 +318,27 @@ impl PdfWindow {
                 geometry,
                 state,
                 ghost,
+                editing: self.markup_customizing.is_some(),
             })
-        })
-        .into()
-    }
-
-    pub(in crate::pdf::window) fn customize_tray<'a>(
-        &'a self,
-        viewer: &'a PdfViewer,
-    ) -> Element<'a, Message> {
-        let Some(state) = &self.customizing else {
-            return space().into();
-        };
-        iced::widget::responsive(move |size| {
-            let (overflow, items) = match state.target {
-                TargetBar::Window => {
-                    let Some(fit) = self.arrangement_fit(viewer, size.width) else {
-                        return space().into();
-                    };
-                    (!fit.hidden.is_empty(), self.reading_bar.tray())
-                }
-                TargetBar::FullScreen => {
-                    let Some(fit) = self.arrangement_full_fit(viewer, size.width) else {
-                        return space().into();
-                    };
-                    (!fit.hidden.is_empty(), self.full_screen_bar.tray())
-                }
-            };
-            let drag = state.active_drag();
-            let target = drag.is_some_and(|drag| drag.target == customize::Target::Tray);
-            let photo = BarScale::Windowed;
-            let mut tiles = iced::widget::Column::new().spacing(TILE_GAP);
-            if items.is_empty() {
-                tiles = tiles.push(
-                    container(tray_text(
-                        crate::fl!("toolbar-customize-empty"),
-                        12.,
-                        bar::paper_hint,
-                    ))
-                    .center_x(Fill)
-                    .center_y(TILE_HEIGHT),
-                );
-            }
-            for group in items.chunks(customize::columns(size.width)) {
-                let mut row = iced::widget::Row::new().spacing(TILE_GAP);
-                for &item in group {
-                    let source = drag.is_some_and(|drag| drag.item == item);
-                    let opacity = if source { 0.3 } else { 1. };
-                    let ink = container(
-                        self.ordinary_glyph(viewer, item)
-                            .image_at_opacity(photo, opacity),
-                    )
-                    .center_x(Fill)
-                    .center_y(38.);
-                    let name = container(tray_text(item.label(), 11., move |theme| {
-                        bar::ink(theme).scale_alpha(opacity)
-                    }))
-                    .center_x(Fill)
-                    .center_y(20.);
-                    let face = container(iced::widget::column![ink, name])
-                        .width(TILE_WIDTH)
-                        .height(TILE_HEIGHT)
-                        .style(|theme| container::Style::default().color(bar::ink(theme)));
-                    let tile = tray_tile(face.into(), drag.is_some());
-                    row = row.push(tile);
-                }
-                tiles = tiles.push(row);
-            }
-            let tiles = container(tiles)
-                .width(Fill)
-                .padding(iced::Padding::default().horizontal(SIDE).bottom(BOTTOM));
-            let area: Element<'_, Message> = if target {
-                let ring =
-                    container(space().width(Fill).height(Fill)).style(|theme: &iced::Theme| {
-                        let accent = bar::accent(theme);
-                        container::Style::default()
-                            .background(accent.scale_alpha(if theme.extended_palette().is_dark {
-                                0.10
-                            } else {
-                                0.06
-                            }))
-                            .border(
-                                iced::border::rounded(12.)
-                                    .width(1.5)
-                                    .color(accent.scale_alpha(0.55)),
-                            )
-                    });
-                iced::widget::stack![tiles]
-                    .push_under(container(ring).padding([4, 8]).width(Fill).height(Fill))
-                    .into()
-            } else {
-                tiles.into()
-            };
-            let hairline = || {
-                container(space())
-                    .width(Fill)
-                    .height(1.)
-                    .style(|theme| container::Style::default().background(bar::hairline(theme)))
-            };
-            container(iced::widget::column![
-                hairline(),
-                self.tray_header(state.target, size.width, target, overflow),
-                area,
-                hairline(),
-            ])
+        });
+        iced::widget::stack![sheet, input]
             .width(Fill)
-            .clip(true)
-            .style(|theme| container::Style::default().background(bar::menu_fill(theme)))
-            .into()
-        })
-        .height(Length::Shrink)
-        .into()
-    }
-
-    fn tray_header(
-        &self,
-        bar_target: TargetBar,
-        width: f32,
-        target: bool,
-        overflow: bool,
-    ) -> Element<'_, Message> {
-        let full_screen = bar_target == TargetBar::FullScreen;
-        let title = if full_screen {
-            crate::fl!("toolbar-customize-title-full-screen")
-        } else {
-            crate::fl!("toolbar-customize-title")
-        };
-        let main = if target {
-            crate::fl!("toolbar-customize-drop-hint")
-        } else if full_screen {
-            crate::fl!("toolbar-customize-full-screen-hint")
-        } else {
-            crate::fl!("toolbar-customize-hint")
-        };
-        let extra = crate::fl!("toolbar-customize-overflow-hint");
-        let reset = crate::fl!("toolbar-reset");
-        let done = crate::fl!("toolbar-done");
-        let reset_enabled = if full_screen {
-            !self.full_screen_bar.is_standard()
-        } else {
-            !self.reading_bar.is_standard()
-        };
-        let done_width = measure(&done, 12.5, semibold()).ceil() + 32.;
-        let reset_width = measure(&reset, 12.5, ui::font::TEXT).ceil() + 20.;
-        let spare = width
-            - (2. * SIDE + 8. + done_width + reset_width + measure(&title, 13., semibold()).ceil());
-        let main_room = 12. + measure(&main, 12., ui::font::TEXT).ceil();
-        let extra_room = if overflow {
-            12. + measure(&extra, 12., ui::font::TEXT).ceil()
-        } else {
-            0.
-        };
-        let mut header =
-            iced::widget::row![tray_text(title, 13., bar::title).font(semibold())].align_y(Center);
-        if spare >= main_room + extra_room {
-            header = header
-                .push(space().width(12.))
-                .push(tray_text(main, 12., bar::paper_hint));
-        }
-        if overflow && spare >= extra_room {
-            header = header
-                .push(space().width(12.))
-                .push(tray_text(extra, 12., bar::paper_hint));
-        }
-        let reset = button(
-            tray_text(reset, 12.5, move |theme| {
-                if reset_enabled {
-                    bar::ink(theme)
-                } else {
-                    bar::disabled_ink(theme)
-                }
-            })
             .height(Fill)
-            .align_y(Center),
-        )
-        .width(reset_width)
-        .height(28.)
-        .padding([0, 10])
-        .on_press_maybe(reset_enabled.then_some(Message::Customize(Customize::Reset)))
-        .style(|theme, status| {
-            let background = match status {
-                button::Status::Hovered => Some(bar::hover_fill(theme).into()),
-                button::Status::Pressed => Some(bar::pressed_fill(theme).into()),
-                _ => None,
-            };
-            button::Style {
-                background,
-                border: iced::border::rounded(7.),
-                ..Default::default()
-            }
-        });
-        let done = button(
-            label(done)
-                .size(12.5)
-                .font(semibold())
-                .shaping(text::Shaping::Advanced)
-                .wrapping(text::Wrapping::None)
-                .height(Fill)
-                .align_y(Center),
-        )
-        .width(done_width)
-        .height(28.)
-        .padding([0, 16])
-        .on_press(Message::Customize(Customize::Done))
-        .style(|theme, status| button::Style {
-            background: Some(bar::cta_fill(theme, status).into()),
-            text_color: bar::cta_ink(theme),
-            border: iced::border::rounded(14.),
-            ..Default::default()
-        });
-        let reset_tip = match (full_screen, reset_enabled) {
-            (true, true) => crate::fl!("toolbar-reset-full-screen-tip"),
-            (true, false) => crate::fl!("toolbar-reset-full-screen-standard-tip"),
-            (false, true) => crate::fl!("toolbar-reset-tip"),
-            (false, false) => crate::fl!("toolbar-reset-standard-tip"),
-        };
-        // Keep the buttons reachable when there is no room for the heading.
-        let buttons = iced::widget::row![bar::hover(reset, reset_tip), done]
-            .spacing(8.)
-            .align_y(Center);
-        if spare < 0. {
-            header = iced::widget::Row::new().align_y(Center);
-        }
-        container(header.push(space::horizontal()).push(buttons))
-            .padding([
-                0.,
-                SIDE.min(((width - done_width - reset_width - 8.) / 2.).max(0.)),
-            ])
-            .width(Fill)
-            .height(HEADER)
-            .align_y(Center)
             .into()
     }
-}
-
-fn tray_text<'a>(
-    value: String,
-    size: f32,
-    color: impl Fn(&iced::Theme) -> Color + 'a,
-) -> text::Text<'a> {
-    label(value)
-        .size(size)
-        .shaping(text::Shaping::Advanced)
-        .wrapping(text::Wrapping::None)
-        .style(move |theme| text::Style {
-            color: Some(color(theme)),
-        })
 }
 
 fn ghost_opacity(drag: customize::Drag) -> f32 {
     if drag.source == customize::Source::Tray && drag.target == customize::Target::Nowhere {
-        0.60
+        0.6
     } else {
         0.95
     }
 }
 
-pub(in crate::pdf::window) fn tray_tile(
-    face: Element<'_, Message>,
-    dragging: bool,
-) -> Element<'_, Message> {
-    if dragging {
-        face
-    } else {
-        bar::hover(
-            iced::widget::mouse_area(
-                iced::widget::stack![face].push_under(Element::new(TrayHover)),
-            )
-            .interaction(mouse::Interaction::Grab),
-            crate::fl!("toolbar-customize-tile-tip"),
-        )
-    }
-}
-
-struct TrayHover;
-
-impl Widget<Message, iced::Theme, iced::Renderer> for TrayHover {
-    fn size(&self) -> Size<Length> {
-        Size::new(Fill, Fill)
-    }
-    fn layout(
-        &mut self,
-        _: &mut Tree,
-        _: &iced::Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        layout::Node::new(limits.max())
-    }
-    fn draw(
-        &self,
-        _: &Tree,
-        renderer: &mut iced::Renderer,
-        theme: &iced::Theme,
-        _: &renderer::Style,
-        layout: WidgetLayout<'_>,
-        cursor: mouse::Cursor,
-        _: &Rectangle,
-    ) {
-        if cursor.is_over(layout.bounds()) {
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds: layout.bounds(),
-                    border: iced::border::rounded(10.),
-                    ..Default::default()
-                },
-                bar::field(theme),
-            );
-        }
-    }
-}
-
 struct Arranging<'a> {
     geometry: Option<customize::Geometry>,
+    editing: bool,
     state: &'a customize::Customizing,
     ghost: Option<(f32, Element<'a, Message>)>,
 }
@@ -590,11 +413,43 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Arranging<'_> {
             shell.publish(Message::Customize(Customize::Done));
             return;
         };
+        // The app normally uses Tab to move between document text fields.
+        // Keep both directions inside the sheet, including the editor.
+        if let Event::Keyboard(iced::keyboard::Event::KeyPressed {
+            key: Key::Named(key),
+            modifiers,
+            ..
+        }) = event
+            && !modifiers.command()
+            && !modifiers.control()
+        {
+            let message = match key {
+                Named::Tab if !modifiers.alt() => {
+                    if self.editing {
+                        Message::Favorite(FavoriteEvent::Focus(modifiers.shift()))
+                    } else {
+                        Message::Customize(Customize::Tab {
+                            backward: modifiers.shift(),
+                            size: layout.bounds().size(),
+                        })
+                    }
+                }
+                Named::Escape if self.editing => Message::Favorite(FavoriteEvent::Escape),
+                Named::Enter if modifiers.alt() && !self.editing => {
+                    let event = match self.state.tray_selected.or(self.state.selected) {
+                        Some(Item::Markup(MarkupItem::Favorite(id))) => FavoriteEvent::Edit(id),
+                        _ => FavoriteEvent::New,
+                    };
+                    Message::Favorite(event)
+                }
+                _ => return,
+            };
+            shell.publish(message);
+            shell.capture_event();
+            return;
+        }
         let bounds = layout.bounds();
-        let window = Size::new(
-            viewport.x + viewport.width - bounds.x,
-            viewport.y + viewport.height - bounds.y,
-        );
+        let window = bounds.size();
         let within_column = |p: Point| Point::new(p.x - bounds.x, p.y - bounds.y);
         let at = cursor
             .position()
@@ -603,41 +458,48 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Arranging<'_> {
         let held = &mut tree.state.downcast_mut::<HeldPress>().0;
         let event = match event {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                let Some(at) = at.filter(|&at| {
-                    geometry.bar.contains(at)
-                        || (geometry.tray.contains(at)
-                            && geometry.tiles.iter().any(|(_, rect)| rect.contains(at)))
-                }) else {
+                let Some(at) = at.filter(|p| Rectangle::with_size(window).contains(*p)) else {
                     return;
                 };
+                if self.editing {
+                    if geometry.bar.contains(at) {
+                        shell.capture_event();
+                    }
+                    return;
+                }
                 *held = geometry
                     .tools
                     .iter()
+                    .chain(&geometry.strip_tools)
                     .chain(&geometry.tiles)
-                    .any(|(_, rect)| rect.contains(at));
-                Customize::Press(at, bounds.width)
+                    .any(|(_, rect)| rect.contains(at))
+                    || geometry.defaults.is_some_and(|rect| rect.contains(at));
+                if !*held && at.y >= geometry.tray.y {
+                    if !geometry.tray.contains(at) {
+                        shell.publish(Message::Customize(Customize::Done));
+                        shell.capture_event();
+                    }
+                    return;
+                }
+                Customize::Press(at, window)
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) if *held => {
                 // The reading column can be narrower than the window.
                 let at = within_column(*position);
                 if viewport.contains(*position) {
-                    Customize::Move(at, bounds.width, window)
+                    Customize::Move(at, window)
                 } else {
                     Customize::Leave
                 }
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if *held => {
                 *held = false;
-                Customize::Release(at, bounds.width, window)
+                Customize::Release(at, window)
             }
             Event::Mouse(mouse::Event::CursorLeft) if *held => Customize::Leave,
             Event::Window(iced::window::Event::Unfocused) if *held => {
                 *held = false;
-                shell.publish(Message::Customize(Customize::Release(
-                    None,
-                    bounds.width,
-                    window,
-                )));
+                shell.publish(Message::Customize(Customize::Release(None, window)));
                 return;
             }
             _ => return,
@@ -679,10 +541,28 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Arranging<'_> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        let (Some(geometry), Some(drag)) = (&self.geometry, self.state.active_drag()) else {
+        let Some(geometry) = &self.geometry else {
             return;
         };
         let bounds = layout.bounds();
+        let Some(drag) = self.state.active_drag() else {
+            if !self.editing
+                && let Some(item) = self.state.tray_selected
+                && let Some((_, rect)) = geometry.tiles.iter().find(|(i, _)| *i == item)
+            {
+                renderer.fill_quad(
+                    renderer::Quad {
+                        bounds: *rect + Vector::new(bounds.x, bounds.y),
+                        border: iced::border::rounded(12.)
+                            .width(2.)
+                            .color(bar::accent(theme)),
+                        ..Default::default()
+                    },
+                    Color::TRANSPARENT,
+                );
+            }
+            return;
+        };
         if let customize::Target::Gap(gap) = drag.target {
             renderer.fill_quad(
                 renderer::Quad {
@@ -691,6 +571,35 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Arranging<'_> {
                             bounds.x + gap.x - 1.,
                             bounds.y + geometry.bar.height / 2. - 15.,
                         ),
+                        Size::new(2., 30.),
+                    ),
+                    border: iced::border::rounded(1.),
+                    ..Default::default()
+                },
+                bar::accent(theme),
+            );
+        }
+        if let customize::Target::Strip { x, dock, .. } = drag.target {
+            let y = bounds.y + geometry.bar.height;
+            if let Some((left, right)) = dock {
+                renderer.fill_quad(
+                    renderer::Quad {
+                        bounds: Rectangle::new(
+                            Point::new(bounds.x + left - 2., y + 4.),
+                            Size::new(right - left + 4., 32.),
+                        ),
+                        border: iced::border::rounded(8.)
+                            .width(1.5)
+                            .color(bar::accent(theme)),
+                        ..Default::default()
+                    },
+                    bar::accent(theme).scale_alpha(0.12),
+                );
+            }
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds: Rectangle::new(
+                        Point::new(bounds.x + x - 1., y + 5.),
                         Size::new(2., 30.),
                     ),
                     border: iced::border::rounded(1.),
@@ -729,3 +638,6 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Arranging<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod unified;

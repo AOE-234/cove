@@ -66,7 +66,7 @@ winit = { version = "0.30", default-features = false, features = ["wayland", "x1
 
 [dev-dependencies]
 # Tests keep every file prev makes in a folder of their own, never in the
-# person's real Application Support folder.
+# person's real Application Support folder (problem 51).
 prev-store = { workspace = true, features = ["isolated-test-folders"] }
 
 # A print portal of the tests' own, on a bus of their own.
@@ -108,4 +108,9 @@ harness = false
 # AppKit's event queue must be read on the process main thread.
 [[test]]
 name = "clear_recents_escape"
+harness = false
+
+# Build the native menu on the process main thread, without opening a window.
+[[test]]
+name = "menu_macos"
 harness = false

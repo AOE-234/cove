@@ -42,7 +42,7 @@ fn long_names_lose_their_middle_and_keep_their_extension() {
 #[test]
 fn long_folders_keep_their_last_folders() {
     load_fonts();
-    let folder = "~/Desktop/Shared Teaching Docs/GEOG 210 - Coastal Geography and Tides/Station Survey Data Files/Week 4";
+    let folder = "~/Desktop/Shared Teaching Docs/Seashore - Coastal Geography and Tides/Station Survey Data Files/Week 4";
     let short = leading_ellipsis(folder, 260.0, Type::BodySmall);
     assert!(
         ui::font::measure(&short, Type::BodySmall) <= 260.0,
@@ -180,7 +180,16 @@ fn leading_ellipsis_one_by_one(path: &str, width: f32, style: Type) -> String {
 #[test]
 fn folder_shortening_matches_one_folder_at_a_time() {
     load_fonts();
-    let home = "~/Desktop/Shared Teaching Docs/GEOG 210 - Coastal Geography and Tides/Station Survey Data Files/Week 4";
+    let last = "… › Classwork";
+    assert_eq!(
+        leading_ellipsis(
+            "A long outer teaching folder › Classwork",
+            ui::font::measure(last, Type::BodySmall) + 1.,
+            Type::BodySmall,
+        ),
+        last
+    );
+    let home = "~/Desktop/Shared Teaching Docs/Seashore - Coastal Geography and Tides/Station Survey Data Files/Week 4";
     for path in [
         home,
         "/Volumes/Files/Shared/Teaching/2026/Fall/Section 3/Grades",
@@ -448,7 +457,7 @@ fn svgs_are_named_svg_listed_with_photos_and_previewed() {
     );
 }
 
-/// The List view's outline on a picked or chosen row stands out
+/// Wish 177: the List view's outline on a picked or chosen row stands out
 /// at 3:1 or better from both colours it borders, the page and the row's
 /// picked fill, in Cove's colours light and dark, the
 /// system colours and custom accents, including pale ones.
@@ -473,7 +482,7 @@ fn the_list_outline_on_picked_rows_reaches_three_to_one() {
                 let fill = over(prev::ui::reading::tool_sel_fill(&theme), page);
                 // The row's border is drawn outside its fill, over the
                 // page, so on screen it is the outline laid over the page
-                // (measured: 178, 106, 84
+                // (the 23e33922 check measured exactly that: 178, 106, 84
                 // beside the fill's 60, 56, 52 in dark Cove colours).
                 let drawn = over(picked_outline(&theme), page);
                 for (beside, against) in [("the page", page), ("the picked fill", fill)] {
@@ -488,7 +497,7 @@ fn the_list_outline_on_picked_rows_reaches_three_to_one() {
     }
 }
 
-/// ⌘-clicking a picked file to unpick it, with others still
+/// Wish 177: ⌘-clicking a picked file to unpick it, with others still
 /// picked, moves the cursor to the last file still picked, so Return opens
 /// a file that shows the ring; with nothing left picked, the file stays
 /// the cursor and shows the ring as the one Return opens.

@@ -1,6 +1,8 @@
 use iced::Task;
-use prev_pdf::annotation::{Kind, Rgb, Style, TextMarkup};
-use prev_store::settings::{CircleSize, EraserMode, HighlightStyle, MarkupTools, RedactFill};
+use prev_pdf::annotation::{Font, Kind, Rgb, Style, TextMarkup};
+use prev_store::settings::{
+    CircleSize, EraserMode, FavoriteFont, HighlightStyle, MarkupTools, RedactFill,
+};
 
 use super::{EditMessage, Editing, PdfMessage, PdfViewer, Request, StyleChange, Tool, fit_text};
 
@@ -13,6 +15,7 @@ pub enum ToolSetting {
     HighlightStyle(TextMarkup),
     HighlightColor(TextMarkup, Rgb),
     TextColor(Rgb),
+    TextFont(Font),
     TextSize(f32),
     NoteColor(Rgb),
     EraseHighlights(bool),
@@ -50,6 +53,13 @@ impl ToolSetting {
             }
             Self::HighlightColor(_, color) => tools.line_color = color.channels(),
             Self::TextColor(color) => tools.text_color = color.channels(),
+            Self::TextFont(font) => {
+                tools.text_font = match font {
+                    Font::Helvetica => FavoriteFont::Helvetica,
+                    Font::Times => FavoriteFont::Times,
+                    Font::Courier => FavoriteFont::Courier,
+                };
+            }
             Self::TextSize(size) => tools.text_size = size,
             Self::NoteColor(color) => tools.note_color = color.channels(),
             Self::EraseHighlights(enabled) => tools.erase_highlights = enabled,
@@ -68,6 +78,7 @@ impl ToolSetting {
             }
             (Self::PenWidth(width), Kind::Ink(_)) => Some(StyleChange::LineWidth(width)),
             (Self::TextColor(color), Kind::FreeText) => Some(StyleChange::TextColor(color)),
+            (Self::TextFont(font), Kind::FreeText) => Some(StyleChange::Font(font)),
             (Self::TextSize(size), Kind::FreeText) => Some(StyleChange::FontSize(size)),
             _ => None,
         }
@@ -81,7 +92,7 @@ impl ToolSetting {
             },
             Self::HighlightStyle(style) => Tool::Highlight(style),
             Self::HighlightColor(_, _) => Tool::Highlight(edit.highlight_style()),
-            Self::TextColor(_) | Self::TextSize(_) => Tool::TextBox,
+            Self::TextColor(_) | Self::TextFont(_) | Self::TextSize(_) => Tool::TextBox,
             Self::NoteColor(_) => Tool::Note,
             Self::EraserMode(_) | Self::EraserSize(_) | Self::EraseHighlights(_) => Tool::Eraser,
             Self::RedactFill(_) => Tool::Redact,
@@ -99,11 +110,25 @@ pub fn redact_color(fill: RedactFill) -> Option<Rgb> {
 
 impl Editing {
     pub fn set_tools(&mut self, tools: MarkupTools) {
+        // An already active highlighter must draw the style its controls show.
+        // Don't replay SetTool here: it also commits drafts and marks selections.
+        if self.tools.highlight_style != tools.highlight_style
+            && matches!(self.tool, Tool::Highlight(_))
+        {
+            self.tool = Tool::Highlight(markup_style(tools.highlight_style));
+        }
         if self.tools.text_color != tools.text_color {
             self.text_style.text_color = Rgb::from_channels(tools.text_color);
         }
         if self.tools.text_size != tools.text_size {
             self.text_style.font_size = tools.text_size;
+        }
+        if !self.image_mode && self.tools.text_font != tools.text_font {
+            self.text_style.font = match tools.text_font {
+                FavoriteFont::Helvetica => Font::Helvetica,
+                FavoriteFont::Times => Font::Times,
+                FavoriteFont::Courier => Font::Courier,
+            };
         }
         self.tools = tools;
     }
@@ -173,5 +198,63 @@ impl PdfViewer {
             return self.editing(EditMessage::SetTool(tool));
         }
         Task::none()
+    }
+}
+
+impl Editing {
+    /// Seed only the editor that the explicit page click just created.
+    /// Keep the original empty snapshot, so the normal dirty/commit checks
+    /// can tell the template from an untouched blank annotation.
+    pub(super) fn prefill_favorite(&mut self) {
+        if let Some(value) = self.favorite_text.as_deref()
+            && let Some(edit) = &mut self.text
+            && edit.fresh
+            && (edit.unwritten_box || edit.annotation.kind == Kind::Note)
+            && edit.content.text().trim().is_empty()
+        {
+            use iced::widget::text_editor::{Action, Content, Motion};
+            edit.content = Content::with_text(value);
+            edit.content.perform(Action::Move(Motion::DocumentEnd));
+        }
+    }
+
+    /// Prepare *new* marks before SetTool handles any selected text. Applying
+    /// ordinary ToolSettings here could restyle an existing selected grade.
+    #[cfg(target_os = "macos")]
+    pub(in crate::pdf) fn prepare_favorite(
+        &mut self,
+        favorite: &prev_store::settings::Favorite,
+        tools: &mut MarkupTools,
+    ) -> Tool {
+        use prev_store::settings::FavoriteStyle;
+        let color = favorite.color;
+        let tool = match &favorite.style {
+            FavoriteStyle::Pen { width } => {
+                tools.pen_color = color;
+                tools.pen_width = *width;
+                Tool::Draw
+            }
+            FavoriteStyle::Highlight { style } => {
+                tools.highlight_style = *style;
+                if *style == HighlightStyle::Highlight {
+                    tools.highlight_color = color;
+                } else {
+                    tools.line_color = color;
+                }
+                Tool::Highlight(markup_style(*style))
+            }
+            FavoriteStyle::Text { font, size, .. } => {
+                tools.text_color = color;
+                tools.text_size = *size;
+                tools.text_font = *font;
+                Tool::TextBox
+            }
+            FavoriteStyle::Note { .. } => {
+                tools.note_color = color;
+                Tool::Note
+            }
+        };
+        self.set_tools(*tools);
+        tool
     }
 }
