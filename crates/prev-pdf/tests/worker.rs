@@ -578,7 +578,7 @@ mod short_save {
         }
     }
 
-    /// Wish 162: a save whose bytes open fine, with every page, but have
+    /// A save whose bytes open fine, with every page, but have
     /// lost a note (as MuPDF's cross-document race once lost a typed grade)
     /// is refused before it replaces the file.
     struct LosesNotesEngine;

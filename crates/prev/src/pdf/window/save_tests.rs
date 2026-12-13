@@ -119,7 +119,7 @@ fn a_field_still_being_typed_in_is_written_on_closing() {
     assert_eq!(name_field(&path).value, "Mary Jackson");
 }
 
-/// Wish 197: a save that fails inside the PDF library shows plain words,
+/// A save that fails inside the PDF library shows plain words,
 /// not the library's own ("An FFI function call returned a null ptr");
 /// every other reason is named as before.
 #[test]

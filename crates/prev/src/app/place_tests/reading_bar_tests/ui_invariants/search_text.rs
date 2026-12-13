@@ -1,4 +1,4 @@
-//! Wish #188. Found by the wish #185 builder, 10 Dec: in a PDF window 1100
+//! In a PDF window 1100
 //! points wide, typing "glycogen" into Search showed only "lycogen"; at 640
 //! points the typed word was hidden entirely.
 //!
@@ -151,7 +151,7 @@ pub(super) fn search_box(app: &mut App) -> Option<Rectangle> {
 }
 
 #[test]
-fn ui_invariant_wish_188_a_typed_word_shows_whole_in_every_search_field() {
+fn ui_invariant_a_typed_word_shows_whole_in_every_search_field() {
     ui::motion::set_reduced(true);
     load_ui_fonts();
     let mut failures = Vec::new();
@@ -263,11 +263,11 @@ fn ui_invariant_wish_188_a_typed_word_shows_whole_in_every_search_field() {
 /// word (tools step into `…`, the name gives way), and the field keeps the
 /// keyboard throughout, so every letter lands in it.
 #[test]
-fn ui_invariant_wish_188_typing_keeps_the_keyboard_while_the_bar_makes_room() {
+fn ui_invariant_typing_keeps_the_keyboard_while_the_bar_makes_room() {
     ui::motion::set_reduced(true);
     load_ui_fonts();
     let mut failures = Vec::new();
-    // Wish #195: with tabs open the first letter can also send a Markdown
+    // With tabs open the first letter can also send a Markdown
     // bar's Cursor and Hand pill into `…`, so tabs are typed in too.
     for (field, fullscreen, width, tabs) in [
         (Field::Pdf, false, 640., false),
@@ -323,7 +323,7 @@ fn ui_invariant_wish_188_typing_keeps_the_keyboard_while_the_bar_makes_room() {
 /// the count sits in the field beside the whole word, and nothing hangs
 /// below it.
 #[test]
-fn ui_invariant_wish_188_the_count_stays_in_the_field_over_the_markup_row() {
+fn ui_invariant_the_count_stays_in_the_field_over_the_markup_row() {
     ui::motion::set_reduced(true);
     load_ui_fonts();
     let mut failures = Vec::new();
@@ -451,13 +451,13 @@ pub(super) fn type_and_step(app: &mut App, width: f32) {
     finish(app);
 }
 
-/// Wish #194, found by the wish 188 checker: in a Markdown window about 756
+/// In a Markdown window about 756
 /// to 764 points wide, with a count like "2 of 31" showing, the magnifier
 /// and the count each fit beside the word alone but not together, so the
 /// word lost its first letter. Done when: dragged slowly from 740 to 800
 /// points, a 12-letter word with a count always shows whole while typing.
 #[test]
-fn ui_invariant_wish_194_markdown_word_stays_whole_from_740_to_800_points() {
+fn ui_invariant_markdown_word_stays_whole_from_740_to_800_points() {
     ui::motion::set_reduced(true);
     load_ui_fonts();
     let needed = measure("glycogenesis", Field::Markdown.size()).ceil() + 2.;
@@ -488,13 +488,13 @@ fn ui_invariant_wish_194_markdown_word_stays_whole_from_740_to_800_points() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// Wish #195, found by the wish 188 checker: with documents open as tabs,
+/// With documents open as tabs,
 /// the match count hung in a strip under Search over the tab row, covering
 /// the open tab's close button and the start of its name. Done when: with
 /// two PDFs open as tabs, a search at the usual size and in a narrow window
 /// leaves every tab uncovered, with the count still showing.
 #[test]
-fn ui_invariant_wish_195_the_count_stays_off_the_tab_row() {
+fn ui_invariant_the_count_stays_off_the_tab_row() {
     ui::motion::set_reduced(true);
     load_ui_fonts();
     let mut failures = Vec::new();
@@ -575,7 +575,7 @@ pub(super) fn tab_row(app: &mut App) -> Option<Rectangle> {
     app.prev.windows[&app.id].strip.bounds.get()
 }
 
-/// Wish #201, found by the Find checker: in a Markdown window narrower than
+/// In a Markdown window narrower than
 /// about 758 points (a PDF below about 450) with documents open as tabs,
 /// Search's drop-down opened over the tab row and covered the open tab's
 /// name and close button. Done when: with two Markdown notes open as tabs
@@ -583,7 +583,7 @@ pub(super) fn tab_row(app: &mut App) -> Option<Rectangle> {
 /// sees the shown tab's name and close button, with the match count
 /// visible.
 #[test]
-fn ui_invariant_wish_201_the_search_drop_down_stays_below_the_tabs() {
+fn ui_invariant_the_search_drop_down_stays_below_the_tabs() {
     ui::motion::set_reduced(true);
     load_ui_fonts();
     let mut failures = Vec::new();
@@ -637,11 +637,11 @@ fn ui_invariant_wish_201_the_search_drop_down_stays_below_the_tabs() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// Wish #202, found by the Find checker: after switching to another tab and
+/// After switching to another tab and
 /// back, the Markdown Search field read "Search" while the search was still
 /// on. Switching away and back should preserve both the word and its count.
 #[test]
-fn ui_invariant_wish_202_the_typed_word_stays_after_switching_tabs() {
+fn ui_invariant_the_typed_word_stays_after_switching_tabs() {
     ui::motion::set_reduced(true);
     load_ui_fonts();
     let mut failures = Vec::new();

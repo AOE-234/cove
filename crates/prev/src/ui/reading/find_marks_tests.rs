@@ -56,7 +56,7 @@ fn pdf_marks_keep_their_colours() {
 
 #[test]
 fn pdf_marks_sit_snugly_round_the_words_with_soft_ends() {
-    // Wish #213: a tiny sub-pixel horizontal cushion (<= 0.75 pt) keeps the
+    // A tiny sub-pixel horizontal cushion (<= 0.75 pt) keeps the
     // box from clipping its own letter edges without reaching neighboring
     // letters; vertical bounds stay flush and the current ring sits outside
     // the fill so its border never cuts into the matched word.

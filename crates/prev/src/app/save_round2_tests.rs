@@ -1096,7 +1096,7 @@ fn quitting_with_one_locked_file_keeps_prev_open_until_discarded() {
     assert!(ended, "the next Quit did not finish");
 }
 
-/// Wish 197: a save that meets a file locked in Finder says so in plain
+/// A save that meets a file locked in Finder says so in plain
 /// words, not the system's "Operation not permitted", and points to a copy
 /// rather than to unlocking it, as the window writes nothing more after a
 /// failed save; the lasting notice and the Export a Copy / Close Without
@@ -1213,7 +1213,7 @@ fn finder_lock(path: &Path, locked: bool) {
     );
 }
 
-/// Wish 208: a photo locked in Finder says so in plain words, not the
+/// A photo locked in Finder says so in plain words, not the
 /// system's "Operation not permitted", and asks to unlock it: a Photo
 /// window tries again at the next save, so once unlocked, ⌘S writes the
 /// edit.
@@ -1269,7 +1269,7 @@ fn a_photo_locked_in_finder_says_so_and_saves_once_unlocked() {
     );
 }
 
-/// Wish 208 (review follow-up): saving a second, writable photo in the same
+/// Saving a second, writable photo in the same
 /// Photo window must not clear the locked-file warning for the first photo
 /// while the first photo is still unsaved; unlocking and saving the first
 /// photo clears its warning.
@@ -1379,7 +1379,7 @@ fn saving_another_photo_keeps_the_locked_photos_warning_until_that_photo_saves()
     );
 }
 
-/// Wish 208: a Markdown file locked in Finder says so in plain words, not
+/// A Markdown file locked in Finder says so in plain words, not
 /// the system's "Operation not permitted", and asks to unlock it: ⌘S tries
 /// again, so once unlocked it writes the edit.
 #[test]

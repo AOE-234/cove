@@ -1,4 +1,4 @@
-//! Wish 174: graded forms added to one another in Cove, by every way
+//! Graded forms added to one another in Cove, by every way
 //! pages go in (a file dropped on Add to This PDF, a file dropped between
 //! pages, Insert Pages), keep a field of their own per grade. Headless,
 //! through the real app and document threads; the saved file is read back
@@ -310,7 +310,7 @@ fn whole_file(path: &Path) -> String {
     text
 }
 
-/// Wish 179: Bo's graded form is dropped onto Ada's, a grade typed on Bo's
+/// Bo's graded form is dropped onto Ada's, a grade typed on Bo's
 /// page and the file saved; then ⌘Z twice (the grade, then the added
 /// pages) and the file saved again. Nothing of Bo's pages, grades or field
 /// names is left anywhere in the file, and Ada keeps hers. Redo twice
@@ -400,7 +400,7 @@ fn an_added_student_undone_and_saved_leaves_no_trace_and_redo_brings_it_back() {
     assert_eq!(values, ["Ada-one", "Ada-two", "Bo-two", "Bo-typed"]);
 }
 
-/// Wish 181: a grade typed over in Cove and saved with ⌘S, twice, leaves
+/// A grade typed over in Cove and saved with ⌘S, twice, leaves
 /// only the newest grade anywhere in the file's bytes; the other page's
 /// grade is untouched.
 #[test]

@@ -306,7 +306,7 @@ fn ui_invariant_wave_one_edge_bounce_persists_and_settings_ignore_document_locks
 }
 
 #[test]
-fn ui_invariant_wish_220_reading_defaults_and_nested_agents() {
+fn ui_invariant_reading_defaults_and_nested_agents() {
     use prev_store::settings::{LinkedScrollMode, ScrollSpeed, Settings, WidthMargins};
     use settings_view::SettingsTab;
     let mut app = fixture(1000.);
@@ -365,7 +365,7 @@ fn ui_invariant_wish_220_reading_defaults_and_nested_agents() {
 }
 
 #[test]
-fn ui_invariant_wish_220_more_groups_fit_and_dispatch_in_each_reader() {
+fn ui_invariant_more_groups_fit_and_dispatch_in_each_reader() {
     use prev_store::settings::{Settings, SplitOrientation};
     for (index, mut app) in [fixture(1000.), markdown_app(1000.), photo_app(1000.)]
         .into_iter()
@@ -518,7 +518,7 @@ fn ui_invariant_wish_220_more_groups_fit_and_dispatch_in_each_reader() {
 }
 
 #[test]
-fn ui_invariant_wish_220_markdown_paper_and_link_follow_only_the_reading_panes() {
+fn ui_invariant_markdown_paper_and_link_follow_only_the_reading_panes() {
     use prev::pdf::PaperMode;
     let mut app = App::open_with(
         "Two places.md",
@@ -570,7 +570,7 @@ fn ui_invariant_wish_220_markdown_paper_and_link_follow_only_the_reading_panes()
 }
 
 #[test]
-fn ui_invariant_wish_220_short_menus_scroll_to_settings_without_moving_the_page() {
+fn ui_invariant_short_menus_scroll_to_settings_without_moving_the_page() {
     for (index, mut app) in [fixture(420.), markdown_app(420.), photo_app(420.)]
         .into_iter()
         .enumerate()

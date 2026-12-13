@@ -90,7 +90,7 @@ fn finish(app: &mut App) {
     }
 }
 
-/// Wish 205: these checks' sample pages hold only a page number, so with
+/// These checks' sample pages hold only a page number, so with
 /// Live Text on Find would go on to read their pictures, and every check
 /// that waits for Find to settle would wait for the Mac's text recognition
 /// (and could time out on a busy Mac). The moment a search finishes, no
@@ -377,7 +377,7 @@ fn reading_menu_and_marking_strip_deliver_their_named_commands() {
         prev::fl!("markup-tool-redact"),
         P::Edit(E::SetTool(Tool::Redact))
     );
-    // Note moved to the reading toolbar (Wish #119) while staying available in Markup Customize & More.
+    // Note moved to the reading toolbar while staying available in Markup Customize & More.
     app.deliver(vec![Message::Pdf(app.doc(), P::ReadingAddNoteButton)]);
     app.settle(vec![]);
     assert_eq!(app.pdf().viewer().unwrap().edit.tool, Tool::Note);
@@ -3018,18 +3018,18 @@ fn expanded_fullscreen_leaves_windowed_customizing_and_offers_fullscreen_customi
         !app.pdf().is_customizing(),
         "entering wide full screen must leave windowed customizing"
     );
-    // Wide full-screen More menu keeps Customize Toolbar… available (Wish #125).
+    // Wide full-screen More menu keeps Customize Toolbar… available.
     toolbar_click(&mut app, iced::Point::new(1492., 27.));
     assert!(label_bounds(&mut app, "Page Layout").is_some());
     assert!(
         label_bounds(&mut app, "Customize Toolbar…").is_some(),
-        "Wish #125: wide full-screen More menu must offer Customize Toolbar…"
+        "wide full-screen More menu must offer Customize Toolbar…"
     );
     toolbar_click_label(&mut app, "Customize Toolbar…");
     assert!(app.pdf().is_customizing());
     assert!(
         label_bounds(&mut app, &prev::fl!("toolbar-customize-title-full-screen")).is_some(),
-        "Wish #125: wide full-screen Customize must open the Full-Screen Toolbar tray"
+        "wide full-screen Customize must open the Full-Screen Toolbar tray"
     );
     // Clicking Laser Pointer in the full-screen tray adds it only to full_screen_bar,
     // leaving reading_bar_layout() and [reading-bar] completely untouched.

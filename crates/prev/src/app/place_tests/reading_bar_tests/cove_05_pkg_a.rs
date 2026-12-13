@@ -84,7 +84,7 @@ fn cove_05_heading_hover_hugs_the_filename_and_still_selects_the_number() {
         move_pointer(&mut app, name.center());
         let name_hover = reading_image(&mut app, dark);
         let x = (name.x * 2.).round() as u32 - 4;
-        // Wish #224 separates the name from the editable page control.
+        // The title bar separates the name from the editable page control.
         let title_y = (name.center_y() * 2.).round() as u32;
         let page_y = (page.center_y() * 2.).round() as u32;
         assert_ne!(name_hover.get_pixel(x, title_y), rest.get_pixel(x, title_y));

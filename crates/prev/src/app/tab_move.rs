@@ -1,7 +1,7 @@
-//! Moving a tab out of its window (wish 144): pulled out of the tab row and
+//! Moving a tab out of its window: pulled out of the tab row and
 //! let go over another Cove window of the same kind, it joins that window;
 //! let go anywhere else, it gets a window of its own there, over its own
-//! window's page too when that window keeps other tabs (wish 184).
+//! window's page too when that window keeps other tabs.
 //!
 //! The tab itself moves: the same `Tab` value, with its document, its
 //! unsaved edits, undo history, save state and document thread. Nothing is
@@ -39,7 +39,7 @@ pub(super) enum Under {
     /// that window.
     Takes(window::Id, iced::Point),
     /// The tab's own window, in front there: over its page, with other
-    /// tabs left in it, the tab gets a window of its own (wish 184);
+    /// tabs left in it, the tab gets a window of its own;
     /// elsewhere on it the tab stays where it was.
     Own,
     /// A Cove window showing a choice, a sheet or a menu, or closing: the
@@ -83,7 +83,7 @@ impl Prev {
                 _ => Task::none(),
             };
         }
-        // Let go on a card another PDF window shows for it (wish 172): it
+        // Let go on a card another PDF window shows for it: it
         // does what the card says.
         let screen = self
             .windows
@@ -119,7 +119,7 @@ impl Prev {
         }
         // Let go away from every tab row, with a tab of a window that
         // keeps others: the picture under the pointer stays until the new
-        // window opens there (wish 170). Otherwise it goes now.
+        // window opens there. Otherwise it goes now.
         let opens_window = self
             .drag_preview
             .as_ref()
@@ -234,7 +234,7 @@ impl Prev {
         let preview = self.follow_preview(id, doc, screen, over.is_some());
         let cards = self.tab_drop_moved(id, doc, screen, over.is_some());
         // Over its own window's page: the card saying it opens in a new
-        // window there (wish 184), the picture following the pointer faded
+        // window there, the picture following the pointer faded
         // so the card shows through it, as over another window's cards.
         let own = at.is_some_and(|at| {
             self.over_own_page(id, doc, at) && !self.own_thumbnail_target(id, doc, at)
@@ -254,7 +254,7 @@ impl Prev {
                     name: name.clone(),
                     left,
                     // A tab carried over a row joins it wherever let go
-                    // there (wish 164).
+                    // there.
                     settled: true,
                     group: Vec::new(),
                 });
@@ -265,7 +265,7 @@ impl Prev {
         Task::batch([preview, cards])
     }
 
-    /// Wish 184: whether tab `doc` of window `id`, pulled out of its row
+    /// Whether tab `doc` of window `id`, pulled out of its row
     /// and at `at` (window `id`'s coordinates), is over its own window's
     /// page, below its tab row, where letting go gives it a window of its
     /// own. Only with other tabs left in that window, not in full screen,
@@ -298,7 +298,7 @@ impl Prev {
     }
 
     /// The Open in New Window card goes, and the picture following the
-    /// pointer shows fully again (wish 184).
+    /// pointer shows fully again.
     pub(super) fn end_new_window_card(&mut self) {
         if self.new_window_card.take().is_some() {
             #[cfg(target_os = "macos")]
@@ -308,7 +308,7 @@ impl Prev {
 
     /// Whether window `id` shows its tab row: with two tabs or more, and
     /// with one while another Cove window of its kind is open, so that tab
-    /// can be dragged into that window and back (wish 164). Not in full
+    /// can be dragged into that window and back. Not in full
     /// screen with one tab, where no tab leaves its window.
     pub(super) fn shows_tab_row(&self, id: window::Id) -> bool {
         let Some(window) = self.windows.get(&id) else {
@@ -376,7 +376,7 @@ impl Prev {
         })
     }
 
-    /// Window > Merge All Windows (wish 164): every Cove window's tabs join
+    /// Window > Merge All Windows: every Cove window's tabs join
     /// window `into`, after its own, window by window from front to back,
     /// and the emptied windows close. PDFs and Markdown or photos keep to
     /// their own windows, as a tab dragged between them does: the other
@@ -703,7 +703,7 @@ impl Prev {
         Task::batch(tasks)
     }
 
-    /// Moves tab `doc` to place `to` among its window's tabs (wish 165).
+    /// Moves tab `doc` to place `to` among its window's tabs.
     /// The tab shown stays shown; nothing else about any tab changes.
     pub(super) fn reorder_tab(&mut self, doc: DocId, to: usize) -> Task<Message> {
         let Some((id, from)) = self.locate(doc) else {

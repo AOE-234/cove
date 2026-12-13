@@ -30,7 +30,7 @@ fn drag(app: &mut App, from: iced::Point, to: iced::Point) -> Vec<Message> {
 }
 
 #[test]
-fn ui_invariant_wish_151_the_laser_leaves_the_scroll_bar_to_the_pointer() {
+fn ui_invariant_the_laser_leaves_the_scroll_bar_to_the_pointer() {
     ui::motion::set_reduced(true);
     load_ui_fonts();
     let mut app = fixture(1100.);
@@ -171,7 +171,7 @@ fn laser_leaves_bar(
 }
 
 #[test]
-fn ui_invariant_wish_151_the_laser_leaves_the_markdown_scroll_bar_to_the_pointer() {
+fn ui_invariant_the_laser_leaves_the_markdown_scroll_bar_to_the_pointer() {
     ui::motion::set_reduced(true);
     load_ui_fonts();
     let mut app = App::open("Survey notes.md", |path| {
@@ -197,7 +197,7 @@ fn ui_invariant_wish_151_the_laser_leaves_the_markdown_scroll_bar_to_the_pointer
 }
 
 #[test]
-fn ui_invariant_wish_151_the_laser_leaves_both_split_pdf_scroll_bars_to_the_pointer() {
+fn ui_invariant_the_laser_leaves_both_split_pdf_scroll_bars_to_the_pointer() {
     ui::motion::set_reduced(true);
     load_ui_fonts();
     let mut app = fixture(1100.);
@@ -236,7 +236,7 @@ fn ui_invariant_wish_151_the_laser_leaves_both_split_pdf_scroll_bars_to_the_poin
 }
 
 #[test]
-fn ui_invariant_wish_151_the_laser_leaves_photo_and_svg_scroll_bars_to_the_pointer() {
+fn ui_invariant_the_laser_leaves_photo_and_svg_scroll_bars_to_the_pointer() {
     ui::motion::set_reduced(true);
     load_ui_fonts();
     for name in ["Large diagram.svg", "Large photo.png"] {
@@ -283,7 +283,7 @@ fn ui_invariant_wish_151_the_laser_leaves_photo_and_svg_scroll_bars_to_the_point
 }
 
 #[test]
-fn ui_invariant_wish_151_the_laser_leaves_a_zoomed_pdf_bottom_scroll_bar_to_the_pointer() {
+fn ui_invariant_the_laser_leaves_a_zoomed_pdf_bottom_scroll_bar_to_the_pointer() {
     use prev::pdf::viewer::Zoom;
     ui::motion::set_reduced(true);
     load_ui_fonts();

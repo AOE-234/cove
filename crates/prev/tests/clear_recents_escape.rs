@@ -1,4 +1,4 @@
-//! Wish 176: Escape closes the Clear Recents warning with nothing cleared.
+//! Escape closes the Clear Recents warning with nothing cleared.
 //! Return is the warning's Cancel key, as its default button, and AppKit
 //! then gives Escape to nothing; while the warning is up, Cove watches
 //! for Escape and presses Cancel. AppKit events need the process main
@@ -49,7 +49,7 @@ mod macos {
         // can be seen; this test never shows the warning.
         cancel.setButtonType(NSButtonType::PushOnPushOff);
 
-        // Without the watcher, as before wish 176, Escape presses nothing.
+        // Without the watcher, Escape presses nothing.
         assert!(!presses_cancel(&app, &cancel, ESCAPE, "\u{1b}"));
         {
             let _escape = EscapeCancels::new(&cancel);

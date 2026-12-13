@@ -553,7 +553,7 @@ pub enum Message {
     DragTitle,
     TrashCurrent,
     /// ⌘⌫ on a photo: the app asks first, as the setting says, and then
-    /// sends `TrashIfCurrent` (wish 173).
+    /// sends `TrashIfCurrent`.
     AskTrash,
     /// Moves the photo shown to the Trash if it is still the file at this
     /// path: the one the person was asked about.
@@ -715,7 +715,7 @@ pub struct ImageWindow {
     canvas_id: Id,
     sidebar_id: Id,
     /// Where the picture's scroll bars are, and the split pane's, for the
-    /// Laser to leave them to the pointer (wish #151).
+    /// Laser to leave them to the pointer.
     canvas_bars: pdf_window::laser::NotedBars,
     split_bars: pdf_window::laser::NotedBars,
     frame: usize,
@@ -754,7 +754,7 @@ pub struct ImageWindow {
     /// The last pixel save failed, and none has succeeded since.
     save_failed: bool,
     /// The notice a failed pixel save showed together with that photo's path,
-    /// taken down only when that same photo saves cleanly (wish 208).
+    /// taken down only when that same photo saves cleanly.
     save_failed_notice: Option<(PathBuf, String)>,
     /// The window is closing or prev quitting: edits are written as soon
     /// as their full-size image is drawn, without the autosave's wait.
@@ -2898,7 +2898,7 @@ impl ImageWindow {
                         }
                         // Only take down the failed-save notice when the photo
                         // that failed has now saved cleanly through its latest
-                        // edit, never when a different photo saves (wish 208).
+                        // edit, never when a different photo saves.
                         if photo_saved
                             && let Some(item) = self.items.get(index)
                             && self
@@ -4685,7 +4685,7 @@ impl ImageWindow {
     }
 
     /// Where a zoomed photo is scrolled to, for its tab to be shown at the
-    /// same place in another window (wish 144); a fitted photo has none.
+    /// same place in another window; a fitted photo has none.
     pub fn scroll_place(&self) -> Option<(f32, f32)> {
         (self.fit != Fit::Fit).then_some((self.view.0, self.view.1))
     }
@@ -4755,7 +4755,7 @@ impl ImageWindow {
     }
 
     /// Whether the photo at `index` has markup drawn on it that is not
-    /// exported, which moving it to the Trash would lose (wish 183: Mark up
+    /// exported, which moving it to the Trash would lose (Mark up
     /// merely open, with nothing drawn, is not).
     pub(super) fn item_has_drawn_markup(&self, index: usize) -> bool {
         self.items
@@ -4777,7 +4777,7 @@ impl ImageWindow {
     }
 
     /// Says why the photo shown can't go to the Trash as it is, before Cove
-    /// asks: true when it can't (wish 177). Its markup is exported to a
+    /// asks: true when it can't. Its markup is exported to a
     /// copy or discarded, which only the person can choose.
     pub fn explain_trash_refusal(&mut self) -> bool {
         if self.item_has_drawn_markup(self.current) {
@@ -4805,7 +4805,7 @@ impl ImageWindow {
             return Task::none();
         }
         // Markup still being set up: the photo moves once it is ready, or
-        // once Mark up is closed (wish 183).
+        // once Mark up is closed.
         if self.items[index].markup_starting {
             return Task::none();
         }
@@ -4818,7 +4818,7 @@ impl ImageWindow {
             return Task::none();
         }
         // Mark up open with nothing drawn, or with everything exported, loses
-        // nothing: the photo itself is what counts (wish 183).
+        // nothing: the photo itself is what counts.
         if !self.item_clean_under_markup(index) {
             let changed_on_disk = self.items[index]
                 .known_revision
@@ -5077,7 +5077,7 @@ impl ImageWindow {
             && self.panel != Some(Panel::Inspector)
         {
             // With markup drawn this says why the photo stays, as File >
-            // Move to Trash does (wish 183); the markup's own ⌘⌫ (deleting
+            // Move to Trash does; the markup's own ⌘⌫ (deleting
             // what is picked) has already had the key above.
             return Some(Task::done(Message::AskTrash));
         }
@@ -5976,7 +5976,7 @@ fn meta_value(value: &metadata::Value) -> String {
 }
 
 /// Moves `path` to the system Trash safely (never permanently unlinking),
-/// through prev-store's one Trash step (wish 173). Returns the resulting
+/// through prev-store's one Trash step. Returns the resulting
 /// Trash path when reported by macOS.
 fn trash_file(path: &Path) -> Result<Option<PathBuf>, String> {
     prev_store::trash::move_to_trash(path, None).map_err(|refusal| refusal.to_string())
@@ -6165,7 +6165,7 @@ mod meta_tests {
         }
     }
 
-    /// Wish 148, round 2: a picture moved to Trash and put back at its old
+    /// A picture moved to Trash and put back at its old
     /// path is no longer this tab's, so opening it again opens it afresh
     /// instead of selecting the gone item.
     #[cfg(target_os = "macos")]

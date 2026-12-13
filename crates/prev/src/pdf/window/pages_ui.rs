@@ -1219,8 +1219,7 @@ impl PdfWindow {
             let send = |message: ExportMessage| Message::Export(message);
             let compact = bounds.height < 480.0 || bounds.width < 520.0;
             // On macOS, keep the card cleanly below the entire 54 pt reading
-            // bar and traffic lights so the bar is never sliced in half
-            // (wish #210).
+            // bar and traffic lights so the bar is never sliced in half.
             let top_inset: f32 = if cfg!(target_os = "macos") {
                 if compact { 54.0 + 8.0 } else { 54.0 + 16.0 }
             } else if compact {

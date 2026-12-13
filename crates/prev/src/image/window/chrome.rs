@@ -679,7 +679,7 @@ impl ImageWindow {
                 doc::LEADING,
             )
         });
-        // Wish #187: Zoom Out and Zoom In before the name once every tool
+        // Zoom Out and Zoom In before the name once every tool
         // is on the bar and the three equal spaces keep `doc::ZOOM_SPACE`
         // with the name at its full width.
         let (zoom_left, zoom_right) = doc::zoom_margins();
@@ -705,7 +705,7 @@ impl ImageWindow {
             Some(Message::DragTitle),
             self.chrome.name.is_some(),
         );
-        // Wish #145: with no Search here, the clear space before the name
+        // With no Search here, the clear space before the name
         // equals the space after it, ink to ink, so the name sits centred
         // between the window buttons (or the filmstrip button) and the tools.
         let before = self.name_margin_before(multiple) + fit.ink.left;

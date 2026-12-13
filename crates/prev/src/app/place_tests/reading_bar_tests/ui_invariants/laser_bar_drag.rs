@@ -63,7 +63,7 @@ fn scroller_at(app: &mut App, x: f32) -> (Rectangle, Rectangle, Vector) {
 /// the page, and lets go. At every step the Laser draws nothing, and while
 /// the button is down the pointer is the arrow. A press 18 points in, on a
 /// page bar's widened strip but left of where it takes hold, holds nothing
-/// and scrolls nothing, as without the Laser (wish #136), but is the bar's
+/// and scrolls nothing, as without the Laser, but is the bar's
 /// all the same: the Laser stays out of it. Then the Laser draws on the page again. Returns how
 /// far the scroller starting at `x` moved, along `step`'s main direction.
 fn drag_from_bar(
@@ -143,7 +143,7 @@ fn down_then_off(app: &mut App, name: &str, x: f32, page: iced::Point, press: ic
 }
 
 #[test]
-fn ui_invariant_wish_151_a_drag_from_the_pdf_scroll_bar_never_draws_with_the_laser() {
+fn ui_invariant_a_drag_from_the_pdf_scroll_bar_never_draws_with_the_laser() {
     ui::motion::set_reduced(false);
     load_ui_fonts();
     for (press_in, holds) in [(18., false), (8., true)] {
@@ -166,7 +166,7 @@ fn ui_invariant_wish_151_a_drag_from_the_pdf_scroll_bar_never_draws_with_the_las
 }
 
 #[test]
-fn ui_invariant_wish_151_a_drag_from_the_markdown_scroll_bar_never_draws_with_the_laser() {
+fn ui_invariant_a_drag_from_the_markdown_scroll_bar_never_draws_with_the_laser() {
     ui::motion::set_reduced(false);
     load_ui_fonts();
     for (press_in, holds) in [(18., false), (8., true)] {
@@ -192,7 +192,7 @@ fn ui_invariant_wish_151_a_drag_from_the_markdown_scroll_bar_never_draws_with_th
 }
 
 #[test]
-fn ui_invariant_wish_151_a_drag_from_the_photo_and_svg_scroll_bars_never_draws_with_the_laser() {
+fn ui_invariant_a_drag_from_the_photo_and_svg_scroll_bars_never_draws_with_the_laser() {
     ui::motion::set_reduced(false);
     load_ui_fonts();
     for name in ["Large photo.png", "Large diagram.svg"] {

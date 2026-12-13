@@ -1,4 +1,4 @@
-//! Wish 186: Cove's windows and the pictures flying between a window and
+//! Cove's windows and the pictures flying between a window and
 //! its tab fade, glide and fly a step every frame, driven from here. macOS
 //! runs no window animation of its own while a window is held by its top
 //! bar (on a real window the dragged window vanished in one frame), so Cove
@@ -159,7 +159,7 @@ impl Prev {
     /// A frame: every movement under way steps on; finished pictures go.
     pub(super) fn motion_tick(&mut self) -> Task<Message> {
         // Its steps are the Mac's own (window strength, place, flying
-        // pictures): no Cove window needs redrawing for them (wish 191).
+        // pictures): no Cove window needs redrawing for them.
         prev_frame_timing::scope_redraw([]);
         self.motion_ticking = false;
         // A window drag's tick drives them now.
@@ -260,7 +260,7 @@ fn motion_tick() -> Task<Message> {
 
 /// How long until the next frame, `period` after the last one was due
 /// rather than after it was done, so the frames keep a steady pace
-/// (wish 186: 120 a second, not 95); after a pause, one `period` from now.
+/// (120 a second, not 95); after a pause, one `period` from now.
 pub(super) fn until_next(due: &std::cell::Cell<Option<Instant>>, period: Duration) -> Duration {
     let now = Instant::now();
     let next = due
@@ -274,12 +274,12 @@ pub(super) fn until_next(due: &std::cell::Cell<Option<Instant>>, period: Duratio
 }
 
 /// With `PREV_TRACE_DRAG` set, notes `what` and when on the error output, to
-/// check on a real window that each step lands on its frame (wish 186).
+/// check on a real window that each step lands on its frame.
 pub(super) fn trace(what: std::fmt::Arguments<'_>) {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *ON.get_or_init(|| std::env::var_os("PREV_TRACE_DRAG").is_some()) {
-        // The wall clock, so these lines and the drawing trace's (wish
-        // 191) read on one time line.
+        // The wall clock, so these lines and the drawing trace's
+        // read on one time line.
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default();

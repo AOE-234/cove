@@ -844,15 +844,15 @@ impl DocumentThread {
         let bytes = self.document.save()?;
         let mut checked = self.check(&bytes, pages)?;
         // Every note the open document has must be in what would replace
-        // the file (wish 162). A save that lost one is refused, and the
+        // the file. A save that lost one is refused, and the
         // open document, which still has it, stays for an export.
         if !notes_kept(&notes, &notes_of(checked.as_ref(), pages)) {
             return Err(Error::SavedLostNotes);
         }
         // What the save left out of the file stays in memory, so an undo
-        // after the save can still put it back (wish 181). If it cannot be
+        // after the save can still put it back. If it cannot be
         // kept, the file is still right: an undo that needed it says it
-        // cannot come back (wish 182), so the save goes on.
+        // cannot come back, so the save goes on.
         if let Some(kept) = self.document.left_out()
             && let Err(error) = checked.carry(kept)
         {

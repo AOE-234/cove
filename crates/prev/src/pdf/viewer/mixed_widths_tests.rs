@@ -55,7 +55,7 @@ fn mixed_pdf() -> (tempfile::TempDir, PdfViewer) {
 }
 
 /// The width pages centre in and fit: the pane less the side margins and
-/// the scroll bar's resting track (wish 154).
+/// the scroll bar's resting track.
 fn reading_width() -> f32 {
     layout::Placement::Reading.reading_width(PANE.width)
 }
@@ -227,7 +227,7 @@ fn a_report_queued_before_the_recentring_move_keeps_the_view_moved() {
     assert_eq!(viewer.view.x, moved);
 }
 
-/// Wish 152 in a mixed book: pinching with the pointer off to the right
+/// In a mixed book: pinching with the pointer off to the right
 /// while only portrait pages show keeps them centred until they fill the
 /// space themselves, however wide the wide pages elsewhere are.
 #[test]

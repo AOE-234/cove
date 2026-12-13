@@ -113,8 +113,7 @@ fn app_id() -> String {
     }
 }
 
-/// Whether `key` is ⌘⌫ (or ⌘ Delete) or ⌘A: the Start list's own keys
-/// (wish 173).
+/// Whether `key` is ⌘⌫ (or ⌘ Delete) or ⌘A: the Start list's own keys.
 #[cfg(target_os = "macos")]
 fn start_list_key(key: &Key, modifiers: Modifiers) -> bool {
     modifiers.command()
@@ -164,7 +163,7 @@ fn showing_with_rename_match(
 }
 
 /// Every tab in `windows` showing the file at `path`, as [`showing`]
-/// finds them: Move to Trash closes them all (wish 173).
+/// finds them: Move to Trash closes them all.
 #[cfg(target_os = "macos")]
 fn all_showing(windows: &BTreeMap<window::Id, Window>, path: &Path) -> Vec<DocId> {
     tabs_showing(windows, path, |target| target == path).collect()
@@ -264,24 +263,24 @@ pub struct Prev {
     open_batches: BTreeMap<u64, tab_open::Batch>,
     open_batch_id: u64,
     /// How far tabs moved into a window that has yet to open were
-    /// scrolled, put back once it has (wish 144).
+    /// scrolled, put back once it has.
     carried: BTreeMap<DocId, tab_move::Carry>,
-    /// The picture of a carried tab's window under the pointer (wish 170).
+    /// The picture of a carried tab's window under the pointer.
     drag_preview: Option<drag_preview::DragPreview>,
     /// A Cove window, or a tab pulled out of one, dragged toward another
-    /// window's pages (wish 172).
+    /// window's pages.
     window_drop: Option<window_drop::WindowDrop>,
     /// The window whose own tab, pulled out of its row, is over its page,
-    /// which shows the Open in New Window card (wish 184).
+    /// which shows the Open in New Window card.
     new_window_card: Option<window::Id>,
     /// The Open in New Tab card a dragged window brings up over another
-    /// Markdown, photo or drawing window's page (wish 186).
+    /// Markdown, photo or drawing window's page.
     join_card: Option<window_drop::JoinCard>,
     /// A picture of the window moved by its top bar, to fly into the tab it
-    /// becomes (wish 186).
+    /// becomes.
     window_drop_picture: Option<(window::Id, drag_preview::Thumbnail)>,
-    /// Windows fading or gliding and pictures flying, a step each frame
-    /// (wish 186); how strongly each window Cove faded shows; and whether
+    /// Windows fading or gliding and pictures flying, a step each frame;
+    /// how strongly each window Cove faded shows; and whether
     /// frames are coming.
     motions: Vec<window_motion::Motion>,
     window_alphas: BTreeMap<window::Id, f64>,
@@ -300,7 +299,7 @@ pub struct Prev {
     /// window's images.
     control: bool,
     /// The modifier keys held, for ⌘-click and ⇧-click on the Start
-    /// screen's files (wish 173).
+    /// screen's files.
     modifiers: Modifiers,
     windows: BTreeMap<window::Id, Window>,
     next_doc: u64,
@@ -382,8 +381,7 @@ pub struct Prev {
     /// file over, with the number of the wait.
     #[cfg(target_os = "macos")]
     share_wait: Option<ShareWait>,
-    /// Move to Trash warnings shown and not yet answered, by number
-    /// (wish 173).
+    /// Move to Trash warnings shown and not yet answered, by number.
     #[cfg(target_os = "macos")]
     trash_questions: BTreeMap<u64, trash::Question>,
     #[cfg(target_os = "macos")]
@@ -872,20 +870,20 @@ pub enum Message {
     Pair(window::Id, DocId, DocId, pdf_window::PaneAction),
     #[cfg(target_os = "macos")]
     Choose(paired::Ticket, paired::Choice),
-    /// The window a carried tab came from, drawn for its picture (wish 170).
+    /// The window a carried tab came from, drawn for its picture.
     DragPreviewShot(u64, window::Screenshot),
     /// That picture, shrunk and ready to show.
     DragPreviewReady(u64, Option<drag_preview::Thumbnail>),
     /// A picture that waited too long for its new window.
     DragPreviewExpired(u64),
     /// A window dragged toward another window's pages looks at the pointer
-    /// again (wish 172).
+    /// again.
     WindowDropTick,
     /// The window moved by its top bar, drawn for the picture that flies
-    /// into the tab it becomes, and that picture ready (wish 186).
+    /// into the tab it becomes, and that picture ready.
     WindowDropShot(window::Id, u64, window::Screenshot),
     WindowDropPicture(window::Id, u64, Option<drag_preview::Thumbnail>),
-    /// A frame for windows fading or gliding and pictures flying (wish 186).
+    /// A frame for windows fading or gliding and pictures flying.
     MotionTick,
     /// The recent files a slow read found, and which read it was.
     #[cfg(target_os = "macos")]
@@ -953,7 +951,7 @@ pub enum Message {
     StartClearFilter(window::Id),
     StartHover(window::Id, PathBuf, bool),
     StartPress(window::Id, PathBuf),
-    /// A ⌘-click or ⇧-click on a recent file picks it (wish 173).
+    /// A ⌘-click or ⇧-click on a recent file picks it.
     StartPick(window::Id, PathBuf, start::Pick),
     StartScrolled(window::Id, f32),
     StartViewport(window::Id, f32),
@@ -1075,7 +1073,7 @@ pub enum Message {
     Combine(combine_ui::CombineMessage),
     LiveTextOcrToggled(bool),
     SelectionPillToggled(bool),
-    /// Settings: ask before moving files to the Trash, or not (wish 173).
+    /// Settings: ask before moving files to the Trash, or not.
     AskBeforeTrashToggled(bool),
     /// A language tag, or `system`.
     LanguageSelected(String),
@@ -2289,7 +2287,7 @@ impl Prev {
                 });
                 let task = self.select(id, doc);
                 // A tab pressed wholly in view: the row stays where it
-                // was, the tab under the pointer (wish 171).
+                // was, the tab under the pointer.
                 if let Some((pressed, scroll)) = kept
                     && pressed == doc
                     && let Some(window) = self.windows.get_mut(&id)
@@ -2668,7 +2666,7 @@ impl Prev {
             return Task::none();
         }
         match &window.active_tab().content {
-            // Escape lets go of files picked first (wish 173).
+            // Escape lets go of files picked first.
             Content::Start(start) if start.picked.len() > 1 => {
                 let start = self.start_mut(id).unwrap();
                 start.picked.clear();
@@ -3002,7 +3000,7 @@ impl Prev {
                 if self.system_terminating && *ticket == self.system_quit_ticket
         );
         // Cove's own save of a file the Move to Trash warning is asking
-        // about (wish 177, F1): the warning then knows the file as written.
+        // about: the warning then knows the file as written.
         #[cfg(target_os = "macos")]
         let saved_by_cove = match &message {
             Message::Pdf(doc, pdf_window::Message::Saved(_, _, Ok(()))) => Some(*doc),
@@ -3643,7 +3641,7 @@ impl Prev {
                 };
                 start.search_engaged = true;
                 // A Backspace (⌘⌫ included) in the empty filter changes
-                // nothing, so the files picked stay picked (wish 173).
+                // nothing, so the files picked stay picked.
                 if start.query == query {
                     return Task::none();
                 }
@@ -3684,7 +3682,7 @@ impl Prev {
                 }
                 self.update_inner(target.open(id))
             }
-            // Esc while a dragged window's cards are up (wish 172).
+            // Esc while a dragged window's cards are up.
             Message::Key(_, Key::Named(keyboard::key::Named::Escape), _)
             | Message::EscapeCaptured(_)
                 if self
@@ -5292,7 +5290,7 @@ impl Prev {
             Message::StartArrowCaptured(id, key, modifiers) => {
                 // ⌘⌫ and ⌘A the filter field took: for the list only while
                 // the filter is empty, so they never both edit the filter
-                // and pick or move files (wish 173).
+                // and pick or move files.
                 #[cfg(target_os = "macos")]
                 if start_list_key(&key, modifiers) {
                     return self
@@ -6623,7 +6621,7 @@ impl Prev {
     }
 
     /// ⌘⌫ moves the files picked to the Trash, after asking; ⌘A picks
-    /// every file shown (wish 173). `captured` when the filter field took
+    /// every file shown. `captured` when the filter field took
     /// the key: then only while the filter is empty.
     #[cfg(target_os = "macos")]
     fn start_list_key(
@@ -7777,7 +7775,7 @@ impl Prev {
         };
         #[cfg(target_os = "macos")]
         let drop = self.side_preview(id).unwrap_or(drop);
-        // Wish 184: a tab pulled out of its row over its own window's page
+        // A tab pulled out of its row over its own window's page
         // brings up the card saying letting go opens it in a new window,
         // over the window below its tab row.
         #[cfg(target_os = "macos")]
@@ -7803,7 +7801,7 @@ impl Prev {
             }
             _ => full(),
         };
-        // Wish 186: a dragged window over a Markdown, photo or drawing
+        // A dragged window over a Markdown, photo or drawing
         // window's page brings up the card saying letting go opens its tabs
         // here, over the window below its tab row; it fades in and out.
         let join = match (self.join_card, self.page_area(id)) {

@@ -1,5 +1,5 @@
-//! Wish 172: a Cove window dragged by its top bar, or a tab pulled out of
-//! one, let go on the cards another PDF window shows for it; wish 186: with
+//! A Cove window dragged by its top bar, or a tab pulled out of
+//! one, let go on the cards another PDF window shows for it; with
 //! no waiting, any number of tabs, onto a tab bar or a Markdown or photo
 //! window's page too. Headless, through the real app and real document
 //! threads; the pointer and the mouse button are set as macOS would report
@@ -422,7 +422,7 @@ fn click_field(driver: &mut Driver, id: window::Id, name: &str) {
 
 /// Moving a window over another PDF's pages never adds pages by accident:
 /// passing over a card, or stopping on it and letting go before it lights,
-/// leaves both documents as they were. Wish 186: the cards come up at once,
+/// leaves both documents as they were. the cards come up at once,
 /// with no pause first.
 #[test]
 fn moving_a_window_over_pages_adds_nothing_unless_a_card_is_chosen() {
@@ -830,7 +830,7 @@ fn second_tab(s: &mut Setup) -> (PathBuf, DocId) {
     (second, c)
 }
 
-/// Wish 186: a window holding several PDFs, dragged by its top bar over
+/// A window holding several PDFs, dragged by its top bar over
 /// another PDF window's tab bar, opens a gap there at once; let go before
 /// the pointer settles, it is only moved. Settled and let go, all its tabs
 /// join that window in order, the one it showed still shown, with the
@@ -913,7 +913,7 @@ fn a_window_of_several_tabs_joins_another_by_its_tab_bar_bringing_them_all() {
     TEST_POINTER.set(None);
 }
 
-/// Wish 186: a window of several PDFs over another PDF's pages brings up
+/// A window of several PDFs over another PDF's pages brings up
 /// only Open in New Tabs (their pages cannot all be added at once); settled
 /// on it and let go, all its tabs join that window.
 #[test]
@@ -1025,7 +1025,7 @@ fn a_markdown_window_over_another_markdowns_page_joins_its_tabs() {
     TEST_POINTER.set(None);
 }
 
-/// Wish 186, found in the real-window trial: a window carried slowly
+/// A window carried slowly
 /// across the Add card, never resting on it, is only moved. Staying over
 /// the card for longer than it takes to choose it is not enough; the
 /// pointer has to come to rest there.
@@ -1057,10 +1057,9 @@ fn a_window_carried_slowly_across_add_never_adds() {
     TEST_POINTER.set(None);
 }
 
-// ---- Wish 186 fails-before checks: written against behaviour only, so the
-// same tests build on the installed build (a2d6544d) and on drag-186. ----
+// ---- Window drop regression tests. ----
 
-/// Wish 186: over another PDF's pages, the cards are up within a few
+/// Over another PDF's pages, the cards are up within a few
 /// frames of arriving, with no pause first.
 #[test]
 fn fails_before_186_cards_come_up_without_waiting() {
@@ -1074,7 +1073,7 @@ fn fails_before_186_cards_come_up_without_waiting() {
     TEST_POINTER.set(None);
 }
 
-/// Wish 186: a PDF window held still on another PDF's Add card until it is
+/// A PDF window held still on another PDF's Add card until it is
 /// chosen, and let go there, adds its page: no extra move needed.
 #[test]
 fn fails_before_186_settling_on_add_and_letting_go_adds() {
@@ -1096,7 +1095,7 @@ fn fails_before_186_settling_on_add_and_letting_go_adds() {
     TEST_POINTER.set(None);
 }
 
-/// Wish 186: a window of two PDFs held over another PDF window's tab bar
+/// A window of two PDFs held over another PDF window's tab bar
 /// and let go there joins it with both tabs.
 #[test]
 fn fails_before_186_a_two_tab_window_joins_by_the_tab_bar() {
@@ -1136,7 +1135,7 @@ fn fails_before_186_a_two_tab_window_joins_by_the_tab_bar() {
     TEST_POINTER.set(None);
 }
 
-/// Wish 186: a window of two PDFs held on another PDF's pages, on the card
+/// A window of two PDFs held on another PDF's pages, on the card
 /// in the middle, and let go there opens both there as tabs.
 #[test]
 fn fails_before_186_a_two_tab_window_opens_its_tabs_on_pages() {
@@ -1214,7 +1213,7 @@ fn fails_before_186_a_markdown_window_joins_another_from_its_page() {
     TEST_POINTER.set(None);
 }
 
-/// Wish 186: on a real window the dragged window vanished in one frame,
+/// On a real window the dragged window vanished in one frame,
 /// as macOS runs no window animation while a window is held. Cove fades it
 /// itself: over the pages it is still mostly shown the moment the cards
 /// come up, a faint ghost a fade later, and fully shown again a fade after
@@ -1253,7 +1252,7 @@ fn the_dragged_window_fades_over_frames_not_at_once() {
     TEST_POINTER.set(None);
 }
 
-/// Wish 204: a tab pulled out of its row and let go where no window is,
+/// A tab pulled out of its row and let go where no window is,
 /// its let-go never reaching the row (the Mac can hand a release
 /// elsewhere), still lands as a let-go there would: it opens in a window of
 /// its own, and nothing is left hanging under the pointer. Before, the tab
@@ -1316,7 +1315,7 @@ fn a_torn_off_tab_whose_let_go_is_lost_still_gets_its_window() {
     assert_eq!(s.pages(s.target), 1, "no pages were added anywhere");
 }
 
-/// Wish 191: each frame of a window drag redraws only the dragged window
+/// Each frame of a window drag redraws only the dragged window
 /// and the windows it showed something in, never a Cove window it never
 /// came near; the drag's last frame (let go) redraws them all.
 #[test]
@@ -1351,7 +1350,7 @@ fn a_drag_frame_redraws_only_the_windows_it_shows_something_in() {
     TEST_POINTER.set(None);
 }
 
-/// Wish 191: a picture of the dragged window that arrives after its drag
+/// A picture of the dragged window that arrives after its drag
 /// ended is not kept, so the next drag cannot fly an old picture.
 #[test]
 fn a_window_picture_arriving_after_its_drag_ended_is_not_kept() {
@@ -1390,7 +1389,7 @@ fn a_window_picture_arriving_after_its_drag_ended_is_not_kept() {
     TEST_POINTER.set(None);
 }
 
-/// Wish 200, seen once on a real window and not reproduced: after a top-bar
+/// Seen once on a real window and not reproduced: after a top-bar
 /// drag of window C was cut short (another program moved the pointer with
 /// the button held), and another window was then joined into C's window by
 /// its tab bar while the two sat at exactly the same place, C's window
@@ -1488,7 +1487,7 @@ fn a_window_joined_into_after_a_drag_cut_short_still_drags_by_its_top_bar() {
 }
 
 #[test]
-fn wish_224_window_settles_in_a_blank_pane_without_adding_pages_or_stealing_focus() {
+fn window_settles_in_a_blank_pane_without_adding_pages_or_stealing_focus() {
     let mut s = setup("Answer sheet.pdf", None);
     let before = std::fs::read(&s.target_path).unwrap();
     s.driver.send(Message::Pdf(
@@ -1525,7 +1524,7 @@ fn wish_224_window_settles_in_a_blank_pane_without_adding_pages_or_stealing_focu
 }
 
 #[test]
-fn wish_224_open_targets_settle_before_page_insertion_and_keep_both_cards() {
+fn open_targets_settle_before_page_insertion_and_keep_both_cards() {
     use crate::app::window_drop::Spot;
     let s = setup("Example.pdf", None);
     let pdf = s.driver.prev.windows[&s.target].active_tab();

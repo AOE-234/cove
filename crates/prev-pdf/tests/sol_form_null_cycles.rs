@@ -1,4 +1,4 @@
-//! Independent regression for wish 196: inspect saved field trees,
+//! Independent regression: inspect saved field trees,
 //! calculation order, page membership and values after removal/undo/redo.
 mod common;
 

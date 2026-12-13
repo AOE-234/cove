@@ -1,4 +1,4 @@
-//! Find's matches in the PDF viewer (wish 185): one match per place, in
+//! Find's matches in the PDF viewer: one match per place, in
 //! document order, however late a scanned page's matches arrive.
 
 use super::tests::navigation_pdf;
@@ -686,7 +686,7 @@ fn printed_words_the_file_does_not_name_are_found_where_they_are_printed() {
     assert_eq!(viewer.search.matches.len(), 1);
 }
 
-/// Independent check (wish 189): while the picture of a page
+/// Independent check: while the picture of a page
 /// with unreadable letters is still being read, Find must still say it is
 /// working, which is what puts the "+" on the counter ("1 of 1+"). Only when
 /// the reading is done may the count read as final.
@@ -756,7 +756,7 @@ fn sol_rotating_a_recognised_printed_match_keeps_that_match() {
     assert!((actual.x0 - expected.x0).abs() < 6. && (actual.y0 - expected.y0).abs() < 6.);
 }
 
-/// Wish 190 with a word read from the picture: a page's readable and
+/// With a word read from the picture: a page's readable and
 /// printed matches keep their numbers when the page is turned.
 #[cfg(target_os = "macos")]
 #[test]
@@ -793,7 +793,7 @@ fn turning_a_page_keeps_the_numbers_of_its_read_and_printed_matches() {
     }
 }
 
-/// Wish 193 + Wish 212: once a page's printed words have been read from its
+/// Once a page's printed words have been read from its
 /// picture, starting a new search on page 1 still lands on page 1's match
 /// (not page 2's cached OCR match that arrives first), while starting on page
 /// 2 lands on page 2's match (current page first).
@@ -808,7 +808,7 @@ fn a_new_search_starts_on_the_first_match_after_pages_were_read() {
     assert_eq!(pages, vec![0, 1], "the first page's word, then the printed one");
     assert_eq!(viewer.search.current, Some(0), "the first search starts on page 1");
     // Searching "glycogen" moves to page 2; searching "protein" while on page 2
-    // stays on page 2 (wish 212: current page first).
+    // stays on page 2 (current page first).
     let task = viewer.update(PdfMessage::SearchChanged("glycogen".into()));
     deliver_search(&mut viewer, task);
     assert_eq!(viewer.current, 1, "glycogen is on page 2");
@@ -821,7 +821,7 @@ fn a_new_search_starts_on_the_first_match_after_pages_were_read() {
         "starting a search on page 2 lands on page 2's match (\"2 of 2\")"
     );
     // Returning to page 1 and searching "protein" again (with page 2's OCR
-    // reading already cached and ready immediately) still lands on page 1 (wish 193).
+    // reading already cached and ready immediately) still lands on page 1.
     let _ = viewer.update(PdfMessage::GoTo { page: 0, point: None });
     assert_eq!(viewer.current, 0);
     let task = viewer.update(PdfMessage::SearchChanged("protein".into()));
@@ -834,7 +834,7 @@ fn a_new_search_starts_on_the_first_match_after_pages_were_read() {
     );
 }
 
-/// Wish 209: a page's reading that was already on its way when a turn ran
+/// A page's reading that was already on its way when a turn ran
 /// Find again still counts. Here page 2's printed word is read, the
 /// result is held back (as a slow reading on a busy Mac would be), page 1
 /// is turned, and the held result comes in before the new search finishes.
@@ -889,7 +889,7 @@ fn a_reading_that_lands_after_a_turn_still_counts() {
     assert!(viewer.search.ocr_scanning.is_none(), "and nothing is left to read");
 }
 
-/// Wish 209, as it went on the real window: the window holds its own parse
+/// The window holds its own parse
 /// of page 2 (it was drawn), page 1 is turned while page 2's first reading
 /// is still on its way, and the reader parses every page again after the
 /// turn. Page 2's reading for the new search must count, though it was read
@@ -933,7 +933,7 @@ fn a_page_read_again_after_another_page_turned_counts() {
     assert!(viewer.search.ocr_scanning.is_none(), "and nothing is left to read");
 }
 
-/// Wish #212: a new PDF search checks the reader's current page first, then
+/// A new PDF search checks the reader's current page first, then
 /// jumps forward to the nearest following page that matches, and wraps around
 /// to page 1 only when no match exists on or after the current page.
 #[test]
@@ -1009,7 +1009,7 @@ fn a_new_search_starts_on_the_current_page_then_forward_and_wraps_last() {
     assert_eq!(viewer.search.matches[2].0, 4);
 
     // On page 4 (3), searching "alpha" (only on pages 1 and 2): no match ahead ->
-    // wish #215 steps BACKWARD from the current page to the nearest earlier page (page 2, index 1).
+    // Search steps BACKWARD from the current page to the nearest earlier page (page 2, index 1).
     let _ = viewer.update(PdfMessage::GoTo { page: 3, point: None });
     let task = viewer.update(PdfMessage::SearchChanged("alpha".into()));
     deliver_search(&mut viewer, task);
@@ -1049,7 +1049,7 @@ fn a_new_search_starts_on_the_current_page_then_forward_and_wraps_last() {
     assert_eq!(viewer.search.matches[1].0, 2);
 }
 
-/// Wish #215: when nothing matches forward and OCR is still pending on both a
+/// When nothing matches forward and OCR is still pending on both a
 /// forward page and a nearer backward page, Find must wait for the forward page
 /// first, then wait for the nearer backward page, and settle immediately once
 /// no closer page can still match (without waiting for a farther early scan).
@@ -1222,7 +1222,7 @@ fn backward_fallback_waits_for_forward_and_nearer_backward_ocr_before_selecting_
     assert_eq!(viewer.search.matches[0].1.bounds().y0, 300.0);
 }
 
-/// Wish #212 (review follow-up): when starting a search on a scanned page
+/// When starting a search on a scanned page
 /// (page 2) while a later page (page 3) has a native-text match, Find must
 /// not prematurely select page 3 during native search before page 2's OCR
 /// completes; if page 2's OCR matches, page 2 is selected; if page 2 yields

@@ -108,7 +108,7 @@ pub fn note_rename(previous: &Path, path: &Path) -> Option<Metadata> {
 /// Enabled by `main()` once the real Cove application is launching so the
 /// durable `recents.toml` mirror is available during `Prev::boot`, before
 /// `event_loop.run_app()` enters `NSApplication::run()` and flips
-/// `isRunning()` to true (wish 178). Never enabled by unit or integration tests.
+/// `isRunning()` to true. Never enabled by unit or integration tests.
 static DURABLE_STORE_ENABLED: AtomicBool = AtomicBool::new(false);
 
 /// Allows the live Cove process to read and write its durable `recents.toml`
@@ -235,7 +235,7 @@ const ESCAPE: u16 = 53;
 
 /// While it lives, Escape presses `cancel`. A warning's Cancel button
 /// holds Return as its key, as the default button, and a button holds one
-/// key, so Escape is watched for here (wish 176).
+/// key, so Escape is watched for here.
 pub struct EscapeCancels(Option<Retained<AnyObject>>);
 
 impl EscapeCancels {
@@ -298,7 +298,7 @@ pub enum StartMenu {
     Open,
     Reveal,
     Remove,
-    /// Move to Trash, for the files picked or the one clicked (wish 173).
+    /// Move to Trash, for the files picked or the one clicked.
     Trash,
 }
 
@@ -800,7 +800,7 @@ fn removing_a_recent_keeps_the_other_urls_in_oldest_first_order() {
     );
 }
 
-/// Wish 178: during `Prev::boot`, `NSApplication::isRunning()` is still false
+/// During `Prev::boot`, `NSApplication::isRunning()` is still false
 /// until `event_loop.run_app()` starts. Once `main()` enables the durable
 /// store, the first launch load must read `recents.toml` immediately rather
 /// than waiting for a later window focus or resize, while tests with neither

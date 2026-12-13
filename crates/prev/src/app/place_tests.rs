@@ -1983,8 +1983,8 @@ fn check_resize_commands(width: u32, sizes: &[(u32, u32)], page: usize) {
         app.frame(TITLE_BAR, Size::new(width as f32, 700.0), false);
         let viewer = app.pdf().viewer().unwrap();
         let y = match width {
-            // 48.44% of the way down the page, where 2199 was before wish
-            // 157 left Preview's scroll bar strip beside pages with the
+            // 48.44% of the way down the page, where 2199 was before
+            // the layout left Preview's scroll bar strip beside pages with the
             // sidebar closed, which fits them a little smaller.
             705 => {
                 let area = viewer.layout.page_area(page).unwrap();
@@ -2188,7 +2188,7 @@ fn sliver_transition(enter: bool, order: &str) -> App {
         let v = app.pdf().viewer().unwrap();
         // 1195 points down the 1600 point page: back in the window, a
         // sliver of the next page under the title strip's 28 points shows.
-        // (1200 before wish 157 fitted pages a little smaller with the
+        // (Previously, 1200 fitted pages a little smaller with the
         // sidebar closed, leaving Preview's scroll bar strip beside them.)
         app.wheel_to(
             (v.layout.page_area(2).unwrap().y
@@ -2571,7 +2571,7 @@ fn reading_place_clamped_page_down_keeps_the_choice_for_zoom() {
         factor: 1.5,
         anchor: (450.0, 600.0),
     }));
-    // Wish 168: the held point is 446/884 of the way across the page that
+    // The held point is 446/884 of the way across the page that
     // just fills the reading area (see the test above): 4 + 302.71 pt at
     // 1.5x, less the 450 px anchor, is 159.4, drawn at 159.
     assert_eq!(app.offset(), Vector::new(159.0, 1768.0));

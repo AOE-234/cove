@@ -196,7 +196,7 @@ pub(super) struct Start {
     /// picks from.
     pub selected: Option<PathBuf>,
     /// The files picked with ⌘-click, ⇧-click, ⌘A or the arrow keys, in
-    /// list order (wish 173): what Move to Trash acts on. Empty until the
+    /// list order: what Move to Trash acts on. Empty until the
     /// person picks one, so the first file being selected by default never
     /// puts it at risk.
     pub picked: Vec<PathBuf>,
@@ -284,7 +284,7 @@ impl Start {
                 if let Some(index) = self.picked.iter().position(|picked| picked == path) {
                     self.picked.remove(index);
                     // Return opens the file with the ring: the last one
-                    // still picked, or this one when none are (wish 177).
+                    // still picked, or this one when none are.
                     self.selected = Some(
                         self.picked
                             .last()

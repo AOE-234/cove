@@ -508,7 +508,7 @@ fn clicking_a_partly_visible_thumbnail_does_not_reorder_pages() {
 /// Continuous and Two Pages layouts.
 #[test]
 fn a_zoomed_out_page_centres_between_the_left_edge_and_the_scroll_bar() {
-    /// The scroll bar track's reach in from the right edge (wish 154).
+    /// The scroll bar track's reach in from the right edge.
     const TRACK: f32 = 8.0;
     for (screen, title_bar, height) in [("windowed", TITLE_BAR, 800.0), ("full screen", 0.0, 982.0)]
     {
@@ -556,7 +556,7 @@ fn a_zoomed_out_page_centres_between_the_left_edge_and_the_scroll_bar() {
 /// both sidebar states, windowed and full screen, in Continuous and Two Pages.
 #[test]
 fn fit_width_leaves_equal_gaps_to_the_window_edge_and_the_scroll_bar() {
-    /// The scroll bar track's reach in from the right edge (wish 154).
+    /// The scroll bar track's reach in from the right edge.
     const TRACK: f32 = 8.0;
     for (screen, title_bar, height) in [("windowed", TITLE_BAR, 800.0), ("full screen", 0.0, 982.0)]
     {
@@ -907,7 +907,7 @@ fn drop_cards_and_hint_fit_neatly_at_every_window_size() {
     assert_eq!(checked, 80);
 }
 
-/// Wish 186: a Cove window of several PDFs over this PDF's pages can only
+/// A Cove window of several PDFs over this PDF's pages can only
 /// open them here as tabs, so only the Open in New Tabs card comes up: one
 /// card, its lines on one line each inside it, all inside the canvas, at
 /// every window size. The pointer on it is on it (never on an Add card
@@ -1013,7 +1013,7 @@ fn a_window_of_several_pdfs_brings_up_only_open_in_new_tabs_and_it_fits() {
     assert_eq!(checked, 30);
 }
 
-/// Wish 172: a photo or drawing in another Cove window, resting over this
+/// A photo or drawing in another Cove window, resting over this
 /// PDF's pages, can only be added here, so only the Add to This PDF card
 /// comes up: one card, its lines on one line each inside it, with the hint
 /// below, all inside the canvas, at every window size. Until the pointer

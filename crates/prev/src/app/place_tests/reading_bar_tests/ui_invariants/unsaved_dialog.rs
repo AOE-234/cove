@@ -1,4 +1,4 @@
-//! Wish #207: when a save failed and the window is closed, the dialog's
+//! When a save failed and the window is closed, the dialog's
 //! three buttons (Export a Copy…, Close Without Saving, Cancel) each sit
 //! on one line, evenly sized, wholly inside the window, at every window
 //! size, light and dark, in PDF and Photo windows. Side by side in the
@@ -128,7 +128,7 @@ fn ui_invariant_unsaved_dialog_buttons_each_fit_one_line_evenly_at_every_size() 
     }
 }
 
-/// Wish #210: choosing Export a Copy… from the save-failure dialog opens
+/// Choosing Export a Copy… from the save-failure dialog opens
 /// Export options, which at Cove's minimum 420×320 window used to place its
 /// "Export" title under the macOS traffic lights and squash the "Export…"
 /// button to ~15 pt tall, clipping its label. At every window size, light
@@ -136,7 +136,7 @@ fn ui_invariant_unsaved_dialog_buttons_each_fit_one_line_evenly_at_every_size() 
 /// traffic lights and Cancel / Export… stay full-height, single-line and
 /// wholly enclosed inside the window.
 #[test]
-fn ui_invariant_wish_210_export_dialog_clears_traffic_lights_and_keeps_buttons_whole() {
+fn ui_invariant_export_dialog_clears_traffic_lights_and_keeps_buttons_whole() {
     load_ui_fonts();
     ui::motion::set_reduced(true);
     let out = std::env::var_os("COVE_EXPORT_DIALOG_EVIDENCE").map(PathBuf::from);

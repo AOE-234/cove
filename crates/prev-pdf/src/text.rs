@@ -2577,7 +2577,7 @@ mod tests {
 
     #[test]
     fn diagram_vertical_drift_and_rotated_axis_do_not_hijack_label_selection() {
-        // Wish #214: drifting 1-2 pt above or below a diagram label must never
+        // Drifting 1-2 pt above or below a diagram label must never
         // snap horizontally across the figure to a distant label or a vertical
         // axis label spanning the same y band.
         let vert_chars: Vec<TextChar> = "Concentration"
@@ -2624,7 +2624,7 @@ mod tests {
 
     #[test]
     fn diagram_whitespace_overshoot_stays_on_anchor_label_until_entering_neighbor() {
-        // Wish #214: overshooting slightly into the empty gap between "Glucose"
+        // Overshooting slightly into the empty gap between "Glucose"
         // and "ATP" must stay cleanly on "Glucose" rather than jumping to "ATP"
         // and sweeping across unrelated labels stored between them in stream order.
         let text = TextLayout {
@@ -2673,7 +2673,7 @@ mod tests {
 
     #[test]
     fn diagram_interleaved_callout_boxes_stay_contiguous_and_never_flicker_in_line_gaps() {
-        // Wish #214: two side-by-side multi-line callout boxes emitted row-by-row
+        // Two side-by-side multi-line callout boxes emitted row-by-row
         // with staggered right-box y coordinates.
         let mut text = TextLayout {
             lines: vec![
@@ -2709,7 +2709,7 @@ mod tests {
 
     #[test]
     fn diagram_vertical_branch_excludes_off_column_branch_and_slanted_label_uses_oriented_quad() {
-        // Wish #214: dragging down a left pathway branch (boxes separated by arrows)
+        // Dragging down a left pathway branch (boxes separated by arrows)
         // excludes an interleaved right pathway branch far to the right.
         let pathway = TextLayout {
             lines: vec![

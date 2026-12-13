@@ -5,7 +5,7 @@
 <h1 align="center">Cove</h1>
 
 <p align="center">
-  A free, open-source Mac Preview alternative with real tabs, clean Split View, 4× PDF diagram sharpening, standard embedded markup, live Markdown editing, and photo/SVG viewing.
+  A free, open-source Mac Preview alternative with built-in tabs, clean Split View, 4× PDF diagram sharpening, standard embedded markup, live Markdown editing, and photo/SVG viewing.
 </p>
 
 <p align="center">
@@ -64,7 +64,7 @@ In detail: opening the optional Assistant settings can contact a local or remote
 ## Why switch from Preview, Skim, or PDF Expert
 
 ### What Apple Preview lacks
-- **Real tabs and clean Split View:** Open multiple documents in tabs, or press `⌘\` for Side by Side or Top & Bottom Split View without losing your page, with independent `0.5×` to `2×` linked scroll speeds.
+- **Built-in Split View with independent scroll speeds:** Keep documents in tabs and press `⌘\` for Side by Side or Top & Bottom Split View (two files or the same file) without losing your page, with independent `0.5×` to `2×` linked scroll speeds.
 - **4× PDF diagram sharpening:** Right-click any blurry embedded PDF figure to sharpen color and alpha masks at up to 4× resolution without touching the original file. Revert in one click, or pick **Save Enhanced Copy…** for a validated new PDF.
 - **Circle Eraser and Laser Pointer:** Trim part of a pen stroke with the Circle Eraser (`E`) instead of deleting the whole line, and point during talks with the Laser Pointer (`L`) without modifying the file.
 - **105 custom shortcuts and Search by page:** Rebind 105 actions in **Settings ▸ Shortcuts** (bare letters stay active while reading and never interrupt typing in forms or notes), and press `⇧⌘F` to browse search matches grouped from your current page.
@@ -74,7 +74,7 @@ In detail: opening the optional Assistant settings can contact a local or remote
 
 ### Compared to Skim
 - **Standard embedded annotations:** By default, Skim stores notes in macOS extended attributes (with an optional `.skim` backup file) unless you export a copy with embedded notes. Cove writes highlights, notes, ink, shapes, and form entries directly into the PDF so Windows, iPad, and Apple Preview users see them immediately.
-- **More everyday formats:** Handles interactive PDF forms, signatures, permanent redaction, Markdown, folder photos, and SVGs in one app.
+- **Two-document Split View & more formats:** While Skim includes single-document Split PDF, Cove lets you compare two separate documents (or two spots in one file) Side by Side or Top & Bottom with independent linked scroll speeds, alongside interactive PDF forms, signatures, permanent redaction, Markdown, folder photos, and SVGs.
 
 ### Compared to PDF Expert and PDFgear
 - **Free and open source (`AGPL-3.0-or-later`):** No accounts, subscriptions, or paywalled markup, form, redaction, or page tools.

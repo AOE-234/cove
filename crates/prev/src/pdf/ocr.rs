@@ -713,7 +713,7 @@ mod tests {
 
 #[cfg(test)]
 mod unreadable_tests {
-    //! Pages whose printed letters the file does not name (wish 189).
+    //! Pages whose printed letters the file does not name.
     use super::*;
     use prev_pdf::geometry::Rect;
     use prev_pdf::text::{TextChar, TextLine};

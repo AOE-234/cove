@@ -1,4 +1,4 @@
-//! Wish 144: a tab dragged out of its window takes its document, with
+//! A tab dragged out of its window takes its document, with
 //! every edit not yet written, to its new window, and Save, Close and
 //! Quit treat it there as they did before. Headless, through the real app
 //! and real document threads; what reaches each file is read back from it.
@@ -699,7 +699,7 @@ fn a_tab_let_go_on_its_own_page_opens_in_a_new_window_with_its_edits() {
     assert!(driver.closed.is_empty());
 }
 
-/// Wish 184: a PDF let go over its own window's page shows the same page,
+/// A PDF let go over its own window's page shows the same page,
 /// zoom and point in its new window once its view there is laid out, as
 /// one let go away from every window does.
 #[test]
@@ -766,7 +766,7 @@ fn a_pdf_let_go_on_its_own_page_keeps_its_page_zoom_and_place() {
     assert_eq!((viewer.current, viewer.layout.zoom, viewer.view), before);
 }
 
-/// Wish 184 keeps what it did not ask to change: over its own window's
+/// Over its own window's
 /// page, a tab shows no card and stays in its row in full screen, while its
 /// window shows a menu, and as its window's only tab.
 #[test]
@@ -842,7 +842,7 @@ fn a_window_showing_a_choice_or_menu_keeps_it_in_view() {
     assert_eq!(tabs_of(&driver, window), [a]);
 }
 
-/// Wish 165: a tab carried to another place in its row takes it. The tab
+/// A tab carried to another place in its row takes it. The tab
 /// shown stays shown, with a grade still being typed in it; every tab keeps
 /// its own document, and Save writes the grade to that student's file only.
 #[test]
@@ -985,7 +985,7 @@ fn a_tab_joins_another_window_only_over_its_row_at_the_gap_opened() {
     );
 }
 
-/// Wish 164: Window > Merge All Windows gathers every Cove window's tabs
+/// Window > Merge All Windows gathers every Cove window's tabs
 /// into the front window, PDFs with PDFs and Markdown with Markdown, and
 /// closes the emptied windows. A grade still being typed in a window that
 /// closes, and an edit not yet written in another, each reach their own
@@ -1244,7 +1244,7 @@ fn paired_pdfs_switch_then_immediate_close_keeps_a_live_grade_in_the_original_fi
 }
 
 #[test]
-fn wish_224_close_empty_split_or_close_owner_keeps_typing_on_its_student() {
+fn close_empty_split_or_close_owner_keeps_typing_on_its_student() {
     for exit_first in [false, true] {
         let (_dir, first, second, mut driver, window, a, b) = two_tabs();
         let untouched = std::fs::read(&first).unwrap();
@@ -1280,7 +1280,7 @@ fn wish_224_close_empty_split_or_close_owner_keeps_typing_on_its_student() {
 }
 
 #[test]
-fn wish_224_blank_split_export_share_page_and_quit_use_only_the_filled_document() {
+fn blank_split_export_share_page_and_quit_use_only_the_filled_document() {
     use prev_pdf::engine::Engine;
     use prev_pdf::mupdf_engine::MupdfEngine;
     for action in ["export", "share", "quit"] {

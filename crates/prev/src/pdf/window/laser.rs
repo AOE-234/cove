@@ -158,7 +158,7 @@ pub struct LaserState {
     clear_seq: u64,
     /// Optional fixed timestamp used only for deterministic screenshot renders.
     frozen_now: Option<Instant>,
-    /// From a press on a scroll bar or split control to its release (wish #151):
+    /// From a press on a scroll bar or split control to its release:
     /// the Laser draws nothing and `veil` shows the arrow, wherever the
     /// pointer goes. Set by the Laser layer as it sees the press.
     bar_hold: std::cell::Cell<Option<Hold>>,
@@ -1120,7 +1120,7 @@ struct LaserOverlayState {
     seen_clear_seq: u64,
 }
 
-/// What a press on a scroll bar's strip took hold of (wish #151).
+/// What a press on a scroll bar's strip took hold of.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Hold {
     /// A split divider, header or badge owns the gesture through release.
@@ -1570,7 +1570,7 @@ impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
                 }
                 // A press on the bar goes through to it. Farther in on a page
                 // bar's widening zone, a press still reaches the page under
-                // the bar (wish #136), which with the Laser on is the Laser's:
+                // the bar, which with the Laser on is the Laser's:
                 // take it, so it neither selects text nor starts a stroke.
                 // Either way, until it is let go the Laser draws nothing,
                 // even once the pointer has left the bar for the page.
@@ -1800,7 +1800,7 @@ impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
         _renderer: &Renderer,
     ) -> mouse::Interaction {
         // Over a scroll bar too: `veil` shows the pointer there, from
-        // outside the stack (wish #151).
+        // outside the stack.
         // Return `None` so Iced's `Stack` does not levitate the cursor over the
         // scrollable underneath (keeping wheel scrolling and pinch-zoom native).
         // `PageCanvas` (PDF) and `laser::veil` (Markdown, Photo, SVG) hide the
@@ -1816,7 +1816,7 @@ impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
 struct CursorVeil<'a, M> {
     content: Element<'a, M>,
     enabled: bool,
-    /// Scroll bars, over which the pointer shows as an arrow (wish #151).
+    /// Scroll bars, over which the pointer shows as an arrow.
     /// Empty while the Laser is paused.
     bars: Vec<BarZone>,
     /// The Laser, whose press on a bar shows the arrow until it is let go.
@@ -2082,7 +2082,7 @@ fn size_label(size: LaserSize) -> (String, &'static str) {
 }
 
 /// Shared Pen-style Laser Options popover card anchored under the top-bar Laser
-/// button across PDF, Markdown, Photo, and SVG (Wishes #116 & #131).
+/// button across PDF, Markdown, Photo, and SVG.
 pub fn options_card<'a>(state: &'a LaserState) -> Element<'a, Event> {
     let mut dots = Row::new().spacing(4).align_y(Center);
     for (rgb, name) in PRESETS {
@@ -2314,7 +2314,7 @@ impl PdfWindow {
         }).map(Message::Laser)
     }
 
-    /// The scroll bars the Laser leaves to the pointer (wish #151): the
+    /// The scroll bars the Laser leaves to the pointer: the
     /// page's, and the split pane's while it is open. None in a slideshow,
     /// which has no bar, or while the Laser is off or paused.
     pub(in crate::pdf::window) fn laser_bars(&self, peer: Option<&Self>) -> Vec<BarZone> {

@@ -457,7 +457,7 @@ fn svgs_are_named_svg_listed_with_photos_and_previewed() {
     );
 }
 
-/// Wish 177: the List view's outline on a picked or chosen row stands out
+/// The List view's outline on a picked or chosen row stands out
 /// at 3:1 or better from both colours it borders, the page and the row's
 /// picked fill, in Cove's colours light and dark, the
 /// system colours and custom accents, including pale ones.
@@ -497,7 +497,7 @@ fn the_list_outline_on_picked_rows_reaches_three_to_one() {
     }
 }
 
-/// Wish 177: ⌘-clicking a picked file to unpick it, with others still
+/// ⌘-clicking a picked file to unpick it, with others still
 /// picked, moves the cursor to the last file still picked, so Return opens
 /// a file that shows the ring; with nothing left picked, the file stays
 /// the cursor and shows the ring as the one Return opens.

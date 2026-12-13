@@ -212,7 +212,7 @@ fn spacing_with_search(
     Some((title_width, gap, side, pill))
 }
 
-/// Wish #188: while a search is typed, Search widens to `pill` (room for
+/// While a search is typed, Search widens to `pill` (room for
 /// the word with its arrows and Clear) when the same tools still fit, the
 /// gaps giving way before the name. It never sends another tool to `…`, so
 /// the bar does not rearrange under the keyboard.

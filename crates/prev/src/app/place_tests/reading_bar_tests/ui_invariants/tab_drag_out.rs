@@ -1,4 +1,4 @@
-//! Wish 158: pointing at a tab shows, in Cove's one hover card, the tab's
+//! Pointing at a tab shows, in Cove's one hover card, the tab's
 //! full name and under it the hint "Drag out to open in a new window",
 //! quieter but readable, both lines inside the card and the card inside the
 //! window, in light and dark. With `PREV_TAB_HINT_PICTURE` set to a file
@@ -316,7 +316,7 @@ fn ui_invariant_a_click_on_another_tab_leaves_nothing_on_the_pointer() {
     assert_eq!(app.doc(), tab(&app, 0));
 }
 
-/// Wish 166: while a tab is carried along its row, no hover card opens
+/// While a tab is carried along its row, no hover card opens
 /// for the tab under the pointer, however long the pointer rests there;
 /// once it is let go, resting on a tab shows its card again as usual.
 #[test]
@@ -374,7 +374,7 @@ fn ui_invariant_no_tab_hover_card_while_a_tab_is_carried_along_the_row() {
         second,
         mouse::Event::ButtonReleased(mouse::Button::Left),
     );
-    // Let go over the second tab's place: it takes it (wish 165).
+    // Let go over the second tab's place: it takes it.
     let after: Vec<_> = app.prev.windows[&app.id]
         .tabs
         .iter()
@@ -470,7 +470,7 @@ fn ui_invariant_a_window_passing_over_the_row_shows_its_tab_faint_then_solid() {
     );
 }
 
-/// Wish 191, the #186 Council: a window of two tabs held over this row
+/// A window of two tabs held over this row
 /// showed only one waiting tab, the second appearing only once let go.
 /// Both now wait in the gap, side by side in the order they land, inside
 /// the row, the row's own tabs slid aside for them.
@@ -643,7 +643,7 @@ fn ui_invariant_another_windows_tab_opens_a_gap_in_the_row() {
     }
 }
 
-/// Wish 164: a window's only tab shows in its tab row while another Cove
+/// A window's only tab shows in its tab row while another Cove
 /// window of its kind is open, so it can be dragged into that window; on
 /// its own, the window shows no tab row, as before.
 #[test]
@@ -704,8 +704,7 @@ fn off(img: &::image::RgbaImage, x: f32, y: f32, scale: f32, color: [u8; 3]) -> 
         .sum()
 }
 
-/// Wish 170 ("could be a little fine tuned to show the bounderies of
-/// each"): while a tab is carried along the row, every other tab shows
+/// While a tab is carried along the row, every other tab shows
 /// where it begins and ends, and the carried tab is raised on a soft
 /// shadow; before and after the drag the row looks as it always has. In
 /// Cove's smallest window with narrow tabs, a usual one and the whole
@@ -999,7 +998,7 @@ fn ui_invariant_drag_and_hover_text_fits_its_bubble_at_every_size() {
     }
 }
 
-/// Wish 171: in Cove's smallest window with eight tabs, pressing and then
+/// In Cove's smallest window with eight tabs, pressing and then
 /// letting go of any tab wholly in view leaves the row where it is: no tab
 /// moves, and the pressed one stays under the pointer. Tried with the row
 /// scrolled to its end (the last tab chosen) and to its start (the first).
@@ -1089,8 +1088,8 @@ fn ui_invariant_pressing_a_visible_tab_in_a_small_crowded_window_leaves_the_row_
 }
 
 /// A tab pulled down over its own window's page brings up the Open in New
-/// Window card, styled as the cards a dragged file brings up (wishes 169,
-/// 172), readable at every window size. From Cove's smallest window
+/// Window card, styled as the cards a dragged file brings up,
+/// readable at every window size. From Cove's smallest window
 /// (420 × 320 pt) to full-screen size, in light and dark: the card, with
 /// its full wording, is
 /// below the tab row and inside the window; its title, the line under it
@@ -1254,7 +1253,7 @@ fn ui_invariant_a_tab_over_its_own_page_shows_the_open_in_new_window_card() {
     }
 }
 
-/// Wish 186, the Council (Fable's seat): while a window is held over a
+/// While a window is held over a
 /// Markdown page, the pointer over the Open in New Tab card is the ordinary
 /// arrow, as over the PDF cards, never the text pointer of the page beneath.
 #[test]

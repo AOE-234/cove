@@ -43,7 +43,7 @@ pub mod style {
 
 /// scramble-ui's popovers, each owning the pointer over its surface, as Cove's
 /// reading-bar popovers do, so the page beneath (an eraser or the laser) can
-/// never hide the pointer over an open menu (wish #143).
+/// never hide the pointer over an open menu.
 pub mod popover {
     pub use scramble_ui::popover::*;
 
@@ -74,7 +74,7 @@ pub mod component {
     const STACKED_ROOM: f32 = 460.0;
 
     /// Over `base`, the question for closing a window whose last save
-    /// failed (wish 207), `supporting` saying what failed: Export a Copy…,
+    /// failed, `supporting` saying what failed: Export a Copy…,
     /// Close Without Saving and Cancel, each on one line. Side by side they
     /// did not fit the dialog's width, and Export a Copy… broke onto a
     /// second line. With room they stack like a Mac alert (centered icon,

@@ -5,7 +5,7 @@
 //! own white background over it; other makers leave text outside the area
 //! they show, draw it fully transparent, or draw it in the colour of what
 //! lies under it. MuPDF's text extraction keeps all of it, so Find used to
-//! highlight words in blank space (wish 185).
+//! highlight words in blank space.
 //!
 //! [`Visibility::of`] replays the page's drawing once and notes, for every
 //! letter drawn, what happened to it: painted over later by solid page

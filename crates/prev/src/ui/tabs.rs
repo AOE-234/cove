@@ -31,12 +31,12 @@ const FADE_TIME: Duration = Duration::from_millis(150);
 /// clicked.
 const LIFT: f32 = 4.0;
 /// How far above or below the tab row the pointer goes before letting go
-/// takes the tab out of its window (wish 144). Closer than this, the drag
+/// takes the tab out of its window. Closer than this, the drag
 /// ends as the click it began as.
 pub(super) const DETACH: f32 = 24.0;
 /// How quickly tabs slide aside for one carried along the row, and back:
-/// the gap left to close shrinks by about two-thirds every this long
-/// (wish 165), so a slide looks done in about 105 ms.
+/// the gap left to close shrinks by about two-thirds every this long,
+/// so a slide looks done in about 105 ms.
 const SLIDE: f32 = 0.035;
 
 #[derive(Debug, Clone)]
@@ -63,14 +63,14 @@ pub enum StripMessage {
     },
     /// A tab pulled out of its row is carried over `at` (in its window's
     /// coordinates, perhaps outside it), held `grab` in from its corner;
-    /// `None` once it is back in its row or let go (wish 164).
+    /// `None` once it is back in its row or let go.
     Carry {
         doc: DocId,
         at: Option<Point>,
         grab: Vector,
     },
     /// A tab was carried along its row and let go over the place of the
-    /// tab now at `to` (wish 165): it goes there, the others close up.
+    /// tab now at `to`: it goes there, the others close up.
     Reorder {
         doc: DocId,
         to: usize,
@@ -113,24 +113,24 @@ pub(super) struct Strip {
     /// How far the row was scrolled when its tabs last moved on.
     scrolled: Cell<f32>,
     /// A tab of another window carried over this row, which opens a gap
-    /// for it (wishes 164 and 165).
+    /// for it.
     incoming: RefCell<Option<Incoming>>,
     /// The place that gap is at: where the tab goes if let go now.
     pub(super) landing: Cell<Option<usize>>,
     /// How strongly the tab coming in shows in its gap, from 0 to 1, and
-    /// when that last moved on (wish 186): faint while it only passes over
+    /// when that last moved on: faint while it only passes over
     /// the row, solid once letting go would set it there.
     incoming_strength: Cell<f32>,
     strength_moved: Cell<Option<Instant>>,
     /// How strongly every tab's edges show, from 0 to 1: they come up
-    /// while a tab is carried along or into the row (wish 170) and fade
+    /// while a tab is carried along or into the row and fade
     /// once it is let go.
     edges: Cell<f32>,
-    /// A picture of the tab's window follows the pointer outside the row
-    /// (wish 170), so the tab's own small picture stays hidden.
+    /// A picture of the tab's window follows the pointer outside the row,
+    /// so the tab's own small picture stays hidden.
     previewed: Cell<bool>,
     /// A tab wholly in view was pressed, and how far the row was scrolled
-    /// then: choosing it leaves the row there (wish 171).
+    /// then: choosing it leaves the row there.
     pub(super) kept_scroll: Cell<Option<(DocId, f32)>>,
 }
 
@@ -141,10 +141,10 @@ pub(super) struct Incoming {
     pub name: String,
     /// The left edge of its picture, in this window's coordinates.
     pub left: f32,
-    /// Letting go now sets it here (wish 186): a window moved over the row
+    /// Letting go now sets it here: a window moved over the row
     /// only passing by shows it faint, and is not taken in.
     pub settled: bool,
-    /// Wish 191: every tab a whole window brings, in the order they land,
+    /// Every tab a whole window brings, in the order they land,
     /// `doc` among them; empty for one tab. Each waits in the gap.
     pub group: Vec<(DocId, String)>,
 }
@@ -169,8 +169,8 @@ impl Incoming {
     }
 }
 
-/// How strongly a tab coming into the row shows while it only passes over
-/// (wish 186): enough to see where it would go.
+/// How strongly a tab coming into the row shows while it only passes over:
+/// enough to see where it would go.
 const PASSING: f32 = 0.45;
 /// How quickly it comes up, or firms up once settled: most of the way in
 /// about 90 ms.
@@ -196,7 +196,7 @@ pub(super) struct TabDrag {
     pub pulled: bool,
     /// The pointer is outside the window too. Over its own window, the
     /// app decides: over its page, with other tabs left, the tab gets a
-    /// window of its own (wish 184); elsewhere it stays.
+    /// window of its own; elsewhere it stays.
     pub out: bool,
     /// Carried along its row (lifted, not pulled out): the place among
     /// the tabs it would take if let go now.
@@ -238,8 +238,7 @@ fn ease(current: f32, target: f32, elapsed: f32, reduced: bool) -> f32 {
 }
 
 /// How strongly the picture of a dragged tab shows while it is still over
-/// its own window, where the Open in New Window card may show through it
-/// (wish 184).
+/// its own window, where the Open in New Window card may show through it.
 const GHOST_OVER_WINDOW: f32 = 0.6;
 
 /// Whether `at` is far enough from the tab `row` (the strip's whole
@@ -282,7 +281,7 @@ impl Strip {
     }
 
     /// Tabs `docs` arrive together with `lead`, which was carried over the
-    /// row (wish 186: a whole window's tabs joining it): each starts where
+    /// row (a whole window's tabs joining it): each starts where
     /// `lead` was drawn and slides to its place.
     pub fn arrive_with(&self, lead: DocId, docs: &[DocId]) {
         let Some(from) = self.drawn(lead) else {
@@ -333,7 +332,7 @@ impl Strip {
         self.incoming.replace(incoming);
     }
 
-    /// How strongly the tab coming in shows now, from 0 to 1 (wish 186).
+    /// How strongly the tab coming in shows now, from 0 to 1.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn incoming_strength(&self) -> f32 {
         self.incoming_strength.get()
@@ -435,7 +434,7 @@ impl Strip {
     }
 
     /// Forgets a drag under way, as when its tab leaves the window.
-    /// Wish 204: if tab `doc` is pulled out of the row and carried, ends
+    /// If tab `doc` is pulled out of the row and carried, ends
     /// that drag and says where its press began (window coordinates), for
     /// the app to land it as a let-go its row never heard.
     pub fn take_pulled(&self, doc: DocId) -> Option<Point> {
@@ -447,7 +446,7 @@ impl Strip {
         Some(drag.from)
     }
 
-    /// Wish 204, for tests: tab `doc`, pressed at `from`, is pulled out of
+    /// For tests: tab `doc`, pressed at `from`, is pulled out of
     /// the row and carried to `at`, as a drag the row follows.
     #[cfg(test)]
     pub fn carry_pulled_for_test(&self, doc: DocId, from: Point, at: Point) {
@@ -634,7 +633,7 @@ fn close_at(pill: Rectangle) -> Rectangle {
 }
 
 /// The strip. `detach` is the size of its window when its tabs may be
-/// dragged out of it (wish 144), and `None` when not: in full screen,
+/// dragged out of it, and `None` when not: in full screen,
 /// where they may still be carried along the row to reorder them.
 /// `labels` is false while a Search drop-down opens over the row's
 /// bottom edge: a tab's hover label would cover its left end.
@@ -678,7 +677,7 @@ enum Mode {
     /// The tab at this index is pulled out of the row: its place closes.
     Pulled(usize),
     /// Another window's tab is carried over the row: a place opens for it
-    /// here, or as many as a whole window brings (wish 191).
+    /// here, or as many as a whole window brings.
     Incoming(usize, usize),
 }
 
@@ -772,7 +771,7 @@ impl<'a> Row<'a> {
             let width = geometry.pill - 48.0;
             let shown = strip.label(pill, width, font);
             let shortened = shown != pill.name;
-            // Wish #206: a tab the row's edge cuts through shows its faded
+            // A tab the row's edge cuts through shows its faded
             // shape without its name, so no name shows cut off mid-word;
             // pointing at it still shows the whole name.
             let place = geometry.pill(index, Point::ORIGIN);
@@ -789,7 +788,7 @@ impl<'a> Row<'a> {
             .center_y(PILL_HEIGHT)
             .clip(true);
             // The full name, and that the tab can be dragged out, where
-            // it can (wish 158).
+            // it can.
             // A window's only tab moves its window rather than opening one.
             let name = if !labels {
                 name.into()
@@ -949,7 +948,7 @@ impl<'a> Row<'a> {
             && let Some(incoming) = self.strip.incoming.borrow().as_ref()
         {
             // The tabs a window brings wait side by side, the first under
-            // the pointer's tab (wish 191).
+            // the pointer's tab.
             let step = width + GAP;
             let last = (last - step * (coming - 1) as f32).max(first);
             let x = (incoming.left - at.x).clamp(first, last);
@@ -1284,7 +1283,7 @@ impl Widget<StripMessage, Theme, iced::Renderer> for Row<'_> {
                     let shift = bounds.x - home.x;
                     let hover = matches!(hit, Some(Hit::Pill(i) | Hit::Close(i)) if i == index);
                     // While a tab is carried, each tab shows where it
-                    // begins and ends (wish 170).
+                    // begins and ends.
                     if edges > 0.0 && index != self.active {
                         renderer.fill_quad(
                             renderer::Quad {
@@ -1545,7 +1544,7 @@ impl Widget<StripMessage, Theme, iced::Renderer> for Row<'_> {
                         shell.invalidate_layout();
                     }
                     // Out of the row, the app follows it over its windows,
-                    // whose rows open a gap for it (wish 164); back in, or
+                    // whose rows open a gap for it; back in, or
                     // let go, they close up.
                     if drag.pulled || was_pulled {
                         publish = Some(StripMessage::Carry {
@@ -1616,7 +1615,7 @@ impl Widget<StripMessage, Theme, iced::Renderer> for Row<'_> {
                             self.strip.pressed.set(Some(Press::Pill(doc)));
                             // A tab wholly in view stays under the pointer
                             // when chosen: the row keeps its place rather
-                            // than following it (wish 171).
+                            // than following it.
                             let pill = self.geometry.pill(index, bounds.position());
                             let row = self.geometry.row(bounds.position());
                             let whole = pill.x >= row.x - 0.5
@@ -1675,7 +1674,7 @@ impl Widget<StripMessage, Theme, iced::Renderer> for Row<'_> {
                     shell.request_redraw();
                 }
                 // Let go along the row, over another tab's place: it goes
-                // there (wish 165).
+                // there.
                 if let Some(drag) = dragged
                     && drag.lifted
                     && !drag.pulled
@@ -1691,7 +1690,7 @@ impl Widget<StripMessage, Theme, iced::Renderer> for Row<'_> {
                     shell.request_redraw();
                 }
                 // Let go away from the row: the app sees where, over which
-                // window's row or page, or over none (wish 144), and takes
+                // window's row or page, or over none, and takes
                 // the tab there or leaves it. A drag that came back to the
                 // row ends as its click did.
                 if let Some(drag) = dragged
@@ -1715,7 +1714,7 @@ impl Widget<StripMessage, Theme, iced::Renderer> for Row<'_> {
         }
         let row_clip = row.intersection(viewport).unwrap_or_default();
         // While a tab is carried, the tabs under it are not pointed at: no
-        // hover card opens over the drag (wish 166), and one already open
+        // hover card opens over the drag, and one already open
         // closes. They see the pointer again once it is let go.
         let carried = self.strip.drag.get().is_some_and(|drag| drag.lifted);
         for (index, ((child, state), layout)) in self
@@ -1782,13 +1781,13 @@ impl Widget<StripMessage, Theme, iced::Renderer> for Row<'_> {
             });
         // The tab carried along this row, or another window's tab over the
         // gap opened for it: raised on a soft shadow above the row, which
-        // would clip the shadow (wish 170).
+        // would clip the shadow.
         let origin = layout.bounds().position() + translation;
         let carried = self.carried().map(|drag| drag.doc).and_then(|doc| {
             let pill = self.pills.iter().find(|pill| pill.doc == doc)?.clone();
             Some(vec![(pill, self.strip.drawn(doc)?)])
         });
-        // Every tab a window brings, each where it waits (wish 191).
+        // Every tab a window brings, each where it waits.
         let waiting = || {
             let Mode::Incoming(..) = self.mode else {
                 return Vec::new();
@@ -2191,7 +2190,7 @@ mod tests {
             .collect()
     }
 
-    /// Wish 144's last check: a short drag that stays in the tab bar only
+    /// A short drag that stays in the tab bar only
     /// selects the tab, as a click does; so does one that comes back to
     /// the bar, or that Escape ends.
     #[test]
@@ -2237,7 +2236,7 @@ mod tests {
             ),
             // Let go over its own window's page, the tab is reported to
             // the app, which gives it a window of its own when that window
-            // is the front one there and keeps other tabs (wish 184,
+            // is the front one there and keeps other tabs (see
             // `tab_move_tests`).
             (
                 "a drag out that Escape ends",
@@ -2258,7 +2257,7 @@ mod tests {
         }
     }
 
-    /// Wish 165: a tab carried along its row and let go with its middle
+    /// A tab carried along its row and let go with its middle
     /// over another tab's place takes that place, windowed and in full
     /// screen; no window opens. Each tab is 377 pt wide, 2 pt apart.
     #[test]
@@ -2342,7 +2341,7 @@ mod tests {
         assert_eq!(reordered(&messages), []);
     }
 
-    /// Wish 165: while a tab is carried along the row it stays under the
+    /// While a tab is carried along the row it stays under the
     /// pointer and the tab whose place it would take slides aside by one
     /// place; let go, the order changes and nothing jumps: each tab goes on
     /// from where it is drawn to its new place. With Reduce Motion or not,
@@ -2557,7 +2556,7 @@ mod tests {
         assert_eq!(strip.drop_index(Point::new(500.0, 200.0), 2, 0), None);
     }
 
-    /// Wish 158: the hint's quieter line keeps WCAG AA contrast (4.5:1,
+    /// The hint's quieter line keeps WCAG AA contrast (4.5:1,
     /// the ratio of the lighter colour's luminance to the darker's) on the
     /// tooltip card, light and dark.
     #[test]

@@ -21,7 +21,7 @@ use iced::{Color, Element, Event, Length, Rectangle, Size, Theme, Vector, border
 
 pub type Spans = Vec<Span<'static, Uri>>;
 
-/// How matches are marked (wish 185): a soft rounded tint behind every
+/// How matches are marked: a soft rounded tint behind every
 /// match, and behind the current one a warmer tint with a thin ring. As a
 /// match becomes current its tint and ring fade in from the plain mark.
 #[derive(Clone, Copy, Debug, PartialEq)]

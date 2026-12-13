@@ -1,4 +1,4 @@
-//! Headless end-to-end tests for simple rename from the name popover (wish #38).
+//! Headless end-to-end tests for simple rename from the name popover.
 //! Every test checks the real files on disk with `qpdf --check`, `pdftotext`,
 //! inode comparison, and a fresh `MupdfEngine::open`.
 

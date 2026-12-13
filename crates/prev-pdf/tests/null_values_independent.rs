@@ -1,4 +1,4 @@
-//! Independent check of wish 192. A three-page lab notebook carries PDF `null` values
+//! A three-page lab notebook carries PDF `null` values
 //! all over: in dictionaries (the catalog, a page's resources, a form
 //! field, a note, a link's action, the tags, the document information)
 //! and in arrays (destinations `[page /XYZ null null null]`, a page's

@@ -204,9 +204,9 @@ pdf-no-pages = The document has no pages.
 pdf-document-closed = the document closed
 pdf-keep-original-failed = could not keep the original version: { $error }
 pdf-save-failed = Could not save: { $error }
-# A save failed inside the PDF library (wish 197): its own words go to the log, not here.
+# A save failed inside the PDF library: its own words go to the log, not here.
 pdf-save-failed-internal = Could not save this file because of an internal problem with the PDF. Your changes are still in this window — export a copy to keep them.
-# A save failed because the file is locked in Finder (wish 197). The window writes nothing more after a failed save, so this does not ask to unlock it.
+# A save failed because the file is locked in Finder. The window writes nothing more after a failed save, so this does not ask to unlock it.
 pdf-save-failed-locked = Could not save this file because it is locked in Finder. Your changes are still in this window — export a copy to keep them.
 pdf-save-unwritten = Some changes could not be saved to this file. To keep them, export a copy.
 pdf-unsaved-title = Close without saving your changes?
@@ -636,7 +636,7 @@ image-revert-failed = Could not revert: { $error }
 image-read-failed = Could not read { $path }: { $error }
 image-keep-original-failed = Could not keep the original version: { $error }
 image-save-failed = Could not save { $path }: { $error }
-# A photo's save failed because the file is locked in Finder (wish 208); the next save tries again.
+# A photo's save failed because the file is locked in Finder; the next save tries again.
 image-save-failed-locked = Could not save { $name } because it is locked in Finder. Unlock it there, then save again.
 image-markup-start-failed = Could not start the markup: { $error }
 image-cannot-edit = Animations and SVG drawings can't be edited.
@@ -754,7 +754,7 @@ image-close-anyway = Close Anyway
 markdown-reading-stopped = reading stopped
 markdown-read-failed = Cove can't read this file
 markdown-draw-failed = Could not draw the document
-# A Markdown file's save failed because it is locked in Finder (wish 208); ⌘S tries again.
+# A Markdown file's save failed because it is locked in Finder; ⌘S tries again.
 markdown-save-failed-locked = Could not save this file because it is locked in Finder. Unlock it there, then save again.
 # Under the export's size choices.
 markdown-export-size = The whole document, { $width } × { $height } pixels

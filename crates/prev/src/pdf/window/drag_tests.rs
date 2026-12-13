@@ -364,7 +364,7 @@ fn two_card_drop_overlay_targets_new_tab_by_default_and_single_undo_adds_multipl
     window.sidebar = None;
     let canvas = iced::Rectangle::new(iced::Point::ORIGIN, iced::Size::new(900.0, 640.0));
     window.canvas_bounds.set(canvas);
-    // Wish 163: Add to This PDF is the left card, Open in New Tab the right.
+    // Add to This PDF is the left card, Open in New Tab the right.
     let (add_card, open_card) = super::drop_card_bounds(canvas);
 
     // 1. Hovering the right card (or anywhere outside the add card) defaults to Open in New Tab.

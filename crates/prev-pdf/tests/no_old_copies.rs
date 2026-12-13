@@ -1,4 +1,4 @@
-//! Wish 181: a saved PDF keeps no earlier copy of anything changed or
+//! A saved PDF keeps no earlier copy of anything changed or
 //! removed. A grade typed over, a note's old words, a deleted note: none
 //! of it is left in the file, not in an earlier revision and not as an
 //! object nothing leads to, while undo after the save still brings a

@@ -88,6 +88,7 @@
     .mode {gap:7px; width:90px; border:1px solid var(--edge); color:var(--ink)}
     .mode:hover,.copy:hover,.segments button:hover {background:var(--well)}
     .quick {display:flex; align-items:center; width:108px}
+    @media (min-width:1101px) { .quick {margin-inline-end:-16px} }
     .quick.active {background:var(--button); color:var(--on-button)}
     .hero {background:radial-gradient(ellipse at 81% 42%,color-mix(in srgb,var(--glow) 46%,transparent),transparent 53%)}
     .hero-grid,.verify,.trust,.pair,.stories,.caption,.columns {display:grid; gap:24px; align-items:center}
@@ -315,7 +316,7 @@
       <div class="wrap hero-grid">
         <div>
           <p class="eyebrow"><span>Free · Open source (AGPL-3.0-or-later)</span><span class="separator"> · </span><span>Apple Silicon · macOS 15+</span></p>
-          <h1>The free Mac Preview alternative with <span><span class="keep">real tabs,</span> <span class="keep">Split View</span>, and markup.</span></h1>
+          <h1>The free Mac Preview alternative with <span><span class="keep">tabs,</span> <span class="keep">Split View</span>, and markup.</span></h1>
           <p class="lead">Open long PDFs in tabs, sharpen blurry diagrams at 4×, trim ink without deleting whole strokes, and edit Markdown in one local Mac app.</p>
           <div class="download-links">
             <a id="get" class="button" href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.0-arm64.dmg">
@@ -381,8 +382,8 @@
             </button>
           </div>
           <div class="caption">
-            <h3><span class="num" aria-hidden="true">01</span>Real tabs and clean Split View with independent scroll speeds</h3>
-            <p>Open multiple PDFs in real tabs, or press ⌘\ for Side by Side or Top &amp; Bottom Split View without losing your page. Link scrolling and set each pane from 0.5× to 2× speed independently.</p>
+            <h3><span class="num" aria-hidden="true">01</span>Clean Split View with independent scroll speeds</h3>
+            <p>Keep multiple documents in built-in tabs, or press ⌘\ for Side by Side or Top &amp; Bottom Split View without losing your page. Link scrolling and set each pane from 0.5× to 2× speed independently.</p>
           </div>
         </article>
         <article class="wide">
@@ -521,7 +522,7 @@
           </thead>
           <tbody>
             <tr><th scope="row">Price &amp; license</th><td>Free, open source (AGPL-3.0-or-later)</td><td>Free, built into macOS</td><td>Free, open source (BSD)</td><td>Free viewer; paid for full editing</td><td>Free, closed source</td></tr>
-            <tr><th scope="row">Tabs &amp; Split View</th><td>Tabs plus Side by Side &amp; Top &amp; Bottom Split View</td><td>macOS window tabs</td><td>macOS window tabs</td><td>Tabs plus Split View</td><td>Tabs</td></tr>
+            <tr><th scope="row">Tabs &amp; Split View</th><td>Built-in tabs plus Side by Side &amp; Top &amp; Bottom Split View (linked speeds)</td><td>macOS window tabs (no Split View)</td><td>macOS window tabs + single-document Split PDF</td><td>Tabs plus Split View</td><td>Tabs</td></tr>
             <tr><th scope="row">Where PDF notes save</th><td>Inside the PDF (standard annotations)</td><td>Inside the PDF</td><td>Extended attributes by default (export to embed)</td><td>Inside the PDF</td><td>Inside the PDF</td></tr>
             <tr><th scope="row">4× PDF diagram sharpen</th><td>Built in (view-only + Save Enhanced Copy…)</td><td>No</td><td>No</td><td>No</td><td>No</td></tr>
             <tr><th scope="row">Custom shortcuts</th><td>Built in (105 actions)</td><td>macOS System Settings only</td><td>macOS System Settings only</td><td>Limited built-in</td><td>Limited built-in</td></tr>
@@ -532,7 +533,7 @@
         </table>
       </div>
       <div class="takeaways">
-        <p><strong>Coming from Apple Preview?</strong> Get real tabs, clean Split View with independent scroll speeds, 4× diagram sharpening, Circle Eraser, 105 shortcuts, Markdown/SVGs, and overwrite protection.</p>
+        <p><strong>Coming from Apple Preview?</strong> Get built-in tabs, clean Split View with independent scroll speeds, 4× diagram sharpening, Circle Eraser, 105 shortcuts, Markdown/SVGs, and overwrite protection.</p>
         <p><strong>Coming from Skim?</strong> Save highlights, notes, and forms directly inside the PDF so Windows, iPad, and Preview users see them without exporting.</p>
         <p><strong>Comparing with PDF Expert or PDFgear?</strong> Cove is free and open source with no accounts, though it does not rewrite existing PDF body text in place.</p>
       </div>

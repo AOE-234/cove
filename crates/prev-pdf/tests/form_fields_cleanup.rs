@@ -1,4 +1,4 @@
-//! Wish 179: pages taken out again (an added student's pages undone, or
+//! Pages taken out again (an added student's pages undone, or
 //! pages deleted) leave no trace of their form fields or grades in the
 //! saved file, while the pages kept keep their own grades and redo brings
 //! the pages back with theirs. Each saved file is read back with pdftk and

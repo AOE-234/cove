@@ -83,7 +83,7 @@ License: AGPL-3.0 (see `mupdf/LICENSE`).
 
 **Why:** Find works out which letters a reader can see by watching MuPDF
 draw each page through a Rust drawing device (`NativeDevice`,
-`crates/prev-pdf/src/mupdf_visibility.rs`, wish 185). The wrapper's bridge
+`crates/prev-pdf/src/mupdf_visibility.rs`). The wrapper's bridge
 functions for that device are called from C, where a Rust panic cannot
 unwind: it aborts the whole program. Several of them unwrapped values that
 come from the document, so a PDF with alternate text, a structure tag or a

@@ -195,7 +195,7 @@ pub fn zoom_tip(action: crate::shortcuts::Action) -> String {
     }
 }
 
-/// The Zoom Out and Zoom In tools of wish #187.
+/// The Zoom Out and Zoom In tools.
 pub fn zoom_pair<'a, M: Clone + 'a>(zoom_out: Option<M>, zoom_in: Option<M>) -> Element<'a, M> {
     use crate::shortcuts::Action;
     row![
@@ -235,7 +235,7 @@ pub fn heading<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     let font = bar::name_font();
     let shortened = fit.shown != name;
-    // Drawn as measured: with kerning (wish #145).
+    // Drawn as measured: with kerning.
     let label = text(fit.shown.clone())
         .size(15)
         .font(font)

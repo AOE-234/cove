@@ -1,4 +1,4 @@
-//! Wish 172: a whole Cove window, dragged by its top bar, or a tab pulled
+//! A whole Cove window, dragged by its top bar, or a tab pulled
 //! out of one, dropped onto another Cove PDF window's pages as a file from
 //! Finder is: the same cards come up (Add to This PDF, Open in New Tab, and
 //! the left edge or Pages sidebar to go in between pages), and letting go
@@ -82,7 +82,7 @@ pub(super) enum Over {
     Vacant(paired::Ticket),
     /// A PDF's pages.
     Pages(window::Id, Point),
-    /// A Markdown, photo or drawing window's page (wish 186).
+    /// A Markdown, photo or drawing window's page.
     Join(window::Id, Point),
     /// A tab bar.
     Row(window::Id, Point),
@@ -143,8 +143,8 @@ pub(super) enum Offer {
     File(PathBuf),
 }
 
-/// The Open in New Tab card over a Markdown, photo or drawing window's page
-/// (wish 186), as the app draws it.
+/// The Open in New Tab card over a Markdown, photo or drawing window's page,
+/// as the app draws it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct JoinCard {
     pub window: window::Id,
@@ -185,17 +185,17 @@ pub(crate) struct WindowDrop {
     /// A picture of it was asked for, to fly into a tab bar.
     pub pictured: bool,
     /// This drag, among all drags: a picture taken for an earlier one,
-    /// arriving late, is not this one's (wish 191).
+    /// arriving late, is not this one's.
     pub serial: u64,
     /// The windows this drag has shown anything in, and the dragged one:
-    /// only these are redrawn with each of its frames (wish 191).
+    /// only these are redrawn with each of its frames.
     pub touched: std::collections::BTreeSet<window::Id>,
     /// Frames in a row a carried tab's button has read up with no
-    /// let-go from its tab row (wish 204).
+    /// let-go from its tab row.
     pub up_frames: u8,
 }
 
-/// The next drag's number (wish 191).
+/// The next drag's number.
 fn next_serial() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -297,7 +297,7 @@ impl Prev {
                 true
             }
         };
-        // Over a tab row the tab joins it (wish 164): no cards.
+        // Over a tab row the tab joins it: no cards.
         let disarm = if row { self.disarm() } else { Task::none() };
         // A fast tab drag can cross the sidebar and finish before the
         // next timer event. Resolve a visible destination on the move.
@@ -348,7 +348,7 @@ impl Prev {
                 pointer_now().unwrap_or(drop.pointer)
             }
             // Its row says where it is carried, and when it is let go or
-            // taken back (wish 164). Wish 204: a let-go its row never hears
+            // taken back. a let-go its row never hears
             // (the Mac can hand a release elsewhere) would leave the tab and
             // its picture hanging under a still pointer; with the button up
             // two frames running and no let-go, it lands where the pointer
@@ -368,7 +368,7 @@ impl Prev {
                 drop.pointer
             }
         };
-        // The picture following a carried tab fades on smoothly (wish 186).
+        // The picture following a carried tab fades on smoothly.
         #[cfg(target_os = "macos")]
         prev::drag_preview_macos::step_preview();
         let now = Instant::now();
@@ -417,7 +417,7 @@ impl Prev {
             tasks.push(self.show_drop(over, settle.min(1.0)));
         }
         tasks.push(self.fade_dragged());
-        // Wish 191: the picture to fly into a tab bar is taken as soon as
+        // The picture to fly into a tab bar is taken as soon as
         // the dragged window overlaps another Cove window, before any tab
         // bar is reached, so its taking never holds up a frame there.
         if let Some(drop) = self.window_drop.clone()
@@ -428,7 +428,7 @@ impl Prev {
             tasks.push(self.take_picture(&drop));
         }
         // Only the dragged window and the windows this drag showed anything
-        // in are redrawn with this frame, not every Cove window (wish 191).
+        // in are redrawn with this frame, not every Cove window.
         let card = self.join_card.map(|card| card.window);
         if let Some(drop) = self.window_drop.as_mut() {
             drop.touched.insert(drop.source);
@@ -457,7 +457,7 @@ impl Prev {
         })
     }
 
-    /// Wish 204: the tab carried by drag `self.window_drop`, whose let-go
+    /// The tab carried by drag `self.window_drop`, whose let-go
     /// its row never heard, lands where the pointer is now.
     fn tab_let_go_unheard(&mut self) -> Task<Message> {
         let Some(drop) = self.window_drop.clone() else {
@@ -537,7 +537,7 @@ impl Prev {
                 && local.y <= window.size.height;
             return (over_pages || left_edge).then_some(Over::Pages(target, local));
         }
-        // Wish 186: a Markdown, photo or drawing window's page takes the
+        // A Markdown, photo or drawing window's page takes the
         // tabs of another such window.
         let (top, area) = self.page_area(target)?;
         let joins = window.kind == Kind::Viewer
@@ -563,7 +563,7 @@ impl Prev {
 
     /// The cards window drag `drop` brings up over a PDF's pages: Add to
     /// This PDF for one PDF or saved photo, Open in New Tab for PDFs, as
-    /// many as it brings (wish 186).
+    /// many as it brings.
     fn cards_for(&self, drop: &WindowDrop) -> Option<WindowCards> {
         let source = self.windows.get(&drop.source)?;
         let add = drop.docs.len() == 1 && self.drop_offer(drop.doc).is_some();
@@ -794,7 +794,7 @@ impl Prev {
                     .map(|tab| tab.content.title())
                     .unwrap_or_default();
                 // Every tab the window brings waits in the gap, in the order
-                // they land, the first under the pointer (wish 191).
+                // they land, the first under the pointer.
                 let group = if drop.docs.len() > 1 {
                     drop.docs
                         .iter()
@@ -854,7 +854,7 @@ impl Prev {
             .map(move |message| Message::Pdf(doc, message))
     }
 
-    /// The join card over window `target`, if up, fades out (wish 186).
+    /// The join card over window `target`, if up, fades out.
     fn join_card_leaves(&mut self, target: window::Id) {
         if let Some(card) = self.join_card.as_mut().filter(|card| card.window == target)
             && !fade_is_out(card.look.fade)
@@ -865,7 +865,7 @@ impl Prev {
         }
     }
 
-    /// What is dragged shows as the drag says (wish 186): a window over a
+    /// What is dragged shows as the drag says: a window over a
     /// tab bar turns into its tab there; over cards it is a faint ghost, so
     /// they show through it; anywhere else it shows fully. Each change
     /// fades smoothly.
@@ -875,8 +875,7 @@ impl Prev {
         };
         match drop.origin {
             Origin::Tab => {
-                // Over its own window's page the card there fades it too
-                // (wish 184).
+                // Over its own window's page the card there fades it too.
                 #[cfg(target_os = "macos")]
                 prev::drag_preview_macos::set_faded(
                     drop.armed.is_some() || self.new_window_card.is_some(),
@@ -917,7 +916,7 @@ impl Prev {
     }
 
     /// A picture of the window moved by its top bar shrinks into the tab
-    /// it becomes (`into`), or grows back out of it (wish 186), as Safari's
+    /// it becomes (`into`), or grows back out of it, as Safari's
     /// windows do. The first time, the picture is taken first.
     fn fly_with_tab(&mut self, drop: &WindowDrop, into: bool) -> Task<Message> {
         if !drop.pictured {
@@ -1046,8 +1045,7 @@ impl Prev {
     ) -> Task<Message> {
         prev_frame_timing::scope_redraw([]);
         // Only for the drag that asked for it: one arriving after its drag
-        // ended is dropped, so the next drag never flies an old picture
-        // (wish 191).
+        // ended is dropped, so the next drag never flies an old picture.
         let Some(drop) = self
             .window_drop
             .clone()
@@ -1320,7 +1318,7 @@ impl Prev {
     }
 
     /// The dragged window, small, flies from under the pointer into window
-    /// `target`'s tab bar, where its tabs go (wish 186).
+    /// `target`'s tab bar, where its tabs go.
     fn fly_into_row(&mut self, drop: &WindowDrop, target: window::Id) -> Task<Message> {
         let Some(to) = self.row_end(target) else {
             return Task::none();
@@ -1485,14 +1483,14 @@ thread_local! {
     /// The pointer and button as a test sets them.
     pub(super) static TEST_POINTER: std::cell::Cell<Option<Point>> = const { std::cell::Cell::new(None) };
     pub(super) static TEST_BUTTON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// The button carrying a tab, when a test says (wish 204).
+    /// The button carrying a tab, when a test says.
     pub(super) static TEST_TAB_BUTTON: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
     /// Windows a test puts out of sight: behind another app's window,
     /// minimized, or on another desktop.
     pub(super) static TEST_HIDDEN: std::cell::RefCell<Vec<window::Id>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Whether the button carrying a tab is down (wish 204). Tests say so
+/// Whether the button carrying a tab is down. Tests say so
 /// with [`TEST_TAB_BUTTON`]; one that does not is holding it.
 fn tab_button_down() -> bool {
     #[cfg(test)]

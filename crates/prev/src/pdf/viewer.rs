@@ -678,7 +678,7 @@ pub struct PdfViewer {
     pub(super) ocr_in_flight: HashSet<usize>,
     pub(super) ocr_forced_native: HashSet<usize>,
     /// Words read from the picture of a page where the file's own letters
-    /// are unreadable, kept for Find (wish 189).
+    /// are unreadable, kept for Find.
     pub(super) ocr_patches: HashMap<usize, Arc<TextLayout>>,
     pub(super) ocr_manual_waiting: HashSet<usize>,
     pub links: HashMap<usize, Vec<Link>>,
@@ -701,7 +701,7 @@ pub struct PdfViewer {
     pub(super) place_to_restore: Option<prev_store::places::Place>,
     /// How the view fitted the page when its tab was moved to another
     /// window, put back once `place_to_restore` has been gone back to
-    /// there (wish 144).
+    /// there.
     carried_fit: Option<(Fit, Option<usize>)>,
     reading_place_change: Option<prev_store::places::Place>,
     /// A zoom and a point of the first page, as fractions of its size, to
@@ -736,11 +736,11 @@ pub struct PdfViewer {
     /// multi-tick zooming across fit-width clamps or margins never drifts away
     /// from the exact point under the mouse cursor.
     zoom_anchor: Option<((f32, f32), usize, Point)>,
-    /// Wish 155: after the pages' column widened or narrowed under a
+    /// After the pages' column widened or narrowed under a
     /// scroll, the x the scroller may still report until it takes the move
     /// that keeps the pages in place, and the x it was asked to move to.
     across_scroll: Option<(f32, f32)>,
-    /// Wish 156: the page, or the pair it is in, that Fit Width and Fit
+    /// The page, or the pair it is in, that Fit Width and Fit
     /// Page fit in continuous and two-page views: the page in view when
     /// the reader chose the fit or the view last changed size. `None`
     /// until then, which fits the document's usual page width.
@@ -1366,7 +1366,7 @@ impl PdfViewer {
         self.layout.centre_across(Some(shown));
     }
 
-    /// Wish 155: keeps the pages' column as wide as the widest row the
+    /// Keeps the pages' column as wide as the widest row the
     /// view reaches down to, as it scrolls up and down, and moves the view
     /// sideways with the pages, so they stay where they were on screen.
     /// Narrow pages centred in the view stay centred as a wide page comes
@@ -1876,7 +1876,7 @@ impl PdfViewer {
     fn keep_position(&mut self, keep_left: bool) {
         self.page_cause = PageChangeCause::Relaid(Some(self.current));
         // A fit chosen by the reader fits the page in view in the new
-        // space, as choosing it again there would (wish 156).
+        // space, as choosing it again there would.
         if self.fit_page.is_some() {
             self.fit_page = Some(self.current);
         }
@@ -2004,7 +2004,7 @@ impl PdfViewer {
     }
 
     /// Scrolls to `x`, `y` in the layout as it is, after centring the
-    /// pages for the rows the view will reach there (wish 155).
+    /// pages for the rows the view will reach there.
     fn scroll_to(&mut self, x: f32, y: f32) {
         let top = self.clamped_view(self.view.x, y).y;
         let shown = self.layout.shown(&Area {
@@ -2199,7 +2199,7 @@ impl PdfViewer {
         self.layout.content.height <= self.view.height + FITS_SLACK
     }
 
-    /// Wish 152: pages that fit across the view stay centred as they zoom,
+    /// Pages that fit across the view stay centred as they zoom,
     /// and follow the pointer only once they no longer fit. A step that
     /// takes them from fitting to not fitting therefore zooms around the
     /// point that was under the pointer at the zoom where they just filled
@@ -2208,7 +2208,7 @@ impl PdfViewer {
     /// in the same place. The same holds down the view, for pages short
     /// enough to fit it.
     ///
-    /// Wish 155: across, what counts is the rows the view reaches down to
+    /// Across, what counts is the rows the view reaches down to
     /// after the step, as only they set how wide the pages' column is. So
     /// in a book of narrow pages with a few wide ones, the narrow pages stay
     /// centred until they fill the view themselves. If the step brings into
@@ -2509,7 +2509,7 @@ impl PdfViewer {
     /// The document is about to be shown in another window, whose scroller
     /// starts at the top: once laid out there, it goes back to the page,
     /// zoom and point it shows now, as a document reopened at its reading
-    /// place does (wish 144).
+    /// place does.
     pub(super) fn carry_place(&mut self) {
         if self.place_to_restore.is_none()
             && self.view.height > 0.
@@ -4183,11 +4183,11 @@ impl PdfViewer {
             && !self.search.ocr_done.contains(&page)
     }
 
-    /// Wishes #212 and #215: a new search starts on the reader's current page
+    /// A new search starts on the reader's current page
     /// first, then the nearest matching page forward; when no match exists on
     /// or after the current page, it steps backward from the current page to
     /// the nearest earlier matching page instead of jumping all the way back to
-    /// page 1. Matches on pages already read from their picture (wish #193) or
+    /// page 1. Matches on pages already read from their picture or
     /// on farther pages while a nearer scanned page is still pending OCR wait
     /// until no closer page in that order can still produce a hit.
     fn select_first_when_settled(&mut self) {

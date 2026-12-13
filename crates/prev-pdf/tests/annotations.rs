@@ -741,7 +741,7 @@ fn poppler_draws_prev_annotations() {
 
 /// Saving an unsigned file writes it whole, in one revision, rather than
 /// appending to the original: an appended save would keep earlier copies
-/// of what changed, such as a grade typed over (wish 181: "searching the
+/// of what changed, such as a grade typed over ("searching the
 /// saved file's bytes finds only the new grade"). Signed files are still
 /// appended to; see `no_old_copies.rs`.
 #[test]

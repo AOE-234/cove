@@ -1,4 +1,4 @@
-//! Find meets only text a reader can see (wish 185).
+//! Find meets only text a reader can see.
 //!
 //! Searching a PDF printed by Chrome produced four
 //! highlights floating in blank space beside "Question 7": Chrome had

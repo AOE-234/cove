@@ -1032,7 +1032,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                         ),
                     )
                 };
-                // Find's marks (wish 185): soft rounded tints, and the
+                // Find's marks: soft rounded tints, and the
                 // current match drawn last, in amber with a ring and glow
                 // that draw in as it becomes current.
                 let (current, others): (Vec<_>, Vec<_>) =
@@ -2724,13 +2724,13 @@ mod lookup_tests {
         );
         assert!(
             crate::lookup_macos::take_recorded().is_empty(),
-            "Wish #133: unfocused PDF canvas must never trigger Dictionary Look Up"
+            "unfocused PDF canvas must never trigger Dictionary Look Up"
         );
         assert!(
             !messages
                 .iter()
                 .any(|m| matches!(m, PdfMessage::Peek { .. })),
-            "Wish #133: unfocused PDF canvas must never trigger Link Peek"
+            "unfocused PDF canvas must never trigger Link Peek"
         );
         let _ = ui.into_cache();
     }

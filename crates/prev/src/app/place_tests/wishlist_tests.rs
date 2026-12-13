@@ -406,7 +406,7 @@ fn markdown_and_photo_popovers_dismiss_on_actions_and_tips_escape() {
     md.shortcut(Action::HideSidebar);
 }
 
-/// Wish 175: typing into an open Markdown file makes File > Save available,
+/// Typing into an open Markdown file makes File > Save available,
 /// and choosing it writes the typing into the file; Edit > Undo and Redo
 /// are available whenever they would act.
 #[cfg(target_os = "macos")]

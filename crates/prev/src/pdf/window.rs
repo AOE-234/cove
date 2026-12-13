@@ -155,7 +155,7 @@ fn write_document(
     })
 }
 
-/// Wish 197: the banner when saving `path` failed with `error`. A failure
+/// The banner when saving `path` failed with `error`. A failure
 /// inside the PDF library (MuPDF's own words, such as "An FFI function
 /// call returned a null ptr") is told in plain words, its own words going
 /// to the log for whoever looks into it. A write refused because the file
@@ -904,7 +904,7 @@ pub struct PdfWindow {
     /// more is written to the file.
     lasting_notice: Option<String>,
     markup_bar: bool,
-    /// Wish #195: whether the window's tab row shows under the reading bar
+    /// Whether the window's tab row shows under the reading bar
     /// as drawn last, so Search keeps its match count off that row.
     tab_row: std::cell::Cell<bool>,
     menu: Option<Menu>,
@@ -981,7 +981,7 @@ pub struct PdfWindow {
     canvas_bounds: std::cell::Cell<iced::Rectangle>,
     thumbnails_bounds: std::cell::Cell<iced::Rectangle>,
     /// Where the page's scroll bars are, and the split pane's, for the Laser
-    /// to leave them to the pointer (wish #151).
+    /// to leave them to the pointer.
     canvas_bars: laser::NotedBars,
     split_bars: laser::NotedBars,
     /// Pages being dragged out of the window.
@@ -1015,21 +1015,21 @@ pub struct PdfWindow {
     /// Measured rectangle of the rendered left ("Add to This PDF") drop card.
     add_drop_card_bounds: std::cell::Cell<iced::Rectangle>,
     /// Measured rectangle of the Open in New Tab card when it shows alone
-    /// (wish 186: a window of several PDFs).
+    /// (a window of several PDFs).
     open_drop_card_bounds: std::cell::Cell<iced::Rectangle>,
-    /// The cards a Cove window over the pages brings up (wishes 172, 186);
+    /// The cards a Cove window over the pages brings up;
     /// `None` for files from Finder, which bring both.
     drop_cards: Option<drag_ui::WindowCards>,
     /// Where that window's pointer is over this one.
     drop_pointer: Option<(f32, f32)>,
-    /// Cards a Cove window brought up, the pointer yet to settle on one
-    /// (wishes 172, 186): none is chosen, and letting go only moves it.
+    /// Cards a Cove window brought up, the pointer yet to settle on one:
+    /// none is chosen, and letting go only moves it.
     drop_unchosen: bool,
-    /// How far the pointer has come to rest on the card under it, 0 to 1
-    /// (wish 186): the card comes up in the accent as it does.
+    /// How far the pointer has come to rest on the card under it, 0 to 1:
+    /// the card comes up in the accent as it does.
     drop_settle: f32,
     /// How the cards a Cove window brought up came in, and how the last
-    /// ones go (wish 186).
+    /// ones go.
     drop_fade_in: Option<drag_ui::Fade>,
     drop_leaving: Option<(drag_ui::CanvasDropHover, Option<drag_ui::WindowCards>, drag_ui::Fade)>,
     live_text_enabled: bool,
@@ -1823,7 +1823,7 @@ impl PdfWindow {
     }
 
     /// Before its tab moves to another window: the document goes back to
-    /// the place it shows now once it is laid out there (wish 144).
+    /// the place it shows now once it is laid out there.
     pub fn carry_place(&mut self) {
         // Clicking another pane's header can move the release to a different tab.
         self.release_laser_controls();
@@ -4379,7 +4379,7 @@ impl PdfWindow {
             Message::OutlineLoaded(outline) => {
                 self.outline_loaded = true;
                 if let State::Ready(viewer) = &mut self.state {
-                    // Never force the Contents sidebar open on new files (Wish #130);
+                    // Never force the Contents sidebar open on new files;
                     // per-file remembered sidebar state is restored in `ready()`.
                     viewer.info.outline = outline;
                 }
@@ -4529,7 +4529,7 @@ impl PdfWindow {
                         }
                     }
                     Err(notice) => {
-                        // Already worded for the banner (wish 197). A save
+                        // Already worded for the banner. A save
                         // asked for before an earlier one failed is turned
                         // away for that failure, so the banner shown keeps
                         // the earlier, more specific reason, such as a file
@@ -4731,8 +4731,7 @@ impl PdfWindow {
             Message::Export(message) => self.export_update(message),
             Message::ConfirmRedactions(show) => {
                 self.redact_confirm = show;
-                // The ⋯ menu that offered it closes behind the question
-                // (wish 183).
+                // The ⋯ menu that offered it closes behind the question.
                 if show {
                     self.close_overflow();
                 }
@@ -5944,7 +5943,7 @@ impl PdfWindow {
                             .height(Fill)
                             .into();
                     // The page canvas hides the pointer for the Laser; over
-                    // a scroll bar it shows (wish #151).
+                    // a scroll bar it shows.
                     let reading_viewport = laser::veil(
                         reading_viewport,
                         false,

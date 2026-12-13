@@ -1,4 +1,4 @@
-//! Move to Trash from Cove (wish 173), through the real app, headless.
+//! Move to Trash from Cove, through the real app, headless.
 //!
 //! The sheet cannot show in a test: the app records the words it would
 //! ask with, and the test answers as the person would. Files moved are
@@ -594,7 +594,7 @@ fn the_warning_names_few_files_and_counts_the_rest() {
     assert!(!detail.contains("Essay 5.pdf"));
 }
 
-/// Wish 177: a photo with markup that isn't exported can't go to the Trash
+/// A photo with markup that isn't exported can't go to the Trash
 /// as it is: File > Move to Trash says why, before asking, instead of
 /// asking and then doing nothing (⌘⌫: the next test).
 #[test]
@@ -629,7 +629,7 @@ fn a_photo_with_markup_says_why_it_stays() {
     );
 }
 
-/// Wish 177, N1: a file open in Cove with nothing to save, replaced by
+/// A file open in Cove with nothing to save, replaced by
 /// another app while the warning is up, stays where it is, with a note;
 /// the check is made when the file would move, not only when Cove asked.
 #[test]
@@ -681,7 +681,7 @@ fn an_open_file_replaced_while_asking_stays_where_it_is() {
     assert!(detail.contains("Another app changed it"), "{detail}");
 }
 
-/// Wish 177, N2: quitting at the moment Move to Trash is confirmed still
+/// Quitting at the moment Move to Trash is confirmed still
 /// finishes the move once the edits are written, before Cove quits.
 #[test]
 fn quitting_as_the_move_is_confirmed_still_moves_the_file() {
@@ -711,7 +711,7 @@ fn quitting_as_the_move_is_confirmed_still_moves_the_file() {
     assert_eq!(field_on_disk(&landed.0[0], "name").value, "Grace Hopper");
 }
 
-/// Wish 177, N3: while a closed PDF is still writing its last edits (a
+/// While a closed PDF is still writing its last edits (a
 /// final save Cove is waiting on), nothing moves; the files move once
 /// that write is done.
 #[test]
@@ -772,7 +772,7 @@ fn pdf_autosaved_while_asking(name: &str) -> (Driver, PathBuf, u64, tempfile::Te
     (driver, path, ticket, dir)
 }
 
-/// Wish 177, F1: Cove's own autosave while the
+/// Cove's own autosave while the
 /// warning is up is not another app's change. The file moves, with its
 /// note, and no "Another app changed it" note.
 #[test]
@@ -873,7 +873,7 @@ fn photo_notices(driver: &mut Driver, doc: DocId) -> Vec<String> {
         .collect()
 }
 
-/// Wish 183 (2): ⌘⌫ on a photo with markup drawn and not exported says
+/// ⌘⌫ on a photo with markup drawn and not exported says
 /// why it stays, as File > Move to Trash does, instead of doing nothing.
 #[test]
 fn command_backspace_on_a_photo_with_drawn_markup_says_why() {
@@ -900,7 +900,7 @@ fn command_backspace_on_a_photo_with_drawn_markup_says_why() {
     );
 }
 
-/// Wish 183 (3): Mark up open with nothing drawn loses nothing, so File >
+/// Mark up open with nothing drawn loses nothing, so File >
 /// Move to Trash does not show the markup note: Cove asks as usual and the
 /// photo moves.
 #[test]
@@ -932,7 +932,7 @@ fn a_photo_with_mark_up_open_and_nothing_drawn_moves() {
     check_moved_photo(&mut driver, &photo, &original);
 }
 
-/// Wish 183 (4): choosing Apply Redactions in the markup bar's ⋯ menu
+/// Choosing Apply Redactions in the markup bar's ⋯ menu
 /// closes the menu, so it does not stay open behind the question.
 #[test]
 fn the_more_menu_closes_when_apply_redactions_asks() {

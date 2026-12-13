@@ -32,7 +32,7 @@ pub(crate) enum Placement {
     ToolCard,
     /// The Search drop-down under a narrow bar's Search button, its top
     /// `top` points down the window: under the bar, or under the tab row
-    /// when one shows (wish #201).
+    /// when one shows.
     Search { top: f32 },
     Context(Point),
     /// Centered below the anchor button with a 6 pt gap and 8 pt window-edge margin.
@@ -610,8 +610,7 @@ fn claim(
 
 /// A popover's surface, and the menus and hover tips opened from it (Page
 /// Tools or Open File from More, Open in New Tab from Open File), each owning
-/// the pointer over the menu surfaces beneath it as well as its own (wish
-/// #143).
+/// the pointer over the menu surfaces beneath it as well as its own.
 ///
 /// iced asks only the innermost of nested overlays for the pointer, so a
 /// submenu that left the menus beneath to answer let the page under them all

@@ -558,7 +558,7 @@ fn ui_invariant_wave_one_linked_distance_speed_locks_and_independent_ends() {
 }
 
 #[test]
-fn ui_invariant_wish_220_split_menu_preserves_the_active_pdf_across_swaps() {
+fn ui_invariant_split_menu_preserves_the_active_pdf_across_swaps() {
     let mut app = named_fixture(1120., "Key.pdf");
     let a = app.doc();
     let b = add(&mut app, "Answer.pdf", &[(530, 690); 7]);
@@ -600,7 +600,7 @@ fn ui_invariant_wish_220_split_menu_preserves_the_active_pdf_across_swaps() {
 }
 
 #[test]
-fn ui_invariant_wish_224_blank_split_is_not_a_tab_in_any_reader() {
+fn ui_invariant_blank_split_is_not_a_tab_in_any_reader() {
     use prev_store::settings::SplitOrientation::Horizontal;
     for (i, mut app) in [
         fixture(1080.),
@@ -684,7 +684,7 @@ fn ui_invariant_wish_224_blank_split_is_not_a_tab_in_any_reader() {
 }
 
 #[test]
-fn ui_invariant_wish_224_blank_split_accepts_a_chosen_tab_or_drag_without_selecting_on_press() {
+fn ui_invariant_blank_split_accepts_a_chosen_tab_or_drag_without_selecting_on_press() {
     let mut app = named_fixture(1120., "Rubric.pdf");
     let other = app.doc();
     let owner = add(&mut app, "Exam.pdf", &[(540, 790); 4]);
@@ -747,7 +747,7 @@ fn ui_invariant_wish_224_blank_split_accepts_a_chosen_tab_or_drag_without_select
 }
 
 #[test]
-fn ui_invariant_wish_224_finder_and_filename_payloads_fill_only_the_current_invitation() {
+fn ui_invariant_finder_and_filename_payloads_fill_only_the_current_invitation() {
     use prev::dnd::{DragEvent, URI_LIST_MIME};
     let mut app = named_fixture(1120., "Owner.pdf");
     app.prev.windows.get_mut(&app.id).unwrap().surface = Some(224);
@@ -823,7 +823,7 @@ fn ui_invariant_wish_224_finder_and_filename_payloads_fill_only_the_current_invi
 }
 
 #[test]
-fn ui_invariant_wish_224_recent_markdown_and_mixed_pane_activation_keep_one_command_target() {
+fn ui_invariant_recent_markdown_and_mixed_pane_activation_keep_one_command_target() {
     let mut app = named_fixture(1000., "Grade.pdf");
     let owner = app.doc();
     let other = app._dir.path().join("Answers.md");
@@ -866,7 +866,7 @@ fn ui_invariant_wish_224_recent_markdown_and_mixed_pane_activation_keep_one_comm
 }
 
 #[test]
-fn ui_invariant_wish_224_split_preserves_the_reading_place() {
+fn ui_invariant_split_preserves_the_reading_place() {
     let mut app = fixture(1080.);
     app.wheel(-2540.);
     let doc = app.doc();
@@ -881,7 +881,7 @@ fn ui_invariant_wish_224_split_preserves_the_reading_place() {
 }
 
 #[test]
-fn ui_invariant_wish_224_full_screen_can_fill_a_vacancy_without_detaching_a_window() {
+fn ui_invariant_full_screen_can_fill_a_vacancy_without_detaching_a_window() {
     let mut app = named_fixture(1120., "Rubric.pdf");
     let other = app.doc();
     let owner = add(&mut app, "Exam.pdf", &[(540, 790); 4]);

@@ -391,7 +391,7 @@ fn redaction_removes_text_images_and_drawings_for_good() {
         3
     );
     // Marks alone hide nothing yet, and survive a save (written whole,
-    // its streams compressed, since wish 181).
+    // its streams compressed).
     save(&handle, &path);
     assert!(
         decoded_streams(&path)

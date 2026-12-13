@@ -332,7 +332,7 @@ pub fn rail(theme: &Theme, kind: Kind, widened: f32, dragged: bool) -> Color {
 }
 
 /// The page and sidebar thumb's coral over its rail, the same at rest,
-/// widened and dragged (wish #150: never darker or browner when pointed at).
+/// widened and dragged (never darker or browner when pointed at).
 /// In light mode it starts from 0.66, which on Cove's rail gives the
 /// reference #B77663; dark mode keeps its warm coral from 0.72. It takes the
 /// first alpha whose thumb reaches WCAG 3:1 (the contrast that keeps a
@@ -365,7 +365,7 @@ pub fn rest_alpha(theme: &Theme) -> f32 {
 }
 
 /// The widened (hovered or dragged) thumb's alpha: the resting one, so the
-/// bar only grows and keeps its colour (wish #150).
+/// bar only grows and keeps its colour.
 pub fn wide_alpha(theme: &Theme) -> f32 {
     rest_alpha(theme)
 }
@@ -376,7 +376,7 @@ pub fn thumb_alpha(theme: &Theme, kind: Kind, widened: f32, dragged: bool) -> f3
     match kind {
         Kind::Page | Kind::Sidebar => rest_alpha(theme),
         // Menus keep their own slim bar: a light coral thumb at rest that
-        // turns full coral when widened (wish #136).
+        // turns full coral when widened.
         Kind::Menu => {
             let rest = if crate::ui::Scheme::of(theme).dark {
                 0.60
@@ -720,7 +720,7 @@ mod tests {
         .unwrap()
     }
 
-    /// Wish 154: PDF pages centre against the page bar's resting track, so
+    /// PDF pages centre against the page bar's resting track, so
     /// the room they leave must match where that track really sits.
     #[test]
     fn pdf_pages_leave_room_for_the_resting_track() {
@@ -774,7 +774,7 @@ mod tests {
             let redraw = |t| Event::Window(window::Event::RedrawRequested(t));
 
             // Widening starts the moment the pointer is in the zone and eases
-            // over EXPAND (Wish #136: no wait).
+            // over EXPAND (no wait).
             assert_eq!(send(&mut widget, &mut tree, redraw(now), edge), (0., 0.));
             let (offset, partial) = send(
                 &mut widget,
@@ -895,7 +895,7 @@ mod tests {
     }
 
     #[test]
-    fn wish_132_brush_partial_leave_cursor_left_geometry_and_drag_extents() {
+    fn brush_partial_leave_cursor_left_geometry_and_drag_extents() {
         let renderer = test_renderer();
         let native = scrollable(space().width(180).height(3000.))
             .width(200)
@@ -1072,7 +1072,7 @@ mod tests {
     }
 
     #[test]
-    fn wish_136_the_pointer_widens_the_bar_from_22_points_and_presses_there_reach_the_page() {
+    fn the_pointer_widens_the_bar_from_22_points_and_presses_there_reach_the_page() {
         use iced::widget::mouse_area;
         let renderer = test_renderer();
         // (kind, widens at this distance from the edge, not at this one)
@@ -1170,7 +1170,7 @@ mod tests {
     /// channel. Contrast is 2.72:1 against the rail and 3.24:1 against paper.
     /// Neither theme darkens the thumb on hover.
     #[test]
-    fn wish_149_checks_the_resting_bar_and_the_9_point_hovered_bar() {
+    fn checks_the_resting_bar_and_the_9_point_hovered_bar() {
         for kind in [Kind::Page, Kind::Sidebar] {
             assert_eq!(kind.rest(), 3.5, "rest stays as it is now");
             assert_eq!(kind.wide(), 9., "hovered grows to 9 pt");

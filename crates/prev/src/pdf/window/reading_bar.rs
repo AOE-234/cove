@@ -38,7 +38,7 @@ impl SearchSizes {
         cap: SEARCH_CAP,
     };
 
-    /// Wish #188 & #211: a field holding a search keeps at least `min` room for
+    /// A field holding a search keeps at least `min` room for
     /// the typed word (about twelve letters and the caret), a four-digit match
     /// count, and Clear (so narrow bars like 480 pt stay inline without dropping
     /// the count onto the tab row), and immediately expands up to `basis`/`cap`
@@ -57,7 +57,7 @@ impl SearchSizes {
     }
 }
 
-/// Wish #188 & #211: what a Search field holding a search is made of, in
+/// What a Search field holding a search is made of, in
 /// points: its side padding and the spacing after the magnifier's place, then
 /// each part with the five points of spacing before it. The typed text keeps
 /// room for up to twelve letters and its caret. On the bar the match count
@@ -170,7 +170,7 @@ const NAME_SPACE: f32 = 16.;
 const NAME_RISE: f32 = 20.;
 /// Tools kept ahead of the Search pill.
 const KEPT: usize = 3;
-/// Wish #187: the zoom pair appears only while each of the four equal
+/// The zoom pair appears only while each of the four equal
 /// spaces around it, the name and Search keeps at least this much, ink to
 /// ink, so the bar never looks crowded for it.
 const ZOOM_SPACE: f32 = 40.;
@@ -205,7 +205,7 @@ struct OrdinaryBar {
     gap: f32,
     tail: f32,
     hidden: Vec<Item>,
-    /// Wish #187: the space from the last left-hand tool to Zoom Out, when
+    /// The space from the last left-hand tool to Zoom Out, when
     /// the zoom pair is shown before the name.
     before_zoom: f32,
     /// The zoom pair's width (Zoom Out and Zoom In at the tool pitch), or 0
@@ -241,7 +241,7 @@ impl OrdinaryBar {
         )
     }
 
-    /// As [`Self::fit`], with the zoom pair of wish #187 allowed.
+    /// As [`Self::fit`], with the zoom pair allowed.
     #[cfg(test)]
     fn fit_zoom(
         width: f32,
@@ -264,7 +264,7 @@ impl OrdinaryBar {
         )
     }
 
-    /// As [`Self::fit_zoom`], with a search typed in the field (wish #188).
+    /// As [`Self::fit_zoom`], with a search typed in the field.
     #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     fn fit_search(
@@ -317,7 +317,7 @@ impl OrdinaryBar {
             SearchSizes::IDLE,
             false,
         );
-        // Wish #188: while a search is typed, the field keeps room for the
+        // While a search is typed, the field keeps room for the
         // word, ahead of the tools, which wait in the `…` menu instead. A
         // bar that shows only the Search button keeps it, so typing never
         // moves the text out from under the keyboard.
@@ -431,7 +431,7 @@ impl OrdinaryBar {
         let pill_cost = sizes.min + 32. - space - find;
         if name && search_first {
             // The field first (expanding up to `sizes.basis` so clickable
-            // Previous/Next arrows stay visible ahead of extra tools, wish #211),
+            // Previous/Next arrows stay visible ahead of extra tools),
             // then the kept tools, the name's rise and the other tools.
             pill = take(&mut left, pill_cost);
             if pill {
@@ -504,7 +504,7 @@ impl OrdinaryBar {
         } else {
             Self::split(optical, natural, title_floor, wide_name, sizes)
         };
-        // Wish #187: Zoom Out and Zoom In before the name once every tool is
+        // Zoom Out and Zoom In before the name once every tool is
         // on the bar, the name and Search keep their full widths, and the
         // spaces stay generous. Narrower, they are the first to go.
         // Decided on the smooth gap, so the pair never flickers as the drawn
@@ -583,7 +583,7 @@ impl OrdinaryBar {
     /// Search start on whole Retina pixels, measured from `start`, where the
     /// space before the name begins.
     ///
-    /// Wish #187: with the zoom pair before the name, the space from the
+    /// With the zoom pair before the name, the space from the
     /// last left-hand tool to Zoom Out joins them as a fourth equal space;
     /// Zoom Out and Zoom In sit at the ordinary tool pitch.
     fn even(mut self, ink: (f32, f32), start: f32) -> Self {
@@ -909,7 +909,7 @@ impl PdfWindow {
     }
 
     /// The ordinary bar as drawn: what fits, then equal spaces around the
-    /// name and Search (wish #145).
+    /// name and Search.
     #[allow(clippy::too_many_arguments)]
     fn ordinary_fit(
         &self,
@@ -924,7 +924,7 @@ impl PdfWindow {
     ) -> OrdinaryBar {
         let scale = self.bar_scale();
         let (natural, title_floor) = self.heading_widths(viewer, name, page);
-        // Wish #187: not while marking up a photo, and not twice when the
+        // Not while marking up a photo, and not twice when the
         // reader has already put Zoom Out or Zoom In on the bar.
         let zoom = zoom
             && !self.image_mode
@@ -1230,7 +1230,7 @@ impl PdfWindow {
             .align_y(Center)
             .push(iced::widget::opaque(buttons));
         if zoom > 0. {
-            // Wish #187: Zoom Out and Zoom In, just before the name.
+            // Zoom Out and Zoom In, just before the name.
             let pair = iced::widget::row![
                 self.reading_button(viewer, Glyph::ZoomOut, gap),
                 self.reading_button(viewer, Glyph::ZoomIn, gap),
@@ -1257,7 +1257,7 @@ impl PdfWindow {
                     StatusAttach::Below,
                 ))
             } else if compact {
-                // Wish #145: the Search icon sits where Search does, with the
+                // The Search icon sits where Search does, with the
                 // same equal spaces beside it.
                 if arranged.is_some() {
                     bar::arranged_glyph(
@@ -1556,7 +1556,7 @@ impl PdfWindow {
             );
         }
         if self.tab_row.get() {
-            // Wish #201: under the tab row, so the shown tab's name and
+            // Under the tab row, so the shown tab's name and
             // close button stay in sight while a search is open.
             let top = self.reading_bar_height() + 4. + ui::reading::TAB_ROW_HEIGHT;
             return ui::reading::popover::anchored_popover(
@@ -1601,7 +1601,7 @@ impl PdfWindow {
                 self.search_keys(),
             )
         };
-        // Wish #188: the typed word comes first; what does not fit beside
+        // The typed word comes first; what does not fit beside
         // it steps aside (see [`SearchRoom`]).
         let searching = !search.query.trim().is_empty();
         let status_line = searching.then(|| search_status(search));
@@ -2632,7 +2632,7 @@ mod layout_tests {
             let (start, end) = shown.split_once('…').unwrap();
             assert!(name.starts_with(start) && name.ends_with(end));
             // The first letter stays before the ending's letters do (the
-            // wish 188 checker found "…ort.pdf" hard to place); the ending
+            // layout check found "…ort.pdf" hard to place); the ending
             // keeps "ion.pdf" whenever the first letter fits with it.
             assert!(!start.is_empty() || name_width("D…n.pdf", 12.5) > room);
             assert!(end.ends_with("n.pdf") && measure(&shown, 12.5, font) <= room);
@@ -2771,7 +2771,7 @@ mod layout_tests {
                                 .last()
                                 .map_or(gaps.right_start, |p| p.start + p.width);
                             // The Search icon now sits before the right-hand
-                            // tools (wish #145), inside `right_start`.
+                            // tools, inside `right_start`.
                             let end = right
                                 + Glyph::More.width_at(scale)
                                 + row.gap
@@ -2932,7 +2932,7 @@ mod layout_tests {
             assert_eq!(row.title_width, 89_f32.min(natural));
             let left_end = zones.left.last().map(|p| p.start + p.width).unwrap();
             assert!((left_end - 198.).abs() <= 2., "left_end={left_end}");
-            // Wish #145: the Search icon sits beside the name with equal
+            // The Search icon sits beside the name with equal
             // spaces; More still ends the bar at 361.
             assert!(zones.right.is_empty());
             assert!(
@@ -3021,7 +3021,7 @@ mod layout_tests {
                 let old = previous_fit(width, false, scale, natural, 69., &layout);
                 assert_eq!(row.hidden, old.hidden, "{width}");
                 // What fits is unchanged. Where the free room goes is the
-                // equal-spacing rule of wish #145, not the old split.
+                // equal-spacing rule, not the old split.
                 for (a, b) in [
                     (row.title_width, old.title_width),
                     (row.search_width, old.search_width),

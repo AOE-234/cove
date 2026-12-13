@@ -227,8 +227,8 @@ pub fn resolve_zoom(
 }
 
 /// The zoom that fits `fit` into the viewport. Continuous and two-page
-/// views fit the page, or pair, `fitted` (wish 156: the one the reader was
-/// looking at), or with `None` the document's usual page width (wish 155).
+/// views fit the page, or pair, `fitted` (the one the reader was
+/// looking at), or with `None` the document's usual page width.
 /// A single page view fits `current`, the page it shows.
 pub(super) fn zoom_for(
     placement: Placement,
@@ -247,7 +247,7 @@ pub(super) fn zoom_for(
             // The widest row in points, and the gaps in it, which stay
             // the same number of pixels at any zoom.
             let (widest, gaps, tallest) = match mode {
-                // Wish 155: the document's usual page width, not its widest,
+                // The document's usual page width, not its widest,
                 // so a few wide pages never shrink every other page to fit
                 // them. They scroll sideways while they are in view.
                 ViewMode::Continuous => (
@@ -288,7 +288,7 @@ pub(super) fn zoom_for(
                     } else {
                         pair_width(left)
                     };
-                    // Wish 156: the pair fitted, unless it is a last page
+                    // The pair fitted, unless it is a last page
                     // alone, which keeps the size of the pairs before it.
                     let full = right.is_some_and(|right| right < sizes.len());
                     let width = match fitted {
@@ -506,7 +506,7 @@ impl Layout {
         }
     }
 
-    /// Wish 155: centres the rows in a column as wide as the widest row
+    /// Centres the rows in a column as wide as the widest row
     /// with a page in `shown` (`None`: every row), and no narrower than the
     /// reading width. So the view scrolls sideways only while a page wider
     /// than it is shown: in a book of narrow pages with a few wide ones,
@@ -939,7 +939,7 @@ mod tests {
         );
     }
 
-    /// Wish 152: the zoom at which pages stop fitting is exactly where the
+    /// The zoom at which pages stop fitting is exactly where the
     /// layout first grows past the view, across and down, in every mode,
     /// with pages of mixed sizes and an odd last page alone in a pair.
     #[test]
@@ -1102,7 +1102,7 @@ mod tests {
         }
     }
 
-    /// Wish 154: a page wider than the reading area scrolls to both edges,
+    /// A page wider than the reading area scrolls to both edges,
     /// and at the right end it stops a full side margin clear of the
     /// resting scroll bar track, so the track never covers it.
     #[test]
@@ -1121,7 +1121,7 @@ mod tests {
         );
     }
 
-    /// Wish 155: in a book of portrait pages with a few wide ones, Fit
+    /// In a book of portrait pages with a few wide ones, Fit
     /// Width fits the portrait pages, and the pages' column is as wide as
     /// the widest row the view reaches. It widens and narrows by whole
     /// pixels on each side, so a view moved by as much keeps the pages put

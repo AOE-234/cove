@@ -331,7 +331,7 @@ pub struct MarkdownWindow {
     /// drop-down open.
     search_drop_down: Cell<bool>,
     /// Where the page's scroll bar is, and the split pane's, for the Laser
-    /// to leave them to the pointer (wish #151).
+    /// to leave them to the pointer.
     doc_bars: crate::pdf::window::laser::NotedBars,
     split_bars: crate::pdf::window::laser::NotedBars,
     /// Reading-side Notability-style Laser Pointer state (never mutates file).
@@ -608,7 +608,7 @@ impl MarkdownWindow {
         self.recent_files = recents;
     }
 
-    /// Restores the remembered per-file outline sidebar state (Wish #130).
+    /// Restores the remembered per-file outline sidebar state.
     pub fn restore_outline(&mut self, open: bool) {
         self.chrome.outline = open;
         self.chrome.outline_dirty = false;
@@ -1366,7 +1366,7 @@ impl MarkdownWindow {
                         identity,
                     } => {
                         // The save went through: a failed save's notice,
-                        // still showing, no longer holds (wish 208).
+                        // still showing, no longer holds.
                         if let Some(failed) = self.edit.save_failed_notice.take()
                             && self.notice.as_ref() == Some(&failed)
                         {
@@ -1903,7 +1903,7 @@ impl MarkdownWindow {
     }
 
     /// How far down the page is scrolled, for its tab to be shown at the
-    /// same place in another window (wish 144).
+    /// same place in another window.
     pub fn scroll_place(&self) -> f32 {
         self.geometry.y
     }

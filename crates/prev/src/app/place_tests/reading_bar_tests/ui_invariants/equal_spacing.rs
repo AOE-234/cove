@@ -5,7 +5,7 @@
 //! name to Search, and from Search to the first control after it are equal,
 //! ink to ink. Photo and SVG have no Search: the space before the name equals
 //! the space after it. The Start screen has the Cove mark where the name sits.
-//! Wish #224 keeps the same optical spacing but hugs the name and chevron only.
+//! The title bar keeps the same optical spacing but hugs the name and chevron only.
 use super::*;
 
 /// Equal within this much, ink to ink.
@@ -566,7 +566,7 @@ fn check(formats: &[Format], start_screen: bool, part: &str) {
 /// once a window is wide enough, Zoom Out and Zoom In (in Markdown, whose
 /// zoom is its text size, the text size stepper) sit just before the name.
 /// Their tips name them with their shortcuts. The space before them joins
-/// the equal spaces of wish #145, each at least `ZOOM_SPACE`, and they sit
+/// the equal spaces, each at least `ZOOM_SPACE`, and they sit
 /// on the bar's centre line with the other tools. Narrower, they tuck away
 /// whole (never one without the other), and once shown they stay as the
 /// window widens.
@@ -645,7 +645,7 @@ mod zoom_pair {
     }
 
     #[test]
-    fn ui_invariant_wish_187_zoom_pair_before_the_name() {
+    fn ui_invariant_zoom_pair_before_the_name() {
         ui::motion::set_reduced(true);
         load_ui_fonts();
         let out = evidence();
@@ -670,7 +670,7 @@ mod zoom_pair {
                             let shot = Shot::take(&mut app, dark);
                             let found = spaces(&shot, h, format.has_search());
                             // Test renders draw no window buttons; the bars keep
-                            // their room (full screen too, as in wish #145).
+                            // their room (full screen too).
                             let before = groups(&shot, 0, (found.ink.0 * 2.) as u32);
                             let zoom =
                                 zoom_before_name(&mut app, format, &before, &at, &mut failures);
@@ -785,7 +785,7 @@ mod zoom_pair {
 
     /// The buttons zoom as the existing zoom does, in every format.
     #[test]
-    fn ui_invariant_wish_187_zoom_buttons_zoom_every_format() {
+    fn ui_invariant_zoom_buttons_zoom_every_format() {
         ui::motion::set_reduced(true);
         load_ui_fonts();
         for format in [Format::Pdf, Format::Markdown, Format::Photo, Format::Svg] {

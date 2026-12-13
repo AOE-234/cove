@@ -88,7 +88,7 @@ struct MupdfDocument {
     /// The password the document was opened with, if it needed one.
     password: Option<String>,
     /// What the last save left out of the file, for the document read
-    /// back from it to carry (wish 181).
+    /// back from it to carry.
     left_out: Option<KeptObjects>,
     /// What an earlier save left out, carried over from the document this
     /// was read back from: put back before an undo that may need it.
@@ -110,9 +110,9 @@ impl MupdfDocument {
         }
     }
 
-    /// Puts back, of what an earlier save left out (wish 181), what the
+    /// Puts back, of what an earlier save left out, what the
     /// objects `roots` lead to, before an undo that brings them back; the
-    /// rest stays left out (wish 182).
+    /// rest stays left out.
     fn bring_back(&mut self, roots: &[i32]) -> Result<()> {
         if let Some(kept) = self.carried.take() {
             let rest = mupdf_pages::bring_back(&mut self.document, &kept, roots);
@@ -493,14 +493,14 @@ impl Document for MupdfDocument {
         let mut options = mupdf::pdf::PdfWriteOptions::default();
         // A signature covers the file's bytes as signed, so a signed
         // document is appended to, as long as nothing was taken out of it
-        // (wish 179) and it can be.
+        // and it can be.
         let append = !self.rewrite
             && self.document.can_be_saved_incrementally()
             && mupdf_pages::is_signed(&self.document)?;
         if append {
             // Nothing is left out of an appended save, but what an earlier
             // whole save left out is still not in the document: it goes on
-            // to the document read back, for undo (wish 182).
+            // to the document read back, for undo.
             self.left_out = self.carried.clone();
             options.set_incremental(true);
             let mut bytes = Vec::new();
@@ -510,9 +510,9 @@ impl Document for MupdfDocument {
             return Ok(bytes);
         }
         // Whole, from a copy, with only what the document still uses: no
-        // earlier revision with a grade typed over or a note deleted
-        // (wish 181), and pages no longer in the document cut loose (wish
-        // 179). Objects keep their numbers (no renumbering above level
+        // earlier revision with a grade typed over or a note deleted,
+        // and pages no longer in the document cut loose.
+        // Objects keep their numbers (no renumbering above level
         // 1), so the edits that can be undone still name the right ones
         // once Cove carries on from the file written; what is left out
         // stays in memory for undo.
@@ -531,7 +531,7 @@ impl Document for MupdfDocument {
     fn carry(&mut self, kept: KeptObjects) -> Result<()> {
         // Only with their numbers held: otherwise a new note could take
         // one, and an undo put back the wrong thing. Without them, an
-        // undo that needs them says it cannot (wish 182).
+        // undo that needs them says it cannot.
         mupdf_pages::reserve(&mut self.document, &kept)?;
         self.carried = Some(kept);
         Ok(())
@@ -545,7 +545,7 @@ impl Document for MupdfDocument {
         let removed = mupdf_pages::remove_page(&mut self.document, page)?;
         // Like redaction: what the page held, its form fields and grades
         // among it, must not survive in an earlier revision of the file
-        // or as objects nothing leads to (wish 179).
+        // or as objects nothing leads to.
         self.rewrite = true;
         Ok(removed)
     }

@@ -1,4 +1,4 @@
-//! Independent reader regressions for wish 185. Run unchanged on installed
+//! Independent reader regressions. Run unchanged on installed
 //! a2d6544d and candidate 11a93f6f; fixtures contain no user documents.
 mod common;
 

@@ -140,7 +140,7 @@ fn damaged_inline_font_pdf() -> Vec<u8> {
     format!("{}9{}", &text[..at], &text[end..]).into_bytes()
 }
 
-/// Wish 160: one document is edited and saved, as Cove does for a typed
+/// One document is edited and saved, as Cove does for a typed
 /// grade, while other threads open, draw and close identical copies that
 /// share its inline fonts in MuPDF's cache.
 #[test]

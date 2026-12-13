@@ -214,7 +214,7 @@ const BACK_BTN: f32 = 32.;
 
 /// The Search pill's width in its drop-down, empty.
 const SEARCH_OPEN: f32 = 262.;
-/// Wish #188 & #211: the Search pill's width once a search is typed, room
+/// The Search pill's width once a search is typed, room
 /// allowing: the word, a four-digit match count, the arrows and Clear.
 const SEARCH_TYPED: f32 = 340.;
 /// The word a Search pill keeps room for: twelve letters.
@@ -225,7 +225,7 @@ const SEARCH_PAD: f32 = 22. + 7.;
 /// Clear's width with the spacing before it.
 const SEARCH_CLEAR: f32 = 20. + 7.;
 
-/// Wish #188: the match count, in a row attached under a Search pill too
+/// The match count, in a row attached under a Search pill too
 /// narrow to show it beside the typed word.
 fn search_count_row<'a>(count: String, width: f32) -> Element<'a, Message> {
     container(
@@ -255,7 +255,7 @@ fn search_count_row<'a>(count: String, width: f32) -> Element<'a, Message> {
     .into()
 }
 
-/// Wish #195 & #211: a pill holding the word, Clear, both step arrows and a
+/// A pill holding the word, Clear, both step arrows and a
 /// match count of up to "8888 of 8888" beside it.
 fn search_with_count() -> f32 {
     let count = crate::fl!("markdown-match", current = 8888usize, total = 8888usize);
@@ -291,17 +291,17 @@ struct Layout {
     width: f32,
 }
 
-/// Wish #187: the stepper's room besides its own width: the clear room its
+/// The stepper's room besides its own width: the clear room its
 /// four equal spaces keep beside the ink of Back or Forward, the stepper's
 /// outline, the name and Search.
 const STEPPER_MARGINS: f32 = 12.;
 
-/// The bar's layout for a name `name` points wide at most. Wish #187: the
+/// The bar's layout for a name `name` points wide at most. the
 /// text size stepper, Markdown's zoom, sits before the name only while its
 /// four equal spaces each keep `doc::ZOOM_SPACE` with the name at its full
 /// width (up to `doc::NAME_CAP`); otherwise it waits in the `…` menu.
 ///
-/// Wish #195: with a second row under the bar (the tab row, or the edit
+/// With a second row under the bar (the tab row, or the edit
 /// row), a match count hanging under Search would cover it, so while a
 /// search is typed the Cursor and Hand pill steps into `…` when that is
 /// what gives the field room for the count beside the word.
@@ -414,7 +414,7 @@ fn layout_with(
     } else {
         doc::PITCH
     };
-    // Wish #188: a typed search widens the pill, the name giving way down
+    // A typed search widens the pill, the name giving way down
     // to its 80-point floor, so the word shows whole. A bar with only the
     // Search button keeps it: the word shows in its drop-down.
     let search_width = if active_search && idle > doc::PITCH {
@@ -1245,7 +1245,7 @@ impl MarkdownWindow {
                         .style(|t| bar::search_drop_surface(t, doc::SCALE))
                         .into()
                 }),
-                // Wish #201: under the tab row when one shows, so the
+                // Under the tab row when one shows, so the
                 // shown tab's name and close button stay in sight.
                 popover::Placement::Search {
                     top: 58. + if tabs { bar::TAB_ROW_HEIGHT } else { 0. },
@@ -1277,7 +1277,7 @@ impl MarkdownWindow {
             controls = controls.push(button);
         }
         if layout.stepper {
-            // Wish #187: Markdown's zoom is its text size, so the text size
+            // Markdown's zoom is its text size, so the text size
             // stepper is the zoom control just before the name.
             controls = controls
                 .push(space().width(spaces[0]))
@@ -1406,9 +1406,9 @@ impl MarkdownWindow {
         doc::bar(controls, drag, self.geometry.y > 0. && !tabs)
     }
 
-    /// Wish #145: the clear space from Back or Forward to the name, from the
+    /// The clear space from Back or Forward to the name, from the
     /// name to Search, and from Search to the next control is equal, ink to
-    /// ink. The last space fills what is left. Wish #187: with the text size
+    /// ink. The last space fills what is left. with the text size
     /// stepper before the name, the space from Back or Forward to the
     /// stepper's outline is a fourth equal space (the first returned; 0
     /// without the stepper).
@@ -1518,7 +1518,7 @@ impl MarkdownWindow {
                 },
             )
         } else {
-            // Wish #202: a search still on (after its tab was left and
+            // A search still on (after its tab was left and
             // shown again) keeps its word in the field, not "Search".
             let typed = !self.query.is_empty();
             let label = if typed {
@@ -1551,7 +1551,7 @@ impl MarkdownWindow {
                 )
             }
         });
-        // Wish #188 & #211: the typed word comes first; next come the match
+        // The typed word comes first; next come the match
         // count and clickable previous/next arrows, ahead of the decorative
         // magnifier, so the magnifier steps aside first on tight bars.
         let (show_glyph, show_count, show_arrows) = match &count_label {

@@ -1,5 +1,5 @@
 //! A picture of a tab's window under the pointer while the tab is carried
-//! out of its row (wish 170). It shows what is being dragged, sized from
+//! out of its row. It shows what is being dragged, sized from
 //! the window it comes from, and becomes the tab again over a tab row
 //! that would take it. The picture is a small borderless Mac window above
 //! the others, so it follows the pointer outside Cove's windows too.
@@ -302,7 +302,7 @@ impl Prev {
         );
         #[cfg(not(target_os = "macos"))]
         let _ = picture;
-        // Over cards another window shows for it, it shows faded (wish 172).
+        // Over cards another window shows for it, it shows faded.
         #[cfg(target_os = "macos")]
         if self
             .window_drop

@@ -1,5 +1,5 @@
 //! The picture of a tab's window that follows the pointer while the tab is
-//! carried out of its row (wish 170): a small borderless window above the
+//! carried out of its row: a small borderless window above the
 //! others, which takes no clicks and never becomes the key window, so the
 //! window the drag began in goes on following the pointer.
 
@@ -26,11 +26,11 @@ thread_local! {
 struct Shown {
     window: Retained<NSWindow>,
     size: NSSize,
-    /// Faded over drop cards (wish 172).
+    /// Faded over drop cards.
     faded: std::cell::Cell<bool>,
     /// Shown, not turned back into its tab over a tab bar.
     visible: std::cell::Cell<bool>,
-    /// How strongly it shows, and when that last moved on (wish 186).
+    /// How strongly it shows, and when that last moved on.
     alpha: std::cell::Cell<f64>,
     stepped: std::cell::Cell<Option<std::time::Instant>>,
 }
@@ -150,8 +150,8 @@ pub fn place(corner: (f64, f64), visible: bool) {
     });
 }
 
-/// Fades the picture, so drop cards under it show through (wish 172), or
-/// brings it back. Wish 186: it gets there smoothly, a step each frame
+/// Fades the picture, so drop cards under it show through, or
+/// brings it back. it gets there smoothly, a step each frame
 /// [`step_preview`] is called.
 pub fn set_faded(faded: bool) {
     PREVIEW.with(|preview| {
@@ -162,7 +162,7 @@ pub fn set_faded(faded: bool) {
     });
 }
 
-/// Wish 186: moves the picture's opacity on towards what it should be
+/// Moves the picture's opacity on towards what it should be
 /// (shown, faded, or hidden over a tab bar), as a frame does. Whether it
 /// is still on its way.
 pub fn step_preview() -> bool {
@@ -177,7 +177,7 @@ pub const FADE_SECONDS: f64 = 0.16;
 pub const FLIGHT_SECONDS: f64 = 0.19;
 
 thread_local! {
-    /// Pictures on their way into a tab or back out (wish 186), by number,
+    /// Pictures on their way into a tab or back out, by number,
     /// until [`land_flight`] takes them away.
     static FLIGHTS: RefCell<Vec<(usize, Retained<NSWindow>)>> = const { RefCell::new(Vec::new()) };
     static NEXT_FLIGHT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -187,7 +187,7 @@ thread_local! {
 /// left of the main screen, and its size.
 pub type ScreenRect = (f64, f64, f64, f64);
 
-/// Wish 186: a picture of a dragged window, to fly between the window and
+/// A picture of a dragged window, to fly between the window and
 /// the tab it becomes: `rgba` (`pixels` wide and high, straight alpha) shown
 /// at `from`, `alpha` strong, taking no clicks, above the windows. Move it
 /// with [`place_flight`] each frame and take it away with [`land_flight`].
@@ -243,7 +243,7 @@ pub fn fly(rgba: &[u8], pixels: (u32, u32), from: ScreenRect, alpha: f64) -> Opt
     Some(id)
 }
 
-/// Picture `id` is at `rect`, `alpha` strong, this frame (wish 186).
+/// Picture `id` is at `rect`, `alpha` strong, this frame.
 pub fn place_flight(id: usize, rect: ScreenRect, alpha: f64) {
     FLIGHTS.with(|flights| {
         if let Some((_, window)) = flights.borrow().iter().find(|(flight, _)| *flight == id) {
@@ -268,7 +268,7 @@ pub fn land_flight(id: usize) {
     });
 }
 
-/// The picture following a carried tab becomes a flight (wish 186), to fly
+/// The picture following a carried tab becomes a flight, to fly
 /// into the tab bar its tab joins instead of going at once: its number,
 /// where it is, and how strongly it shows.
 pub fn preview_to_flight() -> Option<(usize, ScreenRect, f64)> {
@@ -299,7 +299,7 @@ pub fn preview_to_flight() -> Option<(usize, ScreenRect, f64)> {
 pub const FADED: f64 = 0.06;
 
 /// Where the pointer is, in screen points from the top left of the main
-/// screen (wish 172: while macOS moves a window by its top bar, Cove's
+/// screen (while macOS moves a window by its top bar, Cove's
 /// windows hear nothing of the pointer).
 pub fn pointer() -> Option<(f64, f64)> {
     MainThreadMarker::new()?;
@@ -310,7 +310,7 @@ pub fn pointer() -> Option<(f64, f64)> {
 /// Whether the Cove window whose content view is `surface` is what the
 /// screen shows under the pointer now, with only the window being dragged
 /// (content view `dragged`) and Cove's own click-through pictures above it
-/// (wish 172 review): it is on this desktop, not minimized, and no other
+/// it is on this desktop, not minimized, and no other
 /// window, Cove's or another app's, covers it there. A window the reader cannot
 /// see must never take a drop.
 pub fn shown_at_pointer(surface: usize, dragged: Option<usize>) -> bool {

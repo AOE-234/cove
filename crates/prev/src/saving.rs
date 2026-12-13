@@ -35,7 +35,7 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
 }
 
 /// Whether `path` is locked in Finder (Get Info > Locked), which no app
-/// may write over: a save refused for that says so (wishes 197 and 208).
+/// may write over: a save refused for that says so.
 #[cfg(target_os = "macos")]
 pub fn locked_in_finder(path: &Path) -> bool {
     use std::os::darwin::fs::MetadataExt;

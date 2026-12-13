@@ -1,4 +1,4 @@
-//! Notes from the real-window check of 8c15d49a, and wish #206.
+//! Notes from the real-window check of 8c15d49a.
 //!
 //! - A tab's hover label sat over the left end of the open Search
 //!   drop-down while the pointer rested on a tab.
@@ -6,7 +6,7 @@
 //!   bar the two move together.
 //! - A single PDF with no tabs showed its match count in a small box
 //!   hanging under the Search field.
-//! - Wish #206: the tab strip, scrolled to keep the open tab in view, cut
+//! - the tab strip, scrolled to keep the open tab in view, cut
 //!   the first tab's name off at its edge ("…9.md").
 use super::search_text::{
     Field, markdown_with_many_matches, open, open_second_tab, search_box, tab_row, type_and_step,
@@ -153,11 +153,11 @@ fn ui_invariant_a_single_pdf_keeps_the_count_in_the_field() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// Wish #206: with five notes open as tabs in a narrow window, the tab
+/// With five notes open as tabs in a narrow window, the tab
 /// strip scrolls to keep the open tab in view; no tab's name shows cut off
 /// at the strip's edge.
 #[test]
-fn ui_invariant_wish_206_no_tab_name_is_cut_at_the_strip_edge() {
+fn ui_invariant_no_tab_name_is_cut_at_the_strip_edge() {
     ui::motion::set_reduced(true);
     load_ui_fonts();
     let mut failures = Vec::new();
@@ -272,7 +272,7 @@ fn ui_invariant_wish_206_no_tab_name_is_cut_at_the_strip_edge() {
 /// Keep both search arrows clickable in PDF and Markdown at ordinary widths and in
 /// the narrow drop-down, even with tabs and a four-digit match count.
 #[test]
-fn ui_invariant_wish_211_search_arrows_stay_clickable_with_four_digit_counts_and_tabs() {
+fn ui_invariant_search_arrows_stay_clickable_with_four_digit_counts_and_tabs() {
     use prev::pdf::viewer::PdfMessage;
     use prev::pdf::window::Message as P;
 
@@ -416,7 +416,7 @@ fn ui_invariant_wish_211_search_arrows_stay_clickable_with_four_digit_counts_and
 /// Test narrow letter highlights in a bold heading and smaller body text. Marks
 /// must stay clear of neighbouring letters.
 #[test]
-fn ui_invariant_wish_213_find_highlights_stay_clear_of_neighboring_letters() {
+fn ui_invariant_find_highlights_stay_clear_of_neighboring_letters() {
     use prev::ui::reading::find_marks;
 
     ui::motion::set_reduced(true);
