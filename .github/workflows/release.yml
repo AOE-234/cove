@@ -1,8 +1,13 @@
 name: Build Cove release
 
+# A push to release-candidate/vX.Y.Z is a practice run: the same tests,
+# packaging and checks on the same kind of Mac, with nothing attested or
+# attached. A failure there costs no public version number. The version tag
+# goes up only after the practice run of that exact commit has passed.
 on:
   push:
     tags: ['v*']
+    branches: ['release-candidate/v*']
   workflow_dispatch:
     inputs:
       tag:
@@ -25,23 +30,36 @@ jobs:
       id-token: write
       attestations: write
     env:
-      TAG: ${{ inputs.tag || github.ref_name }}
       RUSTUP_TOOLCHAIN: stable
       LIBCLANG_PATH: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib
     steps:
       # GitHub's provenance records the triggering ref and SHA, including on dispatch.
       - name: Check the release ref
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           test "$(uname -m)" = arm64
+          if [[ "$GITHUB_REF" == refs/heads/release-candidate/* ]]; then
+            # A practice run takes its version from the branch name.
+            TAG="${GITHUB_REF#refs/heads/release-candidate/}"
+          else
+            TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
+            if [[ "$GITHUB_REF" != "refs/tags/$TAG" ]]; then
+              echo 'Run this workflow on the version tag specified in the input.' >&2
+              exit 1
+            fi
+          fi
           git check-ref-format "refs/tags/$TAG"
-          if [[ "$TAG" != v* || "$GITHUB_REF" != "refs/tags/$TAG" ]]; then
-            echo 'Run this workflow on the version tag specified in the input.' >&2
+          if [[ "$TAG" != v* ]]; then
+            echo "The version must start with v, not: $TAG" >&2
             exit 1
           fi
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
 
+      # The ref that started the run: the version tag, or the practice branch.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: refs/tags/${{ env.TAG }}
+          ref: ${{ github.ref }}
           persist-credentials: false
 
       - name: Check the tagged commit and install build tools
@@ -79,11 +97,13 @@ jobs:
           echo "IMAGE=$image" >> "$GITHUB_ENV"
 
       - name: Attest the disk image built from this tag
+        if: ${{ startsWith(github.ref, 'refs/tags/') }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: ${{ runner.temp }}/cove-release/${{ env.IMAGE }}
 
       - name: Attach verified files to the tagged release
+        if: ${{ startsWith(github.ref, 'refs/tags/') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -111,3 +131,7 @@ jobs:
           if (( ${#missing[@]} )); then
             gh release upload "$TAG" -R "$GITHUB_REPOSITORY" "${missing[@]}"
           fi
+
+      - name: Report the practice run
+        if: ${{ startsWith(github.ref, 'refs/heads/') }}
+        run: echo "Practice build of $TAG passed at $GITHUB_SHA. Nothing was attested or attached."
