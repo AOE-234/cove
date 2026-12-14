@@ -383,7 +383,8 @@ pub(in crate::pdf::window) fn colors<'a>(
                         && palette::note_index(current).is_some_and(|i| i == index)
                         && color.channels() == default_color.channels()));
             let ring_color_override = replace_mode;
-            let dot = if note {
+
+            if note {
                 palette::color_cell(
                     move |theme| palette::note_dot(color, theme),
                     selected || ring_color_override,
@@ -404,8 +405,7 @@ pub(in crate::pdf::window) fn colors<'a>(
                     Message::MarkupSwatchClicked(palette_id, index, color),
                     name.into(),
                 )
-            };
-            dot
+            }
         })
         .collect();
 

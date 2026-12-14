@@ -156,7 +156,7 @@ fn layout(
     };
     let mut room = width - fixed - tools.iter().map(|tool| tool.width()).sum::<f32>();
     for tool in hide_order {
-        if room >= doc::NAME_FIRST + doc::NAME_GAP && !(svg && width <= 420.) {
+        if room >= doc::NAME_FIRST + doc::NAME_GAP && !(svg && width <= 420. && *tool != Tool::Laser) {
             break;
         }
         if let Some(i) = tools.iter().position(|t| t == tool) {
@@ -241,7 +241,6 @@ impl ImageWindow {
         match message {
             Message::StartCrop => {
                 self.laser.deactivate();
-                self.overflow_open = false;
                 self.chrome.context = None;
                 if self.can_edit_current() && !self.marked() {
                     self.cancel_crop();
@@ -306,12 +305,23 @@ impl ImageWindow {
                     return Task::none();
                 }
                 if index >= self.items.len()
+                    || self.photo_position_of(index).is_none()
                     || self.item_is_svg(index)
                     || self.item_is_marked(index)
                     || self.restoring.is_some_and(|(i, _)| i == index)
                 {
                     return Task::none();
                 }
+                // A command bound to an old thumbnail cannot be applied
+                // to the new file without the reader seeing it first.
+                if self.invalidate_stale_neighbor(index) {
+                    self.notice = Some("This photo changed. Check the updated picture before editing it.".into());
+                    return self.load_item_now(index);
+                }
+                // Editing from the strip opens this picture even without
+                // navigating away from the current one.
+                self.items[index].visited = true;
+                if !self.take_edit_access(index) { return Task::none(); }
                 if self.item_decoded(index) {
                     if !self.item_editable(index) {
                         return Task::none();
@@ -331,7 +341,7 @@ impl ImageWindow {
                         .as_ref()
                         .is_some_and(|revision| !revision.matches(&path))
                     {
-                        self.save_failed = true;
+                        self.items[index].save_failed = true;
                         self.notice = Some(crate::fl!(
                             "image-save-failed",
                             path = path.display().to_string(),
@@ -434,6 +444,10 @@ impl ImageWindow {
                 }
             }
             Message::ImageRename => {
+                if self.shared_files.get(&self.current).is_some_and(|file| file.shared()) {
+                    self.notice = Some("Close the other tabs for this photo before renaming it.".into());
+                    return Task::none();
+                }
                 let Some(name) = self.chrome.name.as_ref().filter(|name| !name.waiting) else {
                     return Task::none();
                 };
@@ -664,8 +678,10 @@ impl ImageWindow {
         let svg = self.is_svg();
         let multiple = self.order.len() > 1;
         let frames = self.shown().map_or(0, |shown| shown.image.frames.len());
+        let split = self.active_split().is_some();
+        let available = if split { width - doc::PITCH } else { width };
         let (tools, hidden, room, free) =
-            layout(width, multiple, svg, frames > 1, self.laser.active);
+            layout(available, multiple, svg, frames > 1, self.laser.active);
         let leading = multiple.then(|| {
             doc::tool(
                 Glyph::Sidebar,
@@ -679,7 +695,7 @@ impl ImageWindow {
                 doc::LEADING,
             )
         });
-        // Zoom Out and Zoom In before the name once every tool
+        // Wish #187: Zoom Out and Zoom In before the name once every tool
         // is on the bar and the three equal spaces keep `doc::ZOOM_SPACE`
         // with the name at its full width.
         let (zoom_left, zoom_right) = doc::zoom_margins();
@@ -705,7 +721,7 @@ impl ImageWindow {
             Some(Message::DragTitle),
             self.chrome.name.is_some(),
         );
-        // With no Search here, the clear space before the name
+        // Wish #145: with no Search here, the clear space before the name
         // equals the space after it, ink to ink, so the name sits centred
         // between the window buttons (or the filmstrip button) and the tools.
         let before = self.name_margin_before(multiple) + fit.ink.left;
@@ -755,7 +771,17 @@ impl ImageWindow {
             true,
             Message::CloseOverflow,
         );
-        let mut controls = doc::leading(leading).push(space().width(lead));
+        let split_button = split.then(|| {
+            let button = doc::tool(
+                Glyph::Split,
+                bar::split::tip(true),
+                Some(Message::Reading(controls::Control::SplitOptions(true))),
+                true,
+                doc::PITCH,
+            );
+            self.reading.split_options_card(button, Message::Reading, || self.more_panel(Group::Split))
+        });
+        let mut controls = doc::leading(leading, split_button).push(space().width(lead));
         if zoom {
             controls = controls
                 .push(doc::zoom_pair(
@@ -784,6 +810,8 @@ impl ImageWindow {
     fn name_margin_before(&self, multiple: bool) -> f32 {
         let edge = if multiple {
             (doc::LEADING - Glyph::Sidebar.width_at(doc::SCALE)) / 2.
+        } else if self.active_split().is_some() {
+            doc::tool_margin(Glyph::Split)
         } else {
             doc::TRAFFIC_LIGHT_ROOM - doc::WINDOW_BUTTONS_INK
         };
@@ -1141,7 +1169,7 @@ impl ImageWindow {
         let assistant = Message::OpenReadingAssistant;
         #[cfg(not(target_os = "macos"))]
         let assistant = Message::ToggleAssistant;
-        let split_active = !self.marked() && (self.split_pane.is_some() || self.reading.comparison.is_some());
+        let split_active = self.active_split().is_some();
         let laser_active = self.laser.active;
         let laser_row = button(
             row![
@@ -1411,14 +1439,11 @@ impl ImageWindow {
             ],
             Group::Split => self.reading.split_rows(
                 controls::SplitActions {
-                    active: self
-                        .reading
-                        .comparison
-                        .or_else(|| self.split_pane.is_some().then_some(self.split_orientation)),
+                    active: self.active_split(),
                     close: Message::ToggleSplitView,
                     orient: Message::ToggleSplitOrientation,
                     swap: Some(Message::Side(crate::ui::Outside::new(Action::SwapSides))),
-                    link: None,
+                    link: (self.reading.paired || self.split_view_active()).then_some(Message::LinkScrolling),
                 },
                 Message::Reading,
             ),
@@ -1431,107 +1456,111 @@ impl ImageWindow {
     pub(super) fn sidebar_view(&self) -> Element<'_, Message> {
         let entries = self.order.iter().map(|&index| {
             let item = &self.items[index];
-            let (width, height) = item.size.map_or((98., 73.5), |(w, h)| {
-                let scale = 98. / w.max(h).max(1) as f32;
-                (w as f32 * scale, h as f32 * scale)
-            });
-            let picture: Element<'_, Message> = if let Some(handle) = &item.thumbnail {
-                image(handle.clone())
-                    .width(width)
-                    .height(height)
-                    .border_radius(3)
-                    .into()
-            } else {
-                space().width(width).height(height).into()
-            };
-            let picture = if item.source == Source::Svg {
-                stack![
-                    canvas(Check {
-                        tile: 8.,
-                        swatch: false,
-                        ring: false,
-                    })
-                    .width(width)
-                    .height(height),
-                    picture
-                ]
-                .into()
-            } else {
-                picture
-            };
-            let current = index == self.current;
-            let framed = container(picture).style(move |theme| {
-                let color = if current {
-                    bar::accent(theme)
+            let key = (index, item.load, &item.path, item.size, item.source == Source::Svg,
+                item.thumbnail.as_ref().map(|h| h.id()), index == self.current, ui::component::tooltips_suppressed());
+            container(iced::widget::lazy(key, move |key| -> Element<'static, Message> {
+                let (width, height) = item.size.map_or((98., 73.5), |(w, h)| {
+                    let scale = 98. / w.max(h).max(1) as f32;
+                    (w as f32 * scale, h as f32 * scale)
+                });
+                let picture: Element<'_, Message> = if let Some(handle) = &item.thumbnail {
+                    image(handle.clone())
+                        .width(width)
+                        .height(height)
+                        .border_radius(3)
+                        .into()
                 } else {
-                    Color::BLACK.scale_alpha(0.18)
+                    space().width(width).height(height).into()
                 };
-                container::Style::default()
-                    .border(
-                        iced::border::rounded(3)
-                            .width(if current { 2. } else { 0.5 })
-                            .color(color),
-                    )
-                    .shadow(iced::Shadow {
-                        color: Color::BLACK.scale_alpha(0.14),
-                        offset: iced::Vector::new(0., 1.),
-                        blur_radius: 3.,
+                let picture = if item.source == Source::Svg {
+                    stack![
+                        canvas(Check {
+                            tile: 8.,
+                            swatch: false,
+                            ring: false,
+                        })
+                        .width(width)
+                        .height(height),
+                        picture
+                    ]
+                    .into()
+                } else {
+                    picture
+                };
+                let current = index == self.current;
+                let framed = container(picture).style(move |theme| {
+                    let color = if current {
+                        bar::accent(theme)
+                    } else {
+                        Color::BLACK.scale_alpha(0.18)
+                    };
+                    container::Style::default()
+                        .border(
+                            iced::border::rounded(3)
+                                .width(if current { 2. } else { 0.5 })
+                                .color(color),
+                        )
+                        .shadow(iced::Shadow {
+                            color: Color::BLACK.scale_alpha(0.14),
+                            offset: iced::Vector::new(0., 1.),
+                            blur_radius: 3.,
+                        })
+                });
+                let stem = item
+                    .path
+                    .file_stem()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or_default();
+                let font = if current {
+                    bar::name_font()
+                } else {
+                    ui::font::TEXT
+                };
+                let name = bar::fit_name(stem, |name| {
+                    doc::measure(name, FILMSTRIP_NAME_SIZE, font) <= 98.
+                });
+                let shortened = name != stem;
+                let label = text(name)
+                    .size(FILMSTRIP_NAME_SIZE)
+                    .font(font)
+                    .wrapping(text::Wrapping::None)
+                    .style(move |theme| text::Style {
+                        color: Some(if current {
+                            doc::link(theme)
+                        } else {
+                            bar::ink(theme)
+                        }),
+                    });
+                let face = container(column![framed, label].align_x(Center).spacing(4))
+                    .center_x(Fill)
+                    .padding(iced::Padding {
+                        top: 7.,
+                        right: 7.,
+                        bottom: 4.,
+                        left: 7.,
                     })
-            });
-            let stem = item
-                .path
-                .file_stem()
-                .and_then(|name| name.to_str())
-                .unwrap_or_default();
-            let font = if current {
-                bar::name_font()
-            } else {
-                ui::font::TEXT
-            };
-            let name = bar::fit_name(stem, |name| {
-                doc::measure(name, FILMSTRIP_NAME_SIZE, font) <= 98.
-            });
-            let shortened = name != stem;
-            let label = text(name)
-                .size(FILMSTRIP_NAME_SIZE)
-                .font(font)
-                .wrapping(text::Wrapping::None)
-                .style(move |theme| text::Style {
-                    color: Some(if current {
-                        doc::link(theme)
-                    } else {
-                        bar::ink(theme)
-                    }),
+                    .style(move |theme| {
+                        let style = container::Style::default().border(iced::border::rounded(8));
+                        if current {
+                            style.background(doc::selected(theme))
+                        } else {
+                            style
+                        }
+                    });
+                let entry = mouse_area(face)
+                    .on_press(Message::SidebarPressed(index))
+                    .interaction(iced::mouse::Interaction::Pointer);
+                let entry = doc::on_context(entry.into(), move |at| {
+                    Message::FilmstripContext(Some((index, at)))
                 });
-            let face = container(column![framed, label].align_x(Center).spacing(4))
-                .center_x(Fill)
-                .padding(iced::Padding {
-                    top: 7.,
-                    right: 7.,
-                    bottom: 4.,
-                    left: 7.,
-                })
-                .style(move |theme| {
-                    let style = container::Style::default().border(iced::border::rounded(8));
-                    if current {
-                        style.background(doc::selected(theme))
-                    } else {
-                        style
-                    }
-                });
-            let entry = mouse_area(face)
-                .on_press(Message::SidebarPressed(index))
-                .interaction(iced::mouse::Interaction::Pointer);
-            let entry = doc::on_context(entry.into(), move |at| {
-                Message::FilmstripContext(Some((index, at)))
-            });
-            let entry = if shortened && !ui::component::tooltips_suppressed() {
-                let name = item.path.file_name().unwrap_or_default().to_string_lossy();
-                bar::file_reveal(entry, name.into_owned(), None, bar::FilePlacement::Beside)
-            } else {
-                entry
-            };
-            Element::new(ui::bound::Bound::new((index, item.load), entry))
+                let entry = if shortened && !key.7 {
+                    let name = item.path.file_name().unwrap_or_default().to_string_lossy();
+                    bar::file_reveal(entry, name.into_owned(), None, bar::FilePlacement::Beside)
+                } else {
+                    entry
+                };
+                Element::new(ui::bound::Bound::new((index, item.load), entry))
+            })).width(Fill).into()
         });
         let list = mouse_area(column(entries).spacing(6).padding(10).width(Fill))
             .on_move(Message::SidebarMoved)
@@ -1555,12 +1584,12 @@ impl ImageWindow {
     fn copy_image_at(&mut self, index: usize) -> Task<Message> {
         self.chrome.context = None;
         self.chrome.filmstrip_context = None;
-        self.overflow_open = false;
         if index >= self.items.len() || self.item_is_early_preview(index) {
             return Task::none();
         }
         let commit = if index == self.current {
-            self.settle_tab()
+            self.cancel_crop();
+            self.settle_edits()
         } else {
             Task::none()
         };
@@ -2046,9 +2075,7 @@ impl ImageWindow {
     /// File > Share uses the original when possible. When a marked-up or
     /// unwritable photo needs a rendered copy, prepare a private attachment.
     pub fn prepare_share(&mut self) -> Option<Task<Message>> {
-        let needs_copy = self
-            .markup()
-            .is_some_and(|markup| markup.window.has_annotations() || markup.window.is_typing())
+        let needs_copy = self.markup().is_some_and(super::Markup::has_content)
             || (self.edited() && self.save_format().is_none());
         if !needs_copy {
             return None;

@@ -287,8 +287,8 @@ where
                 let poll = self.instance.as_mut().poll(&mut self.context);
 
                 match poll {
-                    task::Poll::Pending => match self.receiver.try_next() {
-                        Ok(Some(control)) => match control {
+                    task::Poll::Pending => match self.receiver.try_recv() {
+                        Ok(control) => match control {
                             Control::ChangeFlow(flow) => {
                                 use winit::event_loop::ControlFlow;
 
@@ -580,8 +580,8 @@ async fn run_instance<P>(
         let (pass, event) = if let Some(next) = replay.pop_front() {
             next
         } else {
-            let event = if let Ok(event) = event_receiver.try_next() {
-                event
+            let event = if let Ok(event) = event_receiver.try_recv() {
+                Some(event)
             } else {
                 event_receiver.next().await
             };
@@ -1512,14 +1512,14 @@ async fn run_instance<P>(
                                     .collect();
 
                             let messages_handled = messages.len();
-                            // Only this batch's own messages count.
+                            // Only this batch's own messages count (wish 191).
                             let _ = prev_frame_timing::take_redraw_scope(0);
                             let actions = update(
                                 &mut program,
                                 &mut runtime,
                                 &mut messages,
                             );
-                            // Messages that change only some
+                            // Wish 191: messages that change only some
                             // windows (a window drag's tick) rebuild and
                             // redraw only those; the others keep their
                             // caches and are rebuilt when next needed.
@@ -2245,7 +2245,7 @@ fn system_information(
     }
 }
 
-/// With `PREV_TRACE_DRAG` set, each window's drawing and the
+/// Wish 191: with `PREV_TRACE_DRAG` set, each window's drawing and the
 /// windows asked to redraw after an update are timed on stderr, on the same
 /// wall-clock time line as Cove's drag trace. Off otherwise.
 fn trace_draw(what: std::fmt::Arguments<'_>) {
@@ -2261,7 +2261,7 @@ fn trace_draw(what: std::fmt::Arguments<'_>) {
     }
 }
 
-/// A window a drag's ticks are redrawing does not also draw itself
+/// Wish 191: a window a drag's ticks are redrawing does not also draw itself
 /// for a widget's next-frame request; it is drawn at the next tick, or on
 /// its own if that tick has not come in time.
 fn paced_redraw(

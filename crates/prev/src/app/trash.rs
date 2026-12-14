@@ -1,4 +1,4 @@
-//! Moving files to the Trash from Cove: the files picked on the
+//! Moving files to the Trash from Cove (wish 173): the files picked on the
 //! Start screen, or the open file from File > Move to Trash.
 //!
 //! The order keeps the person's work safe:
@@ -349,7 +349,7 @@ impl Prev {
             // The file is checked against how it was when Cove asked, when
             // it moves. Only a tab that will write its edits first changes
             // it; Cove's own save then refuses a file another app replaced
-            // (an open file with nothing to save is checked too).
+            // (wish 177: an open file with nothing to save is checked too).
             let writes = docs
                 .iter()
                 .any(|doc| self.save_state(*doc) != SaveState::Saved);
@@ -385,7 +385,7 @@ impl Prev {
 
     /// Cove is about to quit with every edit written. Tabs close only as
     /// it quits, so the files still waiting for them move now, and any
-    /// that can't are named in the note.
+    /// that can't are named in the note (wish 177).
     pub(super) fn trash_before_quit(&mut self) -> Task<Message> {
         self.settle_trash_now(true)
     }

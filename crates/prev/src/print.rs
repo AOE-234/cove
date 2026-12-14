@@ -288,12 +288,13 @@ pub async fn send_pdf(
 async fn temporary(bytes: Vec<u8>) -> Result<tempfile::NamedTempFile, String> {
     spawn(move || {
         let failed = |error: std::io::Error| crate::fl!("print-failed", error = error.to_string());
-        let file = tempfile::Builder::new()
+        use std::io::Write;
+        let mut file = tempfile::Builder::new()
             .prefix("prev-print-")
             .suffix(".pdf")
             .tempfile()
             .map_err(failed)?;
-        std::fs::write(file.path(), bytes).map_err(failed)?;
+        file.write_all(&bytes).map_err(failed)?;
         Ok(file)
     })
     .await

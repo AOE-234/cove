@@ -57,14 +57,6 @@ fn favorite_ink(other_window: bool) {
     sweep(&mut driver, first, (45., 63.), (130., 63.), true);
     driver.send(Message::CloseRequested(first));
     assert!(driver.run_until(WAIT, |d| d.closed.contains(&first)));
-    evidence(
-        &path,
-        if other_window {
-            "eraser.pdf"
-        } else {
-            "width.pdf"
-        },
-    );
     let marks = MupdfEngine.open(&path).unwrap().annotations(0).unwrap();
     assert_eq!(marks.len(), 1, "{marks:?}");
     assert!(matches!(marks[0].kind, Kind::Ink(_)));

@@ -411,10 +411,9 @@ fn ready(shown_at: Option<Instant>) -> bool {
 /// as prev may be behind other windows.
 fn notice_prompt(id: window::Id) -> Task<Message> {
     Task::batch([
-        Task::perform(
-            prev::image::editor::spawn(|| std::thread::sleep(ANSWER_DELAY)),
-            |_| Message::AgentPromptReady,
-        ),
+        Task::perform(prev::image::editor::delay(ANSWER_DELAY), |_| {
+            Message::AgentPromptReady
+        }),
         window::request_user_attention(id, Some(window::UserAttention::Critical)),
     ])
 }

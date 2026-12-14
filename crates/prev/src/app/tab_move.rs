@@ -1,7 +1,7 @@
-//! Moving a tab out of its window: pulled out of the tab row and
+//! Moving a tab out of its window (wish 144): pulled out of the tab row and
 //! let go over another Cove window of the same kind, it joins that window;
 //! let go anywhere else, it gets a window of its own there, over its own
-//! window's page too when that window keeps other tabs.
+//! window's page too when that window keeps other tabs (wish 184).
 //!
 //! The tab itself moves: the same `Tab` value, with its document, its
 //! unsaved edits, undo history, save state and document thread. Nothing is
@@ -39,7 +39,7 @@ pub(super) enum Under {
     /// that window.
     Takes(window::Id, iced::Point),
     /// The tab's own window, in front there: over its page, with other
-    /// tabs left in it, the tab gets a window of its own;
+    /// tabs left in it, the tab gets a window of its own (wish 184);
     /// elsewhere on it the tab stays where it was.
     Own,
     /// A Cove window showing a choice, a sheet or a menu, or closing: the
@@ -83,13 +83,18 @@ impl Prev {
                 _ => Task::none(),
             };
         }
-        // Let go on a card another PDF window shows for it: it
+        // Let go on a card another PDF window shows for it (wish 172): it
         // does what the card says.
         let screen = self
             .windows
             .get(&id)
             .and_then(|window| window.position)
             .map(|corner| iced::Point::new(corner.x + to.x, corner.y + to.y));
+        #[cfg(target_os = "macos")]
+        let indicated = self
+            .windows
+            .get_mut(&id)
+            .and_then(|win| win.file_split.take());
         let (dropped, on_card) = self.tab_dropped(doc, screen);
         self.end_new_window_card();
         if on_card {
@@ -112,14 +117,17 @@ impl Prev {
             return Task::batch([dropped, self.fill_pane(ticket, doc)]);
         }
         #[cfg(target_os = "macos")]
-        if let Some(left) = self.pair_drop(id, doc, to) {
+        if let Some(edge) = self.pair_drop(id, doc, to) {
             self.clear_incoming();
             self.close_preview();
-            return Task::batch([dropped, self.split_carried_tab(id, doc, left)]);
+            if indicated.is_some_and(|h| h.ready(Some(edge), Some(doc), paired::edge_now())) {
+                return Task::batch([dropped, self.split_carried_tab(id, doc, edge)]);
+            }
+            return dropped;
         }
         // Let go away from every tab row, with a tab of a window that
         // keeps others: the picture under the pointer stays until the new
-        // window opens there. Otherwise it goes now.
+        // window opens there (wish 170). Otherwise it goes now.
         let opens_window = self
             .drag_preview
             .as_ref()
@@ -182,7 +190,9 @@ impl Prev {
                     });
                 self.move_tab(doc, Destination::Window(target, index))
             }
-            // A tab dropped on its own document area opens in a new window.
+            // Wish 184, the reader: "What about pulling a tab out on its own
+            // window? And dropping it there can it open a new window?"
+            // Over its own window's page, it does, as anywhere else.
             Under::Own | Under::Nothing => {
                 // The new window's top bar is under the pointer, as far in
                 // from its left as the tab was in from the old window's.
@@ -234,11 +244,21 @@ impl Prev {
         let preview = self.follow_preview(id, doc, screen, over.is_some());
         let cards = self.tab_drop_moved(id, doc, screen, over.is_some());
         // Over its own window's page: the card saying it opens in a new
-        // window there, the picture following the pointer faded
+        // window there (wish 184), the picture following the pointer faded
         // so the card shows through it, as over another window's cards.
         let own = at.is_some_and(|at| {
             self.over_own_page(id, doc, at) && !self.own_thumbnail_target(id, doc, at)
         });
+        #[cfg(target_os = "macos")]
+        let cards = {
+            let edge = at
+                .filter(|_| own && !self.window_drop.as_ref().is_some_and(|d| d.cancelled))
+                .and_then(|point| self.pair_drop(id, doc, point));
+            let wake = self.windows.get_mut(&id).map_or_else(Task::none, |win| {
+                win.track_edge(id, edge, Some(doc), self.settings.edge_split_delay)
+            });
+            Task::batch([cards, wake])
+        };
         if own {
             self.new_window_card = Some(id);
             #[cfg(target_os = "macos")]
@@ -254,7 +274,7 @@ impl Prev {
                     name: name.clone(),
                     left,
                     // A tab carried over a row joins it wherever let go
-                    // there.
+                    // there (wish 164).
                     settled: true,
                     group: Vec::new(),
                 });
@@ -265,7 +285,7 @@ impl Prev {
         Task::batch([preview, cards])
     }
 
-    /// Whether tab `doc` of window `id`, pulled out of its row
+    /// Wish 184: whether tab `doc` of window `id`, pulled out of its row
     /// and at `at` (window `id`'s coordinates), is over its own window's
     /// page, below its tab row, where letting go gives it a window of its
     /// own. Only with other tabs left in that window, not in full screen,
@@ -298,7 +318,7 @@ impl Prev {
     }
 
     /// The Open in New Window card goes, and the picture following the
-    /// pointer shows fully again.
+    /// pointer shows fully again (wish 184).
     pub(super) fn end_new_window_card(&mut self) {
         if self.new_window_card.take().is_some() {
             #[cfg(target_os = "macos")]
@@ -308,7 +328,7 @@ impl Prev {
 
     /// Whether window `id` shows its tab row: with two tabs or more, and
     /// with one while another Cove window of its kind is open, so that tab
-    /// can be dragged into that window and back. Not in full
+    /// can be dragged into that window and back (wish 164). Not in full
     /// screen with one tab, where no tab leaves its window.
     pub(super) fn shows_tab_row(&self, id: window::Id) -> bool {
         let Some(window) = self.windows.get(&id) else {
@@ -376,7 +396,7 @@ impl Prev {
         })
     }
 
-    /// Window > Merge All Windows: every Cove window's tabs join
+    /// Window > Merge All Windows (wish 164): every Cove window's tabs join
     /// window `into`, after its own, window by window from front to back,
     /// and the emptied windows close. PDFs and Markdown or photos keep to
     /// their own windows, as a tab dragged between them does: the other
@@ -432,7 +452,7 @@ impl Prev {
             return Task::none();
         }
         // Each move brings its target forward; the window the command came
-        // from ends in front, as the active window.
+        // from ends in front, as the one the reader is looking at.
         Task::batch(tasks).chain(tools::bring_forward(into))
     }
 
@@ -486,7 +506,7 @@ impl Prev {
 
     /// What is under `screen`, where a tab of window `source` (of `kind`)
     /// is carried or let go: the front Cove window there decides, as it is
-    /// the visible target; a window behind it never gets the tab. Another
+    /// the one the reader sees; a window behind it never gets the tab. Another
     /// window takes it only over its tab row. Windows are taken front to
     /// back in the order they last had the focus; a window in full screen
     /// is on a space of its own, not here.
@@ -552,19 +572,23 @@ impl Prev {
     /// a dialog, a menu or Settings, which a tab arriving in front would
     /// cover (an unsaved grade's recovery choices among them).
     pub(super) fn window_busy(&self, id: window::Id) -> bool {
+        self.window_busy_for_split(id, false)
+    }
+
+    pub(super) fn window_busy_for_split(&self, id: window::Id, from_split: bool) -> bool {
         let Some(window) = self.windows.get(&id) else {
             return true;
         };
         let showing = match &window.active_tab().content {
-            Content::Document(Document { pdf: Some(pdf), .. }) => pdf.blocks_title_bar_drag(),
+            Content::Document(Document { pdf: Some(pdf), .. }) => pdf.blocks_split_command(from_split),
             Content::Document(Document {
                 images: Some(images),
                 ..
-            }) => images.blocks_title_bar_drag(),
+            }) => images.blocks_split_command(from_split),
             Content::Document(Document {
                 markdown: Some(markdown),
                 ..
-            }) => markdown.blocks_title_bar_drag(),
+            }) => markdown.blocks_split_command(from_split),
             _ => false,
         };
         window.closing_native
@@ -703,7 +727,7 @@ impl Prev {
         Task::batch(tasks)
     }
 
-    /// Moves tab `doc` to place `to` among its window's tabs.
+    /// Moves tab `doc` to place `to` among its window's tabs (wish 165).
     /// The tab shown stays shown; nothing else about any tab changes.
     pub(super) fn reorder_tab(&mut self, doc: DocId, to: usize) -> Task<Message> {
         let Some((id, from)) = self.locate(doc) else {

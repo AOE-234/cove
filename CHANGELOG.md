@@ -2,36 +2,37 @@
 
 All notable changes to **Cove** are listed here. Cove is built on [prev](https://github.com/scrambletoolsllc/prev) (v2.4.2) and [MuPDF](https://mupdf.com).
 
-## 0.14.0 (2026-12-13)
+## 0.14.0 (2026-12-14)
 
 ### Custom Keyboard Shortcuts
 - **Customize 105 actions in Settings ▸ Shortcuts.** Rebind single-letter or `⌘` shortcuts across markup and reading tools, Reading & Navigation, View & Split View, and Document & Window with search filtering, click-to-record chips, conflict warnings, per-row reset, and **Restore All Defaults**.
 - **Safe bare-letter bindings and live menus.** Single-letter shortcuts stay out of global Mac menus so typing in forms, sticky notes, or search is never interrupted, while tooltips and Mac menus update live.
 
 ### 4× PDF Diagram Sharpening & Photo Sharpen
-- **View-only 4× PDF image sharpening on right-click.** Right-click any blurry embedded PDF diagram or figure (including faint transparent figures, anywhere inside its bounds) and pick **Sharpen Image** or **Sharpen More** to sharpen color and alpha masks separately at up to 4× resolution without modifying the original file. Revert in one click with **Restore Original Image** or **Clear All Sharpened Images**.
+- **View-only 4× PDF image sharpening on right-click.** Right-click a supported blurry embedded PDF diagram or figure (including faint transparent figures, anywhere inside its bounds) and pick **Sharpen Image** or **Sharpen More** to sharpen color and alpha masks separately at up to 4× resolution without modifying the original file. Revert in one click with **Restore Original Image** or **Clear All Sharpened Images**.
 - **Save Enhanced Copy…** Export sharpened figures into a validated new PDF copy that preserves text, links, forms, annotations, bookmarks, and shared-image isolation.
-- **Undoable Photo Sharpen.** Right-clicking a photo adds an undoable sharpness step; undoing back to the saved state leaves the original file untouched on close.
+- **Undoable Photo Sharpen.** Right-clicking a photo and choosing **Sharpen Image** adds an undoable sharpness step; undoing back to the saved state leaves the original file untouched on close.
 
 ### Contextual Search Results Sidebar
 - **Browse all matches by page.** Keep `⌘F` compact, or click the match count / press `⇧⌘F` (**Edit ▸ Find ▸ Show All Results**) to open page-grouped results starting at your current page.
 - **Bold hits, OCR tags, and sidebar memory.** Matched phrases stand out in bold, scanned OCR matches carry a `"From scan"` tag, clicking any hit jumps straight there, and closing search restores your prior sidebar automatically.
 - **Slideshow shortcut.** Slideshow moves to `⌥⌘P` (preserving custom shortcuts).
 
-### Simpler Split View & Independent Linked Scroll Speeds
-- **Clean Side by Side and Top & Bottom Split View.** Both options sit in the Split View menu, and dragging a file, tab, or window to the side produces the same layout with no extra secondary top bar and only a quiet corner close button.
-- **Preserves your reading place.** Toggling Split View (`⌘\`) keeps your first document on its exact page and opens a clean `+` second pane (**Open Tabs**, **This Document Again** on your current page, **Recent Files**, **Open File…**, or drag-and-drop).
-- **Independent pane scroll speeds.** Link scrolling with **Same Distance** or **Keep Pages Aligned**, and set each pane's speed independently from `0.5×` to `2×`.
+### Simpler Split View, Edge Dragging & Duplicate Tabs
+- **Clean Side by Side and Top & Bottom Split View.** Both options sit in the Split View menu and the active Split View toolbar menu stays open while adjusting layout or speeds, with smooth center-divider scrollbars, no extra secondary top bar, and a quiet corner close button.
+- **Edge-drag splitting and duplicate tabs.** Dragging a file or tab to any edge reveals split targets after a configurable **Brief hold**, **Instant**, or **Off** setting (clearing immediately when you drag back onto the canvas), and dragging an already-open file can open another independent tab of that document sharing one guarded writer.
+- **Preserves your reading place and independent pane scroll speeds.** Toggling Split View (`⌘\`) keeps your first document on its exact page, opens a clean `+` second pane (**Open Tabs**, **This Document Again** on your current page, **Recent Files**, **Open File…**, or drag-and-drop), and links scrolling with **Same Distance** or **Keep Pages Aligned** at independent `0.5×` to `2×` per-pane speeds.
 - **Reliable Pages sidebar dragging and drop cards.** Dragging PDFs or tabs onto the Pages sidebar gives steady insertion-line feedback, smooth edge auto-scroll, and exact placement, alongside faster drag animations and **Add to This PDF** / **Open in New Tab** drop cards.
 
-### Sideways `⋯` Menus, Hover Help, Settings & Reading Locks
-- **Consistent sideways submenus and unified Mac Menu Bar.** Every submenu in `⋯` opens sideways to the left across PDF, Markdown, and Photo, paired with one predictable Menu Bar layout (**Page Layout**, **Paper**, **Split View**, **Reading Locks**, and format tools).
-- **Delayed hover help.** Hovering ~700 ms over menu options shows a brief plain-English explanation card without crowding the menu.
-- **Reorganized Settings & Reading Controls.** Settings is grouped into **General · Reading · Appearance · Shortcuts · Assistant · Storage**, adding **Scroll Speed** (`Slow`, `Normal`, `Fast`), **PDF Page Margins** (`Edge to Edge`, `Small`, `Wide`), and per-document **Reading Locks** (`Lock Zoom`, `Lock Horizontal Scroll`, `Lock Vertical Scroll`) with a quick-unlock badge and blocked-gesture notice.
+### Stay-Open Sideways `⋯` Menus, Wide/Fullscreen Toolbar Parity & Reading Locks
+- **Consistent stay-open sideways submenus and unified Mac Menu Bar.** Every submenu in `⋯` opens sideways to the left across PDF, Markdown, and Photo and stays open while toggling settings, paired with one predictable Menu Bar layout (**Page Layout**, **Paper**, **Split View**, **Reading Locks**, and format tools).
+- **Balanced wide and fullscreen toolbars with delayed hover help.** Wide windowed and fullscreen views share one balanced toolbar without blank gaps, reveal full shortened filenames on hover, and show brief ~700 ms plain-English hover help cards on menu options without crowding the menu.
+- **Reorganized Settings & Reading Locks.** Settings is grouped into **General · Reading · Appearance · Shortcuts · Assistant · Storage**, adding **Scroll Speed** (`Slow`, `Normal`, `Fast`), **PDF Page Margins** (`Edge to Edge`, `Small`, `Wide`), and per-document **Reading Locks** (`Lock Zoom`, `Lock Horizontal Scroll`, `Lock Vertical Scroll`) with accurate unlocked/locked icons, a quick-unlock badge, and a blocked-gesture notice.
 
-### Paper Modes, Session Recovery & Markup Favorites
-- **Night and Hearth PDF paper.** Read PDFs in low light without modifying the underlying file, keeping dark chart captions and links legible.
-- **Reopen Closed Tabs & window restoration.** Reopen closed tabs with `⇧⌘T`, optionally restore windows after a clean quit, and save shared toolbar layouts and named markup favorites.
+### Copy Image, Safer Redactions, Paper Modes & Markdown Fixes
+- **Crisp Copy Image and exact-selection Ask Assistant.** Right-clicking a PDF figure copies it cleanly onto white paper as both PNG and 72 DPI TIFF for external apps, and right-click **Ask Assistant** stages a draft in the Assistant panel (or copies it for pasting in external-app mode) using only the highlighted selection, selected area, or clicked word or figure.
+- **Disk-verified redactions and accurate reopened counts.** Applying redactions reads the true mark count even on reopened PDFs with the Notes sidebar closed, blocks edits while the confirmation prompt is open, and waits until the validated redacted PDF is written to disk before showing the completion notice.
+- **Night and Hearth PDF paper, closed-tab recovery & Markdown links.** Read PDFs in low light without modifying the underlying file, reopen closed tabs with `⇧⌘T`, optionally restore windows after a clean quit, save shared toolbar layouts and named markup favorites, and follow percent-encoded relative links (such as `%20`) in Markdown files.
 
 ### Live Pen Drawing, Laser Pointer & Reading Polish
 - **Low-latency pen drawing.** Pen strokes draw smoothly and clip cleanly at the page edge in real time.

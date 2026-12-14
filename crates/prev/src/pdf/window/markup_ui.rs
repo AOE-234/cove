@@ -302,6 +302,41 @@ fn page_face(font: Font) -> Face {
 
 /// The height of the bar over a text box being typed in.
 const TEXT_RUN_BAR_HEIGHT: f32 = 40.0;
+const TEXT_RUN_BAR_MARGIN: f32 = 8.0;
+const TEXT_RUN_BAR_GAP: f32 = 4.0;
+
+/// Exact outer width of `text_run_bar()` so viewport clamping keeps every
+/// color swatch (including the rightmost Red swatch) unclipped.
+fn text_run_bar_width() -> f32 {
+    let swatches = 1 + SWATCHES.len();
+    let items = 3 + swatches;
+    8.0 + 2.0 * 40.0 + 9.0 + swatches as f32 * component::SWATCH_WIDTH + (items - 1) as f32 * 2.0
+}
+
+fn text_run_bar_position(
+    field_x: f32,
+    field_y: f32,
+    field_height: f32,
+    viewport: iced::Size,
+) -> (f32, f32) {
+    let width = text_run_bar_width();
+    let max_x = (viewport.width - width - TEXT_RUN_BAR_MARGIN).max(0.0);
+    let min_x = TEXT_RUN_BAR_MARGIN.min(max_x);
+    let x = field_x.clamp(min_x, max_x);
+    let above = field_y - TEXT_RUN_BAR_HEIGHT - TEXT_RUN_BAR_GAP;
+    let max_y = (viewport.height - TEXT_RUN_BAR_HEIGHT - TEXT_RUN_BAR_MARGIN).max(0.0);
+    let y = if above >= TEXT_RUN_BAR_MARGIN {
+        above.min(max_y)
+    } else {
+        let below = field_y + field_height + TEXT_RUN_BAR_GAP;
+        if below <= max_y {
+            below
+        } else {
+            above.clamp(0.0, max_y)
+        }
+    };
+    (x, y)
+}
 
 /// Bold, italic and colors for the selected text of the box being typed
 /// in; a swatch without a color gives the text back the box's own.
@@ -330,7 +365,7 @@ fn text_run_bar<'a>() -> Element<'a, Message> {
     ]
     .spacing(2)
     .align_y(Center);
-    for (color, _) in SWATCHES.iter().take(8) {
+    for (color, _) in SWATCHES.iter() {
         bar = bar.push(component::swatch(
             Some(to_color(*color)),
             false,
@@ -436,7 +471,7 @@ impl PdfWindow {
                     return Task::none();
                 }
                 // Clicking a tool's options chevron selects the tool and opens
-                // its options popover.
+                // its options popover (Opus Spec §3.1).
                 let target_tool = match item {
                     prev_store::settings::MarkupItem::Pen => Some(Tool::Draw),
                     prev_store::settings::MarkupItem::Eraser => Some(Tool::Eraser),
@@ -568,10 +603,10 @@ impl PdfWindow {
                         #[cfg(target_os = "macos")]
                         {
                             let rx = crate::color_sampler_macos::start_sample();
-                            return Task::perform(
+                            Task::perform(
                                 async move { rx.await.ok().flatten() },
                                 Message::ColorEyedropperPicked,
-                            );
+                            )
                         }
                         #[cfg(not(target_os = "macos"))]
                         {
@@ -626,19 +661,21 @@ impl PdfWindow {
                         self.last_shape = shape;
                     }
                 }
-                // Choosing from a menu closes it, except for styles, which
-                // stay open to try a few.
+                // Only standalone menus close on selection. More owns its flyouts.
                 if matches!(
                     message,
                     EditMessage::SetTool(_) | EditMessage::Delete | EditMessage::PlaceStamp { .. }
-                ) && (!self.page_tools_pinned || !matches!(message, EditMessage::SetTool(_)))
+                ) && self.overflow.is_none()
                 {
                     self.close_overflow();
                     self.menu = None;
                 }
                 self.viewer_update(PdfMessage::Editing(message))
             }
-            Message::NotesLoaded(edits, notes) => {
+            Message::NotesLoaded(generation, edits, notes) => {
+                if generation != self.viewer_generation {
+                    return Task::none();
+                }
                 if !self
                     .viewer()
                     .is_some_and(|viewer| viewer.edits_sent() == edits)
@@ -817,10 +854,10 @@ impl PdfWindow {
                         #[cfg(target_os = "macos")]
                         {
                             let rx = crate::color_sampler_macos::start_sample();
-                            return Task::perform(
+                            Task::perform(
                                 async move { rx.await.ok().flatten() },
                                 Message::ColorEyedropperPicked,
-                            );
+                            )
                         }
                         #[cfg(not(target_os = "macos"))]
                         {
@@ -1089,17 +1126,21 @@ impl PdfWindow {
             return Task::none();
         };
         // Listing every page's annotations can be slow, so only while
-        // something shows them: the notes sidebar, or the markup bar with
-        // its count of redaction marks.
-        if self.sidebar != Some(Sidebar::Notes) && !self.markup_bar {
+        // something shows them: the notes sidebar, the markup bar with
+        // its count of redaction marks, or the Page Tools submenu.
+        if self.sidebar != Some(Sidebar::Notes)
+            && !self.markup_bar
+            && self.menu != Some(Menu::Pages)
+        {
             return Task::none();
         }
         let edits = viewer.edits_sent();
+        let generation = self.viewer_generation;
         let receiver = viewer.handle.all_annotations();
         Task::perform(receiver, move |result| {
             match prev_pdf::worker::flatten(result) {
-                Ok(notes) => Message::NotesLoaded(edits, notes),
-                Err(error) => Message::NotesLoadFailed(error.describe()),
+                Ok(notes) => Message::NotesLoaded(generation, edits, notes),
+                Err(error) => Message::NotesLoadFailed(generation, error.describe()),
             }
         })
     }
@@ -1536,7 +1577,6 @@ impl PdfWindow {
                 Entry::swatches(
                     SWATCHES
                         .iter()
-                        .take(8)
                         .map(|(color, _)| {
                             swatch(
                                 Some(*color),
@@ -1697,37 +1737,9 @@ impl PdfWindow {
                 edit.page,
                 prev_pdf::geometry::Point::new(annotation.rect.x0, annotation.rect.y0),
             )?;
-            let editor = text_editor(&edit.content)
-                .id(self.text_editor_id.clone())
-                .on_action(|action| Message::Edit(EditMessage::TextAction(action)));
             let face = page_face(annotation.style.font);
             let font = face.font;
             let text_color = to_color(annotation.style.text_color);
-            let lines = crate::pdf::rich_editor::Lines::new(&edit.runs, font);
-            let editor = editor
-                .key_binding(|press| {
-                    // Ctrl+B and Ctrl+I style the selection, as in a
-                    // word processor; other keys do what they always do.
-                    let change = match press.key.as_ref() {
-                        iced::keyboard::Key::Character("b") if press.modifiers.command() => {
-                            Some(RunChange::Bold)
-                        }
-                        iced::keyboard::Key::Character("i") if press.modifiers.command() => {
-                            Some(RunChange::Italic)
-                        }
-                        _ => None,
-                    };
-                    match change {
-                        Some(change) => Some(iced::widget::text_editor::Binding::Custom(
-                            Message::Edit(EditMessage::TextRun(change)),
-                        )),
-                        None => iced::widget::text_editor::Binding::from_key_press(press),
-                    }
-                })
-                .highlight_with::<crate::pdf::rich_editor::RunHighlighter>(
-                    lines,
-                    crate::pdf::rich_editor::format,
-                );
             // The editor's text sits where the page draws it: inside
             // twice the border, as MuPDF insets it, with its lines 1.2
             // sizes apart and its first baseline where MuPDF's falls.
@@ -1748,38 +1760,81 @@ impl PdfWindow {
                 MUPDF_PLAIN_BASELINE
             };
             let drop = (page_baseline - face.ascent) * size;
-            let field = container(
-                editor
-                    .font(font)
-                    .size(size)
-                    .line_height(iced::widget::text::LineHeight::Relative(LINE_HEIGHT))
-                    .padding(EDITOR_PAD)
-                    .height(Length::Shrink)
-                    .style(move |theme: &Theme, _status| {
-                        let scheme = Scheme::of(theme);
-                        iced::widget::text_editor::Style {
-                            background: Color::WHITE.into(),
-                            border: iced::Border {
-                                color: scheme.primary,
-                                width: 2.0,
-                                radius: 2.0.into(),
-                            },
-                            placeholder: scheme.outline,
-                            value: text_color,
-                            selection: crate::ui::faded(scheme.primary, 0.3),
-                        }
-                    }),
-            )
-            .width((annotation.rect.width() * scale - 2.0 * inset).max(0.0) + 2.0 * EDITOR_PAD);
-            // The style bar sits above the box, which stays in place.
-            let position = (
+            let field_width =
+                (annotation.rect.width() * scale - 2.0 * inset).max(0.0) + 2.0 * EDITOR_PAD;
+            let field_height =
+                (annotation.rect.height() * scale).max(size * LINE_HEIGHT + 2.0 * EDITOR_PAD);
+            let field_pos = (
                 origin.0 + inset - EDITOR_PAD,
-                origin.1 + inset - EDITOR_PAD + drop - TEXT_RUN_BAR_HEIGHT - 4.0,
+                origin.1 + inset - EDITOR_PAD + drop,
             );
-            return Some(placed(
-                column![text_run_bar(), field].spacing(4).into(),
-                position,
-            ));
+            let editor_id = self.text_editor_id.clone();
+            return Some(
+                responsive(move |viewport| {
+                    let lines = crate::pdf::rich_editor::Lines::new(&edit.runs, font);
+                    let editor = text_editor(&edit.content)
+                        .id(editor_id.clone())
+                        .on_action(|action| Message::Edit(EditMessage::TextAction(action)))
+                        .key_binding(|press| {
+                            // Ctrl+B and Ctrl+I style the selection, as in a
+                            // word processor; other keys do what they always do.
+                            let change = match press.key.as_ref() {
+                                iced::keyboard::Key::Character("b")
+                                    if press.modifiers.command() =>
+                                {
+                                    Some(RunChange::Bold)
+                                }
+                                iced::keyboard::Key::Character("i")
+                                    if press.modifiers.command() =>
+                                {
+                                    Some(RunChange::Italic)
+                                }
+                                _ => None,
+                            };
+                            match change {
+                                Some(change) => Some(iced::widget::text_editor::Binding::Custom(
+                                    Message::Edit(EditMessage::TextRun(change)),
+                                )),
+                                None => iced::widget::text_editor::Binding::from_key_press(press),
+                            }
+                        })
+                        .highlight_with::<crate::pdf::rich_editor::RunHighlighter>(
+                            lines,
+                            crate::pdf::rich_editor::format,
+                        );
+                    let field = container(
+                        editor
+                            .font(font)
+                            .size(size)
+                            .line_height(iced::widget::text::LineHeight::Relative(LINE_HEIGHT))
+                            .padding(EDITOR_PAD)
+                            .height(Length::Shrink)
+                            .style(move |theme: &Theme, _status| {
+                                let scheme = Scheme::of(theme);
+                                iced::widget::text_editor::Style {
+                                    background: Color::WHITE.into(),
+                                    border: iced::Border {
+                                        color: scheme.primary,
+                                        width: 2.0,
+                                        radius: 2.0.into(),
+                                    },
+                                    placeholder: scheme.outline,
+                                    value: text_color,
+                                    selection: crate::ui::faded(scheme.primary, 0.3),
+                                }
+                            }),
+                    )
+                    .width(field_width);
+                    let bar_pos =
+                        text_run_bar_position(field_pos.0, field_pos.1, field_height, viewport);
+                    stack![
+                        placed(field.into(), field_pos),
+                        placed(text_run_bar(), bar_pos),
+                    ]
+                    .into()
+                })
+                .into(),
+            );
         }
         if let Some(edit) = &viewer.edit.field {
             let field = &edit.field;
@@ -2833,7 +2888,7 @@ pub(super) fn note_entry<'a>(
                     })
                     .into()
             });
-            ui::popover::popover(dot_btn, strip_content, Message::CloseNoteColorStrip).into()
+            ui::popover::popover(dot_btn, strip_content, Message::CloseNoteColorStrip)
         }
     } else {
         icon::icon(glyph, 16)
@@ -2853,10 +2908,21 @@ pub(super) fn note_entry<'a>(
             .wrapping(text::Wrapping::WordOrGlyph)
             .into()
     } else {
-        responsive(move |size| note_snippet(&annotation.contents, size.width, titled))
-            .width(Fill)
-            .height(Length::Shrink)
+        responsive(move |size| {
+            iced::widget::lazy(
+                (
+                    &annotation.contents,
+                    size.width.to_bits(),
+                    titled,
+                    crate::fl!("reading-note-more"),
+                ),
+                move |_| note_snippet(&annotation.contents, size.width, titled),
+            )
             .into()
+        })
+        .width(Fill)
+        .height(Length::Shrink)
+        .into()
     };
     let body: Element<'_, Message> = if titled {
         column![
@@ -3038,15 +3104,9 @@ fn note_width(s: &str) -> f32 {
 
 fn cut_to_width(s: &str, width: f32, measure: impl Fn(&str) -> f32) -> &str {
     use unicode_segmentation::UnicodeSegmentation;
-    let mut end = 0;
-    for (offset, cluster) in s.grapheme_indices(true) {
-        let next = offset + cluster.len();
-        if measure(&s[..next]) > width {
-            break;
-        }
-        end = next;
-    }
-    &s[..end]
+    let ends: Vec<_> = s.grapheme_indices(true).map(|(i, g)| i + g.len()).collect();
+    let count = ends.partition_point(|&end| measure(&s[..end]) <= width);
+    &s[..count.checked_sub(1).map_or(0, |i| ends[i])]
 }
 
 fn collapsed_note(
@@ -3271,5 +3331,28 @@ mod note_card_tests {
         let (long, overflow) = collapsed_note(&"ñ".repeat(100), width, chip, false);
         assert!(overflow);
         assert_eq!(long[0].chars().count() % 2, 0);
+    }
+
+    #[test]
+    fn text_run_bar_stays_inside_right_and_top_viewport_edges() {
+        let viewport = iced::Size::new(900.0, 700.0);
+        let width = text_run_bar_width();
+        let (x, y) = text_run_bar_position(720.0, 560.0, 32.0, viewport);
+        assert!(x >= TEXT_RUN_BAR_MARGIN);
+        assert!(
+            x + width <= viewport.width - TEXT_RUN_BAR_MARGIN + 0.01,
+            "bar right edge {} exceeds viewport {}",
+            x + width,
+            viewport.width
+        );
+        assert!(y < 560.0);
+
+        let (top_x, top_y) = text_run_bar_position(120.0, 12.0, 32.0, viewport);
+        assert_eq!(top_x, 120.0);
+        assert!(
+            top_y >= 12.0 + 32.0,
+            "bar near top edge should flip below the field, got {top_y}"
+        );
+        assert!(top_y + TEXT_RUN_BAR_HEIGHT <= viewport.height);
     }
 }

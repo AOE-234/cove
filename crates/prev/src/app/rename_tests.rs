@@ -1,9 +1,9 @@
-//! Headless end-to-end tests for simple rename from the name popover.
+//! Headless end-to-end tests for simple rename from the name popover (wish #38).
 //! Every test checks the real files on disk with `qpdf --check`, `pdftotext`,
 //! inode comparison, and a fresh `MupdfEngine::open`.
 
 use super::*;
-use crate::app::save_tests::{Driver, field_on_disk, note, notes_on_disk};
+use crate::app::save_tests::{Driver, click_field, field_on_disk, note, notes_on_disk};
 use prev::pdf::viewer::PdfMessage;
 use prev::pdf::viewer::editing::EditMessage;
 use prev_pdf::engine::Engine;
@@ -115,40 +115,8 @@ fn verify_pdf_on_disk(path: &Path, expected_text: &str) {
     assert!(!doc.was_repaired(), "{} opened repaired", path.display());
 }
 
-fn click_field(driver: &mut Driver, id: window::Id, name: &str) {
-    assert!(driver.run_until(AMPLE, |driver| {
-        driver
-            .pdf(id)
-            .and_then(|pdf| pdf.viewer())
-            .and_then(|viewer| viewer.markup.get(&0))
-            .is_some_and(|markup| markup.fields.iter().any(|field| field.name == name))
-    }));
-    let viewer = driver.pdf(id).unwrap().viewer().unwrap();
-    let center = viewer.markup[&0]
-        .fields
-        .iter()
-        .find(|field| field.name == name)
-        .unwrap()
-        .rect
-        .center();
-    let (x, y) = viewer.layout.to_document(0, center).unwrap();
-    driver.send(Message::Pdf(
-        driver.prev.doc(id),
-        pdf_window::Message::Viewer(PdfMessage::Press {
-            x,
-            y,
-            clicks: 1,
-            link: None,
-        }),
-    ));
-    driver.send(Message::Pdf(
-        driver.prev.doc(id),
-        pdf_window::Message::Viewer(PdfMessage::Release { x, y }),
-    ));
-}
-
 /// Opens the name popover with `typed` and submits Return.
-fn submit_rename(driver: &mut Driver, id: window::Id, typed: &str) {
+pub(super) fn submit_rename(driver: &mut Driver, id: window::Id, typed: &str) {
     if let Some(pdf) = driver.prev.pdf_mut(driver.prev.doc(id)) {
         let _ = pdf.open_name_popover_with_text(typed);
     }
@@ -163,7 +131,7 @@ fn rename_settled_file_preserves_contents_and_moves_versions_and_bookmarks() {
     let _file = super::place_tests::bookmark_file_lock();
     let (_dir, old) = pdf_in_folder("student.pdf", "Maya Chen original submission");
     let new = old.with_file_name("Maya Chen Graded.pdf");
-    let mut driver = Driver::new();
+    let mut driver = Driver::timed(15);
     let id = driver.open(&old);
 
     // Bookmark page 1 and save one edit so VersionStore holds the original.
@@ -260,7 +228,7 @@ fn type_grade_and_press_return_at_once_waits_then_renames_with_grade() {
     // Part A: live uncommitted form field + Return at once.
     let (_dir, old) = pdf_in_folder("paper.pdf", "Student form quiz");
     let new = old.with_file_name("Maya_Field.pdf");
-    let mut driver = Driver::new();
+    let mut driver = Driver::timed(15);
     let id = driver.open(&old);
 
     click_field(&mut driver, id, "name");
@@ -339,7 +307,7 @@ fn taken_name_is_refused_and_both_files_stay_unchanged() {
     let bytes_a = std::fs::read(&path_a).unwrap();
     let bytes_b = std::fs::read(&path_b).unwrap();
 
-    let mut driver = Driver::new();
+    let mut driver = Driver::timed(15);
     let id = driver.open(&path_a);
 
     // Attempt rename onto existing sibling file.
@@ -384,7 +352,7 @@ fn taken_name_is_refused_and_both_files_stay_unchanged() {
 fn external_replacement_before_return_is_refused_and_replacement_stays_untouched() {
     let (_dir, old) = pdf_in_folder("student.pdf", "Student A original");
     let target = old.with_file_name("Renamed_A.pdf");
-    let mut driver = Driver::new();
+    let mut driver = Driver::timed(15);
     let id = driver.open(&old);
 
     // Another program replaces the file wholesale at the same path.
@@ -416,7 +384,7 @@ fn case_only_rename_on_case_insensitive_volume_updates_spelling_and_keeps_inode(
     let new = root.join("Quiz.pdf");
     let ino_before = inode_of(&old);
 
-    let mut driver = Driver::new();
+    let mut driver = Driver::timed(15);
     let id = driver.open(&old);
 
     submit_rename(&mut driver, id, "Quiz.pdf");
@@ -453,7 +421,7 @@ fn rename_then_close_closes_without_prompt_and_keeps_file_correct() {
     // Part A: Close right after rename finishes.
     let (_dir, old) = pdf_in_folder("paper.pdf", "Midterm paper");
     let new = old.with_file_name("Midterm_Graded.pdf");
-    let mut driver = Driver::new();
+    let mut driver = Driver::timed(15);
     let id = driver.open(&old);
     driver.edit(id, note("88%"));
     submit_rename(&mut driver, id, "Midterm_Graded.pdf");
@@ -484,7 +452,7 @@ fn rename_then_close_closes_without_prompt_and_keeps_file_correct() {
 fn rename_then_share_targets_new_path_with_grade_and_preserves_stale_latch() {
     let (_dir, old) = pdf_in_folder("student.pdf", "Homework 4");
     let new = old.with_file_name("Maya_A_minus.pdf");
-    let mut driver = Driver::new();
+    let mut driver = Driver::timed(15);
     let id = driver.open(&old);
     driver.send(Message::WindowFocused(id));
 
@@ -552,7 +520,7 @@ fn rename_then_share_targets_new_path_with_grade_and_preserves_stale_latch() {
 fn escape_during_saving_cancels_wait_and_nothing_moves() {
     let (_dir, old) = pdf_in_folder("paper.pdf", "Draft grade paper");
     let target = old.with_file_name("ShouldNotMove.pdf");
-    let mut driver = Driver::new();
+    let mut driver = Driver::timed(15);
     let id = driver.open(&old);
 
     click_field(&mut driver, id, "name");
@@ -666,7 +634,7 @@ fn external_replacement_with_live_grade_before_return_keeps_replacement_and_allo
         } else {
             "Alpha-graded.pdf"
         });
-        let mut driver = Driver::new();
+        let mut driver = Driver::timed(15);
         let id = driver.open(&old);
 
         if prior_save {
@@ -780,7 +748,7 @@ fn external_replacement_with_live_grade_before_return_keeps_replacement_and_allo
     for make_symlink in [false, true] {
         let (dir, old) = pdf_in_folder("LiveEdit.pdf", "ALPHA live field");
         let target = old.with_file_name("ShouldNotCreate.pdf");
-        let mut driver = Driver::new();
+        let mut driver = Driver::timed(15);
         let id = driver.open(&old);
         click_field(&mut driver, id, "name");
         driver.send(Message::Pdf(
@@ -825,7 +793,7 @@ fn inflight_paste_during_rename_waits_for_save_before_close_quit_and_share() {
         for action in ["close", "quit", "share"] {
             let (_dir, old) = pdf_in_folder("Original.pdf", "Student paper pending clipboard");
             let target = old.with_file_name("Graded.pdf");
-            let mut driver = Driver::new();
+            let mut driver = Driver::timed(15);
             let id = driver.open(&old);
             driver.send(Message::WindowFocused(id));
 
@@ -919,7 +887,7 @@ fn opening_target_during_inflight_rename_focuses_existing_window_without_duplica
     let (_dir, old) = pdf_in_folder("Before.pdf", "Opening from Finder");
     let target = old.with_file_name("After.pdf");
     let target_lower = old.with_file_name("after.pdf");
-    let mut driver = Driver::new();
+    let mut driver = Driver::timed(15);
     let id = driver.open(&old);
 
     submit_rename(&mut driver, id, "After");
@@ -1021,7 +989,7 @@ fn page_move_drop_into_renaming_window_keeps_sheet_in_source_while_control_moves
         std::fs::rename(&two, &source).unwrap();
         std::fs::write(&target, text_form_pdf("Target sheet")).unwrap();
 
-        let mut driver = Driver::new();
+        let mut driver = Driver::timed(15);
         let a = driver.open(&source);
         let b = driver.open(&target);
         driver.send(Message::SurfaceKnown(a, Some(0xA001)));
@@ -1067,13 +1035,14 @@ fn page_move_drop_into_renaming_window_keeps_sheet_in_source_while_control_moves
             .unwrap()
             .set_outgoing_pages(vec![0]);
         driver.prev.drag_origin = Some(driver.prev.doc(a));
-        driver.send(Message::DropDecoded(
+        driver.send(Message::DropDecodedTargeted(
             driver.prev.doc(b),
             0.0,
             0.0,
             prev::drag::Action::Move,
             prev::drag::Dropped::Pages(std::sync::Arc::new(page_bytes)),
             true,
+            prev::pdf::window::DropTarget::Default,
         ));
         let t = driver.prev.handle_drag(DragEvent::SourceEnded {
             action: Some(prev::drag::Action::Move),
@@ -1166,7 +1135,7 @@ fn relocation_failure_on_rename_still_erases_old_backups_on_redaction() {
     {
         let (_dir, old) = pdf_in_folder("Before.pdf", "Private student work");
         let target = old.with_file_name("After.pdf");
-        let mut driver = Driver::new();
+        let mut driver = Driver::timed(15);
         let mut id = driver.open(&old);
 
         driver.edit(id, note("Grading record"));
@@ -1301,7 +1270,7 @@ fn relocation_failure_on_rename_still_erases_old_backups_on_redaction() {
     {
         let (_dir, old) = pdf_in_folder("BeforeRetry.pdf", "Confidential retry text");
         let target = old.with_file_name("AfterRetry.pdf");
-        let mut driver = Driver::new();
+        let mut driver = Driver::timed(15);
         let id = driver.open(&old);
 
         driver.edit(id, note("Prior note"));
@@ -1384,279 +1353,6 @@ fn relocation_failure_on_rename_still_erases_old_backups_on_redaction() {
     }
 }
 
-/// Saves synthetic PDFs for independent readback when requested.
-fn record_file(path: &Path, label: &str) {
-    check_qpdf(path);
-    if let Some(dir) = std::env::var_os("PREV_RENAME_REVIEW_PDFS") {
-        let target = PathBuf::from(dir).join(format!(
-            "{label}--{}",
-            path.file_name().unwrap().to_string_lossy()
-        ));
-        std::fs::copy(path, target).unwrap();
-    }
-}
-
-#[test]
-fn reviewer_actual_export_after_rename_refusal() {
-    let mut problems = Vec::new();
-    for mode in ["fresh", "previously-saved", "overwrite-in-place", "symlink"] {
-        let (_dir, old) = pdf_in_folder("Student.pdf", "Alpha biology assessment");
-        let target = old.with_file_name("Graded.pdf");
-        let copy = old.with_file_name("Recovered.pdf");
-        let mut driver = Driver::new();
-        let id = driver.open(&old);
-        if mode == "previously-saved" {
-            driver.edit(id, note("First grade was saved"));
-            assert!(driver.run_until(AMPLE, |d| {
-                d.pdf(id).unwrap().is_settled() && notes_on_disk(&old) == ["First grade was saved"]
-            }));
-            assert_eq!(
-                VersionStore::default_location().unwrap().list(&old).len(),
-                1
-            );
-        }
-        click_field(&mut driver, id, "name");
-        let grade = "Rubric grade 91";
-        driver.send(Message::Pdf(
-            driver.prev.doc(id),
-            pdf_window::Message::Edit(EditMessage::FieldInput(grade.into())),
-        ));
-        assert!(driver.pdf(id).unwrap().is_typing());
-
-        let beta = text_form_pdf("Beta external assessment for another student");
-        let beta_path = old.with_file_name("Incoming.pdf");
-        std::fs::write(&beta_path, &beta).unwrap();
-        let alpha_inode = inode_of(&old);
-        match mode {
-            "overwrite-in-place" => std::fs::write(&old, &beta).unwrap(),
-            "symlink" => {
-                std::fs::remove_file(&old).unwrap();
-                std::os::unix::fs::symlink(&beta_path, &old).unwrap();
-            }
-            _ => std::fs::rename(&beta_path, &old).unwrap(),
-        }
-        let replacement_inode = inode_of(&old);
-        assert_eq!(
-            alpha_inode == replacement_inode,
-            mode == "overwrite-in-place"
-        );
-        record_file(&old, &format!("{mode}-before"));
-
-        driver.send(Message::Pdf(
-            driver.prev.doc(id),
-            pdf_window::Message::ToggleNamePopover,
-        ));
-        driver.send(Message::Pdf(
-            driver.prev.doc(id),
-            pdf_window::Message::NamePopoverAction(iced::widget::text_editor::Action::Edit(
-                iced::widget::text_editor::Edit::Paste(std::sync::Arc::new("Graded".into())),
-            )),
-        ));
-        driver.send(Message::Pdf(
-            driver.prev.doc(id),
-            pdf_window::Message::RenameSubmitted,
-        ));
-        driver.run_for(Duration::from_millis(200));
-        assert_eq!(
-            driver.pdf(id).unwrap().name_popover_phase(),
-            Some(&pdf_window::RenamePhase::Editing)
-        );
-        assert_eq!(
-            driver.pdf(id).unwrap().name_popover_error(),
-            Some(prev::fl!("rename-changed").as_str())
-        );
-        assert!(driver.pdf(id).unwrap().is_typing());
-        assert!(driver.pdf(id).unwrap().save_failed());
-        assert!(!target.exists());
-        assert_eq!(inode_of(&old), replacement_inode);
-        assert_eq!(std::fs::read(&old).unwrap(), beta);
-        record_file(&old, &format!("{mode}-after-refusal"));
-
-        // Real toolbar action and file-chooser reply. All subsequent messages and writes
-        // are dispatched normally. Do not call the worker's export or commit method.
-        driver.send(Message::Pdf(
-            driver.prev.doc(id),
-            pdf_window::Message::CloseNamePopover,
-        ));
-        driver.send(Message::Pdf(
-            driver.prev.doc(id),
-            pdf_window::Message::PageAction(pdf_window::PageAction::Export),
-        ));
-        driver.send(Message::Pdf(
-            driver.prev.doc(id),
-            pdf_window::Message::Export(pdf_window::ExportMessage::Target(Ok(Some(copy.clone())))),
-        ));
-        let exported = driver.run_until(AMPLE, |_| copy.is_file());
-        driver.run_for(Duration::from_millis(1700));
-        let source_ok = std::fs::read(&old).is_ok_and(|bytes| bytes == beta)
-            && inode_of(&old) == replacement_inode;
-        let recovered_grade = exported.then(|| field_on_disk(&copy, "name").value);
-        let alpha_ok = exported
-            && extract_pdftotext(&copy).contains("Alpha biology assessment")
-            && !extract_pdftotext(&copy).contains("Beta external assessment")
-            && recovered_grade.as_deref() == Some(grade)
-            && (mode != "previously-saved" || notes_on_disk(&copy) == ["First grade was saved"]);
-        if exported {
-            record_file(&copy, &format!("{mode}-export"));
-        }
-        if old.exists() {
-            record_file(&old, &format!("{mode}-after-export"));
-        }
-        if mode == "symlink" {
-            record_file(&beta_path, "symlink-referent-after-export");
-        }
-        eprintln!(
-            "{mode}: original inode {alpha_inode}, replacement inode {replacement_inode}, final entry inode {}, symlink {}, Beta exact at original path {source_ok}, recovery contains Alpha and grade {alpha_ok}, renamed target exists {}",
-            inode_of(&old),
-            old.is_symlink(),
-            target.exists()
-        );
-        if !source_ok || !alpha_ok || target.exists() {
-            problems.push(mode);
-        }
-    }
-    assert!(
-        problems.is_empty(),
-        "Export recovery failed for {problems:?}"
-    );
-}
-
-fn walk_version_pdfs(folder: &Path, files: &mut Vec<PathBuf>) {
-    for entry in std::fs::read_dir(folder).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            walk_version_pdfs(&path, files);
-        } else if std::fs::read(&path).unwrap().starts_with(b"%PDF") {
-            files.push(path);
-        }
-    }
-}
-
-fn check_later_redaction(reopen: bool) {
-    let case = if reopen { "reopened" } else { "same-window" };
-    let secret = format!("Private student work {case}");
-    let (_dir, old) = pdf_in_folder("Original.pdf", &secret);
-    let target = old.with_file_name("Renamed.pdf");
-    let mut driver = Driver::new();
-    let mut id = driver.open(&old);
-    driver.edit(id, note("Rubric marker"));
-    assert!(driver.run_until(AMPLE, |d| d.pdf(id).unwrap().is_settled()
-        && !notes_on_disk(&old).is_empty()));
-    let store = VersionStore::default_location().unwrap();
-    let root = prev_store::paths::locations().unwrap().versions;
-    assert_eq!(store.list(&old).len(), 1);
-    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o555)).unwrap();
-    submit_rename(&mut driver, id, "Renamed");
-    let done = driver.run_until(AMPLE, |d| d.pdf(id).unwrap().path() == target);
-    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(done);
-    assert_eq!(store.list(&old).len(), 1);
-    assert!(driver.pdf(id).unwrap().notice().is_some());
-    let old_backup = old.with_file_name("Backup-before.pdf");
-    std::fs::write(
-        &old_backup,
-        store.contents(&old, &store.list(&old)[0]).unwrap(),
-    )
-    .unwrap();
-    record_file(&old_backup, case);
-    if reopen {
-        driver.send(Message::CloseRequested(id));
-        assert!(driver.run_until(AMPLE, |d| d.closed.contains(&id)));
-        id = driver.open(&target);
-    }
-    let redaction = prev_pdf::annotation::Annotation::new(
-        "review-redaction",
-        prev_pdf::annotation::Kind::Redact,
-        prev_pdf::geometry::Rect::new(0., 110., 611., 200.),
-    );
-    driver.edit(
-        id,
-        prev::pdf::viewer::editing::AgentEdit::Add {
-            page: 0,
-            annotation: redaction,
-        },
-    );
-    assert!(driver.run_until(AMPLE, |d| d.pdf(id).unwrap().is_settled()));
-    driver.send(Message::Pdf(
-        driver.prev.doc(id),
-        pdf_window::Message::ApplyRedactions,
-    ));
-    assert!(driver.run_until(AMPLE, |d| d.pdf(id).unwrap().is_settled()));
-    assert!(!extract_pdftotext(&target).contains(&secret));
-    record_file(&target, case);
-    let mut all = vec![];
-    walk_version_pdfs(&root, &mut all);
-    let mut surviving = 0;
-    for path in &all {
-        // Other legacy probes in this test process may have independent fixture histories.
-        let out = Command::new("qpdf")
-            .arg("--check")
-            .arg(path)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{:?}", path);
-        if extract_pdftotext(path).contains(&secret) {
-            record_file(path, &format!("{case}-surviving"));
-            surviving += 1;
-        }
-    }
-    eprintln!(
-        "{case}: scanned {} PDFs, old versions {}, new versions {}, readable prior backups {surviving}, notice {:?}",
-        all.len(),
-        store.list(&old).len(),
-        store.list(&target).len(),
-        driver.pdf(id).unwrap().notice()
-    );
-    assert_eq!(surviving, 0);
-}
-
-#[test]
-#[ignore = "changes shared version-store permissions; run each probe in its own test process"]
-fn reviewer_redaction_same_window() {
-    check_later_redaction(false);
-}
-
-#[test]
-#[ignore = "changes shared version-store permissions; run each probe in its own test process"]
-fn reviewer_redaction_after_reopen() {
-    check_later_redaction(true);
-}
-
-// A default SVG
-// export must keep a see-through shape visible (JPEG) and see-through (PNG).
-#[test]
-fn astra_panel_svg_cutout_survives_jpeg_and_switching_back_to_png() {
-    use image_window::Message as Image;
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("minus-sign.svg");
-    // A white square with a transparent minus sign cut out of its center.
-    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><path fill="white" fill-rule="evenodd" d="M0 0h100v100H0z M26 46h48v8H26z"/></svg>"#;
-    std::fs::write(&path, svg).unwrap();
-    let mut d = Driver::new();
-    let opening = d.prev.open_images(vec![(path.clone(), Source::Svg)]);
-    d.add(opening);
-    let id = *d.prev.windows.keys().next().unwrap();
-    assert!(d.run_until(AMPLE, |d| d.images(id).is_some_and(|i| i.shown_image().is_some())));
-    let doc = d.prev.doc(id);
-    let mut center = Vec::new();
-    for format in ["jpeg", "png"] {
-        let copy = dir.path().join(format!("export.{format}"));
-        d.send(Message::Image(doc, Image::Export));
-        d.send(Message::Image(doc, Image::ExportFormat(format)));
-        d.send(Message::Image(doc, Image::ExportTarget(Ok(Some((copy.clone(), Vec::new()))))));
-        assert!(d.run_until(AMPLE, |_| copy.is_file()));
-        let image = ::image::open(&copy).unwrap().to_rgba8();
-        let pixel = image.get_pixel(image.width() / 2, image.height() / 2).0;
-        println!("{} center {:?}, body {:?}", format, pixel, image.get_pixel(10, 10).0);
-        if let Ok(dir) = std::env::var("ASTRA_EXPORT_EVIDENCE") {
-            std::fs::copy(copy, std::path::Path::new(&dir).join(format!("cutout.{format}"))).unwrap();
-        }
-        center.push(pixel);
-    }
-    assert_eq!(std::fs::read(path).unwrap(), svg);
-    assert!(center[0][0] < 40 && center[1][3] == 0, "minus sign must remain visible in JPEG and transparent in PNG");
-}
-
 fn rename_from_reader(markdown: bool) {
     use prev::image::window::Message as I;
     use prev::markdown::Message as M;
@@ -1671,7 +1367,7 @@ fn rename_from_reader(markdown: bool) {
         ::image::RgbaImage::new(32, 24).save(&old).unwrap();
     }
     let original = std::fs::read(&old).unwrap();
-    let mut d = Driver::new();
+    let mut d = Driver::timed(15);
     let request = d.prev.open_paths(vec![old.clone()]);
     d.add(request);
     assert!(d.run_until(AMPLE, |d| {

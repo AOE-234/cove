@@ -169,6 +169,63 @@ pub fn copy_image(bitmap: &Bitmap) -> Result<(), String> {
         .ok_or_else(|| crate::fl!("app-copy-failed"))
 }
 
+#[cfg(target_os = "macos")]
+#[derive(Clone, Debug)]
+pub struct FigureData {
+    png: std::sync::Arc<[u8]>,
+    tiff: std::sync::Arc<[u8]>,
+}
+
+#[cfg(target_os = "macos")]
+impl FigureData {
+    pub fn into_png(self) -> std::sync::Arc<[u8]> {
+        self.png
+    }
+
+    pub fn encode(mut bitmap: Bitmap) -> Result<Self, String> {
+        // Bitmap is straight RGBA. Use the same opaque paper for both Mac
+        // representations so ink stays legible against a dark chat window.
+        for pixel in bitmap.pixels.as_chunks_mut::<4>().0 {
+            let a = u32::from(pixel[3]);
+            if a != 255 {
+                for color in &mut pixel[..3] {
+                    *color = ((u32::from(*color) * a + 255 * (255 - a) + 127) / 255) as u8;
+                }
+                pixel[3] = 255;
+            }
+        }
+        let png = png_bytes(&bitmap)?.into();
+        let expected = usize::try_from(bitmap.width)
+            .ok()
+            .and_then(|w| usize::try_from(bitmap.height).ok().and_then(|h| w.checked_mul(h)))
+            .and_then(|px| px.checked_mul(4));
+        if expected != Some(bitmap.pixels.len()) {
+            return Err(crate::fl!("app-copy-no-pixels"));
+        }
+        let mut tiff = std::io::Cursor::new(Vec::new());
+        {
+            use tiff::encoder::{Compression, Rational, TiffEncoder, colortype};
+            use tiff::tags::ResolutionUnit;
+            let mut encoder = TiffEncoder::new(&mut tiff)
+                .map_err(|e| e.to_string())?
+                .with_compression(Compression::Lzw);
+            let mut image = encoder
+                .new_image::<colortype::RGBA8>(bitmap.width, bitmap.height)
+                .map_err(|e| e.to_string())?;
+            // Standard 72 DPI keeps AppKit NSImage logical points 1:1 with
+            // pixels instead of the image crate's 1 DPI (72× inflated) default.
+            image.resolution(ResolutionUnit::Inch, Rational { n: 72, d: 1 });
+            image
+                .write_data(&bitmap.pixels)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(Self {
+            png,
+            tiff: tiff.into_inner().into(),
+        })
+    }
+}
+
 /// Copies `bitmap` as a PNG image and, where supported, also writes `path` as
 /// a file URL so Finder and file receivers can paste the file itself.
 #[cfg(not(target_os = "macos"))]
@@ -177,7 +234,12 @@ pub fn copy_image_file(_path: Option<&std::path::Path>, bitmap: &Bitmap) -> Resu
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{can_paste_markup, copy_image, copy_image_file, mark_pages, read};
+pub use mac::{
+    can_paste_markup, copy_ask, copy_figure, copy_image, copy_image_file, mark_pages, read,
+};
+
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) use mac::test_board;
 
 /// The macOS general pasteboard, its types named for `choose`: prev's
 /// page marker, images, a copied file's URL and UTF-8 text.
@@ -208,8 +270,32 @@ mod mac {
         ("public.utf8-plain-text", "text/plain;charset=utf-8"),
     ];
 
+    #[cfg(not(test))]
     fn board() -> Retained<NSPasteboard> {
         NSPasteboard::generalPasteboard()
+    }
+
+    // Exercise actual NSPasteboard writes and reads, without touching the
+    // user's clipboard or sharing a board across parallel test readers.
+    #[cfg(test)]
+    pub(crate) fn test_board() -> Retained<NSPasteboard> {
+        struct PrivateBoard(Retained<NSPasteboard>);
+        impl Drop for PrivateBoard {
+            fn drop(&mut self) {
+                // SAFETY: only this test owns the unique named board.
+                // AppKit declares releaseGlobally as a no-argument void method.
+                unsafe { let _: () = objc2::msg_send![&*self.0, releaseGlobally]; }
+            }
+        }
+        thread_local! {
+            static BOARD: PrivateBoard = PrivateBoard(NSPasteboard::pasteboardWithUniqueName());
+        }
+        BOARD.with(|board| board.0.clone())
+    }
+
+    #[cfg(test)]
+    fn board() -> Retained<NSPasteboard> {
+        test_board()
     }
 
     fn pasteboard_type(name: &str) -> Option<&'static str> {
@@ -258,6 +344,49 @@ mod mac {
         board.clearContents();
         let kind = NSString::from_str(pasteboard_type(PAGES_TYPE).unwrap_or_default());
         board.setString_forType(&NSString::from_str("pages"), &kind);
+    }
+
+    pub(super) fn figure_item(
+        data: &super::FigureData,
+    ) -> Result<Retained<NSPasteboardItem>, String> {
+        let item = NSPasteboardItem::new();
+        for (kind, bytes) in [("public.png", &data.png), ("public.tiff", &data.tiff)] {
+            if !item.setData_forType(&NSData::with_bytes(bytes), &NSString::from_str(kind)) {
+                return Err(crate::fl!("app-copy-failed"));
+            }
+        }
+        Ok(item)
+    }
+
+    pub(super) fn ask_item(draft: &crate::ask::Draft) -> Result<Retained<NSPasteboardItem>, String> {
+        if let Some(image) = &draft.image {
+            return figure_item(image);
+        }
+        let item = NSPasteboardItem::new();
+        if !item.setString_forType(
+            &NSString::from_str(&draft.text),
+            &NSString::from_str("public.utf8-plain-text"),
+        ) {
+            return Err(crate::fl!("app-copy-failed"));
+        }
+        Ok(item)
+    }
+
+    pub fn copy_ask(draft: &crate::ask::Draft) -> Result<(), String> {
+        write_item(&board(), ask_item(draft)?)
+    }
+
+    pub fn copy_figure(data: &super::FigureData) -> Result<(), String> {
+        write_item(&board(), figure_item(data)?)
+    }
+
+    pub(super) fn write_item(board: &NSPasteboard, item: Retained<NSPasteboardItem>) -> Result<(), String> {
+        let objects = NSArray::from_slice(&[ProtocolObject::from_ref(&*item)]);
+        board.clearContents();
+        board
+            .writeObjects(&objects)
+            .then_some(())
+            .ok_or_else(|| crate::fl!("app-copy-failed"))
     }
 
     pub(super) fn image_pasteboard_item(
@@ -467,6 +596,69 @@ mod tests {
         bytes
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn figure_and_external_ask_decode_on_the_macos_pasteboard_with_white_paper() {
+        use objc2_app_kit::NSBitmapImageRep;
+        use objc2_foundation::NSString;
+        let figure = FigureData::encode(Bitmap {
+            width: 3, height: 1, pixels: vec![0,0,0,255, 0,0,0,128, 0,0,0,0],
+        }).unwrap();
+        let board = test_board();
+        for ask in [false,true] {
+            if ask {
+                copy_ask(&crate::ask::Draft {text: "[Figure]".into(), image: Some(figure.clone())}).unwrap();
+            } else {
+                copy_figure(&figure).unwrap();
+            }
+            assert!(board.dataForType(&NSString::from_str("public.utf8-plain-text")).is_none());
+            for kind in ["public.png","public.tiff"] {
+                let bytes = board.dataForType(&NSString::from_str(kind)).unwrap();
+                let rep = NSBitmapImageRep::imageRepWithData(&bytes).expect("AppKit decodes this representation");
+                assert_eq!((rep.pixelsWide(),rep.pixelsHigh()), (3,1));
+                assert!(!rep.bitmapData().is_null());
+                assert_eq!(rep.colorAtX_y(2,0).unwrap().alphaComponent(),1.);
+                let img = objc2_app_kit::NSImage::initWithData(
+                    <objc2_app_kit::NSImage as objc2::AnyThread>::alloc(),
+                    &bytes,
+                )
+                .expect("AppKit NSImage decodes representation");
+                let size = img.size();
+                assert_eq!(
+                    (size.width.round() as i64, size.height.round() as i64),
+                    (3, 1),
+                    "{kind} must preserve 72 DPI 1:1 logical size in AppKit"
+                );
+                let rgba=image::load_from_memory(&bytes.to_vec()).unwrap().to_rgba8();
+                assert_eq!(rgba.into_raw(),[0,0,0,255, 127,127,127,255, 255,255,255,255]);
+            }
+        }
+        copy_ask(&crate::ask::Draft::text("exact αβ".into())).unwrap();
+        assert!(board.dataForType(&NSString::from_str("public.png")).is_none());
+        assert_eq!(board.stringForType(&NSString::from_str("public.utf8-plain-text")).unwrap().to_string(),"exact αβ");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn figure_item_contains_only_matching_png_and_tiff_pixels() {
+        let bitmap = Bitmap {
+            width: 2,
+            height: 1,
+            pixels: vec![40, 80, 70, 210, 180, 30, 110, 0],
+        };
+        let data = FigureData::encode(bitmap.clone()).unwrap();
+        let item = mac::figure_item(&data).unwrap();
+        assert_eq!(item.types().len(), 2);
+        for kind in ["public.png", "public.tiff"] {
+            let bytes = item
+                .dataForType(&objc2_foundation::NSString::from_str(kind))
+                .unwrap();
+            let image = image::load_from_memory(&bytes.to_vec()).unwrap().to_rgba8();
+            assert_eq!(image.dimensions(), (2, 1));
+            assert_eq!(image.into_raw(), [78, 111, 103, 255, 255, 255, 255, 255]);
+        }
+    }
+
     #[test]
     fn copied_pages_come_first() {
         let clip = choose(&[PAGES_TYPE, "text/plain"], |_| b"pages".to_vec());
@@ -531,7 +723,7 @@ mod tests {
         let bitmap = Bitmap {
             width: 3,
             height: 2,
-            pixels: vec![12, 34, 56, 255].repeat(6),
+            pixels: [12, 34, 56, 255].repeat(6),
         };
         let item = mac::image_pasteboard_item(Some(&path), &bitmap).unwrap();
         let types: Vec<String> = item.types().iter().map(|t| t.to_string()).collect();

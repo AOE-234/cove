@@ -26,10 +26,11 @@ use crate::shortcuts::{self, Action};
 use crate::ui::reading::controls::{
     Control, LOCKS, Layout, MODES, Panel, Reading, SPEED_HEADING, SPEEDS,
 };
-use crate::ui::reading::controls::{CLOSE_SPLIT, Pane, Rate, SIDE_BY_SIDE, SWAP_SIDES, TOP_AND_BOTTOM};
+use crate::ui::reading::controls::{Pane, Rate, SIDE_BY_SIDE, SWAP_SIDES, TOP_AND_BOTTOM};
 use prev_store::settings::{SplitOrientation, WidthMargins};
 
 thread_local! {
+    static LAST_MENU_STATE: Cell<Option<MenuState>> = const { Cell::new(None) };
     /// The menu bar in use; AppKit only borrows it.
     static TOOL_KEYS: RefCell<Vec<(shortcuts::ToolKey, MenuItem)>> = const { RefCell::new(Vec::new()) };
     static CLOSE_ITEM: RefCell<Option<MenuItem>> = const { RefCell::new(None) };
@@ -74,7 +75,6 @@ struct SplitMenu {
     link: muda::CheckMenuItem,
     modes: [muda::CheckMenuItem; 2],
     rates: [Submenu; 2],
-    close: MenuItem,
 }
 
 impl SplitMenu {
@@ -109,7 +109,6 @@ impl SplitMenu {
                     }
                 }
             }
-            self.menu.append_items(&[&separator(), &self.close])?;
         }
         self.visible = next;
         Ok(())
@@ -202,6 +201,8 @@ static HANDLER: Mutex<Option<Handler>> = Mutex::new(None);
 pub fn set_handler(handler: impl Fn(Action) + Send + 'static) {
     *HANDLER.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(handler));
     MenuEvent::set_event_handler(Some(|event: MenuEvent| {
+        // AppKit may have toggled a checkmark even when the action is a no-op.
+        LAST_MENU_STATE.set(None);
         winit::platform::macos::flush_document_scroll();
         if crate::pdf::context_macos::handle_event(event.id.as_ref())
             || crate::recents_macos::handle_context_event(event.id.as_ref())
@@ -577,6 +578,7 @@ pub fn install() {
 /// Construct the native hierarchy on the main thread without installing it.
 /// The headless parity test walks the same menu objects used at startup.
 pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
+    LAST_MENU_STATE.set(None);
     use crate::fl;
     let separator = PredefinedMenuItem::separator;
     let mut items = HashMap::new();
@@ -821,15 +823,15 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
         speed.append(&control_item(control))?;
     }
     let modes = MODES.map(&mut control_item);
-    let close_split = item("split-view", CLOSE_SPLIT.into(), &mut items);
+    let toggle_split = check("split-view", Panel::Split.label().into());
     let side = check("split-side", SIDE_BY_SIDE.into());
     let stack = check("split-stack", TOP_AND_BOTTOM.replace('&', "&&"));
     let link = check("link-scrolling", fl!("menu-link-scrolling"));
     let swap = item("swap-sides", SWAP_SIDES.into(), &mut items);
-    let split = Submenu::with_items(Panel::Split.label(), true, &[&side, &stack])?;
+    let split = Submenu::with_items("Split View Options", true, &[&side, &stack])?;
     CHOICES.with_borrow_mut(|slot| *slot = choices);
     let locks = Submenu::new(Panel::Locks.label(), true);
-    for &control in &LOCKS[..3] {
+    for &control in &LOCKS {
         locks.append(&control_item(control))?;
     }
     locks.append(&item(
@@ -864,6 +866,7 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
             &page_layout,
             &paper,
             &separator(),
+            &toggle_split,
             &split,
             &locks,
             &speed,
@@ -973,7 +976,6 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
                 link,
                 modes,
                 rates,
-                close: close_split,
             },
             actions: [page_tools.clone(), page_tools, image_tools],
             zoom: [zoom_in, zoom_out],
@@ -1171,6 +1173,7 @@ impl MenuState {
 
     fn checked(self, id: &str) -> bool {
         match id {
+            "split-view" => self.split_active.is_some(),
             "split-side" => self.split_active == Some(SplitOrientation::Vertical),
             "split-stack" => self.split_active == Some(SplitOrientation::Horizontal),
             "link-scrolling" => self.linked,
@@ -1309,6 +1312,9 @@ pub fn set_close_tab_label(multiple: bool) {
 }
 
 pub fn sync_menu_state(state: MenuState) {
+    if LAST_MENU_STATE.replace(Some(state)) == Some(state) {
+        return;
+    }
     crate::recents_macos::set_open_enabled(state.enabled_for("open"));
     set_close_tab_label(state.multiple_tabs);
     TOOL_KEYS.with_borrow(|items| {
@@ -1625,6 +1631,31 @@ mod reading_bar_menu_tests {
 #[cfg(test)]
 mod shortcut_tests {
     use super::*;
+
+    #[test]
+    fn shortcuts_conflict_updates_the_native_menu_accelerator() {
+        // Use a separate process because the live key map is shared.
+        const CHILD: &str = "COVE_NATIVE_CONFLICT_TEST";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .env(CHILD, "1")
+                .arg("--exact")
+                .arg(std::thread::current().name().unwrap())
+                .output().unwrap();
+            assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+            return;
+        }
+        let eraser = Action::Tool(shortcuts::ToolKey::Eraser);
+        let mut draft = shortcuts::propose(
+            &toml::Table::new(),
+            Action::Tool(shortcuts::ToolKey::Pen),
+            shortcuts::Change::Set(shortcuts::Binding::parse("E").unwrap()),
+        ).unwrap();
+        draft.resolve_next(Some(shortcuts::Binding::parse("⇧⌘J").unwrap())).unwrap();
+        assert_eq!(accelerator(eraser), None);
+        assert!(shortcuts::configure(&draft.keys).is_empty());
+        assert_eq!(accelerator(eraser), Some(Accelerator::new(Modifiers::SHIFT | Modifiers::META, Code::KeyJ)));
+    }
 
     #[test]
     fn shortcuts_leave_printable_letters_to_the_focused_view() {

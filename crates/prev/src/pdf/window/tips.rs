@@ -217,6 +217,9 @@ fn tips_list() -> Element<'static, Message> {
                 key(Action::Forward)
             ),
             tip!("tips-zoom", "tips-zoom-body", ZoomIn),
+            tip!("tips-reading-locks", "tips-reading-locks-body", Lock),
+            tip!("tips-figure", "tips-figure-edit-body", FitPage),
+            tip!("tips-ask", "tips-ask-selection-body", SmartToy),
             tip(Icon::Edit, crate::fl!("tips-tool-letters"),
                 crate::shortcuts::CATALOG.iter()
                     .filter(|(_, group, _)| *group == crate::shortcuts::TOOLS)
@@ -227,6 +230,8 @@ fn tips_list() -> Element<'static, Message> {
     let moving = section(
         crate::fl!("tips-section-moving"),
         [
+            tip!("tips-context", "tips-context-sections-body", Search, key(Action::ShowAllResults)),
+            tip!("tips-split", "tips-split-controls-body", TwoPager, key(Action::ToggleSplitView)),
             tip!(
                 "tips-go-to-page",
                 "tips-go-to-page-body",
@@ -259,6 +264,7 @@ fn tips_list() -> Element<'static, Message> {
             tip!("tips-drag-pages", "tips-drag-pages-body", FileExport),
             tip!("tips-rename", "tips-rename-body", EditDocument),
             tip!("tips-toolbar", "tips-toolbar-body", Tune),
+            tip!("tips-shortcuts", "tips-shortcuts-body", Edit),
             tip!("tips-replaced-file", "tips-replaced-file-body", Lock),
         ],
     );

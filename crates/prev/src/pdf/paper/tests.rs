@@ -278,7 +278,13 @@ fn full_page_grayscale_photographs_and_clean_scans_are_distinct() {
         height: 384,
     };
     let mut values = vec![255; 384 * 384];
-    for row in values.chunks_exact_mut(384).skip(24).step_by(20) {
+    for row in values
+        .as_chunks_mut::<384>()
+        .0
+        .iter_mut()
+        .skip(24)
+        .step_by(20)
+    {
         for x in (34..350).step_by(5) {
             row[x..x + 2].fill(16);
         }
@@ -290,7 +296,7 @@ fn full_page_grayscale_photographs_and_clean_scans_are_distinct() {
     // Even a small continuous tone illustration on that scan retains its
     // original polarity. A full grayscale ramp is also a picture.
     for start in [320, 0] {
-        for row in values.chunks_exact_mut(384).skip(start) {
+        for row in values.as_chunks_mut::<384>().0.iter_mut().skip(start) {
             for (i, p) in row.iter_mut().enumerate() {
                 *p = (255 * i / 383) as u8;
             }

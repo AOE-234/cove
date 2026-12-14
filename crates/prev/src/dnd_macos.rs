@@ -1051,11 +1051,7 @@ pub fn start_drag(drag: Drag) -> bool {
                 }
                 (None, Some(icon)) if index == 0 => {
                     let size = icon.size();
-                    let y = if view.isFlipped() {
-                        point.y - size.height / 2.0
-                    } else {
-                        point.y - size.height / 2.0
-                    };
+                    let y = point.y - size.height / 2.0;
                     (
                         NSRect::new(NSPoint::new(point.x - size.width / 2.0, y), size),
                         Some(&**icon as &AnyObject),

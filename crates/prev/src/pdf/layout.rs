@@ -7,12 +7,14 @@ pub const PAGE_GAP: f32 = 12.0;
 pub const MARGIN: f32 = 16.0;
 /// The gap Fit Width leaves on each side of the widest page: from the
 /// sidebar (or the window's left edge) to the page, and from the page to
-/// the scroll bar's resting track. Preview's Zoom to Fit leaves the page a few
-/// points from the window's edges; 4 pt keeps the page's soft shadow (about 4.5 pt)
+/// the scroll bar's resting track. Wish 168, the reader: "yes make fit width tight
+/// like preview". Preview's Zoom to Fit leaves the page a few points from
+/// the window's edges; 4 pt keeps the page's soft shadow (about 4.5 pt)
 /// almost whole, so the page's edge still reads as an edge, and the bar
 /// widening under the pointer covers at most 1.5 pt of the page.
 pub const SIDE_MARGIN: f32 = 4.0;
-/// The page scroll bar's resting track sits 4.5 pt in from the right edge and is
+/// Wish 154, the reader: "yes centre it between the sidebar and scroll bar". The
+/// page scroll bar's resting track sits 4.5 pt in from the right edge and is
 /// 3.5 pt wide, so reading pages end 8 pt short of the edge: they centre
 /// between the sidebar (or the window's left edge) and the track, and a page
 /// scrolled to its right end stops `SIDE_MARGIN` clear of the track. The
@@ -20,7 +22,11 @@ pub const SIDE_MARGIN: f32 = 4.0;
 /// never moves a page. Photos and slides ([`Placement::Centered`]) keep the
 /// whole width.
 ///
-/// Use the same reserve with the sidebar open or closed.
+/// Wish 168: with the sidebar closed too. Wish 157 had copied Preview's
+/// 17.5 pt scroll bar strip there; the reader: "i dont really care about this we
+/// can skip", and on centring a zoomed-out page between the window's left
+/// edge and the scroll bar, "we need to do this without the sidebar like
+/// preview". So one rule, sidebar open or closed.
 pub const BAR_RESERVE: f32 = 8.0;
 pub const TOP_MARGIN: f32 = 0.0;
 
@@ -227,8 +233,8 @@ pub fn resolve_zoom(
 }
 
 /// The zoom that fits `fit` into the viewport. Continuous and two-page
-/// views fit the page, or pair, `fitted` (the one the reader was
-/// looking at), or with `None` the document's usual page width.
+/// views fit the page, or pair, `fitted` (wish 156: the one the reader was
+/// looking at), or with `None` the document's usual page width (wish 155).
 /// A single page view fits `current`, the page it shows.
 pub(super) fn zoom_for(
     placement: Placement,
@@ -247,7 +253,7 @@ pub(super) fn zoom_for(
             // The widest row in points, and the gaps in it, which stay
             // the same number of pixels at any zoom.
             let (widest, gaps, tallest) = match mode {
-                // The document's usual page width, not its widest,
+                // Wish 155: the document's usual page width, not its widest,
                 // so a few wide pages never shrink every other page to fit
                 // them. They scroll sideways while they are in view.
                 ViewMode::Continuous => (
@@ -288,7 +294,7 @@ pub(super) fn zoom_for(
                     } else {
                         pair_width(left)
                     };
-                    // The pair fitted, unless it is a last page
+                    // Wish 156: the pair fitted, unless it is a last page
                     // alone, which keeps the size of the pairs before it.
                     let full = right.is_some_and(|right| right < sizes.len());
                     let width = match fitted {
@@ -506,7 +512,7 @@ impl Layout {
         }
     }
 
-    /// Centres the rows in a column as wide as the widest row
+    /// Wish 155: centres the rows in a column as wide as the widest row
     /// with a page in `shown` (`None`: every row), and no narrower than the
     /// reading width. So the view scrolls sideways only while a page wider
     /// than it is shown: in a book of narrow pages with a few wide ones,
@@ -646,11 +652,52 @@ impl Layout {
         best
     }
 
+    // A more distant, wider page can still win in a margin. Stop each
+    // scan only when even the vertical distance rules out the whole row.
+    fn nearest_page(&self, x: f32, y: f32) -> Option<(usize, Area)> {
+        let at = self.rows.partition_point(|row| row.bottom < y);
+        let mut best = None;
+        let mut distance = f32::INFINITY;
+        let mut visit = |row: &Row| {
+            let dy = (row.top - y).max(y - row.bottom).max(0.);
+            if dy * dy > distance {
+                return false;
+            }
+            for index in row.pages.clone() {
+                if let Some(area) = self.pages[index] {
+                    let d = distance_to(&area, x, y);
+                    if d < distance || (d == distance && best.is_none_or(|(i, _)| index < i)) {
+                        best = Some((index, area));
+                        distance = d;
+                    }
+                }
+            }
+            true
+        };
+        for row in &self.rows[at..] {
+            if !visit(row) {
+                break;
+            }
+        }
+        for row in self.rows[..at].iter().rev() {
+            if !visit(row) {
+                break;
+            }
+        }
+        best
+    }
+
     /// A document-space point to a page and a point on it, in page points.
     pub fn hit(&self, x: f32, y: f32) -> Option<(usize, Point)> {
         let scale = points_to_pixels(self.zoom);
-        self.pages.iter().enumerate().find_map(|(index, area)| {
-            let area = (*area)?;
+        let row = self
+            .rows
+            .get(self.rows.partition_point(|row| row.bottom < y))?;
+        if row.top > y {
+            return None;
+        }
+        row.pages.clone().find_map(|index| {
+            let area = self.pages[index]?;
             area.contains(x, y).then(|| {
                 (
                     index,
@@ -664,16 +711,11 @@ impl Layout {
     /// so a selection drag can leave the page.
     pub fn hit_nearest(&self, x: f32, y: f32) -> Option<(usize, Point)> {
         let scale = points_to_pixels(self.zoom);
-        self.pages
-            .iter()
-            .enumerate()
-            .filter_map(|(index, area)| area.map(|area| (index, area)))
-            .min_by(|(_, a), (_, b)| distance_to(a, x, y).total_cmp(&distance_to(b, x, y)))
-            .map(|(index, area)| {
-                let px = (x - area.x).clamp(0.0, area.width) / scale;
-                let py = (y - area.y).clamp(0.0, area.height) / scale;
-                (index, Point::new(px, py))
-            })
+        self.nearest_page(x, y).map(|(index, area)| {
+            let px = (x - area.x).clamp(0.0, area.width) / scale;
+            let py = (y - area.y).clamp(0.0, area.height) / scale;
+            (index, Point::new(px, py))
+        })
     }
 
     /// Like `hit_nearest`, but without clamping to the page edges, so zooming
@@ -681,16 +723,11 @@ impl Layout {
     /// document point under the cursor rather than snapping the page edge to it.
     pub fn anchor_nearest(&self, x: f32, y: f32) -> Option<(usize, Point)> {
         let scale = points_to_pixels(self.zoom);
-        self.pages
-            .iter()
-            .enumerate()
-            .filter_map(|(index, area)| area.map(|area| (index, area)))
-            .min_by(|(_, a), (_, b)| distance_to(a, x, y).total_cmp(&distance_to(b, x, y)))
-            .map(|(index, area)| {
-                let px = (x - area.x) / scale;
-                let py = (y - area.y) / scale;
-                (index, Point::new(px, py))
-            })
+        self.nearest_page(x, y).map(|(index, area)| {
+            let px = (x - area.x) / scale;
+            let py = (y - area.y) / scale;
+            (index, Point::new(px, py))
+        })
     }
 
     /// Document space to a point on `page`, which may lie off the page, so
@@ -939,7 +976,7 @@ mod tests {
         );
     }
 
-    /// The zoom at which pages stop fitting is exactly where the
+    /// Wish 152: the zoom at which pages stop fitting is exactly where the
     /// layout first grows past the view, across and down, in every mode,
     /// with pages of mixed sizes and an odd last page alone in a pair.
     #[test]
@@ -999,9 +1036,20 @@ mod tests {
         );
     }
 
-    /// Across all reading modes the left gap equals the gap to the resting scroll
-    /// track, 8 pt from the right edge. Test windowed and full-screen panes both
-    /// with and without the 232 pt sidebar.
+    /// Wish 154, the reader on a narrow page beside the sidebar: "to me if feels
+    /// offcentered", then "yes centre it between the sidebar and scroll
+    /// bar". The space from the sidebar (or the window's left edge) to the
+    /// pages equals the space from the pages to the scroll bar's resting
+    /// track, 4.5 + 3.5 pt in from the right edge, in every mode. The view
+    /// here is the reading pane, so its left edge is the sidebar's edge
+    /// when the sidebar is open; the widths are the reader's 1512 pt MacBook
+    /// screen, windowed and full screen, with the 232 pt sidebar open.
+    ///
+    /// Wish 168, the reader on centring a zoomed-out page between the window's
+    /// left edge and the scroll bar: "we need to do this without the
+    /// sidebar like preview", and on #157's 17.5 pt Preview strip, "i dont
+    /// really care about this we can skip". So with the sidebar closed too,
+    /// the space left of the pages equals the space from them to the track.
     #[test]
     fn narrow_pages_centre_between_the_sidebar_and_the_scroll_bar_track() {
         const SIDEBAR: f32 = 232.0;
@@ -1019,7 +1067,7 @@ mod tests {
                     ViewMode::SinglePage,
                     ViewMode::TwoPages,
                 ] {
-                    // About 15% of the window wide.
+                    // About 15% of the window wide, like the reader's page.
                     let zoom = 0.15 * window / points_to_pixels(1.0) / LETTER.width;
                     let layout = layout_for(placement, mode, &sizes, 0, zoom, viewport);
                     let left = layout.page_area(0).unwrap();
@@ -1043,9 +1091,15 @@ mod tests {
         }
     }
 
-    /// Fit Width leaves equal 4 pt margins apart from half a pixel of slack to
-    /// avoid a horizontal scroll bar. While zooming past Fit Width the left edge
-    /// moves at most half as far as the page grows.
+    /// Wish 167, the reader on a Fit Width page with the sidebar closed: "why is
+    /// that so off the space". Fit Width leaves the same gap left of the
+    /// pages (to the sidebar or the window edge) as right of them (to the
+    /// scroll bar's resting track), sidebar open or closed, windowed or full
+    /// screen, in every mode. Wish 168, the reader: "yes make fit width tight like
+    /// preview": that gap is only `SIDE_MARGIN`, 4 pt (half a pixel more
+    /// for the slack that keeps a sideways bar away). Zooming from a narrow
+    /// page up to Fit Width and past it moves the page's left edge
+    /// smoothly: never more than half as far as the page grows.
     #[test]
     fn fit_width_is_tight_with_equal_gaps_and_zooming_to_it_never_jumps() {
         const SIDEBAR: f32 = 232.0;
@@ -1102,7 +1156,7 @@ mod tests {
         }
     }
 
-    /// A page wider than the reading area scrolls to both edges,
+    /// Wish 154: a page wider than the reading area scrolls to both edges,
     /// and at the right end it stops a full side margin clear of the
     /// resting scroll bar track, so the track never covers it.
     #[test]
@@ -1121,7 +1175,7 @@ mod tests {
         );
     }
 
-    /// In a book of portrait pages with a few wide ones, Fit
+    /// Wish 155: in a book of portrait pages with a few wide ones, Fit
     /// Width fits the portrait pages, and the pages' column is as wide as
     /// the widest row the view reaches. It widens and narrows by whole
     /// pixels on each side, so a view moved by as much keeps the pages put
@@ -1266,6 +1320,46 @@ mod tests {
             (area.y - (900.0 - area.height) / 2.0).abs() < 0.01,
             "vertically centered"
         );
+    }
+
+    #[test]
+    fn row_search_agrees_with_full_scan_in_gaps_and_wide_margins() {
+        let sizes = [
+            LETTER,
+            Size::new(110., 120.),
+            Size::new(900., 130.),
+            LETTER,
+            Size::new(90., 750.),
+        ];
+        for mode in [
+            ViewMode::Continuous,
+            ViewMode::TwoPages,
+            ViewMode::SinglePage,
+        ] {
+            let layout = layout(mode, &sizes, 1, 1., Size::new(900., 600.));
+            for x in [-500., 0., 50., 400., 1100., 1900.] {
+                for y in (-200..4300).step_by(17) {
+                    let y = y as f32;
+                    let pages = layout
+                        .pages
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, p)| Some((i, p.as_ref()?)));
+                    let expected = pages
+                        .clone()
+                        .min_by(|(_, a), (_, b)| {
+                            distance_to(a, x, y).total_cmp(&distance_to(b, x, y))
+                        })
+                        .map(|(i, _)| i);
+                    assert_eq!(layout.hit_nearest(x, y).map(|p| p.0), expected);
+                    assert_eq!(layout.anchor_nearest(x, y).map(|p| p.0), expected);
+                    let hit = pages
+                        .clone()
+                        .find_map(|(i, area)| area.contains(x, y).then_some(i));
+                    assert_eq!(layout.hit(x, y).map(|p| p.0), hit);
+                }
+            }
+        }
     }
 
     #[test]

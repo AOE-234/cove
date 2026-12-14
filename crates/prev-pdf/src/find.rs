@@ -211,9 +211,9 @@ mod tests {
             });
         }
         let pattern = Pattern::new("glycogen").unwrap();
-        assert_eq!(find(&units, &pattern), [0..10]);
+        assert_eq!(find(&units, &pattern), std::slice::from_ref(&(0..10)));
         let literal = Pattern::new("glyco-gen").unwrap();
-        assert_eq!(find(&units, &literal), [0..10]);
+        assert_eq!(find(&units, &literal), std::slice::from_ref(&(0..10)));
         // Not a match that only ends on the hyphen.
         assert!(find(&units, &Pattern::new("glyco gen").unwrap()).is_empty());
     }

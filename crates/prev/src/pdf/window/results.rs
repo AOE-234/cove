@@ -5,11 +5,18 @@ use crate::pdf::viewer::SearchState;
 use crate::ui::reading as bar;
 use iced::widget::{button, rich_text, span};
 
-const HEADING: f32 = 30.;
-const ROW: f32 = 76.;
+const HEADING: f32 = 20.;
+const SECTION: f32 = 16.;
+const FONT_SIZE: f32 = 12.5;
+const LINE: f32 = 16.;
+const PAD: f32 = 5.;
+const GAP: f32 = 4.;
+const ROW: f32 = 2. * (LINE + PAD) + GAP;
 
 pub(super) struct Results {
     pub previous: Option<Sidebar>,
+    pub rail: Id,
+    pub rail_y: f32,
     id: Id,
     offset: f32,
     height: f32,
@@ -20,6 +27,8 @@ impl Default for Results {
     fn default() -> Self {
         Self {
             previous: None,
+            rail: Id::unique(),
+            rail_y: 0.,
             id: Id::unique(),
             offset: 0.,
             height: 0.,
@@ -35,10 +44,49 @@ impl Results {
     }
 }
 
+// A match at the end of a paragraph can have up to 55 characters of
+// preceding context. Leave the second line free for the bold match, even
+// beside the scan badge. Keep the nearest words and whole graphemes.
+fn leading_context(prefix: &str, room: f32) -> std::borrow::Cow<'_, str> {
+    use unicode_segmentation::UnicodeSegmentation;
+    let width = |s: &str| ui::font::measure_at(s, FONT_SIZE, ui::font::TEXT);
+    if width(prefix) <= room {
+        return prefix.into();
+    }
+    let room = room - width("…");
+    let starts: Vec<_> = prefix.grapheme_indices(true).map(|(at, _)| at).collect();
+    let index = starts.partition_point(|&at| width(&prefix[at..]) > room);
+    let Some(&at) = starts.get(index) else {
+        return "…".into();
+    };
+    let tail = &prefix[at..];
+    let words = tail.split_once(' ').map_or(
+        tail,
+        |(_, rest)| {
+            if rest.trim().is_empty() { tail } else { rest }
+        },
+    );
+    format!("…{words}").into()
+}
+
 fn row_top(search: &SearchState, index: usize) -> f32 {
     let page = search.matches[index].0;
     let headings = search.groups.partition_point(|&p| p <= page);
-    headings as f32 * HEADING + index as f32 * ROW
+    headings as f32 * HEADING + index as f32 * ROW + search.section_row(index).0 as f32 * SECTION
+}
+
+fn first_row(search: &SearchState, y: f32) -> usize {
+    let mut lo = 0;
+    let mut hi = search.matches.len();
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if row_top(search, mid) + ROW <= y {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
 }
 
 impl PdfWindow {
@@ -124,7 +172,13 @@ impl PdfWindow {
             (viewer.view.height - 41.).max(ROW + HEADING)
         };
         let target = if opening || old.is_none_or(|a| a.0 != search.generation) {
-            y - HEADING
+            (y - HEADING
+                - if search.section_row(i).1.is_some() {
+                    SECTION
+                } else {
+                    0.
+                })
+            .max(0.)
         } else if let Some((_, previous_page, previous_word, previous_y)) = old
             && (previous_page, previous_word) == (page, in_page)
         {
@@ -182,27 +236,21 @@ impl PdfWindow {
         // keep their heights, so a scroll or keyboard jump never needs to
         // shape all the text in a book's results.
         let n = search.matches.len();
-        let total = n as f32 * ROW + search.groups.len() as f32 * HEADING;
+        let total = row_top(search, n - 1) + ROW;
         let height = self.results.height.max(viewer.view.height).max(700.);
         let offset = self.results.offset.min((total - height).max(0.));
-        let mut lo = 0;
-        let mut hi = n;
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            if row_top(search, mid) + ROW < offset - height {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
+        let lo = first_row(search, offset - height);
         let mut rows = iced::widget::Column::new().width(Fill);
         let mut bottom = 0.;
         for i in lo..n {
             let (page, hit) = &search.matches[i];
             let top = row_top(search, i);
             let first = i == 0 || search.matches[i - 1].0 != *page;
+            let section = search.section_row(i).1;
             if i == lo {
-                rows = rows.push(space().height(if first { top - HEADING } else { top }));
+                let before =
+                    if first { HEADING } else { 0. } + if section.is_some() { SECTION } else { 0. };
+                rows = rows.push(space().height(top - before));
             }
             if first {
                 let count = search.page_range(*page).len();
@@ -228,6 +276,29 @@ impl PdfWindow {
                         .padding([0, 9]),
                 );
             }
+            if let Some(title) = section {
+                let (label, clipped) =
+                    contents::fit(title, (self.sidebar_width.value - 44.).max(1.), 12., false);
+                let line = container(
+                    text(label)
+                        .font(ui::Type::LabelLarge.font(false))
+                        .size(12)
+                        .style(|theme| text::Style {
+                            color: Some(bar::paper_hint(theme)),
+                        })
+                        .wrapping(text::Wrapping::None),
+                )
+                .padding([0, 9])
+                .width(Fill)
+                .center_y(SECTION)
+                .clip(true);
+                let line: Element<'_, Message> = if clipped {
+                    bar::hover(line, title)
+                } else {
+                    line.into()
+                };
+                rows = rows.push(line);
+            }
             let snippet = &hit.snippet;
             let marked = if snippet.matched.is_empty() {
                 &search.query
@@ -239,40 +310,57 @@ impl PdfWindow {
             } else {
                 span(marked.as_str())
             };
+            let badge = if hit.from_ocr {
+                ui::font::measure_at("From scan", 10.5, bar::name_font()) + 6.
+            } else {
+                0.
+            };
+            let room = (self.sidebar_width.value - 44. - badge).max(1.);
             let preview = rich_text([
-                span::<(), _>(snippet.prefix.as_str()),
+                span::<(), _>(leading_context(&snippet.prefix, room)),
                 marked.font(iced::Font {
                     weight: iced::font::Weight::Bold,
                     ..ui::font::TEXT
                 }),
                 span(snippet.suffix.as_str()),
             ])
-            .size(12.5)
-            .line_height(iced::Pixels(16.))
+            .size(FONT_SIZE)
+            .line_height(iced::Pixels(LINE))
             .width(Fill)
             .wrapping(text::Wrapping::WordOrGlyph);
-            // Reserve the scan label's line even for long pasted phrases.
-            let mut body = iced::widget::Column::new().spacing(2).width(Fill);
+            // Keep both lines for the match. A scan label shares the row
+            // horizontally and never changes the virtual scroll stride.
+            let preview = container(preview).width(Fill).height(2. * LINE).clip(true);
+            let mut body = row![preview].spacing(6).align_y(Center);
             if hit.from_ocr {
-                body = body.push(text("From scan").size(10.5).font(bar::name_font()));
+                body = body.push(
+                    text("From scan")
+                        .size(10.5)
+                        .wrapping(text::Wrapping::None)
+                        .font(bar::name_font())
+                        .style(|theme| text::Style {
+                            color: Some(bar::paper_hint(theme)),
+                        }),
+                );
             }
-            let body = body.push(preview);
             let current = search.current == Some(i);
             let choose = Message::Viewer(PdfMessage::ChooseMatch {
                 generation: search.generation,
                 page: *page,
                 hit: Box::new(hit.clone()),
             });
-            let result = button(container(body).clip(true).center_y(ROW - 12.))
+            let result = button(body)
                 .width(Fill)
-                .height(ROW - 2.)
-                .padding([5, 9])
+                .height(ROW - GAP)
+                .padding([PAD, 9.])
                 .style(move |t, status| {
                     let mut style = bar::menu_row_style(t, status, false);
                     style.text_color = bar::title(t);
                     if current {
                         style.background = Some(bar::selection_fill(t).into());
-                        style.border = iced::border::rounded(8).width(1.).color(bar::active_ink(t));
+                        style.border = iced::border::rounded(8)
+                            .width(1.)
+                            .color(bar::active_ink(t).scale_alpha(0.5));
                     }
                     style
                 })
@@ -294,4 +382,64 @@ impl PdfWindow {
         panel = panel.push(self.sidebar_scroll(scroll));
         panel.into()
     }
+}
+
+#[test]
+fn long_context_leaves_room_for_the_hit_beside_a_scan_label() {
+    let prefix = "A long paragraph ending with the nearest words ";
+    let room = ui::font::measure_at("…the nearest words ", FONT_SIZE, ui::font::TEXT);
+    let shown = leading_context(prefix, room);
+    assert!(shown.starts_with('…') && shown.ends_with("words "));
+    assert!(ui::font::measure_at(&shown, FONT_SIZE, ui::font::TEXT) <= room + 0.1);
+    assert_eq!(leading_context("short ", room), "short ");
+}
+
+#[test]
+fn section_transitions_and_virtual_offsets_follow_the_outline_revision() {
+    use prev_pdf::{
+        engine::LinkTarget,
+        geometry::{Point, Rect},
+        text::Hit,
+    };
+    let mut search = SearchState::default();
+    search.groups.extend([0, 1]);
+    for (page, y) in [(0, 8.), (0, 30.), (0, 45.), (0, 120.), (1, 20.)] {
+        search
+            .matches
+            .push_back((page, Hit::from(Rect::new(1., y, 10., y + 2.))));
+    }
+    let item = |name: &str, y| OutlineItem {
+        title: name.into(),
+        target: Some(LinkTarget::Page {
+            index: 0,
+            point: Some(Point::new(0., y)),
+        }),
+        children: vec![],
+    };
+    assert_eq!(row_top(&search, 4), 2. * HEADING + 4. * ROW);
+    let mut parent = item("Parent", 30.);
+    parent.children.push(item("Nested", 30.));
+    search.replace_outline(&[
+        item("Later", 100.),
+        OutlineItem {
+            title: "External".into(),
+            target: Some(LinkTarget::Uri("https://example.org".into())),
+            children: vec![parent],
+        },
+    ]);
+    assert_eq!(search.section_row(0), (0, None));
+    assert_eq!(search.section_row(1), (1, Some("Nested")));
+    assert_eq!(search.section_row(2), (1, None));
+    assert_eq!(search.section_row(3), (2, Some("Later")));
+    assert_eq!(search.section_row(4), (3, Some("Later")));
+    assert_eq!(row_top(&search, 4), 2. * HEADING + 4. * ROW + 3. * SECTION);
+    for i in 0..5 {
+        assert_eq!(first_row(&search, row_top(&search, i)), i);
+        let end = row_top(&search, i) + ROW;
+        assert_eq!(first_row(&search, end - 0.5), i);
+        assert_eq!(first_row(&search, end), i + 1);
+        assert_eq!(first_row(&search, end + 0.5), i + 1);
+    }
+    search.replace_outline(&[]);
+    assert_eq!(search.section_row(4), (0, None));
 }

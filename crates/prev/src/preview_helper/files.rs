@@ -26,6 +26,7 @@ fn run_file_job(
     fields: &[&OsStr],
     cancel: &AtomicBool,
     limit: usize,
+    timeout: Duration,
 ) -> Result<Captured, String> {
     // Opening checks must not queue behind a slow periodic row check.
     let _slot = matches!(mode, INSPECT | PICTURE)
@@ -55,7 +56,8 @@ fn run_file_job(
         &helper,
         Stdio::from(input),
         cancel,
-        Instant::now() + TIMEOUT,
+        Instant::now() + timeout,
+        MOST_MEMORY,
         limit,
     );
     // Reaping (or failure to spawn) closes the read end even on timeout.
@@ -75,13 +77,29 @@ pub fn inspect_paths(
     paths: &[PathBuf],
     cancel: &AtomicBool,
 ) -> Vec<Option<Identity>> {
+    inspect_paths_with_timeout(program, paths, cancel, TIMEOUT)
+}
+
+#[doc(hidden)]
+pub fn inspect_paths_with_timeout(
+    program: &Path,
+    paths: &[PathBuf],
+    cancel: &AtomicBool,
+    timeout: Duration,
+) -> Vec<Option<Identity>> {
     let mut result = vec![None; paths.len()];
     let mut offset = 0;
     while offset < paths.len() && !cancel.load(Ordering::Relaxed) {
         let end = paths.len().min(offset + BATCH);
         let fields: Vec<_> = paths[offset..end].iter().map(|p| p.as_os_str()).collect();
-        let Ok(reply) = run_file_job(program, INSPECT, &fields, cancel, (end - offset) * MAX_LINE)
-        else {
+        let Ok(reply) = run_file_job(
+            program,
+            INSPECT,
+            &fields,
+            cancel,
+            (end - offset) * MAX_LINE,
+            timeout,
+        ) else {
             break;
         };
         let timed_out = reply
@@ -168,6 +186,7 @@ impl PreviewOpenPolicy {
             ],
             cancel,
             MOST_RESULT + 33,
+            TIMEOUT,
         )?;
         let (hash, frame) = match reply.bytes.split_first() {
             Some((0, frame)) => (None, frame),
@@ -194,6 +213,7 @@ impl PreviewOpenPolicy {
             &[OsStr::new(self.wire_name()), path.as_os_str()],
             &AtomicBool::new(false),
             MAX_SNAPSHOT,
+            TIMEOUT,
         )
         .ok()?;
         reply.status.ok()??.success().then_some(())?;
@@ -355,7 +375,17 @@ fn snapshot(path: &Path, chain: bool, policy: PreviewOpenPolicy) -> Option<Snaps
     let (file, id) = input(path)?;
     let hash = if policy.fingerprint(id.len) {
         let mut digest = Sha256::new();
-        if std::io::copy(&mut (&file).take(id.len + 1), &mut digest).ok()? != id.len {
+        let mut reader = (&file).take(id.len + 1);
+        let mut buffer = [0; 16 * 1024];
+        loop {
+            match reader.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(n) => digest.update(&buffer[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return None,
+            }
+        }
+        if reader.limit() != 1 {
             return None;
         }
         Some(digest.finalize().into())
@@ -409,7 +439,17 @@ fn render_fingerprinted(file: &File, len: u64, extension: &str) -> Option<(Outco
         &bytes[..bytes.len().min(filetype::SNIFF_LEN)],
         Some(extension),
     ) {
-        Some(FileKind::Pdf) => pdf_bytes(&bytes).unwrap_or(Outcome::Failed),
+        Some(FileKind::Pdf) => match prev_pdf::preview::pdf_bytes(&bytes, fitted) {
+            Some(prev_pdf::preview::Preview::Password) => Outcome::Password,
+            Some(prev_pdf::preview::Preview::Empty) => Outcome::Empty,
+            Some(prev_pdf::preview::Preview::Picture {
+                width,
+                height,
+                pixels,
+                pages,
+            }) => picture(width, height, pixels, pages),
+            None => Outcome::Failed,
+        },
         Some(FileKind::Image(format)) => image(&bytes, format),
         Some(FileKind::Svg) => svg(&bytes),
         _ if bytes.is_empty() => Outcome::Empty,
@@ -417,49 +457,4 @@ fn render_fingerprinted(file: &File, len: u64, extension: &str) -> Option<(Outco
     };
     // Both the decoder and SHA-256 consume the very same private byte buffer.
     Some((outcome, Some(Sha256::digest(&bytes).into())))
-}
-
-fn pdf_bytes(bytes: &[u8]) -> Option<Outcome> {
-    let doc = mupdf::pdf::PdfDocument::from_bytes(bytes).ok()?;
-    if doc.needs_password().ok()? {
-        return Some(Outcome::Password);
-    }
-    let pages = u32::try_from(doc.page_count().ok()?).ok()?;
-    if pages == 0 {
-        return Some(Outcome::Empty);
-    }
-    let page = doc.load_page(0).ok()?;
-    let bounds = page.bounds().ok()?;
-    let (width, height, scale) = fitted(bounds.width(), bounds.height())?;
-    // The same fitted crop, white backing and annotations as the reader's
-    // PageDisplay::render. Only the helper opens the immutable buffer.
-    let mut matrix = mupdf::Matrix::new_translate(-bounds.x0, -bounds.y0);
-    matrix.concat(mupdf::Matrix::new_scale(scale, scale));
-    let rect = mupdf::IRect {
-        x0: 0,
-        y0: 0,
-        x1: width as i32,
-        y1: height as i32,
-    };
-    let mut pix =
-        mupdf::Pixmap::new_with_rect(&mupdf::Colorspace::device_rgb(), rect, false).ok()?;
-    pix.clear_with(0xff).ok()?;
-    let list = page.to_display_list(true).ok()?;
-    {
-        let dev = mupdf::Device::from_pixmap(&pix).ok()?;
-        list.run(
-            &dev,
-            &matrix,
-            mupdf::Rect::new(0., 0., width as f32, height as f32),
-        )
-        .ok()?;
-    }
-    let pixels = pix
-        .samples()
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .flat_map(|rgb| [rgb[0], rgb[1], rgb[2], 255])
-        .collect();
-    Some(picture(width, height, pixels, pages))
 }

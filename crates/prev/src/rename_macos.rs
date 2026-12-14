@@ -52,6 +52,8 @@ fn rename_file_impl(
     timeout: Duration,
     after_move: AfterMoveHook<'_>,
 ) -> RenameMove {
+    prev_store::paths::refuse_real_folder_in_tests(old_path);
+    prev_store::paths::refuse_real_folder_in_tests(new_path);
     let Some(old_c) = path_cstring(old_path) else {
         return RenameMove::Refused(crate::fl!("rename-not-allowed"));
     };

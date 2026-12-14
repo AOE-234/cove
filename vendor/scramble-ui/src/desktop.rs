@@ -46,6 +46,8 @@ fn title_bars_from(var: impl Fn(&str) -> Option<String>) -> bool {
     !desktops.split(':').any(|desktop| BARE.contains(&desktop))
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) use other::read_accent;
 #[cfg(not(target_os = "linux"))]
 pub use other::*;
 
@@ -213,7 +215,7 @@ mod other {
 
     /// macOS's accent color, as System Settings, Appearance sets it.
     #[cfg(target_os = "macos")]
-    fn read_accent() -> Option<(u8, u8, u8)> {
+    pub(crate) fn read_accent() -> Option<(u8, u8, u8)> {
         use objc2_app_kit::{NSColor, NSColorSpace};
         let color =
             NSColor::controlAccentColor().colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())?;
@@ -232,13 +234,23 @@ mod other {
 
     /// The system's accent color.
     pub async fn accent_color() -> Option<(u8, u8, u8)> {
+        #[cfg(target_os = "macos")]
+        {
+            crate::notifications::read_accent_now().await
+        }
+        #[cfg(not(target_os = "macos"))]
         read_accent()
     }
 
-    /// How often the accent color is looked at again: neither Windows nor
-    /// macOS tells iced's apps when it changes.
+    #[cfg(target_os = "macos")]
+    pub fn accent_changes() -> impl iced::futures::Stream<Item = Option<(u8, u8, u8)>> {
+        crate::notifications::accent()
+    }
+
+    #[cfg(not(target_os = "macos"))]
     const ACCENT_POLL: std::time::Duration = std::time::Duration::from_secs(2);
 
+    #[cfg(not(target_os = "macos"))]
     /// The accent color each time it changes, from a thread that looks at
     /// it every [`ACCENT_POLL`].
     pub fn accent_changes() -> impl iced::futures::Stream<Item = Option<(u8, u8, u8)>> {

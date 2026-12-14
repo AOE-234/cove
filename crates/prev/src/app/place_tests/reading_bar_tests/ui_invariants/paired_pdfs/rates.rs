@@ -168,6 +168,31 @@ fn pane_rates_aligned_scrolling_uses_page_sizes_and_rebases_on_any_speed_change(
 }
 
 #[test]
+fn ui_invariant_photo_link_moves_both_panes_and_respects_each_rate() {
+    use prev::image::canvas::CanvasEvent;
+    let mut app = photo_app(1120.);
+    show_again(&mut app);
+    let doc = app.doc();
+    app.deliver(vec![
+        Message::Image(doc, I::ZoomTo(8.)),
+        Message::Image(doc, I::SplitCanvas(CanvasEvent::ZoomBy {
+            factor: 6., anchor: (20., 20.),
+        })),
+    ]);
+    finish(&mut app);
+    app.shortcut(Action::LinkScrolling);
+    assert!(app.prev.menu_state().linked);
+    rates(&mut app, Half, OneAndHalf);
+    for pane in [0.25, 0.75] {
+        let before = offsets(&mut app);
+        turn(&mut app, pane, -40.);
+        check_delta(before, offsets(&mut app), [20., 60.]);
+    }
+    app.shortcut(Action::ToggleSplitView);
+    assert_eq!(app.prev.menu_state().reading.linked, Default::default());
+}
+
+#[test]
 fn pane_rates_same_file_reference_and_markdown_are_bidirectional() {
     let mut md = App::open_with(
         "Long notes.md",
@@ -235,13 +260,8 @@ fn ui_invariant_repeated_document_fills_the_chosen_side_and_preserves_the_divide
         app.deliver(vec![Message::Choose(ticket, paired::Choice::Again)]);
         finish(&mut app);
         assert!(app.prev.menu_state().enabled_for("swap-sides"));
-        let cross = label_bounds(&mut app, "×")
-            .expect("secondary close")
-            .center();
-        assert!(
-            vacancy.contains(cross) && (vacancy.width - cross.x).abs() < 40.,
-            "reader {i} filled {cross:?}, expected {vacancy:?}"
-        );
+        assert!(label_bounds(&mut app, "×").is_none());
+        assert_eq!(app.prev.menu_state().reading.pane, Second);
         app.deliver(vec![match i {
             0 => Message::Pdf(doc, P::Overflow(Some(pdf_window::Bar::Main))),
             1 => Message::Markdown(doc, M::More(true)),
@@ -251,11 +271,200 @@ fn ui_invariant_repeated_document_fills_the_chosen_side_and_preserves_the_divide
         toolbar_click_label(&mut app, "Split View");
         toolbar_click_label(&mut app, "Swap Sides");
         finish(&mut app);
-        let cross = label_bounds(&mut app, "×").expect("moved close").center();
-        assert!(cross.x > app.size.width - 45., "{i} {cross:?}");
-        toolbar_click(&mut app, cross);
+        // Swapping keeps the flyout available.
+        assert!(label_bounds(&mut app, "Swap Sides").is_some());
+        dispatch_real_escape(&mut app);
+        assert!(label_bounds(&mut app, "Swap Sides").is_none());
+        assert!(label_bounds(&mut app, "×").is_none());
+        assert_eq!(app.prev.menu_state().reading.pane, First);
+        click_split(&mut app);
         assert_eq!(app.doc(), doc);
         assert!(app.prev.menu_state().split_active.is_none());
         assert!(!app.prev.menu_state().enabled_for("swap-sides"));
+    }
+}
+
+#[test]
+fn ui_invariant_split_rails_own_one_document_and_rebase_linked_input() {
+    use iced::Point;
+    use mouse::Event::{ButtonPressed, ButtonReleased, CursorMoved};
+    use prev_store::settings::SplitOrientation::Horizontal;
+    for orientation in [Vertical, Horizontal] {
+        for kind in ["pair", "pdf", "md"] {
+            let mut app = match kind {
+                "pair" => two_tabs().0,
+                "md" => {
+                    let mut md = App::open_with(
+                        "Two views.md",
+                        |path| std::fs::write(path, "Example text here.\n\n".repeat(240)).unwrap(),
+                        held,
+                    );
+                    md.frame(TITLE_BAR, Size::new(1120., 700.), false);
+                    md
+                }
+                _ => fixture(1120.),
+            };
+            if kind != "pair" {
+                show_again(&mut app);
+                finish(&mut app);
+                app.shortcut(Action::LinkScrolling);
+            }
+            app.shortcut(Action::SplitOrientation(orientation));
+            finish(&mut app);
+            assert!(app.prev.menu_state().linked);
+            rates(&mut app, Half, Double);
+            let owner = app.doc();
+            let panes = app
+                .scrollers()
+                .into_iter()
+                .filter(|(b, c, _)| b.height > 120. && c.height > b.height + 100.)
+                .map(|p| p.0)
+                .collect::<Vec<_>>();
+            assert_eq!(panes.len(), 2);
+            let a = panes[0];
+            let point = |across: f32, along: f32| {
+                if orientation == Vertical {
+                    Point::new(a.x + a.width + 4. + across, a.y + along * a.height)
+                } else {
+                    Point::new(a.x + along * a.width, a.y + a.height + 4. + across)
+                }
+            };
+            let event = |app: &mut App, at, e| {
+                app.pointer = mouse::Cursor::Available(at);
+                app.settle(vec![Event::Mouse(e)]);
+            };
+            if kind == "pdf" {
+                // The hidden outer bar must not take a press or drag, even
+                // directly over the former thumb. A stacked pair has two.
+                for b in panes.iter().skip(usize::from(orientation == Vertical)) {
+                    // In the lower pane the first 14 pt belong to the
+                    // horizontal progress track, including its far endpoint.
+                    let outer = Point::new(b.x + b.width - 6., b.y + 22.);
+                    let end = Point::new(outer.x, b.center_y());
+                    let before = offsets(&mut app);
+                    event(&mut app, outer, CursorMoved { position: outer });
+                    event(&mut app, outer, ButtonPressed(mouse::Button::Left));
+                    event(&mut app, end, CursorMoved { position: end });
+                    event(&mut app, end, ButtonReleased(mouse::Button::Left));
+                    assert_eq!(
+                        before,
+                        offsets(&mut app),
+                        "hidden track moved {orientation:?}"
+                    );
+                    assert_eq!(app.prev.menu_state().split_active, Some(orientation));
+                }
+                let seam = point(0., 0.5);
+                event(&mut app, seam, CursorMoved { position: seam });
+                let frames = app.pass(&[Event::Window(window::Event::RedrawRequested(
+                    Instant::now() + Duration::from_millis(150),
+                ))]);
+                app.deliver(frames);
+                for dark in [false, true] {
+                    let theme = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, dark, true);
+                    use prev::pdf::window::reading_scroll::{Kind, rail, thumb_alpha};
+                    let color = ui::blend(
+                        rail(&theme, Kind::Sidebar, 0., false),
+                        ui::reading::accent(&theme),
+                        thumb_alpha(&theme, Kind::Sidebar, 0., false),
+                    ).into_rgba8();
+                    let (width, _, pixels) = render_app_rgba(&mut app, theme);
+                    for across in [-11., 11.] {
+                        let p = point(across, 0.03);
+                        let i = 4 * ((p.y * 2.) as usize * width as usize + (p.x * 2.) as usize);
+                        assert!(
+                            (0..3).all(|n| pixels[i + n].abs_diff(color[n]) <= 2),
+                            "{orientation:?} {p:?} dark={dark} {:?} vs {color:?}",
+                            &pixels[i..i + 4]
+                        );
+                    }
+                }
+            }
+            let hovered = app.scrollers();
+            for b in &panes {
+                assert!(
+                    hovered.iter().any(|(rect, _, _)| rect == b),
+                    "hover reflowed a page"
+                );
+            }
+            for pane in 0..2 {
+                let start = point(if pane == 0 { -11. } else { 11. }, 0.03);
+                let end = point(if pane == 0 { 95. } else { -95. }, 0.42);
+                let before = offsets(&mut app);
+                event(&mut app, start, CursorMoved { position: start });
+                assert_eq!(
+                    reading_cursor(&mut app),
+                    mouse::Interaction::Grab,
+                    "{kind} {orientation:?} pane {pane}"
+                );
+                event(&mut app, start, ButtonPressed(mouse::Button::Left));
+                event(&mut app, end, CursorMoved { position: end });
+                event(
+                    &mut app,
+                    Point::new(-20., -20.),
+                    ButtonReleased(mouse::Button::Left),
+                );
+                let after = offsets(&mut app);
+                assert!(
+                    after[pane] > before[pane] + 50.,
+                    "{kind} {orientation:?} pane {pane}: {before:?} -> {after:?}"
+                );
+                assert_eq!(after[1 - pane], before[1 - pane], "{kind} peer drift");
+                assert_eq!(app.doc(), owner);
+                assert!(app.prev.menu_state().linked);
+                let here = a.center();
+                event(&mut app, here, CursorMoved { position: here });
+                assert_eq!(after, offsets(&mut app));
+                event(
+                    &mut app,
+                    here,
+                    mouse::Event::WheelScrolled {
+                        delta: mouse::ScrollDelta::Pixels { x: 0., y: -40. },
+                    },
+                );
+                check_delta(after, offsets(&mut app), [20., 80.]);
+            }
+            if kind == "pdf" && orientation == Horizontal {
+                // Either end of a horizontal rail maps to the corresponding
+                // end of the document and never moves the other pane.
+                let before = offsets(&mut app);
+                let b = panes[1];
+                for (x, at_end) in [(b.x + b.width - 6., true), (b.x + 6., false)] {
+                    let at = Point::new(x, b.y + 7.);
+                    event(&mut app, at, ButtonPressed(mouse::Button::Left));
+                    event(&mut app, at, ButtonReleased(mouse::Button::Left));
+                    let (_, content, offset) = app
+                        .scrollers()
+                        .into_iter()
+                        .find(|(r, _, _)| *r == b)
+                        .unwrap();
+                    let expected = if at_end {
+                        content.height - b.height
+                    } else {
+                        0.
+                    };
+                    assert!((offset.y - expected).abs() <= 1.);
+                    assert_eq!(offsets(&mut app)[0], before[0]);
+                }
+            }
+            let start = point(0., 0.5);
+            let end = point(64., 0.5);
+            let before = offsets(&mut app);
+            event(&mut app, start, ButtonPressed(mouse::Button::Left));
+            event(&mut app, end, CursorMoved { position: end });
+            event(&mut app, end, ButtonReleased(mouse::Button::Left));
+            let resized = app
+                .scrollers()
+                .into_iter()
+                .find(|(b, c, _)| b.height > 120. && c.height > b.height + 100.)
+                .unwrap()
+                .0;
+            assert!(
+                resized.width > a.width + 40. || resized.height > a.height + 40.,
+                "{kind} {orientation:?} {a:?} -> {resized:?}"
+            );
+            if orientation == Horizontal {
+                check_delta(before, offsets(&mut app), [0., 0.]);
+            }
+        }
     }
 }

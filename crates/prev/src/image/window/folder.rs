@@ -347,6 +347,38 @@ mod tests {
     }
 
     #[test]
+    fn a_command_bound_to_a_prefetched_thumbnail_never_rotates_its_replacement() {
+        use super::super::{Edit, ImageWindow, Message};
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("First.png");
+        let b = dir.path().join("Second.png");
+        write_png(&a, 80, 60, [20, 40, 200, 255]);
+        write_png(&b, 90, 60, [200, 40, 20, 255]);
+        let (mut window, opened) =
+            ImageWindow::open(vec![(a.clone(), Source::Raster(ImageFormat::Png))]);
+        let discover = window.discover_folder();
+        drain_window(&mut window, iced::Task::batch([opened, discover]));
+        let index = window.index_of(&b).unwrap();
+        assert!(window.item_decoded(index));
+        assert!(!window.opened_paths().any(|path| path == b));
+        let fresh = dir.path().join("Replacement.png");
+        write_png(&fresh, 45, 18, [30, 150, 60, 255]);
+        let expected = std::fs::read(&fresh).unwrap();
+        std::fs::rename(fresh, &b).unwrap();
+        let edit = window.update(Message::FilmstripEdit(index, Edit::RotateLeft));
+        drain_window(&mut window, edit);
+        assert!(window.notice_iter().any(|s| s.contains("photo changed")));
+        assert_eq!(window.current_path(), a);
+        let open = window.update(Message::Select(index));
+        drain_window(&mut window, open);
+        let shown = window.shown_image().unwrap();
+        assert_eq!((shown.width, shown.height), (45, 18));
+        let flush = window.flush();
+        drain_window(&mut window, flush);
+        assert_eq!(std::fs::read(&b).unwrap(), expected);
+    }
+
+    #[test]
     fn rotating_then_flipping_in_folder_preserves_edit_for_intended_photo_only() {
         use iced::keyboard::{Key, Modifiers, key::Named};
 

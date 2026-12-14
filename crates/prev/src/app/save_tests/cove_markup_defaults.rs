@@ -80,7 +80,7 @@ fn markup_defaults_round_trip_through_the_same_tools() {
     ]);
     std::fs::write(&path, data).unwrap();
 
-    let mut driver = Driver::new();
+    let mut driver = Driver::timed(15);
     let id = driver.open(&path);
     viewer(
         &mut driver,

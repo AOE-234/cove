@@ -160,7 +160,7 @@ pub(super) struct Film {
     clock: Instant,
 }
 
-/// A frame of a 120 Hz display.
+/// A frame of the MacBook's 120 Hz display.
 const FRAME: Duration = Duration::from_nanos(8_333_333);
 
 impl Film {
@@ -464,16 +464,6 @@ impl Film {
             .collect()
     }
 }
-
-/// The ways the window's size and title bar reach prev on the way into
-/// full screen or out of it.
-pub(super) const ORDERS: [&str; 5] = [
-    "together",
-    "size first",
-    "strip first",
-    "ramp, strip at start",
-    "ramp, strip at end",
-];
 
 /// Into full screen (`into`) or out of it, the window's size and title
 /// bar reaching prev in `order`, a frame drawn wherever the event loop
@@ -892,30 +882,4 @@ fn zoomed_300_sideways_keeps_page_fullscreen_strip_first() {
         150.0,
         "strip first",
     );
-}
-
-#[test]
-#[ignore = "prints every frame; run by hand with PREV_FRAMES set"]
-fn print_letter_frames() {
-    let only = std::env::var("PREV_ORDER").ok();
-    if std::env::var_os("PREV_FLOATING").is_some() {
-        ui::component::set_floating_bars(true);
-    }
-    for order in ORDERS {
-        if only.as_deref().is_some_and(|only| !order.starts_with(only)) {
-            continue;
-        }
-        for renders in [false, true] {
-            for sidebar in [false, true] {
-                if std::env::var_os("PREV_SIDEBAR").is_some() && !sidebar {
-                    continue;
-                }
-                let film = film_letter(order, renders, sidebar);
-                println!(
-                    "== {order}, renders {renders}, sidebar {sidebar}\n{}",
-                    film.table()
-                );
-            }
-        }
-    }
 }

@@ -50,14 +50,14 @@
     h1,h2,h3,p,figure,ol,ul,dl,dd {margin:0}
     h1,h2,h3,strong,dt,th,.brand {color:var(--ink)}
     h1,h2,h3 {text-wrap:balance; line-height:1.1; letter-spacing:-.032em}
-    h1 {font-size:clamp(39px,3.65vw,52px); line-height:1.08; padding-bottom:3px; margin:14px 0 15px; letter-spacing:-.032em}
-    h1>span {display:block; color:var(--accent)}
+    h1 {font-size:clamp(39px,3.72vw,54px); line-height:1.045; margin:20px 0 18px; letter-spacing:-.04em; font-weight:680}
+    h1>span {display:block; margin-top:3px; color:var(--accent); font:italic 1.06em/1.02 Georgia,serif; letter-spacing:-.045em}
     .keep {white-space:nowrap}
     h2 {font-size:clamp(32px,3.3vw,46px); max-width:32ch; padding-bottom:2px}
     h3 {font-size:clamp(24px,2.08vw,30px)}
     p {text-wrap:pretty}
     h2+p,h3+p {margin-top:12px}
-    a,summary,.word {color:var(--accent); font-weight:610; text-underline-offset:.18em; text-decoration-thickness:1px}
+    a,summary,.word {color:var(--accent); font-weight:570; text-underline-offset:.18em; text-decoration-thickness:1px}
     a:hover,.word:hover {text-decoration-thickness:2px}
     button,summary {cursor:pointer}
     button {background:none; color:inherit; border:0; padding:0; font:inherit}
@@ -66,7 +66,7 @@
     [data-theme="dark"] .dark {display:block !important}
     img {display:block; width:100%; height:auto; max-width:100%}
     svg {display:block; flex:none; width:1.25em; height:1.25em; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round}
-    .wrap {width:min(1240px,100% - 2 * var(--gutter)); margin-inline:auto}
+    .wrap {width:min(1280px,100% - 2 * var(--gutter)); margin-inline:auto}
     .row,.brand,nav,.links,.button,.mode,.command,.segments,.sample {display:flex; align-items:center}
     .links {gap:12px 22px; flex-wrap:wrap; font-size:15px}
     .button {
@@ -78,26 +78,36 @@
     .skip {position:fixed; top:-100px; left:10px; z-index:4; padding:10px; background:var(--card)}
     .skip:focus {top:10px}
     header {position:sticky; top:0; z-index:3; background:var(--paper); border-bottom:1px solid var(--line)}
-    header .row {justify-content:space-between; min-height:70px; gap:14px}
+    header .row {justify-content:space-between; min-height:72px; gap:14px}
     header a {text-decoration:none; color:var(--body)}
-    header a:hover {text-decoration:underline}
+    header a:hover {color:var(--accent)}
     .brand {font-size:26px; font-weight:740; letter-spacing:-.04em; gap:8px}
     .brand img {width:42px}
     nav {gap:clamp(14px,2.3vw,34px); font-size:15px}
     .mode,.quick {justify-content:center; font-size:15px; font-weight:600; border-radius:12px; min-height:40px}
-    .mode {gap:7px; width:90px; border:1px solid var(--edge); color:var(--ink)}
+    .mode {gap:7px; width:90px; border:1px solid var(--line); color:var(--ink); background:var(--card); border-radius:30px}
     .mode:hover,.copy:hover,.segments button:hover {background:var(--well)}
     .quick {display:flex; align-items:center; width:108px}
     @media (min-width:1101px) { .quick {margin-inline-end:-16px} }
     .quick.active {background:var(--button); color:var(--on-button)}
-    .hero {background:radial-gradient(ellipse at 81% 42%,color-mix(in srgb,var(--glow) 46%,transparent),transparent 53%)}
+    .hero {overflow:clip; isolation:isolate}
+    .hero-grid::before {
+      content:""; position:absolute; z-index:-2; inset:0 calc((100% - 100vw)/2);
+      background:radial-gradient(ellipse 46% 56% at 80% 46%,color-mix(in srgb,var(--glow) 68%,transparent),transparent);
+    }
+    #demo {position:relative}
+    .tides {
+      position:absolute; z-index:-1; width:136%; height:131%; right:-17%; top:-15%;
+      color:var(--accent); opacity:.13; stroke-width:1; pointer-events:none;
+      mask-image:linear-gradient(to bottom,transparent,#000 7% 73%,transparent 81%);
+    }
     .hero-grid,.verify,.trust,.pair,.stories,.caption,.columns {display:grid; gap:24px; align-items:center}
     .hero-grid,.verify {grid-template-columns:minmax(0,5fr) minmax(0,6.7fr); gap:clamp(26px,3.8vw,56px)}
-    .hero-grid {padding-block:clamp(32px,3.35vw,52px) 32px}
-    .eyebrow {font-size:14px; font-weight:650; color:var(--accent); text-wrap:balance}
-    .eyebrow span,.meta span {display:inline-block}
-    .eyebrow .separator {padding-inline:4px}
-    .lead {font-size:clamp(17px,1.3vw,19px); line-height:1.42}
+    .hero-grid {position:relative; padding-block:clamp(38px,4.2vw,64px) clamp(34px,3.8vw,56px)}
+    .eyebrow {display:flex; align-items:center; gap:12px; font-size:14px; font-weight:550; color:var(--soft); flex-wrap:wrap}
+    .eyebrow a {border-radius:20px; padding:3px 11px; background:color-mix(in srgb,var(--accent) 10%,var(--paper)); text-decoration:none; font-weight:650}
+    .eyebrow a:hover {text-decoration:underline}
+    .lead {font-size:clamp(17px,1.32vw,19px); line-height:1.45; max-width:45ch}
     #get {margin:22px 0 13px}
     .meta,figcaption,small {font-size:14px; line-height:1.45; color:var(--soft)}
     .meta {display:flex; gap:2px 10px; flex-wrap:wrap}
@@ -105,17 +115,25 @@
     .meta.links {margin-top:4px; gap:5px 17px}
     .shot {display:block; width:100%; border-radius:clamp(8px,1vw,14px); box-shadow:var(--shadow),0 0 0 1px #88634733; cursor:zoom-in}
     .shot img {border-radius:inherit}
-    .shot:hover {outline:2px solid var(--accent); outline-offset:3px}
+    .shot:hover {outline:1px solid var(--accent); outline-offset:2px}
+    .shot {position:relative}
+    .shot::after {
+      content:""; position:absolute; pointer-events:none; bottom:10px; right:10px; border-radius:50%; width:32px; height:32px;
+      background:#fffaf5 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' stroke='%23a03e25' stroke-width='2' stroke-linecap='round' fill='none'%3E%3Ccircle cx='10' cy='10' r='7'/%3E%3Cpath d='m15 15 6 6M7 10h6m-3-3v6'/%3E%3C/svg%3E") center no-repeat;
+      box-shadow:0 1px 6px #38221833; opacity:0; transition:opacity .15s;
+    }
+    .shot:hover::after,.shot:focus-visible::after {opacity:1}
     figcaption {text-align:center; margin-top:16px; text-wrap:balance}
     .verify {border-top:1px solid var(--line); padding-block:22px; font-size:16px}
-    .verify p {display:flex; gap:14px; align-items:center}
+    .verify p {display:flex; gap:14px; align-items:flex-start; font-size:15px; line-height:1.45}
+    .verify strong {display:block; margin-bottom:4px; font-size:18px; letter-spacing:-.02em}
     .verify svg,.trust svg {color:var(--accent); width:28px; height:28px}
     .command {background:var(--card); border:1px solid var(--line); padding:5px 6px 5px 14px; gap:12px; border-radius:12px; justify-content:space-between}
     .command+.command {margin-top:6px}
-    code {font:13px/1.45 ui-monospace,"SFMono-Regular",Menlo,monospace; user-select:all; min-width:0}
+    code {white-space:pre-wrap; font:13px/1.45 ui-monospace,"SFMono-Regular",Menlo,monospace; user-select:all; min-width:0}
     .copy {flex:none; font-weight:640; font-size:14px; color:var(--accent); width:74px; min-height:34px; border-radius:8px}
-    .trust {grid-template-columns:minmax(0,1.8fr) minmax(0,1fr); align-items:stretch; font-size:16px}
-    .panel {background:var(--card); border:1px solid var(--line); border-radius:22px; padding:clamp(22px,2.25vw,34px)}
+    .trust {grid-template-columns:minmax(0,1.55fr) minmax(0,1fr); align-items:stretch; font-size:16px; margin-top:6px}
+    .panel {background:var(--card); border:1px solid var(--line); border-radius:20px; padding:clamp(22px,2.1vw,32px)}
     .trust h2,.trust h3,#goal h2,#changelog h2 {font-size:clamp(24px,2vw,30px)}
     .trust h2,.trust h3 {max-width:none; display:flex; align-items:center; gap:12px}
     ol {list-style:none; padding:0; counter-reset:step; margin:20px 0}
@@ -127,42 +145,53 @@
     }
     .trust .command {margin-top:8px; background:var(--paper)}
     .trust .copy:hover {background:var(--card)}
-    details {margin-top:18px}
+    details {margin-top:18px; border-top:1px solid var(--line); padding-top:16px}
     summary {width:fit-content}
     details p {margin-top:12px; font-size:15px}
     .section {padding-block:clamp(54px,5.6vw,80px)}
     .stories,.columns {grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start}
-    .stories {margin-top:32px; row-gap:44px; column-gap:32px}
+    .stories {margin-top:32px; row-gap:clamp(38px,4vw,60px); column-gap:32px}
+    .stories article {min-width:0}
+    .stories kbd {padding:0 5px; font-size:.85em; border-radius:5px; border-bottom-width:2px}
+    .stories .caption h3 {font-weight:660}
+    .stories article:not(.wide) .caption p {padding-left:39px}
     .wide {grid-column:1/-1}
-    .visual {display:grid; grid-template-columns:minmax(0,1fr); align-items:center; padding:clamp(16px,2vw,28px); background:var(--well); border-radius:22px; position:relative}
+    .visual {display:grid; grid-template-columns:minmax(0,1fr); align-items:center; padding:clamp(14px,1.65vw,24px); background:linear-gradient(145deg,var(--well),color-mix(in srgb,var(--glow) 15%,var(--well))); border-radius:20px; position:relative}
     .pair {grid-template-columns:minmax(0,1.16fr) minmax(0,1fr); gap:24px}
     .caption {margin-top:24px; align-items:start; gap:12px}
     .wide .caption {grid-template-columns:4fr 5fr; gap:36px}
     .caption h3 {display:flex; gap:14px; align-items:baseline}
-    .num {flex:none; white-space:nowrap; font:600 16px/1.4 ui-monospace,Menlo,monospace; color:var(--accent)}
+    .num {flex:none; width:25px; white-space:nowrap; font:italic 22px/1 Georgia,serif; color:var(--accent)}
     .caption p {margin:0}
-    .stories article:not(.wide) .visual {aspect-ratio:1.24; grid-template-rows:minmax(0,1fr) auto; gap:14px}
+    .stories article:not(.wide) .visual {aspect-ratio:1.25; grid-template-rows:minmax(0,1fr) auto; gap:16px}
+    .stories article:last-child .visual {grid-template-rows:minmax(0,1fr)}
     .stage {container-type:size; align-self:stretch; display:grid; place-items:center; min-width:0}
     .stage .shot {width:fit-content; max-width:100cqw}
     .stage img {width:auto; max-height:100cqh}
-    .segments {justify-content:center; flex-wrap:wrap; gap:5px; font-size:14px}
-    .segments button {padding:6px 12px; border-radius:10px; font-weight:600; color:var(--body); border:1px solid transparent}
-    .segments button:hover {border-color:var(--edge)}
+    .segments {justify-self:center; background:var(--paper); border:1px solid var(--line); padding:3px; border-radius:13px; gap:3px; font-size:14px; max-width:100%}
+    .segments button {padding:8px 13px; border-radius:10px; font-weight:600; color:var(--body); white-space:nowrap}
     .segments [aria-pressed="true"],.segments [aria-pressed="true"]:hover {background:var(--button); color:var(--on-button)}
+    @media (prefers-reduced-motion:no-preference) {
+      .stage .shot:not([hidden]) {animation:reveal .2s ease-out}
+      @keyframes reveal {from {opacity:.3; transform:translateY(3px)}}
+      .segments button,.button {transition:background .18s,color .18s,box-shadow .18s,transform .18s}
+    }
     #lookup {background:var(--well); padding-block:40px}
     #lookup .columns {align-items:center}
     .sample {justify-content:center; gap:6px 10px; flex-wrap:wrap}
     .sample p {width:100%; text-align:center}
-    .word {font:600 27px/1.6 Georgia,serif; text-decoration:underline dotted; text-underline-offset:6px}
+    .word {font:italic 32px/1.6 Georgia,serif; text-decoration:underline dotted; text-underline-offset:6px}
     dialog {background:var(--card); color:var(--body); border:0; border-radius:20px; padding:30px; max-width:min(450px,92vw); box-shadow:var(--shadow)}
     dialog::backdrop {background:#16100dbb}
     dialog h3 {font-family:Georgia,serif; font-size:32px; margin-right:32px}
     dialog p {margin-block:14px}
     .close {display:grid; place-items:center; position:absolute; top:10px; right:10px; width:40px; height:40px; border-radius:50%; background:var(--card); color:var(--ink); border:1px solid var(--edge); z-index:1}
-    #zoom {max-width:96vw; max-height:94vh; padding:0; background:var(--well); width:fit-content}
-    #zoom img {width:auto; max-width:96vw; max-height:94vh; cursor:zoom-in}
+    body:has(dialog[open]) {overflow:hidden}
+    #zoom {max-width:96vw; max-height:94dvh; padding:0; background:var(--well); width:fit-content; overscroll-behavior:contain}
+    #zoom .close {box-shadow:0 2px 8px #0002}
+    #zoom img {width:auto; max-width:96vw; max-height:94dvh; cursor:zoom-in}
     #zoom.large img {max-width:none; max-height:none; cursor:zoom-out}
-    #zoom.large .close {position:fixed; top:4vh; right:4vw}
+    #zoom.large .close {position:fixed; top:4dvh; right:4vw}
     .scroll {overflow-x:auto; border:1px solid var(--line); background:var(--card); border-radius:18px; margin:26px 0}
     .table-controls {display:none}
     table {width:100%; border-spacing:0; table-layout:fixed; font-size:15px; line-height:1.4; overflow-wrap:normal}
@@ -173,9 +202,9 @@
     tr>:nth-child(2) {background:var(--well); width:21%; color:var(--ink); font-weight:550}
     thead tr>:nth-child(2) {background:var(--button); color:var(--on-button); font-weight:700}
     tbody tr>* {border-top:1px solid var(--line)}
-    .takeaways {display:grid; grid-template-columns:repeat(3,1fr); gap:28px; font-size:16px}
-    .takeaways strong {display:block; margin-bottom:6px}
-    #shortcuts {border-block:1px solid var(--line); padding-block:40px}
+    .takeaways {display:grid; gap:9px; font-size:16px}
+    .takeaways p {display:grid; grid-template-columns:minmax(245px,25%) 1fr; gap:12px}
+    #shortcuts {border-block:1px solid var(--line); padding-block:40px; background:var(--well)}
     #shortcuts h2 {font-size:clamp(27px,2.5vw,36px)}
     dl {display:grid; grid-template-columns:repeat(4,1fr); gap:24px; margin-top:26px; font-size:15px}
     dt {margin-bottom:8px}
@@ -192,6 +221,9 @@
       th,td {padding:12px 9px; font-size:14px}
       thead th {font-size:15px}
     }
+    @media (min-width:1101px) and (max-width:1160px) {
+      .verify code {font-size:12px}
+    }
     @media (max-width:1100px) {
       .hero-grid,.verify {grid-template-columns:minmax(0,1fr) minmax(0,1.2fr)}
       .trust {grid-template-columns:minmax(0,1.55fr) minmax(0,1fr)}
@@ -200,11 +232,19 @@
       .segments button {padding:6px 9px}
       .segments {gap:2px}
       h1 {font-size:clamp(33px,3.9vw,42px)}
-      .eyebrow .separator {display:none}
-      .eyebrow span:last-child {display:block}
+      .eyebrow {gap:8px; font-size:13px}
       .verify code {font-size:12px}
       .verify .command {gap:4px; padding-left:9px}
-      .verify {gap:18px; grid-template-columns:minmax(0,1fr) minmax(0,2fr)}
+      .verify {gap:18px; grid-template-columns:minmax(0,1fr) minmax(0,1.75fr)}
+    }
+    @media (min-width:831px) and (max-width:930px) {
+      .verify {grid-template-columns:minmax(0,1fr); gap:12px}
+      .verify>div {display:grid; grid-template-columns:1.15fr 1fr; gap:12px}
+      .verify .command {margin-top:0}
+    }
+    @media (min-width:831px) and (max-width:975px), (max-width:435px) {
+      .segments:has(button:nth-child(4)) {display:grid; grid-template-columns:1fr 1fr; width:100%}
+      .stories article:has(.segments button:nth-child(4)) .visual {aspect-ratio:1.04}
     }
     @media (max-width:830px) {
       html {scroll-padding-top:112px}
@@ -216,12 +256,15 @@
       .hero-grid>div {display:contents}
       .hero-grid h1 {margin-block:0}
       .hero-grid figure {grid-row:4}
+      .tides {height:124%; top:-12%; mask-image:linear-gradient(to bottom,transparent,#000 14% 79%,transparent)}
+      .hero-grid::before {background:radial-gradient(ellipse 80% 36% at 66% 58%,color-mix(in srgb,var(--glow) 62%,transparent),transparent)}
+      .stories article:not(.wide) .caption p {padding-left:0}
       figcaption {font-size:13px; margin-top:10px}
       #get {margin-top:4px}
       .download-links {text-align:center}
       .meta {justify-content:center}
       .eyebrow {font-size:13px}
-      h1 {max-width:22ch; font-size:clamp(34px,6.7vw,44px)}
+      h1 {max-width:24ch; font-size:clamp(34px,6.7vw,45px)}
       .lead {max-width:58ch}
       .verify p {align-items:start}
       .trust,.takeaways {gap:16px}
@@ -229,7 +272,8 @@
       .caption {margin-top:20px}
       .caption h3 {gap:10px}
       .pair {gap:12px}
-      .table-controls {display:flex; gap:10px; justify-content:flex-end; margin-top:12px}
+      .table-controls {display:flex; gap:10px; align-items:center; margin-top:12px}
+      .table-controls span {margin-right:auto; font-size:14px; color:var(--soft)}
       .table-controls button {border:1px solid var(--edge); border-radius:10px; color:var(--accent); padding:9px}
       .table-controls button:disabled {opacity:.45; cursor:default}
       .scroll {
@@ -246,14 +290,23 @@
       .mode {min-height:36px; width:83px}
       .brand {font-size:23px}
       .brand img {width:36px}
-      .takeaways strong {margin-bottom:2px}
+      .takeaways p {display:block}
+      .takeaways strong {display:block; margin-bottom:2px}
       .visual,.panel {border-radius:16px}
     }
     @media (max-width:560px) {
       body {font-size:16px}
       nav {font-size:13px}
       .lead {font-size:16px}
-      .hero-grid {padding-top:24px; gap:12px}
+      .hero-grid {padding-top:26px; gap:15px}
+      .quick {font-size:13px}
+      nav {min-height:35px}
+      .trust h2,.trust h3 {text-wrap:pretty}
+      .eyebrow {font-size:12px}
+      .eyebrow a {padding:3px 8px}
+      #demo figcaption {display:none}
+      #get {margin-top:8px; width:100%}
+      .caption h3 {font-size:25px}
       .quick {width:76px}
       .trust {font-size:15px}
       .panel {padding:20px}
@@ -264,8 +317,9 @@
       .visual {padding:12px}
       .stories {row-gap:34px}
       .stories article:not(.wide) .visual {aspect-ratio:1.14}
+      .stories article:has(.segments button:nth-child(4)) .visual {aspect-ratio:1}
       .segments {font-size:13px}
-      .segments button {padding:7px}
+      .segments button {padding:8px; min-height:40px}
       .wide .caption {gap:12px}
       #lookup {padding-block:32px}
       .scroll {--feature:112px; --column:calc((100vw - var(--feature)) / 2)}
@@ -275,10 +329,15 @@
       kbd {font-size:14px; padding-inline:6px}
       .end .links {justify-content:center}
     }
-    @media (max-width:365px) {
+    @media (max-width:374px) {
       .scroll {--column:calc(100vw - var(--feature))}
-      nav {font-size:12px; flex-wrap:wrap; justify-content:center; gap:4px 10px}
-      .quick {width:70px}
+      header .row {display:grid; grid-template-columns:1fr auto; column-gap:8px}
+      nav {grid-column:1/-1; font-size:12px; min-height:30px; gap:4px}
+      .quick {position:absolute; top:10px; right:110px; width:76px; font-size:13px}
+      .mode {grid-column:2; width:76px}
+      h1 {font-size:30px}
+      .eyebrow {font-size:11px; gap:6px}
+      .eyebrow a {padding-inline:6px}
       .panel {padding:16px}
       .command {flex-wrap:wrap; gap:0}
       .copy {margin-left:auto}
@@ -293,8 +352,8 @@
   <header>
     <div class="wrap row">
       <a class="brand" href="#download">
-        <img decoding="async" class="light" src="screenshots/cove-icon.png" width="128" height="128" alt="">
-        <img decoding="async" class="dark" src="screenshots/cove-icon-dark.png" width="128" height="128" alt="">
+        <img loading="eager" decoding="async" class="light" src="screenshots/cove-icon.png" width="128" height="128" alt="">
+        <img loading="eager" decoding="async" class="dark" src="screenshots/cove-icon-dark.png" width="128" height="128" alt="">
         Cove
       </a>
       <nav aria-label="Main">
@@ -315,7 +374,7 @@
     <section class="hero">
       <div class="wrap hero-grid">
         <div>
-          <p class="eyebrow"><span>Free · Open source (AGPL-3.0-or-later)</span><span class="separator"> · </span><span>Apple Silicon · macOS 15+</span></p>
+          <p class="eyebrow"><a href="#changelog">v0.14.0</a> Free · Open source (AGPL-3.0-or-later)</p>
           <h1>The free Mac Preview alternative with <span><span class="keep">tabs,</span> <span class="keep">Split View</span>, and markup.</span></h1>
           <p class="lead">Open long PDFs in tabs, sharpen blurry diagrams at 4×, trim ink without deleting whole strokes, and edit Markdown in one local Mac app.</p>
           <div class="download-links">
@@ -323,11 +382,21 @@
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
               Download for Mac (.dmg)
             </a>
-            <div class="meta"><span>v0.14.0</span><span>Apple Silicon (M1 or newer)</span><span>macOS 15+</span></div>
+            <div class="meta"><span>Apple Silicon (M1 or newer)</span><span>macOS 15+</span></div>
             <div class="meta links"><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.0-arm64.dmg.sha256">SHA-256</a><a href="https://github.com/AOE-234/cove/blob/main/CHANGELOG.md">Changelog</a><a href="https://github.com/AOE-234/cove">Source code</a></div>
           </div>
         </div>
         <figure id="demo">
+          <svg class="tides" aria-hidden="true" viewBox="0 0 990 680" preserveAspectRatio="none">
+            <defs>
+              <path id="coast" d="M1000 20C690 -26 759 165 516 131S67 110 163 314 186 590 470 537 713 671 1000 582"/>
+            </defs>
+            <use href="#coast"/>
+            <use href="#coast" transform="translate(-18 -15) scale(1.03 1.05)"/>
+            <use href="#coast" transform="translate(-36 -30) scale(1.06 1.10)"/>
+            <use href="#coast" transform="translate(-54 -45) scale(1.09 1.15)"/>
+            <use href="#coast" transform="translate(-72 -60) scale(1.12 1.20)"/>
+          </svg>
           <button class="shot" title="Enlarge screenshot">
             <img fetchpriority="high" class="light" src="screenshots/cove-reading-bar-hero.png" width="2400" height="1400" alt="Cove PDF window showing Coastal survey.pdf with the reading bar, page thumbnails sidebar, and an interactive form field.">
             <img fetchpriority="high" class="dark" src="screenshots/cove-reading-bar-hero-dark.png" width="2400" height="1400" alt="Cove PDF window showing Coastal survey.pdf with the reading bar, page thumbnails sidebar, and an interactive form field.">
@@ -337,7 +406,7 @@
       </div>
       <div class="wrap verify">
         <p><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2l8 3v6c0 5-4 9-8 11-4-2-8-6-8-11V5l8-3ZM8.5 11.5l2.5 2.5 5-5"/></svg>
-          Built by GitHub Actions from the public Rust source with a signed provenance record and SHA-256 checksum:</p>
+          <span><strong>Verify your download</strong>GitHub Actions builds Cove from the public Rust source. Check the signed build record with the <a href="https://cli.github.com/manual/gh_attestation_verify">GitHub CLI</a> and the file with SHA-256. Run both commands in the download folder.</span></p>
         <div>
           <div class="command"><code>gh attestation verify Cove-0.14.0-arm64.dmg -R AOE-234/cove</code><button class="copy" aria-live="polite">Copy</button></div>
           <div class="command"><code>shasum -a 256 -c Cove-0.14.0-arm64.dmg.sha256</code><button class="copy" aria-live="polite">Copy</button></div>
@@ -346,19 +415,19 @@
     </section>
     <section class="wrap trust" id="install">
       <div class="panel">
-        <h2><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 4h14q2 0 2 2v9q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM12 17v4m-4 0h8M9 10l2 2 4-4"/></svg> First launch: macOS will ask you to approve Cove</h2>
-        <p>Cove is not notarized yet because the project does not have a $99/year Apple Developer ID yet, and macOS Sequoia and Tahoe require approval in System Settings.</p>
+        <h2><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 4h14q2 0 2 2v9q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM12 17v4m-4 0h8M9 10l2 2 4-4"/></svg> Approve Cove on first launch</h2>
+        <p>Cove isn’t notarized yet. If you trust the download, <a href="https://support.apple.com/en-us/102445">approve it in macOS</a> once.</p>
         <ol>
-          <li>Drag <strong>Cove.app</strong> into <strong>Applications</strong> and open it once. Click <strong>Done</strong> on the warning (not Move to Trash).</li>
-          <li>Open Apple menu → System Settings → <strong>Privacy &amp; Security</strong> → Security, then click <strong>Open Anyway</strong> beside Cove (or Open → Open Anyway on newer macOS dialogs).</li>
-          <li>Click <strong>Open</strong> and enter your Mac login password. After that, macOS remembers Cove.</li>
+          <li>Drag <strong>Cove.app</strong> into <strong>Applications</strong> and open it. Click <strong>Done</strong> on the warning.</li>
+          <li>In System Settings → <strong>Privacy &amp; Security</strong>, scroll to Security and click <strong>Open Anyway</strong> beside Cove.</li>
+          <li>Click <strong>Open</strong> and enter your Mac login password if prompted.</li>
         </ol>
-        <p>Prefer Terminal? Clear quarantine directly:</p>
+        <p>Prefer Terminal? After verification, clear Cove’s quarantine flag.</p>
         <div class="command"><code>xattr -dr com.apple.quarantine /Applications/Cove.app</code><button class="copy" aria-live="polite">Copy</button></div>
       </div>
       <div class="panel">
         <h3><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 10h12q2 0 2 2v7q0 2-2 2H6q-2 0-2-2v-7q0-2 2-2ZM7 10V7a5 5 0 0 1 10 0v3m-5 4v3"/></svg> Local files, no tracking</h3>
-        <p>Cove reads and edits files locally on your Mac with no analytics, no crash uploader, and no automatic update check. It contacts the network only when you use the optional Assistant or drop a web image or PDF link.</p>
+        <p>Cove reads and edits files locally on your Mac with no analytics, no crash uploader, and no automatic update check. The optional Assistant and dropped web links can use the network.</p>
         <details>
           <summary>What connects to the network</summary>
           <p>Opening the optional Assistant settings can contact a local or remote model server before a model is saved, and chatting sends the chosen provider your file name, selected text, and other document content. Dropping a web image or PDF link downloads that file from its host. Links and web searches open in your default browser, and macOS handles printing, sharing, and Look Up. Optional local MCP automation uses a private per-user Unix socket and opens no network port.</p>
@@ -368,7 +437,7 @@
 
     <section class="wrap section" id="why-cove">
       <h2>What Apple Preview leaves out</h2>
-      <p>Six everyday gaps that make Mac readers switch, shown side by side with real Cove screenshots.</p>
+      <p>Select any screenshot to see the details at full size.</p>
       <div class="stories">
         <article class="wide">
           <div class="visual pair">
@@ -382,8 +451,8 @@
             </button>
           </div>
           <div class="caption">
-            <h3><span class="num" aria-hidden="true">01</span>Clean Split View with independent scroll speeds</h3>
-            <p>Keep multiple documents in built-in tabs, or press ⌘\ for Side by Side or Top &amp; Bottom Split View without losing your page. Link scrolling and set each pane from 0.5× to 2× speed independently.</p>
+            <h3><span class="num" aria-hidden="true">01</span>Split View with independent scroll speeds</h3>
+            <p>Press <kbd>⌘\</kbd> or drag a tab to an edge to compare two files or two places in one PDF. Link scrolling and set each pane’s speed from 0.5× to 2×.</p>
           </div>
         </article>
         <article class="wide">
@@ -393,22 +462,30 @@
             </button>
           </div>
           <div class="caption">
-            <h3><span class="num" aria-hidden="true">02</span>Sharpen blurry PDF diagrams 4× on right-click</h3>
-            <p>Right-click any blurry embedded PDF figure and pick Sharpen Image for crisp 4× line art without altering the original file. Revert in one click, or pick Save Enhanced Copy… for a validated new PDF.</p>
+            <h3><span class="num" aria-hidden="true">02</span>Sharpen blurry PDF diagrams up to 4×</h3>
+            <p>Right-click a figure and choose <strong>Sharpen Image</strong> to see finer lines without changing the file. Restore the original in one click or choose <strong>Save Enhanced Copy…</strong> to create a validated PDF.</p>
           </div>
         </article>
         <article>
           <div class="visual">
             <div class="stage">
               <button class="shot" title="Enlarge screenshot">
-                <img loading="lazy" decoding="async" class="light" src="screenshots/cove-reading-bar-hero.png" width="2400" height="1400" alt="Cove PDF window showing Coastal survey.pdf with the reading bar, page thumbnails sidebar, and an interactive form field.">
-                <img loading="lazy" decoding="async" class="dark" src="screenshots/cove-reading-bar-hero-dark.png" width="2400" height="1400" alt="Cove PDF window showing Coastal survey.pdf with the reading bar, page thumbnails sidebar, and an interactive form field.">
+                <img loading="lazy" decoding="async" class="light" src="screenshots/markup-strip-light.png" width="2000" height="1360" alt="Cove PDF Markup toolbar showing the Eraser popover with Circle Eraser, Stroke Eraser, and the Also erase highlights toggle.">
+                <img loading="lazy" decoding="async" class="dark" src="screenshots/markup-strip-dark.png" width="2000" height="1360" alt="Cove PDF Markup toolbar showing the Eraser popover with Circle Eraser, Stroke Eraser, and the Also erase highlights toggle.">
               </button>
+              <button class="shot" hidden title="Enlarge screenshot">
+                <img loading="lazy" decoding="async" class="light" src="screenshots/laser-pointer-light.png" width="2000" height="1360" alt="Cove PDF window showing the reading-side Laser Pointer trail and the top-bar Laser Options menu.">
+                <img loading="lazy" decoding="async" class="dark" src="screenshots/laser-pointer-dark.png" width="2000" height="1360" alt="Cove PDF window showing the reading-side Laser Pointer trail and the top-bar Laser Options menu.">
+              </button>
+            </div>
+            <div class="segments" role="group" aria-label="Markup and pointing">
+              <button aria-pressed="true">Erasers</button>
+              <button aria-pressed="false">Laser Pointer</button>
             </div>
           </div>
           <div class="caption">
-            <h3><span class="num" aria-hidden="true">03</span>Trim pen strokes cleanly and keep notes inside the PDF</h3>
-            <p>Use the Circle Eraser (E) to trim part of a pen stroke without deleting the whole line, or point with Laser Pointer (L) without touching the file. Highlights, sticky notes, ink, and forms save directly inside the PDF.</p>
+            <h3><span class="num" aria-hidden="true">03</span>Trim a stroke or erase the whole line</h3>
+            <p>Use Circle Eraser <kbd>E</kbd> for part of a stroke or Stroke Eraser <kbd>X</kbd> for all of it. Highlights, notes, ink and forms save inside the PDF, while Laser Pointer <kbd>L</kbd> leaves no marks.</p>
           </div>
         </article>
         <article>
@@ -423,14 +500,14 @@
                 <img loading="lazy" decoding="async" class="dark" src="screenshots/search-results-sidebar-dark.png" width="2280" height="1400" alt="Cove PDF window with the Search Results sidebar open on Page 14, showing bold matches grouped by page and From scan tags on OCR hits.">
               </button>
             </div>
-            <div class="segments" role="group" aria-label="Choose screenshot">
+            <div class="segments" role="group" aria-label="Shortcuts and search">
               <button aria-pressed="true">Shortcuts</button>
               <button aria-pressed="false">Search by page</button>
             </div>
           </div>
           <div class="caption">
-            <h3><span class="num" aria-hidden="true">04</span>105 custom shortcuts, Search by page, and Reading Locks</h3>
-            <p>Rebind 105 actions in Settings ▸ Shortcuts with single-letter keys that never interrupt typing in forms or notes. Press ⇧⌘F to scan matches grouped from your current page, or lock zoom and scroll.</p>
+            <h3><span class="num" aria-hidden="true">04</span>Customize 105 shortcuts and search by page</h3>
+            <p>Set single-letter keys in <strong>Settings ▸ Shortcuts</strong> without interrupting typing in forms or notes. Press <kbd>⇧⌘F</kbd> to browse matches by page, starting where you’re reading.</p>
           </div>
         </article>
         <article>
@@ -452,7 +529,7 @@
                 <img loading="lazy" decoding="async" src="screenshots/svg-dark-backdrop-dark.png" width="2080" height="880" alt="Cove SVG viewer displaying a white vector logo on a dark checkerboard backdrop with the four-option background switcher.">
               </button>
             </div>
-            <div class="segments" role="group" aria-label="Choose screenshot">
+            <div class="segments" role="group" aria-label="Markdown, photos and SVGs">
               <button aria-pressed="true">Markdown</button>
               <button aria-pressed="false">Mermaid &amp; math</button>
               <button aria-pressed="false">Photos</button>
@@ -460,22 +537,22 @@
             </div>
           </div>
           <div class="caption">
-            <h3><span class="num" aria-hidden="true">05</span>Live Markdown editing, folder photos, and crisp SVGs</h3>
-            <p>Edit .md files in live Split view with offline Mermaid diagrams and LaTeX math, while currency like $5 to $10 stays plain text. Step through photo folders with arrow keys, or inspect SVGs on four backdrops.</p>
+            <h3><span class="num" aria-hidden="true">05</span>Edit Markdown and browse photos and SVGs</h3>
+            <p>Preview Markdown as you type in Split view, with offline Mermaid diagrams and LaTeX math. Step through photo folders with arrow keys or inspect SVGs on four backdrops.</p>
           </div>
         </article>
         <article>
           <div class="visual">
             <div class="stage">
               <button class="shot" title="Enlarge screenshot">
-                <img loading="lazy" decoding="async" class="light" src="screenshots/more-menu-light.png" width="2304" height="1556" alt="Cove More menu showing sideways submenus, Reading Locks, Paper options, and delayed hover help.">
-                <img loading="lazy" decoding="async" class="dark" src="screenshots/more-menu-dark.png" width="2304" height="1556" alt="Cove More menu showing sideways submenus, Reading Locks, Paper options, and delayed hover help.">
+                <img loading="lazy" decoding="async" class="light" src="screenshots/reading-locks-light.png" width="2240" height="1400" alt="Cove More menu showing the Reading Locks submenu with Lock Zoom enabled, Lock Horizontal Scroll, and Lock Vertical Scroll.">
+                <img loading="lazy" decoding="async" class="dark" src="screenshots/reading-locks-dark.png" width="2240" height="1400" alt="Cove More menu showing the Reading Locks submenu with Lock Zoom enabled, Lock Horizontal Scroll, and Lock Vertical Scroll.">
               </button>
             </div>
           </div>
           <div class="caption">
-            <h3><span class="num" aria-hidden="true">06</span>Zoom without drift and never clobber a newer file</h3>
-            <p>Hold ⌘ and scroll to zoom under your pointer without trackpad momentum drift, and delete pages only with ⌘⌫. Every saved PDF is verified before replacing the original, and externally replaced files are never overwritten.</p>
+            <h3><span class="num" aria-hidden="true">06</span>Keep your place and protect your edits</h3>
+            <p>Hold <kbd>⌘</kbd> and scroll to zoom under your pointer, or freeze zoom and scrolling with Reading Locks. Cove validates each PDF before saving over the original and stops if it detects a replacement file.</p>
           </div>
         </article>
       </div>
@@ -488,7 +565,7 @@
           <p>Middle-click, Force Click, or press ⌃⌘D on any word in a PDF or Markdown file to open macOS Dictionary right over that word.</p>
         </div>
         <div class="panel sample">
-          <p>Middle-click or click a sample word:</p>
+          <p>Middle-click or click a sample word.</p>
           <button class="word" aria-haspopup="dialog">cove</button> or
           <button class="word" aria-haspopup="dialog">marginalia</button>
         </div>
@@ -509,9 +586,10 @@
     </section>
 
     <section class="wrap section" id="compare">
-      <h2 id="table-title">How Cove compares to Preview, Skim, PDF Expert, and PDFgear</h2>
-      <p>Looking for a free Mac Preview alternative with tabs? Here is how Cove compares, including what it intentionally does not do.</p>
+      <h2 id="table-title">How Cove compares</h2>
+      <p>Compare Mac readers for notes, split views and editing existing PDF text.</p>
       <div class="table-controls">
+        <span>Swipe or use the arrows</span>
         <button aria-label="Previous comparison column" aria-controls="apps" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
         <button aria-label="Next comparison column" aria-controls="apps"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
       </div>
@@ -521,55 +599,55 @@
             <tr><th scope="col">Feature</th><th scope="col">Cove</th><th scope="col">Apple Preview</th><th scope="col">Skim</th><th scope="col">PDF Expert</th><th scope="col">PDFgear</th></tr>
           </thead>
           <tbody>
-            <tr><th scope="row">Price &amp; license</th><td>Free, open source (AGPL-3.0-or-later)</td><td>Free, built into macOS</td><td>Free, open source (BSD)</td><td>Free viewer; paid for full editing</td><td>Free, closed source</td></tr>
-            <tr><th scope="row">Tabs &amp; Split View</th><td>Built-in tabs plus Side by Side &amp; Top &amp; Bottom Split View (linked speeds)</td><td>macOS window tabs (no Split View)</td><td>macOS window tabs + single-document Split PDF</td><td>Tabs plus Split View</td><td>Tabs</td></tr>
+            <tr><th scope="row">Price &amp; license</th><td>Free, open source (AGPL-3.0-or-later)</td><td>Free, built into macOS</td><td>Free, open source (BSD)</td><td>Free viewer, paid full editor</td><td>Free, closed source</td></tr>
+            <tr><th scope="row">Tabs &amp; Split View</th><td>Tabs and linked panes, side by side or stacked</td><td>macOS tabs, no in-app split</td><td>macOS tabs, split one PDF</td><td>Tabs plus Split View</td><td>Tabs</td></tr>
             <tr><th scope="row">Where PDF notes save</th><td>Inside the PDF (standard annotations)</td><td>Inside the PDF</td><td>Extended attributes by default (export to embed)</td><td>Inside the PDF</td><td>Inside the PDF</td></tr>
-            <tr><th scope="row">4× PDF diagram sharpen</th><td>Built in (view-only + Save Enhanced Copy…)</td><td>No</td><td>No</td><td>No</td><td>No</td></tr>
+            <tr><th scope="row">4× diagram sharpening</th><td>View only or save a copy</td><td>No</td><td>No</td><td>No</td><td>No</td></tr>
             <tr><th scope="row">Custom shortcuts</th><td>Built in (105 actions)</td><td>macOS System Settings only</td><td>macOS System Settings only</td><td>Limited built-in</td><td>Limited built-in</td></tr>
             <tr><th scope="row">Markdown &amp; SVG viewing</th><td>Built in (live split, Mermaid, LaTeX)</td><td>No</td><td>No</td><td>No</td><td>No</td></tr>
-            <tr><th scope="row">Edit PDF body text</th><td>No (markup, forms, redaction, pages only)</td><td>No</td><td>No</td><td>Yes</td><td>Yes</td></tr>
-            <tr><th scope="row">Apple notarization</th><td>Not yet (manual first-launch approval)</td><td>Built-in</td><td>Signed &amp; notarized</td><td>Signed &amp; notarized</td><td>Mac App Store (Apple-reviewed)</td></tr>
+            <tr><th scope="row">Edit PDF body text</th><td>No</td><td>No</td><td>No</td><td>Yes</td><td>Yes</td></tr>
+            <tr><th scope="row">First launch</th><td>Manual approval, not notarized yet</td><td>Built-in</td><td>Signed &amp; notarized</td><td>Signed &amp; notarized</td><td>Mac App Store (Apple-reviewed)</td></tr>
           </tbody>
         </table>
       </div>
       <div class="takeaways">
-        <p><strong>Coming from Apple Preview?</strong> Get built-in tabs, clean Split View with independent scroll speeds, 4× diagram sharpening, Circle Eraser, 105 shortcuts, Markdown/SVGs, and overwrite protection.</p>
-        <p><strong>Coming from Skim?</strong> Save highlights, notes, and forms directly inside the PDF so Windows, iPad, and Preview users see them without exporting.</p>
-        <p><strong>Comparing with PDF Expert or PDFgear?</strong> Cove is free and open source with no accounts, though it does not rewrite existing PDF body text in place.</p>
+        <p><strong>Coming from Apple Preview?</strong> Link two panes at different speeds and sharpen diagrams up to 4×.</p>
+        <p><strong>Coming from Skim?</strong> Share notes inside the PDF without an extra export.</p>
+        <p><strong>PDF Expert or PDFgear?</strong> Choose either if you need to rewrite existing PDF text.</p>
       </div>
     </section>
     <section id="shortcuts">
       <div class="wrap">
-        <h2>Handy shortcuts (all 105 customizable)</h2>
-        <p>Change any binding in Settings ▸ Shortcuts (⌘,).</p>
+        <h2>Handy shortcuts</h2>
+        <p>Customize 105 actions in Settings ▸ Shortcuts (⌘,).</p>
         <dl>
-          <div><dt><kbd>⌘ + Scroll</kbd></dt><dd>Zoom under your pointer without trackpad momentum drift</dd></div>
-          <div><dt><kbd>⌘\</kbd></dt><dd>Open or close Split View without losing your page</dd></div>
-          <div><dt><kbd>⇧⌘F</kbd></dt><dd>Open the page-grouped Search Results sidebar</dd></div>
+          <div><dt><kbd>⌘ + Scroll</kbd></dt><dd>Zoom under your pointer</dd></div>
+          <div><dt><kbd>⌘\</kbd></dt><dd>Toggle Split View</dd></div>
+          <div><dt><kbd>⇧⌘F</kbd></dt><dd>Search by page</dd></div>
           <div><dt><kbd>⇧⌘T</kbd></dt><dd>Reopen the last closed tab</dd></div>
-          <div><dt><kbd>Middle-click</kbd> / <kbd>⌃⌘D</kbd></dt><dd>Open macOS Dictionary Look Up</dd></div>
-          <div><dt><kbd>E</kbd> / <kbd>X</kbd></dt><dd>Switch between Circle Eraser and Stroke Eraser</dd></div>
-          <div><dt><kbd>L</kbd></dt><dd>Toggle the reading-side Laser Pointer</dd></div>
-          <div><dt><kbd>⌘⌫</kbd></dt><dd>Delete selected pages in the Pages sidebar</dd></div>
+          <div><dt><kbd>Middle-click</kbd> / <kbd>⌃⌘D</kbd></dt><dd>Look up a word</dd></div>
+          <div><dt><kbd>E</kbd> / <kbd>X</kbd></dt><dd>Circle or Stroke Eraser</dd></div>
+          <div><dt><kbd>L</kbd></dt><dd>Toggle Laser Pointer</dd></div>
+          <div><dt><kbd>⌘⌫</kbd></dt><dd>Delete selected pages</dd></div>
         </dl>
       </div>
     </section>
     <div class="wrap columns section end">
       <section class="panel" id="goal">
-        <h2>Goal: $99 for an Apple Developer ID</h2>
-        <p>Cove is free and open source. The only funding goal is $99 for an Apple Developer ID so macOS stops blocking Cove on first launch.</p>
+        <h2>$99 for an Apple Developer ID</h2>
+        <p>Cove is free and open source. This single goal funds a year of Apple Developer membership so Cove can be signed and notarized for easier first launch.</p>
         <div class="links">
           <a class="button" href="https://ko-fi.com/aoe234">Support the $99 Developer ID goal</a>
           <a href="https://github.com/AOE-234/cove">View source on GitHub</a>
         </div>
       </section>
       <section class="panel" id="changelog">
-        <h2>Active development: What's new in 0.14.0</h2>
+        <h2>What’s new in 0.14.0</h2>
         <ul>
-          <li>105 customizable keyboard shortcuts in Settings ▸ Shortcuts with live conflict checks</li>
-          <li>Right-click 4× PDF diagram sharpening (+ Save Enhanced Copy… and undoable Photo Sharpen)</li>
-          <li>Contextual Search Results sidebar (⇧⌘F) grouped by page with From scan OCR tags</li>
-          <li>Clean Split View with independent 0.5× to 2× linked scroll speeds, sideways ⋯ menus, Night/Hearth paper, and Reading Locks</li>
+          <li>105 customizable shortcuts with live conflict checks</li>
+          <li>4× diagram sharpening, Copy Image and undoable Photo Sharpen</li>
+          <li>Search by page with “From scan” labels for recognized text</li>
+          <li>Drag a tab to split the view, link speeds or set Reading Locks</li>
         </ul>
         <div class="links">
           <a href="https://github.com/AOE-234/cove/blob/main/CHANGELOG.md">Read full CHANGELOG.md</a>
@@ -640,7 +718,16 @@
       };
     });
 
+    // Fetch the alternate views when the gallery approaches the viewport.
+    const preload = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        entry.target.querySelectorAll('img').forEach(image => image.loading = 'eager');
+        preload.unobserve(entry.target);
+      }
+    }, {rootMargin:'400px'});
     document.querySelectorAll('.segments').forEach(group => {
+      preload.observe(group.parentElement);
       const shots = group.parentElement.querySelectorAll('.shot');
       const buttons = group.querySelectorAll('button');
       buttons.forEach((button, index) => {
@@ -665,13 +752,29 @@
     const dictionary = document.getElementById('dictionary');
     const definitions = dictionary.querySelectorAll('div');
     document.querySelectorAll('.word').forEach((word, index) => {
+      let middleDown = false;
       word.onclick = () => {
         document.getElementById('term').textContent = word.textContent;
         definitions.forEach((definition, i) => definition.hidden = i !== index);
         dictionary.showModal();
       };
-      word.onmousedown = event => { if (event.button === 1) event.preventDefault() };
-      word.onauxclick = event => { if (event.button === 1) word.click() };
+      word.onmousedown = event => {
+        if (event.button === 1) {
+          middleDown = true;
+          event.preventDefault();
+        }
+      };
+      word.onmouseup = event => {
+        if (middleDown && event.button === 1) {
+          middleDown = false;
+          event.preventDefault();
+          word.click();
+        }
+      };
+      word.onmouseleave = () => { middleDown = false; };
+      word.onauxclick = event => {
+        if (event.button === 1) event.preventDefault();
+      };
     });
 
     const zoom = document.getElementById('zoom');
@@ -680,8 +783,27 @@
         const match = Array.from(shot.children).find(img => img.offsetWidth);
         if (!match) return;
         const image = match.cloneNode();
+        image.className = '';
         image.loading = 'eager';
-        image.onclick = () => zoom.classList.toggle('large');
+        image.tabIndex = 0;
+        image.setAttribute('role', 'button');
+        image.setAttribute('aria-label', 'Toggle full-size zoom');
+        image.setAttribute('aria-pressed', 'false');
+        const toggleZoom = (x, y) => {
+          const large = zoom.classList.toggle('large');
+          image.setAttribute('aria-pressed', String(large));
+          if (large) {
+            zoom.scrollLeft = x * image.clientWidth - zoom.clientWidth / 2;
+            zoom.scrollTop = y * image.clientHeight - zoom.clientHeight / 2;
+          }
+        };
+        image.onclick = event => toggleZoom(event.offsetX / image.clientWidth, event.offsetY / image.clientHeight);
+        image.onkeydown = event => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            toggleZoom(0.5, 0.5);
+          }
+        };
         zoom.append(image);
         zoom.showModal();
       };

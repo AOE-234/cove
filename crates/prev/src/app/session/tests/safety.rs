@@ -114,7 +114,11 @@ fn rejected(name: &str) {
         // A late watcher must not claim the replacement after rejection.
         d.send(Message::Markdown(
             doc,
-            markdown::Message::FileLoaded(path.clone(), Ok("# A different file".into())),
+            markdown::Message::FileLoaded(
+                0,
+                path.clone(),
+                Ok(("# A different file".into(), replacement.clone())),
+            ),
         ));
         blocked(&mut d, doc);
     }
@@ -216,7 +220,7 @@ fn closing_before_verification_does_not_resurrect_a_tab_or_lose_its_saved_refere
     assert!(d.prev.tab(doc).is_none());
     d.send(Message::Markdown(
         doc,
-        markdown::Message::Loaded(Ok("late".into())),
+        markdown::Message::Loaded(Ok(("late".into(), FileIdentity::of_path(&path).unwrap()))),
     ));
     assert!(d.prev.tab(doc).is_none());
     d.send(reopen(window));

@@ -1,8 +1,9 @@
-//! MuPDF's shared cache finds a cached item only for the
+//! Wish 161: MuPDF's shared cache finds a cached item only for the
 //! document that owns its key. Two open PDFs can hold equal-looking
-//! dictionaries; before Cove's patch to `pdf_cmp_key` (see
+//! dictionaries; before Cove's patch to `pdf_cmp_key` (wish 160,
 //! `vendor/PATCHES.md`), a lookup from one document could return the
-//! other document's cached font. This check, first written in C, gives the same answer on every run: an upgrade of MuPDF
+//! other document's cached font. This check, first written in C by the
+//! #160 builder, gives the same answer on every run: an upgrade of MuPDF
 //! that loses the patch fails it at once, where the timing-based store
 //! tests might pass by chance.
 
@@ -57,6 +58,6 @@ fn a_cached_item_is_found_only_by_its_own_document() {
     assert_eq!(
         other, 0,
         "an equal key from another document found the first document's cached \
-         font: MuPDF has lost the cross-document patch"
+         font: MuPDF has lost the cross-document patch (wish 160)"
     );
 }

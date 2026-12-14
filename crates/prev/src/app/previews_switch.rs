@@ -11,9 +11,9 @@
 //! Flipping the switch atomically writes `on\n` or `off\n`.
 
 use std::fs;
+use std::io;
 #[cfg(target_os = "macos")]
 use std::io::Read;
-use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 /// The file's name, in the folder that holds the settings file.
@@ -149,17 +149,8 @@ fn write_choice(path: &Path, on: bool) -> io::Result<()> {
     let parent = parent(path);
     // Acquire the directory before the change, so an inaccessible directory
     // cannot produce a successful but unconfirmed durable choice.
-    let directory = fs::File::open(parent)?;
-    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
-    temp.write_all(if on { b"on\n" } else { b"off\n" })?;
-    if let Ok(metadata) = fs::symlink_metadata(path)
-        && metadata.is_file()
-    {
-        temp.as_file().set_permissions(metadata.permissions())?;
-    }
-    temp.as_file().sync_all()?;
-    temp.persist(path)?;
-    directory.sync_all()
+    let _directory = fs::File::open(parent)?;
+    prev_store::atomic::write(path, if on { b"on\n" } else { b"off\n" })
 }
 
 #[cfg(all(test, target_os = "macos"))]

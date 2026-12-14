@@ -3,8 +3,10 @@
 use super::*;
 mod chooser;
 mod edge;
-pub(super) use edge::Edge;
 pub(super) use chooser::{Choice, ComparisonState, Ticket};
+#[cfg(test)]
+pub(super) use edge::TEST_EDGE_TIME;
+pub(super) use edge::{Edge, Hold, edge_now};
 use prev::pdf::viewer::{PdfMessage, PdfViewer};
 use prev::pdf::window::{Comparison, PaneAction};
 use prev::ui::reading::controls::{LinkedScroll, Pane, Rate};
@@ -56,15 +58,23 @@ impl Tab {
 
 impl Window {
     // The passive tab must have its rate before the very next wheel
-    // event. Only visit both viewers when a pair or its settings change.
+    // event, including when a reload just replaced either viewer.
     fn sync_pair_scrolling(&mut self, pair: Pair) {
         for tab in &mut self.tabs {
             if pair.docs.contains(&tab.id)
                 && let Content::Document(document) = &mut tab.content
-                && let Some(pdf) = &mut document.pdf
             {
-                pdf.reading.linked = pair.scroll;
-                pdf.reading.pane = if tab.id == pair.docs[0] {
+                let reading = if let Some(pdf) = &mut document.pdf {
+                    &mut pdf.reading
+                } else if let Some(md) = &mut document.markdown {
+                    &mut md.reading
+                } else if let Some(image) = &mut document.images {
+                    &mut image.reading
+                } else {
+                    continue;
+                };
+                reading.linked = pair.scroll;
+                reading.pane = if tab.id == pair.docs[0] {
                     Pane::First
                 } else {
                     Pane::Second
@@ -92,13 +102,7 @@ impl Window {
         if self.active_tab().id != doc || !pair.docs.contains(&doc) {
             return;
         }
-        if !pair.scroll.enabled
-            && !pair.docs.iter().all(|&id| {
-                self.live_pair_candidate(id)
-                    .and_then(PdfWindow::viewer)
-                    .is_some_and(PdfViewer::can_link)
-            })
-        {
+        if !pair.scroll.enabled && !self.linkable_pair() {
             self.active_tab_mut().notice = Some(prev::fl!("pair-continuous"));
             return;
         }
@@ -147,9 +151,14 @@ impl Window {
 
     pub(super) fn linkable_pair(&self) -> bool {
         self.pair().is_some_and(|p| {
-            p.docs
-                .iter()
-                .all(|&id| self.live_pair_candidate(id).is_some())
+            p.docs.iter().all(|&id| {
+                self.tabs.iter().find(|t| t.id == id).is_some_and(|tab| {
+                    tab.can_choose()
+                        && tab
+                            .reading_pdf()
+                            .is_none_or(|pdf| pdf.viewer().is_some_and(PdfViewer::can_link))
+                })
+            })
         })
     }
 
@@ -198,6 +207,7 @@ impl Window {
     }
 
     pub(super) fn selected_in_pair(&mut self, old: DocId) {
+        self.file_split = None;
         self.previous_pdf = Some(old);
         if self.choosing().is_some() {
             self.set_pair(None);
@@ -257,105 +267,57 @@ impl Prev {
                 linkable: window.linkable_pair(),
                 linked: window.pair().is_some_and(|pair| pair.linked(tab.id)),
             };
-            if let Content::Document(document) = &mut window.active_tab_mut().content {
-                if let Some(pdf) = &mut document.pdf {
-                    if !pairing.paired && !pdf.split_view_active() {
-                        pdf.reading.linked = LinkedScroll::default();
-                        pdf.reading.pane = Pane::First;
+            if let Some(pair) = window.pair() {
+                window.sync_pair_scrolling(pair);
+            }
+            let pair = window.pair();
+            let active = window.active_tab().id;
+            // An inactive pane needs the same divider ownership and scrollbar
+            // policy as its peer. Clear both when the comparison ends.
+            for tab in &mut window.tabs {
+                let Content::Document(document) = &mut tab.content else {
+                    continue;
+                };
+                let orientation = if tab.id == active {
+                    split
+                } else {
+                    pair.filter(|p| p.docs.contains(&tab.id))
+                        .map(|p| p.orientation)
+                };
+                let (reading, reference) = if let Some(pdf) = &mut document.pdf {
+                    if tab.id == active {
+                        pdf.pairing = pairing;
                     }
-                    pdf.pairing = pairing;
-                    pdf.reading.comparison = split;
+                    let reference = pdf.split_view_active();
+                    (&mut pdf.reading, reference)
+                } else if let Some(md) = &mut document.markdown {
+                    let reference = md.split_on();
+                    (&mut md.reading, reference)
+                } else if let Some(image) = &mut document.images {
+                    let reference = image.split_view_active();
+                    (&mut image.reading, reference)
+                } else {
+                    continue;
+                };
+                reading.comparison = orientation;
+                reading.paired = pair.is_some_and(|p| p.docs.contains(&tab.id));
+                if !reading.paired && !reference {
+                    reading.linked = LinkedScroll::default();
+                    reading.pane = Pane::First;
                 }
-                if let Some(md) = &mut document.markdown {
-                    md.reading.comparison = split;
-                }
-                if let Some(image) = &mut document.images {
-                    image.reading.comparison = split;
+                if tab.id != active || (orientation.is_none() && !reference) {
+                    reading.split_options = false;
                 }
             }
         }
     }
 
-    pub(super) fn tab_destination(&self, id: window::Id, area: Size) -> Element<'_, Message> {
-        use iced::widget::{container, row, space, stack, text};
-        use ui::reading as bar;
-        let win = &self.windows[&id];
-        if win.choosing().is_some() {
-            return pdf_window::new_window_overlay(area);
-        }
-        let Some(drag) = win
-            .strip
-            .dragging()
-            .filter(|d| d.pulled && area.width >= 480. && win.edge_companion(d.doc).is_some())
-        else {
-            return pdf_window::new_window_overlay(area);
-        };
-        if let Some(left) = self.pair_drop(id, drag.doc, drag.at) {
-            let side = if left { Pane::First } else { Pane::Second };
-            return edge::edge_preview(side, true, area);
-        }
-        let width = edge_width(area.width);
-        let side = |left| {
-            let label = if left {
-                prev::fl!("pair-drop-left")
-            } else {
-                prev::fl!("pair-drop-right")
-            };
-            let name = text(label)
-                .size(12)
-                .align_x(iced::Center)
-                .font(bar::name_font())
-                .style(|t| text::Style {
-                    color: Some(bar::ink(t)),
-                });
-            let panel = container(name)
-                .padding(6)
-                .center_x(Fill)
-                .center_y(Fill)
-                .style(|t| {
-                    container::Style::default()
-                        .background(bar::menu_fill(t))
-                        .border(iced::border::rounded(14).width(1.).color(bar::hairline(t)))
-                });
-            container(panel)
-                .width(width)
-                .height(Fill)
-                .padding(iced::Padding {
-                    top: 32.,
-                    bottom: 14.,
-                    left: 8.,
-                    right: 8.,
-                })
-        };
-        let middle: Element<'_, Message> = pdf_window::new_window_overlay(area);
-        stack![
-            middle,
-            row![side(true), space().width(Fill), side(false)]
-                .height(Fill)
-                .width(Fill)
-        ]
-        .into()
-    }
-
-    pub(super) fn pair_drop(&self, id: window::Id, doc: DocId, at: iced::Point) -> Option<bool> {
+    pub(super) fn pair_drop(&self, id: window::Id, doc: DocId, at: iced::Point) -> Option<Edge> {
+        self.settings.edge_split_delay.duration()?;
         let win = self.windows.get(&id)?;
-        let strip = win.strip.bounds.get()?;
-        if win.size.width < 480.
-            || at.y < strip.y + strip.height + 32.
-            || !self.over_own_page(id, doc, at)
-        {
-            return None;
-        }
-        let reach = edge_width(win.size.width);
-        let left = if at.x < reach {
-            true
-        } else if at.x >= win.size.width - reach {
-            false
-        } else {
-            return None;
-        };
         win.edge_companion(doc)?;
-        Some(left)
+        self.over_own_page(id, doc, at)
+            .then(|| win.split_edge(at, false))?
     }
 
     pub(super) fn compare(&mut self, id: window::Id, doc: DocId, left: bool) -> Task<Message> {
@@ -421,7 +383,9 @@ impl Prev {
             }
             return Task::none();
         }
-        if self.window_busy(id) || self.quit_in_progress() {
+        if self.window_busy_for_split(id, matches!(action, PaneAction::Swap))
+            || self.quit_in_progress()
+        {
             return Task::none();
         }
         match action {
@@ -540,8 +504,4 @@ impl Prev {
             }))
         })
     }
-}
-
-fn edge_width(width: f32) -> f32 {
-    (width * 0.19).clamp(86., 196.)
 }

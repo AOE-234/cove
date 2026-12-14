@@ -40,8 +40,8 @@ fn switching_and_closing_keep_each_tab_at_its_own_place() {
     let b = add_pdfs(&mut app, &["Second.pdf"])[0];
     let first_view_of_b = app.offset();
     select(&mut app, a);
-    app.shortcut(Action::NotesSidebar);
     app.tell_pdf(PdfMessage::SearchChanged("unmatched note".into()));
+    app.shortcut(Action::NotesSidebar);
     app.tell_pdf(PdfMessage::Zoom(prev::pdf::viewer::Zoom::To(1.7)));
     app.tell_pdf(PdfMessage::GoTo {
         page: 6,

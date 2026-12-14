@@ -1006,6 +1006,8 @@ pub(crate) fn update_annotation(
         {
             // Ink geometry changes regenerate the stream without rewriting
             // the author's metadata, color, border, opacity or popup.
+            // A deduplicated appearance can also belong to another stroke.
+            annot.object().dict_delete("AP").map_err(engine_error)?;
             annot
                 .set_ink_list(strokes.iter().map(|stroke| points(stroke)))
                 .map_err(engine_error)?;
@@ -1681,11 +1683,13 @@ fn insert_annotation_ref(
     annots.array_push(reference).map_err(engine_error)?;
     if target < count {
         for index in (target..count).rev() {
-            if let Some(item) = annots.get_array(index as i32).map_err(engine_error)? {
-                annots
-                    .array_put((index + 1) as i32, item)
-                    .map_err(engine_error)?;
-            }
+            let item = annots
+                .get_array(index as i32)
+                .map_err(engine_error)?
+                .unwrap_or_else(|| document.new_null());
+            annots
+                .array_put((index + 1) as i32, item)
+                .map_err(engine_error)?;
         }
         let reference = document
             .new_indirect(entry.object, 0)
@@ -1858,6 +1862,7 @@ fn set_button(document: &PdfDocument, widget: &PdfObject, value: &str) -> Result
     for mut button in buttons {
         let state = match on_state(&button) {
             Some(on) if on == value => on,
+            None if button.as_indirect().ok() == widget.as_indirect().ok() => value.to_owned(),
             _ => "Off".to_owned(),
         };
         button.dict_put("AS", name(&state)?).map_err(engine_error)?;

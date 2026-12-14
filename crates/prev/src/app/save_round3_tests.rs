@@ -106,20 +106,20 @@ fn print_keeps_a_hidden_layer_hidden() {
 #[test]
 fn printing_never_changes_what_is_saved() {
     let (_dir, path) = in_folder("original.pdf", &fixture::form_fixture());
-    let mut driver = Driver::new();
+    let mut driver = Driver::timed(25);
     let id = driver.open(&path);
     for (round, grade) in ["First grade", "Second grade", "Third grade"]
         .into_iter()
         .enumerate()
     {
         driver.edit(id, note(grade));
-        driver.run_for(Duration::from_millis(100));
+        driver.run_for(Duration::from_millis(15));
         driver.send(Message::Pdf(
             driver.prev.doc(id),
             pdf_window::Message::Print,
         ));
         assert!(driver.run_until(AMPLE, |driver| driver.printed.len() == round + 1));
-        driver.run_for(Duration::from_millis(2300));
+        assert!(driver.run_until(AMPLE, |_| notes_on_disk(&path).len() == round + 1));
     }
     let document = MupdfEngine.open(&path).unwrap();
     assert!(!document.was_repaired(), "the saved file needed repair");
@@ -164,7 +164,7 @@ fn markdown_share_is_offered_as_before() {
 #[test]
 fn export_never_writes_the_original_through_another_spelling() {
     let (dir, path) = in_folder("original.pdf", &fixture::form_fixture());
-    let mut driver = Driver::new();
+    let mut driver = Driver::timed(25);
     let id = driver.open(&path);
     // A save fails, so the window writes the original no more.
     assert!(
@@ -176,7 +176,9 @@ fn export_never_writes_the_original_through_another_spelling() {
             .success()
     );
     driver.edit(id, note("Grade on locked original"));
-    driver.run_for(Duration::from_millis(2000));
+    assert!(driver.run_until(AMPLE, |d| {
+        d.prev.save_state(d.prev.doc(id)) == SaveState::Failed
+    }));
     assert!(
         std::process::Command::new("chflags")
             .arg("nouchg")
@@ -189,7 +191,7 @@ fn export_never_writes_the_original_through_another_spelling() {
     std::os::unix::fs::symlink(path.parent().unwrap(), &alias).unwrap();
     let before = std::fs::read(&path).unwrap();
     driver.export(id, &password_choices("copy"), &alias.join("original.pdf"));
-    driver.run_for(Duration::from_millis(800));
+    driver.run_for(Duration::from_millis(150));
     assert!(
         std::fs::read(&path).unwrap() == before,
         "the original was written through the alias"

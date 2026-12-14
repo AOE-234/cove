@@ -1,5 +1,4 @@
-//! Real event dispatch into document overlays and the Start gallery. Tests
-//! only emit pictures if a caller asks for the full-window evidence.
+//! Real event dispatch into document overlays and the Start gallery.
 use super::premium_audit::{hover_until_tip, photo_folder, start_listing};
 use super::*;
 use crate::app::tabs::StripMessage;
@@ -9,15 +8,6 @@ use prev_store::settings::StartView;
 
 const LONG: &str = "Waterways_and_Wetlands_Lab_Review_Three_Deliverables_Weather_Charts_Comments_and_Final_Evaluation_Section_2_Revised_➜_Élodie.pdf";
 
-fn evidence(app: &mut App, label: &str) {
-    if let Some(out) = std::env::var_os("COVE_REVEAL_EVIDENCE") {
-        for dark in [false, true] {
-            let theme = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, dark, true);
-            let mode = if dark { "dark" } else { "light" };
-            render_with_theme(app, theme, Path::new(&out), &format!("{label}-{mode}.png"));
-        }
-    }
-}
 
 fn elision(app: &mut App, prefix: &str) -> Rectangle {
     let labels = laid_out_labels(app);
@@ -43,7 +33,6 @@ fn reveal(app: &mut App, row: Rectangle, name: &str, case: &str) {
         "do not flash on a quick pass"
     );
     hover_until_tip(app, row.center());
-    evidence(app, case);
     let all = laid_out_labels(app);
     let expanded = label_bounds(app, name)
         .unwrap_or_else(|| panic!("{case}: full name missing after hover: {all:?}"));
@@ -285,7 +274,6 @@ fn ui_invariant_title_card_wraps_below_the_page_control_and_leaves_it_clickable(
     let name = elision(&mut app, "W");
     let page = label_bounds(&mut app, &prev::fl!("reading-page")).unwrap();
     hover_until_tip(&mut app, name.center());
-    evidence(&mut app, "long-pdf-title");
     let card = label_bounds(&mut app, LONG).expect("complete name at rest");
     assert!(
         card.y >= page.y + page.height + 4. && card.width <= 356. && card.height >= 26.,
@@ -322,7 +310,6 @@ fn ui_invariant_history_preserves_the_section_of_a_long_markdown_name() {
     }
     app.deliver(vec![Message::Markdown(doc, M::HistoryMenu(Some(true)))]);
     app.settle(vec![]);
-    evidence(&mut app, "history-choices");
     let labels = laid_out_labels(&mut app);
     let (shown, row) = labels
         .iter()
@@ -465,7 +452,6 @@ fn ui_invariant_start_fits_complete_words_into_two_lines_or_offers_the_whole_nam
     app.prev.recent_files[0].path = app._dir.path().join("Teaching").join("Lab").join(name);
     app.deliver(vec![Message::StartView(app.id, StartView::Grid)]);
     app.settle(vec![]);
-    evidence(&mut app, "grid-word-wrap");
     let (shown, line) = laid_out_labels(&mut app)
         .into_iter()
         .find(|(s, _)| s.starts_with("Measure"))
@@ -497,7 +483,6 @@ fn ui_invariant_duplicate_open_tabs_reveal_their_own_folder_and_keep_the_drag_hi
     for (index, week) in ["Week 4", "Week 5"].into_iter().enumerate() {
         let x = row.x + 8. + index as f32 * (width + 2.) + width / 2.;
         hover_until_tip(&mut app, iced::Point::new(x, row.center_y()));
-        evidence(&mut app, &format!("duplicate-tab-{index}"));
         let labels = laid_out_labels(&mut app);
         assert!(
             labels.iter().any(|(s, b)| s.contains(LONG)
@@ -566,7 +551,6 @@ fn ui_invariant_a_local_markdown_link_reveals_the_complete_unbroken_filename() {
         })
         .expect("actual link");
     hover_until_tip(&mut app, point);
-    evidence(&mut app, "markdown-link-name");
     let (_, rect) = laid_out_labels(&mut app)
         .into_iter()
         .find(|(s, _)| s.contains(&name))
@@ -598,7 +582,6 @@ fn ui_invariant_storage_reveals_a_long_unbroken_filename_and_leaves_it_editable(
     app.settle(vec![]);
     let label = label_bounds(&mut app, &prev::fl!("settings-storage-bookmarks")).unwrap();
     hover_until_tip(&mut app, label.center());
-    evidence(&mut app, "storage-name");
     let card = label_bounds(&mut app, &full).expect("complete storage path");
     assert!(
         card.height >= 64. && card.width <= 356.,
@@ -623,10 +606,82 @@ fn ui_invariant_inspector_wraps_the_long_full_title_in_its_card() {
         .find(|(s, b)| b.y > 54. && s.starts_with("W") && s.contains('…'))
         .expect("shortened name in the Inspector");
     hover_until_tip(&mut app, line.center());
-    evidence(&mut app, "inspector-name");
     let full = label_bounds(&mut app, LONG).expect("complete name");
     assert!(
         full.width <= 356. && full.height >= 32. && !full.contains(line.center()),
         "{full:?} over {line:?}"
     );
+}
+
+#[test]
+fn ui_invariant_tab_plus_stays_open_along_the_pointer_path_to_recents() {
+    use crate::app::tabs::PlusMenu;
+    use iced::Point;
+    let mut app = fixture(920.);
+    let second = app._dir.path().join("Survey.pdf");
+    numbered_packet(&second, &[(612, 792); 2]);
+    app.prev.settings.open_in_tabs = true;
+    let open = app.prev.open_paths(vec![second]);
+    app.absorb(open);
+    finish(&mut app);
+    let files = ["Fieldwork.pdf", "Lab.pdf", "Notebook.pdf"].map(|name| {
+        let path = app._dir.path().join(name);
+        numbered_packet(&path, &[(612, 792); 3]);
+        path
+    });
+    app.recent(&files);
+    let theme = app.prev.theme.clone();
+    let _ = render_app_rgba(&mut app, theme);
+    let strip = app.prev.windows[&app.id].strip.bounds.get().unwrap();
+    let plus = Point::new(strip.x + strip.width - 20., strip.y + 16.);
+    let mode = |a: &App| a.prev.windows[&a.id].strip.plus_menu;
+    let outside = Point::new(400., 410.);
+    for diagonal in [false, true] {
+        move_pointer(&mut app, plus);
+        assert_eq!(mode(&app), PlusMenu::Hover);
+        let first = label_bounds(&mut app, "Fieldwork.pdf").unwrap().center();
+        // Deliver separate redraws through each point of the four-point gap.
+        for step in 1..=20 {
+            let dx = if diagonal {
+                (first.x - plus.x) * step as f32 / (first.y - plus.y)
+            } else {
+                0.
+            };
+            move_pointer(&mut app, Point::new(plus.x + dx, plus.y + step as f32));
+            assert_eq!(
+                mode(&app),
+                PlusMenu::Hover,
+                "step {step}, diagonal {diagonal}"
+            );
+        }
+        for name in ["Fieldwork.pdf", "Lab.pdf", "Notebook.pdf"] {
+            let at = label_bounds(&mut app, name).unwrap().center();
+            move_pointer(&mut app, at);
+            assert_eq!(mode(&app), PlusMenu::Hover);
+        }
+        if diagonal {
+            toolbar_click_label(&mut app, "Notebook.pdf");
+            finish(&mut app);
+            assert_eq!(app.prev.tab_showing(&files[2]), Some(app.doc()));
+        } else {
+            move_pointer(&mut app, outside);
+        }
+        assert_eq!(mode(&app), PlusMenu::Closed);
+    }
+    for exit in ["escape", "outside", "switch"] {
+        toolbar_click(&mut app, plus);
+        move_pointer(&mut app, outside);
+        assert_eq!(mode(&app), PlusMenu::Pinned);
+        match exit {
+            "escape" => dispatch_real_escape(&mut app),
+            "outside" => toolbar_click(&mut app, outside),
+            _ => {
+                let other = app.prev.windows[&app.id].tabs[0].id;
+                let switch = app.prev.select(app.id, other);
+                app.absorb(switch);
+                app.settle(vec![]);
+            }
+        }
+        assert_eq!(mode(&app), PlusMenu::Closed, "{exit}");
+    }
 }

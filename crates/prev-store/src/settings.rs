@@ -47,7 +47,7 @@ pub struct Settings {
     /// Build the colors from the system's accent: the Omarchy theme's on
     /// Omarchy, else the desktop's, Windows' or macOS's. Older settings
     /// files call it `omarchy-palette`.
-    #[serde(alias = "omarchy-palette")]
+    #[serde(alias = "omarchy-palette", skip_serializing)]
     pub system_accent: bool,
     #[serde(
         default,
@@ -199,9 +199,31 @@ pub struct Settings {
     /// (`vertical` = side by side, `horizontal` = top and bottom).
     #[serde(default, skip_serializing_if = "SplitOrientation::is_default")]
     pub split_orientation: SplitOrientation,
+    #[serde(default)]
+    pub edge_split_delay: EdgeSplitDelay,
     /// The space beside PDF pages when they fit, including manual zoom.
     #[serde(default, skip_serializing_if = "WidthMargins::is_default")]
     pub width_margins: WidthMargins,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum EdgeSplitDelay {
+    #[default]
+    BriefHold,
+    Instant,
+    Off,
+}
+
+impl EdgeSplitDelay {
+    /// No timer or target when disabled. A zero timer means instant split.
+    pub fn duration(self) -> Option<std::time::Duration> {
+        match self {
+            Self::BriefHold => Some(std::time::Duration::from_millis(380)),
+            Self::Instant => Some(std::time::Duration::ZERO),
+            Self::Off => None,
+        }
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -421,6 +443,7 @@ impl Default for Settings {
             laser_trail_duration: LaserTrailDuration::default(),
             laser_size: LaserSize::default(),
             split_orientation: SplitOrientation::default(),
+            edge_split_delay: EdgeSplitDelay::default(),
             width_margins: WidthMargins::default(),
         }
     }
@@ -717,7 +740,13 @@ impl Settings {
     /// A missing file yields the defaults.
     pub fn load_from(path: &Path) -> Result<Self, LoadError> {
         match std::fs::read_to_string(path) {
-            Ok(text) => toml::from_str(&text).map_err(LoadError::Parse),
+            Ok(text) => {
+                let mut settings: Self = toml::from_str(&text).map_err(LoadError::Parse)?;
+                if let Some(choice) = settings.colors {
+                    settings.set_color_choice(choice);
+                }
+                Ok(settings)
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
             Err(error) => Err(LoadError::Io(error)),
         }
@@ -729,7 +758,17 @@ impl Settings {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let text = toml::to_string(self).map_err(io::Error::other)?;
+        // Migrate a legacy custom seed before omitting the old switch.
+        let migrated;
+        let settings = if self.colors.is_none() && !self.system_accent {
+            let mut copy = self.clone();
+            copy.set_color_choice(self.color_choice());
+            migrated = copy;
+            &migrated
+        } else {
+            self
+        };
+        let text = toml::to_string(settings).map_err(io::Error::other)?;
         atomic::write(path, text.as_bytes())
     }
 }
@@ -860,6 +899,7 @@ assistant-model = "saved-model"
         let settings = Settings {
             appearance: Appearance::Dark,
             system_accent: false,
+            colors: Some(ColorChoice::Cove),
             auto_hide_toolbar: true,
             signatures: PathBuf::from("/srv/signatures"),
             allowed_agents: vec!["claude-code".to_owned()],
@@ -869,7 +909,7 @@ assistant-model = "saved-model"
         settings.save_to(&path).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("appearance = \"dark\""), "{text}");
-        assert!(text.contains("system-accent = false"), "{text}");
+        assert!(!text.contains("system-accent ="), "{text}");
         assert!(text.contains("auto-hide-toolbar = true"), "{text}");
         assert!(text.contains("corner-radius = 20"), "{text}");
         assert!(text.contains("animations = false"), "{text}");
@@ -1107,7 +1147,7 @@ mod color_tests {
     use super::*;
 
     #[test]
-    fn color_choice_migrates_and_keeps_rollback_fields() {
+    fn color_choice_migrates_without_writing_the_old_switch() {
         for (legacy, expected) in [
             ("system-accent = true", ColorChoice::Cove),
             ("system-accent = false", ColorChoice::Cove),
@@ -1124,15 +1164,18 @@ accent-color = "#43A047""##,
         ] {
             let mut settings: Settings = toml::from_str(legacy).unwrap();
             assert_eq!(settings.color_choice(), expected);
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("settings.toml");
+            settings.save_to(&path).unwrap();
+            assert_eq!(Settings::load_from(&path).unwrap().color_choice(), expected);
             let original_accent = settings.accent_color.clone();
             for choice in [ColorChoice::Cove, ColorChoice::System, ColorChoice::Custom] {
                 settings.set_color_choice(choice);
                 let saved = toml::to_string(&settings).unwrap();
                 let reopened: Settings = toml::from_str(&saved).unwrap();
                 assert_eq!(reopened.color_choice(), choice);
-                assert_eq!(reopened.system_accent, choice == ColorChoice::System);
                 assert_eq!(reopened.accent_color, original_accent);
-                assert!(saved.contains("system-accent = "));
+                assert!(!saved.contains("system-accent = "));
             }
         }
     }
@@ -1198,6 +1241,18 @@ mod markdown_preferences {
         assert!(prefs.laser_gravity);
         assert_eq!(prefs.scroll_speed, ScrollSpeed::Normal);
         assert_eq!(prefs.linked_scroll_mode, LinkedScrollMode::EqualDistance);
+        assert_eq!(prefs.edge_split_delay, EdgeSplitDelay::BriefHold);
+        for (name, value) in [
+            ("brief-hold", EdgeSplitDelay::BriefHold),
+            ("instant", EdgeSplitDelay::Instant),
+            ("off", EdgeSplitDelay::Off),
+        ] {
+            let raw = format!("edge-split-delay = \"{name}\"");
+            let setting: Settings = toml::from_str(&raw).unwrap();
+            assert_eq!(setting.edge_split_delay, value);
+            assert!(toml::to_string(&setting).unwrap().contains(&raw));
+        }
+        prefs.edge_split_delay = EdgeSplitDelay::Instant;
         prefs.laser_gravity = false;
         prefs.linked_scroll_mode = LinkedScrollMode::MatchPagePosition;
         for speed in [ScrollSpeed::Slow, ScrollSpeed::Normal, ScrollSpeed::Fast] {

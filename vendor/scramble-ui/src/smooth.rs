@@ -278,14 +278,14 @@ mod tests {
     fn switching_owners_stops_only_the_wheel_glide() {
         use super::*;
         let content = |owner| smooth_for::<()>(owner, iced::widget::Space::new());
-        let mut tree = Tree::new(&content(1));
+        let mut tree = Tree::new(content(1));
         let state = tree.state.downcast_mut::<State>();
         state.remaining = Vector::new(12., -136.);
         state.last = Some(Instant::now());
         state.modifiers = keyboard::Modifiers::SHIFT;
-        tree.diff(&content(1));
+        tree.diff(content(1));
         assert_eq!(tree.state.downcast_ref::<State>().remaining.y, -136.);
-        tree.diff(&content(2));
+        tree.diff(content(2));
         let state = tree.state.downcast_ref::<State>();
         assert_eq!(state.remaining, Vector::ZERO);
         assert!(state.last.is_none());

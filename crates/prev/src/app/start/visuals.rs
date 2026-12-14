@@ -298,7 +298,10 @@ fn toolbar<'a>(
         .min((width - 340.0).max(180.0));
     let mut layers = stack![drag_layer, sides];
     if show_recents && width >= 560.0 {
-        // Centre Search between the visible Cove mark and the view switch.
+        // Wish #145 (the reader: "please make sure all versions and everything is
+        // equally spaced"): Search sits centred between the Cove mark's ink
+        // and the view switch's edge, so the space before it equals the
+        // space after it.
         let mark_end = left_pad
             + 20.0
             + 7.0
@@ -947,7 +950,7 @@ impl canvas::Program<Message> for RecentPress {
                     .and_capture(),
             );
         }
-        // ⌘-click and ⇧-click pick files instead of opening one.
+        // ⌘-click and ⇧-click pick files instead of opening one (wish 173).
         if *button == Button::Left && (modifiers.command() || modifiers.shift()) {
             let how = if modifiers.command() {
                 super::Pick::Toggle
@@ -1231,8 +1234,8 @@ fn list_row<'a>(
 /// The outline of a picked or chosen row in the List view: the accent,
 /// at the softness the list has always used where that keeps 3:1 or
 /// better against both colours it borders, the page outside and the
-/// row's own picked fill inside, and stronger where it would not
-/// (in Cove's dark colours it measured 2.7:1).
+/// row's own picked fill inside, and stronger where it would not (wish
+/// 177: in Cove's dark colours it measured 2.7:1).
 pub(super) fn picked_outline(theme: &Theme) -> Color {
     let p = Palette::new(theme);
     let page = ui::Scheme::of(theme).surface;

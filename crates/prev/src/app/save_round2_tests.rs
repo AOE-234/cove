@@ -81,7 +81,7 @@ fn field_value(state: &(bool, Option<Vec<(String, String)>>), name: &str) -> Opt
 }
 
 /// Clicks the form field `name` on the first page, as the reader does.
-pub(super) fn click_field(driver: &mut Driver, id: window::Id, name: &str) {
+pub(crate) fn click_field(driver: &mut Driver, id: window::Id, name: &str) {
     assert!(driver.run_until(AMPLE, |driver| {
         driver
             .pdf(id)
@@ -212,7 +212,7 @@ fn all_notes(path: &Path) -> Vec<String> {
 fn a_failed_close_is_not_tried_again_by_the_timer() {
     let (_dir, path) = form_fixture_in_folder();
     let before = std::fs::read(&path).unwrap();
-    let mut driver = Driver::new();
+    let mut driver = Driver::timed(350);
     let id = driver.open(&path);
     driver.edit(id, note("Before failure"));
     driver.run_for(Duration::from_millis(200));
@@ -224,7 +224,7 @@ fn a_failed_close_is_not_tried_again_by_the_timer() {
     set_folder_writable(&path, true);
     assert!(said, "the failed write was not reported");
     // Past the autosave's wait.
-    driver.run_for(Duration::from_millis(2500));
+    driver.run_for(Duration::from_millis(600));
     assert!(driver.prev.windows.contains_key(&id));
     assert_eq!(page_count(&path, None), Some(1), "the original lost pages");
     assert!(
@@ -238,7 +238,7 @@ fn a_failed_close_is_not_tried_again_by_the_timer() {
 fn a_failed_autosave_is_not_tried_again() {
     let (_dir, path) = form_fixture_in_folder();
     let before = std::fs::read(&path).unwrap();
-    let mut driver = Driver::new();
+    let mut driver = Driver::timed(350);
     let id = driver.open(&path);
     driver.edit(id, note("Before failure"));
     driver.run_for(Duration::from_millis(200));
@@ -253,7 +253,7 @@ fn a_failed_autosave_is_not_tried_again() {
     });
     set_folder_writable(&path, true);
     assert!(said, "the failed write was not reported");
-    driver.run_for(Duration::from_millis(2500));
+    driver.run_for(Duration::from_millis(600));
     assert_eq!(page_count(&path, None), Some(1), "the original lost pages");
     assert!(
         std::fs::read(&path).unwrap() == before,
@@ -267,7 +267,7 @@ fn a_failed_autosave_is_not_tried_again() {
 fn a_failed_share_is_not_tried_again() {
     let (_dir, path) = form_fixture_in_folder();
     let before = std::fs::read(&path).unwrap();
-    let mut driver = Driver::new();
+    let mut driver = Driver::timed(350);
     let id = driver.open(&path);
     driver.send(Message::WindowFocused(id));
     driver.edit(id, note("Email grade"));
@@ -279,7 +279,7 @@ fn a_failed_share_is_not_tried_again() {
     set_folder_writable(&path, true);
     assert!(settled, "Share never settled");
     assert!(!driver.pdf(id).unwrap().share_status().permits(true));
-    driver.run_for(Duration::from_millis(2500));
+    driver.run_for(Duration::from_millis(600));
     assert_eq!(page_count(&path, None), Some(1), "the original lost pages");
     assert!(
         std::fs::read(&path).unwrap() == before,
@@ -294,7 +294,7 @@ fn a_failed_share_is_not_tried_again() {
 fn edits_after_a_failed_write_stay_in_the_window_and_export_whole() {
     let (dir, path) = form_fixture_in_folder();
     let before = std::fs::read(&path).unwrap();
-    let mut driver = Driver::new();
+    let mut driver = Driver::timed(350);
     let id = driver.open(&path);
     driver.edit(id, note("Before failure"));
     driver.run_for(Duration::from_millis(200));
@@ -309,7 +309,7 @@ fn edits_after_a_failed_write_stay_in_the_window_and_export_whole() {
         pdf_window::Message::Unsaved(pdf_window::UnsavedChoice::Cancel),
     ));
     driver.edit(id, note("Later grade"));
-    driver.run_for(Duration::from_millis(2500));
+    driver.run_for(Duration::from_millis(600));
     assert!(
         std::fs::read(&path).unwrap() == before,
         "the original changed"
@@ -377,15 +377,15 @@ fn a_whole_export_never_changes_the_originals_password() {
         let (dir, path) = form_fixture_in_folder();
         let protected = protect(&std::fs::read(&path).unwrap(), "original");
         std::fs::write(&path, &protected).unwrap();
-        let mut driver = Driver::new();
+        let mut driver = Driver::timed(25);
         let id = driver.open_locked(&path, "original");
         let first = dir.path().join("first.pdf");
         driver.export(id, &[], &first);
         assert!(driver.run_until(AMPLE, |_| first.is_file()), "{act}");
-        driver.run_for(Duration::from_millis(100));
+        driver.run_for(Duration::from_millis(50));
         click_field(&mut driver, id, "name");
         type_text(&mut driver, id, "Completed form");
-        driver.run_for(Duration::from_millis(2000));
+        driver.run_for(Duration::from_millis(100));
         match act {
             "close" => {
                 driver.send(Message::CloseRequested(id));
@@ -405,10 +405,10 @@ fn a_whole_export_never_changes_the_originals_password() {
                 let second = dir.path().join("second.pdf");
                 driver.export(id, &[], &second);
                 assert!(driver.run_until(AMPLE, |_| second.is_file()), "{act}");
-                driver.run_for(Duration::from_millis(300));
+                driver.run_for(Duration::from_millis(100));
             }
         }
-        driver.run_for(Duration::from_millis(200));
+        driver.run_for(Duration::from_millis(80));
         let state = form_state(&path, Some("original"));
         assert!(state.0, "{act}: the original lost its password");
         assert!(
@@ -431,7 +431,7 @@ fn a_whole_export_never_changes_the_originals_password() {
 fn a_copys_password_never_reaches_the_original() {
     for original_password in [None, Some("original")] {
         let (dir, path) = form_fixture_in_folder();
-        let mut driver = Driver::new();
+        let mut driver = Driver::timed(25);
         let id = match original_password {
             Some(password) => {
                 let protected = protect(&std::fs::read(&path).unwrap(), password);
@@ -451,13 +451,13 @@ fn a_copys_password_never_reaches_the_original() {
             &copy,
         );
         assert!(driver.run_until(AMPLE, |_| copy.is_file()));
-        driver.run_for(Duration::from_millis(100));
+        driver.run_for(Duration::from_millis(50));
         click_field(&mut driver, id, "name");
         type_text(&mut driver, id, "New grade");
-        driver.run_for(Duration::from_millis(1800));
+        driver.run_for(Duration::from_millis(100));
         driver.send(Message::CloseRequested(id));
         assert!(driver.run_until(AMPLE, |driver| driver.closed.contains(&id)));
-        driver.run_for(Duration::from_millis(200));
+        driver.run_for(Duration::from_millis(80));
         let state = form_state(&path, original_password);
         assert_eq!(
             state.0,
@@ -511,10 +511,11 @@ fn a_slow_write_never_holds_up_the_window() {
             .success()
     );
     let (entered, ready) = std::sync::mpsc::channel();
+    let (release, held) = std::sync::mpsc::channel();
     let stall = std::thread::spawn(move || {
         let mut fifo = std::fs::OpenOptions::new().write(true).open(fifo).unwrap();
         entered.send(()).unwrap();
-        std::thread::sleep(Duration::from_secs(3));
+        let _ = held.recv_timeout(Duration::from_secs(3));
         fifo.write_all(b"").unwrap();
     });
     driver.edit(id, note("Slow grade"));
@@ -527,6 +528,7 @@ fn a_slow_write_never_holds_up_the_window() {
     let started = Instant::now();
     driver.send(Message::WindowFocused(id));
     let took = started.elapsed();
+    let _ = release.send(());
     stall.join().unwrap();
     assert!(
         took < Duration::from_millis(500),
@@ -546,7 +548,7 @@ fn a_keyboard_colour_change_does_not_hold_up_quit() {
     for quit in [true, false] {
         let (_dir, path) = png_in_folder(40, 20);
         let before = std::fs::read(&path).unwrap();
-        let mut driver = Driver::new();
+        let mut driver = Driver::timed(25);
         let id = driver.open(&path);
         driver.send(Message::WindowFocused(id));
         driver.send(Message::Image(
@@ -560,7 +562,7 @@ fn a_keyboard_colour_change_does_not_hold_up_quit() {
                 ..Default::default()
             })),
         ));
-        driver.run_for(Duration::from_millis(2100));
+        driver.run_for(Duration::from_millis(300));
         if quit {
             driver.quit(id);
         } else {
@@ -1056,7 +1058,7 @@ fn closing_three_windows_at_once_with_one_file_locked() {
 fn quitting_with_one_locked_file_keeps_prev_open_until_discarded() {
     let dir = tempfile::tempdir().unwrap();
     let folder = std::fs::canonicalize(dir.path()).unwrap();
-    let mut driver = Driver::new();
+    let mut driver = Driver::timed(25);
     let mut windows = Vec::new();
     for index in 0..3 {
         let path = folder.join(format!("{index}.pdf"));
@@ -1079,7 +1081,7 @@ fn quitting_with_one_locked_file_keeps_prev_open_until_discarded() {
         driver.edit(*id, note(&format!("Grade {index}")));
     }
     driver.send(Message::External(External::Menu(Action::Quit)));
-    driver.run_for(Duration::from_millis(2000));
+    driver.run_for(Duration::from_millis(300));
     assert!(!driver.exited);
     assert_eq!(driver.prev.windows.len(), 3);
     assert_eq!(notes_on_disk(&windows[0].1), ["Grade 0"]);
@@ -1096,7 +1098,7 @@ fn quitting_with_one_locked_file_keeps_prev_open_until_discarded() {
     assert!(ended, "the next Quit did not finish");
 }
 
-/// A save that meets a file locked in Finder says so in plain
+/// Wish 197: a save that meets a file locked in Finder says so in plain
 /// words, not the system's "Operation not permitted", and points to a copy
 /// rather than to unlocking it, as the window writes nothing more after a
 /// failed save; the lasting notice and the Export a Copy / Close Without
@@ -1213,7 +1215,7 @@ fn finder_lock(path: &Path, locked: bool) {
     );
 }
 
-/// A photo locked in Finder says so in plain words, not the
+/// Wish 208: a photo locked in Finder says so in plain words, not the
 /// system's "Operation not permitted", and asks to unlock it: a Photo
 /// window tries again at the next save, so once unlocked, ⌘S writes the
 /// edit.
@@ -1269,7 +1271,7 @@ fn a_photo_locked_in_finder_says_so_and_saves_once_unlocked() {
     );
 }
 
-/// Saving a second, writable photo in the same
+/// Wish 208 (review follow-up): saving a second, writable photo in the same
 /// Photo window must not clear the locked-file warning for the first photo
 /// while the first photo is still unsaved; unlocking and saving the first
 /// photo clears its warning.
@@ -1379,7 +1381,7 @@ fn saving_another_photo_keeps_the_locked_photos_warning_until_that_photo_saves()
     );
 }
 
-/// A Markdown file locked in Finder says so in plain words, not
+/// Wish 208: a Markdown file locked in Finder says so in plain words, not
 /// the system's "Operation not permitted", and asks to unlock it: ⌘S tries
 /// again, so once unlocked it writes the edit.
 #[test]
@@ -1487,7 +1489,7 @@ fn reading_and_quitting_leaves_files_alone() {
 #[test]
 fn sharing_a_clean_image_leaves_the_autosave_alone() {
     let (_dir, path) = png_in_folder(40, 20);
-    let mut driver = Driver::new();
+    let mut driver = Driver::timed(350);
     let id = driver.open(&path);
     driver.send(Message::WindowFocused(id));
     driver.send(Message::External(External::SaveForShare));
@@ -1496,13 +1498,13 @@ fn sharing_a_clean_image_leaves_the_autosave_alone() {
         driver.prev.doc(id),
         image_window::Message::Edit(image_window::Edit::RotateRight),
     ));
-    driver.run_for(Duration::from_millis(600));
+    driver.run_for(Duration::from_millis(100));
     assert_eq!(
         image_size(&path),
         (40, 20),
         "written before the autosave's wait"
     );
-    driver.run_for(Duration::from_millis(2000));
+    driver.run_for(Duration::from_millis(600));
     assert_eq!(image_size(&path), (20, 40));
 }
 

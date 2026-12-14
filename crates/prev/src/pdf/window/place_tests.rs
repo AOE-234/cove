@@ -359,12 +359,7 @@ fn a_settled_drag_resize_keeps_the_place() {
     assert_kept(place, harness.place(), 1.0, "zoomed, dragged smaller");
 }
 
-/// Not a promise of this build: when a drag's sizes come faster than the
-/// scrolling each asks for, 2fb9840's viewer reads the scroller's old
-/// offset against pages already laid out at a newer width, and drifts
-/// (here from page 3 to page 2). Kept to show it; run with `--ignored`.
 #[test]
-#[ignore = "2fb9840 loses the place when a drag outruns its scrolling"]
 fn a_drag_faster_than_its_scrolling_keeps_the_place() {
     let (mut harness, place) = scrolled(WINDOW);
     harness.drag(Size::new(1300.0, 900.0), 12, false);
@@ -503,12 +498,17 @@ fn clicking_a_partly_visible_thumbnail_does_not_reorder_pages() {
     assert_eq!(std::fs::read(&path).unwrap(), original);
 }
 
-/// Zoomed-out pages sit halfway between the left edge of the reading pane and the
-/// resting scroll track. Exercise both sidebar states in windowed and full-screen
-/// Continuous and Two Pages layouts.
+/// Wish 168, the reader on centring a zoomed-out page between the window's left
+/// edge and the scroll bar: "we need to do this without the sidebar like
+/// preview", and on #157's 17.5 pt Preview strip: "i dont really care about
+/// this we can skip". Zoomed out, the gap left of the page (to the window
+/// edge, or the sidebar when it is open) equals the gap from the page to
+/// the scroll bar's resting track, sidebar closed, open and closed again,
+/// windowed and full screen, in Continuous and Two Pages (wish 154 had it
+/// only beside the sidebar).
 #[test]
 fn a_zoomed_out_page_centres_between_the_left_edge_and_the_scroll_bar() {
-    /// The scroll bar track's reach in from the right edge.
+    /// The scroll bar track's reach in from the right edge (wish 154).
     const TRACK: f32 = 8.0;
     for (screen, title_bar, height) in [("windowed", TITLE_BAR, 800.0), ("full screen", 0.0, 982.0)]
     {
@@ -552,11 +552,17 @@ fn a_zoomed_out_page_centres_between_the_left_edge_and_the_scroll_bar() {
     }
 }
 
-/// Fit Width leaves a 4 pt gap on each side without horizontal scrolling. Check
-/// both sidebar states, windowed and full screen, in Continuous and Two Pages.
+/// Wish 167, the reader on a Fit Width page with the sidebar closed: "why is that
+/// so off the space". The page started 10 pt from the window's left edge
+/// and ended 20 pt short of the scroll bar. Fit Width now leaves the same
+/// gap on its left (to the sidebar or the window edge) as on its right (to
+/// the scroll bar's resting track), sidebar open or closed, windowed or in
+/// full screen, in Continuous and Two Pages, with nothing to scroll
+/// sideways. Wish 168, the reader: "yes make fit width tight like preview": the
+/// gap is only 4 pt, so the page nearly touches both sides.
 #[test]
 fn fit_width_leaves_equal_gaps_to_the_window_edge_and_the_scroll_bar() {
-    /// The scroll bar track's reach in from the right edge.
+    /// The scroll bar track's reach in from the right edge (wish 154).
     const TRACK: f32 = 8.0;
     for (screen, title_bar, height) in [("windowed", TITLE_BAR, 800.0), ("full screen", 0.0, 982.0)]
     {
@@ -640,7 +646,8 @@ fn drawn(harness: &mut Harness) -> Vec<(String, Rectangle)> {
     harness.cache = Some(view.into_cache());
     labels.0
 }
-/// Dragging a file over an open PDF shows Add to
+/// Wish 163, the reader: "swap the add pdf to tab and add pdf to current pdf when
+/// dragging a file to it". Dragging a file over an open PDF shows Add to
 /// This PDF as the left card and Open in New Tab as the right one, where
 /// iced draws them, and a drop on each does what its label says: on the
 /// left adds to this PDF, on the right opens a tab. Holding Control picks
@@ -677,33 +684,33 @@ fn the_add_card_is_on_the_left_and_drops_follow_the_drawn_cards() {
             (
                 Modifiers::default(),
                 (add.center_x(), add.center_y()),
-                drag_ui::CanvasDropCard::AddToThisPdf,
+                Some(drag_ui::CanvasDropCard::AddToThisPdf),
                 DropTarget::AddToThisPdf,
             ),
             (
                 Modifiers::default(),
                 (open.center_x(), open.center_y()),
-                drag_ui::CanvasDropCard::OpenInNewTab,
+                Some(drag_ui::CanvasDropCard::OpenInNewTab),
                 DropTarget::OpenInNewTab,
             ),
-            // Just past the add card's outer (left) edge still adds.
+            // Leaving the card is no longer a request to insert pages.
             (
                 Modifiers::default(),
                 (left.x - 10.0, left.center_y()),
-                drag_ui::CanvasDropCard::AddToThisPdf,
-                DropTarget::AddToThisPdf,
+                None,
+                DropTarget::OpenInNewTab,
             ),
             // In the gap, nearer the open card, opens a tab.
             (
                 Modifiers::default(),
                 (right.x - 4.0, right.center_y()),
-                drag_ui::CanvasDropCard::OpenInNewTab,
+                None,
                 DropTarget::OpenInNewTab,
             ),
             (
                 Modifiers::CTRL,
                 (open.center_x(), open.center_y()),
-                drag_ui::CanvasDropCard::AddToThisPdf,
+                Some(drag_ui::CanvasDropCard::AddToThisPdf),
                 DropTarget::AddToThisPdf,
             ),
         ] {
@@ -714,8 +721,8 @@ fn the_add_card_is_on_the_left_and_drops_follow_the_drawn_cards() {
             harness.pdf.set_canvas_drop_preview(Some((x, y)), 1);
             let case = format!("{width}, {modifiers:?} at ({x}, {y})");
             assert_eq!(
-                harness.pdf.canvas_drop_hover.map(|hover| hover.card),
-                Some(card),
+                harness.pdf.canvas_drop_hover.and_then(|hover| hover.card),
+                card,
                 "{case}: the highlighted card"
             );
             assert_eq!(
@@ -728,7 +735,10 @@ fn the_add_card_is_on_the_left_and_drops_follow_the_drawn_cards() {
     }
 }
 
-/// Check that hints stay inside their pills from the smallest window
+/// Wish 169, the reader on the drop cards in a narrow window with the sidebar
+/// open: "very ugly please fix this", then "make sure it looks good on all
+/// sizes of the windows". A card's second line wrapped, and the hint wrapped
+/// and spilled out of its pill. Across window widths from Cove's smallest
 /// (420 pt) to full screen, heights from its smallest (320 pt) to full
 /// screen, sidebar open and closed, with Cove's own fonts: each line of the
 /// two cards and of the hint is one line that fits the room it has, inside
@@ -887,7 +897,7 @@ fn drop_cards_and_hint_fit_neatly_at_every_window_size() {
                     drawn(&mut harness);
                     harness.pdf.set_canvas_drop_preview(Some(at), 1);
                     assert_eq!(
-                        harness.pdf.canvas_drop_hover.map(|hover| hover.card),
+                        harness.pdf.canvas_drop_hover.and_then(|hover| hover.card),
                         Some(card),
                         "{case}: hovering its title highlights the card"
                     );
@@ -907,7 +917,7 @@ fn drop_cards_and_hint_fit_neatly_at_every_window_size() {
     assert_eq!(checked, 80);
 }
 
-/// A Cove window of several PDFs over this PDF's pages can only
+/// Wish 186: a Cove window of several PDFs over this PDF's pages can only
 /// open them here as tabs, so only the Open in New Tabs card comes up: one
 /// card, its lines on one line each inside it, all inside the canvas, at
 /// every window size. The pointer on it is on it (never on an Add card
@@ -1013,7 +1023,7 @@ fn a_window_of_several_pdfs_brings_up_only_open_in_new_tabs_and_it_fits() {
     assert_eq!(checked, 30);
 }
 
-/// A photo or drawing in another Cove window, resting over this
+/// Wish 172: a photo or drawing in another Cove window, resting over this
 /// PDF's pages, can only be added here, so only the Add to This PDF card
 /// comes up: one card, its lines on one line each inside it, with the hint
 /// below, all inside the canvas, at every window size. Until the pointer
@@ -1116,7 +1126,7 @@ fn a_photo_window_resting_on_a_pdf_brings_up_only_add_and_it_fits() {
                     0.0,
                 );
                 assert_eq!(
-                    harness.pdf.canvas_drop_hover.map(|hover| hover.card),
+                    harness.pdf.canvas_drop_hover.and_then(|hover| hover.card),
                     Some(drag_ui::CanvasDropCard::AddToThisPdf),
                     "{case}: the card is highlighted"
                 );

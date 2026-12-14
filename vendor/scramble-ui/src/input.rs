@@ -7,10 +7,12 @@
 //! On Linux this needs the winit in `vendor/winit`, which an app wires in
 //! with `[patch.crates-io]` as it does the vendored iced crates.
 
+#[cfg(not(target_os = "macos"))]
 use std::time::Duration;
 
 /// How often the keyboard layout is looked at. Neither X11, Wayland (as
 /// winit passes it on) nor Windows sends an app a change it can wait for.
+#[cfg(not(target_os = "macos"))]
 const POLL: Duration = Duration::from_millis(250);
 
 /// Whether the keyboard layout in use types a right to left script, or
@@ -97,6 +99,7 @@ pub fn keyboard_right_to_left() -> Option<bool> {
         fn CFRelease(object: *const c_void);
     }
     unsafe extern "C" {
+        fn pthread_main_np() -> i32;
         static _dispatch_main_q: c_void;
         fn dispatch_sync_f(
             queue: *const c_void,
@@ -137,11 +140,15 @@ pub fn keyboard_right_to_left() -> Option<bool> {
     let mut language: Option<String> = None;
     // SAFETY: the main queue outlives the call, which waits for the work.
     unsafe {
-        dispatch_sync_f(
-            (&raw const _dispatch_main_q).cast(),
-            (&raw mut language).cast(),
-            first_language,
-        );
+        if pthread_main_np() != 0 {
+            first_language((&raw mut language).cast());
+        } else {
+            dispatch_sync_f(
+                (&raw const _dispatch_main_q).cast(),
+                (&raw mut language).cast(),
+                first_language,
+            );
+        }
     }
     language.map(|tag| language_is_right_to_left(&tag))
 }
@@ -163,6 +170,12 @@ pub fn language_is_right_to_left(tag: &str) -> bool {
 
 /// The keyboard's direction each time it changes, starting with the
 /// current one, for `Subscription::run`.
+#[cfg(target_os = "macos")]
+pub fn keyboard_changes() -> impl iced::futures::Stream<Item = Option<bool>> {
+    crate::notifications::keyboard()
+}
+
+#[cfg(not(target_os = "macos"))]
 pub fn keyboard_changes() -> impl iced::futures::Stream<Item = Option<bool>> {
     let (mut sender, receiver) = iced::futures::channel::mpsc::channel(4);
     std::thread::Builder::new()

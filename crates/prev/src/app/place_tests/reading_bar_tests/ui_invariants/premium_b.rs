@@ -86,8 +86,8 @@ fn ui_invariant_pdf_find_always_shows_its_status() {
         "a search with no matches leaves the page where it was"
     );
 
-    // Matches (from page 4, the nearest forward page containing "1"
-    // is page 10, which is match 2 of 4; step arrows show already at 1000 pt).
+    // Matches (wish #212: from page 4, the nearest forward page containing "1"
+    // is page 10, which is match 2 of 4; wish #211: step arrows show already at 1000 pt).
     search_pdf(&mut pdf, "1");
     finish(&mut pdf);
     let total = pdf.pdf().viewer().unwrap().search.matches.len();
@@ -528,3 +528,4 @@ fn ui_invariant_share_web_app_detail_is_one_line() {
         "name and detail fit the 40-point row"
     );
 }
+

@@ -46,13 +46,13 @@ struct ColorsFile {
 
 /// `~/.local/state/omarchy/current/theme`; Omarchy uses this fixed path.
 /// Omarchy is Linux only.
-#[cfg(not(unix))]
+#[cfg(not(target_os = "linux"))]
 pub fn current_theme_dir() -> Option<PathBuf> {
     None
 }
 
 /// `~/.local/state/omarchy/current/theme`; Omarchy uses this fixed path.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 pub fn current_theme_dir() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .map(|home| PathBuf::from(home).join(".local/state/omarchy/current/theme"))
@@ -119,7 +119,7 @@ fn luminance(color: Rgb) -> f32 {
 
 /// Identity of the colors file; changes when a theme is applied, because
 /// Omarchy swaps the whole theme directory.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn file_signature(theme_dir: &Path) -> Option<(u64, u64, i64, i64)> {
     use std::os::unix::fs::MetadataExt;
     let metadata = std::fs::metadata(theme_dir.join("colors.toml")).ok()?;
@@ -131,7 +131,7 @@ fn file_signature(theme_dir: &Path) -> Option<(u64, u64, i64, i64)> {
     ))
 }
 
-#[cfg(not(unix))]
+#[cfg(not(target_os = "linux"))]
 fn file_signature(theme_dir: &Path) -> Option<(u64, std::time::SystemTime)> {
     let metadata = std::fs::metadata(theme_dir.join("colors.toml")).ok()?;
     Some((metadata.len(), metadata.modified().ok()?))
@@ -232,7 +232,7 @@ blue = "#829dd4"
 
     // Omarchy is Linux only; elsewhere the signature lacks the inode that
     // tells two same sized files written in the same instant apart.
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[test]
     fn signature_changes_when_theme_directory_is_swapped() {
         let root = tempfile::tempdir().unwrap();

@@ -119,13 +119,13 @@ fn a_field_still_being_typed_in_is_written_on_closing() {
     assert_eq!(name_field(&path).value, "Mary Jackson");
 }
 
-/// A save that fails inside the PDF library shows plain words,
+/// Wish 197: a save that fails inside the PDF library shows plain words,
 /// not the library's own ("An FFI function call returned a null ptr");
 /// every other reason is named as before.
 #[test]
 fn a_save_failing_inside_the_pdf_library_is_told_in_plain_words() {
     use prev_pdf::engine::Error;
-    let path = Path::new("/documents/Field Notes.pdf");
+    let path = Path::new("/Users/someone/Homework 4.pdf");
     let raw = "An FFI function call returned a null ptr";
     let shown = save_failed_notice(path, &Error::Engine(raw.into()));
     assert_eq!(

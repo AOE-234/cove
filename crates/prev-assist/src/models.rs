@@ -85,6 +85,9 @@ pub fn find_server(provider: Provider, given: Option<&str>) -> Option<String> {
         (None, Provider::OpenAiCompatible) => COMPATIBLE_ADDRESSES.map(str::to_owned).to_vec(),
         (None, _) => return None,
     };
+    #[cfg(target_os = "macos")]
+    let client = crate::macos::Client::new(provider, None).ok()?;
+    #[cfg(not(target_os = "macos"))]
     let client = reqwest::blocking::Client::builder()
         .timeout(LOCAL_WAIT)
         .build()
@@ -94,10 +97,17 @@ pub fn find_server(provider: Provider, given: Option<&str>) -> Option<String> {
             Provider::Ollama => format!("{address}/api/tags"),
             _ => format!("{address}/models"),
         };
-        client
-            .get(probe)
-            .send()
-            .is_ok_and(|reply| reply.status().is_success())
+        #[cfg(target_os = "macos")]
+        {
+            client.probe(&probe, LOCAL_WAIT)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            client
+                .get(probe)
+                .send()
+                .is_ok_and(|reply| reply.status().is_success())
+        }
     })
 }
 
@@ -131,6 +141,9 @@ pub fn list(
     Ok(models)
 }
 
+#[cfg(target_os = "macos")]
+use crate::macos::listed_models;
+#[cfg(not(target_os = "macos"))]
 /// What rig lists for a cloud or compatible provider, kept to the models
 /// that chat.
 fn listed_models(
@@ -203,7 +216,7 @@ fn listed_models(
 /// Whether model `id` of `provider` is one to chat with, rather than one
 /// that draws, speaks, listens, embeds, or works a live session, a robot
 /// or a computer.
-fn chats(provider: Provider, id: &str) -> bool {
+pub(crate) fn chats(provider: Provider, id: &str) -> bool {
     const NOT_CHAT: [&str; 17] = [
         "embed",
         "embedding",
@@ -243,10 +256,16 @@ fn ollama_models(address: Option<&str>) -> Result<Vec<ModelInfo>, Problem> {
     let address = address
         .unwrap_or("http://localhost:11434")
         .trim_end_matches('/');
+    #[cfg(not(target_os = "macos"))]
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(10))
         .build()
         .map_err(|error| Problem::Other(error.to_string()))?;
+    #[cfg(target_os = "macos")]
+    let client = crate::macos::Client::new(Provider::Ollama, None)?;
+    #[cfg(target_os = "macos")]
+    let tags = client.json(&format!("{address}/api/tags"), None)?;
+    #[cfg(not(target_os = "macos"))]
     let tags: Value = client
         .get(format!("{address}/api/tags"))
         .send()
@@ -258,6 +277,14 @@ fn ollama_models(address: Option<&str>) -> Result<Vec<ModelInfo>, Problem> {
         let Some(id) = model["name"].as_str() else {
             continue;
         };
+        #[cfg(target_os = "macos")]
+        let shown = client
+            .json(
+                &format!("{address}/api/show"),
+                Some(&serde_json::json!({"model":id})),
+            )
+            .unwrap_or(Value::Null);
+        #[cfg(not(target_os = "macos"))]
         let shown: Value = client
             .post(format!("{address}/api/show"))
             .json(&serde_json::json!({ "model": id }))

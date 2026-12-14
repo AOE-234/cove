@@ -1,4 +1,6 @@
-//! Zoom anchors for pages that fit or exceed the reading area.
+//! Wish 152, the reader on 8 Dec: "i actually go back on what i said and i think
+//! the doc should stay centered when zooming in until you it will not be
+//! visible anymore and then follows the cursor if that makes sense".
 //!
 //! Pages that fit across the view stay centred as they zoom. Once they are
 //! wider than the view, a pinch or Command-scroll zooms around the point
@@ -47,7 +49,8 @@ fn edges(viewer: &PdfViewer) -> (f32, f32) {
 }
 
 /// How far the middle of the pages is from the middle of the reading area:
-/// the view less the scroll bar's resting track at its right.
+/// the view less the scroll bar's resting track at its right (wish 154,
+/// The reader: "yes centre it between the sidebar and scroll bar").
 fn off_centre(viewer: &PdfViewer) -> f32 {
     let (left, right) = row(viewer);
     let reading = viewer.view.width - layout::BAR_RESERVE;

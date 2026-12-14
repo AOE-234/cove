@@ -73,7 +73,7 @@ fn pictured(level: PreviewOpenPolicy, path: &Path) -> (Outcome, Fingerprint) {
 
 #[test]
 fn ordinary_replacement_rewrite_link_and_directory_histories() {
-    let _serial = one_at_a_time();
+    let _guard = HELPERS.read().unwrap_or_else(|e| e.into_inner());
     for level in LEVELS {
         for change in [
             "ordinary",
@@ -240,7 +240,7 @@ impl Drop for Mapping {
 
 #[test]
 fn documented_boundary_an_image_read_during_a_change_restored_before_s2() {
-    let _serial = one_at_a_time();
+    let _guard = HELPERS.read().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().canonicalize().unwrap().join("grade.ppm");
     for level in LEVELS {
@@ -269,7 +269,7 @@ fn mapped_pdf_changes_persisting_to_each_next_check_have_a_different_digest() {
         geometry::PixelRect,
         worker::{DocumentHandle, Opened},
     };
-    let _serial = one_at_a_time();
+    let _guard = HELPERS.read().unwrap_or_else(|e| e.into_inner());
     for level in LEVELS {
         for when in ["before click", "before open", "before first draw"] {
             let dir = tempfile::tempdir().unwrap();
@@ -369,7 +369,7 @@ fn mapped_pdf_changes_persisting_to_each_next_check_have_a_different_digest() {
 #[test]
 fn a_large_pdf_keeps_its_picture_without_a_fingerprint_at_every_level() {
     use std::io::{Seek, SeekFrom, Write};
-    let _serial = one_at_a_time();
+    let _guard = HELPERS.read().unwrap_or_else(|e| e.into_inner());
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().canonicalize().unwrap().join("large.pdf");
     pdf(&path, 220);

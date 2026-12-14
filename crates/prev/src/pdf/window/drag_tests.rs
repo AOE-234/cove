@@ -265,7 +265,8 @@ fn reorder_requires_vertical_intent_and_ignores_own_gap_and_sidebar_exit() {
     position(&mut window, 40., 58., 0.);
     assert!(window.dragging_gap().is_none(), "its own gap");
     position(&mut window, 40., 58., 600.);
-    window.thumbnail_drag_moved_in_window(window.sidebar_width.value + 1.);
+    let _ =
+        window.thumbnail_drag_moved_in_window(Point::new(window.sidebar_width.value + 1., 150.));
     assert!(window.dragging_gap().is_none(), "outside the sidebar");
     assert!(iced_runtime::task::into_stream(window.update(Message::ThumbnailsReleased)).is_none());
     assert_eq!(window.edits(), 0);
@@ -364,15 +365,15 @@ fn two_card_drop_overlay_targets_new_tab_by_default_and_single_undo_adds_multipl
     window.sidebar = None;
     let canvas = iced::Rectangle::new(iced::Point::ORIGIN, iced::Size::new(900.0, 640.0));
     window.canvas_bounds.set(canvas);
-    // Add to This PDF is the left card, Open in New Tab the right.
+    // Wish 163: Add to This PDF is the left card, Open in New Tab the right.
     let (add_card, open_card) = super::drop_card_bounds(canvas);
 
-    // 1. Hovering the right card (or anywhere outside the add card) defaults to Open in New Tab.
+    // 1. Hovering the right card defaults to Open in New Tab.
     window.set_canvas_drop_preview(Some((open_card.center_x(), open_card.center_y())), 2);
     assert_eq!(
         window.canvas_drop_hover,
         Some(super::CanvasDropHover {
-            card: super::CanvasDropCard::OpenInNewTab,
+            card: Some(super::CanvasDropCard::OpenInNewTab),
             file_count: 2,
         })
     );
@@ -392,7 +393,7 @@ fn two_card_drop_overlay_targets_new_tab_by_default_and_single_undo_adds_multipl
     assert_eq!(
         window.canvas_drop_hover,
         Some(super::CanvasDropHover {
-            card: super::CanvasDropCard::AddToThisPdf,
+            card: Some(super::CanvasDropCard::AddToThisPdf),
             file_count: 2,
         })
     );
@@ -564,6 +565,10 @@ fn thumbnail_pdf_drop_commits_open_note_before_inserting_pages() {
 
 #[test]
 fn overlapping_pdf_drops_preserve_their_gaps_in_both_completion_orders() {
+    crate::with_autosave_delay(std::time::Duration::from_millis(15), check_drop_order);
+}
+
+fn check_drop_order() {
     use iced::futures::{StreamExt, executor::block_on};
     use prev_pdf::geometry::Size;
 
@@ -671,6 +676,10 @@ fn expanded_fullscreen_allows_toolbar_context_menus() {
 
 #[test]
 fn slow_thumbnail_drop_overlapping_insert_from_file_preserves_f_o_b_order() {
+    crate::with_autosave_delay(std::time::Duration::from_millis(15), check_insert_order);
+}
+
+fn check_insert_order() {
     use iced::futures::{StreamExt, executor::block_on};
     use prev_pdf::geometry::Size;
 
@@ -811,7 +820,7 @@ fn left_edge_drag_auto_opens_pages_sidebar_inserts_between_specific_pages_and_ma
     assert_eq!(
         window.canvas_drop_hover,
         Some(super::CanvasDropHover {
-            card: super::CanvasDropCard::AddToThisPdf,
+            card: Some(super::CanvasDropCard::AddToThisPdf),
             file_count: 1,
         }),
         "PDF drag must show the Two-Card Drop Overlay even when Markup bar is open"
@@ -901,6 +910,10 @@ fn left_edge_drag_auto_opens_pages_sidebar_inserts_between_specific_pages_and_ma
 
 #[test]
 fn edge_scroll_hover_and_release_at_same_point_inserts_into_displayed_gap() {
+    crate::with_autosave_delay(std::time::Duration::from_millis(15), check_edge_scroll_gap);
+}
+
+fn check_edge_scroll_gap() {
     use iced::futures::{StreamExt, executor::block_on};
     use prev_pdf::geometry::Size;
 
@@ -1102,7 +1115,7 @@ fn sidebar_file_drag_edge_scroll_scales_smoothly_and_never_jumps_offset() {
     assert!(window.dragging_gap().is_none());
 }
 
-/// The join card's second line ("Moves it to
+/// Wish 186, Neon's wording: the join card's second line ("Moves it to
 /// this window", "Moves all tabs to this window", or "This window" when
 /// narrow) fits on one line inside the card at every window size, as its
 /// title does.
@@ -1227,4 +1240,85 @@ fn pages_sidebar_has_no_fading_cards_or_repeat_scroll_steps_from_mouse_updates()
     let _ = pdf.window_drag_over(None, WindowCards::BOTH, false, 0.);
     assert!(!pdf.wants_thumb_drag_scroll());
     assert!(pdf.dragging_gap().is_none());
+}
+
+#[test]
+fn thumbnail_edges_ignore_noop_gaps_for_scrolling_and_stop_on_cancel_or_limits() {
+    let _guard = THUMBNAIL_DRAG.lock().unwrap();
+    let (_dir, mut pdf) = open_form(0);
+    pdf.sidebar = Some(Sidebar::Thumbnails);
+    let area = iced::Rectangle::new(Point::new(0., 100.), iced::Size::new(232., 560.));
+    pdf.thumbnails_bounds.set(area);
+    pdf.thumbnails_view = (0., area.height);
+    let _ = pdf.update(Message::ThumbnailsViewportMoved(Point::new(60., 400.)));
+    let _ = pdf.update(Message::ThumbnailPressed(1));
+    let _ = pdf.update(Message::ThumbnailsViewportMoved(Point::new(60., 558.)));
+    assert_eq!(
+        pdf.dragging_gap(),
+        None,
+        "cannot drop directly after itself"
+    );
+    assert!(pdf.wants_thumb_drag_scroll());
+    let _ = pdf.thumbnail_drag_moved_in_window(Point::new(60., 667.));
+    assert!(pdf.wants_thumb_drag_scroll());
+    let _ = pdf.shortcut(crate::shortcuts::Action::Escape);
+    assert!(!pdf.wants_thumb_drag_scroll());
+    assert!(pdf.thumb_scroll_target.is_none());
+    assert!(!pdf.wants_release());
+    let info = crate::dnd::DragPayloadInfo {
+        file_count: 1,
+        is_single_image: false,
+    };
+    for (y, limit) in [(93., 0.), (667., pdf.thumbnail_scroll_limit())] {
+        pdf.thumbnails_view.0 = limit;
+        let _ = pdf.drag_over_with_info(Some((60., y)), info);
+        assert!(pdf.sidebar_drop_gap().is_some());
+        assert!(!pdf.wants_thumb_drag_scroll());
+        let _ = pdf.drag_over_with_info(None, info);
+        pdf.thumbnails_view.0 = 300.;
+        let _ = pdf.drag_over_with_info(Some((60., y)), info);
+        assert!(pdf.wants_thumb_drag_scroll());
+        let _ = pdf.drag_over_with_info(None, info);
+        assert!(!pdf.wants_thumb_drag_scroll());
+        assert!(pdf.sidebar_drop_gap().is_none());
+        assert!(iced_runtime::task::into_stream(pdf.tick_thumb_drag_scroll()).is_none());
+    }
+    assert!(!pdf.drops_on_pages(233., 667.));
+    assert!(!pdf.drops_on_pages(60., 675.));
+}
+
+#[test]
+fn leaving_either_card_clears_the_choice_in_both_layouts() {
+    let (_dir, mut pdf) = open_form(0);
+    let info = crate::dnd::DragPayloadInfo {
+        file_count: 1,
+        is_single_image: false,
+    };
+    for width in [288., 940.] {
+        let canvas = iced::Rectangle::new(Point::new(80., 68.), iced::Size::new(width, 548.));
+        pdf.canvas_bounds.set(canvas);
+        let (add, open) = drop_card_bounds(canvas);
+        for (bounds, card) in [
+            (add, CanvasDropCard::AddToThisPdf),
+            (open, CanvasDropCard::OpenInNewTab),
+        ] {
+            let hit = (bounds.center_x(), bounds.center_y());
+            let blank = (bounds.x - 1., bounds.center_y());
+            let _ = pdf.drag_over_with_info(Some(hit), info);
+            assert_eq!(pdf.canvas_drop_hover.unwrap().card, Some(card));
+            let _ = pdf.drag_over_with_info(Some(blank), info);
+            assert_eq!(pdf.canvas_drop_hover.unwrap().card, None);
+            assert_eq!(
+                pdf.take_drop_target(blank.0, blank.1, false),
+                DropTarget::OpenInNewTab
+            );
+            let _ = pdf.window_drag_over(Some(hit), WindowCards::BOTH, true, 1.);
+            let _ = pdf.window_drag_over(Some(blank), WindowCards::BOTH, false, 0.);
+            assert_eq!(pdf.canvas_drop_hover.unwrap().card, None);
+            assert_eq!(pdf.window_drop_target(blank.0, blank.1), None);
+            let _ = pdf.drag_over_with_info(Some(hit), info);
+            let _ = pdf.drag_over_with_info(None, info);
+            assert!(pdf.canvas_drop_hover.is_none() && pdf.sidebar_drop_gap().is_none());
+        }
+    }
 }

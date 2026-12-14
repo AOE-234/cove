@@ -38,7 +38,7 @@ impl SearchSizes {
         cap: SEARCH_CAP,
     };
 
-    /// A field holding a search keeps at least `min` room for
+    /// Wish #188 & #211: a field holding a search keeps at least `min` room for
     /// the typed word (about twelve letters and the caret), a four-digit match
     /// count, and Clear (so narrow bars like 480 pt stay inline without dropping
     /// the count onto the tab row), and immediately expands up to `basis`/`cap`
@@ -57,7 +57,7 @@ impl SearchSizes {
     }
 }
 
-/// What a Search field holding a search is made of, in
+/// Wish #188 & #211: what a Search field holding a search is made of, in
 /// points: its side padding and the spacing after the magnifier's place, then
 /// each part with the five points of spacing before it. The typed text keeps
 /// room for up to twelve letters and its caret. On the bar the match count
@@ -163,19 +163,20 @@ pub(crate) enum StatusAttach {
 const GREEN_BUTTON_EDGE: f32 = 79.;
 const NAME_FIRST: f32 = 100.;
 const NAME_CAP: f32 = 240.;
-const WIDE_NAME_CAP: f32 = 320.;
+const WIDE_NAME_CAP: f32 = 520.;
 /// Room between the name and the Search icon ink or pill.
 const NAME_SPACE: f32 = 16.;
 /// How far the name grows past its page line before the pill returns.
 const NAME_RISE: f32 = 20.;
 /// Tools kept ahead of the Search pill.
 const KEPT: usize = 3;
-/// The zoom pair appears only while each of the four equal
+/// Wish #187: the zoom pair appears only while each of the four equal
 /// spaces around it, the name and Search keeps at least this much, ink to
 /// ink, so the bar never looks crowded for it.
 const ZOOM_SPACE: f32 = 40.;
 #[cfg(test)]
-const HIDE_FIRST: [Glyph; 10] = [
+const HIDE_FIRST: [Glyph; 11] = [
+    Glyph::Split,
     Glyph::Assistant,
     Glyph::Share,
     Glyph::Info,
@@ -205,7 +206,7 @@ struct OrdinaryBar {
     gap: f32,
     tail: f32,
     hidden: Vec<Item>,
-    /// The space from the last left-hand tool to Zoom Out, when
+    /// Wish #187: the space from the last left-hand tool to Zoom Out, when
     /// the zoom pair is shown before the name.
     before_zoom: f32,
     /// The zoom pair's width (Zoom Out and Zoom In at the tool pitch), or 0
@@ -217,6 +218,51 @@ struct OrdinaryBar {
     between: f32,
     remaining: f32,
     compact: bool,
+}
+
+/// Use the same fitted button slots for layout and hit testing. A new
+/// group earns a place only if the name, search field and zoom pair fit
+/// with it. The customization tray always edits the saved layout itself.
+fn progressive_fit(
+    layout: &mut Layout,
+    standard: bool,
+    fit: impl Fn(&Layout) -> OrdinaryBar,
+) -> OrdinaryBar {
+    let mut selected = fit(layout);
+    if !standard || selected.zoom == 0. {
+        return selected;
+    }
+    for group in [
+        &[Item::Bookmark][..],
+        &[Item::AddNote],
+        &[Item::Undo, Item::Redo],
+        &[Item::RotateLeft],
+    ] {
+        let mut trial = layout.clone();
+        for &item in group {
+            if trial.location(item).is_some() {
+                continue;
+            }
+            if item == Item::RotateLeft {
+                let pos = trial.right.iter().position(|&i| i == Item::RotateRight).unwrap();
+                trial.right.insert(pos, item);
+            } else if item == Item::Bookmark
+                && let Some(pos) = trial.left.iter().position(|&i| i == Item::AddNote)
+            {
+                // An armed note can already be present below its usual threshold.
+                trial.left.insert(pos, item);
+            } else {
+                trial.left.push(item);
+            }
+        }
+        let candidate = fit(&trial);
+        if candidate.zoom == 0. {
+            break;
+        }
+        *layout = trial;
+        selected = candidate;
+    }
+    selected
 }
 
 impl OrdinaryBar {
@@ -241,7 +287,7 @@ impl OrdinaryBar {
         )
     }
 
-    /// As [`Self::fit`], with the zoom pair allowed.
+    /// As [`Self::fit`], with the zoom pair of wish #187 allowed.
     #[cfg(test)]
     fn fit_zoom(
         width: f32,
@@ -264,7 +310,7 @@ impl OrdinaryBar {
         )
     }
 
-    /// As [`Self::fit_zoom`], with a search typed in the field.
+    /// As [`Self::fit_zoom`], with a search typed in the field (wish #188).
     #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     fn fit_search(
@@ -317,7 +363,7 @@ impl OrdinaryBar {
             SearchSizes::IDLE,
             false,
         );
-        // While a search is typed, the field keeps room for the
+        // Wish #188: while a search is typed, the field keeps room for the
         // word, ahead of the tools, which wait in the `…` menu instead. A
         // bar that shows only the Search button keeps it, so typing never
         // moves the text out from under the keyboard.
@@ -354,10 +400,12 @@ impl OrdinaryBar {
         sizes: SearchSizes,
         search_first: bool,
     ) -> Self {
-        let wide = ((width - 900.) / 600.).clamp(0., 1.);
+        // Spend the first extra space on controls. A gentle ramp after
+        // 1300 keeps enough room for the next tool as the window grows.
+        let wide = ((width - 1300.) / 300.).clamp(0., 1.);
         let (small_gap, large_gap) = match scale {
-            BarScale::Standard => (17., 32.),
-            BarScale::Windowed => (23., 43.),
+            BarScale::Standard => (17., 23.),
+            BarScale::Windowed => (23., 29.),
         };
         let raw_gap = small_gap + wide * (large_gap - small_gap);
         let gap = (raw_gap * 2.).round() / 2.;
@@ -431,7 +479,7 @@ impl OrdinaryBar {
         let pill_cost = sizes.min + 32. - space - find;
         if name && search_first {
             // The field first (expanding up to `sizes.basis` so clickable
-            // Previous/Next arrows stay visible ahead of extra tools),
+            // Previous/Next arrows stay visible ahead of extra tools, wish #211),
             // then the kept tools, the name's rise and the other tools.
             pill = take(&mut left, pill_cost);
             if pill {
@@ -493,7 +541,6 @@ impl OrdinaryBar {
         }
         let hidden = &hide_order[..hide_order.len() - taken];
         let compact = icon && !pill;
-        let wide_name = gap == large_gap;
         let optical = budget - hide_order.iter().map(|item| cost(*item)).sum::<f32>();
         let (title_width, search_width) = if !name {
             (0., 0.)
@@ -502,9 +549,9 @@ impl OrdinaryBar {
         } else if !hidden.is_empty() {
             (title_floor + rise, search_taken)
         } else {
-            Self::split(optical, natural, title_floor, wide_name, sizes)
+            Self::split(optical, natural, title_floor, sizes)
         };
-        // Zoom Out and Zoom In before the name once every tool is
+        // Wish #187: Zoom Out and Zoom In before the name once every tool is
         // on the bar, the name and Search keep their full widths, and the
         // spaces stay generous. Narrower, they are the first to go.
         // Decided on the smooth gap, so the pair never flickers as the drawn
@@ -522,10 +569,11 @@ impl OrdinaryBar {
             && zoom_space(full_name) >= ZOOM_SPACE)
             .then(|| {
                 let (title, search) =
-                    Self::split(zoom_room, natural, title_floor, wide_name, sizes);
+                    Self::split(zoom_room, natural, title_floor, sizes);
                 // A long name grows past its usual width only while the
                 // spaces keep their room.
-                let most = zoom_room - sizes.cap + 12. + 1.5 * raw_gap - 4. * ZOOM_SPACE;
+                let rounding = (gap - raw_gap).max(0.) * (layout.tools().count() as f32 + 3.);
+                let most = zoom_room - sizes.cap + 12. + 1.5 * raw_gap - 4. * ZOOM_SPACE - rounding;
                 (title.min(most).max(full_name), search.max(sizes.cap))
             });
         let zoom = if zoomed.is_some() {
@@ -574,7 +622,8 @@ impl OrdinaryBar {
         }
     }
 
-    /// The clear space from the last tool before the name
+    /// The reader, wish #145: "please make sure all versions and everything is
+    /// equally spaced". The clear space from the last tool before the name
     /// to the name, from the name to Search (or its icon), and from Search to
     /// the first control after it are equal, ink to ink. `ink` is where the
     /// heading's ink starts and ends in its box. Tools count their symbols,
@@ -583,7 +632,7 @@ impl OrdinaryBar {
     /// Search start on whole Retina pixels, measured from `start`, where the
     /// space before the name begins.
     ///
-    /// With the zoom pair before the name, the space from the
+    /// Wish #187: with the zoom pair before the name, the space from the
     /// last left-hand tool to Zoom Out joins them as a fourth equal space;
     /// Zoom Out and Zoom In sit at the ordinary tool pitch.
     fn even(mut self, ink: (f32, f32), start: f32) -> Self {
@@ -648,7 +697,7 @@ impl OrdinaryBar {
     }
 
     /// Once every tool is visible, keep the established name and Search split.
-    fn split(optical: f32, natural: f32, floor: f32, wide: bool, sizes: SearchSizes) -> (f32, f32) {
+    fn split(optical: f32, natural: f32, floor: f32, sizes: SearchSizes) -> (f32, f32) {
         let min_gap = ((optical - floor - sizes.basis) / 2.).clamp(16., 28.);
         let text_room = optical - 2. * min_gap;
         let title_first = natural.min(NAME_FIRST).max(floor);
@@ -658,14 +707,12 @@ impl OrdinaryBar {
             .min(text_room - search)
             .max(floor);
         let search = (text_room - title).clamp(search, sizes.cap);
-        let title = if wide {
-            natural
-                .min(WIDE_NAME_CAP)
-                .min(text_room - search)
-                .max(title)
-        } else {
-            title
-        };
+        // After Search has reached its cap, use the remaining room for
+        // the name even just below the expanded toolbar threshold.
+        let title = natural
+            .min(WIDE_NAME_CAP)
+            .min(text_room - search)
+            .max(title);
         (title, search)
     }
 }
@@ -682,6 +729,7 @@ fn tip(glyph: Glyph) -> String {
         Glyph::Back => (crate::fl!("menu-back"), Some(Action::Back)),
         Glyph::Forward => (crate::fl!("menu-forward"), Some(Action::Forward)),
         Glyph::OneColumn => (crate::fl!("reading-one-page"), None),
+        Glyph::Split => return bar::split::tip(false),
         Glyph::TwoPages => (crate::fl!("reading-two-pages"), None),
         Glyph::Bookmark => (crate::fl!("reading-bookmark"), Some(Action::ToggleBookmark)),
         Glyph::Bookmarked => (
@@ -739,6 +787,10 @@ impl PdfWindow {
                 Message::Overflow((self.overflow != Some(Bar::Main)).then_some(Bar::Main))
             }
             Glyph::OneColumn => Message::ModeSelected(ModeChoice(ViewMode::Continuous)),
+            Glyph::Split if self.active_split().is_some() => {
+                Message::Reading(controls::Control::SplitOptions(true))
+            }
+            Glyph::Split => Message::ToggleSplitView,
             Glyph::TwoPages => Message::ModeSelected(ModeChoice(ViewMode::TwoPages)),
             Glyph::Bookmark | Glyph::Bookmarked => Message::ReadingShortcut(Action::ToggleBookmark),
             Glyph::AddNote => Message::ReadingAddNoteButton,
@@ -787,6 +839,7 @@ impl PdfWindow {
 
     fn reading_tip(&self, viewer: &PdfViewer, glyph: Glyph) -> String {
         match glyph {
+            Glyph::Split => bar::split::tip(self.active_split().is_some()),
             Glyph::Laser if self.laser.active => crate::fl!("laser-options"),
             Glyph::AddNote if viewer.edit.tool == crate::pdf::markup::Tool::Note => {
                 crate::fl!("reading-note-stop")
@@ -811,6 +864,11 @@ impl PdfWindow {
             self.bar_scale(),
             false,
         );
+        if glyph == Glyph::Split && self.active_split().is_some() {
+            return self.reading.split_options_card(control, Message::Reading, || {
+                self.reading_panel(viewer, Panel::Split)
+            });
+        }
         self.with_laser_options(control, glyph, false)
     }
 
@@ -832,12 +890,12 @@ impl PdfWindow {
             }),
             Message::Laser(super::laser::Event::CloseOptions),
         )
-        .into()
     }
 
     fn glyph_active(&self, viewer: &PdfViewer, glyph: Glyph) -> bool {
         Self::reading_active(viewer, glyph)
             || match glyph {
+                Glyph::Split => self.active_split().is_some(),
                 Glyph::Sidebar => self.sidebar.is_some(),
                 Glyph::AddNote => viewer.edit.tool == crate::pdf::markup::Tool::Note,
                 Glyph::Pen => self.markup_bar,
@@ -863,8 +921,11 @@ impl PdfWindow {
                 })
     }
     pub(super) fn toolbar<'a>(&'a self, viewer: &'a PdfViewer) -> Element<'a, Message> {
+        let suppress = ui::component::tooltips_suppressed();
         container(iced::widget::responsive(move |size| {
-            self.toolbar_at(viewer, size.width)
+            ui::component::with_tooltips_suppressed(suppress, || {
+                self.toolbar_at(viewer, size.width)
+            })
         }))
         .width(Fill)
         .height(self.reading_bar_height())
@@ -893,7 +954,8 @@ impl PdfWindow {
         let name = self.path.file_name().unwrap_or_default().to_string_lossy();
         let page = viewer.page_label(viewer.current);
         let (natural, _) = self.heading_widths(viewer, &name, &page);
-        if self.fullscreen && !self.image_mode && fullscreen::can_expand(width, natural, self.bar_scale()) {
+        let usable = width - fullscreen::native_inset(self.fullscreen);
+        if !self.image_mode && fullscreen::can_expand(usable, natural, self.bar_scale()) {
             return None;
         }
         Some(self.ordinary_fit(
@@ -909,7 +971,7 @@ impl PdfWindow {
     }
 
     /// The ordinary bar as drawn: what fits, then equal spaces around the
-    /// name and Search.
+    /// name and Search (wish #145).
     #[allow(clippy::too_many_arguments)]
     fn ordinary_fit(
         &self,
@@ -924,7 +986,7 @@ impl PdfWindow {
     ) -> OrdinaryBar {
         let scale = self.bar_scale();
         let (natural, title_floor) = self.heading_widths(viewer, name, page);
-        // Not while marking up a photo, and not twice when the
+        // Wish #187: not while marking up a photo, and not twice when the
         // reader has already put Zoom Out or Zoom In on the bar.
         let zoom = zoom
             && !self.image_mode
@@ -975,14 +1037,15 @@ impl PdfWindow {
         viewer: &PdfViewer,
         width: f32,
     ) -> Option<fullscreen::FullFit> {
-        if !self.fullscreen || self.image_mode {
+        if self.image_mode {
             return None;
         }
+        let inset = fullscreen::native_inset(self.fullscreen);
         let name = self.path.file_name().unwrap_or_default().to_string_lossy();
         let page = viewer.page_label(viewer.current);
         let (natural, _) = self.heading_widths(viewer, &name, &page);
         let fit = fullscreen::fit_layout(
-            width,
+            width - inset,
             &name,
             natural,
             self.bar_scale(),
@@ -990,7 +1053,10 @@ impl PdfWindow {
             &[],
         )?;
         let heading = self.heading_ink(viewer, &name, &page, fit.title_width);
-        Some(fit.even((heading.left, heading.right)))
+        Some(
+            fit.in_window(self.fullscreen)
+                .even((heading.left, heading.right)),
+        )
     }
 
     fn ordinary_glyph(&self, viewer: &PdfViewer, item: Item) -> Glyph {
@@ -1122,8 +1188,7 @@ impl PdfWindow {
         let page = viewer.page_label(viewer.current);
         let scale = self.bar_scale();
         let (natural, _) = self.heading_widths(viewer, &name, &page);
-        if self.fullscreen
-            && !self.image_mode
+        if !self.image_mode
             && let Some(row) = self.expanded_bar(viewer, width, &name, &page, natural)
         {
             self.expanded_bar_shown.set(true);
@@ -1141,12 +1206,8 @@ impl PdfWindow {
             .customizing
             .as_ref()
             .filter(|state| state.target == customize::TargetBar::Window);
-        // Laser stays in the `…` menu by default and Add Note stays in the
-        // full-screen bar (both wide and narrow fallback) plus Customize tray
-        // so the non-fullscreen reading bar keeps its compact 8-button default.
-        // When Laser or Add Note is active in a windowed document (and not
-        // already pinned), show it temporarily on the bar with high visibility
-        // priority so narrow windows still expose its options popover cleanly.
+        // A currently armed tool must remain reachable even below its
+        // usual width threshold, including on a customized toolbar.
         let need_temp_laser = self.laser.active
             && arranged.is_none()
             && !self.image_mode
@@ -1162,47 +1223,39 @@ impl PdfWindow {
             && !self.image_mode
             && self.reading_bar.location(Item::AddNote).is_none();
         let need_bar_note = note_active_windowed || need_fullscreen_note;
-        let active_bar;
-        let bar_layout: &Layout = if need_temp_laser || need_bar_note {
-            let mut tmp = self.reading_bar.clone();
-            let pos = tmp
-                .right
-                .iter()
-                .position(|&i| i == Item::MarkUp)
-                .unwrap_or(tmp.right.len());
-            if need_bar_note {
-                tmp.right.insert(pos, Item::AddNote);
-            }
-            if need_temp_laser {
-                let laser_pos = tmp
-                    .right
-                    .iter()
-                    .position(|&i| i == Item::MarkUp)
-                    .unwrap_or(tmp.right.len());
-                tmp.right.insert(laser_pos, Item::Laser);
-            }
-            active_bar = tmp;
-            &active_bar
-        } else {
-            &self.reading_bar
-        };
-        let mut keep_visible = Vec::new();
-        if note_active_windowed || need_fullscreen_note {
-            keep_visible.push(Item::AddNote);
+        let mut layout = self.reading_bar.clone();
+        if need_bar_note {
+            layout.left.push(Item::AddNote);
         }
         if need_temp_laser {
-            keep_visible.push(Item::Laser);
+            let pos = layout.right.iter().position(|&i| i == Item::MarkUp).unwrap_or(layout.right.len());
+            layout.right.insert(pos, Item::Laser);
         }
-        let fit = self.ordinary_fit(
-            viewer,
-            width,
-            &name,
-            &page,
-            bar_layout,
-            &keep_visible,
-            arranged.is_none(),
-            arranged.is_none(),
-        );
+        let mut keep_visible = Vec::new();
+        if arranged.is_none() {
+            if self.active_split().is_some() {
+                // Also make an exit available on layouts saved before Split View.
+                if layout.location(Item::Split).is_none() {
+                    layout.left.insert(0, Item::Split);
+                }
+                keep_visible.push(Item::Split);
+            }
+            if viewer.edit.tool == crate::pdf::markup::Tool::Note || need_fullscreen_note {
+                keep_visible.push(Item::AddNote);
+            }
+            if self.laser.active {
+                keep_visible.push(Item::Laser);
+            }
+        }
+        let standard = arranged.is_none() && !self.image_mode && self.reading_bar.is_standard()
+            && (!self.fullscreen || self.full_screen_bar.is_standard());
+        let fit = progressive_fit(&mut layout, standard, |bar_layout| {
+            self.ordinary_fit(
+                viewer, width, &name, &page, bar_layout, &keep_visible,
+                arranged.is_none(), arranged.is_none(),
+            )
+        });
+        let bar_layout = &layout;
         let zones = place_zones(&fit, bar_layout, scale);
         let OrdinaryBar {
             leading,
@@ -1224,17 +1277,27 @@ impl PdfWindow {
             self.search_open.set(false);
         }
         let button = |placement| self.placed_tool(viewer, placement, arranged, gap);
+        // Keep saved custom placements intact. On the standard bar the
+        // progressive tools share the zoom pair's group before the title.
+        let mut leading_tools = zones.left;
+        let mut middle = Vec::new();
+        if standard && zoom > 0.
+            && let Some(index) = leading_tools.iter().position(|p| matches!(p.item, Item::Bookmark | Item::AddNote))
+        {
+            middle = leading_tools.split_off(index);
+        }
         let buttons =
-            iced::widget::Row::with_children(zones.left.into_iter().map(button)).align_y(Center);
+            iced::widget::Row::with_children(leading_tools.into_iter().map(button)).align_y(Center);
         let mut row = iced::widget::Row::new()
             .align_y(Center)
             .push(iced::widget::opaque(buttons));
         if zoom > 0. {
-            // Zoom Out and Zoom In, just before the name.
+            // Wish #187: Zoom Out and Zoom In, just before the name.
             let pair = iced::widget::row![
                 self.reading_button(viewer, Glyph::ZoomOut, gap),
                 self.reading_button(viewer, Glyph::ZoomIn, gap),
             ]
+            .extend(middle.into_iter().map(button))
             .align_y(Center);
             row = row
                 .push(space().width(before_zoom))
@@ -1257,7 +1320,7 @@ impl PdfWindow {
                     StatusAttach::Below,
                 ))
             } else if compact {
-                // The Search icon sits where Search does, with the
+                // Wish #145: the Search icon sits where Search does, with the
                 // same equal spaces beside it.
                 if arranged.is_some() {
                     bar::arranged_glyph(
@@ -1275,7 +1338,9 @@ impl PdfWindow {
             })
             .push(space().width(remaining - between));
         for placement in zones.right {
-            row = row.push(button(placement));
+            // Disabled Undo and Redo still occupy native no-drag slots.
+            // Match the left-hand group and keep presses off the title surface.
+            row = row.push(iced::widget::opaque(button(placement)));
         }
         let more = if arranged.is_some() {
             bar::arranged_glyph(
@@ -1305,6 +1370,7 @@ impl PdfWindow {
                                 | Item::Bookmark
                                 | Item::OnePage
                                 | Item::TwoPages
+                                | Item::Split
                                 | Item::Laser
                                 | Item::AddNote
                         )
@@ -1556,7 +1622,7 @@ impl PdfWindow {
             );
         }
         if self.tab_row.get() {
-            // Under the tab row, so the shown tab's name and
+            // Wish #201: under the tab row, so the shown tab's name and
             // close button stay in sight while a search is open.
             let top = self.reading_bar_height() + 4. + ui::reading::TAB_ROW_HEIGHT;
             return ui::reading::popover::anchored_popover(
@@ -1567,7 +1633,7 @@ impl PdfWindow {
                 Message::SearchDropdown(false),
             );
         }
-        ui::popover::popover(anchor, panel, Message::SearchDropdown(false)).into()
+        ui::popover::popover(anchor, panel, Message::SearchDropdown(false))
     }
 
     fn reading_search<'a>(
@@ -1601,7 +1667,7 @@ impl PdfWindow {
                 self.search_keys(),
             )
         };
-        // The typed word comes first; what does not fit beside
+        // Wish #188: the typed word comes first; what does not fit beside
         // it steps aside (see [`SearchRoom`]).
         let searching = !search.query.trim().is_empty();
         let status_line = searching.then(|| search_status(search));
@@ -1946,7 +2012,7 @@ impl PdfWindow {
             } else {
                 crate::fl!("reading-one-page")
             };
-            let split = self.split_viewer.is_some() || self.reading.comparison.is_some();
+            let split = self.active_split().is_some();
             let group = |panel, value: &str| {
                 self.reading
                     .flyout(panel, value, true, Message::Reading, |p| {
@@ -2328,11 +2394,7 @@ impl PdfWindow {
             }),
             Panel::Split => self.reading.split_rows(
                 controls::SplitActions {
-                    active: self.reading.comparison.or_else(|| {
-                        self.split_viewer
-                            .is_some()
-                            .then_some(self.split_orientation)
-                    }),
+                    active: self.active_split(),
                     close: Message::ToggleSplitView,
                     orient: Message::ToggleSplitOrientation,
                     swap: Some(Message::WindowAction(Action::SwapSides)),
@@ -2490,6 +2552,7 @@ pub(super) fn semibold() -> iced::Font {
     bar::name_font()
 }
 /// Five points of visible paper on each side of the editable page number.
+#[derive(Clone, Copy)]
 struct PageLine {
     gap_before: f32,
     number_width: f32,
@@ -2503,6 +2566,42 @@ struct PageLine {
 
 impl PageLine {
     fn new(before: &str, number: &str, after: &str, scale: BarScale) -> Self {
+        type Measured = (
+            String,
+            String,
+            String,
+            BarScale,
+            iced::advanced::graphics::text::Version,
+            PageLine,
+        );
+        thread_local! { static LAST: std::cell::RefCell<Option<Measured>> = const { std::cell::RefCell::new(None) }; }
+        let version = iced::advanced::graphics::text::font_system()
+            .read()
+            .expect("font version")
+            .version();
+        LAST.with_borrow_mut(|cached| {
+            if let Some((a, b, c, s, v, line)) = cached
+                && (*s, *v) == (scale, version)
+                && a == before
+                && b == number
+                && c == after
+            {
+                return *line;
+            }
+            let line = Self::measure(before, number, after, scale);
+            *cached = Some((
+                before.into(),
+                number.into(),
+                after.into(),
+                scale,
+                version,
+                line,
+            ));
+            line
+        })
+    }
+
+    fn measure(before: &str, number: &str, after: &str, scale: BarScale) -> Self {
         let size = page_size(scale);
         let font = ui::font::TEXT;
         let space = 5.;
@@ -2543,7 +2642,8 @@ fn ink(s: &str, px: f32, font: iced::Font) -> Option<(f32, f32)> {
     bar::text_ink(s, px, font)
 }
 
-/// Use 15 pt semibold for the file name in windowed and full-screen views.
+/// The file name: 15 points in the PDF window and full screen (the reader asked
+/// for it smaller than the straight 1.35 scale), semibold.
 fn name_size(scale: BarScale) -> f32 {
     match scale {
         BarScale::Standard => 12.5,
@@ -2581,22 +2681,7 @@ pub(super) fn fit_text(content: &str, px: f32, room: f32) -> String {
     bar::fit_name(content, |text| name_width(text, px) <= room)
 }
 
-fn measure(s: &str, px: f32, font: iced::Font) -> f32 {
-    use iced::advanced::graphics::text::Paragraph;
-    use iced::advanced::text::{self, Paragraph as _};
-    Paragraph::with_text(text::Text {
-        content: s,
-        bounds: iced::Size::INFINITE,
-        size: iced::Pixels(px),
-        line_height: Default::default(),
-        font,
-        align_x: Default::default(),
-        align_y: iced::alignment::Vertical::Top,
-        shaping: text::Shaping::Advanced,
-        wrapping: text::Wrapping::None,
-    })
-    .min_width()
-}
+use scramble_ui::font::measure_at as measure;
 
 #[cfg(test)]
 mod layout_tests {
@@ -2632,7 +2717,7 @@ mod layout_tests {
             let (start, end) = shown.split_once('…').unwrap();
             assert!(name.starts_with(start) && name.ends_with(end));
             // The first letter stays before the ending's letters do (the
-            // layout check found "…ort.pdf" hard to place); the ending
+            // wish 188 checker found "…ort.pdf" hard to place); the ending
             // keeps "ion.pdf" whenever the first letter fits with it.
             assert!(!start.is_empty() || name_width("D…n.pdf", 12.5) > room);
             assert!(end.ends_with("n.pdf") && measure(&shown, 12.5, font) <= room);
@@ -2696,12 +2781,41 @@ mod layout_tests {
         .unwrap();
         for layout in customize::tests::custom_layouts() {
             pdf.reading_bar = layout;
-            for width in [613., 889., 1512.] {
+            for (width, full) in [
+                (613., false),
+                (889., false),
+                (1150., false),
+                (1280., false),
+                (1512., false),
+                (1728., false),
+                (1312., true),
+                (1512., true),
+            ] {
+                pdf.set_fullscreen(full);
+                let expanded = width >= 1280.;
+                let target = if expanded {
+                    customize::TargetBar::FullScreen
+                } else {
+                    customize::TargetBar::Window
+                };
+                pdf.customizing = Some(Customizing::for_target(target));
                 let viewer = pdf.viewer().unwrap();
                 let height = pdf.reading_bar_height();
-                let fit = pdf.arrangement_fit(viewer, width).unwrap();
-                let geometry =
-                    customize::geometry(width, &fit, &pdf.reading_bar, pdf.bar_scale(), height);
+                let geometry = if expanded {
+                    assert!(pdf.arrangement_fit(viewer, width).is_none());
+                    let fit = pdf.arrangement_full_fit(viewer, width).unwrap();
+                    customize::full_geometry(
+                        width,
+                        &fit,
+                        &pdf.full_screen_bar,
+                        pdf.bar_scale(),
+                        height,
+                    )
+                } else {
+                    assert!(pdf.arrangement_full_fit(viewer, width).is_none());
+                    let fit = pdf.arrangement_fit(viewer, width).unwrap();
+                    customize::geometry(width, &fit, &pdf.reading_bar, pdf.bar_scale(), height)
+                };
                 let mut view = UserInterface::build(
                     pdf.toolbar(viewer),
                     Size::new(width, height),
@@ -2771,7 +2885,7 @@ mod layout_tests {
                                 .last()
                                 .map_or(gaps.right_start, |p| p.start + p.width);
                             // The Search icon now sits before the right-hand
-                            // tools, inside `right_start`.
+                            // tools (wish #145), inside `right_start`.
                             let end = right
                                 + Glyph::More.width_at(scale)
                                 + row.gap
@@ -2792,7 +2906,8 @@ mod layout_tests {
         }
     }
 
-    /// With a name whose ink fills its box, the spaces from
+    /// The reader, wish #145: "please make sure all versions and everything is
+    /// equally spaced". With a name whose ink fills its box, the spaces from
     /// the last left tool to the name, from the name to Search (or its icon)
     /// and from Search to the next control are equal, ink to ink.
     fn assert_even(row: &OrdinaryBar, at: &str) {
@@ -2810,8 +2925,11 @@ mod layout_tests {
         assert!(high - low <= 0.75, "{at}: spaces {spaces:?}");
     }
 
-    /// Zoom Out and Zoom In sit just before the name.
-    /// The space before them, from them to the name, from the name to
+    /// Wish #187, the reader, 10 Dec: "also with wide enough normal windows give
+    /// me zoom in and out on the left side of title and search bar please
+    /// centered good space. make sure all sizes look good aswell for all
+    /// diff file formats." Zoom Out and Zoom In sit just before the name;
+    /// the space before them, from them to the name, from the name to
     /// Search and from Search to the next tool are equal and generous. The
     /// pair comes once, stays as the window widens, and is the first thing
     /// to go when it narrows; without it the bar is exactly as before.
@@ -2927,12 +3045,12 @@ mod layout_tests {
             assert_eq!((row.leading, row.trailing, row.gap), (90.5, 5., 23.));
             assert_eq!(
                 row.hidden.iter().map(|i| i.glyph()).collect::<Vec<_>>(),
-                HIDE_FIRST[..7]
+                HIDE_FIRST[1..8]
             );
             assert_eq!(row.title_width, 89_f32.min(natural));
             let left_end = zones.left.last().map(|p| p.start + p.width).unwrap();
             assert!((left_end - 198.).abs() <= 2., "left_end={left_end}");
-            // The Search icon sits beside the name with equal
+            // Wish #145: the Search icon sits beside the name with equal
             // spaces; More still ends the bar at 361.
             assert!(zones.right.is_empty());
             assert!(
@@ -2941,6 +3059,23 @@ mod layout_tests {
                 zones.right_start
             );
             assert_even(&row, &format!("420 {natural}"));
+        }
+    }
+
+    #[test]
+    fn split_is_optional_and_hides_first_unless_active() {
+        assert_eq!(customize::HIDE_ORDER[0], Item::Split);
+        assert_eq!(HIDE_FIRST[0], Glyph::Split);
+        let mut layout = Layout::standard();
+        assert_eq!(layout.location(Item::Split), None);
+        assert_eq!(customize::FullLayout::standard().location(Item::Split), None);
+        layout.right.push(Item::Split);
+        for width in [420., 612., 712.] {
+            let fit = |keep: &[Item]| OrdinaryBar::fit_with_priority(
+                width, false, BarScale::Windowed, 150., 69., &layout, keep, true, None,
+            );
+            assert_eq!(fit(&[]).hidden.first(), Some(&Item::Split));
+            assert!(!fit(&[Item::Split]).hidden.contains(&Item::Split));
         }
     }
 
@@ -3001,7 +3136,53 @@ mod layout_tests {
     }
 
     #[test]
-    fn wide_windows_are_unchanged() {
+    fn progressive_tools_fit_at_every_window_width() {
+        for fullscreen in [false, true] {
+            for natural in [130., 720.] {
+                let scale = BarScale::Windowed;
+                let mut last = 0;
+                let mut reveals = 0;
+                for w in 760..=1650 {
+                    let width = w as f32;
+                    let mut layout = Layout::standard();
+                    let fit = progressive_fit(&mut layout, true, |l| {
+                        OrdinaryBar::fit_zoom(width, fullscreen, scale, natural, 69., l, true)
+                    });
+                    let count = layout.tools().count() - fit.hidden.len() + 2 * usize::from(fit.zoom > 0.);
+                    assert!(count >= last, "{w}: {last} -> {count}");
+                    if count > last && last > 0 {
+                        reveals += 1;
+                        assert!(count - last <= 2);
+                    }
+                    last = count;
+                    assert!(fit.gap <= 29. && fit.title_width >= 69. && fit.search_width >= 90.);
+                    assert_eq!(layout.location(Item::Undo).is_some(), layout.location(Item::Redo).is_some());
+                    let placed = place_zones(&fit, &layout, scale);
+                    let end = placed.right.last().unwrap();
+                    assert!((end.start + end.width + Glyph::More.width_at(scale)
+                        + fit.gap + fit.tail + fit.trailing - width).abs() < 0.01);
+                    assert_even(&fit, &format!("{width}"));
+                }
+                assert!(reveals >= 4);
+                let mut wide = Layout::standard();
+                progressive_fit(&mut wide, true, |l| {
+                    OrdinaryBar::fit_zoom(1900., fullscreen, scale, natural, 69., l, true)
+                });
+                assert_eq!(&wide.left[3..], &customize::FullLayout::DEFAULT_MIDDLE[2..]);
+                assert_eq!(wide.right, customize::FullLayout::DEFAULT_RIGHT);
+            }
+        }
+        let mut custom = Layout::standard();
+        custom.right.retain(|&i| i != Item::Share);
+        let saved = custom.clone();
+        progressive_fit(&mut custom, false, |l| {
+            OrdinaryBar::fit_zoom(1600., false, BarScale::Windowed, 160., 69., l, true)
+        });
+        assert_eq!(custom, saved);
+    }
+
+    #[test]
+    fn wide_windows_preserve_the_previous_name_and_search_budget() {
         let layout = Layout::standard();
         let first_full = (750..900)
             .find(|&w| {
@@ -3020,18 +3201,11 @@ mod layout_tests {
                 let row = OrdinaryBar::fit(width, false, scale, natural, 69., &layout);
                 let old = previous_fit(width, false, scale, natural, 69., &layout);
                 assert_eq!(row.hidden, old.hidden, "{width}");
-                // What fits is unchanged. Where the free room goes is the
-                // equal-spacing rule, not the old split.
-                for (a, b) in [
-                    (row.title_width, old.title_width),
-                    (row.search_width, old.search_width),
-                    (
-                        row.left_to_title + row.remaining,
-                        old.left_to_title + old.remaining,
-                    ),
-                ] {
-                    assert!((a - b).abs() < 0.001, "{width}: {a} vs {b}");
-                }
+                // At least as much space for both fields as before, with
+                // the recovered room available to progressive_fit.
+                assert!(row.gap <= old.gap);
+                assert!(row.title_width >= old.title_width - 0.01, "{width}");
+                assert!(row.search_width >= old.search_width - 0.01, "{width}");
                 assert_even(&row, &format!("{width}"));
             }
         }
@@ -3121,7 +3295,7 @@ mod layout_tests {
         let text_room = optical - 2. * min_gap;
         let title_first = natural.min(NAME_FIRST).max(title_floor);
         let title_cap = if gap == large_gap {
-            WIDE_NAME_CAP
+            320.
         } else {
             NAME_CAP
         };
@@ -3138,7 +3312,7 @@ mod layout_tests {
             let search = (text_room - title).clamp(search, SEARCH_CAP);
             let title = if gap == large_gap {
                 natural
-                    .min(WIDE_NAME_CAP)
+                    .min(320.)
                     .min(text_room - search)
                     .max(title)
             } else {
@@ -3385,10 +3559,10 @@ mod layout_tests {
             (613., 23.),
             (712., 23.),
             (900., 23.),
-            (1200., 33.),
-            (1500., 43.),
-            (1512., 43.),
-            (1728., 43.),
+            (1200., 23.),
+            (1500., 27.),
+            (1512., 27.),
+            (1728., 29.),
         ] {
             let row = OrdinaryBar::fit(
                 width,
@@ -3432,66 +3606,64 @@ mod layout_tests {
         #[cfg(target_os = "macos")]
         assert!(
             first <= 1168,
-            "Larger Text (1312 pt) and Largest Text (1168 pt) must get fullscreen tools; got first={first}"
+            "16-inch MacBook Pro Larger Text (1312 pt) and Largest Text (1168 pt) must get fullscreen tools; got first={first}"
         );
         assert!(
             fullscreen::spacing(960., NAME_FIRST, scale, false).is_none(),
             "narrow split-screen windows must fall back to the ordinary bar"
         );
-        // A window at 1312 pt gets every fullscreen tool,
+        // The reader's 16-inch MacBook Pro (1312 pt logical) gets every fullscreen tool,
         // full untruncated document title, and full 160 pt Search pill.
         let guide_natural = name_width("Week 4 Field Guide.pdf", name_size(scale)).ceil();
         let at_1312 = fullscreen::spacing(1312., guide_natural, scale, false)
-            .expect("1312 pt must show expanded fullscreen tools");
-        assert_eq!(at_1312.title_width, guide_natural.min(200.));
-        assert_eq!(at_1312.search_width, SEARCH_CAP);
+            .expect("1312 pt 16-inch MacBook Pro must show expanded fullscreen tools");
+        assert_eq!(at_1312.title_width, guide_natural);
+        assert!(at_1312.search_width >= SEARCH_CAP);
         assert!(at_1312.gap >= 18., "1312 pt gap={}", at_1312.gap);
-        assert!(
-            at_1312.side + at_1312.gap / 2. >= 22.,
-            "1312 pt search clear={}",
-            at_1312.side + at_1312.gap / 2.
-        );
 
-        for name in [SHORT, LONG] {
+        let textbook = "Biochemistry (Reginald H. Garrett, Charles M. Grisham).pdf";
+        for name in [SHORT, LONG, textbook] {
             let natural = name_width(name, name_size(scale)).ceil();
             assert!(fullscreen::spacing((first - 1) as f32, natural, scale, false).is_none());
-            let narrow = fullscreen::spacing(first as f32, natural, scale, false).unwrap();
-            assert!((100. ..101.).contains(&narrow.title_width));
-            for width in [1168., 1280., 1312., 1467., 1468., 1512., 1728.] {
-                let row = fullscreen::spacing(width, natural, scale, false).unwrap();
-                println!(
-                    "{width} {name}: {:.1} points for the name, search {:.1}, gap {}",
-                    row.title_width, row.search_width, row.gap
-                );
-                assert!(row.title_width >= 100. && row.title_width <= natural.min(200.));
+            let mut last = fullscreen::spacing(first as f32, natural, scale, false).unwrap();
+            assert!((100. ..101.).contains(&last.title_width));
+            // #259. Crossing a spacing tier used to take up to 100 pt away
+            // from the title and make Search narrower as the bar grew.
+            for width in first + 1..=2200 {
+                let row = fullscreen::spacing(width as f32, natural, scale, false).unwrap();
+                let at = format!("{width} {name}");
+                assert!(row.title_width >= last.title_width - 0.001, "{at}");
+                assert!(row.title_width <= natural.min(WIDE_NAME_CAP), "{at}");
+                assert!(row.search_width >= last.search_width - 0.001, "{at}");
+                assert!(row.search_width <= last.search_width + 1.001, "{at}");
                 assert!(
                     (16. ..=34.).contains(&row.gap) && row.side + row.gap / 2. >= 22.,
-                    "width={width} gap={} clear={}",
-                    row.gap,
-                    row.side + row.gap / 2.
+                    "{at}"
                 );
                 assert!(
                     (SEARCH_CAP..=fullscreen::FULLSCREEN_SEARCH_MAX).contains(&row.search_width)
                 );
-                if width >= 1467. {
-                    assert!((28. ..=34.).contains(&row.gap) && row.side + row.gap / 2. >= 65.);
-                    if row.title_width < natural.min(200.) {
-                        assert_eq!(
-                            (row.gap, row.search_width, row.side + row.gap / 2.),
-                            (28., SEARCH_CAP, 65.)
-                        );
+                if row.title_width < natural.min(WIDE_NAME_CAP) - 0.01 {
+                    assert!((row.search_width - SEARCH_CAP).abs() < 0.001, "{at}");
+                    assert!((row.gap - 16.).abs() < 0.01, "{at}");
+                }
+                for full in [false, true] {
+                    if width >= 1600 && name == textbook {
+                        let fit = fullscreen::spacing(
+                            width as f32 - fullscreen::native_inset(full),
+                            natural,
+                            scale,
+                            false,
+                        )
+                        .unwrap();
+                        assert_eq!(fit.title_width, natural, "{at} full {full}");
+                        assert!(fit.search_width > SEARCH_CAP, "{at} full {full}");
                     }
-                    if row.search_width < fullscreen::FULLSCREEN_SEARCH_MAX {
-                        assert!((row.side + row.gap / 2. - 65.).abs() < 0.01);
-                    }
                 }
-                if width == 1728. || (width == 1512. && name == SHORT) {
-                    assert_eq!(row.title_width, natural.min(200.));
-                }
-                if width == 1728. {
-                    assert!(row.search_width > SEARCH_CAP);
-                }
+                last = row;
             }
+            assert_eq!(last.title_width, natural.min(WIDE_NAME_CAP));
+            assert_eq!(last.search_width, fullscreen::FULLSCREEN_SEARCH_MAX);
         }
         // At 1512 and 1728 pt, spare room beyond the clear space grows Search up to 320 pt,
         // and any room past 320 pt splits evenly onto both sides.
@@ -3506,9 +3678,12 @@ mod layout_tests {
         assert!(at_2100.side + at_2100.gap / 2. > 65.);
     }
 
-    /// Keep equal visible gaps between the middle tools, title, Search and
-    /// right-hand tools at every full-screen width and name length, with or
-    /// without Laser.
+    /// The reader (8 Dec): "why the heck is the title not centered here?", "so much
+    /// white space on the left of the title compared to no space between it
+    /// and search" and "there is not equal space between title search and
+    /// the tools". In full screen the clear space from the middle tools to the
+    /// name, from the name to Search, and from Search to the right-hand tools
+    /// is equal, ink to ink, at every width and name length, Laser on or off.
     #[test]
     fn full_screen_spaces_the_name_and_search_evenly() {
         load_fonts();
@@ -3611,10 +3786,10 @@ mod layout_tests {
             (613., 17., 80., 90., 80., 90.),
             (712., 17., short, 119., 117., 110.),
             (800., 17., short, 160., 205., 110.),
-            (900., 17., short, 160., 240., 160.),
-            (1200., 24.5, short, 160., 240., 160.),
-            (1512., 32., short, 160., 320., 160.),
-            (1728., 32., short, 160., 320., 160.),
+            (900., 17., short, 160., 255., 160.),
+            (1200., 17., short, 160., 520., 160.),
+            (1512., 21., short, 160., 520., 160.),
+            (1728., 23., short, 160., 520., 160.),
         ] {
             for (natural, title, search) in [
                 (short, short_title, short_search),
@@ -3641,7 +3816,7 @@ mod layout_tests {
         let floor = floor(scale);
         let short = name_width(SHORT, name_size(scale)).ceil();
         assert_eq!((name_size(scale), page_size(scale)), (15., 12.5));
-        // An 889-point window (with AppKit unified toolbar button reserve):
+        // The reader's 889-point window (with AppKit unified toolbar button reserve):
         // the long name has 181 points and Search 110.
         for (width, gap, short_title, short_search, long_title, long_search, hidden) in [
             (613., 23., 89., 90., 89., 90., 4),
@@ -3649,9 +3824,9 @@ mod layout_tests {
             (800., 23., 100., 102., 100., 102., 0),
             (889., 23., short, 160., 181., 110., 0),
             (900., 23., short, 160., 192., 110., 0),
-            (1200., 33., short, 160., 240., 160., 0),
-            (1512., 43., short, 160., 320., 160., 0),
-            (1728., 43., short, 160., 320., 160., 0),
+            (1200., 23., short, 160., 442., 160., 0),
+            (1512., 27., short, 160., 520., 160., 0),
+            (1728., 29., short, 160., 520., 160., 0),
         ] {
             for (name, title, search) in [
                 (SHORT, short_title, short_search),
@@ -3674,7 +3849,7 @@ mod layout_tests {
                 );
                 assert_eq!(
                     row.hidden.iter().map(|i| i.glyph()).collect::<Vec<_>>(),
-                    &HIDE_FIRST[..hidden]
+                    &HIDE_FIRST[1..1 + hidden]
                 );
                 assert_even(&row, &format!("{width} {name}"));
             }

@@ -332,7 +332,7 @@ fn printed_scan(image: &Image, params: ColorParams) -> Result<bool, mupdf::Error
     let mut white = 0;
     let mut lines = 0;
     let mut in_line = false;
-    for row in sample.samples().chunks_exact(SIDE * 3) {
+    for row in sample.samples().as_chunks::<{ SIDE * 3 }>().0 {
         let mut strokes = 0;
         let mut run = 0;
         for &[r, g, b] in row.as_chunks::<3>().0 {

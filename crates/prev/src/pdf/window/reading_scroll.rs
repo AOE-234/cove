@@ -38,6 +38,9 @@ impl Kind {
     fn grab_zone(self) -> f32 {
         self.hover_zone().min(GRAB)
     }
+    pub(crate) fn width(self, t: f32) -> f32 {
+        self.rest() + (self.wide() - self.rest()) * t.clamp(0., 1.)
+    }
     fn rest(self) -> f32 {
         match self {
             Self::Page | Self::Sidebar => 3.5,
@@ -46,7 +49,8 @@ impl Kind {
     }
     fn wide(self) -> f32 {
         match self {
-            // Widen from 3.5 to 9 points on hover.
+            // The reader, wish #149: "i like the now without crowding the page and
+            // then a for the bigger" -- rest stays 3.5, hovered grows to 9.
             Self::Page | Self::Sidebar => 9.,
             Self::Menu => 6.,
         }
@@ -113,14 +117,37 @@ impl Operation for Offset {
 }
 
 #[derive(Default)]
-struct Motion {
-    value: f32,
+pub(crate) struct Motion {
+    pub(crate) value: f32,
     start: f32,
     wide: bool,
     since: Option<Instant>,
     leave: Option<Instant>,
 }
 impl Motion {
+    pub(crate) fn tick<M>(
+        &mut self,
+        now: Instant,
+        engaged: bool,
+        immediate: bool,
+        released: bool,
+        shell: &mut Shell<'_, M>,
+    ) {
+        let previous = self.value;
+        self.advance(
+            now,
+            engaged,
+            immediate,
+            released,
+            crate::ui::motion::reduced(),
+        );
+        if self.since.is_some() || previous != self.value {
+            shell.request_redraw();
+        } else if let Some(deadline) = self.leave {
+            shell.request_redraw_at(deadline);
+        }
+    }
+
     fn advance(
         &mut self,
         now: Instant,
@@ -272,8 +299,7 @@ impl Rail {
     }
     /// Pure visual geometry for `(track, thumb, corner_radius)` at expansion `t` in `[0, 1]`.
     fn geometry(&self, t: f32) -> (Rectangle, Rectangle, f32) {
-        let t = t.clamp(0., 1.);
-        let w = self.kind.rest() + (self.kind.wide() - self.kind.rest()) * t;
+        let w = self.kind.width(t);
         let track = Rectangle {
             x: self.visual.x + ZONE - self.kind.margin() - w,
             width: w,
@@ -304,9 +330,15 @@ impl Rail {
     }
 }
 
-/// Light mode uses a warm #E3DFD7 rail on #F5F2EC paper and a #B77663 thumb. The
-/// rail uses 12% ink at rest and during hover and drag. Menu rails use no ink at
-/// rest and 11% when widened.
+/// Wish #150, the reader: "also the scroll bar still doesnt have that nice warm look
+/// like we said", after wish #146: "i liked the scroll bar once again
+/// [screenshot] can we make it look like that and currently when expanded it
+/// it dark and i want it a nice warm like this please". Measured from his
+/// screenshot in light Cove: a faint warm rail #E3DFD7 on the #F5F2EC paper,
+/// and a light warm coral thumb #B77663, the same whether the bar is slim or
+/// widened. The rail is the window's chrome with 12% of its ink, at rest,
+/// widened and while dragged alike, so pointing at the bar never darkens it.
+/// Menus draw no rail at rest and 11% widened.
 pub const RAIL_STRENGTH: f32 = 0.12;
 
 /// How strongly the window's ink tints the rail behind a thumb.
@@ -332,17 +364,54 @@ pub fn rail(theme: &Theme, kind: Kind, widened: f32, dragged: bool) -> Color {
 }
 
 /// The page and sidebar thumb's coral over its rail, the same at rest,
-/// widened and dragged (never darker or browner when pointed at).
-/// In light mode it starts from 0.66, which on Cove's rail gives the
-/// reference #B77663; dark mode keeps its warm coral from 0.72. It takes the
+/// widened and dragged (wish #150: never darker or browner when pointed at).
+/// In light mode it starts from 0.66, which on Cove's rail gives the reader's
+/// measured #B77663; dark mode keeps its warm coral from 0.72. It takes the
 /// first alpha whose thumb reaches WCAG 3:1 (the contrast that keeps a
 /// control's shape readable) against the bare chrome and the reading surface
 /// beside the bar, and in dark mode against white paper zoomed under it.
 ///
-/// The light thumb measures 2.7:1 against its rail. Reaching 3:1 would require a
-/// darker thumb or a fainter rail (#EFEAE4). Track the ratio separately to
-/// preserve the palette.
+/// Against its own faint rail, the reader's light thumb measures 2.7:1, below the
+/// 3:1 that wish #146 used to darken the widened thumb for. Reaching 3:1
+/// there would need a darker, browner thumb (what he asked to undo) or a rail
+/// about a third as strong (#EFEAE4, no longer his track), so his chosen look
+/// wins and that ratio is reported, not raised.
 pub fn rest_alpha(theme: &Theme) -> f32 {
+    thumb_colors(theme).0
+}
+
+fn thumb_colors(theme: &Theme) -> (f32, Option<Color>) {
+    type Key = (Color, Color, Color, Color, bool);
+    type Cached = (Key, (f32, Option<Color>));
+    thread_local! { static LAST: std::cell::Cell<Option<Cached>> = const { std::cell::Cell::new(None) }; }
+    let scheme = crate::ui::Scheme::of(theme);
+    let accent = crate::ui::reading::accent(theme);
+    let under = rail(theme, Kind::Page, 0., false);
+    let key = (
+        accent,
+        under,
+        scheme.chrome,
+        scheme.surface_container_low,
+        scheme.dark,
+    );
+    if let Some((known, value)) = LAST.get()
+        && known == key
+    {
+        return value;
+    }
+    let alpha = compute_alpha(theme);
+    let outline = (scheme.dark
+        && crate::ui::scheme::contrast_ratio(crate::ui::blend(under, accent, alpha), Color::WHITE)
+            < 3.)
+        .then_some(Color {
+            a: 1.,
+            ..scheme.chrome
+        });
+    LAST.set(Some((key, (alpha, outline))));
+    (alpha, outline)
+}
+
+fn compute_alpha(theme: &Theme) -> f32 {
     use crate::ui::scheme::contrast_ratio;
     let scheme = crate::ui::Scheme::of(theme);
     let accent = crate::ui::reading::accent(theme);
@@ -365,7 +434,7 @@ pub fn rest_alpha(theme: &Theme) -> f32 {
 }
 
 /// The widened (hovered or dragged) thumb's alpha: the resting one, so the
-/// bar only grows and keeps its colour.
+/// bar only grows and keeps its colour (wish #150).
 pub fn wide_alpha(theme: &Theme) -> f32 {
     rest_alpha(theme)
 }
@@ -376,7 +445,7 @@ pub fn thumb_alpha(theme: &Theme, kind: Kind, widened: f32, dragged: bool) -> f3
     match kind {
         Kind::Page | Kind::Sidebar => rest_alpha(theme),
         // Menus keep their own slim bar: a light coral thumb at rest that
-        // turns full coral when widened.
+        // turns full coral when widened (wish #136).
         Kind::Menu => {
             let rest = if crate::ui::Scheme::of(theme).dark {
                 0.60
@@ -389,7 +458,7 @@ pub fn thumb_alpha(theme: &Theme, kind: Kind, widened: f32, dragged: bool) -> f3
 }
 
 /// Width of the dark-mode outline around a widened page or sidebar thumb:
-/// one physical pixel on 2× (Retina) screens.
+/// one physical pixel on the reader's 2× (Retina) screens.
 pub const OUTLINE: f32 = 0.5;
 
 /// A dark-mode outline in the window's chrome colour, drawn only if the warm
@@ -402,14 +471,7 @@ pub fn thumb_outline(theme: &Theme, kind: Kind, widened: f32, dragged: bool) -> 
     if !scheme.dark || kind == Kind::Menu || !(widened > 0. || dragged) {
         return None;
     }
-    let under = rail(theme, kind, widened, dragged);
-    let thumb = crate::ui::blend(
-        under,
-        crate::ui::reading::accent(theme),
-        thumb_alpha(theme, kind, widened, dragged),
-    );
-    (crate::ui::scheme::contrast_ratio(thumb, Color::WHITE) < 3.0)
-        .then(|| Color { a: 1., ..scheme.chrome })
+    thumb_colors(theme).1
 }
 
 impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
@@ -529,19 +591,13 @@ impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
             released_drag = state.grabbed.take().is_some();
         }
         let engaged = state.grabbed.is_some() || over;
-        let previous = state.motion.value;
-        state.motion.advance(
+        state.motion.tick(
             now,
             engaged,
             immediate || !state.focused || state.pointer_left,
             released_drag,
-            crate::ui::motion::reduced(),
+            shell,
         );
-        if state.motion.since.is_some() || previous != state.motion.value {
-            shell.request_redraw();
-        } else if let Some(deadline) = state.motion.leave {
-            shell.request_redraw_at(deadline);
-        }
         let child = self.child.as_widget_mut();
         child.update(
             &mut tree.children[0],
@@ -553,9 +609,19 @@ impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
             shell,
             viewport,
         );
-        let mut offset = Offset::default();
-        child.operate(&mut tree.children[0], layout, r, &mut offset);
-        state.offset = offset.0;
+        if state.grabbed.is_some()
+            || released_drag
+            || matches!(
+                event,
+                Event::Mouse(mouse::Event::WheelScrolled { .. } | mouse::Event::ButtonPressed(_))
+                    | Event::Touch(_)
+                    | Event::Window(window::Event::RedrawRequested(_))
+            )
+        {
+            let mut offset = Offset::default();
+            child.operate(&mut tree.children[0], layout, r, &mut offset);
+            state.offset = offset.0;
+        }
     }
     fn draw(
         &self,
@@ -720,7 +786,32 @@ mod tests {
         .unwrap()
     }
 
-    /// PDF pages centre against the page bar's resting track, so
+    #[test]
+    fn shared_rail_motion_fades_continuously_and_reduces_to_one_step() {
+        let mut motion = Motion::default();
+        let start = Instant::now();
+        let mut frame = |ms, over, reduced| {
+            motion.advance(
+                start + Duration::from_millis(ms),
+                over,
+                reduced,
+                false,
+                reduced,
+            );
+            motion.value
+        };
+        assert_eq!(frame(0, true, false), 0.);
+        let a = frame(8, true, false);
+        let b = frame(16, true, false);
+        assert!(0. < a && a < b && b < 1.);
+        assert_eq!(frame(16, false, false), b);
+        assert!(frame(32, false, false) < b);
+        assert_eq!(frame(160, false, false), 0.);
+        assert_eq!(frame(168, true, true), 1.);
+        assert_eq!(frame(176, false, true), 0.);
+    }
+
+    /// Wish 154: PDF pages centre against the page bar's resting track, so
     /// the room they leave must match where that track really sits.
     #[test]
     fn pdf_pages_leave_room_for_the_resting_track() {
@@ -774,7 +865,7 @@ mod tests {
             let redraw = |t| Event::Window(window::Event::RedrawRequested(t));
 
             // Widening starts the moment the pointer is in the zone and eases
-            // over EXPAND (no wait).
+            // over EXPAND (Wish #136: no wait).
             assert_eq!(send(&mut widget, &mut tree, redraw(now), edge), (0., 0.));
             let (offset, partial) = send(
                 &mut widget,
@@ -895,7 +986,7 @@ mod tests {
     }
 
     #[test]
-    fn brush_partial_leave_cursor_left_geometry_and_drag_extents() {
+    fn wish_132_brush_partial_leave_cursor_left_geometry_and_drag_extents() {
         let renderer = test_renderer();
         let native = scrollable(space().width(180).height(3000.))
             .width(200)
@@ -1072,7 +1163,7 @@ mod tests {
     }
 
     #[test]
-    fn the_pointer_widens_the_bar_from_22_points_and_presses_there_reach_the_page() {
+    fn wish_136_the_pointer_widens_the_bar_from_22_points_and_presses_there_reach_the_page() {
         use iced::widget::mouse_area;
         let renderer = test_renderer();
         // (kind, widens at this distance from the edge, not at this one)
@@ -1163,14 +1254,22 @@ mod tests {
         }
     }
 
-    /// Check the resting and hovered widths, the edge margin and both activation
+    /// Wish #149, the reader: "i like the now without crowding the page and then a
+    /// for the bigger". He picked, from real-size pictures, today's resting
+    /// bar ("now") and the 9-point hovered bar ("a for the bigger"). This pins
+    /// both widths, the margin from the window edge, and the hover and grab
     /// zones.
     ///
-    /// Light mode targets a #B77663 thumb on a #E3DFD7 rail within one step per
-    /// channel. Contrast is 2.72:1 against the rail and 3.24:1 against paper.
-    /// Neither theme darkens the thumb on hover.
+    /// Wish #150, the reader: "also the scroll bar still doesnt have that nice warm
+    /// look like we said" and "currently when expanded it it dark and i want
+    /// it a nice warm like this please". The colours are pinned to his
+    /// screenshot: in light Cove a #B77663 thumb on a #E3DFD7 rail, measured
+    /// here as #B77762 on #E3DFD8, the same at rest and widened. Dark Cove
+    /// keeps its warm coral, also unchanged when widened. Against its own
+    /// rail his light thumb is 2.72:1; against the paper beside the bar it is
+    /// 3.24:1.
     #[test]
-    fn checks_the_resting_bar_and_the_9_point_hovered_bar() {
+    fn wish_149_pins_the_resting_bar_and_the_9_point_hovered_bar() {
         for kind in [Kind::Page, Kind::Sidebar] {
             assert_eq!(kind.rest(), 3.5, "rest stays as it is now");
             assert_eq!(kind.wide(), 9., "hovered grows to 9 pt");
@@ -1210,9 +1309,9 @@ mod tests {
             }
         }
         assert_eq!(seen, PINNED_149);
-        // Light mode reference: within one step of each channel.
-        let rgb_channels = |hex: u32| [(hex >> 16) as u8, (hex >> 8) as u8, hex as u8];
-        for (pinned, measured) in [(seen[0].1, rgb_channels(0xE3DFD7)), (seen[0].2, rgb_channels(0xB77663))] {
+        // The reader's screenshot, light mode: within one step of each channel.
+        let hex_rgb = |hex: u32| [(hex >> 16) as u8, (hex >> 8) as u8, hex as u8];
+        for (pinned, measured) in [(seen[0].1, hex_rgb(0xE3DFD7)), (seen[0].2, hex_rgb(0xB77663))] {
             assert!(
                 (0..3).all(|c| pinned[c].abs_diff(measured[c]) <= 1),
                 "{pinned:?} is not the measured {measured:?}"
@@ -1224,10 +1323,11 @@ mod tests {
         }
     }
 
-    #[rustfmt::skip]
     // (dark, resting rail, resting thumb, hovered rail, hovered thumb) for
     // the page bar, then the sidebar bar, in light and dark Cove.
-    const PINNED_149: [(bool, [u8; 4], [u8; 4], [u8; 4], [u8; 4]); 4] = [
+    type ThumbSample = (bool, [u8; 4], [u8; 4], [u8; 4], [u8; 4]);
+    #[rustfmt::skip]
+    const PINNED_149: [ThumbSample; 4] = [
         (false, [227, 223, 216, 255], [183, 119, 98, 255], [227, 223, 216, 255], [183, 119, 98, 255]),
         (false, [227, 223, 216, 255], [183, 119, 98, 255], [227, 223, 216, 255], [183, 119, 98, 255]),
         (true, [55, 51, 49, 255], [190, 115, 93, 255], [55, 51, 49, 255], [190, 115, 93, 255]),

@@ -19,7 +19,7 @@ pub const MAX_EXPORT_SIDE: u32 = 8192;
 
 fn demultiply_pixmap(pixmap: tiny_skia::Pixmap) -> Vec<u8> {
     let mut data = pixmap.take();
-    for chunk in data.chunks_exact_mut(4) {
+    for chunk in data.as_chunks_mut::<4>().0 {
         let a = chunk[3];
         if a == 0 {
             chunk[0] = 0;
@@ -337,7 +337,7 @@ impl Svg {
         let mut total_alpha = 0.0f64;
         let mut opaque = 0usize;
         let count = frame.pixels.len() / 4;
-        for px in frame.pixels.chunks_exact(4) {
+        for px in frame.pixels.as_chunks::<4>().0 {
             let a = f64::from(px[3]) / 255.0;
             if px[3] >= 250 {
                 opaque += 1;

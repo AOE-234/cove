@@ -28,22 +28,32 @@ pub(super) fn hovered_element<'a>(
     let mut renderer = renderer();
     let cursor = mouse::Cursor::Available(at);
     let mut cache = Cache::default();
+    let start = Instant::now();
+    let end = if wait {
+        start + Duration::from_millis(650)
+    } else {
+        start
+    };
     for moved in [true, false] {
-        if !moved && wait {
-            std::thread::sleep(Duration::from_millis(560));
-        }
+        let now = if moved { start } else { end };
         let mut ui = UserInterface::build(make(), size, cache, &mut renderer);
         let mut events = Vec::new();
         if moved {
             events.push(Event::Mouse(mouse::Event::CursorMoved { position: at }));
         }
-        events.push(Event::Window(window::Event::RedrawRequested(Instant::now())));
-        let _ = ui.update(&events, cursor, &mut renderer, &mut clipboard::Null, &mut vec![]);
+        events.push(Event::Window(window::Event::RedrawRequested(now)));
+        let _ = ui.update(
+            &events,
+            cursor,
+            &mut renderer,
+            &mut clipboard::Null,
+            &mut vec![],
+        );
         cache = ui.into_cache();
     }
     let mut ui = UserInterface::build(make(), size, cache, &mut renderer);
     let _ = ui.update(
-        &[Event::Window(window::Event::RedrawRequested(Instant::now()))],
+        &[Event::Window(window::Event::RedrawRequested(end))],
         cursor,
         &mut renderer,
         &mut clipboard::Null,
@@ -67,8 +77,8 @@ pub(super) fn hover_until_tip(app: &mut App, at: iced::Point) {
     app.pointer = mouse::Cursor::Available(at);
     let moved = app.pass(&[Event::Mouse(mouse::Event::CursorMoved { position: at })]);
     app.deliver(moved);
-    std::thread::sleep(Duration::from_millis(560));
-    let opened = app.pass(&[Event::Window(window::Event::RedrawRequested(Instant::now()))]);
+    let now = Instant::now() + Duration::from_millis(650);
+    let opened = app.pass(&[Event::Window(window::Event::RedrawRequested(now))]);
     app.deliver(opened);
 }
 

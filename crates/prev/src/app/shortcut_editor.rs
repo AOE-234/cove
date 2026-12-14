@@ -1,5 +1,5 @@
-//! Settings ▸ Shortcuts. Keep the filter and recorder above the scrolling
-//! list, so even a collision on its last row leaves both choices visible.
+//! Settings ▸ Shortcuts. Keep a conflict in the edited row until the
+//! displaced keys have all been resolved, then save the whole draft once.
 use super::*;
 use iced::keyboard::key::Named;
 use prev::column;
@@ -16,6 +16,8 @@ struct Session {
     window: window::Id,
     action: Action,
     conflict: Option<Proposal>,
+    custom: bool,
+    original: toml::Table,
     error: Option<String>,
     #[cfg(target_os = "macos")]
     _capture: Option<native::Capture>,
@@ -26,7 +28,8 @@ pub enum Edit {
     Filter(String),
     Record(Action),
     Reset(Action),
-    Replace,
+    Replace(Binding, Option<Binding>),
+    Custom,
     Cancel,
     Restore,
 }
@@ -71,6 +74,8 @@ impl Prev {
                     window: id,
                     action,
                     conflict: None,
+                    custom: false,
+                    original: self.settings.keys.clone(),
                     error: None,
                     #[cfg(target_os = "macos")]
                     _capture: capture,
@@ -83,12 +88,24 @@ impl Prev {
                 );
             }
             Edit::Cancel => self.shortcut_editor.cancel(),
-            Edit::Replace => {
-                if let Some(s) = self.shortcut_editor.session.take()
+            Edit::Custom => {
+                if let Some(s) = &mut self.shortcut_editor.session
                     && s.window == id
-                    && let Some(proposal) = s.conflict
+                    && s.conflict.is_some()
                 {
-                    self.apply_shortcuts(proposal.keys);
+                    s.custom = true;
+                    s.error = None;
+                }
+            }
+            Edit::Replace(lost, replacement) => {
+                if let Some(s) = &self.shortcut_editor.session
+                    && s.window == id
+                    && s.conflict
+                        .as_ref()
+                        .and_then(|p| p.conflicts.first())
+                        .is_some_and(|(key, _)| *key == lost)
+                {
+                    self.resolve_shortcut(replacement);
                 }
             }
             Edit::Restore => self.apply_shortcuts(shortcuts::restore(&self.settings.keys)),
@@ -96,8 +113,35 @@ impl Prev {
         Task::none()
     }
 
+    fn resolve_shortcut(&mut self, replacement: Option<Binding>) {
+        let Some(s) = &mut self.shortcut_editor.session else {
+            return;
+        };
+        let Some(draft) = &mut s.conflict else { return };
+        if let Err(error) = draft.resolve_next(replacement) {
+            s.error = Some(error);
+            return;
+        }
+        s.error = None;
+        s.custom = false;
+        if draft.conflicts.is_empty() {
+            let keys = std::mem::take(&mut draft.keys);
+            self.apply_shortcuts(keys);
+        }
+    }
+
     fn apply_shortcuts(&mut self, next: toml::Table) {
-        self.shortcut_editor.cancel();
+        if let Some(s) = self.shortcut_editor.session.take()
+            && self.settings.keys != s.original
+        {
+            self.settings_error =
+                Some("Shortcuts changed while recording. Please try again.".into());
+            return;
+        }
+        if let Err(error) = shortcuts::validate(&next) {
+            self.settings_error = Some(error);
+            return;
+        }
         let previous = std::mem::replace(&mut self.settings.keys, next);
         self.save_settings();
         if self.settings_error.is_some() {
@@ -115,7 +159,10 @@ impl Prev {
         };
         match shortcuts::propose(&self.settings.keys, s.action, change) {
             Ok(proposal) if proposal.conflicts.is_empty() => self.apply_shortcuts(proposal.keys),
-            Ok(proposal) => s.conflict = Some(proposal),
+            Ok(proposal) => {
+                s.error = None;
+                s.conflict = Some(proposal);
+            }
             Err(reason) => s.error = Some(format!("Reserved for {reason}. Try another key.")),
         }
     }
@@ -126,13 +173,18 @@ impl Prev {
         };
         match key.as_ref() {
             Key::Named(Named::Escape) => self.shortcut_editor.cancel(),
-            _ if s.conflict.is_some() => {}
+            _ if s.conflict.is_some() && !s.custom => {}
             Key::Named(Named::Delete | Named::Backspace) if modifiers.is_empty() => {
-                self.propose_shortcut(Change::Clear)
+                if s.custom {
+                    self.resolve_shortcut(None);
+                } else {
+                    self.propose_shortcut(Change::Clear);
+                }
             }
             Key::Named(Named::Control | Named::Alt | Named::Super | Named::Meta | Named::Shift) => {
             }
             _ => match Binding::record(&key, modifiers) {
+                Ok(binding) if s.custom => self.resolve_shortcut(Some(binding)),
                 Ok(binding) => self.propose_shortcut(Change::Set(binding)),
                 Err(reason) => s.error = Some(reason),
             },
@@ -149,27 +201,13 @@ impl Prev {
             let cancel = ui::button(ButtonKind::Text, "Cancel")
                 .size(ExtraSmall)
                 .on_press(send(Edit::Cancel));
-            if let Some(proposal) = &s.conflict {
-                let names = proposal
-                    .conflicts
-                    .iter()
-                    .map(|(key, other)| format!("{} ({})", shortcuts::title(*other), key.label()))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                return column![
-                    hint(format!(
-                        "Already assigned to {names}. Use for {title} instead?"
-                    )),
-                    row![
-                        space::horizontal(),
-                        cancel,
-                        ui::button(ButtonKind::Filled, "Replace")
-                            .size(ExtraSmall)
-                            .on_press(send(Edit::Replace))
-                    ]
-                    .spacing(4),
+            if s.conflict.is_some() {
+                return row![
+                    container(hint("Cancel to keep both shortcuts unchanged.".into())).width(Fill),
+                    cancel
                 ]
-                .spacing(4)
+                .spacing(6)
+                .align_y(Center)
                 .into();
             }
             return row![
@@ -214,13 +252,19 @@ impl Prev {
     pub(super) fn shortcut_rows(&self, id: window::Id) -> iced::widget::Column<'_, Message> {
         let send = move |e| Message::ShortcutEdit(id, e);
         let editor = &self.shortcut_editor;
+        // Focus the list on the edited row so even its last row can grow
+        // without putting the replacement choices below the viewport.
+        let pending = editor
+            .session
+            .as_ref()
+            .filter(|s| s.window == id && s.conflict.is_some());
         let query = editor.filter.trim().to_lowercase();
         let mut list = column![].spacing(6);
         let mut found = false;
         for group in shortcuts::GROUPS {
             let mut heading = true;
             for &(action, category, title) in shortcuts::CATALOG {
-                if category != group {
+                if category != group || pending.is_some_and(|s| s.action != action) {
                     continue;
                 }
                 let key = shortcuts::label(action).unwrap_or_default();
@@ -280,6 +324,45 @@ impl Prev {
                         .on_press(send(Edit::Record(action))),
                     ),
                 );
+                if let Some(s) = pending
+                    && let Some(proposal) = &s.conflict
+                    && let Some((lost, other)) = proposal.conflicts.first()
+                {
+                    let title = shortcuts::title(*other);
+                    let prompt = if s.custom {
+                        format!("Press a new shortcut for {title}. Esc cancels.")
+                    } else {
+                        format!(
+                            "{} is taken. Choose a new shortcut for {title} or leave it blank.",
+                            lost.label()
+                        )
+                    };
+                    let mut chips = row![].spacing(5);
+                    for choice in proposal.suggestions() {
+                        chips = chips.push(
+                            ui::button(ButtonKind::Tonal, choice.label())
+                                .size(ExtraSmall)
+                                .on_press(send(Edit::Replace(lost.clone(), Some(choice)))),
+                        );
+                    }
+                    let controls = row![
+                        ui::button(ButtonKind::Outlined, "Custom…")
+                            .size(ExtraSmall)
+                            .on_press(send(Edit::Custom)),
+                        ui::button(ButtonKind::Text, "Leave blank")
+                            .size(ExtraSmall)
+                            .on_press(send(Edit::Replace(lost.clone(), None)))
+                    ]
+                    .spacing(5);
+                    list = list
+                        .push(ui::styled(prompt, Type::BodyMedium))
+                        .push(chips)
+                        .push(controls);
+                    if let Some(error) = &s.error {
+                        list =
+                            list.push(ui::styled(error, Type::BodyMedium).style(style::error_text));
+                    }
+                }
             }
         }
         if !found {

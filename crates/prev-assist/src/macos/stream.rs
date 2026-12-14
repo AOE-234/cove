@@ -1,0 +1,221 @@
+//! Frame bytes before decoding UTF-8. A network callback can split anywhere,
+//! including between CR and LF or inside a four-byte character.
+use super::*;
+
+pub(super) fn invalid() -> Problem {
+    Problem::Other("The model sent an invalid or incomplete reply.".into())
+}
+
+#[derive(Default)]
+pub(super) struct Usage {
+    pub input: Option<u64>,
+    pub cached: Option<u64>,
+    pub written: Option<u64>,
+    pub output: Option<u64>,
+}
+
+#[derive(Default)]
+pub(super) struct Reply {
+    pub usage: Usage,
+    pub parts: Vec<Part>,
+    pub done: bool,
+}
+impl Reply {
+    pub fn text(&self) -> String {
+        self.parts
+            .iter()
+            .filter_map(|p| match p {
+                Part::Text(t) => Some(t.as_str()),
+                Part::Signed(v) if v["thought"] != true => v["text"].as_str(),
+                _ => None,
+            })
+            .collect()
+    }
+    pub fn push(&mut self, text: &Value, reasoning: bool, emit: &dyn Fn(Event)) {
+        let Some(s) = text.as_str().filter(|s| !s.is_empty()) else {
+            return;
+        };
+        emit(if reasoning {
+            Event::Reasoning(s.into())
+        } else {
+            Event::Text(s.into())
+        });
+        match (self.parts.last_mut(), reasoning) {
+            (Some(Part::Text(t)), false) | (Some(Part::Reasoning(t)), true) => t.push_str(s),
+            (_, true) => self.parts.push(Part::Reasoning(s.into())),
+            (_, false) => self.parts.push(Part::Text(s.into())),
+        }
+    }
+}
+
+pub(super) struct Decoder<'a> {
+    provider: Provider,
+    streaming: bool,
+    emit: &'a dyn Fn(Event),
+    line: Vec<u8>,
+    data: Vec<u8>,
+    event: String,
+    reply: Reply,
+    anthropic: anthropic::Blocks,
+    responses: openai::Items,
+    local: local::Calls,
+}
+
+impl<'a> Decoder<'a> {
+    pub fn new(provider: Provider, streaming: bool, emit: &'a dyn Fn(Event)) -> Self {
+        Self {
+            provider,
+            streaming,
+            emit,
+            line: vec![],
+            data: vec![],
+            event: String::new(),
+            reply: Reply::default(),
+            anthropic: Default::default(),
+            responses: Default::default(),
+            local: Default::default(),
+        }
+    }
+
+    pub fn feed(&mut self, bytes: &[u8]) -> Result<(), Problem> {
+        if !self.streaming {
+            self.data.extend_from_slice(bytes);
+            return Ok(());
+        }
+        for part in bytes.split_inclusive(|b| *b == b'\n') {
+            if let Some(rest) = part.strip_suffix(b"\n") {
+                self.line.extend_from_slice(rest);
+                self.line_end()?;
+            } else {
+                self.line.extend_from_slice(part)
+            }
+        }
+        Ok(())
+    }
+    fn line_end(&mut self) -> Result<(), Problem> {
+        if self.line.last() == Some(&b'\r') {
+            self.line.pop();
+        }
+        if self.provider == Provider::Ollama {
+            std::mem::swap(&mut self.line, &mut self.data);
+            self.dispatch()?;
+        } else if self.line.is_empty() {
+            self.dispatch()?;
+        } else if let Some(value) = self.line.strip_prefix(b"data:") {
+            if !self.data.is_empty() {
+                self.data.push(b'\n')
+            }
+            self.data
+                .extend_from_slice(value.strip_prefix(b" ").unwrap_or(value));
+        } else if let Some(value) = self.line.strip_prefix(b"event:") {
+            self.event = std::str::from_utf8(value)
+                .map_err(|_| invalid())?
+                .trim()
+                .into();
+        }
+        self.line.clear();
+        Ok(())
+    }
+    fn dispatch(&mut self) -> Result<(), Problem> {
+        let event = std::mem::take(&mut self.event);
+        if self.data.is_empty() {
+            return Ok(());
+        }
+        if self.data.trim_ascii() == b"[DONE]" {
+            if self.provider == Provider::OpenAiCompatible {
+                self.reply.done = true;
+                self.data.clear();
+                return Ok(());
+            }
+            if self.provider == Provider::OpenAi {
+                self.data.clear();
+                return Ok(());
+            }
+        }
+        let mut v: Value = serde_json::from_slice(&self.data).map_err(|_| invalid())?;
+        self.data.clear();
+        if !v.is_object() {
+            return Err(invalid());
+        }
+        if !event.is_empty() && v["type"].is_null() {
+            v["type"] = Value::String(event)
+        }
+        if !v["error"].is_null() || v["type"] == "error" || v["type"] == "response.failed" {
+            let error = if v["response"]["error"].is_null() {
+                &v
+            } else {
+                &v["response"]
+            };
+            let status = match error["error"]["type"]
+                .as_str()
+                .or(error["error"]["code"].as_str())
+            {
+                Some("rate_limit_error" | "rate_limit_exceeded") => Some(429),
+                Some("overloaded_error" | "api_error") => Some(529),
+                Some("authentication_error" | "invalid_api_key") => Some(401),
+                Some("not_found_error" | "model_not_found") => Some(404),
+                _ => error["error"]["code"]
+                    .as_u64()
+                    .and_then(|n| n.try_into().ok()),
+            };
+            return Err(Problem::response(status, &error.to_string(), false));
+        }
+        let r = &mut self.reply;
+        match self.provider {
+            Provider::Anthropic => self.anthropic.read(&v, self.streaming, r, self.emit),
+            Provider::OpenAi => self.responses.read(&v, self.streaming, r, self.emit),
+            Provider::Gemini => gemini::read(&v, r, self.emit),
+            Provider::OpenAiCompatible => self.local.read(&v, self.streaming, r, self.emit),
+            Provider::Ollama => local::ollama(&v, r, self.emit),
+        }
+    }
+    pub fn finish(mut self) -> Result<Reply, Problem> {
+        if !self.line.is_empty() {
+            self.line_end()?;
+        }
+        self.dispatch()?;
+        if !self.reply.done {
+            return Err(invalid());
+        }
+        match self.provider {
+            Provider::OpenAi => self.responses.finish(&mut self.reply)?,
+            Provider::OpenAiCompatible => self.local.finish(&mut self.reply)?,
+            Provider::Anthropic if !self.anthropic.is_empty() => return Err(invalid()),
+            _ => {}
+        }
+        if self.reply.parts.is_empty() {
+            return Err(invalid());
+        }
+        let mut ids = std::collections::HashSet::new();
+        for call in self.reply.parts.iter().filter_map(Part::call) {
+            // Never dispatch a repeated provider call twice.
+            if !call.id.is_empty() && !ids.insert(&call.id) {
+                return Err(invalid());
+            }
+            if call.name.is_empty()
+                || !call.args.is_object()
+                || (matches!(self.provider, Provider::Anthropic | Provider::OpenAi)
+                    && call.id.is_empty())
+            {
+                return Err(invalid());
+            }
+        }
+        Ok(self.reply)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn every_byte_boundary() {
+        let s = ": ping\r\ndata: {\"choices\":\r\ndata: [{\"delta\":{\"content\":\"é—🎉\"}}]}\r\n\r\ndata: [DONE]\n\n";
+        for width in 1..=s.len() {
+            let mut d = Decoder::new(Provider::OpenAiCompatible, true, &|_| {});
+            for bytes in s.as_bytes().chunks(width) {
+                d.feed(bytes).unwrap();
+            }
+            assert_eq!(d.finish().unwrap().text(), "é—🎉");
+        }
+    }
+}

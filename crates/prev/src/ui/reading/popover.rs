@@ -32,7 +32,7 @@ pub(crate) enum Placement {
     ToolCard,
     /// The Search drop-down under a narrow bar's Search button, its top
     /// `top` points down the window: under the bar, or under the tab row
-    /// when one shows.
+    /// when one shows (wish #201).
     Search { top: f32 },
     Context(Point),
     /// Centered below the anchor button with a 6 pt gap and 8 pt window-edge margin.
@@ -458,9 +458,15 @@ impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay
                     event,
                     Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft)
                 )
-                && !cursor.is_over(bounds)
-                && !cursor.is_over(self.anchor)
-                && !cursor.is_over(bridge)
+                && ![bounds, self.anchor, bridge].into_iter().any(|region| {
+                    // Only hover has grace. A press still reaches the real button underneath.
+                    let grace = region.y.clamp(0., 20.);
+                    cursor.is_over(Rectangle {
+                        y: region.y - grace,
+                        height: region.height + grace,
+                        ..region
+                    })
+                })
             {
                 shell.publish(self.on_dismiss.clone());
             }
@@ -610,7 +616,8 @@ fn claim(
 
 /// A popover's surface, and the menus and hover tips opened from it (Page
 /// Tools or Open File from More, Open in New Tab from Open File), each owning
-/// the pointer over the menu surfaces beneath it as well as its own.
+/// the pointer over the menu surfaces beneath it as well as its own (wish
+/// #143).
 ///
 /// iced asks only the innermost of nested overlays for the pointer, so a
 /// submenu that left the menus beneath to answer let the page under them all

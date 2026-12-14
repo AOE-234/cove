@@ -34,7 +34,7 @@ const STANDARD_POINT: f64 = 14.0;
 const STANDARD_MARGIN_ALPHA: u8 = 20;
 const WINDOWED_MARGIN_ALPHA: u8 = 8;
 const SOLID_INK_ALPHA: u8 = 41;
-const READING_SYMBOL_COUNT: usize = 21;
+const READING_SYMBOL_COUNT: usize = 22;
 
 #[derive(Clone, Copy)]
 enum SymbolWeight {
@@ -89,6 +89,7 @@ pub(super) fn glyph_mask(glyph: Glyph, scale: BarScale) -> Option<&'static [u8]>
         Glyph::ZoomIn => (17, "plus.magnifyingglass", 42.5, 67),
         Glyph::SearchTool => (18, "magnifyingglass", 38.25, 69),
         Glyph::ClearSearch => (19, "xmark.circle.fill", 28.0, 69),
+        Glyph::Split => (21, "rectangle.split.2x1", 43., 67),
         Glyph::AddNote => (20, "note.text.badge.plus", 38.25, 67),
         Glyph::Laser
         | Glyph::Sidebar
@@ -123,7 +124,7 @@ pub(super) fn glyph_mask(glyph: Glyph, scale: BarScale) -> Option<&'static [u8]>
 }
 
 /// Clears a small circular knockout at the bottom-right of a square alpha mask
-/// and stamps a crisp anti-aliased `×` badge (Stroke Eraser).
+/// and stamps a crisp anti-aliased `×` badge (Stroke Eraser, Wish #120).
 fn stamp_x_badge(mask: &mut [u8]) {
     if mask.len() < 2 {
         return;
@@ -245,7 +246,8 @@ pub(crate) fn tinted_stroke_eraser_symbol(
     color: iced::Color,
 ) -> Option<iced::widget::image::Handle> {
     use std::collections::HashMap;
-    static EXTRA: OnceLock<Mutex<HashMap<(u32, usize), Option<Vec<u8>>>>> = OnceLock::new();
+    type SymbolCache = Mutex<HashMap<(u32, usize), Option<Vec<u8>>>>;
+    static EXTRA: OnceLock<SymbolCache> = OnceLock::new();
     let cache = EXTRA.get_or_init(|| Mutex::new(HashMap::new()));
     let key = ((point * 10.0).round() as u32, side_pt);
     let side_px = side_pt * 2;
@@ -336,8 +338,8 @@ fn symbol_alpha(
     medium: bool,
 ) -> Option<(u32, u32, Vec<u8>)> {
     use std::collections::HashMap;
-    static EXTRA: OnceLock<Mutex<HashMap<(&'static str, u32, usize, bool), Option<Vec<u8>>>>> =
-        OnceLock::new();
+    type SymbolCache = Mutex<HashMap<(&'static str, u32, usize, bool), Option<Vec<u8>>>>;
+    static EXTRA: OnceLock<SymbolCache> = OnceLock::new();
     let cache = EXTRA.get_or_init(|| Mutex::new(HashMap::new()));
     let key = (name, (point * 10.0).round() as u32, side_pt, medium);
     let side_px = side_pt * 2;
@@ -644,6 +646,7 @@ mod tests {
             Glyph::Share,
             Glyph::OneColumn,
             Glyph::TwoPages,
+            Glyph::Split,
             Glyph::Bookmark,
             Glyph::Bookmarked,
             Glyph::Undo,
@@ -700,4 +703,12 @@ mod tests {
             .is_none()
         );
     }
+}
+
+#[test]
+fn split_uses_the_outline_symbol() {
+    let actual = glyph_mask(Glyph::Split, BarScale::Windowed).unwrap();
+    let _guard = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let outline = render_windowed_mask("rectangle.split.2x1", 43., 67).unwrap();
+    assert_eq!(actual, outline);
 }

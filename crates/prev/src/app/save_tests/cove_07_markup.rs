@@ -189,13 +189,6 @@ fn note_appearance(path: &Path, id: &str, contents: &str, rgb: Rgb) {
     assert_color(Rgb::new(value(3), value(4), value(5)), rgb);
 }
 
-fn evidence(path: &Path, name: &str) {
-    if let Some(dir) = std::env::var_os("COVE_MARKUP_PDF_EVIDENCE") {
-        let dir = PathBuf::from(dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::copy(path, dir.join(name)).unwrap();
-    }
-}
 
 fn written(
     driver: &mut Driver,
@@ -253,13 +246,12 @@ fn markup_note_card_creates_a_cobalt_pin() {
         driver.pdf(id).unwrap().viewer().unwrap().edit.tool,
         Tool::Note
     );
-    evidence(&path, "T1-cobalt-note.pdf");
 }
 
 #[test]
 fn markup_note_text_and_color_share_one_undo() {
     let (_dir, path) = fixture(&[NOTE]);
-    let mut driver = Driver::new();
+    let mut driver = Driver::timed(15);
     let id = setup(&mut driver, &path, "note");
     click(&mut driver, id, 92., 138.);
     assert!(driver.pdf(id).unwrap().editing_note());
@@ -270,21 +262,18 @@ fn markup_note_text_and_color_share_one_undo() {
         marks[0].contents == "Revised"
     });
     note_appearance(&path, "note", "Revised", COBALT);
-    evidence(&path, "T2-edited-note.pdf");
 
     edit(&mut driver, id, EditMessage::Undo);
     written(&mut driver, id, &path, |marks| {
         marks[0].contents == "Original"
     });
     note_appearance(&path, "note", "Original", CORAL);
-    evidence(&path, "T2-undone-note.pdf");
 
     edit(&mut driver, id, EditMessage::Redo);
     written(&mut driver, id, &path, |marks| {
         marks[0].contents == "Revised"
     });
     note_appearance(&path, "note", "Revised", COBALT);
-    evidence(&path, "T2-redone-note.pdf");
 }
 
 #[test]
@@ -312,7 +301,6 @@ fn markup_leaving_legacy_notes_unedited_preserves_file_and_mtime() {
     assert!(driver.run_until(WAIT, |driver| driver.closed.contains(&id)));
     assert_eq!(original, std::fs::read(&path).unwrap());
     assert_eq!(time, std::fs::metadata(&path).unwrap().modified().unwrap());
-    evidence(&path, "T3-legacy-notes.pdf");
 }
 
 fn eraser(driver: &mut Driver, id: window::Id, size: CircleSize) {
@@ -370,9 +358,8 @@ fn split(path: &Path) -> Vec<Annotation> {
 #[test]
 fn markup_circle_splits_ink_and_keeps_other_marks() {
     let (_dir, path) = fixture(&[HIGHLIGHT, INK, NOTE, TEXT]);
-    evidence(&path, "T4-T6-original-marks.pdf");
     let original = MupdfEngine.open(&path).unwrap().annotations(0).unwrap();
-    let mut driver = Driver::new();
+    let mut driver = Driver::timed(15);
     let id = setup(&mut driver, &path, "ink");
     eraser(&mut driver, id, CircleSize::Medium);
     sweep(&mut driver, id, (100., 110.), (100., 175.), true);
@@ -387,7 +374,6 @@ fn markup_circle_splits_ink_and_keeps_other_marks() {
     }
     assert_eq!(original[1].style, marked[1].style);
     assert_eq!(original[1].author, marked[1].author);
-    evidence(&path, "T4-T6-split-marks.pdf");
     edit(&mut driver, id, EditMessage::Undo);
     written(&mut driver, id, &path, |marks| {
         marks[1].kind == original[1].kind
@@ -402,22 +388,19 @@ fn markup_circle_splits_ink_and_keeps_other_marks() {
 fn markup_circle_full_erase_undo_restores_the_original_annotation_slot() {
     let (_dir, path) = fixture(&[HIGHLIGHT, INK, NOTE, TEXT]);
     let original = MupdfEngine.open(&path).unwrap().annotations(0).unwrap();
-    let mut driver = Driver::new();
+    let mut driver = Driver::timed(15);
     let id = setup(&mut driver, &path, "ink");
     eraser(&mut driver, id, CircleSize::Large);
     sweep(&mut driver, id, (47., 140.), (154., 140.), true);
     written(&mut driver, id, &path, |marks| {
         marks.len() == 3 && marks.iter().all(|a| a.id != "ink")
     });
-    evidence(&path, "T5-removed-ink.pdf");
     edit(&mut driver, id, EditMessage::Undo);
     written(&mut driver, id, &path, |marks| marks == original);
-    evidence(&path, "T5-restored-ink.pdf");
     edit(&mut driver, id, EditMessage::Redo);
     written(&mut driver, id, &path, |marks| {
         marks.len() == 3 && marks.iter().all(|a| a.id != "ink")
     });
-    evidence(&path, "T5-redone-erase.pdf");
 }
 
 #[test]
@@ -439,21 +422,13 @@ fn markup_close_mid_circle_swipe_and_quit_right_after_release_both_save() {
             driver.closed.contains(&id)
         }));
         split(&path);
-        evidence(
-            &path,
-            if quit {
-                "T7-quit-after-release.pdf"
-            } else {
-                "T7-close-mid-swipe.pdf"
-            },
-        );
     }
 }
 
 #[test]
 fn eraser_release_and_window_unfocus_both_return_to_idle_and_stop_erasing() {
     let (_dir, path) = fixture(&[INK, NOTE]);
-    let mut driver = Driver::new();
+    let mut driver = Driver::timed(15);
     let id = setup(&mut driver, &path, "ink");
     // 1. Pixel eraser: press-drag-release, then stray Drag/hover after release must NOT erase more.
     eraser(&mut driver, id, CircleSize::Medium);

@@ -1,4 +1,4 @@
-//! Graded forms added to one another in Cove, by every way
+//! Wish 174: graded forms added to one another in Cove, by every way
 //! pages go in (a file dropped on Add to This PDF, a file dropped between
 //! pages, Insert Pages), keep a field of their own per grade. Headless,
 //! through the real app and document threads; the saved file is read back
@@ -310,7 +310,7 @@ fn whole_file(path: &Path) -> String {
     text
 }
 
-/// Bo's graded form is dropped onto Ada's, a grade typed on Bo's
+/// Wish 179: Bo's graded form is dropped onto Ada's, a grade typed on Bo's
 /// page and the file saved; then ⌘Z twice (the grade, then the added
 /// pages) and the file saved again. Nothing of Bo's pages, grades or field
 /// names is left anywhere in the file, and Ada keeps hers. Redo twice
@@ -324,7 +324,7 @@ fn an_added_student_undone_and_saved_leaves_no_trace_and_redo_brings_it_back() {
     let bo = root.join("Bo.pdf");
     std::fs::write(&ada, graded("Ada", ["Ada-one", "Ada-two"])).unwrap();
     std::fs::write(&bo, graded("Bo", ["Bo-one", "Bo-two"])).unwrap();
-    let mut driver = Driver::new();
+    let mut driver = Driver::timed(15);
     let id = driver.open(&ada);
     let doc = driver.prev.doc(id);
     let (task, left, taken) = driver.prev.pdf_mut(doc).unwrap().drop_in_with_target(
@@ -400,7 +400,7 @@ fn an_added_student_undone_and_saved_leaves_no_trace_and_redo_brings_it_back() {
     assert_eq!(values, ["Ada-one", "Ada-two", "Bo-two", "Bo-typed"]);
 }
 
-/// A grade typed over in Cove and saved with ⌘S, twice, leaves
+/// Wish 181: a grade typed over in Cove and saved with ⌘S, twice, leaves
 /// only the newest grade anywhere in the file's bytes; the other page's
 /// grade is untouched.
 #[test]
@@ -410,7 +410,7 @@ fn a_grade_typed_over_and_saved_leaves_only_the_new_grade_in_the_file() {
     let root = std::fs::canonicalize(dir.path()).unwrap();
     let ada = root.join("Ada.pdf");
     std::fs::write(&ada, graded("Ada", ["Grade-old-84", "Ada-two"])).unwrap();
-    let mut driver = Driver::new();
+    let mut driver = Driver::timed(15);
     let id = driver.open(&ada);
     let doc = driver.prev.doc(id);
     assert!(driver.run_until(LIMIT, |driver| settled(driver, id, 2)));

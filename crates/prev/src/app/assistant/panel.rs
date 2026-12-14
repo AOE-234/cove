@@ -55,6 +55,7 @@ pub(crate) enum Heard {
 #[derive(Debug, Clone)]
 pub(crate) enum PanelMessage {
     Input(String),
+    DraftEdit(iced::widget::text_editor::Action),
     Send,
     Stop,
     NewChat,
@@ -115,6 +116,12 @@ pub(crate) struct Panel {
     input_id: Id,
     entries: Vec<Entry>,
     input: String,
+    captured: bool,
+    editor: Option<iced::widget::text_editor::Content>,
+    #[cfg(target_os = "macos")]
+    attachments: Vec<(String, std::sync::Arc<[u8]>)>,
+    #[cfg(target_os = "macos")]
+    unsent_images: Vec<std::sync::Arc<[u8]>>,
     chat: Option<Chat>,
     /// The model the chat talks to, by its id in Settings.
     model: Option<String>,
@@ -124,6 +131,11 @@ pub(crate) struct Panel {
     /// Counts the turns stopped, so a stopped turn's tool answers are
     /// dropped.
     turn: u64,
+    /// Chat events already queued when Stop was pressed precede its
+    /// acknowledgement on the same worker. Discard them even if the user
+    /// has sent another message in the meantime.
+    #[cfg(target_os = "macos")]
+    pending_stops: usize,
     /// A turn is under way, or the chat is starting.
     busy: bool,
     /// What the user said while the chat was starting.
@@ -136,6 +148,40 @@ pub(crate) struct Panel {
 }
 
 impl Panel {
+    #[cfg(all(test, target_os = "macos"))]
+    pub(crate) fn draft_for_test(&self) -> (&str, bool) {
+        (
+            &self.input,
+            self.chat.is_none() && self.unsent.is_none() && self.entries.is_empty(),
+        )
+    }
+
+    #[cfg(target_os = "macos")]
+    fn insert_draft(&mut self, mut draft: prev::ask::Draft) {
+        if !self.input.is_empty() {
+            self.input.push_str("\n\n");
+        }
+        if let Some(image) = draft.image {
+            let mut n = 1;
+            let original = draft.text.clone();
+            while self.input.contains(&draft.text) {
+                n += 1;
+                draft.text = format!("{original} ({n})");
+            }
+            self.attachments.push((draft.text.clone(), image.into_png()));
+        }
+        self.captured = true;
+        self.input.push_str(&draft.text);
+        if self.input.contains('\n') || self.input.chars().count() > 48 {
+            use iced::widget::text_editor::{Action, Content, Motion};
+            let mut content = Content::with_text(&self.input);
+            content.perform(Action::Move(Motion::DocumentEnd));
+            self.editor = Some(content);
+        } else {
+            self.editor = None;
+        }
+    }
+
     pub(crate) fn new(model: Option<String>) -> Self {
         Self {
             open: true,
@@ -143,10 +189,18 @@ impl Panel {
             input_id: Id::unique(),
             entries: Vec::new(),
             input: String::new(),
+            captured: false,
+            editor: None,
+            #[cfg(target_os = "macos")]
+            attachments: Vec::new(),
+            #[cfg(target_os = "macos")]
+            unsent_images: Vec::new(),
             chat: None,
             model,
             chat_number: 0,
             turn: 0,
+            #[cfg(target_os = "macos")]
+            pending_stops: 0,
             busy: false,
             unsent: None,
             calls: VecDeque::new(),
@@ -158,6 +212,33 @@ impl Panel {
 }
 
 impl Prev {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn compose_ask(&mut self, id: DocId, draft: prev::ask::Draft) -> Task<Message> {
+        let open = self
+            .tab(id)
+            .and_then(|t| t.assistant.as_ref())
+            .is_some_and(|p| p.open);
+        let show = if open {
+            Task::none()
+        } else {
+            self.toggle_assistant(id)
+        };
+        let Some(panel) = self.tab_mut(id).and_then(|t| t.assistant.as_mut()) else {
+            return Task::none();
+        };
+        panel.insert_draft(draft);
+        let input = panel.input_id.clone();
+        let focus = operation::focus(input.clone());
+        // The text editor owns its cursor in Content. Only the single-line
+        // input accepts a widget operation to position it.
+        let focus = if panel.editor.is_some() {
+            focus
+        } else {
+            focus.chain(operation::move_cursor_to_end(input))
+        };
+        show.chain(focus)
+    }
+
     /// Opens window `id`'s panel, with its chat so far, or closes it.
     pub(crate) fn toggle_assistant(&mut self, id: DocId) -> Task<Message> {
         let model = self.settings.assistant_model.clone();
@@ -285,24 +366,83 @@ impl Prev {
         message: PanelMessage,
     ) -> Task<Message> {
         match message {
-            PanelMessage::Input(text) => panel.input = text,
-            PanelMessage::Resized(drag) => panel.width.drag_left_edge(drag),
-            PanelMessage::Send => {
-                let said = panel.input.trim().to_owned();
-                if said.is_empty() || panel.busy {
+            PanelMessage::DraftEdit(action) => {
+                if let Some(editor) = &mut panel.editor {
+                    let edited = action.is_edit();
+                    editor.perform(action);
+                    if edited {
+                        panel.input = editor.text();
+                        if panel.input.is_empty() {
+                            panel.editor = None;
+                            panel.captured = false;
+                            #[cfg(target_os = "macos")]
+                            panel.attachments.clear();
+                            return operation::focus(panel.input_id.clone());
+                        }
+                        #[cfg(target_os = "macos")]
+                        panel
+                            .attachments
+                            .retain(|(label, _)| panel.input.contains(label.as_str()));
+                    }
+                }
+            }
+            PanelMessage::Input(text) => {
+                if panel.editor.is_some() {
+                    // Posted by the old single-line input before a draft arrived.
                     return Task::none();
                 }
+                #[cfg(target_os = "macos")]
+                panel
+                    .attachments
+                    .retain(|(label, _)| text.contains(label.as_str()));
+                if text.is_empty() {
+                    panel.captured = false;
+                }
+                panel.input = text;
+            }
+            PanelMessage::Resized(drag) => panel.width.drag_left_edge(drag),
+            PanelMessage::Send => {
+                let said = panel.input.clone();
+                if said.trim().is_empty() || panel.busy {
+                    return Task::none();
+                }
+                if panel.chat.is_none() && self.panel_model(panel).is_none() {
+                    panel
+                        .entries
+                        .push(Entry::Problem(prev::fl!("assistant-no-model")));
+                    return Task::none();
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    if !panel.attachments.is_empty()
+                        && self
+                            .panel_model(panel)
+                            .and_then(choice_of)
+                            .is_some_and(|m| m.vision == Some(false))
+                    {
+                        panel.entries.push(Entry::Problem(
+                            "Choose a model that can read images before sending this selection.".into(),
+                        ));
+                        return Task::none();
+                    }
+                    panel.unsent_images = panel.attachments.drain(..).map(|(_, png)| png).collect();
+                }
+                let captured = std::mem::take(&mut panel.captured);
                 panel.input.clear();
+                panel.editor = None;
                 panel.entries.push(Entry::User(said.clone()));
                 panel.busy = true;
                 // What the user sees as they write goes with the message,
                 // so the model knows the page and selection they mean
                 // without asking; the chat shows the message alone.
-                let said = match tools::view_note(self, id) {
+                let said = match (!captured).then(|| tools::view_note(self, id)).flatten() {
                     Some(note) => format!("[{note}]\n\n{said}"),
                     None => said,
                 };
                 if let Some(chat) = &panel.chat {
+                    #[cfg(target_os = "macos")]
+                    chat.say_with_images(said, std::mem::take(&mut panel.unsent_images));
+                    #[cfg(not(target_os = "macos"))]
                     chat.say(said);
                     return Task::none();
                 }
@@ -355,6 +495,9 @@ impl Prev {
                 });
                 match started {
                     Ok(chat) => {
+                        #[cfg(target_os = "macos")]
+                        chat.say_with_images(said, std::mem::take(&mut panel.unsent_images));
+                        #[cfg(not(target_os = "macos"))]
                         chat.say(said);
                         panel.chat = Some(chat);
                     }
@@ -366,19 +509,33 @@ impl Prev {
             }
             PanelMessage::Stop => {
                 if let Some(chat) = &panel.chat {
+                    #[cfg(target_os = "macos")]
+                    {
+                        panel.pending_stops += 1;
+                    }
                     chat.stop();
+                } else if panel.unsent.is_some() {
+                    // A key lookup may still be in flight. It must not start
+                    // a stopped chat or consume the next message.
+                    panel.chat_number += 1;
                 }
                 panel.turn += 1;
                 panel.calls.clear();
                 panel.results.clear();
                 panel.running = false;
                 panel.unsent = None;
+                #[cfg(target_os = "macos")]
+                panel.unsent_images.clear();
                 panel.busy = false;
                 for entry in &mut panel.entries {
-                    if let Entry::Tool { state, .. } = entry
-                        && matches!(state, ToolState::Waiting | ToolState::Running)
-                    {
-                        *state = ToolState::Failed(prev::fl!("assistant-stopped"));
+                    match entry {
+                        Entry::Tool { state, .. }
+                            if matches!(state, ToolState::Waiting | ToolState::Running) =>
+                        {
+                            *state = ToolState::Failed(prev::fl!("assistant-stopped"));
+                        }
+                        Entry::Reasoning { done, .. } => *done = true,
+                        _ => {}
                     }
                 }
             }
@@ -484,6 +641,13 @@ impl Prev {
     }
 
     fn chat_event(&mut self, id: DocId, panel: &mut Panel, event: Event) -> Task<Message> {
+        #[cfg(target_os = "macos")]
+        if panel.pending_stops > 0 {
+            if matches!(event, Event::Stopped) {
+                panel.pending_stops -= 1;
+            }
+            return Task::none();
+        }
         if let Event::Reasoning(more) = &event {
             match panel.entries.last_mut() {
                 Some(Entry::Reasoning {
@@ -747,18 +911,29 @@ impl Prev {
             label,
         );
         // The search bar's pill, with Send where its search icon is.
-        let field = component::prompt_bar(
-            action,
-            text_input(
-                prev::i18n::lasting(prev::fl!("assistant-ask")),
-                &panel.input,
+        let field: Element<'_, Message> = if let Some(editor) = &panel.editor {
+            let input = iced::widget::text_editor(editor)
+                .id(panel.input_id.clone())
+                .height(116.)
+                .size(14)
+                .padding(10)
+                .wrapping(text::Wrapping::WordOrGlyph)
+                .on_action(move |action| message(PanelMessage::DraftEdit(action)));
+            row![input, action].spacing(6).align_y(Center).into()
+        } else {
+            component::prompt_bar(
+                action,
+                text_input(
+                    prev::i18n::lasting(prev::fl!("assistant-ask")),
+                    &panel.input,
+                )
+                .align_x(ui::dir::input_align(&panel.input))
+                .id(panel.input_id.clone())
+                .on_input(move |text| message(PanelMessage::Input(text)))
+                .on_submit(message(PanelMessage::Send)),
+                Fill,
             )
-            .align_x(ui::dir::input_align(&panel.input))
-            .id(panel.input_id.clone())
-            .on_input(move |text| message(PanelMessage::Input(text)))
-            .on_submit(message(PanelMessage::Send)),
-            Fill,
-        );
+        };
         let input = container(field).padding(Padding {
             top: 8.0,
             right: 16.0,
@@ -1154,4 +1329,72 @@ mod tests {
         assert!(failed.failed);
         assert!(matches!(&failed.content[0], Content::Text(text) if text == "no page 9"));
     }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod networking_tests;
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn ask_draft_preserves_multiline_unicode_and_never_starts_a_chat() {
+    let mut first = Panel::new(None);
+    let second = Panel::new(None);
+    first.input = "Explain this".into();
+    first.insert_draft(prev::ask::Draft::text("αβ\n心 🧪".into()));
+    assert_eq!(first.input, "Explain this\n\nαβ\n心 🧪");
+    assert_eq!(first.editor.as_ref().unwrap().text(), first.input);
+    assert!(first.captured && first.chat.is_none() && first.unsent.is_none());
+    assert!(first.entries.is_empty() && !first.busy);
+    assert!(second.input.is_empty() && !second.captured);
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn ask_drafts_stay_in_sync_after_clearing_a_long_selection() {
+    let mut panel = Panel::new(None);
+    panel.insert_draft(prev::ask::Draft::text("Short".into()));
+    assert!(panel.editor.is_none());
+    assert_eq!(panel.input, "Short");
+    let long = "αβ🧪".repeat(24);
+    panel.insert_draft(prev::ask::Draft::text(long.clone()));
+    assert_eq!(panel.input, format!("Short\n\n{long}"));
+    assert_eq!(panel.editor.as_ref().unwrap().text(), panel.input);
+    panel.input.clear();
+    panel.insert_draft(prev::ask::Draft::text("Next".into()));
+    assert_eq!(panel.input, "Next");
+    assert!(panel.editor.is_none());
+    panel.insert_draft(prev::ask::Draft::text("Last".into()));
+    assert_eq!(panel.editor.as_ref().unwrap().text(), "Next\n\nLast");
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn ask_editor_keeps_its_cursor_and_a_real_clear_drops_the_attachment_and_old_text() {
+    use crate::app::save_tests::{Driver, form_in_folder};
+    use iced::widget::text_editor::{Action as EditorAction, Edit};
+    let (_dir, path) = form_in_folder();
+    let mut driver = Driver::new();
+    let w = driver.open(&path);
+    let id = driver.prev.doc(w);
+    let mut panel = Panel::new(None);
+    let image = prev::paste::FigureData::encode(prev_pdf::engine::Bitmap {
+        width: 1,
+        height: 1,
+        pixels: vec![0, 5, 10, 255],
+    }).unwrap();
+    panel.insert_draft(prev::ask::Draft { text: "[Figure]".into(), image: Some(image) });
+    panel.insert_draft(prev::ask::Draft::text("αβ\n心 🧪".into()));
+    let _ = driver.prev.panel_message(id, &mut panel, PanelMessage::Input("late".into()));
+    let edit = |action| PanelMessage::DraftEdit(action);
+    let _ = driver.prev.panel_message(id, &mut panel, edit(EditorAction::Edit(Edit::Insert('!'))));
+    assert_eq!(panel.input, "[Figure]\n\nαβ\n心 🧪!");
+    assert_eq!(panel.editor.as_ref().unwrap().text(), panel.input);
+    assert_eq!(panel.attachments.len(), 1);
+    let _ = driver.prev.panel_message(id, &mut panel, edit(EditorAction::SelectAll));
+    let _ = driver.prev.panel_message(id, &mut panel, edit(EditorAction::Edit(Edit::Backspace)));
+    assert!(panel.input.is_empty() && panel.editor.is_none() && panel.attachments.is_empty());
+    assert!(!panel.captured);
+    panel.insert_draft(prev::ask::Draft::text("Short".into()));
+    assert_eq!(panel.input, "Short");
+    assert!(panel.editor.is_none() && panel.captured && panel.chat.is_none());
 }

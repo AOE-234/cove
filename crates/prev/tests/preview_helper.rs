@@ -4,6 +4,7 @@
 //! handled before anything else in `main`.
 
 #![cfg(target_os = "macos")]
+#![allow(clippy::disallowed_methods)]
 
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -18,15 +19,9 @@ mod open_checks;
 
 const PREV: &str = env!("CARGO_BIN_EXE_prev");
 
-/// One test at a time starts helpers, so each can see that none of its
-/// own is left running.
-static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
-    ONE_AT_A_TIME
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-}
+// Only process-list assertions need every other helper to be idle.
+static HELPERS: std::sync::RwLock<()> = std::sync::RwLock::new(());
+const SHORT: Duration = Duration::from_millis(400);
 
 /// An outcome's kind, without its pixels.
 fn kind(outcome: &Outcome) -> String {
@@ -101,7 +96,7 @@ fn running(text: &str) -> String {
 
 #[test]
 fn pdfs_and_images_get_their_previews() {
-    let _serial = one_at_a_time();
+    let _guard = HELPERS.read().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let page = dir.path().join("graded.pdf");
     pdf(&page, 200);
@@ -143,7 +138,7 @@ fn pdfs_and_images_get_their_previews() {
 /// there to decode it.
 #[test]
 fn heic_photos_get_their_previews() {
-    let _serial = one_at_a_time();
+    let _guard = HELPERS.read().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let png = dir.path().join("photo.png");
     ::image::RgbImage::from_pixel(640, 480, ::image::Rgb([200, 30, 30]))
@@ -174,7 +169,7 @@ fn heic_photos_get_their_previews() {
 /// is kept under, are the first student's.
 #[test]
 fn a_folder_swapped_while_the_helper_runs_cannot_change_the_picture() {
-    let _serial = one_at_a_time();
+    let _guard = HELPERS.read().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let class = dir.path().join("class");
     let other = dir.path().join("other");
@@ -227,7 +222,7 @@ fn a_folder_swapped_while_the_helper_runs_cannot_change_the_picture() {
 /// back.
 #[test]
 fn a_link_retargeted_while_the_helper_runs_cannot_change_the_picture() {
-    let _serial = one_at_a_time();
+    let _guard = HELPERS.read().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let first = dir.path().join("first.pdf");
     let second = dir.path().join("second.pdf");
@@ -258,7 +253,7 @@ fn a_link_retargeted_while_the_helper_runs_cannot_change_the_picture() {
 /// and no helper is left running.
 #[test]
 fn damaged_and_strange_files_give_the_right_result() {
-    let _serial = one_at_a_time();
+    let _guard = HELPERS.write().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let write = |name: &str, bytes: &[u8]| {
         let path = dir.path().join(name);
@@ -342,7 +337,7 @@ fn damaged_and_strange_files_give_the_right_result() {
 /// has no way to be made to hang.
 #[test]
 fn helpers_that_hang_crash_or_babble_fail_and_are_gone() {
-    let _serial = one_at_a_time();
+    let _guard = HELPERS.write().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("graded.pdf");
     pdf(&path, 100);
@@ -351,13 +346,21 @@ fn helpers_that_hang_crash_or_babble_fail_and_are_gone() {
         args: args.iter().map(Into::into).collect(),
     };
     let run = |helper: &Helper| {
-        preview_helper::preview(&path, helper, &AtomicBool::new(false), Hooks::default()).outcome
+        preview_helper::preview_with_limits(
+            &path,
+            helper,
+            &AtomicBool::new(false),
+            Hooks::default(),
+            SHORT,
+            32 * 1024 * 1024,
+        )
+        .outcome
     };
     let start = Instant::now();
     assert_eq!(run(&stand_in("/bin/sleep", &["31.4159"])), Outcome::Failed);
     let took = start.elapsed();
     assert!(
-        took >= preview_helper::TIMEOUT && took < preview_helper::TIMEOUT + Duration::from_secs(2),
+        took >= SHORT && took < SHORT + Duration::from_secs(2),
         "{took:?}"
     );
     assert_eq!(running("sleep 31.4159"), "");
@@ -377,12 +380,12 @@ fn helpers_that_hang_crash_or_babble_fail_and_are_gone() {
             "/usr/bin/python3",
             &[
                 "-c",
-                "import time; x = bytearray(1700 * 1024 * 1024); time.sleep(30)  # prev-memory-probe"
+                "import time; x = bytearray(48 * 1024 * 1024); time.sleep(30)  # prev-memory-probe"
             ]
         )),
         Outcome::TooLarge
     );
-    assert!(start.elapsed() < preview_helper::TIMEOUT);
+    assert!(start.elapsed() < SHORT);
     assert_eq!(running("prev-memory-probe"), "");
     assert!(!Outcome::Failed.lasting());
     // Stopped when no longer wanted, at once.
@@ -438,7 +441,7 @@ fn names(dir: &Path) -> Vec<String> {
 /// appears beside them or in the temporary folder, and no version is kept.
 #[test]
 fn previews_only_read_their_files() {
-    let _serial = one_at_a_time();
+    let _guard = HELPERS.read().unwrap_or_else(|e| e.into_inner());
     // Run the entire operation in a fresh process with its own temp directory.
     // Inspect every entry there, including dotfiles.
     if std::env::var_os("PREV_PRIVATE_TEMP_TEST").is_none() {
@@ -571,7 +574,7 @@ fn listing(dir: &Path) -> Vec<(PathBuf, u64, Option<SystemTime>)> {
 /// touches prev's own folders.
 #[test]
 fn the_helper_starts_nothing_of_prev() {
-    let _serial = one_at_a_time();
+    let _guard = HELPERS.write().unwrap_or_else(|e| e.into_inner());
     let folders: Vec<PathBuf> = [
         prev_store::paths::config_dir(),
         prev_store::paths::data_dir(),
@@ -633,73 +636,6 @@ fn crc32(bytes: &[u8]) -> u32 {
     !crc
 }
 
-/// The most memory this process, or the largest helper it has started,
-/// has held, in bytes.
-#[allow(unsafe_code)]
-fn peak(children: bool) -> u64 {
-    #[repr(C)]
-    struct Rusage {
-        times: [i64; 4],
-        maxrss: i64,
-        rest: [i64; 13],
-    }
-    unsafe extern "C" {
-        fn getrusage(who: i32, usage: *mut Rusage) -> i32;
-    }
-    let mut usage = Rusage {
-        times: [0; 4],
-        maxrss: 0,
-        rest: [0; 13],
-    };
-    // SAFETY: a `struct rusage`, written by the kernel.
-    unsafe { getrusage(if children { -1 } else { 0 }, &raw mut usage) };
-    usage.maxrss as u64
-}
-
-/// Makes previews of the files in `PREV_MEASURE_DIR` through the real
-/// path, one at a time, and prints the peak memory of this process (the
-/// app's side) and of the largest helper, and each file's access time
-/// before and after.
-#[test]
-#[ignore = "measures; run by hand"]
-fn measure_previews() {
-    let Some(dir) = std::env::var_os("PREV_MEASURE_DIR") else {
-        return;
-    };
-    let only = std::env::var("PREV_MEASURE_ONLY").ok();
-    let access = |path: &Path| {
-        use std::os::unix::fs::MetadataExt;
-        let metadata = std::fs::metadata(path).unwrap();
-        (metadata.atime(), metadata.atime_nsec())
-    };
-    let mut paths: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| only.as_deref().is_none_or(|only| path.ends_with(only)))
-        .collect();
-    paths.sort();
-    let parent_before = peak(false);
-    for path in &paths {
-        let before = access(path);
-        let start = Instant::now();
-        let made = preview(path);
-        println!(
-            "{}: {} in {:?}; access time {:?} -> {:?}; largest helper so far {} MiB",
-            path.file_name().unwrap().to_string_lossy(),
-            kind(&made.outcome),
-            start.elapsed(),
-            before,
-            access(path),
-            peak(true) / (1024 * 1024)
-        );
-    }
-    println!(
-        "this process: {} MiB before, {} MiB after",
-        parent_before / (1024 * 1024),
-        peak(false) / (1024 * 1024)
-    );
-}
-
 /// Whether the process `pid` is still there.
 fn alive(pid: &str) -> bool {
     Command::new("/bin/kill")
@@ -714,7 +650,7 @@ fn alive(pid: &str) -> bool {
 /// watcher cannot execute until it resumes. Signal only our fixture PID.
 #[test]
 fn a_helper_ends_after_parent_death_as_soon_as_it_can_run() {
-    let _serial = one_at_a_time();
+    let _guard = HELPERS.read().unwrap_or_else(|e| e.into_inner());
     for suspend in [false, true] {
         let (input, held) = std::io::pipe().unwrap();
         let script = if suspend {
@@ -758,7 +694,7 @@ fn a_helper_ends_after_parent_death_as_soon_as_it_can_run() {
 /// cannot raise. Without it, the same helper makes the picture.
 #[test]
 fn a_helper_that_cannot_set_its_limits_decodes_nothing() {
-    let _serial = one_at_a_time();
+    let _guard = HELPERS.read().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let photo = dir.path().join("photo.jpg");
     ::image::RgbImage::from_pixel(400, 300, ::image::Rgb([20, 120, 220]))
@@ -789,7 +725,7 @@ fn a_helper_that_cannot_set_its_limits_decodes_nothing() {
 /// opens it. The job's time counts from its first look at the file.
 #[test]
 fn a_job_stopped_or_late_before_its_helper_starts_starts_none() {
-    let _serial = one_at_a_time();
+    let _guard = HELPERS.read().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("graded.pdf");
     pdf(&path, 100);
@@ -827,20 +763,20 @@ fn a_job_stopped_or_late_before_its_helper_starts_starts_none() {
     assert!(!marker.exists());
 
     let start = Instant::now();
-    let made = preview_helper::preview(
+    let made = preview_helper::preview_with_limits(
         &path,
         &stand_in,
         &AtomicBool::new(false),
         Hooks {
-            opened: Some(&mut || {
-                std::thread::sleep(preview_helper::TIMEOUT + Duration::from_millis(100))
-            }),
+            opened: Some(&mut || std::thread::sleep(SHORT + Duration::from_millis(100))),
             done: None,
         },
+        SHORT,
+        preview_helper::MOST_MEMORY,
     );
     assert_eq!(made.outcome, Outcome::Failed);
     assert!(!marker.exists());
-    assert!(start.elapsed() < preview_helper::TIMEOUT + Duration::from_secs(1));
+    assert!(start.elapsed() < SHORT + Duration::from_secs(1));
 
     // Otherwise the stand-in starts.
     let made = preview_helper::preview(&path, &stand_in, &AtomicBool::new(false), Hooks::default());
@@ -850,7 +786,7 @@ fn a_job_stopped_or_late_before_its_helper_starts_starts_none() {
 
 #[test]
 fn start_window_jobs_use_the_requested_file_and_preserve_its_times() {
-    let _serial = one_at_a_time();
+    let _guard = HELPERS.read().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(dir.path()).unwrap();
     let path = root.join("student.pdf");
@@ -891,7 +827,7 @@ fn start_window_jobs_use_the_requested_file_and_preserve_its_times() {
 #[test]
 fn a_stalled_row_check_keeps_its_prefix_and_checks_the_following_row() {
     use std::os::unix::fs::PermissionsExt;
-    let _serial = one_at_a_time();
+    let _guard = HELPERS.read().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let stub = dir.path().join("metadata-fixture");
     let id = Identity::of(&std::fs::metadata(dir.path()).unwrap());
@@ -908,7 +844,7 @@ if [ "$first" = first ]; then exec /bin/sleep 15; fi
     std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o700)).unwrap();
     let rows = ["first", "slow", "last"].map(PathBuf::from);
     assert_eq!(
-        preview_helper::inspect_paths(&stub, &rows, &AtomicBool::new(false)),
+        preview_helper::inspect_paths_with_timeout(&stub, &rows, &AtomicBool::new(false), SHORT),
         [Some(id), None, Some(id)]
     );
 }
@@ -918,7 +854,7 @@ if [ "$first" = first ]; then exec /bin/sleep 15; fi
 /// its paper, and light marks on a clear canvas on the viewer's dark backdrop.
 #[test]
 fn svg_drawings_get_their_previews() {
-    let _serial = one_at_a_time();
+    let _guard = HELPERS.write().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let write = |name: &str, bytes: &str| {
         let path = dir.path().join(name);
@@ -964,7 +900,7 @@ fn svg_drawings_get_their_previews() {
     // A drawing that only links to another file draws nothing of it.
     match preview(&linked).outcome {
         Outcome::Picture { ref pixels, .. } => assert!(
-            pixels.chunks_exact(4).all(|pixel| pixel[3] == 0),
+            pixels.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0),
             "a linked picture was read"
         ),
         Outcome::Failed => {}

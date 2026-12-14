@@ -240,7 +240,7 @@ fn saved_original(quads: &[f64]) -> &[f64] {
 fn cut_twice_and_undo(path: &Path, label: &str) {
     let original = render(path);
     let before = saved(path);
-    let mut driver = Driver::new();
+    let mut driver = Driver::timed(15);
     let id = setup(&mut driver, path, ID);
     eraser(&mut driver, id, CircleSize::Medium);
     edit(
@@ -253,7 +253,6 @@ fn cut_twice_and_undo(path: &Path, label: &str) {
     written(&mut driver, id, path, |marks| {
         marks.iter().any(|a| a.id == ID && quads_of(a) == 3)
     });
-    evidence(path, &format!("{label}-cut.pdf"));
     let once = check_trim(&original, &before.quads, path, &driver, id, 2, label);
     let after = saved(path);
     assert_eq!(after.rect, before.rect, "{label}: Rect kept");
@@ -265,7 +264,6 @@ fn cut_twice_and_undo(path: &Path, label: &str) {
     written(&mut driver, id, path, |marks| {
         marks.iter().any(|a| a.id == ID && quads_of(a) == 4)
     });
-    evidence(path, &format!("{label}-cut-twice.pdf"));
     check_trim(
         &original,
         &before.quads,
@@ -294,7 +292,6 @@ fn cut_twice_and_undo(path: &Path, label: &str) {
     qpdf_check(path);
     assert_eq!(render(path), original, "{label}: Undo to the original");
     assert_eq!(saved(path).quads, before.quads);
-    evidence(path, &format!("{label}-undo.pdf"));
 }
 
 fn quads_of(annotation: &Annotation) -> usize {
@@ -314,14 +311,12 @@ fn pdfkit(bytes: &[u8]) -> (tempfile::TempDir, PathBuf) {
 #[test]
 fn text_eraser_keeps_untouched_lines_of_an_apple_pdfkit_highlight_at_35_percent() {
     let (_dir, path) = pdfkit(PDFKIT_35);
-    evidence(&path, "pdfkit-35-original.pdf");
     cut_twice_and_undo(&path, "pdfkit-35");
 }
 
 #[test]
 fn text_eraser_keeps_untouched_lines_of_an_apple_pdfkit_highlight_at_80_percent() {
     let (_dir, path) = pdfkit(PDFKIT_80);
-    evidence(&path, "pdfkit-80-original.pdf");
     cut_twice_and_undo(&path, "pdfkit-80");
 }
 
@@ -344,6 +339,5 @@ fn text_eraser_keeps_untouched_lines_of_a_cove_highlight() {
     drop(document);
     let reread = MupdfEngine.open(&path).unwrap().annotations(0).unwrap();
     assert!(reread.iter().any(|a| a.id == ID && quads_of(a) == 2));
-    evidence(&path, "cove-original.pdf");
     cut_twice_and_undo(&path, "cove");
 }

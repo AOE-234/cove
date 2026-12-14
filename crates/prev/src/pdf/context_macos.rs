@@ -68,6 +68,7 @@ pub(super) fn secondary(button: iced::mouse::Button, modifiers: iced::keyboard::
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Command {
+    Ask,
     Image(ImageAction),
     Copy,
     CopyArea,
@@ -102,6 +103,7 @@ pub(super) enum Command {
 impl Command {
     fn label(self, text: &str) -> String {
         match self {
+            Self::Ask => "Ask Assistant…".into(),
             Self::Image(action) => action.label().into(),
             Self::Copy | Self::CopyArea => crate::fl!("menu-copy"),
             Self::CropSelection => crate::fl!("pdf-context-crop-selection"),
@@ -400,6 +402,7 @@ pub(super) fn show(surface: usize, entries: &[MenuEntry]) -> Option<MenuPick> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ImageAction {
+    CopyImage,
     Sharpen,
     More,
     Restore,
@@ -410,6 +413,7 @@ pub(super) enum ImageAction {
 impl ImageAction {
     pub(super) fn label(self) -> &'static str {
         match self {
+            Self::CopyImage => "Copy Image",
             Self::Sharpen => "Sharpen Image",
             Self::More => "Sharpen More",
             Self::Restore => "Restore Original Image",
@@ -421,14 +425,16 @@ impl ImageAction {
 
 #[derive(Clone, Copy)]
 pub(super) struct ImageMenu {
+    pub copy_only: bool,
     pub strength: Option<prev_pdf::sharpen::Strength>,
     pub multiple: bool,
 }
 impl ImageMenu {
     fn items(self) -> Vec<Entry> {
         use ImageAction::*;
-        let mut actions = Vec::new();
+        let mut actions = vec![CopyImage];
         match self.strength {
+            _ if self.copy_only => {}
             None => actions.push(Sharpen),
             Some(strength) => {
                 if strength == prev_pdf::sharpen::Strength::Normal {
@@ -447,25 +453,34 @@ impl ImageMenu {
             .collect()
     }
 
-    pub(super) fn choose(self, surface: usize) -> Option<ImageAction> {
-        let entries: Vec<_> = self
-            .items()
-            .into_iter()
-            .filter_map(|entry| {
-                let Entry::Item(command, _) = entry else {
-                    return None;
-                };
-                Some(MenuEntry::item(MenuPick::Page(command), command.label("")))
-            })
-            .collect();
+    pub(super) fn choose_split(
+        image: Option<Self>,
+        surface: usize,
+        ask: Option<String>,
+    ) -> Option<Command> {
+        let mut entries = Vec::new();
+        if let Some(image) = image {
+            for entry in image.items() {
+                if let Entry::Item(command, _) = entry {
+                    entries.push(MenuEntry::item(MenuPick::Page(command), command.label("")));
+                }
+            }
+        }
+        if let Some(label) = ask {
+            entries.push(MenuEntry::item(MenuPick::Page(Command::Ask), label));
+        }
+        if entries.is_empty() {
+            return None;
+        }
         match show(surface, &entries)? {
-            MenuPick::Page(Command::Image(action)) => Some(action),
+            MenuPick::Page(command) => Some(command),
             _ => None,
         }
     }
 }
 
 pub(super) struct PageMenuActions {
+    pub ask: Option<String>,
     pub image: Option<ImageMenu>,
     pub paste: bool,
     pub bookmarked: bool,
@@ -638,6 +653,34 @@ pub(super) fn thumbnail_entries(
     items
 }
 
+fn context_items(mut entries: Vec<Entry>, text: &str, actions: &PageMenuActions) -> Vec<MenuEntry> {
+    if actions.ask.is_some() {
+        let at = entries
+            .iter()
+            .position(|e| *e == Entry::Divider)
+            .unwrap_or(entries.len());
+        entries.insert(at, Entry::Item(Command::Ask, true));
+    }
+    if let Some(image) = actions.image {
+        entries.splice(0..0, image.items().into_iter().chain([Entry::Divider]));
+    }
+    entries
+        .into_iter()
+        .map(|entry| match entry {
+            Entry::Divider => MenuEntry::Divider,
+            Entry::Item(command, enabled) => MenuEntry::Item {
+                id: MenuPick::Page(command),
+                label: if command == Command::Ask {
+                    actions.ask.clone().unwrap_or_default()
+                } else {
+                    command.label(text)
+                },
+                enabled,
+            },
+        })
+        .collect()
+}
+
 /// Shows the page or focused-word context menu; Look Up anchors on `lookup_anchor`
 /// (the selected word's baseline in window coordinates) when available so the
 /// macOS Look Up popover stays directly on the word instead of drifting.
@@ -653,27 +696,14 @@ pub(super) fn choose(
     let view = window_view(surface)?;
     let window = view.window()?;
     let at = view.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
-    let (text, mut entries) = if word_only {
+    let (text, entries) = if word_only {
         word_entries(viewer, link, copy_link)
     } else {
         let (text, mut entries) = page_entries(viewer, link, copy_link);
         actions.insert(&mut entries);
         (text, entries)
     };
-    if let Some(image) = actions.image {
-        entries.splice(0..0, image.items().into_iter().chain([Entry::Divider]));
-    }
-    let entries: Vec<_> = entries
-        .into_iter()
-        .map(|entry| match entry {
-            Entry::Divider => MenuEntry::Divider,
-            Entry::Item(command, enabled) => MenuEntry::Item {
-                id: MenuPick::Page(command),
-                label: command.label(&text),
-                enabled,
-            },
-        })
-        .collect();
+    let entries = context_items(entries, &text, &actions);
     let MenuPick::Page(command) = show(surface, &entries)? else {
         return None;
     };
@@ -896,19 +926,72 @@ mod tests {
     }
 
     #[test]
+    fn ask_menu_labels_reach_native_page_selection_word_and_image_entries() {
+        let menu = PageMenuActions {
+            ask: Some("Ask Study Buddy…".into()),
+            image: Some(ImageMenu {
+                copy_only: false,
+                strength: Some(prev_pdf::sharpen::Strength::Normal),
+                multiple: false,
+            }),
+            paste: false,
+            bookmarked: false,
+            image_mode: false,
+            ocr_active: false,
+            has_native_text: false,
+            share: true,
+            print: true,
+        };
+        let mut page = entries(SelectedText::Empty, false, false, false, 1., false, false);
+        menu.insert(&mut page);
+        let selection = entries(SelectedText::Ready, false, false, false, 1., true, false);
+        let word = vec![
+            Item(Copy, true),
+            Item(LookUp, true),
+            Item(SearchWeb, true),
+            Divider,
+        ];
+        for raw in [page, selection, word] {
+            let items = context_items(raw, "tide", &menu);
+            let labels: Vec<_> = items
+                .iter()
+                .filter_map(|item| match item {
+                    MenuEntry::Item {
+                        id: MenuPick::Page(Ask | Image(_)),
+                        label,
+                        enabled: true,
+                    } => Some(label.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                labels,
+                [
+                    "Copy Image",
+                    "Sharpen More",
+                    "Restore Original Image",
+                    "Save Enhanced Copy…",
+                    "Ask Study Buddy…"
+                ]
+            );
+        }
+    }
+
+    #[test]
     fn sharpen_context_actions_match_the_selected_instance() {
         use ImageAction::*;
         use prev_pdf::sharpen::Strength;
-        let items = |strength, multiple| ImageMenu { strength, multiple }.items();
+        let items = |strength, multiple| ImageMenu { strength, multiple, copy_only: false }.items();
         let item = |a| Entry::Item(Command::Image(a), true);
-        assert_eq!(items(None, false), [item(Sharpen)]);
+        assert_eq!(ImageMenu { strength: None, multiple: false, copy_only: true }.items(), [item(CopyImage)]);
+        assert_eq!(items(None, false), [item(CopyImage), item(Sharpen)]);
         assert_eq!(
             items(Some(Strength::Normal), false),
-            [item(More), item(Restore), item(Save)]
+            [item(CopyImage), item(More), item(Restore), item(Save)]
         );
         assert_eq!(
             items(Some(Strength::Strong), true),
-            [item(Restore), item(Clear), item(Save)]
+            [item(CopyImage), item(Restore), item(Clear), item(Save)]
         );
     }
 
@@ -916,6 +999,7 @@ mod tests {
     fn cove_05_pkg_b_default_page_menu_groups_actions_with_live_availability() {
         let mut menu = entries(SelectedText::Ready, true, true, false, 1., true, false);
         PageMenuActions {
+            ask: None,
             image: None,
             paste: false,
             bookmarked: true,

@@ -208,7 +208,7 @@ fn ui_invariant_agent_switches_are_disabled_while_outside_control_is_off() {
     start.settle(vec![]);
     let reading = prev::fl!("settings-ask-reading");
     let row = label_bounds(&mut start, &reading).expect("the reading switch's label");
-    let before = start.prev.settings.ask_before.clone();
+    let before = start.prev.settings.ask_before;
     // The switch sits at the right end of its row, inside the 520-point card.
     let card_right = (start.size.width + 520.) / 2. - 24.;
     let switch = iced::Point::new(card_right - 20., row.center_y());

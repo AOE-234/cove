@@ -43,11 +43,7 @@ impl ImageWindow {
         opened: impl FnOnce(&[PathBuf]),
     ) -> (Task<Message>, Vec<PathBuf>) {
         let index = self.current;
-        let onto_markup = !to_panel
-            && !self.drops_on_sidebar(x)
-            && self.markup().is_some_and(|markup| {
-                markup.window.markup_bar_shown() && markup.window.is_over_pages(x, y)
-            });
+        let onto_markup = self.drop_on_markup(x, y, to_panel);
         match dropped {
             // With the markup bar open, one image file dropped on the
             // picture goes on the markup; otherwise images join the window.
@@ -93,6 +89,12 @@ impl ImageWindow {
     /// Whether a drop at `x` lands on the sidebar.
     pub fn drops_on_sidebar(&self, x: f32) -> bool {
         self.sidebar && self.order.len() > 1 && x <= self.sidebar_width.value
+    }
+
+    pub fn drop_on_markup(&self, x: f32, y: f32, to_panel: bool) -> bool {
+        !to_panel && !self.drops_on_sidebar(x) && self.markup().is_some_and(|markup| {
+            markup.window.markup_bar_shown() && markup.window.is_over_pages(x, y)
+        })
     }
 
     /// Whether pictures dropped at `x` must come as files, saved first if
@@ -216,6 +218,7 @@ impl Item {
             load: 0,
             metadata_revision: 0,
             known_revision: None,
+            save_failed: false,
             awaiting_restore: false,
             visited,
         }

@@ -554,7 +554,7 @@ fn ui_invariant_pdf_and_other_formats_share_rename_metrics() {
 }
 
 #[test]
-fn ui_invariant_blank_split_contrast() {
+fn ui_invariant_wish_224_blank_split_contrast() {
     use iced::widget::button::Status;
     use ui::{reading as bar, scheme::contrast_ratio};
     for (name, theme) in every_theme() {

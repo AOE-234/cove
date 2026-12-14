@@ -88,6 +88,9 @@ pub trait Engine: Send + Sync + 'static {
 /// An open document. Not `Send`: it lives on its document thread.
 pub trait Document {
     fn needs_password(&self) -> bool;
+    fn figure_access(&self) -> (bool, bool) {
+        (false, false)
+    }
     /// Returns whether the password was accepted.
     fn authenticate(&mut self, password: &str) -> bool;
     fn page_count(&self) -> Result<usize>;
@@ -138,7 +141,7 @@ pub trait Document {
     fn was_repaired(&self) -> bool;
     /// The document with its changes, written whole with only what it
     /// still uses, so no earlier copy of a changed or removed value (a
-    /// grade typed over, a deleted note) survives in the file.
+    /// grade typed over, a deleted note) survives in the file (wish 181).
     /// A signed document is appended to instead, keeping its signatures
     /// valid, unless pages were removed or something redacted.
     fn save(&mut self) -> Result<Vec<u8>>;
@@ -243,7 +246,7 @@ impl std::fmt::Debug for Lifted {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemovedPage {
     pub(crate) object: i32,
-    /// The form fields that went with it, in the order they
+    /// The form fields that went with it (wish 179), in the order they
     /// were taken off the form, to put back where they were.
     pub(crate) fields: Vec<DetachedField>,
     /// The page's own objects as they were, kept here only: a save leaves
@@ -254,7 +257,7 @@ pub struct RemovedPage {
 
 /// Objects written out as PDF text with their numbers (and a stream's
 /// bytes as stored), to put back after a save has left them out of the
-/// file: a removed page's, or those a save left out.
+/// file: a removed page's, or those a save left out (wish 181).
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct KeptObjects(pub(crate) std::sync::Arc<Vec<KeptObject>>);
 
@@ -329,6 +332,13 @@ impl Reduce {
 
 /// A parsed page, safe to share with render threads.
 pub trait PageDisplay: Send + Sync {
+    fn figure_pixels(
+        &self,
+        _image: crate::sharpen::ImageId,
+        _strength: Option<crate::sharpen::Strength>,
+    ) -> Result<Bitmap> {
+        Err(Error::Engine("This page has no extractable image.".into()))
+    }
     fn image_at(&self, _point: Point) -> Option<crate::sharpen::ImageId> {
         None
     }

@@ -313,6 +313,78 @@ fn context_words(chars: impl Iterator<Item = char>, limit: usize) -> Vec<char> {
     out
 }
 
+/// A selection index belongs to exactly one immutable page snapshot.
+/// The snapshot prevents in-place changes, including rotation and reading
+/// order normalization. Replacing it (also via Arc::make_mut) invalidates
+/// the index without changing TextLayout's public construction API.
+#[derive(Default)]
+pub struct SelectionCache {
+    page: Option<std::sync::Arc<TextLayout>>,
+    index: std::sync::OnceLock<SelectionIndex>,
+}
+
+struct SelectionIndex {
+    oriented: Vec<Option<OrientedLine>>,
+    blocks: Vec<VisualBlock>,
+    line_to_block: Vec<usize>,
+}
+
+impl SelectionCache {
+    pub fn select(
+        &mut self,
+        page: &std::sync::Arc<TextLayout>,
+        from: Point,
+        to: Point,
+    ) -> Option<Selection> {
+        if !self
+            .page
+            .as_ref()
+            .is_some_and(|old| std::sync::Arc::ptr_eq(old, page))
+        {
+            self.page = Some(page.clone());
+            self.index.take();
+        }
+        let index = self.index.get_or_init(|| page.selection_index(true));
+        page.select_indexed(index, from, to)
+    }
+}
+
+/// A page with common line axes can be searched by vertical extent.
+/// Mixed axes need the full projection test. Preserve source order for
+/// ties, including candidates whose center distances differ by <0.5 pt.
+struct VerticalIndex {
+    order: Vec<(f32, usize)>,
+    radius: f32,
+}
+
+impl VerticalIndex {
+    fn new(lines: &[Option<OrientedLine>]) -> Option<Self> {
+        let first = lines.iter().flatten().next()?;
+        let mut order = Vec::new();
+        let mut radius = 0_f32;
+        for (i, line) in lines.iter().enumerate() {
+            let Some(line) = line else { continue };
+            if first.u != line.u || first.d != line.d || !line.d_mid.is_finite() {
+                return None;
+            }
+            radius = radius.max(line.thickness);
+            order.push((line.d_mid, i));
+        }
+        order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        Some(Self { order, radius })
+    }
+
+    fn nearby(&self, center: f32, distance: f32) -> &[(f32, usize)] {
+        let lo = self
+            .order
+            .partition_point(|&(y, _)| y < center - distance - 1.);
+        let hi = self
+            .order
+            .partition_point(|&(y, _)| y <= center + distance + 1.);
+        &self.order[lo..hi]
+    }
+}
+
 impl TextLayout {
     pub fn is_empty(&self) -> bool {
         self.lines.iter().all(|line| line.chars.is_empty())
@@ -1002,6 +1074,17 @@ impl TextLayout {
         max_gap_ratio: f32,
         max_center_ratio: f32,
     ) -> Vec<VisualBlock> {
+        self.group_lines(oriented, max_gap_ratio, max_center_ratio, true)
+    }
+
+    fn group_lines(
+        &self,
+        oriented: &[Option<OrientedLine>],
+        max_gap_ratio: f32,
+        max_center_ratio: f32,
+        indexed: bool,
+    ) -> Vec<VisualBlock> {
+        let vertical = indexed.then(|| VerticalIndex::new(oriented)).flatten();
         let n = self.lines.len();
         let mut next: Vec<Option<(usize, f32, f32)>> = vec![None; n];
         let mut prev: Vec<Option<(usize, f32, f32)>> = vec![None; n];
@@ -1019,7 +1102,10 @@ impl TextLayout {
                                  n_d_max: f32,
                                  n_d_mid: f32,
                                  max_h: f32| {
-            for (c_idx, oc) in oriented.iter().enumerate() {
+            let row = vertical.as_ref().map(|v| v.nearby(n_d_mid, v.radius * 2.));
+            for pos in 0..row.map_or(n, |r| r.len()) {
+                let c_idx = row.map_or(pos, |r| r[pos].1);
+                let oc = &oriented[c_idx];
                 if c_idx == wide_idx || c_idx == narrow_idx {
                     continue;
                 }
@@ -1045,13 +1131,25 @@ impl TextLayout {
             false
         };
 
+        let mut candidates = Vec::new();
         for a_idx in 0..n {
             let Some(oa) = oriented[a_idx] else {
                 continue;
             };
             let a_w = (oa.u_max - oa.u_min).max(1.0);
             let a_u_mid = 0.5 * (oa.u_min + oa.u_max);
-            for b_idx in 0..n {
+            candidates.clear();
+            if let Some(v) = &vertical {
+                candidates.extend(
+                    v.nearby(oa.d_mid, max_center_ratio * v.radius)
+                        .iter()
+                        .map(|&(_, i)| i),
+                );
+                candidates.sort_unstable();
+            } else {
+                candidates.extend(0..n);
+            }
+            for &b_idx in &candidates {
                 if a_idx == b_idx {
                     continue;
                 }
@@ -1145,9 +1243,8 @@ impl TextLayout {
             blocks.push(self.make_visual_block(chain, oriented));
         }
         // Defensively collect any remaining lines (cannot happen for strict `d_mid`).
-        for idx in 0..n {
-            if !visited[idx] {
-                visited[idx] = true;
+        for (idx, seen) in visited.iter().enumerate() {
+            if !seen {
                 blocks.push(self.make_visual_block(vec![idx], oriented));
             }
         }
@@ -1378,11 +1475,12 @@ impl TextLayout {
     /// handling 2D diagrams, multi-line callout boxes, rotated/slanted labels,
     /// and standard prose alike.
     pub fn select(&self, from: Point, to: Point) -> Option<Selection> {
+        self.select_indexed(&self.selection_index(true), from, to)
+    }
+
+    fn selection_index(&self, indexed: bool) -> SelectionIndex {
         let oriented = self.oriented_lines();
-        let blocks = self.build_visual_blocks(&oriented, 1.15, 2.2);
-        if blocks.is_empty() {
-            return None;
-        }
+        let blocks = self.group_lines(&oriented, 1.15, 2.2, indexed);
         let mut line_to_block = vec![0usize; self.lines.len()];
         for (bi, block) in blocks.iter().enumerate() {
             for &li in &block.lines {
@@ -1390,21 +1488,37 @@ impl TextLayout {
             }
         }
 
-        let (a_line, a_direct) = match self.hit_line(from, &oriented) {
+        SelectionIndex {
+            oriented,
+            blocks,
+            line_to_block,
+        }
+    }
+
+    fn select_indexed(&self, index: &SelectionIndex, from: Point, to: Point) -> Option<Selection> {
+        let SelectionIndex {
+            oriented,
+            blocks,
+            line_to_block,
+        } = index;
+        if blocks.is_empty() {
+            return None;
+        }
+        let (a_line, a_direct) = match self.hit_line(from, oriented) {
             Some(hit) => hit,
             None => {
-                let bi = self.nearest_block_for_point(&blocks, &oriented, from)?;
-                let line = self.nearest_line_in_block(&blocks[bi], &oriented, from)?;
+                let bi = self.nearest_block_for_point(blocks, oriented, from)?;
+                let line = self.nearest_line_in_block(&blocks[bi], oriented, from)?;
                 (line, false)
             }
         };
         let a_block = line_to_block[a_line];
         let a_caret = self.caret_on_line(a_line, from);
 
-        let b_line = match self.hit_line(to, &oriented) {
+        let b_line = match self.hit_line(to, oriented) {
             Some((line, _)) => line,
             None => {
-                let nearest_bi = self.nearest_block_for_point(&blocks, &oriented, to)?;
+                let nearest_bi = self.nearest_block_for_point(blocks, oriented, to)?;
                 let ab = &blocks[a_block];
                 let (a_dist_sq, _, _) = ab.distance_to(from);
                 let anchor_near_block = a_direct || a_dist_sq <= (1.5 * ab.mean_thickness).powi(2);
@@ -1448,7 +1562,7 @@ impl TextLayout {
                         }
                     }
                 }
-                self.nearest_line_in_block(&blocks[chosen_bi], &oriented, to)?
+                self.nearest_line_in_block(&blocks[chosen_bi], oriented, to)?
             }
         };
         let b_block = line_to_block[b_line];
@@ -1593,23 +1707,24 @@ impl TextLayout {
                     } else {
                         len
                     };
-                    if li != start.line && li != end.line {
-                        if let Some(ol) = oriented[li] {
-                            let (lu0, lu1, ld0, ld1) = oa.project_line_extents(&self.lines[li], &ol);
-                            let h = oa.thickness.max(ol.thickness);
-                            let u_gap = if lu1 < lane_u_min {
-                                lane_u_min - lu1
-                            } else if lu0 > lane_u_max {
-                                lu0 - lane_u_max
-                            } else {
-                                0.0
-                            };
-                            let d_outside = blocks_share_lane
-                                && (ld1 < band_d_min - 1.5 * h || ld0 > band_d_max + 1.5 * h);
-                            if u_gap > 1.5 * h || d_outside {
-                                excluded_any = true;
-                                continue;
-                            }
+                    if li != start.line
+                        && li != end.line
+                        && let Some(ol) = oriented[li]
+                    {
+                        let (lu0, lu1, ld0, ld1) = oa.project_line_extents(&self.lines[li], &ol);
+                        let h = oa.thickness.max(ol.thickness);
+                        let u_gap = if lu1 < lane_u_min {
+                            lane_u_min - lu1
+                        } else if lu0 > lane_u_max {
+                            lu0 - lane_u_max
+                        } else {
+                            0.0
+                        };
+                        let d_outside = blocks_share_lane
+                            && (ld1 < band_d_min - 1.5 * h || ld0 > band_d_max + 1.5 * h);
+                        if u_gap > 1.5 * h || d_outside {
+                            excluded_any = true;
+                            continue;
                         }
                     }
                     segments.push(LineRange {
@@ -1639,8 +1754,14 @@ impl TextLayout {
                 ));
             let mut excluded_any = false;
             let mut segments = Vec::with_capacity(end.line - start.line + 1);
-            for li in start.line..=end.line {
-                let len = self.lines[li].chars.len();
+            for (li, line) in self
+                .lines
+                .iter()
+                .enumerate()
+                .take(end.line + 1)
+                .skip(start.line)
+            {
+                let len = line.chars.len();
                 let s = if li == start.line {
                     start.offset.min(len)
                 } else {
@@ -1652,7 +1773,7 @@ impl TextLayout {
                     len
                 };
                 if li != start.line && li != end.line {
-                    let b = self.lines[li].bounds;
+                    let b = line.bounds;
                     let overlaps = b.x1 >= corridor.x0
                         && b.x0 <= corridor.x1
                         && b.y1 >= corridor.y0
@@ -2393,7 +2514,7 @@ mod tests {
 
     #[test]
     fn tightly_set_lines_stay_whole_lines() {
-        // A tightly spaced slide sets these lines 7–8 pt apart in
+        // A slide in the reader's lecture deck sets these lines 7–8 pt apart in
         // boxes 11 pt tall. Shuffled together they read "…cium STIM…" and
         // Find marked a stray "mM" there.
         let mut text = TextLayout {
@@ -2577,7 +2698,7 @@ mod tests {
 
     #[test]
     fn diagram_vertical_drift_and_rotated_axis_do_not_hijack_label_selection() {
-        // Drifting 1-2 pt above or below a diagram label must never
+        // Wish #214: drifting 1-2 pt above or below a diagram label must never
         // snap horizontally across the figure to a distant label or a vertical
         // axis label spanning the same y band.
         let vert_chars: Vec<TextChar> = "Concentration"
@@ -2624,7 +2745,7 @@ mod tests {
 
     #[test]
     fn diagram_whitespace_overshoot_stays_on_anchor_label_until_entering_neighbor() {
-        // Overshooting slightly into the empty gap between "Glucose"
+        // Wish #214: overshooting slightly into the empty gap between "Glucose"
         // and "ATP" must stay cleanly on "Glucose" rather than jumping to "ATP"
         // and sweeping across unrelated labels stored between them in stream order.
         let text = TextLayout {
@@ -2673,7 +2794,7 @@ mod tests {
 
     #[test]
     fn diagram_interleaved_callout_boxes_stay_contiguous_and_never_flicker_in_line_gaps() {
-        // Two side-by-side multi-line callout boxes emitted row-by-row
+        // Wish #214: two side-by-side multi-line callout boxes emitted row-by-row
         // with staggered right-box y coordinates.
         let mut text = TextLayout {
             lines: vec![
@@ -2709,7 +2830,7 @@ mod tests {
 
     #[test]
     fn diagram_vertical_branch_excludes_off_column_branch_and_slanted_label_uses_oriented_quad() {
-        // Dragging down a left pathway branch (boxes separated by arrows)
+        // Wish #214: dragging down a left pathway branch (boxes separated by arrows)
         // excludes an interleaved right pathway branch far to the right.
         let pathway = TextLayout {
             lines: vec![
@@ -2784,6 +2905,91 @@ mod tests {
             thickness < 15.0,
             "slanted highlight quad should follow the diagonal thickness (~8.5 pt), got {thickness}"
         );
+    }
+
+    #[test]
+    fn property_p8_cached_drag_ranges_match_exhaustive_geometry() {
+        use std::sync::Arc;
+        let mut rng = crate::random::Rng::new(0xc06e_0008);
+        let mut cache = SelectionCache::default();
+        for _ in 0..5 {
+            let mut lines = Vec::new();
+            for row in 0..20 {
+                for x in [20., 310.] {
+                    lines.push(line_at(
+                        "mixed fonts and widths",
+                        x + rng.usize(25) as f32,
+                        15. + row as f32 * 28. + rng.usize(5) as f32,
+                        4. + rng.usize(7) as f32,
+                        8. + rng.usize(13) as f32,
+                    ));
+                }
+            }
+            let mut page = Arc::new(TextLayout { lines });
+            for turn in 0..4 {
+                let brute = page.selection_index(false);
+                for drag in 0..50 {
+                    let mut point =
+                        || Point::new(rng.usize(1200) as f32 / 2., rng.usize(1200) as f32 / 2.);
+                    let (from, to) = (point(), point());
+                    assert_eq!(
+                        cache.select(&page, from, to),
+                        page.select_indexed(&brute, from, to),
+                        "turn {turn} drag {drag}: {from:?} to {to:?}"
+                    );
+                }
+                Arc::make_mut(&mut page).turn(
+                    Size {
+                        width: 600.,
+                        height: 600.,
+                    },
+                    1,
+                );
+                Arc::make_mut(&mut page).normalize_reading_order();
+            }
+        }
+    }
+
+    #[test]
+    fn indexed_selection_matches_exhaustive_columns_tables_and_rotation() {
+        use std::sync::Arc;
+        let mut cache = SelectionCache::default();
+        for columns in [2, 4] {
+            let mut page = Arc::new(TextLayout {
+                lines: (0..12)
+                    .flat_map(|row| {
+                        (0..columns).map(move |col| {
+                            line_at(
+                                "cell text",
+                                20. + 120. * col as f32,
+                                15. + 17. * row as f32,
+                                6.,
+                                12.,
+                            )
+                        })
+                    })
+                    .collect(),
+            });
+            for _ in 0..4 {
+                let reference = page.selection_index(false);
+                for a in page.lines.iter().step_by(3) {
+                    for b in page.lines.iter().step_by(5) {
+                        let from = a.bounds.center();
+                        let to = b.bounds.center();
+                        let expected = page.select_indexed(&reference, from, to);
+                        assert_eq!(cache.select(&page, from, to), expected);
+                    }
+                }
+                Arc::make_mut(&mut page).turn(
+                    Size {
+                        width: 600.,
+                        height: 600.,
+                    },
+                    1,
+                );
+                Arc::make_mut(&mut page).normalize_reading_order();
+            }
+        }
     }
 
     #[test]

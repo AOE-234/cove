@@ -179,10 +179,10 @@ fn tooltip_closes_on_press_until_the_pointer_leaves() {
         tip.0
     };
     let moved = |position| Event::Mouse(mouse::Event::CursorMoved { position });
-    let redraw = || Event::Window(window::Event::RedrawRequested(Instant::now()));
+    let redraw_after =
+        |ms| Event::Window(window::Event::RedrawRequested(Instant::now() + Duration::from_millis(ms)));
     assert!(!run(&mut view, moved(inside), inside));
-    std::thread::sleep(Duration::from_millis(500));
-    assert!(run(&mut view, redraw(), inside));
+    assert!(run(&mut view, redraw_after(500), inside));
     assert!(!run(
         &mut view,
         Event::Mouse(mouse::Event::ButtonPressed(Button::Left)),
@@ -193,10 +193,8 @@ fn tooltip_closes_on_press_until_the_pointer_leaves() {
         Event::Mouse(mouse::Event::ButtonReleased(Button::Left)),
         inside
     ));
-    std::thread::sleep(Duration::from_secs(1));
-    assert!(!run(&mut view, redraw(), inside));
+    assert!(!run(&mut view, redraw_after(1500), inside));
     assert!(!run(&mut view, moved(outside), outside));
     assert!(!run(&mut view, moved(inside), inside));
-    std::thread::sleep(Duration::from_millis(500));
-    assert!(run(&mut view, redraw(), inside));
+    assert!(run(&mut view, redraw_after(2000), inside));
 }

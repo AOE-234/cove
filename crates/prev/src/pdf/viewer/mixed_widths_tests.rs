@@ -1,5 +1,9 @@
-//! Rare wide pages used to force a horizontal scroll bar on portrait pages that
-//! fit the pane. Exercise both widths in the same PDF.
+//! Wish 155, The reader with a long textbook open at page 3970:
+//! "so even if the pdf is fully zoomed out why do i still have a sideways
+//! scroll bar? ... if it does then it follows the cursor when it should
+//! still becentered". The book has 6,129 pages 612 points wide and 4 that
+//! are 960 wide. The pages' width used to be the widest page's, so a
+//! portrait page that fitted was laid out as if it did not.
 //!
 //! Done when: zoomed so the portrait pages fit, there is no sideways scroll
 //! bar, the page is centred between the sidebar and the scroll bar, zoom
@@ -17,7 +21,8 @@ const WIDE: Size = Size::new(960.0, 792.0);
 /// Where the wide pages are, as in the book: a few, far apart.
 const WIDE_PAGES: [usize; 2] = [5, 12];
 const PAGES: usize = 18;
-/// The reading pane excludes the 232 point sidebar and the top bar.
+/// The reader's reading pane: his 1512 point screen less the 232 point sidebar,
+/// under the top bar.
 const PANE: Size = Size::new(1512.0 - 232.0, 860.0);
 
 fn mixed_pdf() -> (tempfile::TempDir, PdfViewer) {
@@ -55,7 +60,7 @@ fn mixed_pdf() -> (tempfile::TempDir, PdfViewer) {
 }
 
 /// The width pages centre in and fit: the pane less the side margins and
-/// the scroll bar's resting track.
+/// the scroll bar's resting track (wish 154).
 fn reading_width() -> f32 {
     layout::Placement::Reading.reading_width(PANE.width)
 }
@@ -227,7 +232,7 @@ fn a_report_queued_before_the_recentring_move_keeps_the_view_moved() {
     assert_eq!(viewer.view.x, moved);
 }
 
-/// In a mixed book: pinching with the pointer off to the right
+/// Wish 152 in a mixed book: pinching with the pointer off to the right
 /// while only portrait pages show keeps them centred until they fill the
 /// space themselves, however wide the wide pages elsewhere are.
 #[test]
@@ -353,8 +358,11 @@ fn go_to(viewer: &mut PdfViewer, page: usize) {
     assert_eq!(viewer.current, page);
 }
 
-/// Fit Width uses the visible page. Scrolling to a page of another width must keep
-/// the zoom unchanged.
+/// Wish 156, the reader: "for wide pages shouldnt fit to width button fit to
+/// width lol does it not do that?". Done when: on a wide page, Fit Width
+/// fits the whole wide page between the sidebar and the scroll bar with no
+/// sideways bar; on a normal page it fits the normal page; and scrolling
+/// afterwards never changes the zoom by itself.
 #[test]
 fn fit_width_fits_the_page_in_view_and_scrolling_keeps_the_zoom() {
     let (_dir, mut viewer) = mixed_pdf();

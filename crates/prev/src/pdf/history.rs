@@ -128,6 +128,7 @@ impl PageChange {
 pub enum Step {
     Annotation(usize, Box<Edit>),
     Pages(PageEdit),
+    Figures(prev_pdf::sharpen::Enhancements),
 }
 
 #[derive(Debug, Clone)]
@@ -158,12 +159,17 @@ pub enum Change {
         after: String,
     },
     Pages(PageChange),
+    Figures {
+        before: prev_pdf::sharpen::Enhancements,
+        after: prev_pdf::sharpen::Enhancements,
+    },
 }
 
 impl Change {
     /// The step that makes this change (again).
     fn redo_step(&mut self) -> Step {
         match self {
+            Change::Figures { after, .. } => Step::Figures(after.clone()),
             Change::Pages(change) => Step::Pages(change.forward()),
             Change::Removed { page, id, removed } => {
                 // Give each removal its own slot, even when several history
@@ -182,6 +188,7 @@ impl Change {
 
     pub fn backward_step(&self) -> Option<Step> {
         match self {
+            Change::Figures { before, .. } => Some(Step::Figures(before.clone())),
             Change::Pages(change) => change.backward().map(Step::Pages),
             Change::Added { page, .. }
             | Change::Removed { page, .. }
@@ -213,7 +220,9 @@ impl Change {
                 id: *id,
                 value: after.clone(),
             },
-            Change::Pages(_) | Change::Removed { .. } => unreachable!("handled in redo_step"),
+            Change::Figures { .. } | Change::Pages(_) | Change::Removed { .. } => {
+                unreachable!("handled in redo_step")
+            }
         }
     }
 
@@ -231,7 +240,9 @@ impl Change {
                 id: *id,
                 value: before.clone(),
             },
-            Change::Pages(_) => unreachable!("page changes have page edits"),
+            Change::Figures { .. } | Change::Pages(_) => {
+                unreachable!("page changes have page edits")
+            }
         }
     }
 
@@ -243,11 +254,17 @@ impl Change {
     }
 }
 
+/// History belongs to the open document. Separate views must undo the
+/// last real change, even when that change was made in a different tab.
+#[derive(Debug, Default, Clone)]
+pub struct History(std::rc::Rc<std::cell::RefCell<Changes>>);
+
 #[derive(Debug, Default)]
-pub struct History {
+struct Changes {
     done: Vec<(Entry, Change)>,
     undone: Vec<(Entry, Change)>,
     next: u64,
+    last_edit: u64,
     group: Option<u64>,
 }
 
@@ -260,28 +277,72 @@ pub struct Entry {
     group: Option<u64>,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum Replay {
+    Undo,
+    Redo,
+}
+
 impl History {
-    pub fn record(&mut self, change: Change) -> Entry {
-        let entry = Entry {
-            number: self.next,
-            group: self.group,
+    pub(in crate::pdf) fn shared(&self) -> bool {
+        std::rc::Rc::strong_count(&self.0) > 1
+    }
+
+    /// One ordering for replies to edits made by any of the views.
+    pub(in crate::pdf) fn next_edit(&self) -> u64 {
+        self.0.borrow().last_edit + 1
+    }
+
+    pub(in crate::pdf) fn number_edit(&self) -> u64 {
+        let mut log = self.0.borrow_mut();
+        log.last_edit += 1;
+        log.last_edit
+    }
+
+    /// Rewind only the failed step. Grouped edits can answer out of order,
+    /// and a later command may already have moved or cleared this entry.
+    pub fn failed(&mut self, entry: Entry, replay: Option<Replay>) {
+        let Some(replay) = replay else {
+            return self.discard(entry);
         };
-        self.next += 1;
-        self.done.push((entry, change));
-        self.undone.clear();
+        let mut log = self.0.borrow_mut();
+        let Changes { done, undone, .. } = &mut *log;
+        let (from, to) = match replay {
+            Replay::Undo => (undone, done),
+            Replay::Redo => (done, undone),
+        };
+        if let Some(index) = from.iter().position(|(found, _)| *found == entry) {
+            let at = to.partition_point(|(found, _)| match replay {
+                Replay::Undo => found.number < entry.number,
+                _ => found.number > entry.number,
+            });
+            to.insert(at, from.remove(index));
+        }
+    }
+
+    pub fn record(&mut self, change: Change) -> Entry {
+        let mut log = self.0.borrow_mut();
+        let entry = Entry {
+            number: log.next,
+            group: log.group,
+        };
+        log.next += 1;
+        log.done.push((entry, change));
+        log.undone.clear();
         entry
     }
 
     pub fn begin_group(&mut self) {
-        self.group = Some(self.next);
+        let mut log = self.0.borrow_mut();
+        log.group = Some(log.next);
     }
 
     pub fn resume_group(&mut self, group: u64) {
-        self.group = Some(group);
+        self.0.borrow_mut().group = Some(group);
     }
 
     pub fn end_group(&mut self) {
-        self.group = None;
+        self.0.borrow_mut().group = None;
     }
 
     pub fn undo_action(&mut self) -> Vec<(Step, Entry)> {
@@ -291,6 +352,8 @@ impl History {
         let mut steps = vec![first];
         if let Some(group) = steps[0].1.group {
             while self
+                .0
+                .borrow()
                 .done
                 .last()
                 .is_some_and(|(entry, _)| entry.group == Some(group))
@@ -309,6 +372,8 @@ impl History {
         let mut steps = vec![first];
         if let Some(group) = steps[0].1.group {
             while self
+                .0
+                .borrow()
                 .undone
                 .last()
                 .is_some_and(|(entry, _)| entry.group == Some(group))
@@ -321,9 +386,10 @@ impl History {
     }
 
     pub fn retains_note(&self, id: &str) -> bool {
-        self.done
+        let log = self.0.borrow();
+        log.done
             .iter()
-            .chain(&self.undone)
+            .chain(&log.undone)
             .any(|(_, change)| match change {
                 Change::Removed { id: removed, .. } => removed == id,
                 Change::Added { annotation, .. } => annotation.id == id,
@@ -331,34 +397,42 @@ impl History {
             })
     }
 
+    pub fn is_done(&self, entry: Entry) -> bool {
+        self.0.borrow().done.iter().any(|(id, _)| *id == entry)
+    }
+
     pub fn can_undo(&self) -> bool {
-        !self.done.is_empty()
+        !self.0.borrow().done.is_empty()
     }
 
     pub fn recorded(&self) -> u64 {
-        self.next
+        self.0.borrow().next
     }
 
     pub fn can_redo(&self) -> bool {
-        !self.undone.is_empty()
+        !self.0.borrow().undone.is_empty()
     }
 
     /// The step to send to undo the last change, and the change. A page
     /// change still waiting for the document thread cannot be undone yet.
     pub fn undo(&mut self) -> Option<(Step, Entry)> {
-        let step = self.done.last()?.1.backward_step()?;
-        let (entry, change) = self.done.pop()?;
-        self.undone.push((entry, change));
+        let mut log = self.0.borrow_mut();
+        let step = log.done.last()?.1.backward_step()?;
+        let (entry, change) = log.done.pop()?;
+        log.undone.push((entry, change));
         Some((step, entry))
     }
 
     pub fn redo(&mut self) -> Option<(Step, Entry)> {
-        let (entry, mut change) = self.undone.pop()?;
+        let mut log = self.0.borrow_mut();
+        let (entry, mut change) = log.undone.pop()?;
         let step = change.redo_step();
-        self.done.push((entry, change));
+        log.done.push((entry, change));
         Some((step, entry))
     }
+}
 
+impl Changes {
     fn change(&mut self, entry: Entry) -> Option<&mut Change> {
         self.done
             .iter_mut()
@@ -366,29 +440,33 @@ impl History {
             .find(|(found, _)| *found == entry)
             .map(|(_, change)| change)
     }
+}
 
+impl History {
     /// Stores what a page edit answered on its change.
     pub fn page_outcome(&mut self, entry: Entry, outcome: &PageOutcome) {
-        if let Some(Change::Pages(change)) = self.change(entry) {
+        if let Some(Change::Pages(change)) = self.0.borrow_mut().change(entry) {
             change.set_outcome(outcome);
         }
     }
 
     /// Drops a change whose edit failed.
     pub fn discard(&mut self, entry: Entry) {
-        self.done.retain(|(found, _)| *found != entry);
-        self.undone.retain(|(found, _)| *found != entry);
+        let mut log = self.0.borrow_mut();
+        log.done.retain(|(found, _)| *found != entry);
+        log.undone.retain(|(found, _)| *found != entry);
     }
 
     /// Forgets everything, after a change that cannot be undone.
     pub fn clear(&mut self) {
-        self.done.clear();
-        self.undone.clear();
+        let mut log = self.0.borrow_mut();
+        log.done.clear();
+        log.undone.clear();
     }
 
     /// Stores a removal token on its change.
     pub fn removed(&mut self, entry: Entry, token: Removed) {
-        if let Some(change) = self.change(entry) {
+        if let Some(change) = self.0.borrow_mut().change(entry) {
             change.set_removed(token);
         }
     }
@@ -440,6 +518,25 @@ mod tests {
         assert!(history.can_redo());
         history.record(field("two"));
         assert!(!history.can_redo());
+    }
+
+    #[test]
+    fn failed_undo_and_redo_leave_the_same_step_available_to_retry() {
+        let mut history = History::default();
+        let entry = history.record(Change::Field {
+            page: 0,
+            id: 7,
+            before: "B".into(),
+            after: "A".into(),
+        });
+        history.undo().unwrap();
+        history.failed(entry, Some(Replay::Undo));
+        assert!(!history.can_redo());
+        assert_eq!(history.undo().unwrap().1, entry);
+        history.redo().unwrap();
+        history.failed(entry, Some(Replay::Redo));
+        assert!(!history.can_undo());
+        assert_eq!(history.redo().unwrap().1, entry);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! The `File → Combine Files…` sheet: lets readers add PDFs and images, reorder
+//! The `File → Combine Files…` sheet: lets the reader add PDFs and images, reorder
 //! them (`↑`/`↓`), inspect page counts and file sizes, and save them into a
 //! brand-new validated PDF without ever modifying or overwriting any source.
 
@@ -46,17 +46,9 @@ pub struct CombineDialog {
     pub pending_save: Option<PathBuf>,
     /// Temporary files materialized from raw `application/pdf` drops without a
     /// file URL, cleaned up when this dialog closes or drops.
-    pub temp_files: Vec<PathBuf>,
+    pub temp_files: Vec<tempfile::TempPath>,
     pub drag_hover: bool,
     pub error: Option<String>,
-}
-
-impl Drop for CombineDialog {
-    fn drop(&mut self) {
-        for path in self.temp_files.drain(..) {
-            let _ = std::fs::remove_file(path);
-        }
-    }
 }
 
 impl CombineDialog {
@@ -64,7 +56,7 @@ impl CombineDialog {
         self.saving || self.pending_save.is_some()
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub fn pending_probes_count(&self) -> usize {
         self.pending_probe_slots.len()
     }
@@ -338,18 +330,29 @@ impl Prev {
                         return Task::none();
                     }
                     let seq = dialog.temp_files.len() + 1;
-                    let pid = std::process::id();
-                    let name = if seq == 1 {
-                        format!("cove-combine-{pid}-{id}-Dropped PDF.pdf")
+                    let suffix = if seq == 1 {
+                        "-Dropped PDF.pdf".to_owned()
                     } else {
-                        format!("cove-combine-{pid}-{id}-Dropped PDF {seq}.pdf")
+                        format!("-Dropped PDF {seq}.pdf")
                     };
-                    let path = std::env::temp_dir().join(name);
-                    if let Err(err) = std::fs::write(&path, &bytes) {
-                        dialog.error = Some(format!("Could not read dropped PDF: {err}"));
-                        return Task::none();
-                    }
-                    dialog.temp_files.push(path.clone());
+                    use std::io::Write;
+                    let temp = tempfile::Builder::new()
+                        .prefix("cove-combine-")
+                        .suffix(&suffix)
+                        .tempfile()
+                        .and_then(|mut file| {
+                            file.write_all(&bytes)?;
+                            Ok(file.into_temp_path())
+                        });
+                    let temp = match temp {
+                        Ok(temp) => temp,
+                        Err(err) => {
+                            dialog.error = Some(format!("Could not read dropped PDF: {err}"));
+                            return Task::none();
+                        }
+                    };
+                    let path = temp.to_path_buf();
+                    dialog.temp_files.push(temp);
                     dialog.error = None;
                     path
                 };

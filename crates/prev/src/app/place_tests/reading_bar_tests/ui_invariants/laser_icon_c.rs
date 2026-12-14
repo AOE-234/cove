@@ -1,4 +1,4 @@
-//! Keep the Laser icon dimensions stable.
+//! Wish #153 pin: The reader looked at four Laser pictures and said "c for sure".
 //! Option C is a slim pointer pen at the lower left shining a short beam onto
 //! a small dot. This fixes its drawn size and line weight so a later change
 //! cannot quietly redraw it.
@@ -35,7 +35,7 @@ fn row_ink(mask: &[u8], row: usize) -> f32 {
 }
 
 #[test]
-fn ui_invariant_laser_icon_keeps_its_geometry() {
+fn ui_invariant_laser_icon_is_option_c_as_chosen() {
     let (bar, tile) = ui::reading::laser_pin_masks();
     // PDF (Windowed) bar: trimmed to its drawn width, 37 × 37 px of ink
     // at 2×, on the bar's usual 70 px tall mask.

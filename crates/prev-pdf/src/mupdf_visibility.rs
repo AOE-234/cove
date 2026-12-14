@@ -5,7 +5,7 @@
 //! own white background over it; other makers leave text outside the area
 //! they show, draw it fully transparent, or draw it in the colour of what
 //! lies under it. MuPDF's text extraction keeps all of it, so Find used to
-//! highlight words in blank space.
+//! highlight words in blank space (wish 185).
 //!
 //! [`Visibility::of`] replays the page's drawing once and notes, for every
 //! letter drawn, what happened to it: painted over later by solid page
@@ -823,7 +823,9 @@ impl Visibility {
             (bounds.x1 / CELL).floor() as i32,
             (bounds.y1 / CELL).floor() as i32,
         );
-        if (x1 - x0 + 1) * (y1 - y0 + 1) > 4_096 {
+        let width = i64::from(x1) - i64::from(x0) + 1;
+        let height = i64::from(y1) - i64::from(y0) + 1;
+        if width.saturating_mul(height) > 4_096 {
             return Vec::new();
         }
         for cx in x0..=x1 {
@@ -881,16 +883,6 @@ impl Visibility {
         self.why_hidden(glyph, quad).is_some()
     }
 
-    /// For checking by hand: why the letter at `origin` is hidden.
-    #[cfg(test)]
-    pub(crate) fn reason(&self, origin: mupdf::Point, quad: &mupdf::Quad) -> Option<&'static str> {
-        let key = origin_key((origin.x, origin.y));
-        self.by_origin
-            .get(&key)?
-            .iter()
-            .find_map(|&index| self.why_hidden(&self.glyphs[index], quad))
-    }
-
     fn why_hidden(&self, glyph: &Glyph, quad: &mupdf::Quad) -> Option<&'static str> {
         if glyph.in_mask {
             return Some("mask");
@@ -944,7 +936,7 @@ impl Visibility {
         {
             return None;
         }
-        let hidden = match touching.iter().filter(|paint| paint.seq < glyph.seq).last() {
+        let hidden = match touching.iter().rfind(|paint| paint.seq < glyph.seq) {
             Some(paint) => fills(paint, &core, Some(rgb)),
             None => self.on_paper && same_colour(rgb, [1.0, 1.0, 1.0]),
         };
@@ -970,4 +962,27 @@ impl Glyph {
 
 fn same_colour(a: [f32; 3], b: [f32; 3]) -> bool {
     a.iter().zip(b).all(|(a, b)| (a - b).abs() <= SAME_COLOUR)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extreme_glyph_bounds_do_not_overflow_or_walk_the_entire_grid() {
+        let visibility = Visibility {
+            glyphs: vec![],
+            by_origin: HashMap::new(),
+            paints: vec![],
+            cells: HashMap::new(),
+            on_paper: true,
+            blank_runs: Default::default(),
+        };
+        let n = f32::MAX;
+        assert!(
+            visibility
+                .touching(&[(-n, -n), (n, -n), (n, n), (-n, n)], 0)
+                .is_empty()
+        );
+    }
 }

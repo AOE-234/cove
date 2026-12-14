@@ -81,7 +81,7 @@ pub fn cta_ink(theme: &Theme) -> Color {
 pub fn selection_fill(theme: &Theme) -> Color {
     crate::ui::Scheme::of(theme).selection
 }
-/// Find's mark behind text in Markdown: warm sunlit honey for every
+/// Find's mark behind text in Markdown (wish 213): warm sunlit honey for every
 /// match and Cove coral-peach for the current one, matching Cove's warm palette
 /// while staying strong enough to spot at a glance in light and dark.
 pub fn search_match(theme: &Theme, current: bool) -> Color {
@@ -100,7 +100,7 @@ pub fn search_match_ring(theme: &Theme) -> Color {
     tone(theme, 0xb83a1d, 0xff8c69)
 }
 
-/// How Find marks matches on a PDF page. The marks lie over the
+/// How Find marks matches on a PDF page (wish 213). The marks lie over the
 /// page picture, so they are see-through tints that read on white, warm or
 /// dark pages and leave the words legible: warm sunlit honey for every match,
 /// and for the current one vibrant Cove coral with a crisp terracotta ring
@@ -117,7 +117,7 @@ pub mod find_marks {
     pub const CURRENT: Color = Color::from_rgba(224.0 / 255.0, 79.0 / 255.0, 46.0 / 255.0, 0.46);
     /// Its ring: deep Cove terracotta (#B83A1D) at 95%, 1.5 pixels wide,
     /// drawn outside the matched glyph box so it never cuts into the letters
-    /// themselves, at least 3:1 against both white and black pages.
+    /// themselves (wish #213), at least 3:1 against both white and black pages.
     pub const RING: Color = Color::from_rgba(184.0 / 255.0, 58.0 / 255.0, 29.0 / 255.0, 0.95);
     pub const RING_WIDTH: f32 = 1.5;
     /// Its glow: Cove coral at 38%, blurred 10 pixels.
@@ -130,7 +130,7 @@ pub mod find_marks {
 
     /// The mark around a line of matched text `line` (screen pixels): a tiny
     /// half-pixel horizontal cushion so the box never cuts into its own
-    /// letters while staying clear of neighboring letters, flush
+    /// letters while staying clear of neighboring letters (wish #213), flush
     /// vertically, with gently rounded corners.
     pub fn mark(line: Rectangle) -> (Rectangle, f32) {
         let pad_x = (line.width * 0.04).clamp(0.25, 0.75);
@@ -147,7 +147,7 @@ pub mod find_marks {
     /// The settled bounds and corner radius for the current match's outer
     /// ring: sits outside `bounds` by `RING_WIDTH` (plus any focus-in reach)
     /// so the inward-drawn border frames the matched word without ever
-    /// cutting into its letters.
+    /// cutting into its letters (wish #213).
     pub fn ring_bounds(bounds: Rectangle, radius: f32, reach: f32) -> (Rectangle, f32) {
         let outset = RING_WIDTH + reach;
         (bounds.expand(outset), radius + outset)
@@ -191,7 +191,7 @@ pub fn search_focus_ring(theme: &Theme) -> Color {
         ..if s.dark { s.primary } else { s.filled }
     }
 }
-pub fn search_input_style(theme: &iced::Theme, status: text_input::Status) -> text_input::Style {
+pub fn search_input_style(theme: &iced::Theme, _status: text_input::Status) -> text_input::Style {
     let dark = theme.extended_palette().is_dark;
     text_input::Style {
         background: Color::TRANSPARENT.into(),
@@ -200,7 +200,6 @@ pub fn search_input_style(theme: &iced::Theme, status: text_input::Status) -> te
         placeholder: field_hint(theme),
         value: title(theme),
         selection: accent(theme).scale_alpha(if dark { 0.36 } else { 0.27 }),
-        ..text_input::default(theme, status)
     }
 }
 /// The hairline under the bar once the page is scrolled beneath it:
@@ -375,39 +374,41 @@ fn outline_extents(s: &str, px: f32, font: iced::Font) -> Option<OutlineExtents>
         shaping: layout_text::Shaping::Advanced,
         wrapping: layout_text::Wrapping::None,
     });
-    let mut swash = cosmic_text::SwashCache::new();
-    let mut system = font_system().write().expect("Write font system");
-    let (mut left, mut right, mut top) = (f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
-    let mut baseline = None;
-    for run in paragraph.buffer().layout_runs() {
-        baseline.get_or_insert(run.line_y);
-        for glyph in run.glyphs {
-            let key = glyph.physical((0., 0.), 1.).cache_key;
-            let origin = glyph.x + glyph.x_offset;
-            for command in swash
-                .get_outline_commands(system.raw(), key)
-                .unwrap_or_default()
-            {
-                use cosmic_text::Command;
-                let points = match *command {
-                    Command::MoveTo(p) | Command::LineTo(p) => vec![p],
-                    Command::QuadTo(a, b) => vec![a, b],
-                    Command::CurveTo(a, b, c) => vec![a, b, c],
-                    Command::Close => vec![],
-                };
-                for p in points {
-                    left = left.min(origin + p.x);
-                    right = right.max(origin + p.x);
-                    top = top.max(p.y);
+    thread_local! { static SWASH: std::cell::RefCell<cosmic_text::SwashCache> = std::cell::RefCell::new(cosmic_text::SwashCache::new()); }
+    SWASH.with_borrow_mut(|swash| {
+        let mut system = font_system().write().expect("Write font system");
+        let (mut left, mut right, mut top) = (f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+        let mut baseline = None;
+        for run in paragraph.buffer().layout_runs() {
+            baseline.get_or_insert(run.line_y);
+            for glyph in run.glyphs {
+                let key = glyph.physical((0., 0.), 1.).cache_key;
+                let origin = glyph.x + glyph.x_offset;
+                for command in swash
+                    .get_outline_commands(system.raw(), key)
+                    .unwrap_or_default()
+                {
+                    use cosmic_text::Command;
+                    let points = match *command {
+                        Command::MoveTo(p) | Command::LineTo(p) => vec![p],
+                        Command::QuadTo(a, b) => vec![a, b],
+                        Command::CurveTo(a, b, c) => vec![a, b, c],
+                        Command::Close => vec![],
+                    };
+                    for p in points {
+                        left = left.min(origin + p.x);
+                        right = right.max(origin + p.x);
+                        top = top.max(p.y);
+                    }
                 }
             }
         }
-    }
-    (left <= right).then_some(OutlineExtents {
-        left,
-        right,
-        top,
-        baseline: baseline?,
+        (left <= right).then_some(OutlineExtents {
+            left,
+            right,
+            top,
+            baseline: baseline?,
+        })
     })
 }
 
@@ -499,6 +500,7 @@ pub enum Glyph {
     More,
     OneColumn,
     TwoPages,
+    Split,
     Bookmark,
     Bookmarked,
     AddNote,
@@ -558,7 +560,7 @@ impl Glyph {
             Self::Share => (Icon::Upload, false),
             Self::More => (Icon::MoreVert, false),
             Self::OneColumn => (Icon::Draft, false),
-            Self::TwoPages => (Icon::TwoPager, false),
+            Self::TwoPages | Self::Split => (Icon::TwoPager, false),
             Self::Bookmark => (Icon::Bookmark, false),
             Self::Bookmarked => (Icon::Bookmark, true),
             Self::AddNote => (Icon::StickyNote, false),
@@ -1005,7 +1007,7 @@ impl LaserSlot {
     }
 }
 
-/// The Laser icon is stored as a 2×
+/// The Laser picture the reader chose (Wish #153, option C, "c for sure"), as a 2×
 /// Retina alpha mask. The bar masks keep only their drawn width, like the
 /// system-symbol masks beside them, so the bar spaces the Laser by its ink.
 fn laser_mask(slot: LaserSlot) -> &'static [u8] {
@@ -1111,7 +1113,7 @@ fn trim_sides(mask: &[u8]) -> Vec<u8> {
 }
 
 /// The Laser picture's mask at the Windowed (PDF) bar size and at the 18 pt
-/// tile size, for the pin test.
+/// tile size, for the Wish #153 pin test.
 pub fn laser_pin_masks() -> (&'static [u8], &'static [u8]) {
     (laser_mask(LaserSlot::Windowed), laser_mask(LaserSlot::Small18))
 }
@@ -1254,7 +1256,7 @@ pub fn tip_hint(theme: &Theme) -> Color {
 }
 
 /// The hover card with a second, quieter line under its label, as a tab
-/// shows its full name and what dragging it does.
+/// shows its full name and what dragging it does (wish 158).
 pub fn tip_card_with_hint<'a, M: 'a>(
     label: impl text::IntoFragment<'a>,
     hint: impl text::IntoFragment<'a>,
@@ -2062,7 +2064,7 @@ pub fn fit_name_and_detail(
     (format!("{prefix}{suffix}"), true)
 }
 
-/// A tab's name, shortened as a title is: its first letter
+/// A tab's name, shortened as a title is (wish #203): its first letter
 /// stays, so tabs of similar files still say which is which.
 pub fn fit_tab_name(content: &str, fits: impl FnMut(&str) -> bool) -> String {
     fit_filename(content, fits)
@@ -2397,7 +2399,7 @@ mod light_icon_tests {
 mod fit_name_tests {
     use super::fit_name;
 
-    /// With little room a name such as
+    /// Found by the wish 188 checker: with little room a name such as
     /// "Lab Report.pdf" was shortened to "…ort.pdf", losing its first
     /// letter. The first letter now stays, and stem letters go first.
     #[test]
@@ -2412,7 +2414,7 @@ mod fit_name_tests {
         assert_eq!(fit_name("Lab Report.pdf", fits(1)), "…");
     }
 
-    /// Tab names kept a whole last word over the first letter,
+    /// Wish #203: tab names kept a whole last word over the first letter,
     /// so five tabs could read "…Section.md", "…Lab.svg" and "…Diagram.svg".
     /// Done when: with five tabs open in a narrow window, every shortened
     /// tab name starts with its first letter, as the title does.

@@ -1,4 +1,4 @@
-//! Executable UI invariants for native macOS top-bar window dragging.
+//! Executable UI invariants for native macOS top-bar window dragging (wish #141).
 //!
 //! Verifies across PDF (with and without Markup row), Markdown, Photo, SVG, and
 //! Start windows — across narrow, standard, and wide widths — that:
@@ -355,11 +355,11 @@ fn ui_invariant_top_bar_native_drag_suppressed_in_modals_popovers_customizer_and
     );
 }
 
-/// With a search typed, the Search field grows and tools step
+/// Wish #188: with a search typed, the Search field grows and tools step
 /// into `…`, and the top bar still drags the window from every empty strip
 /// (including the gaps beside the field) and from nowhere else.
 #[test]
-fn ui_invariant_top_bar_still_drags_with_a_search_typed() {
+fn ui_invariant_wish_188_top_bar_still_drags_with_a_search_typed() {
     use prev::pdf::viewer::PdfMessage;
     for width in [640.0, 1100.0, 1512.0] {
         let mut pdf = App::open_pdf("Coastal survey.pdf", five_pages);
@@ -393,8 +393,7 @@ fn ui_invariant_top_bar_still_drags_with_a_search_typed() {
 fn assert_gaps_beside_search_drag(label: &str, app: &mut App) {
     let field = text_inputs(app)
         .into_iter()
-        .filter(|b| b.y < 60.)
-        .last()
+        .rfind(|b| b.y < 60.)
         .unwrap_or_else(|| panic!("{label}: no Search field in the bar"));
     let plan = draw_drag_plan(app);
     // The field's own no-drag area (its outline), then the nearest point

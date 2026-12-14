@@ -42,7 +42,7 @@ fn long_names_lose_their_middle_and_keep_their_extension() {
 #[test]
 fn long_folders_keep_their_last_folders() {
     load_fonts();
-    let folder = "~/Desktop/Shared Teaching Docs/Seashore - Coastal Geography and Tides/Station Survey Data Files/Week 4";
+    let folder = "~/Desktop/Shared Teaching Docs/GEOG 210 - Coastal Geography and Tides/Station Survey Data Files/Week 4";
     let short = leading_ellipsis(folder, 260.0, Type::BodySmall);
     assert!(
         ui::font::measure(&short, Type::BodySmall) <= 260.0,
@@ -189,7 +189,7 @@ fn folder_shortening_matches_one_folder_at_a_time() {
         ),
         last
     );
-    let home = "~/Desktop/Shared Teaching Docs/Seashore - Coastal Geography and Tides/Station Survey Data Files/Week 4";
+    let home = "~/Desktop/Shared Teaching Docs/GEOG 210 - Coastal Geography and Tides/Station Survey Data Files/Week 4";
     for path in [
         home,
         "/Volumes/Files/Shared/Teaching/2026/Fall/Section 3/Grades",
@@ -457,7 +457,7 @@ fn svgs_are_named_svg_listed_with_photos_and_previewed() {
     );
 }
 
-/// The List view's outline on a picked or chosen row stands out
+/// Wish 177: the List view's outline on a picked or chosen row stands out
 /// at 3:1 or better from both colours it borders, the page and the row's
 /// picked fill, in Cove's colours light and dark, the
 /// system colours and custom accents, including pale ones.
@@ -497,7 +497,7 @@ fn the_list_outline_on_picked_rows_reaches_three_to_one() {
     }
 }
 
-/// ⌘-clicking a picked file to unpick it, with others still
+/// Wish 177: ⌘-clicking a picked file to unpick it, with others still
 /// picked, moves the cursor to the last file still picked, so Return opens
 /// a file that shows the ring; with nothing left picked, the file stays
 /// the cursor and shows the ring as the one Return opens.

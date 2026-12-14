@@ -14,6 +14,7 @@ pub(super) struct Detail {
     axis: [f32; 2],
     crowding: f32,
     packed: f32,
+    valley: f32,
 }
 
 impl Detail {
@@ -29,6 +30,7 @@ impl Detail {
             axis: std::array::from_fn(|i| mix(self.axis[i], other.axis[i])),
             crowding: mix(self.crowding, other.crowding),
             packed: mix(self.packed, other.packed),
+            valley: mix(self.valley, other.valley),
         }
     }
 
@@ -129,11 +131,41 @@ pub(super) fn guide<const N: usize>(
             info.ink_color = std::array::from_fn(|k| f32::from(pixels[dark][k]));
         }
         info.stroke *= info.print * ((100. - info.paper) / 55.).clamp(0., 1.);
+        if N == 3 && info.print > 0. && info.axis[0] < -0.18 && info.peak - info.paper > 70. {
+            info.valley = valley(pixels, w, i) * info.print;
+        }
         if N == 3 && info.stroke > 0. && info.peak - info.paper < 160. {
             info.packed = small_print(measured, w, x, y, info.paper);
         }
     }
     out
+}
+
+/// A shallow dip between close vertical traces can disappear in the
+/// inverse filter, even before the ink response is applied. Look for one
+/// or two lighter samples bracketed by darker walls in the original.
+/// Require a repeated dip along the trace to reject isolated noise.
+fn valley<const N: usize>(pixels: &[[u8; N]], w: usize, i: usize) -> f32 {
+    let x = i % w;
+    if x < 2 || x + 2 >= w || i < w || i + w >= pixels.len() {
+        return 0.;
+    }
+    let dip = |j: usize| {
+        let at = |k: usize| ink(&pixels[k]);
+        let center = at(j);
+        let left = at(j - 1);
+        let right = at(j + 1);
+        let depth = (left.min(right) - center)
+            .max(at(j - 2).min(right) - left.max(center))
+            .max(left.min(at(j + 2)) - right.max(center));
+        let curvature = left + right - 2. * center;
+        (depth * 0.6).clamp(0., 1.) * (curvature / 14.).clamp(0., 1.)
+    };
+    let here = dip(i);
+    if here == 0. {
+        return 0.;
+    }
+    here.min(dip(i - w).max(dip(i + w)))
 }
 
 /// A few crowded, low-coverage strokes can encode an entire subscript.
@@ -263,8 +295,22 @@ impl Detail {
             0
         };
         let simple = pixel.map(|v| (i16::from(v) + shift) as u8);
+        // Limit ink in a measured valley after both reconstruction and
+        // coverage. Interpolate its support on the fine grid so the sides
+        // stay sharp and the opening follows the surrounding paper color.
+        let preserve = |color: [u8; N]| {
+            if self.valley <= 0. {
+                return color;
+            }
+            let limit = (base - self.paper).max(0.) * 0.60;
+            let amount = self.valley * (1. - limit / (ink(&color) - self.paper).max(1.)).max(0.);
+            std::array::from_fn(|k| {
+                let value = f32::from(color[k]);
+                (value + amount * (self.paper_color[k] - value)).round() as u8
+            })
+        };
         if self.stroke <= 0. || contrast < 10. {
-            return simple;
+            return preserve(simple);
         }
 
         // In a printed diagram, ink is a coverage layer over the
@@ -312,9 +358,9 @@ impl Detail {
         // Keep the bright side within the observed paper, including
         // rounding at transitions between two differently colored fills.
         if ink(&blended) < lo - 0.5 {
-            simple
+            preserve(simple)
         } else {
-            blended
+            preserve(blended)
         }
     }
 }

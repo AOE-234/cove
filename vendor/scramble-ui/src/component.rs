@@ -965,6 +965,45 @@ pub fn content_list_row<'a, Message: Clone + 'a>(
     )
 }
 
+/// A compact Contents row. The caller fits explicit lines to the available
+/// width. Keep the disclosure button separate from the document destination.
+pub fn outline_row<'a, Message: Clone + 'a>(
+    label: String,
+    indent: f32,
+    size: f32,
+    disclosure: Option<(bool, Message)>,
+    selected: bool,
+    on_press: Option<Message>,
+) -> Element<'a, Message> {
+    let rtl = super::dir::text_is_rtl(&label);
+    let line_height = size + 4.;
+    let height = label.lines().count().max(1) as f32 * line_height + 7.;
+    let mut parts: Vec<Element<'a, Message>> = vec![Space::new().width(indent).into()];
+    if let Some((collapsed, toggle)) = disclosure {
+        let icon = match (collapsed, rtl) {
+            (false, _) => Icon::ArrowDropDown,
+            (true, true) => Icon::ChevronLeft,
+            (true, false) => Icon::ChevronRight,
+        };
+        parts.push(button::custom(Kind::Text, icon::icon(icon, 16))
+            .unpadded().width(18).height(24.).on_press(toggle).into());
+    }
+    let title = text(label)
+        .font(Type::LabelLarge.font(false))
+        .size(size)
+        .line_height(iced::advanced::text::LineHeight::Absolute(iced::Pixels(line_height)))
+        .shaping(text::Shaping::Advanced)
+        .wrapping(text::Wrapping::None);
+    let content = container(title).padding([0, 6]).width(Fill)
+        .align_x(if rtl { iced::Right } else { iced::Left });
+    parts.push(button::custom(Kind::Row, content)
+        .unpadded().selected(selected).width(Fill).height(height).on_press_maybe(on_press).into());
+    if rtl {
+        parts.reverse();
+    }
+    iced::widget::Row::with_children(parts).width(Fill).into()
+}
+
 /// A list row's parts in reading order: indent, icon, label, badge, then a
 /// space that keeps them at the start.
 fn list_row_children<'a, Message: 'a>(

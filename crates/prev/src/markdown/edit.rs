@@ -1,4 +1,4 @@
-//! Markdown Edit Mode: Source / Split / Preview editing with
+//! Markdown Edit Mode (Opus Spec §4.5): Source / Split / Preview editing with
 //! syntax highlighting, Undo/Redo, and Cove's atomic external-change-safe save.
 
 use std::ops::Range;
@@ -74,7 +74,7 @@ pub struct EditState {
     /// True when the last save attempt failed or hit an external replacement conflict.
     pub last_save_failed: bool,
     /// The notice a failed save showed, taken down when a later save
-    /// succeeds while it still shows.
+    /// succeeds while it still shows (wish 208).
     pub save_failed_notice: Option<String>,
     /// Simple undo/redo snapshots for Source edits (supports ⌘Z, ⇧⌘Z, ⌘Y).
     undo_stack: Vec<String>,
@@ -196,10 +196,10 @@ pub fn atomic_save_markdown(
     expected_identity: Option<&FileIdentity>,
     expected_saved_text: &str,
 ) -> SaveOutcome {
-    if let Some(expected) = expected_identity {
-        if expected.require_at(path).is_err() {
-            return SaveOutcome::ExternalConflict;
-        }
+    if let Some(expected) = expected_identity
+        && expected.require_at(path).is_err()
+    {
+        return SaveOutcome::ExternalConflict;
     }
     // Belt-and-suspenders content check: catch even same-size, same-mtime edits.
     if let Ok(on_disk) = std::fs::read(path) {
@@ -218,7 +218,7 @@ pub fn atomic_save_markdown(
         Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
             SaveOutcome::ExternalConflict
         }
-        // A file locked in Finder. ⌘S tries again, so
+        // A file locked in Finder (wish 208). ⌘S tries again, so
         // unlocking it is the way on.
         Err(err) if crate::saving::refused_as_locked(path, &err) => {
             SaveOutcome::Failed(crate::fl!("markdown-save-failed-locked"))
@@ -361,15 +361,15 @@ impl Highlighter for MarkdownHighlighter {
                     i = end;
                     continue;
                 }
-            } else if bytes[i] == b'[' {
-                if let Some(close_bracket) = line[i + 1..].find("](") {
-                    let paren_start = i + 1 + close_bracket + 2;
-                    if let Some(close_paren) = line[paren_start..].find(')') {
-                        let end = paren_start + close_paren + 1;
-                        spans.push((i..end, TokenKind::Link));
-                        i = end;
-                        continue;
-                    }
+            } else if bytes[i] == b'['
+                && let Some(close_bracket) = line[i + 1..].find("](")
+            {
+                let paren_start = i + 1 + close_bracket + 2;
+                if let Some(close_paren) = line[paren_start..].find(')') {
+                    let end = paren_start + close_paren + 1;
+                    spans.push((i..end, TokenKind::Link));
+                    i = end;
+                    continue;
                 }
             }
             i += 1;

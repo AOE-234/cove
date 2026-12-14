@@ -43,10 +43,6 @@ impl<'a> Comparison<'a> {
         };
         let event = |action| Message::Side((self.send)(action));
         let activate = event(PaneAction::Activate);
-        let unlock_peer = event(PaneAction::Peer(Box::new(Message::Reading(
-            reading::controls::Control::Unlock,
-        ))));
-        let done = event(PaneAction::Done);
         let resize: std::rc::Rc<dyn Fn(PaneAction) -> Outside + 'a> = self.send.into();
         let send = std::rc::Rc::clone(&resize);
         // A press on the inactive page only activates it. Otherwise a hidden
@@ -71,30 +67,14 @@ impl<'a> Comparison<'a> {
                     ))
                 .then(|| (focus.clone(), true))
             });
-        // Each unlock control belongs to its own viewport. The close button
-        // sits above the passive hit target, so it never selects or marks it.
-        let primary = reading::split::primary(
-            iced::widget::stack![primary, front.reading.badge(Message::Reading),].into(),
-        );
-        let name = self
-            .peer
-            .path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        let secondary = reading::split::secondary(
-            iced::widget::stack![peer, self.peer.reading.badge(|_| unlock_peer),].into(),
-            done,
-            Some(name),
-            Some(&front.split_badge_bounds),
-        );
+        let primary = reading::split::primary(primary);
+        let secondary = peer.into();
         let (left, right) = if self.left_active {
             (primary, secondary)
         } else {
             (secondary, primary)
         };
-        reading::split::panes(left, right, self.orientation, self.ratio, move |drag| {
+        reading::split::panes(left, right, self.orientation, self.ratio, None, move |drag| {
             Message::Side(resize(PaneAction::Resize(drag)))
         })
     }

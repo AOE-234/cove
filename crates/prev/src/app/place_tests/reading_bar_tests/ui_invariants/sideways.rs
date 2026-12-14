@@ -179,7 +179,6 @@ fn ui_invariant_more_command_help_is_quiet_and_yields_to_the_open_panel() {
             "Open from Finder…",
             "Choose a file to open in a separate window.",
         );
-        capture(&mut app, "open-context.png");
     }
 }
 
@@ -198,13 +197,16 @@ fn compare() -> App {
     toolbar_click_label(&mut app, "Split View");
     toolbar_click_label(&mut app, "Side by Side");
     let ticket = app.prev.windows[&app.id].choosing().unwrap().ticket;
+    // Choosing a file is an outside click, unlike adjusting the split.
+    assert!(label_bounds(&mut app, "Close Split View").is_some());
+    dispatch_real_escape(&mut app);
     app.deliver(vec![Message::Choose(ticket, paired::Choice::Tab(first))]);
     finish(&mut app);
     assert_eq!(app.doc(), active);
     app
 }
 
-fn select_rate(app: &mut App, label: &str, side: Pane) {
+pub(super) fn select_rate(app: &mut App, label: &str, side: Pane) {
     let speeds = laid_out_labels(app)
         .into_iter()
         .filter_map(|(s, b)| (s == label).then_some(b))
@@ -245,16 +247,12 @@ fn ui_invariant_linked_speeds_are_clickable_for_both_panes_and_follow_their_file
         app.prev.menu_state().split_active,
         Some(SplitOrientation::Horizontal)
     );
-    open(&mut app);
-    toolbar_click_label(&mut app, "Split View");
     for name in ["Top speed", "Bottom speed"] {
         at(&mut app, name);
     }
     toolbar_click_label(&mut app, "Swap Sides");
     let flipped = [Rate::Half, Rate::OneAndHalf];
     assert_eq!(app.prev.menu_state().reading.linked.rates, flipped);
-    open(&mut app);
-    toolbar_click_label(&mut app, "Split View");
     toolbar_click_label(&mut app, "Link Scrolling");
     assert!(label_bounds(&mut app, "Bottom speed").is_none());
     toolbar_click_label(&mut app, "Link Scrolling");
@@ -264,15 +262,9 @@ fn ui_invariant_linked_speeds_are_clickable_for_both_panes_and_follow_their_file
     assert_eq!(app.prev.menu_state().reading.linked.rates, [Rate::One; 2]);
 }
 
-fn capture(app: &mut App, label: &str) {
-    if let Some(folder) = std::env::var_os("COVE_MENU_EVIDENCE") {
-        let theme = app.prev.theme.clone();
-        render_with_theme(app, theme, Path::new(&folder), label);
-    }
-}
 
 #[test]
-fn ui_invariant_markup_more_closes_its_tools_before_drawing() {
+fn ui_invariant_markup_more_keeps_tool_choices_until_escape_before_drawing() {
     use prev::pdf::{markup::Tool, viewer::editing::EditMessage};
     let mut app = markup_overflow(1100., 750.);
     toolbar_click_label(&mut app, &prev::fl!("markup-more-extras"));
@@ -289,6 +281,9 @@ fn ui_invariant_markup_more_closes_its_tools_before_drawing() {
         P::Edit(EditMessage::SetTool(Tool::Draw)),
     )]);
     app.settle(vec![]);
+    assert!(app.pdf().overflow_shown());
+    assert!(label_bounds(&mut app, "Courier").is_some());
+    dispatch_real_escape(&mut app);
     assert!(!app.pdf().overflow_shown());
     assert!(label_bounds(&mut app, "Courier").is_none());
     if std::env::var_os("COVE_INK_MEASURE").is_some() {
@@ -319,7 +314,6 @@ fn ui_invariant_markup_more_shares_the_free_column_with_reading_groups() {
     right.push(&shape);
     set_toolbar_layout(&mut app, TOOLS_LEFT, &right);
     open(&mut app);
-    capture(&mut app, "reading-custom.png");
     let shape = prev::fl!("reading-shape");
     let star = prev::fl!("markup-shape-star");
     let rectangle = prev::fl!("markup-shape-rectangle");
@@ -365,7 +359,6 @@ fn ui_invariant_markup_more_hidden_tools_keep_their_popovers_beside_the_menu() {
         assert!(label_bounds(&mut app, &prev::fl!("markup-more-extras")).is_none());
         let shape = at(&mut app, &prev::fl!("reading-shape"));
         toolbar_click(&mut app, shape.center());
-        capture(&mut app, &format!("hidden-shapes-{width}.png"));
         let rect = at(&mut app, &prev::fl!("markup-shape-rectangle"));
         assert!(
             rect.x + rect.width < shape.x,
@@ -377,6 +370,9 @@ fn ui_invariant_markup_more_hidden_tools_keep_their_popovers_beside_the_menu() {
             app.pdf().viewer().unwrap().edit.tool,
             Tool::Shape(_)
         ));
+        assert!(app.pdf().overflow_shown());
+        assert!(label_bounds(&mut app, &prev::fl!("markup-shape-star")).is_some());
+        dispatch_real_escape(&mut app);
         assert!(!app.pdf().overflow_shown());
         app.deliver(vec![
             Message::Pdf(doc, P::Edit(EditMessage::SetTool(Tool::Draw))),
@@ -385,7 +381,6 @@ fn ui_invariant_markup_more_hidden_tools_keep_their_popovers_beside_the_menu() {
         app.settle(vec![]);
         let pen = at(&mut app, &prev::fl!("reading-pen"));
         toolbar_click(&mut app, pen.center());
-        capture(&mut app, &format!("hidden-pen-{width}.png"));
         let thickness = at(&mut app, &prev::fl!("markup-section-thickness"));
         assert!(
             thickness.x + thickness.width < pen.x,
@@ -401,13 +396,11 @@ fn ui_invariant_markup_more_hidden_tools_keep_their_popovers_beside_the_menu() {
                 ),
             )]);
             app.settle(vec![]);
-            capture(&mut app, "pen-picker-short.png");
             let under = app.pdf().viewer().unwrap().view;
             app.pointer = mouse::Cursor::Available(iced::Point::new(126., 216.));
             app.settle(vec![Event::Mouse(mouse::Event::WheelScrolled {
                 delta: mouse::ScrollDelta::Pixels { x: 0., y: -410. },
             })]);
-            capture(&mut app, "pen-picker-scrolled.png");
             assert_eq!(app.pdf().viewer().unwrap().view, under);
             let preset = at(&mut app, &prev::fl!("markup-pen-bold"));
             // Widget operations report row positions in the scrollable's
@@ -464,18 +457,15 @@ fn ui_invariant_markup_more_keeps_the_palette_and_its_styles_in_the_window() {
     load_ui_fonts();
     for (width, height) in [(1100., 770.), (420., 620.), (420., 320.)] {
         let mut app = markup_overflow(width, height);
-        capture(&mut app, &format!("shapes-{width}-{height}.png"));
         let choices = label_bounds(&mut app, &prev::fl!("markup-more-extras"))
             .unwrap_or_else(|| at(&mut app, &prev::fl!("markup-more-shapes")));
         let star = prev::fl!("markup-shape-star");
         let shape = at(&mut app, &star);
         assert!(shape.x >= 0. && shape.x + shape.width < choices.x);
         rest(&mut app, &star, &prev::fl!("markup-extra-star"));
-        capture(&mut app, &format!("star-{width}-{height}.png"));
         let style = at(&mut app, &prev::fl!("markup-shape-style"));
         assert!(style.y + style.height <= height, "{style:?}");
         move_pointer(&mut app, style.center());
-        capture(&mut app, &format!("style-{width}-{height}.png"));
         let dashed = at(&mut app, &prev::fl!("markup-dashed"));
         assert!(dashed.x >= 0. && dashed.x + dashed.width < style.x);
         assert_eq!(at(&mut app, &prev::fl!("markup-shape-style")), style);
@@ -492,13 +482,11 @@ fn ui_invariant_markup_more_keeps_the_palette_and_its_styles_in_the_window() {
         assert_eq!(app.pdf().viewer().unwrap().edit.style.line_width, 5.);
         toolbar_click(&mut app, dashed.center());
         assert!(app.pdf().viewer().unwrap().edit.style.dashed);
-        capture(&mut app, &format!("dashed-{width}-{height}.png"));
         let type_row = at(&mut app, &prev::fl!("markup-text-style"));
         assert!(type_row.y + type_row.height < height, "{type_row:?}");
         toolbar_click(&mut app, type_row.center());
         let courier = at(&mut app, "Courier");
         assert!(courier.x + courier.width < type_row.x);
-        capture(&mut app, &format!("font-{width}-{height}.png"));
         toolbar_click(&mut app, courier.center());
         assert_eq!(
             app.pdf().viewer().unwrap().edit.text_style.font,
@@ -514,9 +502,7 @@ fn ui_invariant_short_linked_split_scrolls_only_its_own_options() {
     rates(&mut app);
     app.frame(TITLE_BAR, Size::new(420., 320.), false);
     finish(&mut app);
-    capture(&mut app, "linked-short.png");
     rest(&mut app, "Keep Pages Aligned", MODES[1].help());
-    capture(&mut app, "short-help.png");
     let card = at(&mut app, MODES[1].help());
     assert!(
         card.y + card.height < 54.
@@ -543,7 +529,6 @@ fn ui_invariant_short_linked_split_scrolls_only_its_own_options() {
         delta: mouse::ScrollDelta::Pixels { x: 0., y: -150. },
     })]);
     let (_, _, after) = flyout(&mut app);
-    capture(&mut app, "linked-scrolled.png");
     assert!(after.y > initial.y, "{initial:?} -> {after:?}");
     assert_eq!(before, menu_scroll(&mut app));
     let mut close = at(&mut app, "Close Split View");
@@ -612,7 +597,6 @@ fn ui_invariant_sideways_in_every_reader_at_minimum_width() {
             let parent = at(&mut app, group);
             toolbar_click(&mut app, parent.center());
             let tag = format!("{i}-{}.png", group.replace(' ', "-"));
-            capture(&mut app, &tag);
             assert_scene_text_enclosure(&mut app, &tag);
             assert!(
                 laid_out_labels(&mut app)
@@ -637,13 +621,11 @@ fn ui_invariant_laser_and_reading_defaults_wait_before_explaining() {
         "Off",
         "Hide the laser dot when the pointer leaves the window.",
     );
-    capture(&mut app, "laser-bounce-help.png");
     app.deliver(vec![Message::Pdf(app.doc(), P::Laser(Laser::CloseOptions))]);
     app.prev.windows.get_mut(&app.id).unwrap().settings_open = true;
     app.prev.settings_tab = settings_view::SettingsTab::Reading;
     app.frame(TITLE_BAR, Size::new(1000., 800.), false);
     rest(&mut app, "Same Distance", MODES[0].help());
-    capture(&mut app, "settings-alignment-help.png");
 }
 
 pub(super) fn pictures(out: &Path, light: Theme, dark: Theme) {

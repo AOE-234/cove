@@ -12,7 +12,7 @@ macro_rules! items {
         pub(crate) enum Item { $($item),+, Markup(MarkupItem) }
 
         impl Item {
-            pub const ALL: [Self; 20] = [$(Self::$item),+];
+            pub const ALL: [Self; 21] = [$(Self::$item),+];
 
             pub fn key(self) -> String {
                 match self {
@@ -90,10 +90,12 @@ items! {
     ZoomIn => ("zoom-in", ZoomIn, "toolbar-item-zoom-in"),
     OnePage => ("one-page", OneColumn, "toolbar-item-one-page"),
     TwoPages => ("two-pages", TwoPages, "toolbar-item-two-pages"),
+    Split => ("split", Split, "toolbar-item-split"),
     Laser => ("laser", Laser, "toolbar-item-laser"),
 }
 
-pub(crate) const HIDE_ORDER: [Item; 20] = [
+pub(crate) const HIDE_ORDER: [Item; 21] = [
+    Item::Split,
     Item::Laser,
     Item::ZoomOut,
     Item::ZoomIn,
@@ -228,9 +230,8 @@ impl Layout {
     }
 }
 
-/// Movable tool arrangement for the wide full-screen PDF reading bar.
-/// Kept completely separate from `[reading-bar]` so full-screen edits never disturb
-/// windowed presets and missing settings render pixel-identical to standard full screen.
+/// The wide PDF toolbar in both window modes. Keep the existing settings key
+/// for compatibility and leave the compact toolbar layout independent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FullLayout {
     pub(super) left: Vec<Item>,
@@ -899,7 +900,7 @@ pub(super) fn place_zones(fit: &OrdinaryBar, layout: &Layout, scale: BarScale) -
     x += fit.between;
     x += fit.search_width;
     if fit.compact {
-        // The Search icon sits beside the name.
+        // The Search icon sits beside the name (wish #145).
         x += Glyph::SearchTool.width_at(scale) + fit.gap;
     }
     x += fit.remaining - fit.between;
@@ -1190,7 +1191,7 @@ pub(super) mod tests {
             layout.tray(),
             [
                 Bookmark, AddNote, Undo, Redo, RotateLeft, ZoomOut, ZoomIn, OnePage, TwoPages,
-                Laser
+                Split, Laser
             ]
         );
         assert_eq!(Item::from_key("notes"), Some(AddNote));
@@ -1476,8 +1477,8 @@ pub(super) mod tests {
         assert!(standard.to_settings().is_none());
         assert_eq!(
             standard.tray(),
-            [Laser],
-            "standard full-screen tray must hold only Laser Pointer"
+            [Split, Laser],
+            "standard full-screen tray keeps Split View and Laser Pointer optional"
         );
 
         // Lenient settings drop unknown keys, duplicates, and one-page / two-pages.

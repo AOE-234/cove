@@ -98,6 +98,13 @@ fn annotations(app: &App) -> &[Annotation] {
 
 #[test]
 fn note_command_return_closes_and_autosaves_with_multiline_undo_redo() {
+    prev::with_autosave_delay(
+        Duration::from_millis(15),
+        check_note_command_return_closes_and_autosaves_with_multiline_undo_redo,
+    );
+}
+
+fn check_note_command_return_closes_and_autosaves_with_multiline_undo_redo() {
     let mut app = fixture(1000.);
     let path = document_path(&app);
     note_at(&mut app, 135., 160.);
@@ -180,6 +187,13 @@ fn note_escape_done_delete_and_outside_click_discard_blank_drafts_or_keep_text()
 
 #[test]
 fn eraser_clicks_and_sweeps_live_with_undo_and_redo() {
+    prev::with_autosave_delay(
+        Duration::from_millis(15),
+        check_eraser_clicks_and_sweeps_live_with_undo_and_redo,
+    );
+}
+
+fn check_eraser_clicks_and_sweeps_live_with_undo_and_redo() {
     let mut app = survey_window(1100.);
     let disk = prev_pdf::mupdf_engine::MupdfEngine
         .open(&document_path(&app))
@@ -299,6 +313,13 @@ fn eraser_clicks_and_sweeps_live_with_undo_and_redo() {
 
 #[test]
 fn eraser_undo_preserves_annotation_stacking_order() {
+    prev::with_autosave_delay(
+        Duration::from_millis(15),
+        check_eraser_undo_preserves_annotation_stacking_order,
+    );
+}
+
+fn check_eraser_undo_preserves_annotation_stacking_order() {
     let mut app = survey_window(1100.);
     let mut white_box =
         Annotation::new("white-box", Kind::Square, Rect::new(100., 120., 260., 220.));
@@ -418,6 +439,14 @@ fn eraser_undo_preserves_annotation_stacking_order() {
 #[cfg(target_os = "macos")]
 #[test]
 fn eraser_undo_on_sticky_note_restores_popup_entry() {
+    prev::with_autosave_delay(
+        Duration::from_millis(15),
+        check_eraser_undo_on_sticky_note_restores_popup_entry,
+    );
+}
+
+#[cfg(target_os = "macos")]
+fn check_eraser_undo_on_sticky_note_restores_popup_entry() {
     let page_annots = |path: &std::path::Path| -> Vec<(i32, String)> {
         let bytes = std::fs::read(path).unwrap();
         let raw = mupdf::pdf::PdfDocument::from_bytes(&bytes).unwrap();
@@ -701,10 +730,9 @@ fn assistant_tile_in_more_tracks_the_panel() {
     pdf_message(&mut app, Pdf::OpenReadingAssistant);
     assert!(assistant_open(&app));
     assert!(
-        label_bounds(&mut app, "Tools").is_none(),
-        "the assistant command should dismiss overflow"
+        label_bounds(&mut app, "Tools").is_some(),
+        "#252: toggling a side panel leaves More available"
     );
-    pdf_message(&mut app, Pdf::Overflow(Some(Bar::Main)));
     let open_row = tools_row(&mut app);
     let open = reading_image(&mut app, false);
     let closed_coral = coral_count(&closed, closed_row, false);

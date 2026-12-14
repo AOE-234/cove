@@ -372,7 +372,10 @@ impl Prev {
                         && file.identity.require_at(&file.path).is_ok(),
                 )
             }
-            Message::Markdown(id, markdown::Message::Loaded(result)) => {
+            Message::Markdown(
+                id,
+                markdown::Message::Loaded(result) | markdown::Message::FileLoaded(0, _, result),
+            ) => {
                 let opening = self.session.opening.get(id)?;
                 let Reader::Markdown(_) = &opening.reader else {
                     return None;
@@ -380,7 +383,10 @@ impl Prev {
                 let file = &opening.tab.files[0];
                 (
                     *id,
-                    result.is_ok() && file.identity.require_at(&file.path).is_ok(),
+                    result
+                        .as_ref()
+                        .is_ok_and(|(_, identity)| identity == &file.identity)
+                        && file.identity.require_at(&file.path).is_ok(),
                 )
             }
             Message::Image(id, image_window::Message::Loaded(index, load, result)) => {

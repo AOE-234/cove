@@ -11,33 +11,144 @@ use mupdf::{
 };
 use std::{cell::RefCell, num::NonZero, rc::Rc};
 
+// On-screen lists contain both page content and annotations. A color-space
+// callback is not a boundary: Form XObjects also install and restore defaults.
+// Mark the actual transition when recording. This layer exists ONLY in the
+// in-memory display list, and is never written to the original or an export.
+const ANNOTATIONS: &str = "\u{1f}Cove page annotations";
+
+pub(crate) fn page_list(page: &mupdf::Page, bounds: Rect) -> Result<DisplayList> {
+    let device = Device::recording(bounds).map_err(engine)?;
+    page.run_contents(&device, &Matrix::IDENTITY)
+        .map_err(engine)?;
+    device.begin_layer(ANNOTATIONS).map_err(engine)?;
+    page.run_annotations(&device, &Matrix::IDENTITY)
+        .map_err(engine)?;
+    page.run_widgets(&device, &Matrix::IDENTITY)
+        .map_err(engine)?;
+    device.end_layer().map_err(engine)?;
+    device.finish_recording().map_err(engine)
+}
+
+struct Source {
+    id: ImageId,
+    image: Image,
+    clip: Option<usize>,
+    unpainted_mask: bool,
+    bounds: Rect,
+    in_mask: bool,
+    stencil: bool,
+}
+
 #[derive(Default)]
 struct Inventory {
+    // Index the writer's ordinary draws separately from copy-only artwork.
     images: Vec<ImageId>,
+    auxiliary: usize,
     collect: bool,
-    sources: Vec<(Image, Option<usize>)>,
+    sources: Vec<Source>,
+    clips: Vec<Rect>,
+    image_clips: Vec<(usize, Image)>,
     clip_count: usize,
     last_mask: Option<(Image, Matrix)>,
-    runs: usize,
+    annotations: bool,
     masks: usize,
     tiles: usize,
 }
 
+impl Inventory {
+    fn draw(&mut self, image: &Image, m: &Matrix, stencil: bool) -> Option<ImageId> {
+        if self.annotations || self.tiles != 0 {
+            return None;
+        }
+        let copy_only = self.masks > 0 || stencil;
+        let mut id = ImageId::new(
+            if copy_only {
+                self.auxiliary
+            } else {
+                self.images.len()
+            },
+            image,
+            m,
+        );
+        id.copy_only = copy_only;
+        if copy_only {
+            self.auxiliary += 1;
+        } else {
+            self.images.push(id);
+        }
+        if self.collect {
+            // Only a known matching clip may be replaced by sharpening.
+            // Copying replays the real clip stack even for an unpaired mask.
+            let clip = self.last_mask.take().and_then(|(mask, transform)| {
+                (*m == transform && image.mask()?.same_resource(&mask)).then_some(self.clip_count)
+            });
+            let unpainted_mask = image
+                .mask()
+                .is_some_and(|mask| !self.image_clips.iter().any(|(_, i)| mask.same_resource(i)));
+            let bounds = Rect::new(0., 0., 1., 1.)
+                .transform(m)
+                .intersect(self.clips.last().unwrap_or(&Rect::INF));
+            self.sources.push(Source {
+                id,
+                image: image.clone(),
+                clip,
+                unpainted_mask,
+                bounds,
+                in_mask: self.masks > 0,
+                stencil,
+            });
+        }
+        Some(id)
+    }
+
+    fn clip(&mut self, bounds: Rect) {
+        let bounds = bounds.intersect(self.clips.last().unwrap_or(&Rect::INF));
+        self.clips.push(bounds);
+    }
+}
+
 impl NativeDevice for Inventory {
-    fn clip_image_mask(&mut self, image: &Image, m: Matrix, _: Rect) {
+    fn begin_layer(&mut self, name: &str) {
+        if name == ANNOTATIONS {
+            self.annotations = true;
+        }
+    }
+    fn clip_path(&mut self, _: &Path, _: bool, _: Matrix, bounds: Rect) {
+        self.clip(bounds);
+    }
+    fn clip_stroke_path(&mut self, _: &Path, _: &StrokeState, _: Matrix, bounds: Rect) {
+        self.clip(bounds);
+    }
+    fn clip_text(&mut self, _: &Text, _: Matrix, bounds: Rect) {
+        self.clip(bounds);
+    }
+    fn clip_stroke_text(&mut self, _: &Text, _: &StrokeState, _: Matrix, bounds: Rect) {
+        self.clip(bounds);
+    }
+    fn clip_image_mask(&mut self, image: &Image, m: Matrix, bounds: Rect) {
+        self.clip(bounds);
         if self.collect {
             self.clip_count += 1;
             self.last_mask = Some((image.clone(), m));
+            self.image_clips.push((self.clips.len(), image.clone()));
         }
     }
     fn pop_clip(&mut self) {
+        if self
+            .image_clips
+            .last()
+            .is_some_and(|(depth, _)| *depth == self.clips.len())
+        {
+            self.image_clips.pop();
+        }
+        self.clips.pop();
         self.last_mask = None;
     }
-    fn set_default_colorspaces(&mut self, _: &DefaultColorspaces) {
-        self.runs += 1;
-    }
-    fn begin_mask(&mut self, _: Rect, _: bool, _: &Colorspace, _: &[f32], _: ColorParams) {
+    fn begin_mask(&mut self, bounds: Rect, _: bool, _: &Colorspace, _: &[f32], _: ColorParams) {
         self.masks += 1;
+        // End-mask leaves a clip, removed by the later pop-clip.
+        self.clip(bounds);
     }
     fn end_mask(&mut self, _: &mupdf::Function) {
         self.masks = self.masks.saturating_sub(1);
@@ -70,18 +181,18 @@ impl NativeDevice for Inventory {
         }
     }
     fn fill_image(&mut self, image: &Image, m: Matrix, _: f32, _: ColorParams) {
-        if self.runs <= 1 && self.masks == 0 && self.tiles == 0 {
-            if self.collect {
-                // MuPDF issues the soft mask as a separate clip *before*
-                // the color draw. Count that invocation, not just the xref.
-                let clip = self.last_mask.take().and_then(|(mask, transform)| {
-                    (m == transform && image.mask()?.same_resource(&mask))
-                        .then_some(self.clip_count)
-                });
-                self.sources.push((image.clone(), clip));
-            }
-            self.images.push(ImageId::new(self.images.len(), image, &m));
-        }
+        self.draw(image, &m, false);
+    }
+    fn fill_image_mask(
+        &mut self,
+        i: &Image,
+        m: Matrix,
+        _: &Colorspace,
+        _: &[f32],
+        _: f32,
+        _: ColorParams,
+    ) {
+        self.draw(i, &m, true);
     }
 }
 
@@ -114,7 +225,11 @@ pub(crate) fn hit(list: &DisplayList, bounds: Rect, point: Point) -> Option<Imag
     )
     .ok()?;
     let mut gap = None;
-    for (id, (source, clip)) in inventory.images.into_iter().zip(inventory.sources).rev() {
+    for source in inventory.sources.into_iter().rev() {
+        let id = source.id;
+        if !source.bounds.contains(x, y) {
+            continue;
+        }
         let [a, b, c, d, e, f] = id.transform;
         let Some(inv) = Matrix::new(a, b, c, d, e, f).invert() else {
             continue;
@@ -123,18 +238,21 @@ pub(crate) fn hit(list: &DisplayList, bounds: Rect, point: Point) -> Option<Imag
         if !(0.0..1.).contains(&u) || !(0.0..1.).contains(&v) {
             continue;
         }
-        let probe = |level, solid: bool| -> Option<[u8; 3]> {
+        let probe = |level: u8, solid: bool| -> Option<[u8; 3]> {
             let mut pix = Pixmap::new_with_w_h(&Colorspace::device_rgb(), 1, 1, false).ok()?;
             pix.clear_with(255).ok()?;
             let device = Device::from_pixmap(&pix).ok()?;
             let mut color = Pixmap::new_with_w_h(&Colorspace::device_rgb(), 1, 1, false).ok()?;
-            color.clear_with(level).ok()?;
+            color.clear_with(i32::from(level)).ok()?;
             let mut replay = Replay::new(device, Vec::new());
             replay.probe = Some(Probe {
-                ordinal: id.ordinal,
+                id,
                 color: Image::from_pixmap(&color).ok()?,
+                level,
                 solid,
-                clip: if solid { clip } else { None },
+                in_mask: source.in_mask,
+                unpainted_mask: source.unpainted_mask,
+                clip: if solid { source.clip } else { None },
             });
             drop(run(list, replay, &matrix).ok()?.finish().ok()?);
             pix.samples().try_into().ok()
@@ -146,7 +264,7 @@ pub(crate) fn hit(list: &DisplayList, bounds: Rect, point: Point) -> Option<Imag
         // The page clip, affine transform and anything painted over it still
         // apply. Continue looking through the gap for ink underneath.
         if gap.is_none()
-            && (clip.is_some() || source.may_have_alpha())
+            && (source.stencil || source.image.mask().is_some() || source.image.may_have_alpha())
             && probe(0, true)? != probe(255, true)?
         {
             gap = Some(id);
@@ -178,7 +296,12 @@ pub(crate) fn enhanced(
             .get(index)
             .filter(|id| edit.image.matches(**id))
             .ok_or_else(mismatch)?;
-        let (image, clip) = inventory.sources.get(index).ok_or_else(mismatch)?;
+        let source = inventory
+            .sources
+            .iter()
+            .find(|s| s.id.matches(id))
+            .ok_or_else(mismatch)?;
+        let (image, clip) = (&source.image, &source.clip);
         if image.mask().is_some() != clip.is_some() {
             return Err(mismatch());
         }
@@ -201,7 +324,10 @@ struct Replacement {
 }
 
 struct Probe {
-    ordinal: usize,
+    id: ImageId,
+    level: u8,
+    in_mask: bool,
+    unpainted_mask: bool,
     color: Image,
     solid: bool,
     clip: Option<usize>,
@@ -211,6 +337,12 @@ struct Replay {
     target: Device,
     inventory: Inventory,
     probe: Option<Probe>,
+    /// When copying, preserve all graphics state, but paint only this draw
+    /// (and the fill using its soft mask, when the draw defines a mask).
+    isolate: Option<ImageId>,
+    selected_mask: bool,
+    mask_clip_depth: Option<usize>,
+    clip_depth: usize,
     edits: Vec<Replacement>,
     clip_count: usize,
     changed: usize,
@@ -223,12 +355,32 @@ impl Replay {
             target,
             inventory: Inventory::default(),
             probe: None,
+            isolate: None,
+            selected_mask: false,
+            mask_clip_depth: None,
+            clip_depth: 0,
             edits,
             clip_count: 0,
             changed: 0,
             error: None,
         }
     }
+    fn paints(&self) -> bool {
+        self.isolate.is_none() || self.inventory.masks > 0 || self.mask_clip_depth.is_some()
+    }
+
+    fn paints_draw(&mut self, id: Option<ImageId>) -> bool {
+        if id
+            .zip(self.isolate)
+            .is_some_and(|(id, target)| id.same_draw(target))
+        {
+            self.selected_mask = self.inventory.masks > 0;
+            true
+        } else {
+            self.paints()
+        }
+    }
+
     fn check(&mut self, result: std::result::Result<(), mupdf::Error>) {
         if let Err(error) = result {
             self.error = Some(error);
@@ -249,14 +401,21 @@ impl Replay {
 // MuPDF emits around soft-masked images. Never flatten the page into RGB.
 impl NativeDevice for Replay {
     fn fill_image(&mut self, image: &Image, m: Matrix, alpha: f32, cp: ColorParams) {
-        let index = self.inventory.images.len();
-        self.inventory.fill_image(image, m.clone(), alpha, cp);
-        if let Some(id) = self.inventory.images.get(index) {
+        let id = self.inventory.draw(image, &m, false);
+        if !self.paints_draw(id) {
+            return;
+        }
+        if let Some(id) = id {
             if let Some(probe) = &self.probe
-                && probe.ordinal == index
+                && probe.id.same_draw(id)
             {
                 let result = (|| {
-                    let mut coverage = alpha;
+                    // Changing just the color does not change an alpha mask.
+                    let mut coverage = if probe.in_mask && probe.level == 0 {
+                        0.
+                    } else {
+                        alpha
+                    };
                     if !probe.solid && image.may_have_alpha() {
                         let mut sample =
                             Pixmap::new_with_w_h(&Colorspace::device_rgb(), 1, 1, true)?;
@@ -264,12 +423,29 @@ impl NativeDevice for Replay {
                         Device::from_pixmap(&sample)?.fill_image(image, &m, 1., cp)?;
                         coverage *= f32::from(sample.samples()[3]) / 255.;
                     }
-                    self.target.fill_image(&probe.color, &m, coverage, cp)
+                    if !probe.solid
+                        && probe.unpainted_mask
+                        && let Some(mask) = image.mask()
+                    {
+                        self.target.clip_image_mask(&mask, &m)?;
+                        self.target.fill_image(&probe.color, &m, coverage, cp)?;
+                        self.target.pop_clip()
+                    } else {
+                        self.target.fill_image(&probe.color, &m, coverage, cp)
+                    }
                 })();
                 self.check(result);
                 return;
             }
-            if let Some(edit) = self.edits.iter().find(|e| e.id.matches(*id)) {
+            if let Some(edit) = self.edits.iter().find(|e| {
+                if self.isolate.is_some() {
+                    // The original transform was verified before applying the
+                    // crop and resolution transform for this isolated draw.
+                    e.id.same_draw(id)
+                } else {
+                    e.id.matches(id)
+                }
+            }) {
                 // A color key or JPX alpha is now a separate soft mask,
                 // so there was no clip in the original list for that case.
                 let result = (|| {
@@ -299,6 +475,28 @@ impl NativeDevice for Replay {
         a: f32,
         p: ColorParams,
     ) {
+        let id = self.inventory.draw(i, &m, true);
+        if !self.paints_draw(id) {
+            return;
+        }
+        if let Some(probe) = &self.probe
+            && id.is_some_and(|id| probe.id.same_draw(id))
+        {
+            let alpha = if probe.in_mask && probe.level == 0 {
+                0.
+            } else {
+                a
+            };
+            let result = if probe.solid {
+                self.target.fill_image(&probe.color, &m, alpha, p)
+            } else {
+                let gray = f32::from(probe.level) / 255.;
+                self.target
+                    .fill_image_mask(i, &m, &Colorspace::device_rgb(), &[gray; 3], alpha, p)
+            };
+            self.check(result);
+            return;
+        }
         self.check(self.target.fill_image_mask(i, &m, cs, c, a, p));
     }
     fn fill_path(
@@ -311,6 +509,9 @@ impl NativeDevice for Replay {
         a: f32,
         p: ColorParams,
     ) {
+        if !self.paints() {
+            return;
+        }
         self.check(self.target.fill_path(path, eo, &m, cs, c, a, p));
     }
     fn stroke_path(
@@ -323,6 +524,9 @@ impl NativeDevice for Replay {
         a: f32,
         p: ColorParams,
     ) {
+        if !self.paints() {
+            return;
+        }
         self.check(self.target.stroke_path(path, s, &m, cs, c, a, p));
     }
     fn fill_text(
@@ -334,6 +538,9 @@ impl NativeDevice for Replay {
         a: f32,
         p: ColorParams,
     ) {
+        if !self.paints() {
+            return;
+        }
         self.check(self.target.fill_text(t, &m, cs, c, a, p));
     }
     fn stroke_text(
@@ -346,21 +553,30 @@ impl NativeDevice for Replay {
         a: f32,
         p: ColorParams,
     ) {
+        if !self.paints() {
+            return;
+        }
         self.check(self.target.stroke_text(t, s, &m, cs, c, a, p));
     }
     fn ignore_text(&mut self, t: &Text, m: Matrix) {
         self.check(self.target.ignore_text(t, &m));
     }
     fn fill_shade(&mut self, s: &Shade, m: Matrix, a: f32, p: ColorParams) {
+        if !self.paints() {
+            return;
+        }
         self.check(self.target.fill_shade(s, &m, a, p));
     }
     fn clip_path(&mut self, p: &Path, eo: bool, m: Matrix, _: Rect) {
+        self.clip_depth += 1;
         self.check(self.target.clip_path(p, eo, &m));
     }
     fn clip_stroke_path(&mut self, p: &Path, s: &StrokeState, m: Matrix, _: Rect) {
+        self.clip_depth += 1;
         self.check(self.target.clip_stroke_path(p, s, &m));
     }
     fn clip_image_mask(&mut self, i: &Image, m: Matrix, _: Rect) {
+        self.clip_depth += 1;
         self.clip_count += 1;
         if self.probe.as_ref().and_then(|p| p.clip) == Some(self.clip_count) {
             let result = (|| {
@@ -383,12 +599,18 @@ impl NativeDevice for Replay {
         );
     }
     fn clip_text(&mut self, t: &Text, m: Matrix, _: Rect) {
+        self.clip_depth += 1;
         self.check(self.target.clip_text(t, &m));
     }
     fn clip_stroke_text(&mut self, t: &Text, s: &StrokeState, m: Matrix, _: Rect) {
+        self.clip_depth += 1;
         self.check(self.target.clip_stroke_text(t, s, &m));
     }
     fn pop_clip(&mut self) {
+        if self.mask_clip_depth == Some(self.clip_depth) {
+            self.mask_clip_depth = None;
+        }
+        self.clip_depth = self.clip_depth.saturating_sub(1);
         self.check(self.target.pop_clip());
     }
     fn begin_mask(&mut self, r: Rect, l: bool, cs: &Colorspace, c: &[f32], p: ColorParams) {
@@ -397,6 +619,11 @@ impl NativeDevice for Replay {
     }
     fn end_mask(&mut self, f: &mupdf::Function) {
         self.inventory.end_mask(f);
+        self.clip_depth += 1;
+        if self.selected_mask && self.inventory.masks == 0 {
+            self.selected_mask = false;
+            self.mask_clip_depth = Some(self.clip_depth);
+        }
         self.check(self.target.end_mask(Some(f)));
     }
     fn begin_group(&mut self, r: Rect, cs: &Colorspace, i: bool, k: bool, b: BlendMode, a: f32) {
@@ -428,7 +655,6 @@ impl NativeDevice for Replay {
         self.check(self.target.end_tile());
     }
     fn set_default_colorspaces(&mut self, c: &DefaultColorspaces) {
-        self.inventory.set_default_colorspaces(c);
         self.check(self.target.set_default_colorspaces(c));
     }
     fn render_flags(&mut self, s: DeviceFlag, c: DeviceFlag) {
@@ -436,6 +662,7 @@ impl NativeDevice for Replay {
         self.check(self.target.render_flags(s, c));
     }
     fn begin_layer(&mut self, name: &str) {
+        self.inventory.begin_layer(name);
         self.check(self.target.begin_layer(name));
     }
     fn end_layer(&mut self) {
@@ -453,4 +680,114 @@ impl NativeDevice for Replay {
     fn end_metatext(&mut self) {
         self.check(self.target.end_metatext());
     }
+}
+
+/// Replay only the selected draw, retaining its true clipping paths,
+/// stencils, masks and group opacity. No other page text or grades are
+/// rasterized into the result. The clipboard adds white paper at encoding.
+pub(crate) fn pixels(
+    list: &DisplayList,
+    page: Rect,
+    id: ImageId,
+    strength: Option<super::Strength>,
+) -> Result<crate::engine::Bitmap> {
+    let inventory = run(
+        list,
+        Inventory {
+            collect: true,
+            ..Default::default()
+        },
+        &Matrix::IDENTITY,
+    )?;
+    let source = inventory
+        .sources
+        .into_iter()
+        .find(|s| s.id.matches(id))
+        .ok_or_else(mismatch)?;
+    let mut edits = Vec::new();
+    let mut native = id.size;
+    if let Some(level) = strength {
+        if !id.can_sharpen() || source.image.mask().is_some() != source.clip.is_some() {
+            return Err(mismatch());
+        }
+        let image = detail::restore(&source.image, id, level).map_err(engine)?;
+        native = (image.width(), image.height());
+        edits.push(Replacement {
+            id,
+            image,
+            clip: source.clip,
+        });
+    } else if source.unpainted_mask {
+        // Some lists store the separate mask plane on the image without
+        // ever issuing its clip. Supply it at draw time, once only.
+        edits.push(Replacement {
+            id,
+            image: source.image,
+            clip: None,
+        });
+    }
+    let [a, b, c, d, e, f] = id.transform;
+    let placed = Matrix::new(a, b, c, d, e, f);
+    let inverse = placed.invert().ok_or_else(mismatch)?;
+    let (across, down) = (a.hypot(b), c.hypot(d));
+    // Preserve native rotated pixels when available. Small, scaled artwork
+    // needs a higher-resolution replay, with the on-page aspect ratio.
+    let (sx, sy) = if native.0 as f32 >= across && native.1 as f32 >= down {
+        (native.0 as f32 / across, native.1 as f32 / down)
+    } else {
+        let scale = 2_f32
+            .max(native.0 as f32 / across)
+            .max(native.1 as f32 / down);
+        (scale, scale)
+    };
+    let (a, b, c, d) = (a * sx, b * sx, c * sy, d * sy);
+    let native = Matrix::new(a, b, c, d, -a.min(0.) - c.min(0.), -b.min(0.) - d.min(0.));
+    let mut transform = inverse * native;
+    let visible = source
+        .bounds
+        .intersect(&page)
+        .transform(&transform)
+        .intersect(&Rect::new(0., 0., a.abs() + c.abs(), b.abs() + d.abs()));
+    if visible.is_empty() || !visible.width().is_finite() || !visible.height().is_finite() {
+        return Err(mismatch());
+    }
+    transform.e -= visible.x0;
+    transform.f -= visible.y0;
+    // Keep the existing allocation budget for hostile or huge dimensions.
+    let reduction = (48_000_000_f64 / (f64::from(visible.width()) * f64::from(visible.height())))
+        .sqrt()
+        .min(1.)
+        .min(65536. / f64::from(visible.width().max(visible.height()))) as f32;
+    transform.concat(Matrix::new_scale(reduction, reduction));
+    let extent = |n: f32| {
+        if reduction < 1. {
+            (n * reduction).floor()
+        } else {
+            n.round()
+        }
+        .max(1.) as u32
+    };
+    let (width, height) = (extent(visible.width()), extent(visible.height()));
+    if width.max(height) > 65536 || u64::from(width) * u64::from(height) > 48_000_000 {
+        return Err(mismatch());
+    }
+    let mut dst =
+        Pixmap::new_with_w_h(&Colorspace::device_rgb(), width as i32, height as i32, true)
+            .map_err(engine)?;
+    dst.clear().map_err(engine)?;
+    let mut replay = Replay::new(Device::from_pixmap(&dst).map_err(engine)?, edits);
+    replay.isolate = Some(id);
+    drop(run(list, replay, &transform)?.finish()?);
+    let mut pixels = dst.samples().to_vec();
+    for rgba in pixels.as_chunks_mut::<4>().0 {
+        let alpha = u16::from(rgba[3]).max(1);
+        for c in &mut rgba[..3] {
+            *c = ((u16::from(*c) * 255 + alpha / 2) / alpha).min(255) as u8;
+        }
+    }
+    Ok(crate::engine::Bitmap {
+        width,
+        height,
+        pixels,
+    })
 }

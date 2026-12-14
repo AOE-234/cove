@@ -109,21 +109,67 @@ impl Type {
 /// deciding what fits. Measures with the fonts of every script, so it holds
 /// in any language.
 pub fn measure(content: &str, style: Type) -> f32 {
-    use iced::advanced::graphics::text::Paragraph;
-    use iced::advanced::text::{self, Paragraph as _};
     let (size, line_height) = style.metrics();
-    Paragraph::with_text(text::Text {
+    measure_line(
+        content,
+        size,
+        style.font(false),
+        LineHeight::Absolute(Pixels(line_height)),
+    )
+}
+
+/// Width of a single unwrapped line in an arbitrary font.
+pub fn measure_at(content: &str, size: f32, font: iced::Font) -> f32 {
+    measure_line(content, size, font, LineHeight::default())
+}
+
+fn measure_line(content: &str, size: f32, font: iced::Font, line_height: LineHeight) -> f32 {
+    use iced::advanced::graphics::text::{Paragraph, Version, font_system};
+    use iced::advanced::text::{self, Paragraph as _};
+    use std::{cell::RefCell, collections::HashMap};
+    type Key = (Version, u32, u32, iced::Font);
+    #[derive(Default)]
+    struct Widths {
+        groups: HashMap<Key, HashMap<String, f32>>,
+        count: usize,
+    }
+    thread_local! { static CACHE: RefCell<Widths> = RefCell::default(); }
+    let version = font_system().read().expect("read font version").version();
+    let key = (
+        version,
+        size.to_bits(),
+        line_height.to_absolute(Pixels(size)).0.to_bits(),
+        font,
+    );
+    if let Some(width) = CACHE.with_borrow(|cache| cache.groups.get(&key)?.get(content).copied()) {
+        return width;
+    }
+    let width = Paragraph::with_text(text::Text {
         content,
         bounds: iced::Size::INFINITE,
         size: Pixels(size),
-        line_height: LineHeight::Absolute(Pixels(line_height)),
-        font: style.font(false),
+        line_height,
+        font,
         align_x: text::Alignment::Default,
         align_y: iced::alignment::Vertical::Top,
         shaping: text::Shaping::Advanced,
         wrapping: text::Wrapping::None,
     })
-    .min_width()
+    .min_width();
+    if content.len() <= 4096 {
+        CACHE.with_borrow_mut(|cache| {
+            if cache.count >= 2048 {
+                *cache = Widths::default();
+            }
+            cache
+                .groups
+                .entry(key)
+                .or_default()
+                .insert(content.to_owned(), width);
+            cache.count += 1;
+        });
+    }
+    width
 }
 
 /// Text in one of the M3 type styles.

@@ -1,5 +1,8 @@
 //! Shared pieces of the prev application.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
 #[cfg(target_os = "macos")]
 pub mod color_sampler_macos;
 pub mod control;
@@ -17,7 +20,7 @@ pub mod filetype;
 pub mod i18n;
 pub mod image;
 pub mod info;
-pub mod input;
+pub use scramble_ui::input;
 #[cfg(unix)]
 pub mod instance;
 #[cfg(windows)]
@@ -29,7 +32,9 @@ pub mod markdown;
 pub mod mcp;
 #[cfg(target_os = "macos")]
 pub mod menu_macos;
-pub mod omarchy;
+pub use scramble_ui::omarchy;
+#[cfg(target_os = "macos")]
+pub mod ask;
 pub mod paste;
 pub mod pdf;
 pub mod portal;
@@ -57,3 +62,25 @@ pub mod ui;
 // scramble-ui's layout macros, which follow the interface's direction,
 // where prev's own were.
 pub use scramble_ui::{column, line, row};
+
+thread_local! {
+    static AUTOSAVE_OVERRIDE: std::cell::Cell<Option<std::time::Duration>> = const { std::cell::Cell::new(None) };
+}
+
+fn autosave_delay(normal: std::time::Duration) -> std::time::Duration {
+    AUTOSAVE_OVERRIDE.get().unwrap_or(normal)
+}
+
+// The headless driver is in the binary's tests, so the library is built
+// without cfg(test). Capture the delay before dispatching to a worker.
+#[doc(hidden)]
+pub fn with_autosave_delay<T>(delay: std::time::Duration, run: impl FnOnce() -> T) -> T {
+    struct Restore(Option<std::time::Duration>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            AUTOSAVE_OVERRIDE.set(self.0);
+        }
+    }
+    let _restore = Restore(AUTOSAVE_OVERRIDE.replace(Some(delay)));
+    run()
+}

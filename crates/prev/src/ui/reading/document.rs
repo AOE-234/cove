@@ -47,8 +47,12 @@ pub(crate) fn bar<'a, M: Clone + 'a>(
     container(bar).style(bar::paper).into()
 }
 
-pub fn leading<'a, M: Clone + 'a>(control: Option<Element<'a, M>>) -> Row<'a, M> {
+pub fn leading<'a, M: Clone + 'a>(
+    control: Option<Element<'a, M>>,
+    split: Option<Element<'a, M>>,
+) -> Row<'a, M> {
     let row = row![space().width(TRAFFIC_LIGHT_ROOM)];
+    let row = row.extend(split);
     let row = if let Some(control) = control {
         row.push(control)
     } else {
@@ -77,20 +81,7 @@ pub fn tool<'a, M: Clone + 'a>(
 }
 
 pub fn measure(content: &str, size: f32, font: iced::Font) -> f32 {
-    use iced::advanced::graphics::text::Paragraph;
-    use iced::advanced::text::{self as layout, Paragraph as _};
-    Paragraph::with_text(layout::Text {
-        content,
-        bounds: iced::Size::INFINITE,
-        size: iced::Pixels(size),
-        line_height: Default::default(),
-        font,
-        align_x: Default::default(),
-        align_y: iced::alignment::Vertical::Top,
-        shaping: layout::Shaping::Advanced,
-        wrapping: layout::Wrapping::None,
-    })
-    .min_width()
+    scramble_ui::font::measure_at(content, size, font)
 }
 
 /// A name and the line under it, fitted to the room the bar leaves.
@@ -135,7 +126,8 @@ pub fn heading_fit(name: &str, room: f32, second: SecondLine) -> HeadingFit {
     }
 }
 
-/// The clear spaces along the bar are equal, ink to ink. `margins`
+/// The reader, wish #145: "please make sure all versions and everything is equally
+/// spaced". The clear spaces along the bar are equal, ink to ink. `margins`
 /// holds, for each space, the room already between it and the ink on both
 /// its sides; `free` is what the bar leaves for the spaces. The last space
 /// takes whatever rounding leaves.
@@ -158,7 +150,9 @@ pub fn tool_margin(glyph: Glyph) -> f32 {
     (PITCH - glyph.width_at(SCALE)) / 2.
 }
 
-/// Zoom Out and Zoom In appear just before the name only while
+/// Wish #187, the reader, 10 Dec: "also with wide enough normal windows give me
+/// zoom in and out on the left side of title and search bar please centered
+/// good space." Zoom Out and Zoom In appear just before the name only while
 /// every equal space along the bar keeps at least this much, ink to ink.
 pub const ZOOM_SPACE: f32 = 40.;
 /// A name this wide (or its whole width, if shorter) keeps its room when
@@ -195,7 +189,7 @@ pub fn zoom_tip(action: crate::shortcuts::Action) -> String {
     }
 }
 
-/// The Zoom Out and Zoom In tools.
+/// The Zoom Out and Zoom In tools of wish #187.
 pub fn zoom_pair<'a, M: Clone + 'a>(zoom_out: Option<M>, zoom_in: Option<M>) -> Element<'a, M> {
     use crate::shortcuts::Action;
     row![
@@ -235,7 +229,7 @@ pub fn heading<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     let font = bar::name_font();
     let shortened = fit.shown != name;
-    // Drawn as measured: with kerning.
+    // Drawn as measured: with kerning (wish #145).
     let label = text(fit.shown.clone())
         .size(15)
         .font(font)

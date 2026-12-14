@@ -11,18 +11,21 @@ use image_window::Message as I;
 /// Premium pass C: reading and Start fixes from the on-screen audit.
 mod premium_c;
 mod premium_c_pictures;
-/// The pointer stays a visible arrow over every open menu.
+/// Wish #143: the pointer stays a visible arrow over every open menu.
 mod menu_cursor;
-/// The Laser leaves the scroll bar to the pointer.
+/// Wish #151: the Laser leaves the scroll bar to the pointer.
 mod laser_scroll_bar;
-/// A drag from the scroll bar never draws with the Laser.
+/// Wish #151, reopened: a drag from the scroll bar never draws with the Laser.
 mod laser_bar_drag;
-/// The Laser button uses a pen and beam icon.
+/// Wish #153: the Laser button is option C, "c for sure".
 mod laser_icon_c;
 mod tab_drag_out;
 mod pages_sidebar;
 mod sideways;
-/// The save-failure dialog's three buttons each on one line.
+mod stay_open;
+mod wave_b;
+mod contents;
+/// Wish #207: the save-failure dialog's three buttons each on one line.
 mod unsaved_dialog;
 mod shortcut_settings;
 mod search_results;
@@ -96,7 +99,7 @@ fn held(app: &mut App, opening: Task<Message>) {
     app.absorb(opening);
 }
 
-/// Duplicating a document requires an explicit choice.
+/// Wish #224 made duplicating a document an explicit choice.
 fn show_again(app: &mut App) {
     app.shortcut(Action::ToggleSplitView);
     toolbar_click_label(app, "+");
@@ -733,9 +736,11 @@ fn ui_invariant_start_screen_has_single_unified_bar_centered_search_and_bottom_o
             } else {
                 let center_x = (min_x + max_x) as f32 / 4.0;
                 let center_dx = (center_x - 480.0).abs();
-                // Search sits halfway between the Cove mark and the view switch,
-                // about 21 points left of the window centre. The spacing test
-                // measures the visible gaps.
+                // Wish #145 (the reader: "please make sure all versions and
+                // everything is equally spaced"): Search sits centred between
+                // the Cove mark and the view switch, which puts it about 21
+                // points left of the window's centre. The equal spaces are
+                // measured by ui_invariant_every_bar_spaces_name_and_search_evenly.
                 if center_dx > 25.0 {
                     failures.push(format!(
                         "{label_name}: search field is not centered horizontally (center_x={center_x:.1} in 960pt window, offset={center_dx:.1}pt)"
@@ -877,7 +882,7 @@ fn ui_invariant_pdf_more_menu_has_right_inset_and_markdown_split_table_has_no_ph
     use prev::pdf::window as pdf_window;
     use prev::pdf::window::Message as P;
 
-    // 1. Visual regression #2: PDF ⋯ menu must keep at least an 8 pt right inset at 1000 pt
+    // 1. Opus Visual Hold #2: PDF ⋯ menu must keep at least an 8 pt right inset at 1000 pt
     //    (matching Markdown and Photo) and fit cleanly inside narrow 420 pt windows.
     let mut pdf = fixture(1000.);
     pdf.deliver(vec![Message::Pdf(
@@ -911,7 +916,7 @@ fn ui_invariant_pdf_more_menu_has_right_inset_and_markdown_split_table_has_no_ph
         settings_lbl.1
     );
 
-    // 2. Visual regression #1: Markdown Edit Split preview table that fits its pane must NOT
+    // 2. Opus Visual Hold #1: Markdown Edit Split preview table that fits its pane must NOT
     //    render a phantom horizontal scrollbar bar in `outline` color under the table.
     let mut md = markdown_app(1040.);
     md.deliver(vec![
@@ -954,7 +959,7 @@ fn ui_invariant_cove_10_1_data_safety_regressions() {
     use prev::pdf::window as pdf_window;
     use prev::pdf::window::Message as P;
 
-    // 1. Regression #3: Pressing Return at the end of a Markdown file without a trailing newline
+    // 1. Astra #3: Pressing Return at the end of a Markdown file without a trailing newline
     //    must preserve the real trailing newline and mark the document dirty.
     let dir = tempfile::tempdir().unwrap();
     let path_a = dir.path().join("grade-a.md");
@@ -962,7 +967,10 @@ fn ui_invariant_cove_10_1_data_safety_regressions() {
     std::fs::write(&path_a, "Grade B").unwrap();
     std::fs::write(&path_b, "# Student B\nOriginal B").unwrap();
     let (mut md, _) = MarkdownWindow::open(path_a.clone());
-    let _ = md.update(M::Loaded(Ok("Grade B".to_owned())));
+    let _ = md.update(M::Loaded(Ok((
+        "Grade B".to_owned(),
+        prev_store::atomic::FileIdentity::of_path(&path_a).unwrap(),
+    ))));
     assert!(!md.has_unsaved_edits());
     let _ = md.update(M::ToggleEdit);
     let _ = md.update(M::EditAction(iced::widget::text_editor::Action::Move(
@@ -976,7 +984,7 @@ fn ui_invariant_cove_10_1_data_safety_regressions() {
         "pressing Return at end of a Markdown file without trailing newline must mark dirty"
     );
 
-    // 2. Regression #1: Save as Copy must refuse the original file (and symlink aliases) so
+    // 2. Astra #1: Save as Copy must refuse the original file (and symlink aliases) so
     //    external replacements can never be overwritten through conflict recovery.
     std::fs::write(&path_a, "teacher's replacement").unwrap();
     let alias_a = dir.path().join("alias-a.md");
@@ -998,7 +1006,7 @@ fn ui_invariant_cove_10_1_data_safety_regressions() {
         );
     }
 
-    // 3. Regression #5: Edited Markdown (including after clicking Done) must NOT be marked ready
+    // 3. Astra #5: Edited Markdown (including after clicking Done) must NOT be marked ready
     //    for immediate native Share until saved.
     let _ = md.update(M::ToggleEdit); // Done
     assert!(md.has_unsaved_edits());
@@ -1011,7 +1019,7 @@ fn ui_invariant_cove_10_1_data_safety_regressions() {
         );
     }
 
-    // 4. Regression #2: Following a link or pressing Back with unsaved edits must NOT change
+    // 4. Astra #2: Following a link or pressing Back with unsaved edits must NOT change
     //    self.path until resolved, and choosing Don't Save must clear file A's buffer before loading B.
     let _ = md.update(M::LinkClicked("grade-b.md".to_owned()));
     assert_eq!(
@@ -1029,8 +1037,12 @@ fn ui_invariant_cove_10_1_data_safety_regressions() {
         "switching files after Don't Save must never retain previous document's dirty buffer"
     );
     let _ = md.update(M::FileLoaded(
+        1,
         path_b.clone(),
-        Ok("# Student B\nOriginal B".to_owned()),
+        Ok((
+            "# Student B\nOriginal B".to_owned(),
+            prev_store::atomic::FileIdentity::of_path(&path_b).unwrap(),
+        )),
     ));
     // Now edit B, press Done, then press Back -> must stay on B and ask before going back to A.
     let _ = md.update(M::ToggleEdit);
@@ -1051,7 +1063,7 @@ fn ui_invariant_cove_10_1_data_safety_regressions() {
     let _ = md.update(M::LinkClicked("missing-student-c.md".to_owned()));
     let _ = md.update(M::LeaveDecision(LeaveChoice::DontSave));
     let missing_c = dir.path().join("missing-student-c.md");
-    let _ = md.update(M::FileLoaded(missing_c, Err("No such file".to_owned())));
+    let _ = md.update(M::FileLoaded(2, missing_c, Err("No such file".to_owned())));
     assert!(
         !md.has_content(),
         "failed destination load after Don't Save must never retain previous document's content"
@@ -1067,7 +1079,10 @@ fn ui_invariant_cove_10_1_data_safety_regressions() {
     let empty_path = dir.path().join("empty-grade.md");
     std::fs::write(&empty_path, "").unwrap();
     let (mut empty_md, _) = MarkdownWindow::open(empty_path);
-    let _ = empty_md.update(M::Loaded(Ok(String::new())));
+    let _ = empty_md.update(M::Loaded(Ok((
+        String::new(),
+        prev_store::atomic::FileIdentity::of_path(empty_md.path()).unwrap(),
+    ))));
     assert!(!empty_md.has_content());
     let _ = empty_md.update(M::ToggleEdit);
     for ch in "Grade B+".chars() {
@@ -1085,13 +1100,16 @@ fn ui_invariant_cove_10_1_data_safety_regressions() {
         "Export dialog must open for the first grade typed into an empty Markdown file in Source mode"
     );
 
-    // 4d. Follow-up #4: A failed background reload while the user has
+    // 4d. Follow-up #4 (Astra 92783d9 hold): A failed background reload while the user has
     //     unsaved edits in the current Markdown file must NEVER erase their typed grade or
     //     clear dirty state / let Close proceed without prompting.
     let reload_path = dir.path().join("grade-reload.md");
     std::fs::write(&reload_path, "# Essay\n\nOriginal.\n").unwrap();
     let (mut reload_md, _) = MarkdownWindow::open(reload_path.clone());
-    let _ = reload_md.update(M::Loaded(Ok("# Essay\n\nOriginal.\n".to_owned())));
+    let _ = reload_md.update(M::Loaded(Ok((
+        "# Essay\n\nOriginal.\n".to_owned(),
+        prev_store::atomic::FileIdentity::of_path(&reload_path).unwrap(),
+    ))));
     let _ = reload_md.update(M::ToggleEdit);
     for ch in "Grade B+ ".chars() {
         let _ = reload_md.update(M::EditAction(iced::widget::text_editor::Action::Edit(
@@ -1100,6 +1118,7 @@ fn ui_invariant_cove_10_1_data_safety_regressions() {
     }
     assert!(reload_md.has_unsaved_edits());
     let _ = reload_md.update(M::FileLoaded(
+        0,
         reload_path.clone(),
         Err("File temporarily missing during external save".to_owned()),
     ));
@@ -1116,7 +1135,7 @@ fn ui_invariant_cove_10_1_data_safety_regressions() {
         "Close must still prompt for Save / Don't Save / Cancel after a failed background reload"
     );
 
-    // 5. Regression #6 + Follow-up #2: Recoloring an off-screen/unloaded page-12 PDF note while viewing
+    // 5. Astra #6 + Follow-up #2: Recoloring an off-screen/unloaded page-12 PDF note while viewing
     //    page 1 must immediately mark save_state as Saving and share_status as waiting for save;
     //    and rapid double-picking (Coral -> Sky Blue -> Coral while worker is busy) must coalesce
     //    so the final chosen Coral color always wins on disk!
@@ -1468,7 +1487,7 @@ fn ui_invariant_pdf_drag_combine_momentum_gate_and_cursor_anchored_zoom() {
     use prev::pdf::layout::{Area, Fit};
     use prev::pdf::viewer::{PdfMessage, Zoom};
 
-    // 1. Trackpad momentum & mid-scroll Command press NEVER zoom (PDF + Photo).
+    // 1. Wish #71: Trackpad momentum & mid-scroll Command press NEVER zoom (PDF + Photo).
     let mut gate = winit::platform::pinch::ScrollZoomGate::default();
     assert!(!gate.allows_command_zoom(1, 0, false)); // touch Began without Cmd
     assert!(!gate.allows_command_zoom(4, 0, true)); // Cmd pressed mid-swipe -> stay scroll
@@ -1539,7 +1558,8 @@ fn ui_invariant_pdf_drag_combine_momentum_gate_and_cursor_anchored_zoom() {
         "allowed Command-scroll must zoom Photo normally"
     );
 
-    // 2. Zoom behaviour with stale scroll reports.
+    // 2. Wish #72, as Wish #152 revised it on 8 Dec ("the doc should stay centered when
+    //    zooming in until you it will not be visible anymore and then follows the cursor"):
     //    Command-scroll zoom keeps a page that fits across the window centred, and from the
     //    zoom at which it fills the window holds the exact point under the mouse there,
     //    while stale pre-scroll CanvasView reports arrive between the ticks.
@@ -1563,8 +1583,8 @@ fn ui_invariant_pdf_drag_combine_momentum_gate_and_cursor_anchored_zoom() {
         viewer.layout.content.width <= viewer.view.width + 0.01
     };
     assert!(fits(viewer), "a fitted page fits across the window");
-    // Centred between the sidebar (or the window's left
-    // edge when the sidebar is closed) and the
+    // Wish 154: centred between the sidebar (or, wish 168, the window's left
+    // edge: "we need to do this without the sidebar like preview") and the
     // scroll bar's resting track.
     let centred_left = |view_width: f32, page_width: f32| {
         (view_width - prev::pdf::layout::BAR_RESERVE - page_width) / 2.0
@@ -1663,7 +1683,7 @@ fn ui_invariant_pdf_drag_combine_momentum_gate_and_cursor_anchored_zoom() {
     );
     let _ = (Area::default(), Fit::Page);
 
-    // 3. Dragging a PDF onto the open Combine Files sheet adds it directly to the list!
+    // 3. Wish #70: Dragging a PDF onto the open Combine Files sheet adds it directly to the list!
     let mut cpdf = fixture(1000.);
     let cid = cpdf.id;
     cpdf.prev.windows.get_mut(&cid).unwrap().surface = Some(9901);
@@ -1706,11 +1726,11 @@ fn ui_invariant_pdf_drag_combine_momentum_gate_and_cursor_anchored_zoom() {
 }
 
 #[test]
-fn ui_invariant_pointer_and_keyboard_combine_drop_safety() {
+fn ui_invariant_wishes_73_to_77_and_combine_drop_safety() {
     use prev::pdf::window::Message as P;
     use prev::ui::reading as bar;
 
-    // 1. Search input selection fill has strong contrast in both Light and Dark themes,
+    // 1. Wish #74: Search input selection fill has strong contrast in both Light and Dark themes,
     // and the main reading bar shows ClearSearch (x) ONLY when search text is present.
     let cove_light = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, false, true);
     let cove_dark = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, true, true);
@@ -1761,7 +1781,7 @@ fn ui_invariant_pointer_and_keyboard_combine_drop_safety() {
         "ClearSearch must disappear again once the search box is cleared"
     );
 
-    // 2. Cove Tips modal stays single-column (wider 560 pt card) so sections stack cleanly.
+    // 2. Wish #83: Cove Tips modal stays single-column (wider 560 pt card) so sections stack cleanly.
     spdf.frame(TITLE_BAR, Size::new(1100., 800.), false);
     spdf.deliver(vec![Message::Pdf(spdf.doc(), P::Tips(true))]);
     spdf.settle(vec![]);
@@ -1783,7 +1803,7 @@ fn ui_invariant_pointer_and_keyboard_combine_drop_safety() {
     spdf.deliver(vec![Message::Pdf(spdf.doc(), P::Tips(false))]);
     spdf.settle(vec![]);
 
-    // 3. Findings #2 & #3: Combine Files defers Save until in-flight drops finish probing
+    // 3. Astra Findings #2 & #3: Combine Files defers Save until in-flight drops finish probing
     // (including all 14 pages!) and accepts raw `application/pdf` bytes without a file URL.
     let mut cpdf = fixture(1000.);
     let cid = cpdf.id;
@@ -1931,7 +1951,7 @@ fn ui_invariant_pointer_and_keyboard_combine_drop_safety() {
         "dropping unsupported payload onto Combine Files must show feedback instead of silently discarding"
     );
 
-    // 4. Markdown Ctrl+Command must NOT engage Pan Hand, and Escape closes
+    // 4. Wishes #73 & #77: Markdown Ctrl+Command must NOT engage Pan Hand, and Escape closes
     // Markdown Tips in a single press without clearing an active text selection behind it.
     let mut md = markdown_app(1000.);
     md.frame(TITLE_BAR, Size::new(1000., 680.), false);
@@ -1968,6 +1988,11 @@ fn ui_invariant_pointer_and_keyboard_combine_drop_safety() {
 }
 
 fn render_app_rgba(app: &mut App, theme: Theme) -> (u32, u32, Vec<u8>) {
+    render_top_rgba(app, theme, app.size.height)
+}
+
+// Lay out the whole window, but rasterize only the rows under test.
+fn render_top_rgba(app: &mut App, theme: Theme, height: f32) -> (u32, u32, Vec<u8>) {
     app.prev.theme = theme.clone();
     let mut view = UserInterface::build(
         app.prev.view(app.id),
@@ -1992,7 +2017,7 @@ fn render_app_rgba(app: &mut App, theme: Theme) -> (u32, u32, Vec<u8>) {
         },
         app.pointer,
     );
-    let px = Size::new((app.size.width * 2.) as u32, (app.size.height * 2.) as u32);
+    let px = Size::new((app.size.width * 2.) as u32, (height * 2.) as u32);
     let rgba = app.renderer.screenshot(px, 2., theme.palette().background);
     app.cache = Some(view.into_cache());
     (px.width, px.height, rgba)
@@ -2318,6 +2343,40 @@ fn ui_audit_contact_sheet() {
         false,
     );
 
+    for (format, make) in [
+        ("pdf", fixture as fn(f32) -> App),
+        ("markdown", markdown_app),
+        ("photo", photo_app),
+        ("svg", svg_app),
+    ] {
+        let mut app = make(900.);
+        for (state, width, full) in [
+            ("narrow", 420., false),
+            ("default", 900., false),
+            ("wide", 1728., false),
+            ("fullscreen", 1728., true),
+            ("split", 1080., false),
+            ("split-narrow", 420., false),
+            ("split-fullscreen", 1728., true),
+        ] {
+            app.frame(if full { 0. } else { TITLE_BAR }, Size::new(width, 700.), full);
+            if state == "split" {
+                show_again(&mut app);
+                finish(&mut app);
+            }
+            app.pointer = mouse::Cursor::Unavailable;
+            app.settle(vec![]);
+            render_with_theme(&mut app, cove_light.clone(), &out, &format!("49-wish249-{format}-{state}.png"));
+        }
+    }
+    let mut armed = fixture(712.);
+    armed.deliver(vec![Message::Pdf(armed.doc(), P::ReadingAddNoteButton)]);
+    armed.settle(vec![]);
+    render_with_theme(&mut armed, cove_light.clone(), &out, "49-wish249-pdf-armed.png");
+
+    contents::pictures(&out, &cove_light, &cove_dark);
+    stay_open::pictures(&out);
+    wave_b::pictures(&out);
     search_results::pictures(&out);
     pages_sidebar::picture(&out);
     sideways::pictures(&out, cove_light.clone(), cove_dark.clone());
@@ -2697,7 +2756,7 @@ fn ui_audit_contact_sheet() {
         "25-markdown-code-copy-hover-light.png",
     );
 
-    // 11. Pro Customize Markup Toolbar sheet in Espresso Dark
+    // 11. Wish #78: Pro Customize Markup Toolbar sheet in Espresso Dark
     render_with_theme(
         &mut pdf,
         cove_dark.clone(),
@@ -2710,7 +2769,7 @@ fn ui_audit_contact_sheet() {
     )]);
     pdf.settle(vec![]);
 
-    // 12. Compact Apple Notes Pen dropdown (1-row 5 Apple swatches + live Thickness slider, spectrum closed)
+    // 12. Wish #79: Compact Apple Notes Pen dropdown (1-row 5 Apple swatches + live Thickness slider, spectrum closed)
     pdf.deliver(vec![Message::Pdf(
         pdf_doc,
         P::MarkupOption(
@@ -2739,7 +2798,7 @@ fn ui_audit_contact_sheet() {
     ]);
     pdf.settle(vec![]);
 
-    // 13. Notability-style Laser Pointer on the READING side (Markup bar closed!)
+    // 13. Wish #80: Notability-style Laser Pointer on the READING side (Markup bar closed!)
     let demo_pts: Vec<iced::Point> = (0..26)
         .map(|i| {
             let t = i as f32 / 25.0;
@@ -2761,7 +2820,7 @@ fn ui_audit_contact_sheet() {
     );
     render_with_theme(&mut pdf, cove_dark.clone(), &out, "30-pdf-laser-pointer-dark.png");
 
-    // 14. Markdown narrow 480 pt More menu showing Pointer [Cursor | Hand] + 16 pt
+    // 14. Wishes #81 & #82: Markdown narrow 480 pt More menu showing Pointer [Cursor | Hand] + 16 pt
     md.deliver(vec![Message::Markdown(md.doc(), M::ToggleEdit)]);
     md.frame(TITLE_BAR, Size::new(480., 680.), false);
     md.deliver(vec![Message::Markdown(md.doc(), M::More(true))]);
@@ -2773,7 +2832,7 @@ fn ui_audit_contact_sheet() {
         "31-markdown-narrow-more-pointer-light.png",
     );
 
-    // 15. Tab '+' recents dropdown pinned open in two-tab PDF
+    // 15. Wish #98: Tab '+' recents dropdown pinned open in two-tab PDF
     let mut tabbed = fixture(1100.);
     let second = tabbed._dir.path().join("Slides.pdf");
     numbered_packet(&second, &[(612, 792); 2]);
@@ -2800,7 +2859,7 @@ fn ui_audit_contact_sheet() {
     )]);
     tabbed.settle(vec![]);
 
-    // 16. Same-document PDF Split View (Vertical + Horizontal)
+    // 16. Wish #65 / #103: Same-document PDF Split View (Vertical + Horizontal)
     let mut split_pdf = fixture(1100.);
     show_again(&mut split_pdf);
     split_pdf.settle(vec![]);
@@ -2825,7 +2884,71 @@ fn ui_audit_contact_sheet() {
         "34-pdf-split-horizontal-light.png",
     );
 
-    // 17. Markdown Reading Split View + Glowing Notability Laser Pointer
+    for (layout, orientation) in [
+        (
+            "stacked",
+            prev_store::settings::SplitOrientation::Horizontal,
+        ),
+        ("side", prev_store::settings::SplitOrientation::Vertical),
+    ] {
+        split_pdf.shortcut(Action::SplitOrientation(orientation));
+        finish(&mut split_pdf);
+        let pane = split_pdf
+            .scrollers()
+            .into_iter()
+            .find(|(b, c, _)| b.height > 120. && c.height > b.height)
+            .unwrap()
+            .0;
+        let cursor = if layout == "side" {
+            iced::Point::new(pane.x + pane.width + 4., pane.center_y())
+        } else {
+            iced::Point::new(pane.center_x(), pane.y + pane.height + 4.)
+        };
+        move_pointer(&mut split_pdf, cursor);
+        for (name, theme) in [("light", &cove_light), ("dark", &cove_dark)] {
+            render_with_theme(
+                &mut split_pdf,
+                theme.clone(),
+                &out,
+                &format!("34-split-{layout}-{name}.png"),
+            );
+        }
+    }
+    let mut edges = fixture(1100.);
+    edges.prev.settings.edge_split_delay = prev_store::settings::EdgeSplitDelay::Instant;
+    let _ = reading_image(&mut edges, false);
+    let bounds = edges.scroller().0;
+    for (slot, point) in [
+        ("left", iced::Point::new(bounds.x + 74., bounds.center_y())),
+        (
+            "right",
+            iced::Point::new(bounds.x + bounds.width - 12., bounds.center_y()),
+        ),
+        ("top", iced::Point::new(bounds.center_x(), bounds.y + 16.)),
+        (
+            "bottom",
+            iced::Point::new(bounds.center_x(), bounds.y + bounds.height - 16.),
+        ),
+    ] {
+        let win = edges.prev.windows.get_mut(&edges.id).unwrap();
+        let edge = win.split_edge(point, false).expect("split edge");
+        let _ = win.track_edge(
+            edges.id,
+            Some(edge),
+            None,
+            prev_store::settings::EdgeSplitDelay::Instant,
+        );
+        for (name, theme) in [("light", &cove_light), ("dark", &cove_dark)] {
+            render_with_theme(
+                &mut edges,
+                theme.clone(),
+                &out,
+                &format!("34-edge-{slot}-{name}.png"),
+            );
+        }
+    }
+
+    // 17. Wish #103 / #105: Markdown Reading Split View + Glowing Notability Laser Pointer
     let mut md_split = markdown_app(1100.);
     let md_doc = md_split.doc();
     show_again(&mut md_split);
@@ -2846,7 +2969,7 @@ fn ui_audit_contact_sheet() {
         "35-markdown-split-and-laser-light.png",
     );
 
-    // 18. Photo Split View + Glowing Notability Laser Pointer
+    // 18. Wish #103 / #105: Photo Split View + Glowing Notability Laser Pointer
     let mut photo_split = photo_app(1100.);
     let ph_doc = photo_split.doc();
     show_again(&mut photo_split);
@@ -2867,7 +2990,7 @@ fn ui_audit_contact_sheet() {
         "36-photo-split-and-laser-light.png",
     );
 
-    // 19. SVG Horizontal (Top & Bottom) Split View in Dark Mode
+    // 19. Wish #103 / #105: SVG Horizontal (Top & Bottom) Split View in Dark Mode
     let mut svg_split = svg_app(1100.);
     let sv_doc = svg_split.doc();
     svg_split.deliver(vec![Message::Image(
@@ -2884,7 +3007,7 @@ fn ui_audit_contact_sheet() {
         "37-svg-split-horizontal-dark.png",
     );
 
-    // 20. PDF Sidebar Finder Drag Hover (floating cue pill + gliding coral line, zero shift)
+    // 20. Wish #104: PDF Sidebar Finder Drag Hover (floating cue pill + gliding coral line, zero shift)
     let mut drag_pdf = fixture(1100.);
     let dr_doc = drag_pdf.doc();
     drag_pdf.shortcut(Action::Thumbnails);
@@ -2907,7 +3030,7 @@ fn ui_audit_contact_sheet() {
         "38-pdf-sidebar-drag-hover-light.png",
     );
 
-    // 21. Larger Text (1312 x 848) Fullscreen Toolbar
+    // 21. Wish #108: 16-inch MacBook Pro Larger Text (1312 x 848) Fullscreen Toolbar
     let mut fs_1312 = named_fixture(1312., "Week 4 Field Guide.pdf");
     fs_1312.frame(0., Size::new(1312., 848.), true);
     fs_1312.settle(vec![]);
@@ -2919,7 +3042,7 @@ fn ui_audit_contact_sheet() {
         "39-pdf-fullscreen-1312-light.png",
     );
 
-    // 22. More menu with Open File -> Open in New Window -> Recents + Finder
+    // 22. Wish #109 & #111: More menu with Open File -> Open in New Window -> Recents + Finder
     let mut open_pdf = fixture(1100.);
     let op_doc = open_pdf.doc();
     let sample_md = open_pdf._dir.path().join("Lecture Notes.md");
@@ -2954,7 +3077,7 @@ fn ui_audit_contact_sheet() {
         "40-pdf-open-and-split-submenus-light.png",
     );
 
-    // 23. Notability crisp solid red dot + moving orb wake + floating pill
+    // 23. Wish #107 & #112: Notability crisp solid red dot + moving orb wake + floating pill
     let mut dot_pdf = fixture(1100.);
     let dot_doc = dot_pdf.doc();
     if let Some(p) = dot_pdf.prev.pdf_mut(dot_doc) {
@@ -2977,7 +3100,7 @@ fn ui_audit_contact_sheet() {
         "41-pdf-laser-dot-wake-light.png",
     );
 
-    // 24. Top-bar Laser Options popover open (Cove Light + Custom Yellow)
+    // 24. Wish #116: Top-bar Laser Options popover open (Cove Light + Custom Yellow)
     dot_pdf.deliver(vec![Message::Pdf(
         dot_doc,
         P::Laser(prev::pdf::window::laser::Event::SetTail(true)),
@@ -3000,7 +3123,7 @@ fn ui_audit_contact_sheet() {
         "43-pdf-laser-options-popover-custom.png",
     );
 
-    // 25. Add Note stays on (button still coral) after a note is
+    // 25. Wish #135: Add Note stays on (button still coral) after a note is
     //     placed and its card closed (Cove Light + Custom Yellow)
     let mut note_pdf = fixture(1100.);
     let note_doc = note_pdf.doc();
@@ -3024,7 +3147,7 @@ fn ui_audit_contact_sheet() {
         "45-pdf-add-note-stays-on-custom.png",
     );
 
-    // 26. Stroke Eraser × badge in Markup bar & Eraser Options (Cove + Custom)
+    // 26. Wish #120: Stroke Eraser × badge in Markup bar & Eraser Options (Cove + Custom)
     let mut eraser_pdf = fixture(1100.);
     let er_doc = eraser_pdf.doc();
     eraser_pdf.deliver(vec![
@@ -3061,7 +3184,7 @@ fn ui_audit_contact_sheet() {
         "47-pdf-stroke-eraser-x-custom.png",
     );
 
-    // 27. Slim Markup ⋯ scrollbar (expanded) + tighter sidebar margin
+    // 27. Wish #115 & #117: Slim Markup ⋯ scrollbar (expanded) + tighter sidebar margin
     eraser_pdf.deliver(vec![
         Message::Pdf(er_doc, P::Menu(None)),
         Message::Pdf(er_doc, P::ShowSidebar(Some(pdf_window::Sidebar::Thumbnails))),
@@ -3076,7 +3199,7 @@ fn ui_audit_contact_sheet() {
         "48-pdf-markup-more-slim-scrollbar-light.png",
     );
 
-    // 28. Wide Full-Screen Customize Toolbar (1512 pt, un-dimmed pills)
+    // 28. Wish #125: Wide Full-Screen Customize Toolbar (1512 pt, un-dimmed pills)
     let mut fs_cust = named_fixture(1512., "Week 4 Field Guide.pdf");
     fs_cust.frame(0., Size::new(1512., 848.), true);
     fs_cust.settle(vec![]);
@@ -3093,7 +3216,7 @@ fn ui_audit_contact_sheet() {
         "49-pdf-fullscreen-customize-1512-light.png",
     );
 
-    // 29. Reading ⋯ menu with permanent Add Note row below Laser Pointer
+    // 29. Wish #127: Reading ⋯ menu with permanent Add Note row below Laser Pointer
     let mut more_note = fixture(1100.);
     more_note.deliver(vec![Message::Pdf(
         more_note.doc(),
@@ -3123,21 +3246,21 @@ fn ui_audit_contact_sheet() {
     premium_e_audit::views(&out);
 }
 
-/// Verifies these interactions end-to-end:
+/// Verifies Wishes #78–#83 end-to-end:
 /// - #78 Pro floating Customize Markup sheet (all 8 tools + 9 settings, PDF stays in place)
 /// - #79 Apple PencilKit 5-color Pen dropdown (compact by default, spectrum closed on reopen)
 /// - #80 Notability-style reading-side Laser Pointer (7 colors, Trail/Dot, zero PDF mutation, Markup stays closed)
 /// - #81/#82 Markdown `16 pt` spacing and `[Cursor | Hand]` toggle (wide bar + narrow More menu)
 /// - #83 Wider single-column Cove Tips on PDF and Markdown.
 #[test]
-fn ui_invariant_markup_sheet_apple_colors_laser_and_markdown() {
+fn ui_invariant_wishes_78_to_83_markup_sheet_apple_colors_laser_and_markdown() {
     use pdf_window::Message as P;
     use prev::markdown::Message as M;
     use prev::pdf::window::laser;
     ui::motion::set_reduced(true);
     load_ui_fonts();
 
-    // 1. Pen dropdown opens compact by default (no spectrum grid) and closes spectrum on reopen.
+    // 1. Wish #79: Pen dropdown opens compact by default (no spectrum grid) and closes spectrum on reopen.
     let mut pdf = fixture(1100.);
     let doc = pdf.doc();
     pdf.frame(TITLE_BAR, Size::new(1100., 800.), false);
@@ -3194,7 +3317,7 @@ fn ui_invariant_markup_sheet_apple_colors_laser_and_markdown() {
         "reopening Pen dropdown must always start compact with spectrum closed"
     );
 
-    // 2. Customize Markup Toolbar floating sheet shows all tools (including Pen) + all tool settings.
+    // 2. Wish #78: Customize Markup Toolbar floating sheet shows all tools (including Pen) + all tool settings.
     pdf.deliver(vec![Message::Pdf(
         doc,
         P::ArrangeMarkup(pdf_window::MarkupArrange::Open),
@@ -3231,7 +3354,7 @@ fn ui_invariant_markup_sheet_apple_colors_laser_and_markdown() {
         "Markup bar should be closed before laser check"
     );
 
-    // 3. Reading-side Laser Pointer NEVER opens Markup, NEVER dirties PDF, NEVER changes bytes.
+    // 3. Wish #80: Reading-side Laser Pointer NEVER opens Markup, NEVER dirties PDF, NEVER changes bytes.
     let path = pdf.pdf().path.clone();
     let bytes_before = std::fs::read(&path).unwrap();
     let undo_before = pdf.pdf().viewer().unwrap().edit.history.can_undo();
@@ -3250,7 +3373,7 @@ fn ui_invariant_markup_sheet_apple_colors_laser_and_markdown() {
     );
     assert_eq!(pdf.pdf().laser_color(), laser::DEFAULT_COLOR);
     assert!(pdf.pdf().laser_tail());
-    // NO floating bottom pill on activation; clicking the active
+    // Wish #116: NO floating bottom pill on activation; clicking the active
     // top-bar Laser button opens the Pen-style Laser Options popover.
     assert!(
         label_bounds(&mut pdf, &prev::fl!("laser-trail")).is_none(),
@@ -3337,7 +3460,7 @@ fn ui_invariant_markup_sheet_apple_colors_laser_and_markdown() {
         "Escape must deactivate Laser Pointer"
     );
 
-    // 4. Markdown [Cursor | Hand] pill & narrow More menu Pointer section
+    // 4. Wishes #81 & #82: Markdown [Cursor | Hand] pill & narrow More menu Pointer section
     let mut md = markdown_app(1040.);
     let mdoc = md.doc();
     assert!(!md.prev.markdown_mut(mdoc).unwrap().pan_mode());
@@ -3377,7 +3500,7 @@ fn ui_invariant_council_laser_wheel_custom_swatch_and_overflow_hygiene() {
         mouse_at(app, to, mouse::Event::ButtonReleased(mouse::Button::Left));
     }
 
-    // 1. Laser Pointer coexists cleanly with open Markup toolbar:
+    // 1. Laser Pointer coexists cleanly with open Markup toolbar (the reader Dec 6 rule):
     //    opening Markup keeps Laser available, toggling Laser on while Markup is
     //    open works without mutating the PDF, and toggling Laser off immediately
     //    returns to Pen drawing.
@@ -3706,7 +3829,7 @@ fn assert_scene_text_enclosure(app: &mut App, scene: &str) {
     }
 }
 
-/// History-mined structural oracle 1: Every visible text label in
+/// History-mined structural oracle 1 (Wish #87): Every visible text label in
 /// pills, buttons, popovers, sheets, and menus stays cleanly enclosed within
 /// its parent pill/row and window bounds across Start, PDF, Markdown, and Settings.
 #[test]
@@ -3736,7 +3859,7 @@ fn ui_invariant_universal_pill_button_and_popover_text_enclosure() {
     );
     pdf.settle(vec![]);
     assert_scene_text_enclosure(&mut pdf, "PDF Two-Card Drop overlay");
-    let _ = pdf.prev.pdf_mut(pdoc).unwrap().drag_over(None);
+    pdf.prev.pdf_mut(pdoc).unwrap().drag_over(None);
     pdf.settle(vec![]);
 
     // 3. PDF More menu
@@ -3792,7 +3915,7 @@ fn ui_invariant_universal_pill_button_and_popover_text_enclosure() {
     assert_scene_text_enclosure(&mut settings, "Settings Appearance");
 }
 
-/// History-mined structural oracle 2: Active/selected controls
+/// History-mined structural oracle 2 (Wish #87): Active/selected controls
 /// (selected Pen swatch ring, Thickness slider thumb, Laser active controls)
 /// achieve WCAG >= 3.0:1 non-text contrast in both Cove Cream and Espresso.
 #[test]
@@ -3901,7 +4024,7 @@ fn ui_invariant_nontext_selected_swatch_slider_and_sheet_contrast() {
     }
 }
 
-/// History-mined structural oracle 3: Mouse-wheel scrolling remains
+/// History-mined structural oracle 3 (Wish #87): Mouse-wheel scrolling remains
 /// reachable over active interactive overlays (Laser Pointer in both Trail &
 /// Dot modes, Customize Markup tool & setting cards, and Cove Tips).
 #[test]
@@ -3976,6 +4099,8 @@ fn ui_invariant_universal_wheel_scroll_reachability_over_overlays() {
     let setting_center = inspect_geometry(&mut sheet)
         .texts
         .into_iter()
+        // Widget operations return layout bounds before the scroller's translation.
+        .map(|(t, r)| (t, r - after_pen))
         .find(|(t, r)| t == &setting_label && sb2.contains(r.center()))
         .unwrap_or_else(|| panic!("{setting_label:?} card must be visible in Customize Markup"))
         .1
@@ -4088,7 +4213,7 @@ fn ui_invariant_waves_3_and_4_tab_plus_share_drag_notes_filter_and_split_view() 
     make_note.contents = "Review copper uptake".into();
     app.deliver(vec![Message::Pdf(
         doc,
-        P::NotesLoaded(0, vec![(0, vec![make_note])]),
+        P::NotesLoaded(1, 0, vec![(0, vec![make_note])]),
     )]);
     app.shortcut(Action::NotesSidebar);
     app.settle(vec![]);
@@ -4105,7 +4230,7 @@ fn ui_invariant_waves_3_and_4_tab_plus_share_drag_notes_filter_and_split_view() 
     app.deliver(vec![Message::Pdf(doc, P::ToggleNoteFilter)]);
     app.settle(vec![]);
 
-    // 4. Same-document Split View renders cleanly with right-pane close control
+    // 4. Same-document Split View leaves the page unobstructed
     show_again(&mut app);
     app.settle(vec![]);
     let split_geo = inspect_geometry(&mut app);
@@ -4115,14 +4240,14 @@ fn ui_invariant_waves_3_and_4_tab_plus_share_drag_notes_filter_and_split_view() 
         .filter(|(t, r)| t == "×" && r.x > 500.0 && r.y > 54.0)
         .collect();
     assert!(
-        !close_buttons.is_empty(),
-        "Split View must render a secondary pane close control on the right half"
+        close_buttons.is_empty(),
+        "Split View must leave the secondary corner clear"
     );
     app.shortcut(Action::ToggleSplitView);
     app.settle(vec![]);
 }
 
-/// Verifies these interactions end-to-end across PDF, Markdown, Photo,
+/// Verifies Wishes #103, #104, and #105 end-to-end across PDF, Markdown, Photo,
 /// and SVG:
 /// - Vertical (Side by Side) and Horizontal (Top & Bottom) Split View in every format
 /// - Persisted `SplitOrientation` synced across tabs
@@ -4148,6 +4273,10 @@ fn ui_invariant_cross_format_split_laser_and_sidebar_drag_parity() {
             .expect("empty pane")
             .ticket;
         let owner = app.doc();
+        if label_bounds(app, "Reading Locks").is_some() {
+            assert!(label_bounds(app, "Close Split View").is_some());
+            dispatch_real_escape(app);
+        }
         app.deliver(vec![Message::Choose(ticket, paired::Choice::Again)]);
         app.settle(vec![]);
         assert_eq!(app.doc(), owner);
@@ -4221,8 +4350,8 @@ fn ui_invariant_cross_format_split_laser_and_sidebar_drag_parity() {
         .filter(|(t, r)| t == "×" && r.y > 300.0)
         .collect();
     assert!(
-        !h_badges.is_empty(),
-        "Horizontal PDF Split View must place the close button in the lower pane"
+        h_badges.is_empty(),
+        "Horizontal PDF Split View must leave clear the lower pane"
     );
     pdf.deliver(vec![Message::Pdf(
         p_doc,
@@ -4306,11 +4435,11 @@ fn ui_invariant_cross_format_split_laser_and_sidebar_drag_parity() {
     );
     let md_split_geo = inspect_geometry(&mut md);
     assert!(
-        md_split_geo
+        !md_split_geo
             .texts
             .iter()
             .any(|(t, r)| t == "×" && r.y > 300.0),
-        "Markdown Horizontal Split View must render its close button in the lower pane"
+        "Markdown Horizontal Split View must leave clear the lower pane"
     );
     md.shortcut(Action::LaserPointer);
     md.settle(vec![]);
@@ -4373,8 +4502,8 @@ fn ui_invariant_cross_format_split_laser_and_sidebar_drag_parity() {
         assert!(app.prev.images_mut(id).unwrap().split_view_active());
         let split_geo = inspect_geometry(&mut app);
         assert!(
-            split_geo.texts.iter().any(|(t, r)| t == "×" && r.x > 500.0),
-            "{name} Vertical Split View must render close button on the right pane"
+            !split_geo.texts.iter().any(|(t, r)| t == "×" && r.x > 500.0),
+            "{name} Vertical Split View must leave clear the right pane"
         );
         app.deliver(vec![Message::Image(
             id,
@@ -4383,11 +4512,11 @@ fn ui_invariant_cross_format_split_laser_and_sidebar_drag_parity() {
         app.settle(vec![]);
         let h_split_geo = inspect_geometry(&mut app);
         assert!(
-            h_split_geo
+            !h_split_geo
                 .texts
                 .iter()
                 .any(|(t, r)| t == "×" && r.y > 300.0),
-            "{name} Horizontal Split View must render close button on the bottom pane"
+            "{name} Horizontal Split View must leave clear the bottom pane"
         );
         app.shortcut(Action::LaserPointer);
         app.settle(vec![]);
@@ -4419,9 +4548,9 @@ fn ui_invariant_cross_format_split_laser_and_sidebar_drag_parity() {
     }
 }
 
-/// Verifies these interactions:
+/// Verifies Wishes #107, #108, #109, #112, and #113:
 /// - #107 Notability solid flat `#EA3323` laser dot (no white center, no outer rings) + Yellow rim
-/// - #108 `1312 pt` fullscreen toolbar shows all fullscreen tools
+/// - #108 16-inch MacBook Pro `1312 pt` fullscreen toolbar shows all fullscreen tools
 /// - #109 `Open File -> Open in New Window` opens a second window even when `open_in_tabs = true`
 /// - #112 Laser Pointer uses floating bottom pill with ZERO extra top bar (canvas never shifts)
 /// - #113 & #136 PDF page scrollbar thumb renders in Cove's accent color (not flat grey),
@@ -4506,7 +4635,9 @@ fn ui_invariant_notability_laser_floating_pill_1312_fullscreen_and_coral_scrollb
     assert!(label_bounds(&mut pdf, &prev::fl!("laser-dot")).is_none());
     assert!(pdf.pdf().laser_active());
 
-    // 2. The resting thumb is slim and coral on a warm rail.
+    // 2. Wish #113 & #146: a slim inset coral thumb at rest inside a warm
+    // rail (the reader: "i liked the scroll bar once again ... can we make it look
+    // like that"; this replaces wish #136's rail-less resting bar).
     let thumb_scan_x = 1100.0 - 6.25; // right margin 4.5 + half of 3.5 pt rest width
     let accent_color = ui::reading::accent(&cove_light);
     let rest_a = prev::pdf::window::reading_scroll::rest_alpha(&cove_light);
@@ -4544,20 +4675,20 @@ fn ui_invariant_notability_laser_floating_pill_1312_fullscreen_and_coral_scrollb
     let rail_rgb = rail_color.into_rgba8();
     assert!(
         (0..3).all(|c| rail_px[c].abs_diff(rail_rgb[c]) <= 3),
-        "the resting PDF page scrollbar draws its warm rail below the thumb \
+        "Wish #146: the resting PDF page scrollbar draws its warm rail below the thumb \
          ({:?}, expected {:?})",
         &rail_px[..3],
         &rail_rgb[..3]
     );
 
-    // 3. 1312 x 848 fullscreen shows ALL fullscreen tools
+    // 3. 16-inch MacBook Pro 1312 x 848 fullscreen shows ALL fullscreen tools
     let mut fs = named_fixture(1312., "Week 4 Field Guide.pdf");
     fs.frame(0., Size::new(1312., 848.), true);
     fs.settle(vec![]);
     finish(&mut fs);
     assert!(
         hand_shown(&mut fs),
-        "1312 pt fullscreen must display the expanded fullscreen tools"
+        "1312 pt 16-inch MacBook Pro fullscreen must display the expanded fullscreen tools"
     );
 
     // 4. Open File -> Open in New Window opens a second window even with open_in_tabs = true
@@ -4591,18 +4722,18 @@ fn ui_invariant_notability_laser_floating_pill_1312_fullscreen_and_coral_scrollb
     );
 }
 
-/// Verifies these interactions end-to-end:
+/// Verifies Wishes #115, #116, #117, #118, #119, and #120 end-to-end:
 /// - #115 Slim 3 pt scrollbars with 9 pt clear right lane in Markup ⋯ & other scrolling popovers
 /// - #116 Laser stays in `…` by default, activates with no bottom pill, top-bar popover on 2nd click
 /// - #117 Tighter sidebar width (232 pt) + SIDE_MARGIN (4 pt since #168) reclaim page reading width
 /// - #118 Real `CursorMoved` pointer hover through `Open File` -> `Open in New Tab` / `New Window`
-///        opens the 3rd-level Recents + `Open from Finder…` submenu cleanly every time
+///   opens the 3rd-level Recents + `Open from Finder…` submenu cleanly every time
 /// - #119 & #135 Reading bar `Add Note` replaces `Notes & Highlights`; a 2nd press turns it off
-///        click, Markup defaults omit `Note` (7 tools) while `TOOLS` preserves all 8
+///   click, Markup defaults omit `Note` (7 tools) while `TOOLS` preserves all 8
 /// - #120 Stroke Eraser (`X`) & Circle Eraser (`E`) names/icons + conflict-free tool letters across
-///        PDF, Markdown, Photo, SVG + strict typing/settings guards + Cove Tips `Tool letters` row
+///   PDF, Markdown, Photo, SVG + strict typing/settings guards + Cove Tips `Tool letters` row
 #[test]
-fn ui_invariant_popovers_hover_margins_shortcuts_and_scrollbars() {
+fn ui_invariant_wishes_115_to_120_popovers_hover_margins_shortcuts_and_scrollbars() {
     use iced::keyboard::{Key, Modifiers};
     use iced::mouse;
     use prev::pdf::markup::{Shape, Tool};
@@ -4611,7 +4742,7 @@ fn ui_invariant_popovers_hover_margins_shortcuts_and_scrollbars() {
     ui::motion::set_reduced(true);
     load_ui_fonts();
 
-    // 1. Expanded Markup ⋯ popover keeps every label and right-aligned
+    // 1. Wish #115: Expanded Markup ⋯ popover keeps every label and right-aligned
     //    shortcut (`V`, `⌘Z`, `⇧⌘Z`) clear of the right 9 pt scrollbar lane.
     let mut pdf = fixture(1100.);
     let doc = pdf.doc();
@@ -4631,13 +4762,13 @@ fn ui_invariant_popovers_hover_margins_shortcuts_and_scrollbars() {
             .unwrap_or_else(|| panic!("expected '{needle}' inside Markup ⋯ menu"));
         assert!(
             r.x + r.width <= panel_right - 9.0 + 0.5,
-            "'{needle}' right edge ({:.1}) overlaps the 9 pt scrollbar lane (limit {:.1})",
+            "Wish #115: '{needle}' right edge ({:.1}) overlaps the 9 pt scrollbar lane (limit {:.1})",
             r.x + r.width,
             panel_right - 9.0
         );
     }
 
-    // 2. Real pointer-hover traversal through `… -> Open File -> Open in New Tab /
+    // 2. Wish #118: Real pointer-hover traversal through `… -> Open File -> Open in New Tab /
     //    Open in New Window` reveals Recents + `Open from Finder…` and never gets stuck.
     let recent_md = pdf._dir.path().join("Hover Check.md");
     std::fs::write(&recent_md, "# Hover Check\n").unwrap();
@@ -4665,13 +4796,13 @@ fn ui_invariant_popovers_hover_margins_shortcuts_and_scrollbars() {
     assert!(
         label_bounds(&mut pdf, "Hover Check.md").is_some()
             && label_bounds(&mut pdf, "Open from Finder…").is_some(),
-        "hovering Open in New Window must reveal 3rd-level Recents + Open from Finder…"
+        "Wish #118: hovering Open in New Window must reveal 3rd-level Recents + Open from Finder…"
     );
     // Move away onto Open in New Tab, leave completely, then re-hover Open in New Window
     move_to(&mut pdf, new_tab_r.center());
     assert!(
         label_bounds(&mut pdf, "Hover Check.md").is_some(),
-        "moving to Open in New Tab must show Recents cleanly"
+        "Wish #118: moving to Open in New Tab must show Recents cleanly"
     );
     move_to(&mut pdf, iced::Point::new(120.0, 220.0));
     move_to(&mut pdf, open_file_r.center());
@@ -4681,12 +4812,12 @@ fn ui_invariant_popovers_hover_margins_shortcuts_and_scrollbars() {
     assert!(
         label_bounds(&mut pdf, "Hover Check.md").is_some()
             && label_bounds(&mut pdf, "Open from Finder…").is_some(),
-        "re-hovering Open in New Window after leaving must NOT get stuck"
+        "Wish #118: re-hovering Open in New Window after leaving must NOT get stuck"
     );
     pdf.deliver(vec![Message::Pdf(doc, P::Overflow(None))]);
     pdf.settle(vec![]);
 
-    // 3. Reading bar Add Note on/off + 8-item MarkupBar default
+    // 3. Wish #119, #127 & #135: Reading bar Add Note on/off + 8-item MarkupBar default
     assert_eq!(MarkupBar::default().items.len(), 8);
     assert!(MarkupBar::default().items.contains(&MarkupItem::Note));
     assert_eq!(MarkupItem::TOOLS.len(), 8);
@@ -4696,7 +4827,7 @@ fn ui_invariant_popovers_hover_margins_shortcuts_and_scrollbars() {
     assert_eq!(pdf.pdf().viewer().unwrap().edit.tool, Tool::Note);
     assert!(
         !pdf.pdf().markup_bar_shown(),
-        "Add Note from reading bar must keep Markup bar closed"
+        "Wish #119: Add Note from reading bar must keep Markup bar closed"
     );
     // A second press turns it off, with no popover in the way.
     pdf.deliver(vec![Message::Pdf(doc, P::ReadingAddNoteButton)]);
@@ -4704,10 +4835,10 @@ fn ui_invariant_popovers_hover_margins_shortcuts_and_scrollbars() {
     assert_eq!(pdf.pdf().viewer().unwrap().edit.tool, Tool::Select);
     assert!(
         label_bounds(&mut pdf, &prev::fl!("reading-note-stop")).is_none(),
-        "second press on Add Note must turn it off, not open a popover"
+        "Wish #135: second press on Add Note must turn it off, not open a popover"
     );
 
-    // 4. Unified single-letter tool shortcuts + Eraser modes + guards + Cove Tips
+    // 4. Wish #120: Unified single-letter tool shortcuts + Eraser modes + guards + Cove Tips
     let press_key = |app: &mut App, ch: &'static str, mods: Modifiers| {
         let task = app.prev.update(Message::Key(
             app.id,
@@ -4813,7 +4944,7 @@ fn ui_invariant_popovers_hover_margins_shortcuts_and_scrollbars() {
     pdf.settle(vec![]);
     assert!(
         label_bounds(&mut pdf, "Tool letters").is_some(),
-        "Cove Tips must display the Tool letters row"
+        "Wish #120: Cove Tips must display the Tool letters row"
     );
 
     // Markdown reading-mode single-letter shortcuts: M Hand, V Select, L Laser (blocked in edit mode)
@@ -4873,7 +5004,7 @@ fn ui_invariant_popovers_hover_margins_shortcuts_and_scrollbars() {
     assert_eq!(
         hand_note.pdf().viewer().unwrap().edit.tool,
         Tool::Note,
-        "Escape while writing a card finishes only the card"
+        "Wish #135: Escape while writing a card finishes only the card"
     );
     dispatch_real_escape(&mut hand_note);
     assert_eq!(hand_note.pdf().viewer().unwrap().edit.tool, Tool::Select);
@@ -4887,30 +5018,27 @@ fn ui_invariant_popovers_hover_margins_shortcuts_and_scrollbars() {
         "subsequent Escape after Add Note is off must release Hand"
     );
 
-    // Non-fullscreen default reading bar omits Add Note across all
-    // widths (keeping the compact 8-button default), while pressing N reveals
-    // the active top-bar Add Note button even on narrow 613/712 pt windows, and
-    // full-screen (both 960 pt narrow fallback and 1312 pt wide) shows Add Note
-    // permanently where Notes & Highlights lived.
+    // #259 supersedes the mode-only rule. The compact window still
+    // shows a temporary Note, and either wide mode has the same controls.
     for width in [613., 712., 800., 889., 1100.] {
         let mut w_pdf = fixture(width);
         assert!(
             add_note_button(&mut w_pdf).is_none(),
-            "idle non-fullscreen bar at {width} pt must omit Add Note"
+            "Compact toolbar: idle non-fullscreen bar at {width} pt must omit Add Note"
         );
         press_key(&mut w_pdf, "n", Modifiers::empty());
         let btn_pt = add_note_button(&mut w_pdf).unwrap_or_else(|| {
-            panic!("active Add Note button missing after N at {width} pt")
+            panic!("Compact toolbar: active Add Note button missing after N at {width} pt")
         });
         toolbar_click(&mut w_pdf, btn_pt);
         assert_eq!(
             w_pdf.pdf().viewer().unwrap().edit.tool,
             Tool::Select,
-            "clicking the active Add Note button at {width} pt must turn it off"
+            "Wish #135: clicking the active Add Note button at {width} pt must turn it off"
         );
         assert!(
             add_note_button(&mut w_pdf).is_none(),
-            "exiting Add Note at {width} pt must hide temporary top-bar button"
+            "Compact toolbar: exiting Add Note at {width} pt must hide temporary top-bar button"
         );
     }
     for width in [960., 1312.] {
@@ -4919,11 +5047,39 @@ fn ui_invariant_popovers_hover_margins_shortcuts_and_scrollbars() {
         fs_pdf.settle(vec![]);
         assert!(
             add_note_button(&mut fs_pdf).is_some(),
-            "full-screen bar at {width} pt must show Add Note while idle"
+            "Narrow fallback or expanded full-screen bar at {width} pt must show Add Note while idle"
         );
     }
 
-    // Fit Width shortcut (⌥⌘9) works alongside Fit Page (⌘9).
+    for width in [1280., 1400., 1440., 1600., 1728.] {
+        let mut desktop = fixture(width);
+        assert!(
+            desktop.pdf().wide_full_screen_bar(),
+            "no expanded toolbar at {width}"
+        );
+        assert!(
+            add_note_button(&mut desktop).is_some(),
+            "no Note at {width}"
+        );
+        assert!(hand_shown(&mut desktop), "no Hand at {width}");
+        open_customizing(&mut desktop);
+        assert!(
+            label_bounds(
+                &mut desktop,
+                &prev::fl!("toolbar-customize-title-full-screen")
+            )
+            .is_some()
+        );
+        assert!(
+            label_bounds(
+                &mut desktop,
+                &prev::fl!("toolbar-customize-full-screen-hint")
+            )
+            .is_some()
+        );
+    }
+
+    // Wish #123: Fit Width shortcut (⌥⌘9) works alongside Fit Page (⌘9).
     assert_eq!(
         prev::shortcuts::lookup(
             &Key::Character("9".into()),
@@ -4942,7 +5098,7 @@ fn ui_invariant_popovers_hover_margins_shortcuts_and_scrollbars() {
     hand_note.settle(vec![]);
     assert_eq!(hand_note.pdf().viewer().unwrap().fit, prev::pdf::layout::Fit::Width);
 
-    // Right-clicking selected text in Markdown shows "Search with Google"
+    // Wish #124: right-clicking selected text in Markdown shows "Search with Google"
     // right alongside Look Up and Copy, and builds an RFC 3986 Google search URL.
     let mut md_web = markdown_app(1100.);
     let mw_doc = md_web.doc();
@@ -4960,7 +5116,7 @@ fn ui_invariant_popovers_hover_margins_shortcuts_and_scrollbars() {
     md_web.settle(vec![]);
     assert!(
         label_bounds(&mut md_web, &prev::fl!("pdf-search-web")).is_some(),
-        "Markdown right-click word menu must show Search with Google"
+        "Wish #124: Markdown right-click word menu must show Search with Google"
     );
     assert_eq!(
         prev::portal::web_search_url("ATP synthase"),
@@ -4968,13 +5124,13 @@ fn ui_invariant_popovers_hover_margins_shortcuts_and_scrollbars() {
     );
 }
 
-/// Verifies these interactions end-to-end:
+/// Verifies Wishes #125, #127, #128, #130, and #131 end-to-end:
 /// - #125 Full-screen Customize Toolbar in More menu, View menu, and separate `[reading-bar-full-screen]` preset
-/// - #127 Default 8-tool Markup bar with Note + narrow-width priority keeping a trailing Note visible + permanent `…` Add Note row
+/// - #127 Default 8-tool Markup bar with Note + narrow-width priority keeping the reader's trailing Note visible + permanent `…` Add Note row
 /// - #128 & #131 Laser Size (`Small | Medium | Large`) persistence & Markdown `laser::veil` cursor hiding without blocking wheel scroll
 /// - #130 New files open with sidebar closed (no auto-Contents pop) while previously opened PDFs & Markdown remember their sidebar state
 #[test]
-fn ui_invariant_fullscreen_customize_note_laser_and_sidebar() {
+fn ui_invariant_wishes_125_to_131_fullscreen_customize_note_laser_and_sidebar() {
     use iced::mouse;
     use iced_runtime::user_interface::UserInterface;
     use pdf_window::{Bar, Customize, Message as P, Sidebar};
@@ -4983,37 +5139,37 @@ fn ui_invariant_fullscreen_customize_note_laser_and_sidebar() {
     use prev_store::places::{Places, SavedSidebar};
     use prev_store::settings::{LaserSize, MarkupBar, MarkupItem};
 
-    // 1. Wide full-screen enables Customize Toolbar everywhere and isolates settings.
+    // 1. Wish #125: Wide full-screen enables Customize Toolbar everywhere and isolates settings.
     let mut fs = fixture(1512.);
     fs.frame(0., Size::new(1512., 848.), true);
     fs.settle(vec![]);
     assert!(
         fs.pdf().can_customize_toolbar(),
-        "View > Customize Toolbar must be enabled in wide full screen"
+        "Wish #125: View > Customize Toolbar must be enabled in wide full screen"
     );
     fs.deliver(vec![Message::Pdf(fs.doc(), P::Overflow(Some(Bar::Main)))]);
     fs.settle(vec![]);
     assert!(
         label_bounds(&mut fs, &prev::fl!("toolbar-customize")).is_some(),
-        "wide full-screen More menu must show Customize Toolbar…"
+        "Wish #125: wide full-screen More menu must show Customize Toolbar…"
     );
     assert!(
         label_bounds(&mut fs, &prev::fl!("reading-add-note")).is_some(),
-        "wide full-screen More menu must show permanent Add Note row"
+        "Wish #127: wide full-screen More menu must show permanent Add Note row"
     );
     fs.deliver(vec![Message::Pdf(fs.doc(), P::Customize(Customize::Open))]);
     fs.settle(vec![]);
     assert!(
         label_bounds(&mut fs, &prev::fl!("toolbar-customize-title-full-screen")).is_some(),
-        "wide full-screen Customize must display Customize Full-Screen Toolbar title"
+        "Wide toolbar customization must identify the visible row"
     );
     assert!(
         label_bounds(&mut fs, &prev::fl!("toolbar-customize-full-screen-hint")).is_some(),
-        "wide full-screen Customize must explain changes apply only in full screen"
+        "Customize must explain both window modes use the wide layout"
     );
 
-    // 2. Narrow-width Markup bar hides Redact/Sign/Shape/Text/Eraser/Highlight
-    //    before Note even when Note sits last.
+    // 2. Wish #127: Narrow-width Markup bar hides Redact/Sign/Shape/Text/Eraser/Highlight
+    //    before Note even when Note sits last (the reader's saved prev-dev.toml order).
     let mut narrow_markup = fixture(500.);
     let nm_doc = narrow_markup.doc();
     let elis_markup_order = MarkupBar {
@@ -5040,10 +5196,10 @@ fn ui_invariant_fullscreen_customize_note_laser_and_sidebar() {
     let note_in_overflow = label_bounds(&mut narrow_markup, &prev::fl!("markup-tool-note")).is_some();
     assert!(
         redact_in_overflow && !note_in_overflow,
-        "the reader's trailing Note must stay on narrow Markup bar after Redact hides into overflow (redact_in_overflow={redact_in_overflow}, note_in_overflow={note_in_overflow})"
+        "Wish #127: the reader's trailing Note must stay on narrow Markup bar after Redact hides into overflow (redact_in_overflow={redact_in_overflow}, note_in_overflow={note_in_overflow})"
     );
 
-    // 3. Permanent Add Note row in windowed More menu toggles the active state.
+    // 3. Wish #127: Permanent Add Note row in windowed More menu toggles the active state.
     let mut win_more = fixture(900.);
     let wm_doc = win_more.doc();
     win_more.deliver(vec![Message::Pdf(wm_doc, P::Overflow(Some(Bar::Main)))]);
@@ -5052,7 +5208,7 @@ fn ui_invariant_fullscreen_customize_note_laser_and_sidebar() {
     let note_r = label_bounds(&mut win_more, &prev::fl!("reading-add-note")).unwrap();
     assert!(
         note_r.y > laser_r.y && (note_r.y - laser_r.y) <= 34.0,
-        "Add Note row ({}) must sit directly below Laser Pointer ({})",
+        "Wish #127: Add Note row ({}) must sit directly below Laser Pointer ({})",
         note_r.y,
         laser_r.y
     );
@@ -5061,11 +5217,11 @@ fn ui_invariant_fullscreen_customize_note_laser_and_sidebar() {
     win_more.deliver(vec![Message::Pdf(wm_doc, P::Overflow(Some(Bar::Main)))]);
     win_more.settle(vec![]);
     let stop_r = label_bounds(&mut win_more, &prev::fl!("reading-note-stop"))
-        .expect("active Note must switch More row to Stop Adding Notes");
+        .expect("Wish #127: active Note must switch More row to Stop Adding Notes");
     toolbar_click(&mut win_more, stop_r.center());
     assert_eq!(win_more.pdf().viewer().unwrap().edit.tool, Tool::Select);
 
-    // 4. Laser Size option inside Laser Options + Markdown cursor veil & scroll.
+    // 4. Wish #131 & #128: Laser Size option inside Laser Options + Markdown cursor veil & scroll.
     let mut md = markdown_app(1100.);
     let md_doc = md.doc();
     md.deliver(vec![
@@ -5077,7 +5233,7 @@ fn ui_invariant_fullscreen_customize_note_laser_and_sidebar() {
         label_bounds(&mut md, &prev::fl!("laser-section-size")).is_some()
             && label_bounds(&mut md, &prev::fl!("laser-size-small")).is_some()
             && label_bounds(&mut md, &prev::fl!("laser-size-large")).is_some(),
-        "Laser Options must expose Size (Small / Medium / Large)"
+        "Wish #131: Laser Options must expose Size (Small / Medium / Large)"
     );
     let large_pt = label_bounds(&mut md, &prev::fl!("laser-size-large"))
         .unwrap()
@@ -5128,7 +5284,7 @@ fn ui_invariant_fullscreen_customize_note_laser_and_sidebar() {
         assert_eq!(
             mouse_interaction,
             mouse::Interaction::Hidden,
-            "active Laser over Markdown body must hide system cursor"
+            "Wish #128: active Laser over Markdown body must hide system cursor"
         );
     }
     let (bar_state, _) = ui.update(
@@ -5147,11 +5303,11 @@ fn ui_invariant_fullscreen_customize_note_laser_and_sidebar() {
         assert_ne!(
             mouse_interaction,
             mouse::Interaction::Hidden,
-            "system cursor must reappear over the toolbar"
+            "Wish #128: system cursor must reappear over the toolbar"
         );
     }
 
-    // 5. Brand-new PDF with outline stays sidebar-closed; toggling sidebar
+    // 5. Wish #130: Brand-new PDF with outline stays sidebar-closed; toggling sidebar
     //    persists per-file in places.toml and restores on reopen.
     let dir = tempfile::tempdir().unwrap();
     let places_path = dir.path().join("places.toml");
@@ -5164,20 +5320,23 @@ fn ui_invariant_fullscreen_customize_note_laser_and_sidebar() {
     // Even if OutlineLoaded arrives with non-empty headings, a brand-new PDF stays closed!
     app_a.deliver(vec![Message::Pdf(
         app_a.doc(),
-        P::OutlineLoaded(vec![prev_pdf::engine::OutlineItem {
-            title: "Chapter 1".into(),
-            target: Some(prev_pdf::engine::LinkTarget::Page {
-                index: 0,
-                point: None,
-            }),
-            children: Vec::new(),
-        }]),
+        P::OutlineLoaded(
+            1, 0,
+            vec![prev_pdf::engine::OutlineItem {
+                title: "Chapter 1".into(),
+                target: Some(prev_pdf::engine::LinkTarget::Page {
+                    index: 0,
+                    point: None,
+                }),
+                children: Vec::new(),
+            }],
+        ),
     )]);
     app_a.settle(vec![]);
     assert_eq!(
         app_a.pdf().sidebar(),
         None,
-        "brand-new PDF with outline must open with sidebar closed"
+        "Wish #130: brand-new PDF with outline must open with sidebar closed"
     );
     // Opening sidebar marks reading place dirty with SavedSidebar::Thumbnails.
     app_a.deliver(vec![Message::Pdf(
@@ -5192,7 +5351,7 @@ fn ui_invariant_fullscreen_customize_note_laser_and_sidebar() {
     assert_eq!(
         disk.get(&path_a).and_then(|p| p.sidebar),
         Some(SavedSidebar::Thumbnails),
-        "closing/flushing must save open sidebar tab in places.toml"
+        "Wish #130: closing/flushing must save open sidebar tab in places.toml"
     );
     // Reopening with restored place opens Thumbnails; brand-new sibling stays closed.
     let mut reopened = prev::pdf::window::PdfWindow::open(path_a.clone()).0;
@@ -5200,7 +5359,7 @@ fn ui_invariant_fullscreen_customize_note_laser_and_sidebar() {
     assert_eq!(
         disk.get_or_folder_zoom(&pdf_b).and_then(|p| p.sidebar),
         None,
-        "brand-new sibling PDF must not inherit open sidebar"
+        "Wish #130: brand-new sibling PDF must not inherit open sidebar"
     );
     let _ = reopened;
 }
@@ -5236,6 +5395,56 @@ fn dispatch_real_escape(app: &mut App) {
     }
     app.deliver(messages);
     app.settle(vec![]);
+}
+
+#[test]
+fn ui_invariant_wish_249_split_is_a_temporary_left_control_in_every_reader() {
+    use prev::ui::reading::controls::Control::SplitOptions;
+    use image_window::Message as I;
+    for mut app in [fixture(1080.), markdown_app(1080.), photo_app(1080.), svg_app(1080.)] {
+        for (step, active) in [false, true, false].into_iter().enumerate() {
+            let mut hits = Vec::new();
+            for x in (86..1080).step_by(16) {
+                app.pointer = mouse::Cursor::Available(iced::Point::new(x as f32, 27.));
+                let sent = app.pass(&[
+                    Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                    Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+                ]);
+                if sent.iter().any(|m| matches!(m, Message::Pdf(_, P::Reading(SplitOptions(true)))
+                    | Message::Markdown(_, M::Reading(SplitOptions(true))) | Message::Image(_, I::Reading(SplitOptions(true))))) {
+                    hits.push(x);
+                }
+            }
+            assert_eq!(app.prev.menu_state().split_active.is_some(), active);
+            assert_eq!(!hits.is_empty(), active, "{hits:?}");
+            assert!(hits.iter().all(|&x| x < 140));
+            if active {
+                app.pointer = mouse::Cursor::Unavailable;
+                let theme = app.prev.theme.clone();
+                assert!(accent_pixels(&mut app, &theme, iced::Point::new(105., 27.)) > 0);
+                toolbar_click(&mut app, iced::Point::new(105., 27.));
+                toolbar_click_label(&mut app, "Exit Split View");
+            } else if step == 0 {
+                show_again(&mut app);
+                finish(&mut app);
+            }
+            app.settle(vec![]);
+        }
+    }
+}
+
+#[test]
+fn ui_invariant_wish_249_notes_precede_the_title() {
+    for width in [712., 1728.] {
+        let mut app = named_fixture(width, "A.pdf");
+        if width == 712. {
+            app.deliver(vec![Message::Pdf(app.doc(), P::ReadingAddNoteButton)]);
+            app.settle(vec![]);
+        }
+        let note = add_note_button(&mut app).unwrap();
+        let title = label_bounds(&mut app, "A.pdf").unwrap();
+        assert!(note.x < title.x, "{width}: {note:?} {title:?}");
+    }
 }
 
 /// The middle of the reading bar's Add Note button, found by clicking along
@@ -5311,7 +5520,7 @@ fn notes_in_document(app: &mut App) -> Vec<String> {
     notes
 }
 
-/// Add Note stays on,
+/// Wish #135 (the reader: "it turns off after you add note once"): Add Note stays on,
 /// button coral, one note per page click, until the button, Escape with no card
 /// open, another tool or pointer, or leaving the document turns it off. The
 /// Hand it replaced comes back, and every note written reaches the document.
@@ -5525,9 +5734,14 @@ fn ui_invariant_add_note_stays_on_until_turned_off() {
     assert_eq!(notes_in_document(&mut app), ["left behind"]);
 }
 
-/// In full screen, the title precedes Search and the active Laser sits before Mark
-/// up. Measure the three gaps between the middle tools, title, Search and
-/// right-hand tools on the rendered pixels.
+/// The reader, 7 Dec: in full screen "the title is next to the search bar just like in
+/// normal window", and an active Laser sits on the right, before Mark up.
+/// The reader, 8 Dec: "why the heck is the title not centered here?" and "so much
+/// white space on the left of the title compared to no space between it and
+/// search", then "there is not equal space between title search and the
+/// tools": measured on the drawn pixels, the clear space from the middle tools
+/// to the name, from the name to Search, and from Search to the right-hand
+/// tools is equal.
 #[test]
 fn ui_invariant_full_screen_name_is_beside_search_and_active_laser_is_right() {
     use pdf_window::{Customize, Message as P};
@@ -5662,10 +5876,17 @@ fn ui_invariant_full_screen_name_is_beside_search_and_active_laser_is_right() {
     }
 }
 
-/// Hovering and dragging widen the thumb without changing its warm coral colour.
-/// The light thumb measures 2.72:1 against the rail and at least 3:1 against the
-/// adjacent paper. Increasing contrast against the rail previously darkened the
-/// widened thumb. The 22-point activation zone is tested in reading_scroll.rs.
+/// Wish #146 (the reader: "i liked the scroll bar once again ... can we make it look
+/// like that and currently when expanded it it dark and i want it a nice warm
+/// like this please") and wish #150 (the reader: "also the scroll bar still doesnt
+/// have that nice warm look like we said"). At rest and widened (hovered or
+/// dragged) alike: the light warm coral thumb of his screenshot on its faint
+/// warm rail, so pointing at the bar only widens it. This retires wish #146's
+/// rule that deepened the widened thumb until it reached WCAG 3:1 against its
+/// rail: that made it the darker brown he asked to undo. His light thumb on
+/// its rail measures 2.72:1 and is pinned as he chose it; against the paper
+/// beside the bar it still reaches 3:1. Wish #136's quicker timing (22-point
+/// zone, widening at once) is unchanged and tested in `reading_scroll.rs`.
 #[test]
 fn ui_invariant_scroll_bar_is_warm_at_rest_and_when_widened() {
     use prev::pdf::window::reading_scroll::{
@@ -5705,8 +5926,10 @@ fn ui_invariant_scroll_bar_is_warm_at_rest_and_when_widened() {
                     assert_eq!(under, rail_at_rest, "{name} dark {dark} {dragged}: the rail darkens");
                     let thumb = ui::blend(under, accent, wide);
                     assert_eq!(thumb, thumb_at_rest, "{name} dark {dark} {dragged}: the thumb changes");
-                    // Report the ratio against the faint rail separately. Raising
-                    // it to 3:1 would darken the thumb on hover.
+                    // The reader's pinned choice (wish #150): the thumb against its
+                    // own faint rail is reported, not raised to 3:1, since
+                    // raising it is what made the widened bar dark. It
+                    // stays a clearly visible step above the rail.
                     let ratio = contrast_ratio(thumb, under);
                     assert!(
                         ratio >= 2.6,
@@ -5741,8 +5964,7 @@ fn ui_invariant_scroll_bar_is_warm_at_rest_and_when_widened() {
                 }
             }
             if cove && !dark {
-                // Reference colours are #B77663 for the thumb and #E3DFD7 for the
-                // rail.
+                // The reader's screenshot: thumb #B77663, rail #E3DFD7.
                 let near = |c: Color, hex: u32| {
                     let c = c.into_rgba8();
                     let want = [(hex >> 16) as u8, (hex >> 8) as u8, hex as u8];
@@ -5784,26 +6006,14 @@ fn ui_invariant_scroll_bar_is_warm_at_rest_and_when_widened() {
         app
     };
     let near = |a: [u8; 3], b: [u8; 4]| (0..3).all(|c| a[c].abs_diff(b[c]) <= 3);
-    let out = std::env::var_os("COVE_SCROLL_EVIDENCE").map(PathBuf::from);
     for dark in [false, true] {
         let theme = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, dark, true);
-        let accent = ui::reading::accent(&theme);
-        let mode = if dark { "dark" } else { "light" };
         for (format, mut app) in [("PDF", fixture(1100.)), ("Markdown", long_markdown())] {
             let top = app.scroller().0.y;
             // A row inside the thumb at the top, and one far below it.
             let (in_thumb, below) = (top + 18., top + 400.);
-            let shot = |app: &mut App, name: &str| {
-                let (w, h, rgba) = render_app_rgba(app, theme.clone());
-                if let Some(out) = &out
-                    && !name.is_empty()
-                {
-                    std::fs::create_dir_all(out).unwrap();
-                    ::image::RgbaImage::from_raw(w, h, rgba.clone())
-                        .unwrap()
-                        .save(out.join(name))
-                        .unwrap();
-                }
+            let shot = |app: &mut App| {
+                let (w, _, rgba) = render_app_rgba(app, theme.clone());
                 move |x: f32, y: f32| -> [u8; 3] {
                     let i = (((y * 2.) as u32 * w + (x * 2.) as u32) * 4) as usize;
                     [rgba[i], rgba[i + 1], rgba[i + 2]]
@@ -5813,41 +6023,36 @@ fn ui_invariant_scroll_bar_is_warm_at_rest_and_when_widened() {
             let at = format!("{format} dark {dark}");
 
             app.pointer = mouse::Cursor::Unavailable;
-            let rest = shot(&mut app, &format!("scroll-{format}-{mode}-rest.png"));
+            let rest = shot(&mut app);
             let x = 1100. - 4.5 - 1.75;
-            let rail_rest = rail(&theme, Kind::Page, 0., false);
-            let expected = ui::blend(rail_rest, accent, rest_alpha(&theme)).into_rgba8();
+            let (thumb, track) = scroll_palette(dark);
             assert!(
-                near(rest(x, in_thumb), expected),
-                "{at}: resting thumb {:?} is not {expected:?}",
+                near(rest(x, in_thumb), thumb),
+                "{at}: resting thumb {:?}",
                 rest(x, in_thumb)
             );
             assert!(
-                near(rest(x, below), rail_rest.into_rgba8()),
-                "{at}: resting rail {:?} is not {:?}",
-                rest(x, below),
-                rail_rest.into_rgba8()
+                near(rest(x, below), track),
+                "{at}: resting track {:?}",
+                rest(x, below)
             );
             let ratio = contrast_ratio(colour(rest(x, in_thumb)), colour(rest(1098., below)));
             assert!(ratio >= 3.0, "{at}: resting thumb {ratio:.2}:1 against the page beside it");
 
             // 20 points from the edge, inside the 22-point zone.
             app.pointer = mouse::Cursor::Available(iced::Point::new(1080., below));
-            let _ = shot(&mut app, "");
-            let wide = shot(&mut app, &format!("scroll-{format}-{mode}-hovered.png"));
+            let _ = shot(&mut app);
+            let wide = shot(&mut app);
             let x = 1100. - 4.5 - 3.5;
-            let rail_wide = rail(&theme, Kind::Page, 1., false);
-            let expected = ui::blend(rail_wide, accent, wide_alpha(&theme)).into_rgba8();
             assert!(
-                near(wide(x, in_thumb), expected),
-                "{at}: widened thumb {:?} is not the warm {expected:?}",
+                near(wide(x, in_thumb), thumb),
+                "{at}: widened thumb {:?}",
                 wide(x, in_thumb)
             );
             assert!(
-                near(wide(x, below), rail_wide.into_rgba8()),
-                "{at}: widened rail {:?} is not {:?}",
-                wide(x, below),
-                rail_wide.into_rgba8()
+                near(wide(x, below), track),
+                "{at}: widened track {:?}",
+                wide(x, below)
             );
             assert_eq!(
                 wide(x, in_thumb),
@@ -5867,19 +6072,26 @@ fn ui_invariant_scroll_bar_is_warm_at_rest_and_when_widened() {
     }
 }
 
-/// In dark mode the old full-coral
+// Approved rendered thumb and rail sRGB values, independent of the blend implementation.
+fn scroll_palette(dark: bool) -> ([u8; 4], [u8; 4]) {
+    if dark {
+        ([190, 115, 93, 255], [55, 51, 49, 255])
+    } else {
+        ([183, 118, 99, 255], [227, 223, 215, 255])
+    }
+}
+
+/// Check of 2939cfb, revised for wish #146: in dark mode the old full-coral
 /// widened thumb measured 2.40:1 against a zoomed white PDF page, so it got
 /// a dark outline. The warm thumb now sits on a solid rail and is blended
 /// onto it, which reaches 3:1 against white paper by itself, so no outline is
-/// drawn. Light mode has none either.
+/// drawn (the reader found the widened bar looked dark). Light mode has none either.
 #[test]
 fn ui_invariant_dark_widened_scroll_thumb_reads_on_white_paper() {
     use prev::pdf::viewer::Zoom;
-    use prev::pdf::window::reading_scroll::{Kind, rail, rest_alpha, wide_alpha};
     use ui::scheme::contrast_ratio;
     ui::motion::set_reduced(true);
     load_ui_fonts();
-    let out = std::env::var_os("COVE_SCROLL_EVIDENCE").map(PathBuf::from);
     let mut app = fixture(1100.);
     app.tell_pdf(PdfMessage::Zoom(Zoom::To(2.5)));
     finish(&mut app);
@@ -5887,18 +6099,10 @@ fn ui_invariant_dark_widened_scroll_thumb_reads_on_white_paper() {
     let y = top + 18.;
     for dark in [true, false] {
         let theme = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, dark, true);
-        let accent = ui::reading::accent(&theme);
         let chrome = ui::Scheme::of(&theme).chrome;
         let mode = if dark { "dark" } else { "light" };
-        let shot = |app: &mut App, name: &str| {
-            let (w, h, rgba) = render_app_rgba(app, theme.clone());
-            if let Some(out) = &out {
-                std::fs::create_dir_all(out).unwrap();
-                ::image::RgbaImage::from_raw(w, h, rgba.clone())
-                    .unwrap()
-                    .save(out.join(name))
-                    .unwrap();
-            }
+        let shot = |app: &mut App| {
+            let (w, _, rgba) = render_app_rgba(app, theme.clone());
             move |x: f32, y: f32| -> Color {
                 let i = (((y * 2.) as u32 * w + (x * 2.) as u32) * 4) as usize;
                 Color::from_rgb8(rgba[i], rgba[i + 1], rgba[i + 2])
@@ -5911,26 +6115,31 @@ fn ui_invariant_dark_widened_scroll_thumb_reads_on_white_paper() {
 
         // Let a bar widened by the previous pass settle back first.
         app.pointer = mouse::Cursor::Unavailable;
-        let _ = shot(&mut app, "warm-up.png");
-        std::thread::sleep(Duration::from_millis(150));
-        let _ = shot(&mut app, "warm-up.png");
-        let rest = shot(&mut app, &format!("zoom-{mode}-rest.png"));
+        let _ = shot(&mut app);
+        app.settle(vec![Event::Window(window::Event::RedrawRequested(
+            Instant::now() + Duration::from_millis(200),
+        ))]);
+        let _ = shot(&mut app);
+        let rest = shot(&mut app);
         // The resting thumb (x 1092-1095.5) on white paper.
         let page = rest(1086., y);
         assert!(near(page, Color::WHITE), "{mode}: paper under the bar {page:?}");
         let thumb = rest(1093.75, y);
-        let expected = ui::blend(rail(&theme, Kind::Page, 0., false), accent, rest_alpha(&theme));
-        assert!(near(thumb, expected), "{mode}: resting thumb {thumb:?} is not {expected:?}");
+        let [r, g, b, _] = scroll_palette(dark).0;
+        let expected = Color::from_rgb8(r, g, b);
+        assert!(
+            near(thumb, expected),
+            "{mode}: resting thumb {thumb:?} is not {expected:?}"
+        );
         let ratio = contrast_ratio(thumb, page);
         assert!(ratio >= 3.0, "{mode}: resting thumb {ratio:.2}:1 on white paper");
 
         app.pointer = mouse::Cursor::Available(iced::Point::new(1094., y));
-        let _ = shot(&mut app, "warm-up.png");
-        let wide = shot(&mut app, &format!("zoom-{mode}-wide.png"));
-        // Widened thumb (9 pt): x 1086.5-1095.5. Its edge pixel
+        let _ = shot(&mut app);
+        let wide = shot(&mut app);
+        // Widened thumb (9 pt, wish #149): x 1086.5-1095.5. Its edge pixel
         // is the warm thumb itself, with no dark outline.
         let (paper, edge, middle) = (wide(1085.5, y), wide(1086.75, y), wide(1091., y));
-        let expected = ui::blend(rail(&theme, Kind::Page, 1., false), accent, wide_alpha(&theme));
         assert!(near(paper, Color::WHITE), "{mode}: paper beside the thumb {paper:?}");
         assert!(near(middle, expected), "{mode}: thumb {middle:?} is not the warm {expected:?}");
         assert!(near(edge, expected), "{mode}: thumb edge {edge:?} is outlined");
@@ -5939,14 +6148,11 @@ fn ui_invariant_dark_widened_scroll_thumb_reads_on_white_paper() {
         eprintln!("{mode}, zoomed white page, widened warm thumb {middle:?}: {against_paper:.2}:1 on paper");
         assert!(against_paper >= 3.0, "{mode}: widened thumb {against_paper:.2}:1 on white");
     }
-    if let Some(out) = &out {
-        let _ = std::fs::remove_file(out.join("warm-up.png"));
-    }
 }
 
 /// Check of 2939cfb (minor): the Markdown contents list is a sidebar, so its
 /// bar widens from 20 points off its edge, as the PDF sidebar's does, and
-/// draws the same warm sidebar thumb. Menus keep their 9-point zone.
+/// draws the same warm sidebar thumb (wish #146). Menus keep their 9-point zone.
 #[test]
 fn ui_invariant_markdown_contents_list_scroll_bar_uses_the_sidebar_zone() {
     ui::motion::set_reduced(true);
@@ -5966,19 +6172,11 @@ fn ui_invariant_markdown_contents_list_scroll_bar_uses_the_sidebar_zone() {
     app.deliver(vec![Message::Markdown(app.doc(), M::Outline)]);
     app.settle(vec![]);
     finish(&mut app);
-    let out = std::env::var_os("COVE_SCROLL_EVIDENCE").map(PathBuf::from);
     for dark in [false, true] {
         let theme = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, dark, true);
         let mode = if dark { "dark" } else { "light" };
-        let shot = |app: &mut App, name: &str| {
-            let (w, h, rgba) = render_app_rgba(app, theme.clone());
-            if let Some(out) = &out {
-                std::fs::create_dir_all(out).unwrap();
-                ::image::RgbaImage::from_raw(w, h, rgba.clone())
-                    .unwrap()
-                    .save(out.join(name))
-                    .unwrap();
-            }
+        let shot = |app: &mut App| {
+            let (w, _, rgba) = render_app_rgba(app, theme.clone());
             move |x: f32, y: f32| -> [u8; 3] {
                 let i = (((y * 2.) as u32 * w + (x * 2.) as u32) * 4) as usize;
                 [rgba[i], rgba[i + 1], rgba[i + 2]]
@@ -5992,30 +6190,26 @@ fn ui_invariant_markdown_contents_list_scroll_bar_uses_the_sidebar_zone() {
         let probe = edge - 4.5 - 6.;
         // Let a bar widened by the previous pass settle back first.
         app.pointer = mouse::Cursor::Unavailable;
-        let _ = shot(&mut app, "warm-up.png");
-        std::thread::sleep(Duration::from_millis(150));
-        let _ = shot(&mut app, "warm-up.png");
-        let rest = shot(&mut app, &format!("markdown-contents-{mode}-rest.png"))(probe, y);
+        let _ = shot(&mut app);
+        app.settle(vec![Event::Window(window::Event::RedrawRequested(
+            Instant::now() + Duration::from_millis(200),
+        ))]);
+        let _ = shot(&mut app);
+        let rest = shot(&mut app)(probe, y);
         app.pointer = mouse::Cursor::Available(iced::Point::new(edge - 20., y + 200.));
-        let _ = shot(&mut app, "warm-up.png");
-        let wide = shot(&mut app, &format!("markdown-contents-{mode}-wide.png"))(probe, y);
-        assert_ne!(rest, wide, "{mode}: 20 points off the contents list's edge widens its bar");
-        // The sidebar thumb is the same warm coral as the page's,
-        // on its warm rail.
-        use prev::pdf::window::reading_scroll::{Kind, rail, wide_alpha};
-        let warm = ui::blend(
-            rail(&theme, Kind::Sidebar, 1., false),
-            ui::reading::accent(&theme),
-            wide_alpha(&theme),
-        )
-        .into_rgba8();
+        let _ = shot(&mut app);
+        let wide = shot(&mut app)(probe, y);
+        assert_ne!(
+            rest, wide,
+            "{mode}: 20 points off the contents list's edge widens its bar"
+        );
+        // Wish #146: the sidebar thumb is the same warm coral as the page's,
+        // on its warm rail ("i want it a nice warm like this").
+        let warm = scroll_palette(dark).0;
         assert!(
             (0..3).all(|c| wide[c].abs_diff(warm[c]) <= 3),
             "{mode}: contents thumb {wide:?} is not the warm coral {warm:?}"
         );
-    }
-    if let Some(out) = &out {
-        let _ = std::fs::remove_file(out.join("warm-up.png"));
     }
 }
 
@@ -6032,9 +6226,9 @@ mod equal_spacing;
 mod markdown_hand;
 mod markup_old_centred;
 mod window_drag;
-/// A typed search word shows whole in every search field.
+/// Wish #188: a typed search word shows whole in every search field.
 mod search_text;
-/// Notes from the 8c15d49a check: narrow bars and the tab row.
+/// Notes from the 8c15d49a check and wish #206: narrow bars and the tab row.
 mod narrow_polish;
 mod paired_pdfs;
 mod reading_controls;

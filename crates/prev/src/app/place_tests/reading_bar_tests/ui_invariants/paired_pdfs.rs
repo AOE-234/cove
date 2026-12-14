@@ -33,13 +33,6 @@ fn turn(app: &mut App, x: f32, dy: f32) {
         delta: mouse::ScrollDelta::Pixels { x: 0., y: dy },
     })]);
 }
-fn capture(app: &mut App, name: &str) {
-    if let Some(out) = std::env::var_os("COVE_PAIR_EVIDENCE") {
-        let theme = app.prev.theme.clone();
-        finish(app);
-        render_with_theme(app, theme, Path::new(&out), name);
-    }
-}
 
 #[test]
 fn paired_pdfs_scroll_in_their_own_panes_and_link_from_the_current_alignment() {
@@ -69,7 +62,6 @@ fn paired_pdfs_scroll_in_their_own_panes_and_link_from_the_current_alignment() {
         (first - 540.).abs() < 1. && (second - 1470.).abs() < 1.,
         "{first} {second}"
     );
-    capture(&mut app, "pair-independent.png");
     let zoom = viewer(&app, a).layout.zoom;
     app.shortcut(Action::ZoomIn);
     assert_eq!(viewer(&app, a).layout.zoom, zoom);
@@ -105,11 +97,9 @@ fn paired_pdfs_scroll_in_their_own_panes_and_link_from_the_current_alignment() {
         positions,
         (y(&app, a), y(&app, b))
     );
-    capture(&mut app, "pair-key.png");
     app.shortcut(Action::NextTab);
     assert_eq!(app.doc(), b);
     app.frame(TITLE_BAR, Size::new(620., 700.), false);
-    capture(&mut app, "pair-narrow.png");
     app.full_screen(true);
     assert!(app.prev.windows[&app.id].pair().is_some());
     app.full_screen(false);
@@ -155,6 +145,7 @@ fn paired_pdfs_show_the_drop_before_release_and_keep_the_key() {
     let _ = super::premium_a::image_of(&mut app, &theme);
     let row = app.prev.windows[&app.id].strip.bounds.get().unwrap();
     let start = iced::Point::new(row.x + row.width * 0.7, row.y + 15.);
+    app.prev.settings.edge_split_delay = settings::EdgeSplitDelay::Instant;
     let edge = iced::Point::new(1010., 350.);
     pointer(
         &mut app,
@@ -169,7 +160,6 @@ fn paired_pdfs_show_the_drop_before_release_and_keep_the_key() {
         pointer(&mut app, at, mouse::Event::CursorMoved { position: at });
     }
     assert_eq!(app.prev.new_window_card, Some(app.id));
-    capture(&mut app, "pair-edge.png");
     pointer(
         &mut app,
         edge,
@@ -257,13 +247,10 @@ fn paired_pdfs_have_independent_papers_and_one_command_destination() {
     assert_eq!(viewer(&app, a).paper_mode(), Hearth);
     assert_eq!(viewer(&app, b).paper_mode(), Night);
     assert_eq!(app.prev.save_state(b), SaveState::Saved);
-    capture(&mut app, "pair-papers.png");
     app.shortcut(Action::Paper(Original));
     assert_eq!(viewer(&app, b).paper_mode(), Night);
-    capture(&mut app, "pair-original.png");
     app.shortcut(Action::CustomizeToolbar);
     assert!(app.prev.pdf_mut(a).unwrap().is_customizing());
-    capture(&mut app, "pair-toolbar.png");
     app.shortcut(Action::Escape);
     assert!(!app.prev.pdf_mut(a).unwrap().is_customizing());
     app.shortcut(Action::CompareTabs);
@@ -275,7 +262,6 @@ fn paired_pdfs_have_independent_papers_and_one_command_destination() {
     assert!(!app.prev.pdf_mut(a).unwrap().split_view_active());
     assert_eq!(app.prev.save_state(a), SaveState::Saved);
     app.prev.windows.get_mut(&app.id).unwrap().settings_open = true;
-    capture(&mut app, "pair-settings.png");
 }
 
 #[test]
@@ -292,11 +278,7 @@ fn ui_invariant_margin_choices_match_the_manual_zoom_cutoff_and_the_fit_button()
     let doc = app.doc();
     let path = app._dir.path().join("width.toml");
     app.prev.settings_path = Some(path.clone());
-    for (margin, image) in [
-        (WidthMargins::Edge, "edge.png"),
-        (WidthMargins::Small, "small.png"),
-        (WidthMargins::Wide, "wide.png"),
-    ] {
+    for margin in [WidthMargins::Edge, WidthMargins::Small, WidthMargins::Wide] {
         app.deliver(vec![Message::WidthMargins(margin)]);
         app.shortcut(Action::FitWidth);
         assert_eq!(Settings::load_from(&path).unwrap().width_margins, margin);
@@ -308,7 +290,6 @@ fn ui_invariant_margin_choices_match_the_manual_zoom_cutoff_and_the_fit_button()
             WidthMargins::Wide => 20.25,
         };
         assert!((page.x - expected).abs() < 0.01);
-        capture(&mut app, image);
         for factor in [1.08, 0.998, 1.08, 0.95] {
             app.deliver(vec![Message::Pdf(doc, pdf_window::Message::Viewer(
                 PdfMessage::Zoom(Zoom::To(fitted * factor)),
@@ -558,7 +539,7 @@ fn ui_invariant_wave_one_linked_distance_speed_locks_and_independent_ends() {
 }
 
 #[test]
-fn ui_invariant_split_menu_preserves_the_active_pdf_across_swaps() {
+fn ui_invariant_wish_220_split_menu_preserves_the_active_pdf_across_swaps() {
     let mut app = named_fixture(1120., "Key.pdf");
     let a = app.doc();
     let b = add(&mut app, "Answer.pdf", &[(530, 690); 7]);
@@ -577,6 +558,8 @@ fn ui_invariant_split_menu_preserves_the_active_pdf_across_swaps() {
         .choosing()
         .expect("empty pane")
         .ticket;
+    assert!(label_bounds(&mut app, "Close Split View").is_some());
+    dispatch_real_escape(&mut app);
     app.deliver(vec![Message::Choose(ticket, paired::Choice::Tab(a))]);
     finish(&mut app);
     assert_eq!(
@@ -600,7 +583,7 @@ fn ui_invariant_split_menu_preserves_the_active_pdf_across_swaps() {
 }
 
 #[test]
-fn ui_invariant_blank_split_is_not_a_tab_in_any_reader() {
+fn ui_invariant_wish_224_blank_split_is_not_a_tab_in_any_reader() {
     use prev_store::settings::SplitOrientation::Horizontal;
     for (i, mut app) in [
         fixture(1080.),
@@ -635,7 +618,6 @@ fn ui_invariant_blank_split_is_not_a_tab_in_any_reader() {
                 img.view_rect()
             );
         }
-        capture(&mut app, &format!("224-blank-{i}.png"));
         toolbar_click(&mut app, plus.center());
         for name in [
             "Open Tabs",
@@ -645,7 +627,6 @@ fn ui_invariant_blank_split_is_not_a_tab_in_any_reader() {
         ] {
             assert!(label_bounds(&mut app, name).is_some(), "{i} missing {name}");
         }
-        capture(&mut app, &format!("224-chooser-{i}.png"));
         toolbar_click_label(&mut app, "Cancel");
         app.deliver(vec![Message::External(crate::External::Menu(
             Action::SplitOrientation(Horizontal),
@@ -672,7 +653,7 @@ fn ui_invariant_blank_split_is_not_a_tab_in_any_reader() {
         ))]);
         finish(&mut app);
         assert!(label_bounds(&mut app, "+").unwrap().center_y() < app.size.height * 0.5);
-        toolbar_click_label(&mut app, "×");
+        toolbar_click_label(&mut app, "Cancel");
         assert!(app.prev.windows[&app.id].comparison_state.is_none());
         assert_eq!(app.doc(), owner);
         assert_eq!(app.prev.all_docs(), before);
@@ -684,7 +665,7 @@ fn ui_invariant_blank_split_is_not_a_tab_in_any_reader() {
 }
 
 #[test]
-fn ui_invariant_blank_split_accepts_a_chosen_tab_or_drag_without_selecting_on_press() {
+fn ui_invariant_wish_224_blank_split_accepts_a_chosen_tab_or_drag_without_selecting_on_press() {
     let mut app = named_fixture(1120., "Rubric.pdf");
     let other = app.doc();
     let owner = add(&mut app, "Exam.pdf", &[(540, 790); 4]);
@@ -705,7 +686,6 @@ fn ui_invariant_blank_split_accepts_a_chosen_tab_or_drag_without_selecting_on_pr
     assert_eq!(app.doc(), owner);
     move_pointer(&mut app, target);
     assert_eq!(app.doc(), owner);
-    capture(&mut app, "224-drop.png");
     app.mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
     finish(&mut app);
     assert_eq!(
@@ -737,7 +717,6 @@ fn ui_invariant_blank_split_accepts_a_chosen_tab_or_drag_without_selecting_on_pr
         prev_store::settings::SplitOrientation::Horizontal,
     ));
     finish(&mut app);
-    capture(&mut app, "224-paired-stacked.png");
     let panes = app.scrollers();
     assert!(
         panes.iter().any(|(r, _, _)| r.y > 350. && r.width > 950.),
@@ -747,7 +726,7 @@ fn ui_invariant_blank_split_accepts_a_chosen_tab_or_drag_without_selecting_on_pr
 }
 
 #[test]
-fn ui_invariant_finder_and_filename_payloads_fill_only_the_current_invitation() {
+fn ui_invariant_wish_224_finder_and_filename_payloads_fill_only_the_current_invitation() {
     use prev::dnd::{DragEvent, URI_LIST_MIME};
     let mut app = named_fixture(1120., "Owner.pdf");
     app.prev.windows.get_mut(&app.id).unwrap().surface = Some(224);
@@ -793,7 +772,6 @@ fn ui_invariant_finder_and_filename_payloads_fill_only_the_current_invitation() 
         assert_eq!(app.prev.tab(other).unwrap().content.title(), name);
         assert_eq!(app.doc(), owner);
         assert_eq!(app.prev.windows.len(), 1);
-        capture(&mut app, &format!("224-{name}.png"));
         assert_eq!(viewer(&app, owner).page_count(), 12);
         app.shortcut(Action::ToggleSplitView);
     }
@@ -823,11 +801,11 @@ fn ui_invariant_finder_and_filename_payloads_fill_only_the_current_invitation() 
 }
 
 #[test]
-fn ui_invariant_recent_markdown_and_mixed_pane_activation_keep_one_command_target() {
+fn ui_invariant_wish_224_recent_markdown_and_mixed_pane_activation_keep_one_command_target() {
     let mut app = named_fixture(1000., "Grade.pdf");
     let owner = app.doc();
     let other = app._dir.path().join("Answers.md");
-    std::fs::write(&other, "# Answer key\n\nOne").unwrap();
+    std::fs::write(&other, "# Answer key\n\nOne\n\n".repeat(64)).unwrap();
     app.prev.recent_files = vec![start::RecentFile::new(
         other.clone(),
         &other.metadata().unwrap(),
@@ -844,11 +822,31 @@ fn ui_invariant_recent_markdown_and_mixed_pane_activation_keep_one_command_targe
         .unwrap();
     assert_eq!(app.doc(), owner);
     assert!(app.prev.menu_state().pages);
-    assert!(!app.prev.menu_state().linkable_pair);
+    assert!(app.prev.menu_state().linkable_pair);
+    toolbar_click(&mut app, iced::Point::new(105., 27.));
+    toolbar_click_label(&mut app, "Link Scrolling");
+    assert!(app.prev.menu_state().linked);
+    dispatch_real_escape(&mut app);
+    let start = viewer(&app, owner).view.y;
+    turn(&mut app, 0.75, -48.);
+    assert!(viewer(&app, owner).view.y > start);
+    app.shortcut(Action::LinkScrolling);
+    assert!(!app.prev.menu_state().linked);
     assert!(app.prev.markdown_mut(md).unwrap().has_content());
     let _ = reading_image(&mut app, false);
-    let at = app.prev.windows[&app.id].companion_bounds.get().center();
-    toolbar_click(&mut app, at);
+    let bounds = app.prev.windows[&app.id].companion_bounds.get();
+    let before = viewer(&app, owner).view.y;
+    let rail = iced::Point::new(bounds.x + 7., bounds.center_y());
+    toolbar_click(&mut app, rail);
+    app.settle(vec![]);
+    assert!(
+        app.scrollers()
+            .iter()
+            .any(|(r, _, offset)| r.x >= bounds.x && offset.y > 100.)
+    );
+    assert_eq!(app.doc(), owner);
+    assert_eq!(viewer(&app, owner).view.y, before);
+    toolbar_click(&mut app, bounds.center());
     finish(&mut app);
     assert_eq!(app.doc(), md);
     assert!(!app.prev.menu_state().pages);
@@ -860,13 +858,13 @@ fn ui_invariant_recent_markdown_and_mixed_pane_activation_keep_one_command_targe
     app.shortcut(Action::SwapSides);
     app.settle(vec![]);
     assert_eq!(app.doc(), md);
-    toolbar_click_label(&mut app, "×");
+    click_split(&mut app);
     assert_eq!(app.doc(), md);
     assert!(app.prev.windows[&app.id].comparison_state.is_none());
 }
 
 #[test]
-fn ui_invariant_split_preserves_the_reading_place() {
+fn ui_invariant_wish_224_split_preserves_the_reading_place() {
     let mut app = fixture(1080.);
     app.wheel(-2540.);
     let doc = app.doc();
@@ -875,13 +873,13 @@ fn ui_invariant_split_preserves_the_reading_place() {
     app.shortcut(Action::ToggleSplitView);
     finish(&mut app);
     assert_eq!(viewer(&app, doc).current, page);
-    toolbar_click_label(&mut app, "×");
+    click_split(&mut app);
     finish(&mut app);
     assert_eq!(viewer(&app, doc).current, page);
 }
 
 #[test]
-fn ui_invariant_full_screen_can_fill_a_vacancy_without_detaching_a_window() {
+fn ui_invariant_wish_224_full_screen_can_fill_a_vacancy_without_detaching_a_window() {
     let mut app = named_fixture(1120., "Rubric.pdf");
     let other = app.doc();
     let owner = add(&mut app, "Exam.pdf", &[(540, 790); 4]);
@@ -904,6 +902,13 @@ fn ui_invariant_full_screen_can_fill_a_vacancy_without_detaching_a_window() {
             .and_then(|p| p.other(owner)),
         Some(other)
     );
+}
+
+fn click_split(app: &mut App) {
+    let at = iced::Point::new(105., 27.);
+    toolbar_click(app, at);
+    toolbar_click_label(app, "Exit Split View");
+    app.settle(vec![]);
 }
 
 mod positions;
@@ -939,19 +944,8 @@ fn paired_pdfs_use_the_uninterrupted_viewport_and_close_without_changing_the_act
             .iter()
             .filter(|(s, r)| s == "×" && r.y > 55.)
             .collect();
-        assert_eq!(
-            buttons.len(),
-            1,
-            "only one close control on the passive pane"
-        );
-        let at = buttons[0].1.center();
-        assert!(
-            at.x < app.size.width / 2.,
-            "close is over the editable answer instead of the key"
-        );
-        move_pointer(&mut app, at);
-        assert_ne!(reading_cursor(&mut app), mouse::Interaction::Hidden);
-        toolbar_click(&mut app, at);
+        assert!(buttons.is_empty());
+        click_split(&mut app);
         app.settle(vec![]);
         assert_eq!(app.doc(), paper);
         assert!(app.prev.windows[&app.id].pair().is_none(), "Laser={laser}");
@@ -962,7 +956,7 @@ fn paired_pdfs_use_the_uninterrupted_viewport_and_close_without_changing_the_act
 }
 
 #[test]
-fn split_reference_close_remains_interactive_under_laser_in_every_reader() {
+fn ui_invariant_split_reference_toolbar_exits_under_laser_in_every_reader() {
     for mut app in [
         fixture(1080.),
         markdown_app(1080.),
@@ -979,14 +973,49 @@ fn split_reference_close_remains_interactive_under_laser_in_every_reader() {
         assert!(app.prev.menu_state().split_active.is_some());
         app.shortcut(Action::LaserPointer);
         let _ = reading_image(&mut app, false);
-        let at = label_bounds(&mut app, "×")
-            .expect("secondary close")
-            .center();
-        assert!(at.x > app.size.width / 2.);
-        move_pointer(&mut app, at);
-        assert_ne!(reading_cursor(&mut app), mouse::Interaction::Hidden);
-        toolbar_click(&mut app, at);
+        assert!(label_bounds(&mut app, "×").is_none());
+        click_split(&mut app);
         app.settle(vec![]);
         assert_eq!(app.prev.menu_state().split_active, None);
     }
+}
+
+#[test]
+fn ui_invariant_split_toolbar_tracks_tab_swap_and_peer_close() {
+    use prev_store::settings::SplitOrientation::{Horizontal, Vertical};
+    let mut app = named_fixture(1120., "Rubric.pdf");
+    let a = app.doc();
+    let b = add(&mut app, "Answer.pdf", &[(530, 690); 7]);
+    let verify = |app: &mut App, expected| {
+        app.settle(vec![]);
+        assert_eq!(app.prev.menu_state().split_active, expected);
+        assert_eq!(app.pdf().active_split(), expected);
+        app.pointer = mouse::Cursor::Unavailable;
+        let img = reading_image(app, false);
+        let tile = (188..240)
+            .any(|x| (22..80).any(|y| img.get_pixel(x, y).0 == [230, 223, 213, 255]));
+        assert_eq!(tile, expected.is_some(), "Split View pressed state");
+    };
+    verify(&mut app, None);
+    app.shortcut(Action::ToggleSplitView);
+    verify(&mut app, Some(Vertical));
+    let choose = app.prev.windows[&app.id].choosing().unwrap().ticket;
+    app.deliver(vec![Message::Choose(choose, paired::Choice::Tab(a))]);
+    finish(&mut app);
+    verify(&mut app, Some(Vertical));
+    app.shortcut(Action::SwapSides);
+    app.shortcut(Action::PreviousTab);
+    assert_eq!(app.doc(), a);
+    verify(&mut app, Some(Vertical));
+    app.deliver(vec![Message::External(crate::External::Menu(
+        Action::SplitOrientation(Horizontal),
+    ))]);
+    verify(&mut app, Some(Horizontal));
+    app.deliver(vec![Message::Strip(app.id, tabs::StripMessage::Close(b))]);
+    finish(&mut app);
+    verify(&mut app, None);
+    show_again(&mut app);
+    verify(&mut app, Some(Horizontal));
+    click_split(&mut app);
+    verify(&mut app, None);
 }

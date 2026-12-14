@@ -19,7 +19,7 @@ pub(super) const MORE_WIDTH: f32 = 35.0;
 /// Where the markup row's tools start when they span `span` points in a
 /// window `width` points wide: centred in the window, but never past the last
 /// start `Fit` allows, which keeps `MORE_WIDTH` clear for More at the right
-/// edge, and never before `START`.
+/// edge, and never before `START` (wish #146).
 pub(super) fn centred_start(width: f32, span: f32) -> f32 {
     ((width - span) / 2.)
         .min(width - START - MORE_WIDTH - span)
@@ -139,7 +139,7 @@ impl Fit {
                     fits = measure(&mut slots, named);
                 }
             }
-            /// Fixed narrow-width hiding order for Markup tools:
+            /// Fixed narrow-width hiding order for Markup tools (Wish #127):
             /// least-essential tools hide first regardless of saved bar position
             /// so Note survives narrow widths even when placed at the end.
             const TOOL_HIDE_ORDER: [Item; 8] = [
@@ -266,9 +266,7 @@ impl SheetLayout {
         target: TargetBar,
         favorites: &[Favorite],
     ) -> Self {
-        let sheet_w = (size.width - 2.0 * SHEET_MARGIN_X)
-            .min(SHEET_MAX_WIDTH)
-            .max(260.0);
+        let sheet_w = (size.width - 2.0 * SHEET_MARGIN_X).clamp(260.0, SHEET_MAX_WIDTH);
         let sheet_x = ((size.width - sheet_w) / 2.0).max(0.0).floor();
         let inner_width = (sheet_w - 2.0 * PAD_X).max(200.0);
 
@@ -348,7 +346,8 @@ impl SheetLayout {
         let groups_y_start = settings_top + SECTION_HEADING_H + SECTION_GAP;
 
         // First measure each tool's setting group so groups flow and wrap as whole units.
-        let mut measured_groups: Vec<(Item, Vec<(Item, f32)>, f32, f32)> = Vec::new();
+        type MeasuredGroup = (Item, Vec<(Item, f32)>, f32, f32);
+        let mut measured_groups: Vec<MeasuredGroup> = Vec::new();
         for &(tool, settings) in &SETTING_GROUPS {
             let specs: Vec<(Item, f32)> = settings
                 .iter()

@@ -468,11 +468,7 @@ impl Scheme {
         } else {
             rgb(0xC4, 0x28, 0x1C)
         };
-        let on_error = if dark {
-            neutrals.surface
-        } else {
-            Color::WHITE
-        };
+        let on_error = if dark { neutrals.surface } else { Color::WHITE };
 
         Self {
             dark,
@@ -646,14 +642,24 @@ pub fn theme(name: String, seed: Color, dark: bool, cove: bool) -> Theme {
 }
 
 /// Like [`theme`], with an explicit [`CoveTone`] for Cove's light mode.
-pub fn theme_with_tone(
-    name: String,
-    seed: Color,
-    dark: bool,
-    cove: bool,
-    tone: CoveTone,
-) -> Theme {
-    let scheme = Scheme::new_with_tone(seed, dark, cove, tone);
+pub fn theme_with_tone(name: String, seed: Color, dark: bool, cove: bool, tone: CoveTone) -> Theme {
+    // Retain the exact seed as well so two sub-byte colors never alias.
+    type Seed = ([u8; 4], Color, bool, bool, CoveTone);
+    thread_local! {
+        static BY_SEED: RefCell<Vec<(Seed, Scheme)>> = const { RefCell::new(Vec::new()) };
+    }
+    let id = (seed.into_rgba8(), seed, dark, cove, tone);
+    let scheme = BY_SEED.with_borrow_mut(|entries| {
+        if let Some((_, scheme)) = entries.iter().find(|(k, _)| *k == id) {
+            return *scheme;
+        }
+        let scheme = Scheme::new_with_tone(seed, dark, cove, tone);
+        if entries.len() == REMEMBERED {
+            entries.remove(0);
+        }
+        entries.push((id, scheme));
+        scheme
+    });
     let palette = scheme.palette();
     let k = key(&palette);
     SCHEMES.with_borrow_mut(|schemes| {

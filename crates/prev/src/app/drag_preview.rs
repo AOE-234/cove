@@ -1,5 +1,5 @@
 //! A picture of a tab's window under the pointer while the tab is carried
-//! out of its row. It shows what is being dragged, sized from
+//! out of its row (wish 170). It shows what is being dragged, sized from
 //! the window it comes from, and becomes the tab again over a tab row
 //! that would take it. The picture is a small borderless Mac window above
 //! the others, so it follows the pointer outside Cove's windows too.
@@ -302,7 +302,7 @@ impl Prev {
         );
         #[cfg(not(target_os = "macos"))]
         let _ = picture;
-        // Over cards another window shows for it, it shows faded.
+        // Over cards another window shows for it, it shows faded (wish 172).
         #[cfg(target_os = "macos")]
         if self
             .window_drop
@@ -360,8 +360,11 @@ impl Prev {
 mod tests {
     use super::*;
 
-    /// Scale the entire window into a legible preview across all window sizes.
-    /// Keep the top bar anchored where the tab was.
+    /// The reader, 9 Dec ("make sure it looks good on all sizes of the windows"):
+    /// from Cove's smallest window through half a screen and the usual
+    /// sizes to a large display, the picture is the window scaled down
+    /// whole, never huge and never a speck, held by its top bar where the
+    /// tab was.
     #[test]
     fn a_drag_preview_is_sized_from_its_window_at_every_size() {
         let row = |width: f32| Rectangle::new(Point::new(0.0, 54.0), Size::new(width, 32.0));

@@ -31,6 +31,7 @@ pub struct Listener {
 }
 
 /// Becomes the primary instance, or hands `paths` to the running one.
+#[allow(clippy::disallowed_methods)] // Only a stale socket in the private runtime directory.
 pub fn claim_or_forward(socket: &Path, paths: &[PathBuf]) -> io::Result<Role> {
     if let Some(dir) = socket.parent() {
         fs::DirBuilder::new()

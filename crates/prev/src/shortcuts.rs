@@ -18,7 +18,7 @@ pub enum Action {
     /// Available from File and each More menu.
     StartScreen,
     CloseWholeWindow,
-    /// Gathers every Cove window's tabs into one window. From
+    /// Gathers every Cove window's tabs into one window (wish 164). From
     /// the Window menu.
     MergeAllWindows,
     NextTab,
@@ -29,7 +29,7 @@ pub enum Action {
     Rename,
     RevealInFinder,
     /// Moves the open file, or the files picked on the Start screen, to
-    /// the Trash, after asking. From the File menu, with no
+    /// the Trash, after asking (wish 173). From the File menu, with no
     /// shortcut of its own: ⌘⌫ there would take the key from text fields
     /// and from deleting pages. ⌘⌫ works in the Start screen's list and on
     /// photos instead.

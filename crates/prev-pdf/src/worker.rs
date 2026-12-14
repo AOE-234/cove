@@ -19,7 +19,9 @@ use crate::engine::{
     PageDisplay, RemovedPage, Result, WriteStop,
 };
 use crate::geometry::{PixelRect, Rect, Size};
+use crate::sharpen::Enhancements;
 use crate::text::{Hit, TextLayout};
+mod figures;
 
 const DISPLAY_CACHE_PAGES: usize = 48;
 
@@ -327,6 +329,7 @@ pub enum PageOutcome {
 pub struct Restructured {
     pub info: DocumentInfo,
     pub outcome: PageOutcome,
+    pub figures: Enhancements,
 }
 
 /// The revision of the file used to open or last save a document.
@@ -365,7 +368,14 @@ impl FileStamp {
     }
 
     pub fn of_path(path: &Path) -> std::io::Result<Self> {
-        fs::metadata(path).map(|metadata| Self::from_metadata(&metadata))
+        let metadata = fs::symlink_metadata(path)?;
+        if metadata.is_symlink() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "the file is a symbolic link",
+            ));
+        }
+        Ok(Self::from_metadata(&metadata))
     }
 }
 
@@ -414,7 +424,8 @@ enum Request {
     Markup(usize, oneshot::Sender<Result<PageMarkup>>),
     AllAnnotations(oneshot::Sender<Result<DocumentAnnotations>>),
     Edit(usize, Box<Edit>, oneshot::Sender<Result<Edited>>),
-    Save(GuardedWriter, oneshot::Sender<Result<()>>),
+    Figures(u64, Enhancements),
+    Save(GuardedWriter, bool, oneshot::Sender<Result<()>>),
     DiskMatchesOpened(oneshot::Sender<bool>),
     StopWrites,
     Rename(Renamer, oneshot::Sender<Result<RenameMove>>),
@@ -441,6 +452,7 @@ enum Request {
     Links(usize, oneshot::Sender<Result<Vec<Link>>>),
     Outline(oneshot::Sender<Result<Vec<OutlineItem>>>),
     Search {
+        view: Option<Ticket>,
         origin: usize,
         needle: String,
         ticket: Ticket,
@@ -453,6 +465,7 @@ enum Request {
 #[derive(Clone)]
 pub struct DocumentHandle {
     requests: mpsc::Sender<Request>,
+    figures: figures::Shared,
     stamp: Arc<Mutex<Option<FileStamp>>>,
 }
 
@@ -463,6 +476,12 @@ impl std::fmt::Debug for DocumentHandle {
 }
 
 impl DocumentHandle {
+    /// True only for handles to the very same serialized document worker.
+    /// Matching path strings alone cannot distinguish a file replacement.
+    pub fn same_document(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.stamp, &other.stamp)
+    }
+
     /// Starts a document thread and opens `path` on it.
     pub fn open(
         engine: Arc<dyn Engine>,
@@ -472,6 +491,8 @@ impl DocumentHandle {
         let (opened_sender, opened) = oneshot::channel();
         let shared_stamp = Arc::new(Mutex::new(None));
         let worker_stamp = Arc::clone(&shared_stamp);
+        let figures = figures::Shared::default();
+        let shared = figures.clone();
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -487,6 +508,7 @@ impl DocumentHandle {
                     }
                 };
                 let mut thread = DocumentThread::new(document, engine, path, stamp, worker_stamp);
+                thread.figures.shared = shared;
                 let _ = opened_sender.send(if thread.document.needs_password() {
                     Ok(Opened::NeedsPassword)
                 } else {
@@ -499,6 +521,7 @@ impl DocumentHandle {
             Self {
                 requests,
                 stamp: shared_stamp,
+                figures,
             },
             opened,
         )
@@ -567,7 +590,24 @@ impl DocumentHandle {
 
     /// Saves as in [`Self::save`], with the expected revision for the writer.
     pub fn save_guarded(&self, write: GuardedWriter) -> oneshot::Receiver<Result<()>> {
-        self.request(|sender| Request::Save(write, sender))
+        self.request(|sender| Request::Save(write, true, sender))
+    }
+
+    pub fn save_markup(&self, write: GuardedWriter) -> oneshot::Receiver<Result<()>> {
+        self.request(|sender| Request::Save(write, false, sender))
+    }
+
+    pub fn set_figures(&self, images: Enhancements) {
+        let revision = self.figures.revision.fetch_add(1, Ordering::AcqRel) + 1;
+        let _ = self.requests.send(Request::Figures(revision, images));
+    }
+
+    pub fn figures_dirty(&self, images: &Enhancements) -> bool {
+        *self.figures.saved.lock().unwrap_or_else(|e| e.into_inner()) != *images
+    }
+
+    pub fn figure_access(&self) -> (bool, bool) {
+        self.figures.access.get().copied().unwrap_or_default()
     }
 
     /// Runs a file rename on the document thread, serialized with saves so no
@@ -668,8 +708,21 @@ impl DocumentHandle {
         needle: String,
         ticket: Ticket,
     ) -> stream::UnboundedReceiver<SearchEvent> {
+        self.search_in_view(None, origin, needle, ticket)
+    }
+
+    /// Replace only this view's previous query. Callers without a viewer
+    /// still share the document's original search slot.
+    pub fn search_in_view(
+        &self,
+        view: Option<Ticket>,
+        origin: usize,
+        needle: String,
+        ticket: Ticket,
+    ) -> stream::UnboundedReceiver<SearchEvent> {
         let (events, receiver) = stream::unbounded();
         let _ = self.requests.send(Request::Search {
+            view,
             origin,
             needle,
             ticket,
@@ -680,6 +733,7 @@ impl DocumentHandle {
 }
 
 struct ActiveSearch {
+    view: Option<Ticket>,
     needle: String,
     ticket: Ticket,
     events: stream::UnboundedSender<SearchEvent>,
@@ -690,6 +744,7 @@ struct ActiveSearch {
 
 struct DocumentThread {
     document: Box<dyn Document>,
+    figures: figures::Figures,
     engine: Arc<dyn Engine>,
     path: PathBuf,
     expected_stamp: Option<FileStamp>,
@@ -698,7 +753,7 @@ struct DocumentThread {
     password: Option<String>,
     displays: HashMap<usize, Arc<dyn PageDisplay>>,
     recent: VecDeque<usize>,
-    search: Option<ActiveSearch>,
+    searches: VecDeque<ActiveSearch>,
     /// An edit was made since the document was read or last written.
     edited: bool,
     /// Set for good once the document must not write its file again.
@@ -718,6 +773,7 @@ impl DocumentThread {
             .unwrap_or_else(|poison| poison.into_inner()) = expected_stamp;
         Self {
             document,
+            figures: Default::default(),
             engine,
             path,
             expected_stamp,
@@ -725,13 +781,17 @@ impl DocumentThread {
             password: None,
             displays: HashMap::new(),
             recent: VecDeque::new(),
-            search: None,
+            searches: VecDeque::new(),
             edited: false,
             stopped: None,
         }
     }
 
     fn info(&self) -> Result<DocumentInfo> {
+        self.figures
+            .shared
+            .access
+            .get_or_init(|| self.document.figure_access());
         let count = self.document.page_count()?;
         let page_sizes = self.document.page_sizes()?;
         Ok(DocumentInfo {
@@ -797,7 +857,6 @@ impl DocumentThread {
             }
             Edit::SetField { id, value } => self.document.set_field(page, *id, value)?,
         }
-        // The cached display shows the page as it was.
         self.displays.remove(&page);
         self.recent.retain(|recent| *recent != page);
         let snapshot = self.display(page).and_then(|display| {
@@ -806,6 +865,19 @@ impl DocumentThread {
                 markup: self.markup(page)?,
             })
         });
+        // Radio groups and checkboxes can have widgets on other pages.
+        // Keep ordinary text entry local. If the snapshot failed, play safe.
+        if let Edit::SetField { id, .. } = edit {
+            use crate::annotation::FieldKind;
+            let field = snapshot
+                .as_ref()
+                .ok()
+                .and_then(|saved| saved.markup.fields.iter().find(|field| field.id == id));
+            if field.is_none_or(|f| matches!(f.kind, FieldKind::Radio | FieldKind::Checkbox)) {
+                self.displays.retain(|&other, _| other == page);
+                self.recent.retain(|&other| other == page);
+            }
+        }
         Ok(Edited {
             page,
             snapshot,
@@ -813,20 +885,30 @@ impl DocumentThread {
         })
     }
 
-    fn save(&mut self, write: GuardedWriter) -> Result<()> {
+    fn save(&mut self, write: GuardedWriter, explicit: bool) -> Result<()> {
+        let explicit = explicit && !self.figures.superseded();
+        let images = if explicit {
+            &self.figures.active
+        } else {
+            &self.figures.baseline
+        };
+        let changed = *images != self.figures.baseline;
         if let Some(stop) = self.stopped {
             // With nothing since the file was read or last written, there
             // is nothing to lose; otherwise the edits are only here.
-            return match self.edited {
+            return match self.edited || changed {
                 true => Err(Error::WritesStopped(stop)),
                 false => Ok(()),
             };
         }
-        if !self.document.has_changes() {
+        if !changed && !self.document.has_changes() {
             self.edited = false;
             return Ok(());
         }
-        let result = self.save_checked(write);
+        let result = self.save_checked(write, images.clone(), changed);
+        if explicit && matches!(result, Ok(true)) {
+            self.figures.acknowledge();
+        }
         if result.is_err() {
             // MuPDF counts the save as made once it has produced the
             // bytes: its record of the file's last cross-reference table
@@ -835,24 +917,71 @@ impl DocumentThread {
             // loop and opens with no pages. So no later save writes.
             self.stopped = Some(WriteStop::Failed);
         }
-        result
+        result.map(|_| ())
     }
 
-    fn save_checked(&mut self, write: GuardedWriter) -> Result<()> {
+    fn save_checked(
+        &mut self,
+        write: GuardedWriter,
+        images: Enhancements,
+        changed: bool,
+    ) -> Result<bool> {
+        let markup = self.document.has_changes();
+        let with_images = !images.is_empty() || !self.figures.baseline.is_empty();
+        if with_images && (self.expected_stamp.is_none() || !self.document.figure_access().1) {
+            return Err(Error::Engine(
+                "Cannot safely replace images in this file. Export a copy instead.".into(),
+            ));
+        }
         let pages = self.document.page_count()?;
         let notes = notes_of(self.document.as_ref(), pages);
+        let fields = field_values(self.document.as_ref(), pages)?;
         let bytes = self.document.save()?;
         let mut checked = self.check(&bytes, pages)?;
         // Every note the open document has must be in what would replace
-        // the file. A save that lost one is refused, and the
+        // the file (wish 162). A save that lost one is refused, and the
         // open document, which still has it, stays for an export.
         if !notes_kept(&notes, &notes_of(checked.as_ref(), pages)) {
             return Err(Error::SavedLostNotes);
         }
+        if field_values(checked.as_ref(), pages)? != fields {
+            return Err(Error::Engine(
+                "The saved PDF did not keep every form field value.".into(),
+            ));
+        }
+        // The worker always edits the current grade-bearing PDF with its
+        // original resources intact. Never adopt the filtered PDF as that
+        // base or a later edit would apply the filter twice.
+        let materialize = |map: &Enhancements| -> Result<_> {
+            let filtered = if map.is_empty() {
+                None
+            } else {
+                Some(crate::sharpen::apply(&bytes, map, None)?)
+            };
+            let candidate =
+                crate::sharpen::validate(filtered.as_deref().unwrap_or(&bytes), pages, None)?;
+            figures::compare(self.document.as_ref(), candidate.as_ref(), pages)?;
+            Ok(filtered)
+        };
+        let mut filtered = if with_images {
+            materialize(&images)?
+        } else {
+            None
+        };
+        // An Undo may arrive while validating a textbook. Do not publish
+        // the superseded filter. Still honor a grade due in the same save.
+        let superseded = changed && self.figures.superseded();
+        if superseded {
+            if !markup {
+                return Ok(false);
+            }
+            filtered = materialize(&self.figures.baseline)?;
+        }
+        let bytes = filtered.unwrap_or(bytes);
         // What the save left out of the file stays in memory, so an undo
-        // after the save can still put it back. If it cannot be
+        // after the save can still put it back (wish 181). If it cannot be
         // kept, the file is still right: an undo that needed it says it
-        // cannot come back, so the save goes on.
+        // cannot come back (wish 182), so the save goes on.
         if let Some(kept) = self.document.left_out()
             && let Err(error) = checked.carry(kept)
         {
@@ -869,7 +998,7 @@ impl DocumentThread {
         })?;
         self.set_expected_stamp(new_stamp);
         self.edited = false;
-        Ok(())
+        Ok(!superseded)
     }
 
     fn set_expected_stamp(&mut self, stamp: Option<FileStamp>) {
@@ -916,21 +1045,51 @@ impl DocumentThread {
         Ok(copy)
     }
 
+    /// Undo completed operations in reverse order if a later page rejects
+    /// the command (for example, a crop outside a smaller page).
+    fn page_batch<T, U>(
+        &mut self,
+        items: impl IntoIterator<Item = T>,
+        apply: impl Fn(&mut dyn Document, T) -> Result<U>,
+        rollback: impl Fn(&mut dyn Document, &U) -> Result<()>,
+    ) -> Result<Vec<U>> {
+        let mut completed = Vec::new();
+        for item in items {
+            match apply(self.document.as_mut(), item) {
+                Ok(undo) => completed.push(undo),
+                Err(error) => {
+                    for undo in completed.iter().rev() {
+                        if rollback(self.document.as_mut(), undo).is_err() {
+                            self.stopped = Some(WriteStop::Failed);
+                            return Err(Error::WritesStopped(WriteStop::Failed));
+                        }
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        Ok(completed)
+    }
+
     fn page_edit(&mut self, edit: PageEdit) -> Result<Restructured> {
         // Page numbers change, so nothing cached by number holds.
         self.displays.clear();
         self.recent.clear();
-        if let Some(search) = self.search.take() {
+        for search in self.searches.drain(..) {
             search.ticket.cancel();
         }
+        let mapping = self.figures.prepare(self.document.as_ref(), &edit)?;
         let outcome = match edit {
             PageEdit::Rotate {
                 pages,
                 quarter_turns,
             } => {
-                for page in pages {
-                    self.document.rotate_page(page, quarter_turns)?;
-                }
+                let turns = quarter_turns.rem_euclid(4);
+                self.page_batch(
+                    pages,
+                    |doc, page| doc.rotate_page(page, turns).map(|()| page),
+                    |doc, &page| doc.rotate_page(page, -turns),
+                )?;
                 PageOutcome::Done
             }
             PageEdit::Remove(mut pages) => {
@@ -939,28 +1098,36 @@ impl DocumentThread {
                 if pages.len() >= self.document.page_count()? {
                     return Err(Error::Engine("a document needs at least one page".into()));
                 }
-                let mut removed = Vec::new();
-                for page in pages.iter().rev() {
-                    removed.push((*page, self.document.remove_page(*page)?));
-                }
+                let mut removed = self.page_batch(
+                    pages.into_iter().rev(),
+                    |doc, page| doc.remove_page(page).map(|removed| (page, removed)),
+                    |doc, (page, removed)| doc.restore_page(*page, removed),
+                )?;
                 removed.reverse();
                 PageOutcome::Removed(removed)
             }
             PageEdit::Restore(pages) => {
-                for (at, page) in &pages {
-                    self.document.restore_page(*at, page)?;
-                }
+                self.page_batch(
+                    pages,
+                    |doc, (at, page)| doc.restore_page(at, &page).map(|()| at),
+                    |doc, &at| doc.remove_page(at).map(|_| ()),
+                )?;
                 PageOutcome::Done
             }
             PageEdit::Reorder(order) => {
-                if order.len() != self.document.page_count()? {
+                let mut sorted = order.clone();
+                sorted.sort_unstable();
+                if order.len() != self.document.page_count()? || !crate::pages::is_identity(&sorted)
+                {
                     return Err(Error::Engine(
                         "the page order does not match the document".into(),
                     ));
                 }
-                for (from, to) in crate::pages::moves(&order) {
-                    self.document.move_page(from, to)?;
-                }
+                self.page_batch(
+                    crate::pages::moves(&order),
+                    |doc, (from, to)| doc.move_page(from, to).map(|()| (to, from)),
+                    |doc, &(from, to)| doc.move_page(from, to),
+                )?;
                 PageOutcome::Done
             }
             PageEdit::InsertBlank { at, size } => {
@@ -972,22 +1139,26 @@ impl DocumentThread {
                 PageOutcome::Inserted { at, count }
             }
             PageEdit::Crop { pages, rect } => {
-                let mut before = Vec::new();
-                for page in pages {
-                    before.push((page, self.document.crop_page(page, rect)?));
-                }
+                let before = self.page_batch(
+                    pages,
+                    |doc, page| doc.crop_page(page, rect).map(|crop| (page, crop)),
+                    |doc, (page, crop)| doc.set_crop_box(*page, crop).map(|_| ()),
+                )?;
                 PageOutcome::Cropped(before)
             }
             PageEdit::SetCrop(crops) => {
-                let mut before = Vec::new();
-                for (page, crop) in crops {
-                    before.push((page, self.document.set_crop_box(page, &crop)?));
-                }
+                let before = self.page_batch(
+                    crops,
+                    |doc, (page, crop)| doc.set_crop_box(page, &crop).map(|old| (page, old)),
+                    |doc, (page, crop)| doc.set_crop_box(*page, crop).map(|_| ()),
+                )?;
                 PageOutcome::Cropped(before)
             }
             PageEdit::ApplyRedactions => PageOutcome::Redacted(self.document.apply_redactions()?),
         };
+        self.figures.remap(mapping, &outcome);
         Ok(Restructured {
+            figures: self.figures.active.clone(),
             info: self.info()?,
             outcome,
         })
@@ -1001,11 +1172,15 @@ impl DocumentThread {
         if edits.values().all(Vec::is_empty) {
             return Err(Error::Engine("No images are sharpened.".into()));
         }
+        if !self.document.figure_access().1 {
+            return Err(Error::PasswordProtected);
+        }
         let password = self.password.as_deref();
         let bytes = crate::sharpen::apply(&self.document.copy_whole()?, &edits, password)?;
         let pages = self.document.page_count()?;
         let validate = |staged: &[u8]| {
             let copy = crate::sharpen::validate(staged, pages, password)?;
+            figures::compare(self.document.as_ref(), copy.as_ref(), pages)?;
             if !notes_kept(
                 &notes_of(self.document.as_ref(), pages),
                 &notes_of(copy.as_ref(), pages),
@@ -1028,9 +1203,12 @@ impl DocumentThread {
         // of it would damage its file and could give it the copy's
         // password; so it is given a copy of the open one, never the open
         // one itself.
-        let bytes = match options.pages {
-            Some(_) => self.document.export(options)?,
-            None => self.copy_whole()?.1.export(options)?,
+        let bytes = if !self.figures.active.is_empty() {
+            self.figure_copy()?.export(options)?
+        } else if options.pages.is_some() {
+            self.document.export(options)?
+        } else {
+            self.copy_whole()?.1.export(options)?
         };
         self.check_export(&bytes, options, pages)?;
         write(&bytes).map_err(Error::Engine)
@@ -1074,7 +1252,7 @@ impl DocumentThread {
     /// taken out, say) is left behind.
     fn print_copy(&self) -> Result<Vec<u8>> {
         let pages: Vec<usize> = (0..self.document.page_count()?).collect();
-        let bytes = self.document.extract_pages(&pages)?;
+        let bytes = self.extract_visible(&pages)?;
         let copy = self.engine.open_bytes(&bytes)?;
         if copy.needs_password() || copy.page_count()? != pages.len() {
             return Err(Error::Engine(
@@ -1087,7 +1265,7 @@ impl DocumentThread {
     fn run(&mut self, requests: mpsc::Receiver<Request>) {
         loop {
             // Serve requests first; search one page whenever the queue is idle.
-            let request = if self.search.is_some() {
+            let request = if !self.searches.is_empty() {
                 match requests.recv_timeout(Duration::ZERO) {
                     Ok(request) => Some(request),
                     Err(RecvTimeoutError::Timeout) => None,
@@ -1146,8 +1324,12 @@ impl DocumentThread {
                 self.edited = true;
                 let _ = reply.send(self.edit(page, *edit));
             }
-            Request::Save(write, reply) => {
-                let _ = reply.send(self.save(write));
+            Request::Figures(revision, map) => {
+                self.figures.revision = revision;
+                self.figures.active = map;
+            }
+            Request::Save(write, explicit, reply) => {
+                let _ = reply.send(self.save(write, explicit));
             }
             Request::Rename(move_file, reply) => {
                 let _ = reply.send(self.rename(move_file));
@@ -1175,7 +1357,7 @@ impl DocumentThread {
                 let _ = reply.send(self.document.annotation_layer(page));
             }
             Request::Extract(pages, reply) => {
-                let _ = reply.send(self.document.extract_pages(&pages));
+                let _ = reply.send(self.extract_visible(&pages));
             }
             Request::Export(options, write, reply) => {
                 let _ = reply.send(self.export(&options, write));
@@ -1187,17 +1369,27 @@ impl DocumentThread {
                 let _ = reply.send(self.print_copy());
             }
             Request::Search {
+                view,
                 origin,
                 needle,
                 ticket,
                 events,
             } => {
-                if let Some(previous) = self.search.take() {
-                    previous.ticket.cancel();
-                }
+                self.searches.retain(|s| {
+                    let same = match (&s.view, &view) {
+                        (None, None) => true,
+                        (Some(a), Some(b)) => a.is(b),
+                        _ => false,
+                    };
+                    if same {
+                        s.ticket.cancel();
+                    }
+                    !s.ticket.is_cancelled() && !s.events.is_closed()
+                });
                 let total = self.document.page_count().unwrap_or(0);
                 let origin = origin.min(total.saturating_sub(1));
-                self.search = Some(ActiveSearch {
+                self.searches.push_back(ActiveSearch {
+                    view,
                     needle,
                     ticket,
                     events,
@@ -1210,10 +1402,12 @@ impl DocumentThread {
     }
 
     fn search_next_page(&mut self) {
-        let Some(mut search) = self.search.take() else {
+        let Some(mut search) = self.searches.pop_front() else {
             return;
         };
-        if search.ticket.is_cancelled() || search.events.is_closed() {
+        if search.ticket.is_cancelled() || search.events.is_closed()
+            || search.view.as_ref().is_some_and(Ticket::is_cancelled)
+        {
             return;
         }
         let Some(page) = search.pages.next() else {
@@ -1250,8 +1444,21 @@ impl DocumentThread {
             searched: search.searched,
             total: search.total,
         });
-        self.search = Some(search);
+        self.searches.push_back(search);
     }
+}
+
+/// Whole saves preserve widget numbers. Compare the actual values, including
+/// empty fields, without depending on the order of widgets on a page.
+fn field_values(document: &dyn Document, pages: usize) -> Result<Vec<(usize, i32, String)>> {
+    let mut values = Vec::new();
+    for page in 0..pages {
+        for field in document.fields(page)? {
+            values.push((page, field.id, field.value));
+        }
+    }
+    values.sort_unstable();
+    Ok(values)
 }
 
 /// Each page's notes, to tell whether a saved copy kept them: a note with
@@ -1325,6 +1532,18 @@ mod identity_tests {
         )
         .unwrap();
         doc.finish().unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stamp_does_not_follow_a_link_back_to_the_open_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("paper.pdf");
+        let link = dir.path().join("alias.pdf");
+        fs::write(&original, sample_pdf()).unwrap();
+        std::os::unix::fs::symlink(&original, &link).unwrap();
+        assert!(FileStamp::of_path(&link).is_err());
+        assert!(FileStamp::of_path(&original).is_ok());
     }
 
     #[test]

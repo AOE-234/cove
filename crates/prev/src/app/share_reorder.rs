@@ -828,8 +828,7 @@ impl<M> Widget<M, Theme, Renderer> for ShareReorderList<'_, M> {
         }
 
         // Forward events to child controls (and bodies) with scroll-translated coordinates.
-        for i in 0..count {
-            let dy = row_dys[i];
+        for (i, &dy) in row_dys.iter().enumerate().take(count) {
             let child_cursor = if cursor.is_over(bounds) {
                 translate_cursor(cursor, dy)
             } else {

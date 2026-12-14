@@ -127,8 +127,8 @@ impl Driver {
                     // with no GPU here, answer as a GPU that took none,
                     // so the window moves on as it would on screen.
                     let shown = match &message {
-                        Message::FullRendered(index, generation, frame) => Some(
-                            Message::FullAllocated(*index, *generation, frame.clone(), None),
+                        Message::FullRendered(index, load, generation, frame, _) => Some(
+                            Message::FullAllocated(*index, *load, *generation, frame.clone(), None),
                         ),
                         _ => None,
                     };

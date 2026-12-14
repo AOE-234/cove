@@ -156,14 +156,8 @@ fn text_eraser_switch_protects_all_styles_and_each_mode_edits_the_saved_pdf() {
         let bytes = std::fs::read(&path).unwrap();
         let baseline = _dir.path().join("baseline.pdf");
         std::fs::write(&baseline, &bytes).unwrap();
-        let mut driver = Driver::new();
+        let mut driver = Driver::timed(15);
         let id = setup(&mut driver, &path, "three-lines");
-        let snapshot = |path: &Path, name: &str| {
-            if subtype == "/Highlight" {
-                evidence(path, name);
-            }
-        };
-        snapshot(&path, "before.pdf");
         eraser(&mut driver, id, CircleSize::Medium);
         for mode in [EraserMode::Circle, EraserMode::Object] {
             setting(&mut driver, id, ToolSetting::EraserMode(mode));
@@ -173,7 +167,6 @@ fn text_eraser_switch_protects_all_styles_and_each_mode_edits_the_saved_pdf() {
             assert!(!viewer.edit.history.can_undo());
         }
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
-        snapshot(&path, "switch-off.pdf");
         setting(&mut driver, id, ToolSetting::EraseHighlights(true));
         setting(&mut driver, id, ToolSetting::EraserMode(EraserMode::Circle));
         sweep(&mut driver, id, (184., 128.), (197., 142.), false);
@@ -196,7 +189,6 @@ fn text_eraser_switch_protects_all_styles_and_each_mode_edits_the_saved_pdf() {
         if subtype == "/Highlight" {
             verify_external_readers(&path);
         }
-        snapshot(&path, "circle-on.pdf");
         edit(&mut driver, id, EditMessage::Undo);
         written(&mut driver, id, &path, |marks| {
             marks[0].kind == original.kind
@@ -206,7 +198,6 @@ fn text_eraser_switch_protects_all_styles_and_each_mode_edits_the_saved_pdf() {
         setting(&mut driver, id, ToolSetting::EraserMode(EraserMode::Object));
         click(&mut driver, id, 90., 80.);
         written(&mut driver, id, &path, |marks| marks.is_empty());
-        snapshot(&path, "object-on.pdf");
         edit(&mut driver, id, EditMessage::Undo);
         written(&mut driver, id, &path, |marks| {
             marks.first().is_some_and(|a| a.kind == new.kind)
@@ -272,7 +263,6 @@ fn text_eraser_delivers_the_trim_through_close_quit_export_and_share() {
                 &original,
                 &MupdfEngine.open(&copy).unwrap().annotations(0).unwrap()[0],
             );
-            evidence(&copy, "export.pdf");
         }
         assert_eq!(std::fs::read(other).unwrap(), untouched);
     }
@@ -283,7 +273,7 @@ fn text_eraser_one_fast_swipe_revisits_overlapping_marks_and_undo_restores_both(
     let second = HIGHLIGHT.replace("(highlight)", "(second)");
     let (_dir, path) = fixture(&[HIGHLIGHT, &second]);
     let original = MupdfEngine.open(&path).unwrap().annotations(0).unwrap();
-    let mut driver = Driver::new();
+    let mut driver = Driver::timed(15);
     let id = setup(&mut driver, &path, "highlight");
     eraser(&mut driver, id, CircleSize::Small);
     setting(&mut driver, id, ToolSetting::EraseHighlights(true));
@@ -291,7 +281,6 @@ fn text_eraser_one_fast_swipe_revisits_overlapping_marks_and_undo_restores_both(
     // annotations, then the sweep extends the cut to their far ends.
     sweep(&mut driver, id, (78., 139.), (126., 139.), true);
     written(&mut driver, id, &path, |marks| marks.is_empty());
-    evidence(&path, "circle-fully-erased.pdf");
     edit(&mut driver, id, EditMessage::Undo);
     written(&mut driver, id, &path, |marks| marks == original);
     edit(&mut driver, id, EditMessage::Redo);

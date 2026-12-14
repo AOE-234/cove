@@ -1,5 +1,10 @@
-//! Check rounded search highlights and the amber ring and animated glow that
-//! distinguish the current match.
+//! Pins Find's look (wish 185). The reader, 10 Dec: "okay this sucks... we need to
+//! drastically improve finding and never have these", then "also i want to
+//! make the highlights look very cool and openai claude modern highlight
+//! finding please". The marks below are the look built for that: soft
+//! rounded tints, the current match set apart in amber with a ring and a
+//! glow that draws in. Change these numbers only when the reader asks for a
+//! different look.
 
 use std::time::{Duration, Instant};
 
@@ -56,7 +61,7 @@ fn pdf_marks_keep_their_colours() {
 
 #[test]
 fn pdf_marks_sit_snugly_round_the_words_with_soft_ends() {
-    // A tiny sub-pixel horizontal cushion (<= 0.75 pt) keeps the
+    // Wish #213: a tiny sub-pixel horizontal cushion (<= 0.75 pt) keeps the
     // box from clipping its own letter edges without reaching neighboring
     // letters; vertical bounds stay flush and the current ring sits outside
     // the fill so its border never cuts into the matched word.

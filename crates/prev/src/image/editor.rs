@@ -1,7 +1,7 @@
 //! Editing one image: the edit stack over the decoded original, rendering
 //! results off the UI thread, and saving, exporting and metadata changes.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use crate::i18n::Describe;
@@ -51,7 +51,15 @@ fn scaled_copy(frame: &Frame, longest: u32) -> Frame {
     }
 }
 
-/// Runs `work` on its own thread and resolves with its result.
+/// Wait without occupying a worker thread on macOS.
+pub async fn delay(duration: std::time::Duration) {
+    #[cfg(target_os = "macos")]
+    futures_timer::Delay::new(duration).await;
+    #[cfg(not(target_os = "macos"))]
+    let _ = spawn(move || std::thread::sleep(duration)).await;
+}
+
+/// Runs the work on its own thread and resolves with its result.
 pub fn spawn<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> oneshot::Receiver<T> {
     let (sender, receiver) = oneshot::channel();
     std::thread::Builder::new()
@@ -181,7 +189,7 @@ impl Revision {
         keep_version(path, keep_original)?;
         *identity = prev_store::atomic::write_if_unchanged(path, &bytes, Some(&identity)).map_err(
             |error| {
-                // A photo locked in Finder. The window tries
+                // A photo locked in Finder (wish 208). The window tries
                 // again at the next save, so unlocking it is the way on.
                 if crate::saving::refused_as_locked(path, &error) {
                     let name = path.file_name().unwrap_or(path.as_os_str());
@@ -550,8 +558,8 @@ pub fn markup_scale(width: u32, height: u32) -> f32 {
 }
 
 /// Writes a one-page PDF of `frame` to a private temporary file, for
-/// marking it up with the PDF tools. The caller deletes the file.
-pub fn markup_document(frame: &Frame) -> Result<PathBuf, String> {
+/// marking it up with the PDF tools. Dropping the path deletes it.
+pub fn markup_document(frame: &Frame) -> Result<tempfile::TempPath, String> {
     let scale = markup_scale(frame.width, frame.height);
     let size =
         prev_pdf::geometry::Size::new(frame.width as f32 / scale, frame.height as f32 / scale);
@@ -561,14 +569,14 @@ pub fn markup_document(frame: &Frame) -> Result<PathBuf, String> {
         pixels: frame.pixels.clone(),
     };
     let bytes = prev_pdf::image_document(&bitmap, size).map_err(|error| error.describe())?;
-    let file = tempfile::Builder::new()
+    use std::io::Write;
+    let mut file = tempfile::Builder::new()
         .prefix("prev-markup-")
         .suffix(".pdf")
         .tempfile()
         .map_err(markup_failed)?;
-    std::fs::write(file.path(), bytes).map_err(markup_failed)?;
-    let (_, path) = file.keep().map_err(markup_failed)?;
-    Ok(path)
+    file.write_all(&bytes).map_err(markup_failed)?;
+    Ok(file.into_temp_path())
 }
 
 fn markup_failed(error: impl std::fmt::Display) -> String {
@@ -697,7 +705,9 @@ mod tests {
         };
         let path = markup_document(&frame).unwrap();
         let bytes = std::fs::read(&path).unwrap();
-        std::fs::remove_file(&path).unwrap();
+        let name = path.to_path_buf();
+        drop(path);
+        assert!(!name.exists());
         assert!(bytes.starts_with(b"%PDF"));
     }
 

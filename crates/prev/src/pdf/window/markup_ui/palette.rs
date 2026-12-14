@@ -105,9 +105,10 @@ pub(super) fn color_cell<'a>(
             let la = relative_luminance(fill);
             let lb = relative_luminance(bg);
             let contrast = (la.max(lb) + 0.05) / (la.min(lb) + 0.05);
-            // Leave unselected swatches borderless unless the colour would
-            // disappear against the menu surface. In that case add a delicate
-            // contrasting rim.
+            // Unselected color swatches have NO black/dark outline (the reader Dec 6
+            // rule). Only when a swatch would otherwise vanish into its menu
+            // surface (pure-black dot on Espresso dark surface, or pure-white
+            // fill on light surface) add a delicate surface-contrasting rim.
             let (border_w, ring_color) = if dark && contrast < 2.2 {
                 (1.0, Color::WHITE.scale_alpha(0.50))
             } else if !dark && contrast < 1.15 {

@@ -20,7 +20,7 @@ use prev_store::settings::{MarkupTools, RedactFill};
 
 use super::{PdfMessage, PdfViewer, Request};
 use crate::i18n::Describe;
-use crate::pdf::history::{Change, Entry, History, Step};
+use crate::pdf::history::{Change, Entry, History, Replay, Step};
 use crate::pdf::{layout, paper};
 use crate::pdf::markup::{self, Handle, Shape, Tool};
 
@@ -547,7 +547,7 @@ pub struct Sent {
     /// Where the change went, even if other changes have since been made.
     entry: Option<Entry>,
     /// An undo or redo acts on a change that already happened.
-    replay: bool,
+    replay: Option<Replay>,
     select: Option<String>,
     open_text: bool,
     /// The edit's number, in the order edits were sent; 0 for none.
@@ -560,7 +560,7 @@ impl Sent {
             viewer: viewer.alive.clone(),
             epoch: viewer.epoch,
             entry: None,
-            replay: false,
+            replay: None,
             select: None,
             open_text: false,
             order: 0,
@@ -940,7 +940,7 @@ impl PdfViewer {
             }
             Tool::Note => {
                 // Clicking an existing sticky note while Note tool is active selects
-                // and opens it instead of creating a duplicate on top.
+                // and opens it instead of creating a duplicate on top (the reader Dec 6 rule).
                 if let Some((page, point)) = hit {
                     let slop = markup::HIT_SLOP * self.points_per_pixel().max(1.0);
                     if let Some(existing) = self.markup.get(&page).and_then(|markup| {
@@ -2367,22 +2367,25 @@ impl PdfViewer {
     }
 
     /// Sends an undo or redo step for the change `entry`.
-    fn send_step(&mut self, step: Step, entry: Entry) -> Task<PdfMessage> {
+    fn send_step(&mut self, step: Step, entry: Entry, replay: Replay) -> Task<PdfMessage> {
         match step {
             Step::Annotation(page, edit) => {
                 let sent = Sent {
                     entry: Some(entry),
-                    replay: true,
+                    replay: Some(replay),
                     ..Sent::plain(self)
                 };
                 self.send(page, *edit, sent)
             }
-            Step::Pages(edit) => self.undo_pages(edit, entry),
+            Step::Pages(edit) => self.undo_pages(edit, entry, replay),
+            Step::Figures(map) => {
+                self.set_enhancements(map)
+            }
         }
     }
 
     fn send(&mut self, page: usize, edit: Edit, mut sent: Sent) -> Task<PdfMessage> {
-        self.edits_sent += 1;
+        self.edits_sent = self.edit.history.number_edit();
         self.edits_in_flight += 1;
         sent.order = self.edits_sent;
         let id = match &edit {
@@ -2432,10 +2435,8 @@ impl PdfViewer {
                 {
                     self.edit.lift = None;
                 }
-                if !sent.replay
-                    && let Some(entry) = sent.entry
-                {
-                    self.edit.history.discard(entry);
+                if let Some(entry) = sent.entry {
+                    self.edit.history.failed(entry, sent.replay);
                 }
                 self.requests.push(Request::Notice(crate::fl!(
                     "markup-change-failed",
@@ -2447,13 +2448,28 @@ impl PdfViewer {
                 return Task::none();
             }
         };
-        let page = edited.page;
-        if let (Some(token), Some(entry)) = (edited.removed, sent.entry) {
+        let mut edited = edited;
+        if let (Some(token), Some(entry)) = (edited.removed.take(), sent.entry) {
             self.edit.history.removed(entry, token);
         }
         // The mutation belongs to this document even if the page has moved
         // or a later edit is already shown. Only its snapshot can be stale.
         self.requests.push(Request::Changed);
+        if self.edit.history.shared() {
+            self.shared_changes.push(super::SharedChange::Markup(
+                sent.epoch, sent.order, edited.clone(),
+            ));
+        }
+        self.apply_snapshot(sent, edited)
+    }
+
+    pub(super) fn show_sibling_edit(&mut self, epoch: u64, order: u64, edited: Edited) -> Task<PdfMessage> {
+        let sent = Sent { epoch, order, ..Sent::plain(self) };
+        self.apply_snapshot(sent, edited)
+    }
+
+    fn apply_snapshot(&mut self, sent: Sent, edited: Edited) -> Task<PdfMessage> {
+        let page = edited.page;
         let shown = self.edits_shown.get(&page).copied().unwrap_or(0);
         if sent.epoch != self.epoch || (sent.order != 0 && sent.order < shown) {
             return self.flush_deferred_refresh(page);
@@ -2471,6 +2487,8 @@ impl PdfViewer {
         };
         let display = snapshot.display;
         self.displays.insert(page, Arc::clone(&display));
+        self.touch_display(page);
+        self.trim_page_caches();
         let next_gen = {
             let entry = self.generations.entry(page).or_insert(0);
             *entry += 1;
@@ -2886,15 +2904,15 @@ impl PdfViewer {
                 self.edit.lift = None;
                 self.edit.lift_kept = None;
                 self.edit.pending_overlays.clear();
-                let steps = if matches!(message, EditMessage::Undo) {
-                    self.edit.history.undo_action()
+                let (steps, replay) = if matches!(message, EditMessage::Undo) {
+                    (self.edit.history.undo_action(), Replay::Undo)
                 } else {
-                    self.edit.history.redo_action()
+                    (self.edit.history.redo_action(), Replay::Redo)
                 };
                 Task::batch(
                     steps
                         .into_iter()
-                        .map(|(step, entry)| self.send_step(step, entry))
+                        .map(|(step, entry)| self.send_step(step, entry, replay))
                         .collect::<Vec<_>>(),
                 )
             }

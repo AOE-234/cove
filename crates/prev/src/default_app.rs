@@ -487,7 +487,7 @@ mod platform {
         if let Some(parent) = marker.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let _ = std::fs::write(&marker, "");
+        let _ = prev_store::atomic::write(&marker, b"");
     }
 
     /// The bundle identifier of the default app for a content type.

@@ -227,13 +227,14 @@ fn decoded_drop_and_share_remain_bound_to_their_original_tabs() {
     let first_before = std::fs::read(&first).unwrap();
     driver.send(Message::Strip(window, tabs::StripMessage::Select(a)));
     // Captured on B when the payload arrived, decoded after the switch to A.
-    driver.send(Message::DropDecoded(
+    driver.send(Message::DropDecodedTargeted(
         b,
         200.0,
         300.0,
         prev::drag::Action::Copy,
         prev::drag::Dropped::Pages(std::sync::Arc::new(first_before.clone())),
         true,
+        prev::pdf::window::DropTarget::Default,
     ));
     assert!(driver.run_until(LIMIT, |driver| {
         let Some(Content::Document(document)) = driver.prev.tab(b).map(|tab| &tab.content) else {

@@ -27,7 +27,7 @@ fn marked_packet(path: &Path) {
 }
 
 pub(super) fn notes() -> App {
-    let mut app = App::open_with("Seashore Field Guide.pdf", marked_packet, |app, task| {
+    let mut app = App::open_with("GEOG 210 Field Guide.pdf", marked_packet, |app, task| {
         app.held = Some(Held::new());
         app.absorb(task);
     });
@@ -57,7 +57,7 @@ fn cove_05_color_modes_choose_the_seed_and_preserve_the_reading_paper() {
     app.deliver(vec![
         Message::AppearanceSelected(Appearance::Light),
         Message::ColorChoiceSelected(ColorChoice::Custom),
-        Message::AccentPicked("#43A047".to_owned()),
+        Message::AccentSlotClicked(0, "#43A047".to_owned()),
     ]);
     let accent = scheme(&app).primary;
     assert!(accent.g > accent.r && accent.g > accent.b);
@@ -84,7 +84,7 @@ fn cove_05_heading_hover_hugs_the_filename_and_still_selects_the_number() {
         move_pointer(&mut app, name.center());
         let name_hover = reading_image(&mut app, dark);
         let x = (name.x * 2.).round() as u32 - 4;
-        // The title bar separates the name from the editable page control.
+        // Wish #224 separates the name from the editable page control.
         let title_y = (name.center_y() * 2.).round() as u32;
         let page_y = (page.center_y() * 2.).round() as u32;
         assert_ne!(name_hover.get_pixel(x, title_y), rest.get_pixel(x, title_y));
@@ -164,7 +164,7 @@ fn cove_05_secondary_presses_stay_on_the_clicked_widget() {
     let _ = app.pass(&[Event::Keyboard(keyboard::Event::ModifiersChanged(
         Modifiers::empty(),
     ))]);
-    let name = label_bounds(&mut app, "Seashore Field Guide.pdf")
+    let name = label_bounds(&mut app, "GEOG 210 Field Guide.pdf")
         .unwrap()
         .center();
     app.pointer = mouse::Cursor::Available(name);

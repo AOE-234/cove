@@ -68,7 +68,7 @@ fn areas() -> Vec<Rectangle> {
             .filter_map(|index| {
                 let screen: *mut AnyObject = msg_send![screens, objectAtIndex: index];
                 let area: NSRect = msg_send![screen, visibleFrame];
-                (area.size.width > 0.0 && area.size.height > 0.0).then(|| Rectangle {
+                (area.size.width > 0.0 && area.size.height > 0.0).then_some(Rectangle {
                     x: area.origin.x as f32,
                     y: (frame.size.height - area.origin.y - area.size.height) as f32,
                     width: area.size.width as f32,

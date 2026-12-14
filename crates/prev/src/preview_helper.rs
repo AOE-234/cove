@@ -327,6 +327,18 @@ pub struct Made {
 /// file. `cancel` stops it at any time: it is checked before the file is
 /// opened and before the helper starts, and while the helper runs.
 pub fn preview(path: &Path, helper: &Helper, cancel: &AtomicBool, hooks: Hooks<'_>) -> Made {
+    preview_with_limits(path, helper, cancel, hooks, TIMEOUT, MOST_MEMORY)
+}
+
+#[doc(hidden)]
+pub fn preview_with_limits(
+    path: &Path,
+    helper: &Helper,
+    cancel: &AtomicBool,
+    hooks: Hooks<'_>,
+    timeout: Duration,
+    memory: u64,
+) -> Made {
     let started = Instant::now();
     let failed = |identity| Made {
         identity,
@@ -356,10 +368,10 @@ pub fn preview(path: &Path, helper: &Helper, cancel: &AtomicBool, hooks: Hooks<'
     if let Some(opened) = hooks.opened {
         opened();
     }
-    if cancel.load(Ordering::Relaxed) || started.elapsed() > TIMEOUT {
+    if cancel.load(Ordering::Relaxed) || started.elapsed() > timeout {
         return failed(Some(identity));
     }
-    let result = run_until(helper, file, cancel, started + TIMEOUT);
+    let result = run_until(helper, file, cancel, started + timeout, memory);
     if let Some(done) = hooks.done {
         done();
     }
@@ -380,7 +392,8 @@ pub fn preview(path: &Path, helper: &Helper, cancel: &AtomicBool, hooks: Hooks<'
 /// holds more than [`MOST_MEMORY`], is cancelled, crashes or says
 /// something that makes no sense. The helper has ended when this returns.
 pub fn run(helper: &Helper, file: File, cancel: &AtomicBool) -> Outcome {
-    run_until(helper, file, cancel, Instant::now() + TIMEOUT).unwrap_or(Outcome::Failed)
+    run_until(helper, file, cancel, Instant::now() + TIMEOUT, MOST_MEMORY)
+        .unwrap_or(Outcome::Failed)
 }
 
 /// [`run`], with the helper killed at `deadline`.
@@ -389,12 +402,20 @@ fn run_until(
     file: File,
     cancel: &AtomicBool,
     deadline: Instant,
+    max_memory: u64,
 ) -> Result<Outcome, String> {
     let Captured {
         status,
         bytes,
         errors,
-    } = capture(helper, Stdio::from(file), cancel, deadline, MOST_RESULT)?;
+    } = capture(
+        helper,
+        Stdio::from(file),
+        cancel,
+        deadline,
+        max_memory,
+        MOST_RESULT,
+    )?;
     decode_picture(status, &bytes, &errors)
 }
 
@@ -439,6 +460,7 @@ fn capture(
     input: Stdio,
     cancel: &AtomicBool,
     deadline: Instant,
+    max_memory: u64,
     limit: usize,
 ) -> Result<Captured, String> {
     if cancel.load(Ordering::Relaxed) {
@@ -474,7 +496,7 @@ fn capture(
             return Err("could not start helper pipe readers".into());
         }
     };
-    let status = supervise(&mut child, cancel, deadline, resident_bytes);
+    let status = supervise(&mut child, cancel, deadline, max_memory, resident_bytes);
     if !matches!(status, Ok(Some(_))) {
         end(&mut child);
     }
@@ -500,6 +522,7 @@ fn supervise(
     child: &mut Child,
     cancel: &AtomicBool,
     deadline: Instant,
+    max_memory: u64,
     mut memory: impl FnMut(u32) -> Option<u64>,
 ) -> Result<Option<std::process::ExitStatus>, String> {
     let mut missing_since = None;
@@ -517,7 +540,7 @@ fn supervise(
             return Ok(Some(status));
         }
         match memory(child.id()) {
-            Some(bytes) if bytes > MOST_MEMORY => return Ok(None),
+            Some(bytes) if bytes > max_memory => return Ok(None),
             Some(_) => missing_since = None,
             None if missing_since.get_or_insert_with(Instant::now).elapsed()
                 >= Duration::from_millis(100) =>
@@ -632,7 +655,9 @@ pub fn refuse_downloads() -> bool {
 #[cfg(target_os = "macos")]
 mod files;
 #[cfg(target_os = "macos")]
-pub use files::{certified_picture, inspect_paths, picture_at, snapshot_at};
+pub use files::{
+    certified_picture, inspect_paths, inspect_paths_with_timeout, picture_at, snapshot_at,
+};
 
 /// The helper: called first thing in `main` when the first argument is
 /// [`ARG`], before anything else prev does. Locks itself down, makes the
@@ -1105,6 +1130,7 @@ mod tests {
             &mut child,
             &AtomicBool::new(false),
             Instant::now() + TIMEOUT,
+            MOST_MEMORY,
             |_| {
                 drop(release.take());
                 None

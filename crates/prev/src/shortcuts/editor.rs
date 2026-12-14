@@ -261,6 +261,103 @@ pub struct Proposal {
     pub conflicts: Vec<(Binding, Action)>,
 }
 
+impl Proposal {
+    /// Work through reset conflicts one key at a time. Each choice is part of
+    /// the draft map, so later suggestions cannot reuse a previous choice.
+    pub fn suggestions(&self) -> Vec<Binding> {
+        let Some((lost, action)) = self.conflicts.first() else {
+            return vec![];
+        };
+        let (map, _) = build(&self.keys, SYSTEM);
+        let defaults = defaults();
+        let mut choices = Vec::new();
+        let letters = lost
+            .character()
+            .into_iter()
+            .flat_map(str::chars)
+            .chain(title(*action).chars())
+            .filter(char::is_ascii_alphabetic)
+            .map(|c| c.to_ascii_lowercase());
+        for letter in letters {
+            let key = KeyName::Character(letter.to_string());
+            for modifiers in [
+                lost.modifiers,
+                lost.modifiers | SHIFT,
+                lost.modifiers | ALT,
+                NONE,
+                SHIFT,
+                ALT,
+                ALT | SHIFT,
+            ] {
+                let candidate = Binding {
+                    key: key.clone(),
+                    modifiers,
+                };
+                if choices.contains(&candidate)
+                    || map
+                        .iter()
+                        .chain(&defaults)
+                        .any(|(key, _)| *key == candidate)
+                    || candidate.reserved().is_some()
+                {
+                    continue;
+                }
+                choices.push(candidate);
+                if choices.len() == 3 {
+                    return choices;
+                }
+            }
+        }
+        choices
+    }
+
+    pub fn resolve_next(&mut self, replacement: Option<Binding>) -> Result<(), String> {
+        let Some((_, action)) = self.conflicts.first() else {
+            return Err("This shortcut has already been resolved.".into());
+        };
+        if let Some(binding) = replacement {
+            if let Some(reason) = binding.reserved() {
+                return Err(format!("Reserved for {reason}. Try another key."));
+            }
+            let (map, _) = build(&self.keys, SYSTEM);
+            if let Some((_, taken)) = map.iter().find(|(b, _)| *b == binding) {
+                return Err(format!(
+                    "Already used by {}. Try another key.",
+                    title(*taken)
+                ));
+            }
+            let mut keep = vec![binding];
+            keep.extend(
+                map.into_iter()
+                    .filter_map(|(b, a)| (a == *action).then_some(b)),
+            );
+            write(&mut self.keys, *action, &keep);
+        }
+        self.conflicts.remove(0);
+        Ok(())
+    }
+}
+
+/// Rebuild the effective map immediately before the single settings write.
+pub fn validate(keys: &toml::Table) -> Result<(), String> {
+    let (map, problems) = build(keys, SYSTEM);
+    if let Some(problem) = problems.into_iter().next() {
+        return Err(problem);
+    }
+    let standard = defaults();
+    for (i, (key, action)) in map.iter().enumerate() {
+        if map[..i].iter().any(|(other, _)| other == key) {
+            return Err(format!("{} is assigned twice.", key.label()));
+        }
+        if !standard.iter().any(|(k, a)| k == key && a == action)
+            && let Some(reason) = key.reserved()
+        {
+            return Err(format!("{} is reserved for {reason}.", key.label()));
+        }
+    }
+    Ok(())
+}
+
 fn name(action: Action) -> &'static str {
     NAMES.iter().find(|(a, _)| *a == action).unwrap().1
 }
@@ -452,6 +549,71 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn shortcuts_suggestions_rank_the_same_letter_and_preserve_aliases() {
+        let keys = toml::Table::new();
+        let mut draft = assign(&keys, PEN, "E");
+        let choices = draft.suggestions();
+        assert_eq!(choices.len(), 3);
+        assert_eq!(choices[0], Binding::parse("Shift+E").unwrap());
+        assert_eq!(choices[1], Binding::parse("Alt+E").unwrap());
+        for key in ["Cmd+Q", "Cmd+H", "Cmd+Shift+]", "E", "L"] {
+            assert!(
+                draft
+                    .resolve_next(Some(Binding::parse(key).unwrap()))
+                    .is_err()
+            );
+        }
+        draft.resolve_next(Some(choices[0].clone())).unwrap();
+        validate(&draft.keys).unwrap();
+        assert_eq!(resolve(&draft.keys, "Shift+E"), Some(ERASER));
+        let mut aliases = assign(&keys, PEN, "Cmd+Shift+]");
+        let other = build(&aliases.keys, SYSTEM)
+            .0
+            .into_iter()
+            .find(|(_, a)| *a == Action::NextTab)
+            .unwrap()
+            .0;
+        aliases
+            .resolve_next(Some(Binding::parse("Shift+J").unwrap()))
+            .unwrap();
+        assert_eq!(
+            resolve(&aliases.keys, &other.label()),
+            Some(Action::NextTab)
+        );
+        validate(&aliases.keys).unwrap();
+    }
+
+    #[test]
+    fn shortcuts_pending_choices_exclude_other_assignments_and_protected_keys() {
+        let mut keys = toml::Table::new();
+        write(
+            &mut keys,
+            Action::LaserPointer,
+            &[
+                Binding::parse("Shift+E").unwrap(),
+                Binding::parse("Alt+E").unwrap(),
+            ],
+        );
+        let mut draft = assign(&keys, PEN, "E");
+        assert!(
+            draft
+                .suggestions()
+                .iter()
+                .all(|b| b.reserved().is_none() && resolve(&draft.keys, &b.written()).is_none())
+        );
+        draft.resolve_next(None).unwrap();
+        assert_eq!(resolve(&draft.keys, "E"), Some(PEN));
+        assert!(
+            !build(&draft.keys, SYSTEM)
+                .0
+                .iter()
+                .any(|(_, a)| *a == ERASER)
+        );
+        write(&mut keys, PEN, &[Binding::parse("Shift+E").unwrap()]);
+        assert!(validate(&keys).is_err());
     }
 
     #[test]

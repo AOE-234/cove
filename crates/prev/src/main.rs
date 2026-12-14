@@ -1,5 +1,7 @@
 // Release builds on Windows open no console window; see attach_console.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod app;
 

@@ -22,6 +22,7 @@ pub enum ReadingTool {
     ZoomIn,
     OnePage,
     TwoPages,
+    Split,
     Laser,
 }
 
@@ -61,7 +62,7 @@ impl MarkupItem {
         Self::Redact,
     ];
     /// Default markup toolbar items: all eight tools in canonical order so Add Note
-    /// is always one click away under the Annotate pen icon.
+    /// is always one click away under the Annotate pen icon (Wish #127).
     pub const DEFAULT_TOOLS: [Self; 8] = Self::TOOLS;
     pub const SETTINGS: [Self; 9] = [
         Self::PenColor,

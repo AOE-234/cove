@@ -60,11 +60,12 @@ impl Panel {
         }
     }
 
-    pub fn icon(self) -> Icon {
+    fn icon(self, locks: ViewLocks) -> Icon {
         match self {
             Panel::Layout => Icon::AutoStories,
             Panel::Paper | Panel::Backdrop => Icon::Draft,
             Panel::Split => Icon::TwoPager,
+            Panel::Locks if !locks.any() => Icon::LockOpen,
             Panel::Locks => Icon::Lock,
             Panel::Display => Icon::FitScreen,
             Panel::Tools => Icon::Crop,
@@ -198,8 +199,8 @@ pub enum Control {
     Show(Panel),
     Hover(Panel),
     Leave(Panel),
+    SplitOptions(bool),
     Blocked,
-    Dismiss,
 }
 
 use Control::*;
@@ -208,7 +209,7 @@ use ScrollSpeed::*;
 
 pub const SPEEDS: [Control; 3] = [Speed(Slow), Speed(Normal), Speed(Fast)];
 pub const MODES: [Control; 2] = [Link(EqualDistance), Link(MatchPagePosition)];
-pub const LOCKS: [Control; 4] = [Zoom, Horizontal, Vertical, Unlock];
+pub const LOCKS: [Control; 3] = [Zoom, Horizontal, Vertical];
 
 /// The heading over the three speeds, here and in the Mac menu bar.
 pub const SPEED_HEADING: &str = "Scroll Speed";
@@ -240,7 +241,8 @@ impl Control {
             Vertical => "Lock Vertical Scroll",
             Unlock => "Unlock All",
             Show(panel) | Hover(panel) | Leave(panel) => panel.label(),
-            Blocked | Dismiss => "",
+            SplitOptions(_) => "Split View Options",
+            Blocked => "",
         }
     }
 }
@@ -254,7 +256,9 @@ pub struct Reading {
     pub mode: LinkedScrollMode,
     pub linked: LinkedScroll,
     pub pane: Pane,
-    notice: bool,
+    pub split_options: bool,
+    /// A second document is present, as opposed to the empty chooser.
+    pub paired: bool,
     panel: Option<Panel>,
     pinned: bool,
 }
@@ -291,21 +295,8 @@ impl Reading {
             Horizontal => self.locks.horizontal ^= true,
             Vertical => self.locks.vertical ^= true,
             Unlock => self.locks = ViewLocks::default(),
-            Blocked if !self.notice && self.locks.any() => {
-                // One timer per notice, even for a 120 Hz gesture.
-                self.notice = true;
-                return Task::perform(
-                    crate::image::editor::spawn(|| {
-                        std::thread::sleep(std::time::Duration::from_millis(1250))
-                    }),
-                    |_| Dismiss,
-                );
-            }
+            SplitOptions(open) => self.split_options = open,
             Blocked => {}
-            Dismiss => self.notice = false,
-        }
-        if !self.locks.any() {
-            self.notice = false;
         }
         Task::none()
     }
@@ -357,12 +348,12 @@ impl Reading {
         send: fn(Control) -> M,
         build: impl FnOnce(Panel) -> Element<'a, M>,
     ) -> Element<'a, M> {
-        use super::popover::{anchored_popover, Placement};
+        use super::popover::{Placement, anchored_popover};
         use iced::widget::mouse_area;
         let open = enabled && self.panel == Some(panel);
         let pinned = open && self.pinned;
         let press = enabled.then(|| send(if pinned { Leave(panel) } else { Show(panel) }));
-        let row = nav_row(panel, value, press, open);
+        let row = nav_row(panel, self.locks, value, press, open);
         let mut anchor = mouse_area(row);
         if enabled && !open {
             anchor = anchor
@@ -450,55 +441,61 @@ impl Reading {
         )
     }
 
-    /// The four lock rows. Markdown never scrolls sideways, so its
-    /// horizontal lock stays visible but disabled.
+    /// Markdown has no horizontal scrolling. Keep its row visible but disabled.
     pub fn locks_section<'a, M: Clone + 'a>(
         self,
         send: fn(Control) -> M,
         horizontal: bool,
     ) -> Column<'a, M> {
         Column::new().extend(LOCKS.map(|control| {
-            let enabled = match control {
-                Horizontal => horizontal,
-                Unlock => self.locks.any(),
-                _ => true,
+            let enabled = control != Horizontal || horizontal;
+            let locked = self.selected(control);
+            let tint = match (enabled, locked) {
+                (false, _) => bar::SymbolTint::Disabled,
+                (true, true) => bar::SymbolTint::Active,
+                (true, false) => bar::SymbolTint::Ink,
             };
-            self.choice(control, enabled, send)
+            let fallback = if locked { Icon::Lock } else { Icon::LockOpen };
+            let icon = bar::sf_symbol(lock_symbol(locked), fallback, 13., 15, true, tint);
+            let hint = crate::shortcuts::label(crate::shortcuts::Action::Reading(control))
+                .unwrap_or_default();
+            explain(
+                option_row(
+                    icon,
+                    control.label(),
+                    &hint,
+                    locked,
+                    enabled.then(|| send(control)),
+                ),
+                control.help(),
+            )
         }))
     }
+}
 
-    pub fn badge<'a, M: Clone + 'a>(self, send: impl FnOnce(Control) -> M) -> Element<'a, M> {
-        if !self.locks.any() {
-            return space().into();
-        }
-        let caption = if self.notice {
-            "View locked · Unlock All"
-        } else {
-            "Unlock All"
+fn lock_symbol(locked: bool) -> &'static str {
+    if locked { "lock.fill" } else { "lock.open" }
+}
+
+#[test]
+fn reading_locks_have_distinct_open_and_closed_symbols() {
+    for bits in 0..8 {
+        let locks = ViewLocks {
+            zoom: bits & 1 != 0,
+            horizontal: bits & 2 != 0,
+            vertical: bits & 4 != 0,
         };
-        let pill = button(
-            row![ui::icon(Icon::Lock, 12.), text(caption).size(11)]
-                .align_y(Center)
-                .spacing(4),
-        )
-        .on_press(send(Unlock))
-        .padding([5, 9])
-        .style(|theme, status| {
-            let mut style = bar::menu_row_style(theme, status, false);
-            style.background.get_or_insert(bar::field(theme).into());
-            style.border = iced::border::rounded(14)
-                .width(1)
-                .color(bar::hairline(theme));
-            style
-        });
-        container(pill)
-            .width(Fill)
-            .height(Fill)
-            .align_x(iced::Right)
-            .align_y(iced::Bottom)
-            .padding(18)
-            .into()
+        assert_eq!(
+            Panel::Locks.icon(locks),
+            if bits == 0 {
+                Icon::LockOpen
+            } else {
+                Icon::Lock
+            }
+        );
     }
+    assert_eq!(lock_symbol(false), "lock.open");
+    assert_eq!(lock_symbol(true), "lock.fill");
 }
 
 /// While a flyout is pinned, keep the space beside More for its options.
@@ -634,6 +631,24 @@ pub struct SplitActions<M> {
 }
 
 impl Reading {
+    pub fn split_options_card<'a, M: Clone + 'a>(
+        self,
+        button: Element<'a, M>,
+        send: fn(Control) -> M,
+        content: impl FnOnce() -> Element<'a, M>,
+    ) -> Element<'a, M> {
+        use super::popover::{Placement, anchored_popover};
+        anchored_popover(
+            button,
+            self.split_options.then(content),
+            Placement::AnchoredCenter {
+                width: Panel::Split.width(),
+            },
+            true,
+            send(SplitOptions(false)),
+        )
+    }
+
     pub fn split_rows<'a, M: Clone + 'a>(
         self,
         actions: SplitActions<M>,
@@ -672,7 +687,9 @@ impl Reading {
         let Some(orientation) = actions.active else {
             return rows;
         };
-        if let Some(swap) = actions.swap {
+        if let Some(swap) = actions.swap
+            && (!self.split_options || self.comparison.is_none() || self.paired)
+        {
             let symbol = match orientation {
                 SplitOrientation::Vertical => "arrow.left.arrow.right",
                 SplitOrientation::Horizontal => "arrow.up.arrow.down",
@@ -680,7 +697,11 @@ impl Reading {
             rows = rows.push(explain(
                 choice_with_icon(
                     bar::sf_symbol(symbol, Icon::TwoPager, 12., 15, false, bar::SymbolTint::Ink),
-                    SWAP_SIDES,
+                    if self.split_options {
+                        "Swap Panes"
+                    } else {
+                        SWAP_SIDES
+                    },
                     &key(Action::SwapSides),
                     false,
                     Some(swap),
@@ -743,7 +764,11 @@ impl Reading {
         rows.push(document::divider()).push(explain(
             choice_row(
                 Icon::Close,
-                CLOSE_SPLIT,
+                if self.split_options {
+                    "Exit Split View"
+                } else {
+                    CLOSE_SPLIT
+                },
                 &key(Action::ToggleSplitView),
                 false,
                 Some(actions.close),
@@ -787,16 +812,22 @@ pub fn paper_rows<'a, M: Clone + 'a>(
 
 fn nav_row<'a, M: Clone + 'a>(
     panel: Panel,
+    locks: ViewLocks,
     value: &str,
     message: Option<M>,
     open: bool,
 ) -> Element<'a, M> {
     let enabled = message.is_some();
+    let icon = panel.icon(locks);
+    let leading = if panel == Panel::Locks {
+        let symbol = if locks.any() { "lock" } else { "lock.open" };
+        bar::sf_symbol(symbol, icon, 13., 15, true, bar::SymbolTint::Ink)
+    } else {
+        ui::icon(icon, 15.).into()
+    };
     button(
         row![
-            container(ui::icon(panel.icon(), 15.))
-                .width(15)
-                .center_x(15),
+            container(leading).width(15).center_x(15),
             text(panel.label()).size(12).wrapping(text::Wrapping::None),
             space().width(Fill),
             text(value.to_owned())
@@ -844,12 +875,22 @@ fn choice_with_icon<'a, M: Clone + 'a>(
     selected: bool,
     message: Option<M>,
 ) -> Element<'a, M> {
-    let enabled = message.is_some();
     let icon = if selected {
         ui::icon(Icon::Check, 15.).into()
     } else {
         leading
     };
+    option_row(icon, label, hint, false, message)
+}
+
+fn option_row<'a, M: Clone + 'a>(
+    icon: Element<'a, M>,
+    label: impl Into<String>,
+    hint: &str,
+    active: bool,
+    message: Option<M>,
+) -> Element<'a, M> {
+    let enabled = message.is_some();
     button(
         row![
             container(icon).width(15).center_x(15),
@@ -869,7 +910,7 @@ fn choice_with_icon<'a, M: Clone + 'a>(
     .width(Fill)
     .padding([0, 7])
     .on_press_maybe(message)
-    .style(|t, status| bar::menu_row_style(t, status, false))
+    .style(move |t, status| bar::menu_row_style(t, status, active))
     .into()
 }
 

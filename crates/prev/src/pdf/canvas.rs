@@ -1018,159 +1018,171 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
 
         // Quads draw before images within a layer, so highlights need their own.
         let mut slanted_selections: Vec<(usize, prev_pdf::geometry::Quad)> = Vec::new();
-        renderer.with_layer(*viewport, |renderer| {
-            for &(page, page_rect) in &pages {
-                let to_screen = |rect: prev_pdf::geometry::Rect| {
-                    Rectangle::new(
-                        iced::Point::new(
-                            page_rect.x + rect.x0 * points_to_pixels,
-                            page_rect.y + rect.y0 * points_to_pixels,
-                        ),
-                        Size::new(
-                            rect.width() * points_to_pixels,
-                            rect.height() * points_to_pixels,
-                        ),
-                    )
-                };
-                // Find's marks: soft rounded tints, and the
-                // current match drawn last, in amber with a ring and glow
-                // that draw in as it becomes current.
-                let (current, others): (Vec<_>, Vec<_>) =
-                    viewer.page_matches(page).partition(|(_, current)| *current);
-                for (rect, _) in others {
-                    let (bounds, radius) = find_marks::mark(to_screen(rect));
-                    renderer.fill_quad(
-                        Quad {
-                            bounds,
-                            border: Border::default().rounded(radius),
-                            ..Quad::default()
-                        },
-                        Background::Color(find_marks::MATCH),
-                    );
-                }
-                let focus = find_marks::focus(
-                    viewer.search.focused_at,
-                    std::time::Instant::now(),
-                    crate::ui::motion::reduced(),
-                );
-                for (rect, _) in current {
-                    let (bounds, radius) = find_marks::mark(to_screen(rect));
-                    let reach = find_marks::FOCUS_REACH * (1.0 - focus);
-                    let faded = |color: Color| Color {
-                        a: color.a * focus,
-                        ..color
+        let highlights = viewer.selection.is_some()
+            || viewer.pointed.is_some()
+            || pages.iter().any(|&(page, _)| {
+                viewer.page_matches(page).next().is_some()
+                    || (viewer.edit.tool == Tool::Select
+                        && self.backdrop.is_none()
+                        && viewer
+                            .markup
+                            .get(&page)
+                            .is_some_and(|m| !m.fields.is_empty()))
+            });
+        if highlights {
+            renderer.with_layer(*viewport, |renderer| {
+                for &(page, page_rect) in &pages {
+                    let to_screen = |rect: prev_pdf::geometry::Rect| {
+                        Rectangle::new(
+                            iced::Point::new(
+                                page_rect.x + rect.x0 * points_to_pixels,
+                                page_rect.y + rect.y0 * points_to_pixels,
+                            ),
+                            Size::new(
+                                rect.width() * points_to_pixels,
+                                rect.height() * points_to_pixels,
+                            ),
+                        )
                     };
-                    renderer.fill_quad(
-                        Quad {
-                            bounds,
-                            border: Border::default().rounded(radius),
-                            shadow: Shadow {
-                                color: faded(find_marks::GLOW),
-                                offset: iced::Vector::ZERO,
-                                blur_radius: find_marks::GLOW_BLUR,
+                    // Find's marks use soft rounded tints, and the
+                    // current match drawn last, in amber with a ring and glow
+                    // that draw in as it becomes current.
+                    let (current, others): (Vec<_>, Vec<_>) =
+                        viewer.page_matches(page).partition(|(_, current)| *current);
+                    for (rect, _) in others {
+                        let (bounds, radius) = find_marks::mark(to_screen(rect));
+                        renderer.fill_quad(
+                            Quad {
+                                bounds,
+                                border: Border::default().rounded(radius),
+                                ..Quad::default()
                             },
-                            ..Quad::default()
-                        },
-                        Background::Color(find_marks::mix(
-                            find_marks::MATCH,
-                            find_marks::CURRENT,
-                            focus,
-                        )),
+                            Background::Color(find_marks::MATCH),
+                        );
+                    }
+                    let focus = find_marks::focus(
+                        viewer.search.focused_at,
+                        std::time::Instant::now(),
+                        crate::ui::motion::reduced(),
                     );
-                    let (ring_rect, ring_radius) =
-                        find_marks::ring_bounds(bounds, radius, reach);
-                    renderer.fill_quad(
-                        Quad {
-                            bounds: ring_rect,
-                            border: Border {
-                                color: faded(find_marks::RING),
-                                width: find_marks::RING_WIDTH,
-                                radius: ring_radius.into(),
-                            },
-                            ..Quad::default()
-                        },
-                        Background::Color(Color::TRANSPARENT),
-                    );
-                }
-                // An area an agent points at, outlined in the accent.
-                if let Some((pointed_page, rect, _)) = viewer.pointed
-                    && pointed_page == page
-                {
-                    let accent = theme.palette().primary;
-                    // Room around the area, and a shadow that sets the
-                    // outline off on light and dark pages alike.
-                    let bounds = to_screen(rect).expand(6.0);
-                    renderer.fill_quad(
-                        Quad {
-                            bounds,
-                            border: Border {
-                                color: accent,
-                                width: 4.0,
-                                radius: 8.0.into(),
-                            },
-                            shadow: Shadow {
-                                color: Color::from_rgba8(0, 0, 0, 0.45),
-                                offset: iced::Vector::ZERO,
-                                blur_radius: 10.0,
-                            },
-                            ..Quad::default()
-                        },
-                        Background::Color(Color { a: 0.15, ..accent }),
-                    );
-                }
-                // Fillable form fields get Preview's light blue tint.
-                if viewer.edit.tool == Tool::Select
-                    && self.backdrop.is_none()
-                    && let Some(markup) = viewer.markup.get(&page)
-                {
-                    for field in markup.fields.iter().filter(|field| {
-                        !field.read_only
-                            && !matches!(field.kind, FieldKind::Button | FieldKind::Signature)
-                    }) {
-                        let bounds = to_screen(field.rect);
-                        // Radio buttons are round, so their tint is too.
-                        let radius = if field.kind == FieldKind::Radio {
-                            bounds.width.min(bounds.height) / 2.0
-                        } else {
-                            0.0
+                    for (rect, _) in current {
+                        let (bounds, radius) = find_marks::mark(to_screen(rect));
+                        let reach = find_marks::FOCUS_REACH * (1.0 - focus);
+                        let faded = |color: Color| Color {
+                            a: color.a * focus,
+                            ..color
                         };
                         renderer.fill_quad(
                             Quad {
                                 bounds,
-                                border: Border {
-                                    radius: radius.into(),
-                                    ..Border::default()
+                                border: Border::default().rounded(radius),
+                                shadow: Shadow {
+                                    color: faded(find_marks::GLOW),
+                                    offset: iced::Vector::ZERO,
+                                    blur_radius: find_marks::GLOW_BLUR,
                                 },
                                 ..Quad::default()
                             },
-                            Background::Color(Color::from_rgba8(80, 140, 255, 0.12)),
+                            Background::Color(find_marks::mix(
+                                find_marks::MATCH,
+                                find_marks::CURRENT,
+                                focus,
+                            )),
+                        );
+                        let (ring_rect, ring_radius) =
+                            find_marks::ring_bounds(bounds, radius, reach);
+                        renderer.fill_quad(
+                            Quad {
+                                bounds: ring_rect,
+                                border: Border {
+                                    color: faded(find_marks::RING),
+                                    width: find_marks::RING_WIDTH,
+                                    radius: ring_radius.into(),
+                                },
+                                ..Quad::default()
+                            },
+                            Background::Color(Color::TRANSPARENT),
                         );
                     }
-                }
-                if let (Some(selection), Some(text)) =
-                    (viewer.page_selection(page), viewer.texts.get(&page))
-                {
-                    for quad in text.highlight_quads(&selection) {
-                        let axis_aligned = ((quad.ul.y - quad.ur.y).abs() < 0.05
-                            && (quad.ul.x - quad.ll.x).abs() < 0.05)
-                            || ((quad.ul.x - quad.ur.x).abs() < 0.05
-                                && (quad.ul.y - quad.ll.y).abs() < 0.05);
-                        if axis_aligned {
+                    // An area an agent points at, outlined in the accent.
+                    if let Some((pointed_page, rect, _)) = viewer.pointed
+                        && pointed_page == page
+                    {
+                        let accent = theme.palette().primary;
+                        // Room around the area, and a shadow that sets the
+                        // outline off on light and dark pages alike.
+                        let bounds = to_screen(rect).expand(6.0);
+                        renderer.fill_quad(
+                            Quad {
+                                bounds,
+                                border: Border {
+                                    color: accent,
+                                    width: 4.0,
+                                    radius: 8.0.into(),
+                                },
+                                shadow: Shadow {
+                                    color: Color::from_rgba8(0, 0, 0, 0.45),
+                                    offset: iced::Vector::ZERO,
+                                    blur_radius: 10.0,
+                                },
+                                ..Quad::default()
+                            },
+                            Background::Color(Color { a: 0.15, ..accent }),
+                        );
+                    }
+                    // Fillable form fields get Preview's light blue tint.
+                    if viewer.edit.tool == Tool::Select
+                        && self.backdrop.is_none()
+                        && let Some(markup) = viewer.markup.get(&page)
+                    {
+                        for field in markup.fields.iter().filter(|field| {
+                            !field.read_only
+                                && !matches!(field.kind, FieldKind::Button | FieldKind::Signature)
+                        }) {
+                            let bounds = to_screen(field.rect);
+                            // Radio buttons are round, so their tint is too.
+                            let radius = if field.kind == FieldKind::Radio {
+                                bounds.width.min(bounds.height) / 2.0
+                            } else {
+                                0.0
+                            };
                             renderer.fill_quad(
                                 Quad {
-                                    bounds: to_screen(quad.bounds()),
+                                    bounds,
+                                    border: Border {
+                                        radius: radius.into(),
+                                        ..Border::default()
+                                    },
                                     ..Quad::default()
                                 },
-                                Background::Color(selection_color),
+                                Background::Color(Color::from_rgba8(80, 140, 255, 0.12)),
                             );
-                        } else {
-                            slanted_selections.push((page, quad));
+                        }
+                    }
+                    if let (Some(selection), Some(text)) =
+                        (viewer.page_selection(page), viewer.texts.get(&page))
+                    {
+                        for quad in text.highlight_quads(&selection) {
+                            let axis_aligned = ((quad.ul.y - quad.ur.y).abs() < 0.05
+                                && (quad.ul.x - quad.ll.x).abs() < 0.05)
+                                || ((quad.ul.x - quad.ur.x).abs() < 0.05
+                                    && (quad.ul.y - quad.ll.y).abs() < 0.05);
+                            if axis_aligned {
+                                renderer.fill_quad(
+                                    Quad {
+                                        bounds: to_screen(quad.bounds()),
+                                        ..Quad::default()
+                                    },
+                                    Background::Color(selection_color),
+                                );
+                            } else {
+                                slanted_selections.push((page, quad));
+                            }
                         }
                     }
                 }
-            }
-        });
-
+            });
+        }
         use iced::advanced::graphics::geometry::Renderer as _;
         let mapping_for = |page: usize| {
             let (_, page_rect) = pages.iter().find(|(visible, _)| *visible == page)?;
@@ -1207,275 +1219,294 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
         // Annotations being made or moved, and the selection, as vector
         // geometry above everything else.
         let accent = crate::ui::Scheme::of(theme).primary;
-        let mut frame = iced::widget::canvas::Frame::new(renderer, viewport.size());
-        for &(page, _) in &pages {
-            if let Some((_, _, Some(survivor))) = viewer.circle_lift(page)
-                && let Some(mapping) = mapping_for(page)
-            {
-                overlay::circle_ink(&mut frame, survivor, &mapping, viewer.paper_mode());
-            }
-            if viewer.edit.tool == Tool::Eraser
-                && let Some(mapping) = mapping_for(page)
-            {
-                for pending in viewer.pending_erase_annotations(page) {
-                    overlay::eraser_outline(&mut frame, pending, &mapping, accent.scale_alpha(0.45));
-                }
-            }
-        }
         let preview = viewer.preview();
-        // A moved annotation shows as its own image. Until that is ready it
-        // stays as the page shows it, rather than as an outline, which is
-        // all text boxes and images would get here.
-        let lifted = |page: usize, id: &str| {
-            viewer
-                .edit
-                .lift
-                .as_ref()
-                .is_some_and(|lift| lift.page == page && lift.id == id)
-        };
-        // Redaction marks have no outline of their own; the selected one
-        // gets its handles with it below.
         let selected = viewer.selected_annotation();
-        for (page, _) in pages.iter() {
-            let (Some(markup), Some(mapping)) = (viewer.markup.get(page), mapping_for(*page))
-            else {
-                continue;
-            };
-            for mark in &markup.annotations {
-                let chosen =
-                    selected.is_some_and(|(at, chosen)| at == *page && chosen.id == mark.id);
-                if mark.kind == Kind::Redact && !chosen {
-                    overlay::redaction_outline(&mut frame, mark, &mapping, viewer.device_scale);
+        let overlays = preview.is_some()
+            || selected.is_some()
+            || viewer.edit.text.is_some()
+            || viewer.shown_area().is_some()
+            || viewer.edit.tool == Tool::Eraser
+            || viewer.live_ink().is_some()
+            || pages.iter().any(|&(page, _)| {
+                viewer.circle_lift(page).is_some()
+                    || viewer.pending_overlays(page).next().is_some()
+                    || viewer.markup.get(&page).is_some_and(|m| {
+                        m.annotations
+                            .iter()
+                            .any(|a| matches!(a.kind, Kind::Redact | Kind::Note))
+                    })
+            });
+        if overlays {
+            let mut frame = iced::widget::canvas::Frame::new(renderer, viewport.size());
+            for &(page, _) in &pages {
+                if let Some((_, _, Some(survivor))) = viewer.circle_lift(page)
+                    && let Some(mapping) = mapping_for(page)
+                {
+                    overlay::circle_ink(&mut frame, survivor, &mapping, viewer.paper_mode());
+                }
+                if viewer.edit.tool == Tool::Eraser
+                    && let Some(mapping) = mapping_for(page)
+                {
+                    for pending in viewer.pending_erase_annotations(page) {
+                        overlay::eraser_outline(&mut frame, pending, &mapping, accent.scale_alpha(0.45));
+                    }
                 }
             }
-        }
-        // Keep the real samples outside the page so a pen may leave and
-        // re-enter at any angle. Clip only the drawing, including the
-        // period between mouse-up and arrival of the committed tiles.
-        let live = viewer.live_ink();
-        let mut ink = tree.state.downcast_ref::<State>().ink.borrow_mut();
-        if live.is_none() {
-            *ink = None;
-        }
-        for &(page, rect) in &pages {
-            let active = live.filter(|(p, _, _)| *p == page);
-            let mut pending = viewer.pending_overlays(page).peekable();
-            if active.is_none() && pending.peek().is_none() {
-                continue;
+            // A moved annotation shows as its own image. Until that is ready it
+            // stays as the page shows it, rather than as an outline, which is
+            // all text boxes and images would get here.
+            let lifted = |page: usize, id: &str| {
+                viewer
+                    .edit
+                    .lift
+                    .as_ref()
+                    .is_some_and(|lift| lift.page == page && lift.id == id)
+            };
+            // Redaction marks have no outline of their own; the selected one
+            // gets its handles with it below.
+            for (page, _) in pages.iter() {
+                let (Some(markup), Some(mapping)) = (viewer.markup.get(page), mapping_for(*page))
+                else {
+                    continue;
+                };
+                for mark in &markup.annotations {
+                    let chosen =
+                        selected.is_some_and(|(at, chosen)| at == *page && chosen.id == mark.id);
+                    if mark.kind == Kind::Redact && !chosen {
+                        overlay::redaction_outline(&mut frame, mark, &mapping, viewer.device_scale);
+                    }
+                }
             }
-            let Some(clip) = rect.intersection(viewport) else {
-                continue;
-            };
-            let Some(mapping) = mapping_for(page) else {
-                continue;
-            };
-            renderer.with_layer(clip, |renderer| {
-                renderer.with_translation(iced::Vector::new(viewport.x, viewport.y), |renderer| {
-                    if pending.peek().is_some() {
-                        let mut committed =
-                            iced::widget::canvas::Frame::new(renderer, viewport.size());
-                        for annotation in pending {
-                            overlay::paint(
-                                &mut committed,
-                                annotation,
+            // Keep the real samples outside the page so a pen may leave and
+            // re-enter at any angle. Clip only the drawing, including the
+            // period between mouse-up and arrival of the committed tiles.
+            let live = viewer.live_ink();
+            let mut ink = tree.state.downcast_ref::<State>().ink.borrow_mut();
+            if live.is_none() {
+                *ink = None;
+            }
+            for &(page, rect) in &pages {
+                let active = live.filter(|(p, _, _)| *p == page);
+                let mut pending = viewer.pending_overlays(page).peekable();
+                if active.is_none() && pending.peek().is_none() {
+                    continue;
+                }
+                let Some(clip) = rect.intersection(viewport) else {
+                    continue;
+                };
+                let Some(mapping) = mapping_for(page) else {
+                    continue;
+                };
+                renderer.with_layer(clip, |renderer| {
+                    renderer.with_translation(iced::Vector::new(viewport.x, viewport.y), |renderer| {
+                        if pending.peek().is_some() {
+                            let mut committed =
+                                iced::widget::canvas::Frame::new(renderer, viewport.size());
+                            for annotation in pending {
+                                overlay::paint(
+                                    &mut committed,
+                                    annotation,
+                                    &mapping,
+                                    viewer.device_scale,
+                                    viewer.paper_mode(),
+                                );
+                            }
+                            renderer.draw_geometry(committed.into_geometry());
+                        }
+                        if let Some((_, stroke, style)) = active {
+                            ink.get_or_insert_default().draw(
+                                renderer,
+                                viewport.size(),
+                                stroke,
                                 &mapping,
-                                viewer.device_scale,
+                                style,
                                 viewer.paper_mode(),
                             );
                         }
-                        renderer.draw_geometry(committed.into_geometry());
-                    }
-                    if let Some((_, stroke, style)) = active {
-                        ink.get_or_insert_default().draw(
-                            renderer,
-                            viewport.size(),
-                            stroke,
-                            &mapping,
-                            style,
-                            viewer.paper_mode(),
-                        );
-                    }
+                    });
                 });
-            });
-        }
-        if let Some((page, annotation)) = &preview
-            && let Some(mapping) = mapping_for(*page)
-            && !lifted(*page, &annotation.id)
-        {
-            overlay::paint(
-                &mut frame,
-                annotation,
-                &mapping,
-                viewer.device_scale,
-                viewer.paper_mode(),
-            );
-        }
-        let pin_color = |annotation: &prev_pdf::annotation::Annotation| {
-            super::window::markup_ui::palette::note_dot(
-                annotation
-                    .style
-                    .color
-                    .unwrap_or(prev_pdf::annotation::Rgb::CREAM_CORAL),
-                theme,
-            )
-        };
-        let open_note = viewer
-            .edit
-            .text
-            .as_ref()
-            .filter(|edit| edit.annotation.kind == Kind::Note);
-        if let Some(edit) = open_note
-            && let Some(mapping) = mapping_for(edit.page)
-        {
-            if edit.fresh
-                || selected.is_some_and(|(_, original)| {
-                    original.style.color != edit.annotation.style.color
-                })
+            }
+            if let Some((page, annotation)) = &preview
+                && let Some(mapping) = mapping_for(*page)
+                && !lifted(*page, &annotation.id)
             {
-                overlay::note_pin(&mut frame, &edit.annotation, &mapping);
+                overlay::paint(
+                    &mut frame,
+                    annotation,
+                    &mapping,
+                    viewer.device_scale,
+                    viewer.paper_mode(),
+                );
             }
-            overlay::note_focus(
-                &mut frame,
-                &edit.annotation,
-                &mapping,
-                pin_color(&edit.annotation),
-            );
-        }
-        if let Some((page, annotation)) = selected
-            && let Some(mapping) = mapping_for(page)
-        {
-            let shown = match &preview {
-                Some((_, moved)) if moved.id == annotation.id => moved,
-                _ => annotation,
+            let pin_color = |annotation: &prev_pdf::annotation::Annotation| {
+                super::window::markup_ui::palette::note_dot(
+                    annotation
+                        .style
+                        .color
+                        .unwrap_or(prev_pdf::annotation::Rgb::CREAM_CORAL),
+                    theme,
+                )
             };
-            if shown.kind == Kind::Note {
-                if open_note.is_none() {
-                    overlay::note_focus(&mut frame, shown, &mapping, pin_color(shown));
+            let open_note = viewer
+                .edit
+                .text
+                .as_ref()
+                .filter(|edit| edit.annotation.kind == Kind::Note);
+            if let Some(edit) = open_note
+                && let Some(mapping) = mapping_for(edit.page)
+            {
+                if edit.fresh
+                    || selected.is_some_and(|(_, original)| {
+                        original.style.color != edit.annotation.style.color
+                    })
+                {
+                    overlay::note_pin(&mut frame, &edit.annotation, &mapping);
                 }
-            } else if viewer.edit.text.is_none() {
-                overlay::selection(&mut frame, shown, &mapping, viewer.device_scale);
+                overlay::note_focus(
+                    &mut frame,
+                    &edit.annotation,
+                    &mapping,
+                    pin_color(&edit.annotation),
+                );
             }
-        }
-        if let Some(position) = cursor.position_over(*viewport) {
-            let (x, y) = (position.x - bounds.x, position.y - bounds.y);
-            match viewer.edit.tool {
-                Tool::Eraser => {
-                    let center = iced::Point::new(position.x - viewport.x, position.y - viewport.y);
-                    if let Some(radius) = viewer.circle_eraser_radius() {
-                        if viewer.layout.hit(x, y).is_some() {
-                            overlay::eraser_circle(
+            if let Some((page, annotation)) = selected
+                && let Some(mapping) = mapping_for(page)
+            {
+                let shown = match &preview {
+                    Some((_, moved)) if moved.id == annotation.id => moved,
+                    _ => annotation,
+                };
+                if shown.kind == Kind::Note {
+                    if open_note.is_none() {
+                        overlay::note_focus(&mut frame, shown, &mapping, pin_color(shown));
+                    }
+                } else if viewer.edit.text.is_none() {
+                    overlay::selection(&mut frame, shown, &mapping, viewer.device_scale);
+                }
+            }
+            if let Some(position) = cursor.position_over(*viewport) {
+                let (x, y) = (position.x - bounds.x, position.y - bounds.y);
+                match viewer.edit.tool {
+                    Tool::Eraser => {
+                        let center = iced::Point::new(position.x - viewport.x, position.y - viewport.y);
+                        if let Some(radius) = viewer.circle_eraser_radius() {
+                            if viewer.layout.hit(x, y).is_some() {
+                                overlay::eraser_circle(
+                                    &mut frame,
+                                    center,
+                                    radius,
+                                    viewer.circle_erasing(),
+                                    accent,
+                                );
+                            }
+                        } else if viewer.layout.hit(x, y).is_some() {
+                            let mut hovered_target = false;
+                            if let Some((page, annotation)) = viewer.eraser_at(x, y)
+                                && let Some(mapping) = mapping_for(page)
+                            {
+                                hovered_target = true;
+                                overlay::eraser_outline(&mut frame, annotation, &mapping, accent);
+                            }
+                            overlay::eraser_object_cross(
                                 &mut frame,
                                 center,
-                                radius,
-                                viewer.circle_erasing(),
+                                hovered_target,
+                                viewer.object_erasing(),
                                 accent,
                             );
                         }
-                    } else if viewer.layout.hit(x, y).is_some() {
-                        let mut hovered_target = false;
-                        if let Some((page, annotation)) = viewer.eraser_at(x, y)
+                    }
+                    Tool::Select | Tool::Note => {
+                        if let Some((page, point)) = viewer.layout.hit(x, y)
+                            && let Some(markup) = viewer.markup.get(&page)
+                            && let Some(note) = markup::hit_annotation(
+                                &markup.annotations,
+                                point,
+                                markup::HIT_SLOP / points_to_pixels,
+                            )
+                            && note.kind == Kind::Note
                             && let Some(mapping) = mapping_for(page)
                         {
-                            hovered_target = true;
-                            overlay::eraser_outline(&mut frame, annotation, &mapping, accent);
-                        }
-                        overlay::eraser_object_cross(
-                            &mut frame,
-                            center,
-                            hovered_target,
-                            viewer.object_erasing(),
-                            accent,
-                        );
-                    }
-                }
-                Tool::Select | Tool::Note => {
-                    if let Some((page, point)) = viewer.layout.hit(x, y)
-                        && let Some(markup) = viewer.markup.get(&page)
-                        && let Some(note) = markup::hit_annotation(
-                            &markup.annotations,
-                            point,
-                            markup::HIT_SLOP / points_to_pixels,
-                        )
-                        && note.kind == Kind::Note
-                        && let Some(mapping) = mapping_for(page)
-                    {
-                        if !selected
-                            .is_some_and(|(at, annotation)| at == page && annotation.id == note.id)
-                        {
-                            overlay::note_focus(&mut frame, note, &mapping, pin_color(note));
-                        }
-                        if open_note.is_none() && !note.contents.trim().is_empty() {
-                            let scheme = crate::ui::Scheme::of(theme);
-                            let raw = note.contents.trim();
-                            let snippet: String = if raw.chars().count() > 120 {
-                                format!("{}…", raw.chars().take(120).collect::<String>())
-                            } else {
-                                raw.to_owned()
-                            };
-                            let pin_center = mapping.point(markup::frame(note).center());
-                            let max_w = 240.0_f32.min((viewport.width - 16.0).max(80.0));
-                            let char_w = 6.3_f32;
-                            let est_w = (snippet.chars().count() as f32 * char_w + 16.0).min(max_w);
-                            let lines = ((snippet.chars().count() as f32 * char_w)
-                                / (est_w - 16.0).max(40.0))
-                            .ceil()
-                            .clamp(1.0, 4.0);
-                            let pill_h = lines * 15.0 + 12.0;
-                            let pill_x = (pin_center.x - est_w * 0.5)
-                                .clamp(8.0, (viewport.width - est_w - 8.0).max(8.0));
-                            let pill_y = if pin_center.y - pill_h - 14.0 >= 8.0 {
-                                pin_center.y - pill_h - 14.0
-                            } else {
-                                (pin_center.y + 14.0).min((viewport.height - pill_h - 8.0).max(8.0))
-                            };
-                            let pill_path = iced::widget::canvas::Path::rounded_rectangle(
-                                iced::Point::new(pill_x, pill_y),
-                                Size::new(est_w, pill_h),
-                                7.0.into(),
-                            );
-                            frame.fill(&pill_path, scheme.menu);
-                            frame.stroke(
-                                &pill_path,
-                                iced::widget::canvas::Stroke::default()
-                                    .with_color(scheme.outline_variant)
-                                    .with_width(1.0),
-                            );
-                            frame.fill_text(iced::widget::canvas::Text {
-                                content: snippet,
-                                position: iced::Point::new(pill_x + 8.0, pill_y + 6.0),
-                                max_width: (est_w - 16.0).max(40.0),
-                                color: scheme.on_surface,
-                                size: iced::Pixels(11.5),
-                                line_height: iced::widget::text::LineHeight::Absolute(
-                                    iced::Pixels(15.0),
-                                ),
-                                font: crate::ui::font::TEXT,
-                                ..Default::default()
-                            });
+                            if !selected
+                                .is_some_and(|(at, annotation)| at == page && annotation.id == note.id)
+                            {
+                                overlay::note_focus(&mut frame, note, &mapping, pin_color(note));
+                            }
+                            if open_note.is_none() && !note.contents.trim().is_empty() {
+                                let scheme = crate::ui::Scheme::of(theme);
+                                let raw = note.contents.trim();
+                                let snippet: String = if raw.chars().count() > 120 {
+                                    format!("{}…", raw.chars().take(120).collect::<String>())
+                                } else {
+                                    raw.to_owned()
+                                };
+                                let pin_center = mapping.point(markup::frame(note).center());
+                                let max_w = 240.0_f32.min((viewport.width - 16.0).max(80.0));
+                                let char_w = 6.3_f32;
+                                let est_w = (snippet.chars().count() as f32 * char_w + 16.0).min(max_w);
+                                let lines = ((snippet.chars().count() as f32 * char_w)
+                                    / (est_w - 16.0).max(40.0))
+                                .ceil()
+                                .clamp(1.0, 4.0);
+                                let pill_h = lines * 15.0 + 12.0;
+                                let pill_x = (pin_center.x - est_w * 0.5)
+                                    .clamp(8.0, (viewport.width - est_w - 8.0).max(8.0));
+                                let pill_y = if pin_center.y - pill_h - 14.0 >= 8.0 {
+                                    pin_center.y - pill_h - 14.0
+                                } else {
+                                    (pin_center.y + 14.0).min((viewport.height - pill_h - 8.0).max(8.0))
+                                };
+                                let pill_path = iced::widget::canvas::Path::rounded_rectangle(
+                                    iced::Point::new(pill_x, pill_y),
+                                    Size::new(est_w, pill_h),
+                                    7.0.into(),
+                                );
+                                frame.fill(&pill_path, scheme.menu);
+                                frame.stroke(
+                                    &pill_path,
+                                    iced::widget::canvas::Stroke::default()
+                                        .with_color(scheme.outline_variant)
+                                        .with_width(1.0),
+                                );
+                                frame.fill_text(iced::widget::canvas::Text {
+                                    content: snippet,
+                                    position: iced::Point::new(pill_x + 8.0, pill_y + 6.0),
+                                    max_width: (est_w - 16.0).max(40.0),
+                                    color: scheme.on_surface,
+                                    size: iced::Pixels(11.5),
+                                    line_height: iced::widget::text::LineHeight::Absolute(
+                                        iced::Pixels(15.0),
+                                    ),
+                                    font: crate::ui::font::TEXT,
+                                    ..Default::default()
+                                });
+                            }
                         }
                     }
+                    _ => {}
                 }
-                _ => {}
             }
-        }
-        if let Some((page, area, handles)) = viewer.shown_area()
-            && let Some(mapping) = mapping_for(page)
-        {
-            overlay::area(
-                &mut frame,
-                area,
-                &mapping,
-                accent,
-                handles,
-                viewer.device_scale,
-            );
-        }
-        let geometry = frame.into_geometry();
-        renderer.with_layer(*viewport, |renderer| {
-            renderer.with_translation(iced::Vector::new(viewport.x, viewport.y), |renderer| {
-                renderer.draw_geometry(geometry);
+            if let Some((page, area, handles)) = viewer.shown_area()
+                && let Some(mapping) = mapping_for(page)
+            {
+                overlay::area(
+                    &mut frame,
+                    area,
+                    &mapping,
+                    accent,
+                    handles,
+                    viewer.device_scale,
+                );
+            }
+            let geometry = frame.into_geometry();
+            renderer.with_layer(*viewport, |renderer| {
+                renderer.with_translation(iced::Vector::new(viewport.x, viewport.y), |renderer| {
+                    renderer.draw_geometry(geometry);
+                });
             });
-        });
+        } else {
+            *tree.state.downcast_ref::<State>().ink.borrow_mut() = None;
+        }
         // A link's peek, as a card over everything.
         if let Some(rect) = peek_rect(viewer, bounds, viewport)
             && let Some(image) = viewer.peek.as_ref().and_then(|peek| peek.image.clone())
@@ -2724,13 +2755,13 @@ mod lookup_tests {
         );
         assert!(
             crate::lookup_macos::take_recorded().is_empty(),
-            "unfocused PDF canvas must never trigger Dictionary Look Up"
+            "Wish #133: unfocused PDF canvas must never trigger Dictionary Look Up"
         );
         assert!(
             !messages
                 .iter()
                 .any(|m| matches!(m, PdfMessage::Peek { .. })),
-            "unfocused PDF canvas must never trigger Link Peek"
+            "Wish #133: unfocused PDF canvas must never trigger Link Peek"
         );
         let _ = ui.into_cache();
     }

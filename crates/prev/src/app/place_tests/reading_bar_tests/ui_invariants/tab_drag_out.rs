@@ -1,9 +1,7 @@
-//! Pointing at a tab shows, in Cove's one hover card, the tab's
-//! full name and under it the hint "Drag out to open in a new window",
+//! Wish 158: pointing at a tab shows, in Cove's one hover card, the tab's
+//! full name and under it Neon's line "Drag out to open in a new window",
 //! quieter but readable, both lines inside the card and the card inside the
-//! window, in light and dark. With `PREV_TAB_HINT_PICTURE` set to a file
-//! path, the light and dark windows are also written there side by side at
-//! 2× (real size on a Retina screen).
+//! window, in light and dark.
 
 use super::premium_a::{color_box, image_of, rgb};
 use super::premium_audit::hover_until_tip;
@@ -82,8 +80,6 @@ fn strongest(img: &::image::RgbaImage, card: Rectangle, rows: (f32, f32), fill: 
 fn ui_invariant_tab_hover_card_names_the_tab_and_says_it_drags_out() {
     load_ui_fonts();
     ui::motion::set_reduced(true);
-    let picture = std::env::var_os("PREV_TAB_HINT_PICTURE").map(PathBuf::from);
-    let mut shots = Vec::new();
     for dark in [false, true] {
         let theme = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, dark, true);
         let mut app = two_tabs(1100.);
@@ -152,28 +148,6 @@ fn ui_invariant_tab_hover_card_names_the_tab_and_says_it_drags_out() {
             "dark {dark}: name {name:.2}"
         );
         assert_eq!(prev::fl!("tab-drag-out-hint"), HINT);
-        shots.push(img);
-    }
-    if let Some(path) = picture {
-        let (width, height) = (shots[0].width(), shots[0].height());
-        let gap = 48;
-        let mut sheet = ::image::RgbaImage::from_pixel(
-            2 * width + 3 * gap,
-            height + 2 * gap,
-            ::image::Rgba([128, 128, 128, 255]),
-        );
-        for (index, shot) in shots.iter().enumerate() {
-            ::image::imageops::overlay(
-                &mut sheet,
-                shot,
-                i64::from(gap + index as u32 * (width + gap)),
-                i64::from(gap),
-            );
-        }
-        if let Some(folder) = path.parent() {
-            std::fs::create_dir_all(folder).unwrap();
-        }
-        sheet.save(&path).unwrap();
     }
 }
 
@@ -316,7 +290,7 @@ fn ui_invariant_a_click_on_another_tab_leaves_nothing_on_the_pointer() {
     assert_eq!(app.doc(), tab(&app, 0));
 }
 
-/// While a tab is carried along its row, no hover card opens
+/// Wish 166: while a tab is carried along its row, no hover card opens
 /// for the tab under the pointer, however long the pointer rests there;
 /// once it is let go, resting on a tab shows its card again as usual.
 #[test]
@@ -353,10 +327,8 @@ fn ui_invariant_no_tab_hover_card_while_a_tab_is_carried_along_the_row() {
         let at = iced::Point::new(first.x + (second.x - first.x) * step as f32 / 8., first.y);
         pointer(&mut app, at, mouse::Event::CursorMoved { position: at });
     }
-    std::thread::sleep(Duration::from_millis(600));
-    let later = app.pass(&[Event::Window(
-        window::Event::RedrawRequested(Instant::now()),
-    )]);
+    let now = Instant::now() + Duration::from_millis(650);
+    let later = app.pass(&[Event::Window(window::Event::RedrawRequested(now))]);
     app.deliver(later);
     assert!(
         app.prev.windows[&app.id].strip.dragging().is_some(),
@@ -374,7 +346,7 @@ fn ui_invariant_no_tab_hover_card_while_a_tab_is_carried_along_the_row() {
         second,
         mouse::Event::ButtonReleased(mouse::Button::Left),
     );
-    // Let go over the second tab's place: it takes it.
+    // Let go over the second tab's place: it takes it (wish 165).
     let after: Vec<_> = app.prev.windows[&app.id]
         .tabs
         .iter()
@@ -400,8 +372,10 @@ fn frames(app: &mut App) {
     }
 }
 
-/// A dragged window immediately opens a gap in the target tab row. Its tab starts
-/// faint and takes the selected colour when the drop is ready.
+/// Wish 186, the reader: "it should nice and apple like when done please". A
+/// window dragged over this window's tab bar opens its gap at once, its
+/// tab drawn faint there while it only passes over, and firming up to the
+/// selected-tab colour once letting go would set it there.
 #[test]
 fn ui_invariant_a_window_passing_over_the_row_shows_its_tab_faint_then_solid() {
     load_ui_fonts();
@@ -470,7 +444,7 @@ fn ui_invariant_a_window_passing_over_the_row_shows_its_tab_faint_then_solid() {
     );
 }
 
-/// A window of two tabs held over this row
+/// Wish 191, the #186 Council: a window of two tabs held over this row
 /// showed only one waiting tab, the second appearing only once let go.
 /// Both now wait in the gap, side by side in the order they land, inside
 /// the row, the row's own tabs slid aside for them.
@@ -538,18 +512,18 @@ fn ui_invariant_a_two_tab_window_over_the_row_shows_both_tabs_waiting() {
     assert_eq!(strip.landing(), Some(1), "they land where the gap opened");
 }
 
-/// A tab carried over another window’s tab row opens a gap
+/// The reader, 9 Dec ("it should be one good fluid professional done process"):
+/// a tab of another window carried over this window's tab row opens a gap
 /// where it would land, its picture there under the pointer, the row's
 /// own tabs narrowed and slid aside to make room, all inside the row; off
-/// the row, the gap closes again. With `PREV_TAB_GAP_PICTURE` set to a
-/// file path, the row before and with the gap is written there at 2×.
+/// the row, the gap closes again.
 #[test]
 fn ui_invariant_another_windows_tab_opens_a_gap_in_the_row() {
     load_ui_fonts();
     let theme = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, false, true);
     let mut app = two_tabs(1100.);
     app.prev.theme = theme.clone();
-    let before = image_of(&mut app, &theme);
+    drop(image_of(&mut app, &theme));
     let id = app.id;
     let docs: Vec<_> = app.prev.windows[&id]
         .tabs
@@ -618,32 +592,9 @@ fn ui_invariant_another_windows_tab_opens_a_gap_in_the_row() {
     assert!((strip.drawn(docs[1]).unwrap().x - (8.0 + 527.0 + 2.0)).abs() < 0.5);
     assert_eq!(strip.drawn(visitor), None);
 
-    if let Some(path) = std::env::var_os("PREV_TAB_GAP_PICTURE") {
-        let height = ((row.y + row.height + 24.0) * 2.0) as u32;
-        let width = before.width();
-        let mut sheet = ::image::RgbaImage::from_pixel(
-            width,
-            2 * height + 24,
-            ::image::Rgba([128, 128, 128, 255]),
-        );
-        for (index, shot) in [&before, &during].into_iter().enumerate() {
-            let crop = ::image::imageops::crop_imm(shot, 0, 0, width, height).to_image();
-            ::image::imageops::overlay(
-                &mut sheet,
-                &crop,
-                0,
-                i64::from(index as u32 * (height + 24)),
-            );
-        }
-        let path = PathBuf::from(path);
-        if let Some(folder) = path.parent() {
-            std::fs::create_dir_all(folder).unwrap();
-        }
-        sheet.save(path).unwrap();
-    }
 }
 
-/// A window's only tab shows in its tab row while another Cove
+/// Wish 164: a window's only tab shows in its tab row while another Cove
 /// window of its kind is open, so it can be dragged into that window; on
 /// its own, the window shows no tab row, as before.
 #[test]
@@ -704,7 +655,8 @@ fn off(img: &::image::RgbaImage, x: f32, y: f32, scale: f32, color: [u8; 3]) -> 
         .sum()
 }
 
-/// While a tab is carried along the row, every other tab shows
+/// Wish 170 ("could be a little fine tuned to show the bounderies of
+/// each"): while a tab is carried along the row, every other tab shows
 /// where it begins and ends, and the carried tab is raised on a soft
 /// shadow; before and after the drag the row looks as it always has. In
 /// Cove's smallest window with narrow tabs, a usual one and the whole
@@ -791,15 +743,6 @@ fn ui_invariant_tabs_show_their_edges_while_a_tab_is_carried() {
                 "{at}: the edges did not come up"
             );
             let img = image_of(&mut app, &theme);
-            // With `PREV_TAB_EDGES_PICTURE` set to a folder, the window's
-            // top during the drag is written there for a look.
-            if let Some(folder) = std::env::var_os("PREV_TAB_EDGES_PICTURE") {
-                let top =
-                    ::image::imageops::crop_imm(&img, 0, 0, img.width(), (140.0 * scale) as u32)
-                        .to_image();
-                let name = format!("edges {width} {}.png", if dark { "dark" } else { "light" });
-                top.save(Path::new(&folder).join(name)).unwrap();
-            }
             let carrying = visible(&app);
             let others: Vec<_> = carrying.iter().filter(|(doc, _)| *doc != held).collect();
             assert!(!others.is_empty(), "{at}: no other tab in view");
@@ -869,7 +812,9 @@ fn named_tabs(width: f32, names: &[&str]) -> App {
     app
 }
 
-/// Every line of text a tab drag or a tab's hover shows sits inside its bubble, with room around
+/// The reader, 9 Dec, watching a drag ("the description ... wasnt properly
+/// formatted within the area or bubble it was given"): every text a tab
+/// drag or a tab's hover shows sits inside its bubble, with room around
 /// it, on one line each, unclipped, in every window from Cove's smallest
 /// to the whole screen, light and dark: the hover card's name and its
 /// "Drag out to open in a new window" line under the first and the last
@@ -998,7 +943,7 @@ fn ui_invariant_drag_and_hover_text_fits_its_bubble_at_every_size() {
     }
 }
 
-/// In Cove's smallest window with eight tabs, pressing and then
+/// Wish 171: in Cove's smallest window with eight tabs, pressing and then
 /// letting go of any tab wholly in view leaves the row where it is: no tab
 /// moves, and the pressed one stays under the pointer. Tried with the row
 /// scrolled to its end (the last tab chosen) and to its start (the first).
@@ -1087,9 +1032,11 @@ fn ui_invariant_pressing_a_visible_tab_in_a_small_crowded_window_leaves_the_row_
     assert!(pressed >= 4, "only {pressed} tabs were in view to press");
 }
 
-/// A tab pulled down over its own window's page brings up the Open in New
-/// Window card, styled as the cards a dragged file brings up,
-/// readable at every window size. From Cove's smallest window
+/// Wish 184, the reader, 10 Dec: "What about pulling a tab out on its own window?
+/// And dropping it there can it open a new window? If not build that". A
+/// tab pulled down over its own window's page brings up the Open in New
+/// Window card, styled as the cards a dragged file brings up (wishes 169,
+/// 172), readable at every window size. From Cove's smallest window
 /// (420 × 320 pt) to full-screen size, in light and dark: the card, with
 /// its full wording, is
 /// below the tab row and inside the window; its title, the line under it
@@ -1097,7 +1044,7 @@ fn ui_invariant_pressing_a_visible_tab_in_a_small_crowded_window_leaves_the_row_
 /// in the accent and the line under it quieter, both readable (4.5:1); the
 /// hint's pill sits below the card. With `PREV_NEW_WINDOW_CARD_PICTURE`
 /// set to a file path, the smallest and a normal window are written there
-/// in light and dark at 2×.
+/// in light and dark at 2× for the reader and the checker to see.
 #[test]
 fn ui_invariant_a_tab_over_its_own_page_shows_the_open_in_new_window_card() {
     use prev::pdf::window::{NEW_WINDOW_HINT, NEW_WINDOW_LINE, NEW_WINDOW_TITLE};
@@ -1253,7 +1200,7 @@ fn ui_invariant_a_tab_over_its_own_page_shows_the_open_in_new_window_card() {
     }
 }
 
-/// While a window is held over a
+/// Wish 186, the Council (Fable's seat): while a window is held over a
 /// Markdown page, the pointer over the Open in New Tab card is the ordinary
 /// arrow, as over the PDF cards, never the text pointer of the page beneath.
 #[test]

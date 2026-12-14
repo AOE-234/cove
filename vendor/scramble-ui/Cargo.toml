@@ -27,6 +27,9 @@ ashpd = { version = "0.13", default-features = false, features = ["async-io", "o
 winit = "0.30"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSNotification", "NSOperation", "block2"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSColor", "NSColorSpace", "NSWorkspace", "objc2-core-foundation"] }
 
 [target.'cfg(windows)'.dependencies]
@@ -37,6 +40,14 @@ iced_test = "0.14"
 iced_runtime = "0.14"
 tempfile = "3"
 ttf-parser = "0.25"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.test]
+opt-level = 2
+debug = "line-tables-only"
 
 # Right to left text in text inputs, and the keyboard layout in use; see
 # vendor/PATCHES.md. Apps using this crate add the same section, pointing

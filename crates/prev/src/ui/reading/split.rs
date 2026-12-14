@@ -7,6 +7,17 @@ use iced::widget::{column, row, space, stack};
 use prev_store::settings::SplitOrientation;
 use std::cell::Cell;
 
+pub(crate) fn tip(active: bool) -> String {
+    if active {
+        return "Split View Options".into();
+    }
+    let name = "Split View";
+    match crate::shortcuts::label(crate::shortcuts::Action::ToggleSplitView) {
+        Some(key) => format!("{name} ({key})"),
+        None => name.into(),
+    }
+}
+
 /// Two views of a single file keep one writer. Their side is independent
 /// of which view owns editing, shortcuts and the next save.
 #[derive(Clone, Copy)]
@@ -53,33 +64,30 @@ impl Reference {
     }
 }
 
-/// Measured on the actual split, so the Laser can yield to the close
-/// button and divider even after a resize or a change of orientation.
+/// Measured on the actual split so Laser yields to the divider.
 #[derive(Default)]
 pub(crate) struct Bounds {
     pub first: Cell<Rectangle>,
     pub second: Cell<Rectangle>,
-    pub close: Cell<Rectangle>,
 }
 
 impl Bounds {
     pub fn view<'a, M: Clone + 'a>(
         &'a self,
-        primary: Element<'a, M>,
-        reference: Element<'a, M>,
+        [primary, reference]: [Element<'a, M>; 2],
         side: controls::Pane,
         orientation: SplitOrientation,
         ratio: f32,
         resize: fn(resize::Drag) -> M,
-        close: M,
+        link: Option<ScrollLink>,
     ) -> Element<'a, M> {
-        let secondary = secondary(reference, close, None, Some(&self.close));
-        let (first, second) = side.order(primary, secondary);
+        let (first, second) = side.order(primary, reference);
         panes(
-            crate::ui::probe::probe(first, &self.first).into(),
-            crate::ui::probe::probe(second, &self.second).into(),
+            crate::ui::probe::probe(first, &self.first),
+            crate::ui::probe::probe(second, &self.second),
             orientation,
             ratio,
+            link,
             resize,
         )
     }
@@ -95,61 +103,16 @@ pub fn primary<'a, M: Clone + 'a>(body: Element<'a, M>) -> Element<'a, M> {
     stack![body, cue].width(Fill).height(Fill).into()
 }
 
-/// The only persistent control above a second page. Keep the rightmost
-/// lane free for the scroll bar and keep document names in hover help.
-pub fn secondary<'a, M: Clone + 'a>(
-    body: Element<'a, M>,
-    close: M,
-    detail: Option<String>,
-    bounds: Option<&'a Cell<Rectangle>>,
-) -> Element<'a, M> {
-    let control = button(
-        text("×")
-            .size(18)
-            .align_x(Center)
-            .align_y(Center)
-            .width(Fill)
-            .height(Fill),
-    )
-    .width(25)
-    .height(25)
-    .padding(0)
-    .on_press(close)
-    .style(|t, s| {
-        let hovered = matches!(s, button::Status::Hovered | button::Status::Pressed);
-        button::Style {
-            background: if hovered {
-                Some(selection_fill(t).into())
-            } else {
-                paper(t).background
-            },
-            border: iced::border::rounded(13).width(1.).color(hairline(t)),
-            text_color: if hovered { active_ink(t) } else { ink(t) },
-            ..Default::default()
-        }
-    });
-    let close = match detail {
-        Some(detail) => hover_with_hint(control, "Close Split View", detail),
-        None => hover(control, "Close Split View"),
-    };
-    let close = if let Some(area) = bounds {
-        crate::ui::probe::probe(close, area).into()
-    } else {
-        close
-    };
-    stack![
-        body,
-        container(close)
-            .padding(iced::Padding::default().top(9).right(15))
-            .width(Fill)
-            .align_x(iced::Right),
-    ]
-    .width(Fill)
-    .height(Fill)
-    .into()
+/// Photo and mixed document pairs have continuous surfaces. PDF pairs
+/// and Markdown references already follow their own page-aware scroll events.
+#[derive(Clone, Copy)]
+pub struct ScrollLink {
+    pub scroll: controls::LinkedScroll,
+    pub mode: prev_store::settings::LinkedScrollMode,
 }
 
 pub struct Companion<'a> {
+    pub link: Option<ScrollLink>,
     pub body: Element<'a, Outside>,
     pub first: bool,
     pub ratio: f32,
@@ -184,7 +147,7 @@ impl<'a> Companion<'a> {
         } else {
             (primary, other)
         };
-        panes(a, b, self.orientation, self.ratio, move |drag| {
+        panes(a, b, self.orientation, self.ratio, self.link, move |drag| {
             send((self.resize)(drag))
         })
     }
@@ -195,20 +158,17 @@ pub fn panes<'a, M: Clone + 'a>(
     b: Element<'a, M>,
     orientation: SplitOrientation,
     ratio: f32,
+    link: Option<ScrollLink>,
     on_resize: impl Fn(resize::Drag) -> M + 'a,
 ) -> Element<'a, M> {
     let part = (ratio.clamp(0.25, 0.75) * 1000.).round() as u16;
-    let rule = container(space()).style(|t| container::Style::default().background(hairline(t)));
-    let handle = resize::handle(on_resize);
     let w = resize::HANDLE_WIDTH;
     let a = container(a).clip(true);
     let b = container(b).clip(true);
-    match orientation {
+    let child = match orientation {
         SplitOrientation::Vertical => row![
             a.width(Length::FillPortion(part)).height(Fill),
-            stack![container(rule.width(1).height(Fill)).center_x(w), handle]
-                .width(w)
-                .height(Fill),
+            space().width(w).height(Fill),
             b.width(Length::FillPortion(1000 - part)).height(Fill),
         ]
         .width(Fill)
@@ -216,16 +176,20 @@ pub fn panes<'a, M: Clone + 'a>(
         .into(),
         SplitOrientation::Horizontal => column![
             a.height(Length::FillPortion(part)).width(Fill),
-            stack![
-                container(rule.height(1).width(Fill)).center_y(w),
-                handle.height()
-            ]
-            .height(w)
-            .width(Fill),
+            space().height(w).width(Fill),
             b.height(Length::FillPortion(1000 - part)).width(Fill),
         ]
         .width(Fill)
         .height(Fill)
         .into(),
-    }
+    };
+    Element::new(divider::Divider {
+        link,
+        child,
+        orientation,
+        resize: Box::new(on_resize),
+    })
 }
+
+mod divider;
+pub(crate) use divider::divider_zone;

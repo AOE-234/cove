@@ -1,4 +1,4 @@
-//! Expanded controls for a full-screen PDF, using the actual reading column width.
+//! Expanded PDF controls use the reading column's usable width in either window mode.
 use super::customize::{FullLayout, HIDE_ORDER, Item, Placement, TargetBar, Zone};
 use super::*;
 use crate::pdf::viewer::ReadingPointer;
@@ -11,16 +11,21 @@ const OUTER_PAD: f32 = 4.;
 const LAYOUT: [Glyph; 2] = [Glyph::OneColumn, Glyph::TwoPages];
 const POINTER: [Glyph; 2] = [Glyph::Select, Glyph::Hand];
 
-/// The narrowest and widest even gap in the spacious full-screen tier, ink to ink.
-const GAPS: std::ops::RangeInclusive<u8> = 28..=34;
-/// Narrowest compact full-screen gap for 1312 pt displays using Larger Text.
-const COMPACT_GAP_MIN: f32 = 16.;
-/// Narrowest clear space on each side of Search in the compact full-screen tier.
-const COMPACT_SEARCH_CLEAR_MIN: f32 = 22.;
-/// Search's clear space on each side, ink to ink, at the least in the spacious tier.
-const SEARCH_CLEAR: f32 = 65.;
-/// Full-screen Search expands up to this width before adding extra side margin.
+const GAP_MIN: f32 = 16.;
+const GAP_MAX: f32 = 34.;
+const SEARCH_CLEAR_MIN: f32 = 25.;
+const SEARCH_CLEAR_MAX: f32 = 65.;
 pub(super) const FULLSCREEN_SEARCH_MAX: f32 = 320.;
+
+/// Keep the native controls and eight points to their right clear of all
+/// button hit areas. The regular outside padding already supplies four.
+pub(super) fn native_inset(fullscreen: bool) -> f32 {
+    if fullscreen {
+        0.
+    } else {
+        GREEN_BUTTON_EDGE + 8. - OUTER_PAD
+    }
+}
 
 fn choice_width(icons: [Glyph; 2], scale: BarScale) -> f32 {
     let [first, second] = icons;
@@ -44,11 +49,10 @@ pub(super) struct Spacing {
     pub gap: f32,
     pub side: f32,
     pub search_width: f32,
-    #[allow(dead_code)]
-    pub include_laser: bool,
 }
 
 pub(super) struct FullFit {
+    pub inset: f32,
     pub title_width: f32,
     pub gap: f32,
     pub side: f32,
@@ -63,6 +67,17 @@ pub(super) struct FullFit {
 }
 
 impl FullFit {
+    /// The first icon keeps one ordinary gap from the green button. Share
+    /// any extra inset across the three flexible spaces via `even`.
+    pub fn in_window(mut self, fullscreen: bool) -> Self {
+        if !fullscreen {
+            let extra = ((self.gap - GAP_MIN) / 2.).max(0.);
+            self.inset = native_inset(false) + extra;
+            self.side -= extra / 2.;
+        }
+        self
+    }
+
     /// The spaces made equal for the heading's real ink (`(left, right)` in
     /// its box, both lines).
     pub fn even(mut self, ink: (f32, f32)) -> Self {
@@ -105,7 +120,7 @@ fn name_lead(gap: f32, side: f32) -> f32 {
     gap + side - NAME_SPACE
 }
 
-/// The clear space from the middle tools to the name, from the
+/// The reader (8 Dec): the clear space from the middle tools to the name, from the
 /// name to Search, and from Search to the right-hand tools is equal, ink to
 /// ink. The three spaces share the room the spacing leaves; Search keeps its
 /// width. `bearing` is the name's box left of its ink and `slack` the part
@@ -139,12 +154,11 @@ fn spacing_for_layout(
     layout: &FullLayout,
     hidden: &[Item],
 ) -> Option<(f32, f32, f32, f32)> {
-    spacing_with_search(width, natural, scale, layout, hidden, SEARCH_CAP, 0.)
+    spacing_with_search(width, natural, scale, layout, hidden, SEARCH_CAP)
 }
 
-/// As [`spacing_for_layout`], with Search at least `pill` wide and, when
-/// the spacious tier would shorten the name below `keep_title`, the
-/// compact tier's narrower gaps instead.
+/// Preserve the minimum Search field and all visible controls. The title
+/// grows to its natural width before Search and the spaces grow together.
 fn spacing_with_search(
     width: f32,
     natural: f32,
@@ -152,7 +166,6 @@ fn spacing_with_search(
     layout: &FullLayout,
     hidden: &[Item],
     pill: f32,
-    keep_title: f32,
 ) -> Option<(f32, f32, f32, f32)> {
     debug_assert_eq!(
         Glyph::Bookmark.width_at(scale),
@@ -171,48 +184,47 @@ fn spacing_with_search(
     // gap across its two hit-area margins. Complete the two margins beside
     // the boxes, put one full gap between the boxes, and keep one for the
     // room before the heading.
-    let base_fixed = 2. * OUTER_PAD + ink + boxes + pill;
-    let fixed = base_fixed + 2. * SEARCH_CLEAR;
-    let gap_count = (visible_count + 1) as f32 + 3.;
-    let gaps_minus_one = gap_count - 1.;
-    // Middle-end and Right-start contribute one gap between them to the clear space.
-    let room = |g: u8| width - fixed - gaps_minus_one * f32::from(g);
-    let min_title = natural.min(NAME_FIRST);
-    let spacious_title = natural.min(200.).min(room(*GAPS.start()));
-    if spacious_title >= min_title.max(keep_title) {
-        let widest = GAPS.rev().find(|&g| room(g) >= spacious_title)?;
-        let gap = f32::from(widest);
-        let extra = (room(widest) - spacious_title).max(0.);
-        let grow = extra.min((FULLSCREEN_SEARCH_MAX - pill).max(0.));
-        let search_width = pill + grow;
-        let side = SEARCH_CLEAR - gap / 2. + (extra - grow) / 2.;
-        return Some((spacious_title, gap, side, search_width));
-    }
-
-    // Compact full-screen tier for displays running Larger Text scaling
-    // (such as 1312 pt or 1168 pt logical width):
-    // keep every full-screen tool and the full 160 pt Search pill visible by
-    // smoothly compressing icon gaps (16..28 pt) and Search clear space (22..65 pt).
-    let compact_fixed = base_fixed + 2. * COMPACT_SEARCH_CLEAR_MIN;
-    let compact_room = width - compact_fixed - gaps_minus_one * COMPACT_GAP_MIN;
-    let title_width = natural.min(200.).min(compact_room);
-    if title_width < min_title {
+    let base_fixed = 2. * OUTER_PAD + ink + boxes;
+    let gaps = visible_count as f32 + 3.;
+    let budget = |gap| gaps * gap + 2. * SEARCH_CLEAR_MIN + more_tail(scale, gap);
+    let floor = natural.min(NAME_FIRST);
+    let idle_room = width - base_fixed - budget(GAP_MIN) - floor;
+    if idle_room < SEARCH_CAP {
         return None;
     }
-    let min_budget = gaps_minus_one * COMPACT_GAP_MIN + 2. * COMPACT_SEARCH_CLEAR_MIN;
-    let max_gap = f32::from(*GAPS.start());
-    let max_budget = gaps_minus_one * max_gap + 2. * SEARCH_CLEAR;
-    let spare = (width - base_fixed - title_width).max(min_budget);
-    let blend = ((spare - min_budget) / (max_budget - min_budget)).clamp(0., 1.);
-    let gap = (COMPACT_GAP_MIN + blend * (max_gap - COMPACT_GAP_MIN))
-        .floor()
-        .clamp(COMPACT_GAP_MIN, max_gap);
-    let search_clear = ((spare - gaps_minus_one * gap) / 2.).max(COMPACT_SEARCH_CLEAR_MIN);
-    let side = search_clear - gap / 2.;
-    Some((title_width, gap, side, pill))
+    // At the first expanded widths a typed query needs a little more
+    // room. Narrow only the icon gaps, keeping the same tools, the title
+    // floor, traffic lights and More hit area. The tail consumes one gap.
+    let compact = GAP_MIN - ((pill - idle_room) / (gaps - 1.)).clamp(0., 4.);
+    let minimum = budget(compact);
+    let room = width - base_fixed - minimum;
+    // Even if the entire ideal active field cannot fit, use all available
+    // space for the count and step arrows before dropping any of them.
+    let pill = pill.min(room - floor);
+    let title_width = natural.min(WIDE_NAME_CAP).min(room - pill);
+    let extra = (room - title_width - pill).max(0.);
+
+    // Share spare points continuously. Switching spacing tiers used to
+    // shrink the name by up to a hundred points as the window got wider.
+    let search_growth = (FULLSCREEN_SEARCH_MAX - pill).max(0.);
+    let span =
+        budget(GAP_MAX) + 2. * (SEARCH_CLEAR_MAX - SEARCH_CLEAR_MIN) - minimum + search_growth;
+    let fraction = (extra / span).min(1.);
+    let gap = compact + fraction * (GAP_MAX - compact);
+    let growth = fraction * search_growth;
+    let clear = (minimum + extra - growth - gaps * gap - more_tail(scale, gap)) / 2.;
+    Some((title_width, gap, clear - gap / 2., pill + growth))
 }
 
-/// While a search is typed, Search widens to `pill` (room for
+// Match the ordinary bar's contiguous 54-point More target even when the
+// compact icon gaps would make the last control narrower than its peers.
+fn more_tail(scale: BarScale, gap: f32) -> f32 {
+    // An additional Retina pixel keeps both fractional boundaries from
+    // falling just inside an integral pointer coordinate.
+    (scale.points(component::TOOL_WIDTH) + 0.5 - Glyph::More.width_at(scale) - gap).max(0.)
+}
+
+/// Wish #188: while a search is typed, Search widens to `pill` (room for
 /// the word with its arrows and Clear) when the same tools still fit, the
 /// gaps giving way before the name. It never sends another tool to `…`, so
 /// the bar does not rearrange under the keyboard.
@@ -228,15 +240,7 @@ fn widen_for_search(
     if fit.search_width >= pill {
         return fit;
     }
-    let widened = spacing_with_search(
-        width,
-        natural,
-        scale,
-        layout,
-        &fit.hidden,
-        pill,
-        fit.title_width,
-    );
+    let widened = spacing_with_search(width, natural, scale, layout, &fit.hidden, pill);
     match widened {
         Some((title_width, gap, side, search_width)) => {
             let (name_shift, name_space) =
@@ -283,6 +287,7 @@ pub(super) fn fit_layout(
         let (name_shift, name_space) =
             equal_gaps(gap, side, 0., name_slack(name, natural, title_width, scale));
         return Some(FullFit {
+            inset: 0.,
             name_shift,
             name_space,
             title_width,
@@ -305,9 +310,10 @@ pub(super) fn fit_layout(
                 let (name_shift, name_space) =
                     equal_gaps(gap, side, 0., name_slack(name, natural, title_width, scale));
                 return Some(FullFit {
+                    inset: 0.,
                     name_shift,
                     name_space,
-                            title_width,
+                    title_width,
                     gap,
                     side,
                     search_width,
@@ -326,9 +332,10 @@ pub(super) fn fit_layout(
                 let (name_shift, name_space) =
                     equal_gaps(gap, side, 0., name_slack(name, natural, title_width, scale));
                 return Some(FullFit {
+                    inset: 0.,
                     name_shift,
                     name_space,
-                            title_width,
+                    title_width,
                     gap,
                     side,
                     search_width,
@@ -360,7 +367,6 @@ pub(super) fn spacing(
                 gap,
                 side,
                 search_width,
-                include_laser: true,
             });
         }
     }
@@ -370,7 +376,6 @@ pub(super) fn spacing(
             gap,
             side,
             search_width,
-            include_laser: false,
         },
     )
 }
@@ -416,7 +421,7 @@ pub(super) fn place_full_zones(fit: &FullFit, layout: &FullLayout, scale: BarSca
             })
             .collect()
     };
-    let mut x = OUTER_PAD;
+    let mut x = OUTER_PAD + fit.inset;
     let left_start = x;
     let left = place(Zone::Left, &mut x);
     x += fit.gap / 2.;
@@ -467,18 +472,25 @@ impl PdfWindow {
         let need_temp_note = viewer.edit.tool == crate::pdf::markup::Tool::Note
             && !self.markup_bar
             && self.full_screen_bar.location(Item::AddNote).is_none();
-        if !need_temp_laser && !need_temp_note {
-            return (self.full_screen_bar.clone(), Vec::new());
-        }
         let mut tmp = self.full_screen_bar.clone();
         let mut keep_visible = Vec::new();
         if need_temp_note {
             insert_middle_before_undo(&mut tmp, Item::AddNote);
+        }
+        if viewer.edit.tool == crate::pdf::markup::Tool::Note {
             keep_visible.push(Item::AddNote);
         }
         if need_temp_laser {
             insert_right_before_mark_up(&mut tmp, Item::Laser);
+        }
+        if self.laser.active {
             keep_visible.push(Item::Laser);
+        }
+        if self.active_split().is_some() {
+            if tmp.location(Item::Split).is_none() {
+                tmp.left.insert(0, Item::Split);
+            }
+            keep_visible.push(Item::Split);
         }
         (tmp, keep_visible)
     }
@@ -498,6 +510,8 @@ impl PdfWindow {
             .filter(|state| state.target == TargetBar::FullScreen);
         let (bar_layout, keep_visible) =
             self.full_screen_bar_effective(viewer, arranged.is_some(), width);
+        let inset = native_inset(self.fullscreen);
+        let width = width - inset;
         let fit = fit_layout(width, name, natural, scale, &bar_layout, &keep_visible)?;
         let fit = if viewer.search.query.is_empty() || arranged.is_some() {
             fit
@@ -506,7 +520,10 @@ impl PdfWindow {
             widen_for_search(fit, width, name, natural, scale, &bar_layout, pill)
         };
         let heading = self.heading_ink(viewer, name, page, fit.title_width);
-        let fit = fit.even((heading.left, heading.right));
+        let fit = fit
+            .in_window(self.fullscreen)
+            .even((heading.left, heading.right));
+        let inset = fit.inset;
         let zones = place_full_zones(&fit, &bar_layout, scale);
         let (lead, name_space, trail) = (fit.lead(), fit.name_space, fit.trail());
         let FullFit {
@@ -520,12 +537,14 @@ impl PdfWindow {
             viewer.reading_pointer.set(ReadingPointer::Select);
         }
         let render_zone = |placed: Vec<Placement>| {
-            iced::widget::Row::with_children(
-                placed
-                    .into_iter()
-                    .map(|placement| self.placed_tool(viewer, placement, arranged, gap)),
+            iced::widget::opaque(
+                iced::widget::Row::with_children(
+                    placed
+                        .into_iter()
+                        .map(|placement| self.placed_tool(viewer, placement, arranged, gap)),
+                )
+                .align_y(Center),
             )
-            .align_y(Center)
         };
         let inert = arranged.is_some();
         let choices = |icons: [Glyph; 2]| {
@@ -535,14 +554,7 @@ impl PdfWindow {
                 if inert {
                     bar::inert_boxed_glyph(g, active, width, scale)
                 } else {
-                    bar::boxed_glyph(
-                        g,
-                        tip(g),
-                        self.bar_message(viewer, g),
-                        active,
-                        width,
-                        scale,
-                    )
+                    bar::boxed_glyph(g, tip(g), self.bar_message(viewer, g), active, width, scale)
                 }
             }))
             .align_y(Center);
@@ -560,11 +572,12 @@ impl PdfWindow {
                         )
                 })
         };
+        let tail = more_tail(scale, gap);
         let more = if inert {
             bar::arranged_glyph(
                 Glyph::More,
-                Glyph::More.width_at(scale) + gap,
-                0.,
+                Glyph::More.width_at(scale) + gap + tail,
+                tail,
                 scale,
                 bar::Arrangement::Fixed,
             )
@@ -596,7 +609,7 @@ impl PdfWindow {
             } else {
                 Vec::new()
             };
-            self.more_button(viewer, missing, gap, 0., true)
+            self.more_button(viewer, missing, gap, tail, true)
         };
         let row = iced::widget::row![
             render_zone(zones.left),
@@ -621,12 +634,14 @@ impl PdfWindow {
             more
         ]
         .align_y(Center);
-        Some(
-            container(row)
-                .padding([0., OUTER_PAD])
-                .height(Fill)
-                .align_y(Center)
-                .into(),
-        )
+        let controls = container(row)
+            .padding(
+                iced::Padding::default()
+                    .left(inset + OUTER_PAD)
+                    .right(OUTER_PAD),
+            )
+            .height(Fill)
+            .align_y(Center);
+        Some(iced::widget::stack![self.reading_title_surface(), controls].into())
     }
 }

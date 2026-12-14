@@ -9,9 +9,9 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/AOE-234/cove/releases/latest">Download Cove for Apple Silicon Mac (.dmg)</a></strong><br />
+  <strong><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.0-arm64.dmg">Download Cove for Apple Silicon Mac (.dmg)</a></strong><br />
   <sub>v0.14.0 · Apple Silicon (M1 or newer) · macOS 15+</sub><br />
-  <sub>Built by GitHub Actions from the public source, with a signed provenance record and SHA-256 checksum.</sub>
+  <sub>Built by GitHub Actions from the public source, with a signed provenance record and <a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.0-arm64.dmg.sha256">SHA-256 checksum</a>.</sub>
 </p>
 
 <p align="center">
@@ -33,7 +33,7 @@ macOS blocks Cove on first launch because the project does not have a $99/year A
 2. Within about an hour, open **Apple menu → System Settings → Privacy & Security**, scroll to **Security**, and click **Open Anyway** beside Cove (or **Open → Open Anyway** on newer macOS dialogs).
 3. Click **Open** and enter your Mac login password. After that, macOS remembers Cove. *(Managed Macs may restrict this option.)*
 
-Prefer Terminal? Clear quarantine directly:
+If you have [verified your download](#verify-your-download) and trust the app, you can also clear its quarantine flag in Terminal.
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/Cove.app
@@ -42,6 +42,8 @@ xattr -dr com.apple.quarantine /Applications/Cove.app
 **Homebrew:** A personal Homebrew tap is not live yet. The official Homebrew cask list requires Apple notarization, and first-launch approval still applies.
 
 ### Verify your download
+
+Save the [SHA-256 checksum](https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.0-arm64.dmg.sha256) beside the disk image. Run these checks from that folder. The second command uses the [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify).
 
 Starting with `v0.12.1`, releases are built by GitHub Actions from the public source with a signed provenance attestation and `.sha256` checksum. *(The earlier `v0.11.0` download was built locally and does not exactly match its public tag.)*
 
@@ -63,14 +65,19 @@ In detail: opening the optional Assistant settings can contact a local or remote
 
 ## Why switch from Preview, Skim, or PDF Expert
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/more-menu-dark.png" />
+  <img src="docs/screenshots/more-menu-light.png" alt="Cove Split View with linked scrolling set to 1.5× on the left and 0.5× on the right." width="1152" />
+</picture>
+
 ### What Apple Preview lacks
 - **Built-in Split View with independent scroll speeds:** Keep documents in tabs and press `⌘\` for Side by Side or Top & Bottom Split View (two files or the same file) without losing your page, with independent `0.5×` to `2×` linked scroll speeds.
-- **4× PDF diagram sharpening:** Right-click any blurry embedded PDF figure to sharpen color and alpha masks at up to 4× resolution without touching the original file. Revert in one click, or pick **Save Enhanced Copy…** for a validated new PDF.
+- **4× PDF diagram sharpening:** Right-click a supported blurry embedded PDF figure to sharpen color and alpha masks at up to 4× resolution without touching the original file. Revert in one click, or pick **Save Enhanced Copy…** for a validated new PDF.
 - **Circle Eraser and Laser Pointer:** Trim part of a pen stroke with the Circle Eraser (`E`) instead of deleting the whole line, and point during talks with the Laser Pointer (`L`) without modifying the file.
 - **105 custom shortcuts and Search by page:** Rebind 105 actions in **Settings ▸ Shortcuts** (bare letters stay active while reading and never interrupt typing in forms or notes), and press `⇧⌘F` to browse search matches grouped from your current page.
 - **Pointer-anchored zoom without trackpad drift:** `⌘ + Scroll` centers small pages and zooms straight under your pointer once zoomed in, ignoring leftover trackpad momentum.
 - **Markdown and SVGs built in:** Edit `.md` files in live `Source` / `Split` / `Preview` with offline Mermaid diagrams and LaTeX math (literal currency like `$5` to `$10` stays plain text), and inspect `.svg` files on four backdrops with PNG/JPEG/WebP export.
-- **Safer saving and page deletion:** Every saved PDF is re-opened and checked for readability, encryption consistency, and page count before replacing the original. Externally replaced files are never clobbered (recover your edits with **Export a Copy**), Finder tags and Date Created stay intact, and deleting pages requires `⌘⌫`.
+- **Safer saving and page deletion:** Every saved PDF is re-opened and checked for readability, encryption consistency, and page count before replacing the original. If Cove detects another app replaced your file, use **Export a Copy** to recover your edits. Finder tags and Date Created stay intact, and deleting pages requires `⌘⌫`.
 
 ### Compared to Skim
 - **Standard embedded annotations:** By default, Skim stores notes in macOS extended attributes (with an optional `.skim` backup file) unless you export a copy with embedded notes. Cove writes highlights, notes, ink, shapes, and form entries directly into the PDF so Windows, iPad, and Apple Preview users see them immediately.
@@ -85,12 +92,18 @@ In detail: opening the optional Assistant settings can contact a local or remote
 ## What's new in 0.14.0
 
 - **105 customizable keyboard shortcuts:** Rebind tools, Reading & Navigation, View & Split View, and Document & Window in **Settings ▸ Shortcuts** with search filtering, click-to-record chips, conflict checks, per-row reset, **Restore All Defaults**, and live tooltip and menu updates.
-- **4× PDF diagram sharpening & undoable Photo Sharpen:** Right-click blurry PDF diagrams (including faint transparent figures) for view-only **Sharpen Image** / **Sharpen More**, one-click restore, or **Save Enhanced Copy…**. Right-clicking a photo adds an undoable sharpness step that leaves the file untouched if undone back to saved state.
+- **4× PDF diagram sharpening & undoable Photo Sharpen:** Right-click supported blurry PDF diagrams (including faint transparent figures) for view-only **Sharpen Image** / **Sharpen More**, one-click restore, or **Save Enhanced Copy…**. Right-clicking a photo and choosing **Sharpen Image** adds an undoable sharpness step that leaves the file untouched if undone back to saved state.
 - **Contextual Search Results sidebar (`⇧⌘F`):** Keeps `⌘F` compact, opens page-grouped matches starting at your current page, highlights hits in bold, tags OCR matches `"From scan"`, and restores your prior sidebar on close. (Slideshow moves to `⌥⌘P`.)
-- **Simpler Split View with independent linked scroll speeds:** Clean Side by Side and Top & Bottom layout with no extra top bar and a quiet corner close button, preserving your reading position (`⌘\`), adding a `+` picker pane (**Open Tabs**, **This Document Again**, **Recent Files**, **Open File…**), and supporting **Same Distance** or **Keep Pages Aligned** with per-pane `0.5×` to `2×` scroll speeds.
-- **Sideways `⋯` menus, delayed hover help, Settings & Reading Locks:** Consistent left-opening submenus across PDF, Markdown, and Photo, ~700 ms plain-English hover help cards, reorganized Settings (**General · Reading · Appearance · Shortcuts · Assistant · Storage**), **Scroll Speed**, **PDF Page Margins**, and per-document **Reading Locks** (`Lock Zoom`, `Lock Horizontal Scroll`, `Lock Vertical Scroll`).
-- **Night & Hearth PDF paper, closed-tab recovery & markup favorites:** Read PDFs on Night or Hearth paper without modifying the file, reopen closed tabs (`⇧⌘T`), optionally restore windows after a clean quit, and save shared toolbar layouts and named markup favorites.
+
+<details>
+<summary>Split View, Reading Locks, redactions and more</summary>
+
+- **Simpler Split View, edge dragging & duplicate tabs:** Clean Side by Side and Top & Bottom layout with no extra top bar and a quiet corner close button, preserving your reading position (`⌘\`), adding a `+` picker pane (**Open Tabs**, **This Document Again**, **Recent Files**, **Open File…**), edge-drag splitting (`Brief hold`, `Instant`, or `Off`), smooth center-divider scrollbars, independent tabs of the same file sharing one guarded writer, a stay-open Split View toolbar menu, and **Same Distance** or **Keep Pages Aligned** with per-pane `0.5×` to `2×` scroll speeds.
+- **Stay-open sideways `⋯` menus, unified wide/fullscreen toolbars, Settings & Reading Locks:** Consistent left-opening submenus across PDF, Markdown, and Photo that stay open while toggling settings, ~700 ms plain-English hover help cards, one balanced toolbar layout across wide windowed and fullscreen views with full-filename hover tips, reorganized Settings (**General · Reading · Appearance · Shortcuts · Assistant · Storage**), **Scroll Speed**, **PDF Page Margins**, and per-document **Reading Locks** (`Lock Zoom`, `Lock Horizontal Scroll`, `Lock Vertical Scroll`) with accurate unlocked/locked icons.
+- **Night & Hearth PDF paper, Copy Image, closed-tab recovery & safer redactions:** Read PDFs on Night or Hearth paper without modifying the file, right-click PDF figures for crisp white-paper **Copy Image** (PNG and 72 DPI TIFF) or **Ask Assistant** (which stages a draft in the Assistant panel or copies it for pasting in external-app mode using only your selected text, area, or clicked word/figure), reopen closed tabs (`⇧⌘T`), restore windows optionally after a clean quit, save shared toolbar layouts and named markup favorites, open percent-encoded relative links in Markdown, and confirm exact saved redaction counts on reopened PDFs with disk-verified completion notices.
 - **Live pen drawing, Pages sidebar dragging & Laser Pointer polish:** Low-latency pen drawing with real-time page-edge clipping, steady insertion-line dragging with edge auto-scroll in the Pages sidebar, **Add to This PDF** / **Open in New Tab** drop cards, smooth Laser gravity with an **Edge Bounce** toggle (respecting Reduce Motion), Split View pointer fixes, exact Back/Forward position history, full filenames on hover, and faster rapid navigation.
+
+</details>
 
 ---
 

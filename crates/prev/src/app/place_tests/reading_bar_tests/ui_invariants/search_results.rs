@@ -66,7 +66,7 @@ fn ui_invariant_223_search_from_count_jumps_to_the_chosen_word_and_follows_keys(
     );
     toolbar_click(
         &mut app,
-        iced::Point::new(bounds.center_x(), bounds.y + 30. + 76. * 2.5),
+        iced::Point::new(bounds.center_x(), bounds.y + 20. + 46. * 2.5),
     );
     finish(&mut app);
     let viewer = app.pdf().viewer().unwrap();
@@ -139,6 +139,7 @@ fn ui_invariant_223_search_result_text_contrast() {
         for tone in [CoveTone::WarmCream, CoveTone::SoftStone] {
             let t = theme_with_tone("Cove".into(), ui::scheme::COVE_SEED, dark, true, tone);
             let scheme = ui::Scheme::of(&t);
+            assert!(contrast_ratio(bar::paper_hint(&t), scheme.chrome) >= 4.5);
             for fill in [
                 scheme.chrome,
                 scheme.selection,
@@ -211,6 +212,7 @@ fn ui_invariant_223_search_before_typing_stays_at_origin_and_labels_only_scan_hi
         (offset.y - 13. * content.height / 20.).abs() < 1.,
         "{offset:?}"
     );
+    assert_eq!(content.height, 20. * (20. + 3. * 46.));
     let labels = laid_out_labels(&mut app);
     assert_eq!(
         labels
@@ -241,13 +243,91 @@ fn ui_invariant_223_compact_find_can_step_from_the_popover_into_the_sidebar() {
     finish(&mut app);
     assert_eq!(app.pdf().sidebar(), Some(Sidebar::Search));
     let (bounds, _, _) = results_list(&mut app);
-    toolbar_click(&mut app, iced::Point::new(90., bounds.y + 145.));
+    toolbar_click(&mut app, iced::Point::new(90., bounds.y + 20. + 46. * 1.5));
     assert_eq!(app.pdf().sidebar(), Some(Sidebar::Search));
     assert!(!app.pdf().search_drop_down_open());
     assert_eq!(app.pdf().viewer().unwrap().search.current, Some(1));
 }
 
+#[test]
+fn ui_invariant_ask_stays_in_the_original_tab_and_never_sends() {
+    let mut app = packet();
+    let first = app.doc();
+    app.prev.settings.assistant_mode = prev_store::settings::AssistantMode::SidePanel;
+    for text in ["Explain this", "αβ\n心 🧪"] {
+        let task = app.prev.deliver_ask(first, prev::ask::Destination::Panel,
+            Ok(prev::ask::Draft::text(text.into())));
+        app.absorb(task);
+        finish(&mut app);
+    }
+    let second = super::paired_pdfs::add(&mut app, "Other.pdf", &[(300,400)]);
+    let late = app.prev.deliver_ask(first, prev::ask::Destination::Panel,
+        Ok(prev::ask::Draft::text("Late result".into())));
+    app.absorb(late);
+    finish(&mut app);
+    assert!(app.prev.tab(second).unwrap().assistant.is_none());
+    let original = app.prev.tab(first).unwrap().assistant.as_ref().unwrap();
+    assert_eq!(original.draft_for_test(), ("Explain this\n\nαβ\n心 🧪", true));
+}
+
+fn with_sections() -> App {
+    let mut app = packet();
+    let dest = |name: &str, y| prev_pdf::engine::OutlineItem {
+        title: name.to_string(),
+        target: Some(prev_pdf::engine::LinkTarget::Page {
+            index: 13, point: Some(prev_pdf::geometry::Point::new(0., y)),
+        }),
+        children: vec![],
+    };
+    let mut parent = dest("Coastal habitats", 10.);
+    parent.children.push(dest("Shorebirds", 195.));
+    let doc = app.doc();
+    app.deliver(vec![
+        Message::Pdf(doc, P::OutlineLoaded(1, 0, vec![parent])),
+        Message::Pdf(doc, P::ShowSidebar(Some(Sidebar::Contents))),
+    ]);
+    app.tell_pdf(PdfMessage::GoTo { page: 13, point: None });
+    finish(&mut app);
+    app.shortcut(Action::Find);
+    type_text_in_app(&mut app, "tide");
+    finish(&mut app);
+    app
+}
+
+#[test]
+fn ui_invariant_context_search_switches_at_the_first_query_and_groups_by_section() {
+    let mut app = with_sections();
+    assert_eq!(app.pdf().sidebar(), Some(Sidebar::Search));
+    assert_eq!(app.pdf().viewer().unwrap().search.query, "tide");
+    let first = label_bounds(&mut app, "Coastal habitats").unwrap();
+    // The same section title repeats as later pages enter the overscan.
+    let next = laid_out_labels(&mut app).into_iter()
+        .filter_map(|(label, b)| (label == "Shorebirds" && b.y > first.y).then_some(b))
+        .min_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+    assert!((next.y - first.y - 62.).abs() < 0.01, "{first:?} {next:?}");
+    app.shortcut(Action::Escape);
+    assert_eq!(app.pdf().sidebar(), Some(Sidebar::Contents));
+}
+
 pub(super) fn pictures(out: &Path) {
+    let mut sections = with_sections();
+    let doc = sections.doc();
+    for dark in [false, true] {
+        let theme = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, dark, true);
+        let name = if dark { "93-context-sections-dark.png" } else { "93-context-sections-light.png" };
+        render_with_theme(&mut sections, theme, out, name);
+    }
+    sections.prev.settings.assistant_mode = prev_store::settings::AssistantMode::SidePanel;
+    let task = sections.prev.compose_ask(doc, prev::ask::Draft::text("Why do shorebirds feed at low tide?".into()));
+    sections.absorb(task);
+    let task = sections.prev.compose_ask(doc, prev::ask::Draft::text("At low tide, shorebirds feed along the salt marsh.".into()));
+    sections.absorb(task);
+    finish(&mut sections);
+    for dark in [false, true] {
+        let theme = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, dark, true);
+        let name = if dark { "94-ask-draft-dark.png" } else { "94-ask-draft-light.png" };
+        render_with_theme(&mut sections, theme, out, name);
+    }
     let mut app = packet();
     cached_scan(&mut app);
     find(&mut app);

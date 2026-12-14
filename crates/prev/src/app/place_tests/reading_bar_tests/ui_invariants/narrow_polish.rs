@@ -1,4 +1,4 @@
-//! Notes from the real-window check of 8c15d49a.
+//! Notes from the real-window check of 8c15d49a, and wish #206.
 //!
 //! - A tab's hover label sat over the left end of the open Search
 //!   drop-down while the pointer rested on a tab.
@@ -6,7 +6,7 @@
 //!   bar the two move together.
 //! - A single PDF with no tabs showed its match count in a small box
 //!   hanging under the Search field.
-//! - the tab strip, scrolled to keep the open tab in view, cut
+//! - Wish #206: the tab strip, scrolled to keep the open tab in view, cut
 //!   the first tab's name off at its edge ("…9.md").
 use super::search_text::{
     Field, markdown_with_many_matches, open, open_second_tab, search_box, tab_row, type_and_step,
@@ -124,7 +124,8 @@ fn ui_invariant_a_single_pdf_keeps_the_count_in_the_field() {
     load_ui_fonts();
     let mut failures = Vec::new();
     for width in [
-        520., 560., 600., 640., 700., 760., 820., 900., 1000., 1100., 1312., 1512.,
+        520., 560., 600., 640., 700., 760., 820., 900., 1000., 1100., 1200., 1220., 1240., 1260.,
+        1280., 1312., 1440., 1512., 1600., 1728.,
     ] {
         let mut app = open(Field::Pdf, width);
         app.frame(TITLE_BAR, Size::new(width, 700.), false);
@@ -153,11 +154,11 @@ fn ui_invariant_a_single_pdf_keeps_the_count_in_the_field() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// With five notes open as tabs in a narrow window, the tab
+/// Wish #206: with five notes open as tabs in a narrow window, the tab
 /// strip scrolls to keep the open tab in view; no tab's name shows cut off
 /// at the strip's edge.
 #[test]
-fn ui_invariant_no_tab_name_is_cut_at_the_strip_edge() {
+fn ui_invariant_wish_206_no_tab_name_is_cut_at_the_strip_edge() {
     ui::motion::set_reduced(true);
     load_ui_fonts();
     let mut failures = Vec::new();
@@ -214,18 +215,6 @@ fn ui_invariant_no_tab_name_is_cut_at_the_strip_edge() {
             let theme =
                 ui::scheme::theme("Reading".into(), Color::from_rgb8(184, 87, 59), dark, true);
             let (w, h, rgba) = render_app_rgba(&mut app, theme);
-            if let Some(out) = std::env::var_os("COVE_206_EVIDENCE") {
-                let out = PathBuf::from(out);
-                std::fs::create_dir_all(&out).unwrap();
-                let shade = if dark { "dark" } else { "light" };
-                ::image::RgbaImage::from_raw(w, h, rgba.clone())
-                    .unwrap()
-                    .save(out.join(format!(
-                        "five tabs, tab {} shown, {width} {shade}.png",
-                        shown + 1
-                    )))
-                    .unwrap();
-            }
             let strip = &app.prev.windows[&app.id].strip;
             for &doc in &tabs {
                 let Some(pill) = strip.drawn(doc) else {
@@ -269,18 +258,21 @@ fn ui_invariant_no_tab_name_is_cut_at_the_strip_edge() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// Keep both search arrows clickable in PDF and Markdown at ordinary widths and in
-/// the narrow drop-down, even with tabs and a four-digit match count.
+/// Wish #211: The reader reported with a screenshot of Final Exam Study Guide.pdf
+/// ("f", "1 of 1829") that Previous and Next arrows were missing from the
+/// Search box even on a wide bar. Both Previous and Next arrows must stay
+/// clickable in PDF (including 4-digit match counts and tabs) and Markdown,
+/// across ordinary widths and inside the narrow Search drop-down.
 #[test]
-fn ui_invariant_search_arrows_stay_clickable_with_four_digit_counts_and_tabs() {
+fn ui_invariant_wish_211_search_arrows_stay_clickable_with_four_digit_counts_and_tabs() {
     use prev::pdf::viewer::PdfMessage;
     use prev::pdf::window::Message as P;
 
     ui::motion::set_reduced(true);
     load_ui_fonts();
 
-    // Build a PDF with at least 1,200 matches for a single letter.
-    let mut pdf = pdf_fixture_with(1000., "Final Field Survey Map.pdf", |path| {
+    // Build a PDF with 1,200+ matches for "f" (4-digit count like the reader's "1 of 1829").
+    let mut pdf = pdf_fixture_with(1000., "Final Exam Study Guide.pdf", |path| {
         let mut objects = vec![
             b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
             b"<< /Type /Pages /Count 4 /Kids [3 0 R 4 0 R 5 0 R 6 0 R] >>".to_vec(),
@@ -308,7 +300,7 @@ fn ui_invariant_search_arrows_stay_clickable_with_four_digit_counts_and_tabs() {
         std::fs::write(path, pdf_fixtures::assemble_pdf(&objects)).unwrap();
     });
     open_second_tab(&mut pdf, Field::Pdf);
-    // Select the first tab ("Final Field Survey Map.pdf").
+    // Select the first tab ("Final Exam Study Guide.pdf").
     let first_tab = pdf.prev.windows[&pdf.id].tabs[0].id;
     pdf.deliver(vec![Message::Strip(
         pdf.id,
@@ -340,7 +332,10 @@ fn ui_invariant_search_arrows_stay_clickable_with_four_digit_counts_and_tabs() {
         (has_prev, has_next)
     };
 
-    for width in [440., 480., 760., 900., 1000., 1100., 1312.] {
+    for width in [
+        440., 480., 760., 900., 1000., 1100., 1200., 1220., 1240., 1260., 1280., 1312., 1440.,
+        1600., 1728.,
+    ] {
         pdf.frame(TITLE_BAR, Size::new(width, 700.), false);
         if width < 480. {
             pdf.shortcut(Action::Find);
@@ -348,18 +343,10 @@ fn ui_invariant_search_arrows_stay_clickable_with_four_digit_counts_and_tabs() {
         finish(&mut pdf);
         let box_rect = search_box(&mut pdf)
             .unwrap_or_else(|| panic!("PDF {width} pt: search box missing"));
-        if let Some(out) = std::env::var_os("COVE_211_EVIDENCE")
-            && (width == 1000. || width == 480. || width == 440.)
-        {
-            let out = PathBuf::from(out);
-            std::fs::create_dir_all(&out).unwrap();
-            let theme = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, false, true);
-            render_with_theme(&mut pdf, theme, &out, &format!("pdf-{width}.png"));
-        }
         let (has_prev, has_next) = click_pdf_row(&mut pdf, box_rect);
         assert!(
             has_prev && has_next,
-            "PDF {width} pt (Final Field Survey Map.pdf, 1 of {total}): missing step arrows (prev={has_prev}, next={has_next}, box={box_rect:?})"
+            "PDF {width} pt (Final Exam Study Guide.pdf, 1 of {total}): missing step arrows (prev={has_prev}, next={has_next}, box={box_rect:?})"
         );
     }
 
@@ -413,25 +400,26 @@ fn ui_invariant_search_arrows_stay_clickable_with_four_digit_counts_and_tabs() {
     }
 }
 
-/// Test narrow letter highlights in a bold heading and smaller body text. Marks
-/// must stay clear of neighbouring letters.
+/// Wish #213: Find highlights match Cove's warm palette with strong contrast
+/// and never expand horizontally over neighboring letters (verified on the
+/// exact heading and body text from the reader's screenshot searching "f").
 #[test]
-fn ui_invariant_find_highlights_stay_clear_of_neighboring_letters() {
+fn ui_invariant_wish_213_find_highlights_stay_clear_of_neighboring_letters() {
     use prev::ui::reading::find_marks;
 
     ui::motion::set_reduced(true);
     load_ui_fonts();
 
-    let mut pdf = pdf_fixture_with(1000., "Final Field Survey Map.pdf", |path| {
+    let mut pdf = pdf_fixture_with(1000., "Final Exam Study Guide.pdf", |path| {
         let mut objects = vec![
             b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
             b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_vec(),
             b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> /Contents 4 0 R >>".to_vec(),
         ];
         let stream = "\
-BT /F2 28 Tf 48 700 Td (DRAFT 01 Final Field Survey Map) Tj ET\n\
-BT /F1 14 Tf 48 666 Td (Note: The final map will consist of 7 of the following 14 sections.) Tj ET\n\
-BT /F1 14 Tf 48 634 Td (Shifting sand and flooding affect the flow of fresh water.) Tj ET";
+BT /F2 28 Tf 48 700 Td (GEOG 210 Final Exam Study Guide) Tj ET\n\
+BT /F1 14 Tf 48 666 Td (Note: The final exam will consist of 7 of the following 14 questions.) Tj ET\n\
+BT /F1 14 Tf 48 634 Td (Glycogenolysis and glycogenesis regulate fasting fuel metabolism.) Tj ET";
         objects.push(pdf_fixtures::stream_object("", stream.as_bytes()));
         objects.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec());
         objects.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>".to_vec());
@@ -477,28 +465,4 @@ BT /F1 14 Tf 48 634 Td (Shifting sand and flooding affect the flow of fresh wate
         }
     }
 
-    if let Some(out) = std::env::var_os("COVE_213_EVIDENCE") {
-        let out = PathBuf::from(out);
-        std::fs::create_dir_all(&out).unwrap();
-        for dark in [false, true] {
-            let theme = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, dark, true);
-            let shade = if dark { "dark" } else { "light" };
-            render_with_theme(&mut pdf, theme, &out, &format!("pdf-f-{shade}.png"));
-        }
-        // Also capture a full-word search ("final") to inspect multi-letter highlights.
-        type_word(&mut pdf, Field::Pdf, "final");
-        finish(&mut pdf);
-        let light = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, false, true);
-        render_with_theme(&mut pdf, light, &out, "pdf-final-light.png");
-
-        // And Markdown Light & Dark with search highlights.
-        let mut md = markdown_with_many_matches(1000.);
-        type_and_step(&mut md, 1000.);
-        finish(&mut md);
-        for dark in [false, true] {
-            let theme = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, dark, true);
-            let shade = if dark { "dark" } else { "light" };
-            render_with_theme(&mut md, theme, &out, &format!("md-{shade}.png"));
-        }
-    }
 }

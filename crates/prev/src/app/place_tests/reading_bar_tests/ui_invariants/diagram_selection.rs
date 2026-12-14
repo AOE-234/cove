@@ -63,10 +63,6 @@ fn ui_invariant_diagram_drag_tracks_each_letter_without_flashing_another_label()
         );
         finish(&mut app);
     }
-    let evidence = std::env::var_os("COVE_DIAGRAM_EVIDENCE");
-    if let Some(dir) = &evidence {
-        std::fs::write(Path::new(dir).join("Basin.pdf"), &bytes).unwrap();
-    }
     for (label, angle, start_x, start_y) in [
         ("River flow", 0.0_f32, 248., 165.),
         ("Rain gauge", -30., 65.5, 309.67),
@@ -95,16 +91,6 @@ fn ui_invariant_diagram_drag_tracks_each_letter_without_flashing_another_label()
                 .unwrap_or_default();
             let wanted = &label[..step.min(label.len())];
             assert_eq!(text.trim_end(), wanted.trim_end(), "{label} at {step}");
-            if let Some(dir) = &evidence
-                && matches!(step, 3 | 7 | 12)
-            {
-                let theme = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, false, true);
-                let (w, h, rgba) = render_app_rgba(&mut app, theme);
-                ::image::RgbaImage::from_raw(w, h, rgba)
-                    .unwrap()
-                    .save(Path::new(dir).join(format!("{label}-{step:02}.png")))
-                    .unwrap();
-            }
         }
         app.mouse(ButtonReleased(Left));
         assert_eq!(
@@ -156,18 +142,6 @@ fn ui_invariant_dragging_inside_a_markdown_diagram_selects_the_visible_label() {
     let middle = picture.center();
     let scale = picture.height / 74.25;
     let at = |x: f32| iced::Point::new(middle.x + x * scale, middle.y - 5. * scale);
-    let save = |app: &mut App, phase: &str| {
-        if let Some(dir) = std::env::var_os("COVE_DIAGRAM_EVIDENCE") {
-            std::fs::write(Path::new(&dir).join("Watershed.md"), source).unwrap();
-            let theme = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, false, true);
-            let (w, h, rgba) = render_app_rgba(app, theme);
-            ::image::RgbaImage::from_raw(w, h, rgba)
-                .unwrap()
-                .save(Path::new(&dir).join(format!("flowchart-{phase}.png")))
-                .unwrap();
-        }
-    };
-    save(&mut app, "before");
     move_pointer(&mut app, at(-24.));
     app.mouse(ButtonPressed(Left));
     let doc = app.doc();
@@ -187,7 +161,6 @@ fn ui_invariant_dragging_inside_a_markdown_diagram_selects_the_visible_label() {
         assert_eq!(selected.trim_end(), expected, "diagram {picture:?} at {dx}");
     }
     app.mouse(ButtonReleased(Left));
-    save(&mut app, "selected");
     assert_eq!(
         app.prev.markdown_mut(doc).unwrap().selected_text(),
         Some("River flow")

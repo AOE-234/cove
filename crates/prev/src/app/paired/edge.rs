@@ -1,12 +1,59 @@
 //! One file dropped on a side follows the same chooser and ownership checks
 //! as Side by Side. A side never means "insert these pages".
 use super::*;
-use iced::Point;
+use iced::{Point, Rectangle};
+use settings::SplitOrientation;
+use std::time::Instant;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg(test)]
+thread_local! {
+    pub(in crate::app) static TEST_EDGE_TIME: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+}
+
+pub(in crate::app) fn edge_now() -> Instant {
+    #[cfg(test)]
+    if let Some(now) = TEST_EDGE_TIME.get() {
+        return now;
+    }
+    Instant::now()
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(in crate::app) struct Hold {
+    pub(in crate::app) edge: Edge,
+    pub(in crate::app) tab: Option<DocId>,
+    pub(in crate::app) generation: u64,
+    deadline: Instant,
+    visible: bool,
+}
+
+impl Hold {
+    pub(in crate::app) fn ready(
+        self,
+        edge: Option<Edge>,
+        tab: Option<DocId>,
+        now: Instant,
+    ) -> bool {
+        self.tab == tab && Some(self.edge) == edge && now >= self.deadline
+    }
+
+    fn wake(self, id: window::Id) -> Task<Message> {
+        if self.visible {
+            return Task::none();
+        }
+        Task::perform(
+            futures_timer::Delay::new(self.deadline.saturating_duration_since(edge_now())),
+            move |_| Message::EdgeWake(id, self.generation),
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::app) struct Edge {
     owner: DocId,
     side: Pane,
+    orientation: SplitOrientation,
+    area: Rectangle,
 }
 
 impl Window {
@@ -33,41 +80,120 @@ impl Window {
         })
     }
 
+    pub(in crate::app) fn track_edge(
+        &mut self,
+        id: window::Id,
+        edge: Option<Edge>,
+        tab: Option<DocId>,
+        delay: settings::EdgeSplitDelay,
+    ) -> Task<Message> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let Some((edge, delay)) = edge.zip(delay.duration()) else {
+            self.file_split = None;
+            return Task::none();
+        };
+        if self
+            .file_split
+            .is_some_and(|h| h.edge == edge && h.tab == tab)
+        {
+            return Task::none();
+        }
+        let hold = Hold {
+            edge,
+            tab,
+            generation: NEXT.fetch_add(1, Ordering::Relaxed),
+            deadline: edge_now() + delay,
+            visible: delay.is_zero(),
+        };
+        self.file_split = Some(hold);
+        hold.wake(id)
+    }
+
+    pub(in crate::app) fn wake_edge(&mut self, id: window::Id, generation: u64) -> Task<Message> {
+        let owner = self.active_tab().id;
+        if let Some(hold) = self.file_split.as_mut()
+            && hold.generation == generation
+            && hold.edge.owner == owner
+        {
+            hold.visible = edge_now() >= hold.deadline;
+            return hold.wake(id);
+        }
+        Task::none()
+    }
+
     pub(in crate::app) fn split_edge(&self, at: Point, image: bool) -> Option<Edge> {
         let tab = self.active_tab();
-        let width = self.size.width;
-        if self.comparison_state.is_some()
-            || !tab.can_choose()
-            || self.settings_open
-            || width < 480.
-            || !iced::Rectangle::new(Point::ORIGIN, self.size).contains(at)
-            || at.y
-                < self
-                    .strip
-                    .bounds
-                    .get()
-                    .map_or(54., |b| b.y + b.height)
-                    .max(54.)
-        {
+        if self.comparison_state.is_some() || !tab.can_choose() || self.settings_open {
             return None;
         }
-        let reach = (width * 0.075).clamp(40., 80.);
-        let mut left = reach;
-        if let Some(pdf) = tab.reading_pdf() {
-            // Keep Finder's outermost left edge for revealing Pages. The
-            // whole rail (including its end caps) and both canvas cards win.
-            left += pdf.split_drop_left_edge(at, image)?;
-        }
-        let side = if at.x <= left {
-            Pane::First
-        } else if at.x >= width - reach {
-            Pane::Second
-        } else {
+        let Content::Document(d) = &tab.content else {
             return None;
         };
+        let measured = if let Some(pdf) = tab.reading_pdf() {
+            pdf.split_drop_area(at, image)?
+        } else if let Some(md) = &d.markdown {
+            md.drop_area()
+        } else {
+            d.images.as_ref()?.drop_area()
+        };
+        let top = self
+            .strip
+            .bounds
+            .get()
+            .map_or(self.title_bar, |row| row.y + row.height)
+            .max(54.);
+        let area = measured.intersection(&Rectangle {
+            x: 0.,
+            y: top,
+            width: self.size.width,
+            height: self.size.height - top,
+        })?;
+        if !area.contains(at) || area.width < 320. || area.height < 160. {
+            return None;
+        }
+        let x = at.x - area.x;
+        let y = at.y - area.y;
+        let left = if tab.reading_pdf().is_some() {
+            (pdf_window::PAGES_REVEAL_WIDTH - area.x).max(0.)
+        } else {
+            0.
+        };
+        let candidates = [
+            (x, area.width, left, SplitOrientation::Vertical, Pane::First),
+            (
+                area.width - x,
+                area.width,
+                0.,
+                SplitOrientation::Vertical,
+                Pane::Second,
+            ),
+            (
+                y,
+                area.height,
+                0.,
+                SplitOrientation::Horizontal,
+                Pane::First,
+            ),
+            (
+                area.height - y,
+                area.height,
+                0.,
+                SplitOrientation::Horizontal,
+                Pane::Second,
+            ),
+        ];
+        let (_, _, _, orientation, side) = candidates
+            .into_iter()
+            .filter(|(distance, length, inset, ..)| {
+                *distance <= inset + (length * 0.075).clamp(40., 80.)
+            })
+            .min_by(|a, b| (a.0 / a.1).total_cmp(&(b.0 / b.1)))?;
         Some(Edge {
             owner: tab.id,
+            orientation,
             side,
+            area,
         })
     }
 
@@ -100,19 +226,16 @@ impl Prev {
         &mut self,
         id: window::Id,
         carried: DocId,
-        left: bool,
+        mut edge: Edge,
     ) -> Task<Message> {
         let window = &self.windows[&id];
         let Some(other) = window.edge_companion(carried) else {
             return Task::none();
         };
-        let owner = window.active_tab().id;
-        let side = if left == (other == carried) {
-            Pane::First
-        } else {
-            Pane::Second
-        };
-        self.open_on_side(id, Edge { owner, side }, Choice::Tab(other))
+        if other != carried {
+            edge.side = edge.side.other();
+        }
+        self.open_on_side(id, edge, Choice::Tab(other))
     }
 
     pub(in crate::app) fn open_on_side(
@@ -128,8 +251,7 @@ impl Prev {
         {
             return Task::none();
         }
-        let Some(open) = self.show_split(edge.owner, Some(settings::SplitOrientation::Vertical))
-        else {
+        let Some(open) = self.show_split(edge.owner, Some(edge.orientation)) else {
             return Task::none();
         };
         let Some(ticket) = self.windows[&id].choosing().map(|c| c.ticket) else {
@@ -145,40 +267,33 @@ impl Prev {
 
     pub(in crate::app) fn side_preview(&self, id: window::Id) -> Option<Element<'_, Message>> {
         let win = &self.windows[&id];
-        let (edge, ready) = if let Some(file) = win.file_split {
-            (file, true)
+        let edge = if let Some(hold) = win.file_split {
+            if !hold.visible {
+                return None;
+            }
+            hold.edge
         } else {
             let drag = self.window_drop.as_ref()?;
             let window_drop::Over::Edge(target, edge) = drag.over? else {
                 return None;
             };
-            if id != target || drag.cancelled {
+            if id != target || drag.cancelled || !drag.chosen {
                 return None;
             }
-            (edge, drag.chosen)
+            edge
         };
-        if win.active_tab().id != edge.owner || win.settings_open {
+        if win.active_tab().id != edge.owner || win.settings_open || win.comparison_state.is_some()
+        {
             return None;
         }
-        let (top, area) = self.page_area(id)?;
-        Some(
-            iced::widget::container(edge_preview(edge.side, ready, area))
-                .padding(iced::Padding::default().top(top.max(54.)))
-                .width(Fill)
-                .height(Fill)
-                .into(),
-        )
+        Some(edge_preview(edge))
     }
 }
 
-pub(super) fn edge_preview(side: Pane, ready: bool, area: Size) -> Element<'static, Message> {
+fn edge_preview(edge: Edge) -> Element<'static, Message> {
     use iced::widget::{container, text};
     use ui::reading as bar;
-    let label = if ready {
-        "Release to split"
-    } else {
-        "Hold to split"
-    };
+    let label = "Release to split";
     let hint = container(
         text(label)
             .size(13)
@@ -189,26 +304,33 @@ pub(super) fn edge_preview(side: Pane, ready: bool, area: Size) -> Element<'stat
     )
     .padding([7, 12])
     .style(bar::menu_surface);
+    let mut slot = edge.area;
+    let gap = ui::resize::HANDLE_WIDTH;
+    match edge.orientation {
+        SplitOrientation::Vertical => {
+            slot.width = (slot.width - gap) / 2.;
+            if edge.side == Pane::Second {
+                slot.x += slot.width + gap;
+            }
+        }
+        SplitOrientation::Horizontal => {
+            slot.height = (slot.height - gap) / 2.;
+            if edge.side == Pane::Second {
+                slot.y += slot.height + gap;
+            }
+        }
+    }
     let half = container(hint)
-        .center_x((area.width / 2. - 12.).max(0.))
-        .center_y(Fill)
+        .center_x(slot.width - 16.)
+        .center_y(slot.height - 16.)
         .style(move |t| {
             container::Style::default()
                 .background(bar::selection_fill(t).scale_alpha(0.6))
-                .border(
-                    iced::border::rounded(12)
-                        .width(if ready { 2. } else { 1. })
-                        .color(bar::accent(t)),
-                )
+                .border(iced::border::rounded(12).width(2.).color(bar::accent(t)))
         });
     container(half)
-        .padding(8)
+        .padding(iced::Padding::default().left(slot.x + 8.).top(slot.y + 8.))
         .width(Fill)
         .height(Fill)
-        .align_x(if side == Pane::First {
-            iced::Left
-        } else {
-            iced::Right
-        })
         .into()
 }

@@ -158,7 +158,7 @@ pub struct LaserState {
     clear_seq: u64,
     /// Optional fixed timestamp used only for deterministic screenshot renders.
     frozen_now: Option<Instant>,
-    /// From a press on a scroll bar or split control to its release:
+    /// From a press on a scroll bar or split control to its release (wish #151):
     /// the Laser draws nothing and `veil` shows the arrow, wherever the
     /// pointer goes. Set by the Laser layer as it sees the press.
     bar_hold: std::cell::Cell<Option<Hold>>,
@@ -776,17 +776,17 @@ fn append_contiguous_strip<const K: usize>(
 
     // Windowed minimum curvature radius over +/- 2 neighboring samples.
     let mut rho = vec![f32::INFINITY; n];
-    for i in 0..n {
+    for (i, radius) in rho.iter_mut().enumerate() {
         let lo = i.saturating_sub(2);
         let hi = (i + 2).min(n - 1);
         let mut r = f32::INFINITY;
         for &cand in &rho_raw[lo..=hi] {
             r = r.min(cand);
         }
-        rho[i] = r;
+        *radius = r;
     }
 
-    // Exact per-side safe offset caps: combine the 0.9 * rho inner-side
+    // Exact per-side safe offset caps: combine Opus's 0.9 * rho inner-side
     // curvature clamp with exact segment non-inversion limits so every sub-quad
     // preserves strictly positive signed area on U-turns, zigzags, and circles.
     let mut pos_limit = vec![f32::INFINITY; n];
@@ -918,8 +918,7 @@ fn append_cusp_cap<const K: usize>(
         color: center_color,
     });
 
-    for ring_idx in 1..total_rings {
-        let (radius, alpha) = rings[ring_idx];
+    for &(radius, alpha) in rings.iter().take(total_rings).skip(1) {
         let packed = color::pack(rgb.scale_alpha(alpha));
         for step in 0..=CUSP_CAP_SEGMENTS {
             let theta =
@@ -1120,7 +1119,7 @@ struct LaserOverlayState {
     seen_clear_seq: u64,
 }
 
-/// What a press on a scroll bar's strip took hold of.
+/// What a press on a scroll bar's strip took hold of (wish #151).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Hold {
     /// A split divider, header or badge owns the gesture through release.
@@ -1245,18 +1244,20 @@ struct LaserOverlay<'a> {
     paused: bool,
     #[cfg(target_os = "macos")]
     pinch_zoom: bool,
-    /// Over a scroll bar the Laser yields to the pointer. The bar owns a press and
-    /// the entire drag that follows.
+    /// Where the scroll bars under the Laser sit in the window. Wish #151,
+    /// The reader: "i cant use the laser point and then scroll using the scroll
+    /// bar". Over a bar the Laser draws nothing and lets the pointer through,
+    /// so the bar grows and the pointer shows; a press on the bar and the
+    /// drag that follows go to the bar.
     bars: Vec<BarZone>,
     split: Option<SplitCanvases<'a>>,
 }
 
 /// One Laser spans both pages. Only the two drawn canvases belong to
-/// it, leaving the divider and secondary close button interactive.
+/// it, leaving the divider and its adjacent scroll tracks interactive.
 struct SplitCanvases<'a> {
     first: &'a std::cell::Cell<Rectangle>,
     second: &'a std::cell::Cell<Rectangle>,
-    badge: Option<&'a std::cell::Cell<Rectangle>>,
 }
 
 impl<'a> From<&'a ui::reading::split::Bounds> for SplitCanvases<'a> {
@@ -1264,7 +1265,6 @@ impl<'a> From<&'a ui::reading::split::Bounds> for SplitCanvases<'a> {
         Self {
             first: &c.first,
             second: &c.second,
-            badge: Some(&c.close),
         }
     }
 }
@@ -1272,8 +1272,7 @@ impl<'a> From<&'a ui::reading::split::Bounds> for SplitCanvases<'a> {
 impl SplitCanvases<'_> {
     fn control(&self, point: Point) -> bool {
         let (a, b) = (self.first.get(), self.second.get());
-        self.badge.is_some_and(|badge| badge.get().contains(point))
-            || (a.width > 0. && b.width > 0. && !a.contains(point) && !b.contains(point))
+        ui::reading::split::divider_zone(a, b).is_some_and(|zone| zone.contains(point))
     }
 }
 
@@ -1514,8 +1513,12 @@ impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
         local.sync(self.state.clear_seq, self.state.tail, self.paused);
         local.sync_motion(self.state.gravity);
         let bounds = layout.bounds();
-        // The scroll bar owns the drag through release, even if a menu or pane
-        // change rebuilds the widget tree. The veil and overlay must agree.
+        // Wish #151: a press on the scroll bar's strip, and everything up to
+        // its release, belong to the bar, not the Laser. The reader, reopening it:
+        // "there is a bug when grabbing the scroll bar with the laser on the
+        // cursor for some reason joins the laser as well".
+        // The veil and overlay must agree even if a menu or a change of
+        // pane rebuilds the widget tree in the middle of a drag.
         if self.paused || matches!(event, Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))) {
             self.state.bar_hold.set(None);
         }
@@ -1570,7 +1573,7 @@ impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
                 }
                 // A press on the bar goes through to it. Farther in on a page
                 // bar's widening zone, a press still reaches the page under
-                // the bar, which with the Laser on is the Laser's:
+                // the bar (wish #136), which with the Laser on is the Laser's:
                 // take it, so it neither selects text nor starts a stroke.
                 // Either way, until it is let go the Laser draws nothing,
                 // even once the pointer has left the bar for the page.
@@ -1800,7 +1803,7 @@ impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
         _renderer: &Renderer,
     ) -> mouse::Interaction {
         // Over a scroll bar too: `veil` shows the pointer there, from
-        // outside the stack.
+        // outside the stack (wish #151).
         // Return `None` so Iced's `Stack` does not levitate the cursor over the
         // scrollable underneath (keeping wheel scrolling and pinch-zoom native).
         // `PageCanvas` (PDF) and `laser::veil` (Markdown, Photo, SVG) hide the
@@ -1816,7 +1819,7 @@ impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
 struct CursorVeil<'a, M> {
     content: Element<'a, M>,
     enabled: bool,
-    /// Scroll bars, over which the pointer shows as an arrow.
+    /// Scroll bars, over which the pointer shows as an arrow (wish #151).
     /// Empty while the Laser is paused.
     bars: Vec<BarZone>,
     /// The Laser, whose press on a bar shows the arrow until it is let go.
@@ -2082,7 +2085,7 @@ fn size_label(size: LaserSize) -> (String, &'static str) {
 }
 
 /// Shared Pen-style Laser Options popover card anchored under the top-bar Laser
-/// button across PDF, Markdown, Photo, and SVG.
+/// button across PDF, Markdown, Photo, and SVG (Wishes #116 & #131).
 pub fn options_card<'a>(state: &'a LaserState) -> Element<'a, Event> {
     let mut dots = Row::new().spacing(4).align_y(Center);
     for (rgb, name) in PRESETS {
@@ -2253,6 +2256,9 @@ impl PdfWindow {
     /// Whether an interactive menu, popover, or sheet is currently covering the
     /// PDF canvas (so Laser must restore the system pointer and step aside).
     pub(in crate::pdf::window) fn laser_paused_by_overlay(&self) -> bool {
+        if self.reading.split_options {
+            return true;
+        }
         #[cfg(target_os = "macos")]
         {
             self.laser.options_open
@@ -2295,13 +2301,11 @@ impl PdfWindow {
             Some(SplitCanvases {
                 first: &self.canvas_bounds,
                 second: &other.canvas_bounds,
-                badge: Some(&self.split_badge_bounds),
             })
         } else {
             self.split_viewer.as_ref().map(|_| SplitCanvases {
                 first: &self.canvas_bounds,
                 second: &self.split_canvas_bounds,
-                badge: Some(&self.split_badge_bounds),
             })
         };
         Element::new(LaserOverlay {
@@ -2314,7 +2318,7 @@ impl PdfWindow {
         }).map(Message::Laser)
     }
 
-    /// The scroll bars the Laser leaves to the pointer: the
+    /// The scroll bars the Laser leaves to the pointer (wish #151): the
     /// page's, and the split pane's while it is open. None in a slideshow,
     /// which has no bar, or while the Laser is off or paused.
     pub(in crate::pdf::window) fn laser_bars(&self, peer: Option<&Self>) -> Vec<BarZone> {
@@ -2325,10 +2329,8 @@ impl PdfWindow {
         {
             return Vec::new();
         }
-        if let Some(other) = peer {
-            bars(&[&self.canvas_bars, &other.canvas_bars])
-        } else if self.split_viewer.is_some() {
-            bars(&[&self.canvas_bars, &self.split_bars])
+        if peer.is_some() || self.active_split().is_some() {
+            Vec::new()
         } else {
             bars(&[&self.canvas_bars])
         }
@@ -2354,7 +2356,7 @@ mod tests {
             "{label}: indices must be a multiple of 3"
         );
         let mut ref_sign = 0.0_f32;
-        for (tri_idx, tri) in buffers.indices.chunks_exact(3).enumerate() {
+        for (tri_idx, tri) in buffers.indices.as_chunks::<3>().0.iter().enumerate() {
             let a = buffers.vertices[tri[0] as usize].position;
             let b = buffers.vertices[tri[1] as usize].position;
             let c = buffers.vertices[tri[2] as usize].position;
@@ -2401,7 +2403,7 @@ mod tests {
         let xs: Vec<_> = mesh.vertices.iter().map(|v| v.position[0]).collect();
         assert!(xs.iter().any(|&x| x <= 60.) && xs.iter().any(|&x| x >= 260.));
         assert!(xs.iter().all(|&x| x <= 60. || x >= 260.));
-        for tri in mesh.indices.chunks_exact(3) {
+        for tri in mesh.indices.as_chunks::<3>().0 {
             assert!(tri.iter().all(|&i| xs[i as usize] <= 60.)
                 || tri.iter().all(|&i| xs[i as usize] >= 260.));
         }

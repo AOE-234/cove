@@ -431,8 +431,17 @@ pub fn drag_folder() -> PathBuf {
 /// Writes `bytes` to a file called `name` in a fresh folder, for drops
 /// that want a file. Keep it while Finder may still be copying it.
 pub fn temp_file(name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
-    let base = drag_folder();
-    std::fs::create_dir_all(&base)?;
+    temp_file_in(&drag_folder(), name, bytes)
+}
+
+// A PDF worker can still be creating a thumbnail drag as Quit cleans the
+// process-wide folder. Never remove a directory from under the writer.
+static DRAG_FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[allow(clippy::disallowed_methods)] // Temporary drag payload, owned by this process.
+fn temp_file_in(base: &Path, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    let _guard = DRAG_FILES.lock().unwrap_or_else(|e| e.into_inner());
+    std::fs::create_dir_all(base)?;
     let folder = tempfile::tempdir_in(base)?;
     let path = folder.path().join(sanitize(name));
     std::fs::write(&path, bytes)?;
@@ -442,7 +451,13 @@ pub fn temp_file(name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
 
 /// Removes the folder of drag files, for when prev quits.
 pub fn clean_up() {
-    let _ = std::fs::remove_dir_all(drag_folder());
+    clean_up_folder(&drag_folder());
+}
+
+#[allow(clippy::disallowed_methods)] // Only this process's drag cache.
+fn clean_up_folder(path: &Path) {
+    let _guard = DRAG_FILES.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = std::fs::remove_dir_all(path);
 }
 
 fn sanitize(name: &str) -> String {
@@ -506,6 +521,27 @@ pub fn file_data(path: &Path) -> Vec<(String, Vec<u8>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn another_closing_reader_cannot_interrupt_a_thumbnail_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("isolated-drag");
+        let together = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                together.wait();
+                for _ in 0..256 {
+                    clean_up_folder(&base);
+                    std::thread::yield_now();
+                }
+            });
+            together.wait();
+            for _ in 0..64 {
+                temp_file_in(&base, "Pages.pdf", b"temporary drag bytes")
+                    .expect("the requested drag file must finish writing");
+            }
+        });
+    }
 
     #[test]
     fn drag_files_keep_safe_names_and_do_not_replace_another_drag() {

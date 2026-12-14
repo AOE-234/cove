@@ -461,3 +461,78 @@ fn revising_an_exported_photo_grade_cancels_system_quit_and_exports_the_revision
     });
     assert_eq!(d.prev.system_quit_replies, [false, false, true]);
 }
+
+#[test]
+fn first_typed_photo_grade_reaches_export_close_export_and_print() {
+    use iced::widget::text_editor;
+    use image_window::Message as Image;
+    use prev_pdf::geometry::Point;
+    for note in [false, true] {
+        for action in ["export", "close", "bar", "print"] {
+            let (dir, photo) = png_in_folder(500, 400);
+            let original = ::image::open(&photo).unwrap().to_rgba8();
+            let mut d = Driver::new();
+            let id = d.open(&photo);
+            let doc = d.prev.doc(id);
+            let send = |m| Message::Image(doc, m);
+            d.send(send(Image::ToggleMarkup));
+            wait_for(&mut d, "photo markup", |d| {
+                d.images(id).unwrap().markup_ready_shown()
+            });
+            let edit = |m| send(Image::Markup(0, pdf_window::Message::Edit(m)));
+            d.send(edit(EditMessage::CreateContextText {
+                page: 0,
+                point: Point::new(150., 150.),
+                note,
+            }));
+            d.send(edit(EditMessage::TextAction(text_editor::Action::Edit(
+                text_editor::Edit::Paste(std::sync::Arc::new("95/100".into())),
+            ))));
+            let viewer = d.images(id).unwrap().agent_markup().unwrap().1.unwrap();
+            assert_eq!(viewer.edit.text.as_ref().unwrap().content.text(), "95/100");
+            assert!(
+                viewer
+                    .markup
+                    .values()
+                    .all(|page| page.annotations.is_empty())
+            );
+            if action == "print" {
+                // Queue the real commit without polling the native print dialog.
+                let images = d.prev.images_mut(doc).unwrap();
+                drop(images.update(Image::Print));
+                let viewer = images.agent_markup().unwrap().1.unwrap();
+                assert!(viewer.edit.text.is_none());
+                let (page, _) = images.printed_page().unwrap();
+                let printed = block_on(page).unwrap();
+                assert_ne!(
+                    printed.picture.pixels.as_slice(),
+                    original.as_raw().as_slice()
+                );
+                continue;
+            }
+            match action {
+                "close" => {
+                    d.send(Message::CloseRequested(id));
+                    d.send(send(Image::Close(image_window::CloseChoice::Export)));
+                }
+                "bar" => {
+                    d.send(send(Image::ToggleMarkup));
+                    assert!(d.images(id).unwrap().agent_markup().is_some());
+                    assert!(!d.prev.images_mut(doc).unwrap().request_close());
+                    d.send(send(Image::Close(image_window::CloseChoice::Export)));
+                }
+                _ => d.send(send(Image::Export)),
+            }
+            let out = dir.path().join("marked.png");
+            d.send(send(Image::ExportFormat("png")));
+            d.send(send(Image::ExportTarget(Ok(Some((out.clone(), vec![]))))));
+            wait_for(&mut d, "marked PNG", |_| out.is_file());
+            let result = ::image::open(out).unwrap().to_rgba8();
+            assert!(
+                result != original,
+                "{action} lost the first mark (note={note})"
+            );
+            assert!(::image::open(photo).unwrap().to_rgba8() == original);
+        }
+    }
+}

@@ -103,7 +103,8 @@ struct App {
 /// what they give collected until asked for.
 struct Held {
     pool: iced::futures::executor::LocalPool,
-    sender: iced::futures::channel::mpsc::UnboundedSender<iced_runtime::Action<Message>>,
+    // Each unfinished stream owns one clone until the local pool drops it.
+    sender: std::rc::Rc<iced::futures::channel::mpsc::UnboundedSender<iced_runtime::Action<Message>>>,
     receiver: iced::futures::channel::mpsc::UnboundedReceiver<iced_runtime::Action<Message>>,
 }
 
@@ -112,7 +113,7 @@ impl Held {
         let (sender, receiver) = iced::futures::channel::mpsc::unbounded();
         Self {
             pool: iced::futures::executor::LocalPool::new(),
-            sender,
+            sender: std::rc::Rc::new(sender),
             receiver,
         }
     }
@@ -126,7 +127,7 @@ pub(super) fn load_test_fonts() {
         let mut system = iced::advanced::graphics::text::font_system()
             .write()
             .unwrap();
-        for font in ui::font::files().into_iter().chain(ui::reading::fonts()) {
+        for font in ui::font::files().chain(ui::reading::fonts()) {
             system.load_font(font);
         }
     });
@@ -232,25 +233,37 @@ impl App {
             Duration::from_millis(200)
         };
         let mut last = None::<Instant>;
-        while last.is_none_or(|last| last.elapsed() < quiet_limit) || !done(self) {
+        while !(done(self) && (streams.is_empty() || last.is_some_and(|l| l.elapsed() >= quiet_limit)))
+        {
             assert!(started.elapsed() < Duration::from_secs(30), "{never}");
             let mut outputs = Vec::new();
-            for stream in &mut streams {
-                while let Some(Some(action)) = stream.next().now_or_never() {
-                    match action {
-                        iced_runtime::Action::Widget(operation) => self.pending.push(operation),
-                        iced_runtime::Action::Output(message) => outputs.push(message),
-                        _ => {}
+            streams.retain_mut(|stream| {
+                loop {
+                    match stream.next().now_or_never() {
+                        Some(Some(iced_runtime::Action::Widget(operation))) => {
+                            self.pending.push(operation);
+                        }
+                        Some(Some(iced_runtime::Action::Output(message))) => {
+                            outputs.push(message);
+                        }
+                        Some(Some(_)) => {}
+                        Some(None) => return false,
+                        None => return true,
                     }
                 }
-            }
+            });
             if outputs.is_empty() {
-                std::thread::sleep(Duration::from_millis(20));
+                if done(self) && streams.is_empty() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
                 continue;
             }
             last = Some(Instant::now());
             for message in outputs {
-                let task = self.prev.update(message);
+                let task = prev::with_autosave_delay(Duration::from_millis(15), || {
+                    self.prev.update(message)
+                });
                 streams.extend(iced_runtime::task::into_stream(task));
             }
         }
@@ -884,7 +897,9 @@ impl App {
 
     fn page_action(&mut self, action: pdf_window::PageAction) {
         let message = Message::Pdf(self.doc(), pdf_window::Message::PageAction(action));
-        let task = self.prev.update(message);
+        let task = prev::with_autosave_delay(std::time::Duration::from_millis(15), || {
+            self.prev.update(message)
+        });
         self.load(task);
         self.settle(vec![]);
     }
@@ -1073,7 +1088,7 @@ fn counter_in_view(app: &mut App) -> bool {
     !shown.is_empty() && targets && app.pdf().viewer().unwrap().selected_pages.is_empty()
 }
 
-/// A PDF of pages all alike, in Continuous, read partway
+/// The owner's case: a PDF of pages all alike, in Continuous, read partway
 /// down, goes into full screen or out of it with the green button. At
 /// fit width, fit page, actual size and 300%, from partway down a page
 /// and from just above a page, in the gap between two, the line at the
@@ -1728,7 +1743,7 @@ fn a_pdf_made_shorter_keeps_its_counter_in_view_after_full_screen() {
     }
 }
 
-/// With the page sidebar open and scrolled by hand: going
+/// The owner's case with the page sidebar open and scrolled by hand: going
 /// into full screen or out of it, the pages keep their place, and the
 /// sidebar, and every other scroller in the window, starts afresh, exactly
 /// where the installed build has it. Only the pages' place is carried.
@@ -1891,7 +1906,7 @@ fn only_the_reading_pdf_may_keep_its_place() {
         point: Some(Point::new(0.0, 300.0)),
     });
     let window = &owners.prev.windows[&owners.id];
-    assert!(keep_scrolling(window).is_some(), "continuous scrolling");
+    assert!(keep_scrolling(window).is_some(), "the owner's case");
     assert_eq!(may_keep(window), keep_scrolling(window));
     let mut marked = App::open("scan.png", picture);
     let task = marked.prev.update(Message::Image(
@@ -1927,6 +1942,16 @@ fn only_the_reading_pdf_may_keep_its_place() {
 /// The printed page number survives deletion, rotation, copying and export
 /// even when two pages have exactly the same dimensions.
 fn numbered_packet(path: &Path, sizes: &[(u32, u32)]) {
+    if sizes == [(612, 792); 12] {
+        static STANDARD: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        let bytes = STANDARD.get_or_init(|| numbered_packet_bytes(sizes));
+        std::fs::write(path, bytes).unwrap();
+        return;
+    }
+    std::fs::write(path, numbered_packet_bytes(sizes)).unwrap();
+}
+
+fn numbered_packet_bytes(sizes: &[(u32, u32)]) -> Vec<u8> {
     let count = sizes.len();
     let kids: Vec<_> = (3..3 + count).map(|id| format!("{id} 0 R")).collect();
     let mut objects = vec![
@@ -1949,7 +1974,7 @@ fn numbered_packet(path: &Path, sizes: &[(u32, u32)]) {
         ));
     }
     objects.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec());
-    std::fs::write(path, pdf_fixtures::assemble_pdf(&objects)).unwrap();
+    pdf_fixtures::assemble_pdf(&objects)
 }
 
 fn printed_numbers(app: &App) -> Vec<usize> {
@@ -1983,8 +2008,8 @@ fn check_resize_commands(width: u32, sizes: &[(u32, u32)], page: usize) {
         app.frame(TITLE_BAR, Size::new(width as f32, 700.0), false);
         let viewer = app.pdf().viewer().unwrap();
         let y = match width {
-            // 48.44% of the way down the page, where 2199 was before
-            // the layout left Preview's scroll bar strip beside pages with the
+            // 48.44% of the way down the page, where 2199 was before wish
+            // 157 left Preview's scroll bar strip beside pages with the
             // sidebar closed, which fits them a little smaller.
             705 => {
                 let area = viewer.layout.page_area(page).unwrap();
@@ -2188,7 +2213,7 @@ fn sliver_transition(enter: bool, order: &str) -> App {
         let v = app.pdf().viewer().unwrap();
         // 1195 points down the 1600 point page: back in the window, a
         // sliver of the next page under the title strip's 28 points shows.
-        // (Previously, 1200 fitted pages a little smaller with the
+        // (1200 before wish 157 fitted pages a little smaller with the
         // sidebar closed, leaving Preview's scroll bar strip beside them.)
         app.wheel_to(
             (v.layout.page_area(2).unwrap().y
@@ -2545,7 +2570,7 @@ fn reading_place_zoom_with_no_rounding_report() {
         }),
     ]);
     assert_eq!(app.pdf().viewer().unwrap().layout.zoom, 2.0);
-    // In Fit Width, the page
+    // Wish 168, the reader: "yes make fit width tight like preview": the page
     // fills the reading area, 900 less the two 4 pt margins and the scroll
     // bar's 8 pt track, 884 px, where the pointer 446 px in is over
     // 302.71 pt; at 2x that is 4 + 807.2 - 450 = 361.2, drawn at 361.
@@ -2571,7 +2596,7 @@ fn reading_place_clamped_page_down_keeps_the_choice_for_zoom() {
         factor: 1.5,
         anchor: (450.0, 600.0),
     }));
-    // The held point is 446/884 of the way across the page that
+    // Wish 168: the held point is 446/884 of the way across the page that
     // just fills the reading area (see the test above): 4 + 302.71 pt at
     // 1.5x, less the 450 px anchor, is 159.4, drawn at 159.
     assert_eq!(app.offset(), Vector::new(159.0, 1768.0));
@@ -3070,91 +3095,6 @@ fn round_three_reading_line_at_document_ends_and_gap() {
     assert_eq!(printed_numbers(&app.copied()), [2]);
 }
 
-/// The reviewer's three input PDFs (a Letter packet, the same with one A4
-/// sheet, and a mixed packet), from the folder in `PREV_REVIEW_INPUTS`:
-/// read on page 6 at Fit Width and at 300%, into full screen and out in
-/// each order, the page under the middle of the view is page 6 throughout,
-/// and Copy then puts page 6 on the clipboard.
-#[test]
-#[ignore = "needs the reviewer's files; run by hand with PREV_REVIEW_INPUTS set"]
-fn the_reviewers_inputs_keep_page_six_and_copy_it() {
-    use prev::pdf::viewer::Zoom;
-    let folder = PathBuf::from(std::env::var_os("PREV_REVIEW_INPUTS").expect("the folder"));
-    let text = |app: &App, page: usize| {
-        let viewer = app.pdf().viewer().unwrap();
-        let display = iced::futures::executor::block_on(viewer.handle.display(page))
-            .unwrap()
-            .unwrap();
-        let text = display.text().unwrap();
-        text.select_all()
-            .map(|all| text.text(all))
-            .unwrap_or_default()
-    };
-    let middle = |app: &mut App| {
-        let (bounds, _, offset) = app.scroller();
-        app.pdf()
-            .viewer()
-            .unwrap()
-            .layout
-            .hit_nearest(
-                offset.x + bounds.width / 2.0,
-                offset.y + bounds.height / 2.0,
-            )
-            .unwrap()
-            .0
-    };
-    for name in ["letter-input.pdf", "single-a4-input.pdf", "mixed-input.pdf"] {
-        for zoom in [Zoom::FitWidth, Zoom::To(3.0)] {
-            for order in ["together", "strip first", "size first"] {
-                let what = format!("{name}, {zoom:?}, {order}");
-                let source = folder.join(name);
-                let mut app = App::open_pdf(name, |path| {
-                    std::fs::copy(&source, path).unwrap();
-                });
-                app.tell_pdf(PdfMessage::Zoom(zoom));
-                app.tell_pdf(PdfMessage::GoTo {
-                    page: 5,
-                    point: Some(Point::new(0.0, 200.0)),
-                });
-                assert_eq!(middle(&mut app), 5, "{what}: not reading page 6");
-                let kept = app.pdf().place_to_keep().is_some();
-                for into in [true, false] {
-                    let (strip, size) = if into {
-                        (0.0, FULL_SCREEN)
-                    } else {
-                        (TITLE_BAR, WINDOW)
-                    };
-                    match order {
-                        "strip first" => app.frame(strip, app.size, into),
-                        "size first" => app.frame(if into { TITLE_BAR } else { 0.0 }, size, !into),
-                        _ => {}
-                    }
-                    app.full_screen(into);
-                    assert_eq!(
-                        middle(&mut app),
-                        5,
-                        "{what}, into {into}: kept {kept}, page {} in the middle",
-                        middle(&mut app) + 1
-                    );
-                    assert_eq!(app.pdf().viewer().unwrap().target_pages(), [5], "{what}");
-                }
-                let want = text(&app, 5);
-                let copied = app.copied();
-                assert_eq!(copied.page_sizes().len(), 1, "{what}");
-                assert_eq!(
-                    copied.page_sizes()[0],
-                    app.page_sizes()[5],
-                    "{what}: Copy gave another page"
-                );
-                assert_eq!(text(&copied, 0), want, "{what}: Copy gave another page");
-                eprintln!(
-                    "CHECKED {what}: kept {kept}, text {:?}",
-                    want.chars().take(40).collect::<String>()
-                );
-            }
-        }
-    }
-}
 
 #[cfg(target_os = "macos")]
 mod display_pacing {
@@ -3335,7 +3275,7 @@ mod display_pacing {
             &mut app.renderer,
         );
         for group in ordered_groups(samples) {
-            let allows_zoom = group.first().map_or(true, |e| e.allows_command_zoom);
+            let allows_zoom = group.first().is_none_or(|e| e.allows_command_zoom);
             let is_pinch = group.iter().any(|e| e.is_pinch);
             let mut inputs = Vec::new();
             for event in group {

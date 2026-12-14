@@ -1,9 +1,9 @@
-//! A tab dragged out of its window takes its document, with
+//! Wish 144: a tab dragged out of its window takes its document, with
 //! every edit not yet written, to its new window, and Save, Close and
 //! Quit treat it there as they did before. Headless, through the real app
 //! and real document threads; what reaches each file is read back from it.
 use super::*;
-use crate::app::save_tests::{Driver, field_on_disk, fill, form_in_folder};
+use crate::app::save_tests::{Driver, click_field, field_on_disk, fill, form_in_folder};
 use prev::pdf::layout::{Area, Fit};
 use prev::pdf::viewer::editing::EditMessage;
 use prev::pdf::viewer::{PdfMessage, Zoom};
@@ -106,40 +106,6 @@ fn shown(driver: &Driver, path: &Path) -> usize {
             Content::Start(_) => false,
         })
         .count()
-}
-
-/// Presses the form field `name` of the document in front in window `id`,
-/// as a click on it does.
-fn click_field(driver: &mut Driver, id: window::Id, name: &str) {
-    assert!(driver.run_until(LIMIT, |driver| {
-        driver
-            .pdf(id)
-            .and_then(|pdf| pdf.viewer())
-            .filter(|viewer| !viewer.page_change_pending())
-            .and_then(|viewer| viewer.markup.get(&0))
-            .is_some_and(|markup| markup.fields.iter().any(|field| field.name == name))
-    }));
-    let viewer = driver.pdf(id).unwrap().viewer().unwrap();
-    let center = viewer.markup[&0]
-        .fields
-        .iter()
-        .find(|field| field.name == name)
-        .unwrap()
-        .rect
-        .center();
-    let (x, y) = viewer.layout.to_document(0, center).unwrap();
-    let doc = driver.prev.doc(id);
-    for message in [
-        PdfMessage::Press {
-            x,
-            y,
-            clicks: 1,
-            link: None,
-        },
-        PdfMessage::Release { x, y },
-    ] {
-        driver.send(Message::Pdf(doc, pdf_window::Message::Viewer(message)));
-    }
 }
 
 /// A grade typed into a form field and not yet committed goes with the
@@ -556,9 +522,15 @@ fn window_beside(
     (id, doc, corner)
 }
 
-/// A tab stays in place over its own top bar. Over its own page it gets a new
-/// window unless it is the only tab. A drop on a visible tab row goes to that row.
-/// A hidden window never receives a drop.
+/// Round 2 (Astra's panel, finding 1): let go over its own window, the
+/// front window there, a tab never reaches a window behind that point. Over
+/// its own top bar, above its tab row, it stays where it is. Over its own
+/// page it used to stay too; wish 184, the reader, 10 Dec: "What about pulling a
+/// tab out on its own window? And dropping it there can it open a new
+/// window? If not build that". It now gets a window of its own there, as
+/// anywhere else, and still not the window behind; a window's only tab
+/// stays. Let go over the part of that window's tab row that shows, it
+/// goes there.
 #[test]
 fn a_tab_let_go_on_its_own_window_never_reaches_one_behind() {
     let (dir, first, _, mut driver, front, a, b) = two_tabs();
@@ -631,7 +603,9 @@ fn carry(driver: &mut Driver, id: window::Id, doc: DocId, at: Option<iced::Point
     ));
 }
 
-/// In a window with two tabs, a tab pulled down out of the row and over that
+/// Wish 184, the reader, 10 Dec: "What about pulling a tab out on its own window?
+/// And dropping it there can it open a new window? If not build that". In a
+/// window with two tabs, a tab pulled down out of the row and over that
 /// window's page brings up the Open in New Window card there, and only
 /// there: not over its top bar, and not once it is back in its row or
 /// Escape is pressed, which leave both tabs where they were. Let go over
@@ -699,7 +673,7 @@ fn a_tab_let_go_on_its_own_page_opens_in_a_new_window_with_its_edits() {
     assert!(driver.closed.is_empty());
 }
 
-/// A PDF let go over its own window's page shows the same page,
+/// Wish 184: a PDF let go over its own window's page shows the same page,
 /// zoom and point in its new window once its view there is laid out, as
 /// one let go away from every window does.
 #[test]
@@ -766,7 +740,7 @@ fn a_pdf_let_go_on_its_own_page_keeps_its_page_zoom_and_place() {
     assert_eq!((viewer.current, viewer.layout.zoom, viewer.view), before);
 }
 
-/// Over its own window's
+/// Wish 184 keeps what it did not ask to change: over its own window's
 /// page, a tab shows no card and stays in its row in full screen, while its
 /// window shows a menu, and as its window's only tab.
 #[test]
@@ -799,7 +773,7 @@ fn a_tab_over_its_own_page_stays_in_full_screen_under_a_menu_or_alone() {
     stays(&mut driver, b, &[b], "its window's only tab");
 }
 
-/// Round 2: a window showing a choice (the
+/// Round 2 (Astra's panel, finding 2): a window showing a choice (the
 /// recovery choices for a grade that could not be saved) or a menu keeps
 /// it in view: a tab let go on it stays where it was. Once the choice is
 /// answered, the window takes the tab.
@@ -842,7 +816,7 @@ fn a_window_showing_a_choice_or_menu_keeps_it_in_view() {
     assert_eq!(tabs_of(&driver, window), [a]);
 }
 
-/// A tab carried to another place in its row takes it. The tab
+/// Wish 165: a tab carried to another place in its row takes it. The tab
 /// shown stays shown, with a grade still being typed in it; every tab keeps
 /// its own document, and Save writes the grade to that student's file only.
 #[test]
@@ -901,7 +875,7 @@ fn a_reordered_tab_keeps_its_document_and_the_shown_tab() {
     assert_eq!(std::fs::read(&third).unwrap(), third_before);
 }
 
-/// A tab let go away from every tab row gets a window of its
+/// The reader, 9 Dec: a tab let go away from every tab row gets a window of its
 /// own, over another Cove window's page too; over that window's tab row,
 /// it joins the row at the gap opened for it, which follows the pointer
 /// while the tab is carried and closes again once it moves off the row.
@@ -985,7 +959,7 @@ fn a_tab_joins_another_window_only_over_its_row_at_the_gap_opened() {
     );
 }
 
-/// Window > Merge All Windows gathers every Cove window's tabs
+/// Wish 164: Window > Merge All Windows gathers every Cove window's tabs
 /// into the front window, PDFs with PDFs and Markdown with Markdown, and
 /// closes the emptied windows. A grade still being typed in a window that
 /// closes, and an edit not yet written in another, each reach their own
@@ -1059,7 +1033,8 @@ fn merge_all_windows_gathers_every_tab_with_its_edits() {
     assert_eq!(std::fs::read(&first).unwrap(), first_before);
 }
 
-/// Once a tab leaves its row, a picture of its
+/// Wish 170 ("when i drag the tab out of the window i think it should show
+/// what i am dragging"): once a tab leaves its row, a picture of its
 /// window, sized from that window, follows the pointer; over a tab row
 /// that would take the tab it gives way to the tab itself; back in its
 /// own row, or let go, it goes.
@@ -1143,10 +1118,21 @@ fn a_pdf_dropped_at_the_reading_edge_stays_with_its_neighbor_and_its_grade() {
         pdf_window::Message::Edit(EditMessage::FieldInput("Edge 84".into())),
     ));
     let size = driver.prev.windows[&window].size;
+    driver.pdf(window).unwrap().lay_out_canvas(iced::Rectangle {
+        x: 0.,
+        y: 92.,
+        width: size.width,
+        height: size.height - 92.,
+    });
+    driver.prev.settings.edge_split_delay = settings::EdgeSplitDelay::Instant;
     let edge = iced::Point::new(size.width - 22.0, size.height * 0.5);
     carry(&mut driver, window, b, Some(edge));
     driver.send(drag_out(window, b, edge));
     assert_eq!(driver.prev.windows.len(), 1, "edge drop detached the tab");
+    assert_eq!(
+        driver.prev.windows[&window].pair().and_then(|p| p.other(b)),
+        Some(a)
+    );
     assert_eq!(tabs_of(&driver, window), [a, b]);
     assert_eq!(driver.prev.active(window), Some(b));
     assert_eq!(shown(&driver, &second), 1);
@@ -1212,11 +1198,6 @@ fn paired_pdfs_save_each_grade_once_and_ignore_a_stale_activation() {
     assert_eq!(field_on_disk(&first, "name").value, "First 96");
     assert_eq!(field_on_disk(&second, "name").value, "Second 81");
     assert_eq!(tabs_of(&driver, window), [a, b]);
-    if let Some(out) = std::env::var_os("COVE_PAIR_EVIDENCE") {
-        for (src, name) in [(&first, "first.pdf"), (&second, "second.pdf")] {
-            std::fs::copy(src, PathBuf::from(&out).join(name)).unwrap();
-        }
-    }
     driver.send(Message::Perform(window, Action::CloseWindow));
     assert!(driver.run_until(LIMIT, |d| tabs_of(d, window) == [a]));
     assert_eq!(driver.prev.doc(window), a);
@@ -1244,7 +1225,7 @@ fn paired_pdfs_switch_then_immediate_close_keeps_a_live_grade_in_the_original_fi
 }
 
 #[test]
-fn close_empty_split_or_close_owner_keeps_typing_on_its_student() {
+fn wish_224_close_empty_split_or_close_owner_keeps_typing_on_its_student() {
     for exit_first in [false, true] {
         let (_dir, first, second, mut driver, window, a, b) = two_tabs();
         let untouched = std::fs::read(&first).unwrap();
@@ -1280,7 +1261,7 @@ fn close_empty_split_or_close_owner_keeps_typing_on_its_student() {
 }
 
 #[test]
-fn blank_split_export_share_page_and_quit_use_only_the_filled_document() {
+fn wish_224_blank_split_export_share_page_and_quit_use_only_the_filled_document() {
     use prev_pdf::engine::Engine;
     use prev_pdf::mupdf_engine::MupdfEngine;
     for action in ["export", "share", "quit"] {

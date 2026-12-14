@@ -60,11 +60,11 @@ const PICTURE: Id = Id::new("markdown-picture");
 #[derive(Debug, Clone)]
 pub enum Message {
     Reading(crate::ui::reading::controls::Control),
-    Loaded(Result<String, String>),
-    FileLoaded(PathBuf, Result<String, String>),
+    Loaded(LoadResult),
+    FileLoaded(u64, PathBuf, LoadResult),
     FileChanged,
     LinkClicked(String),
-    ImageLoaded(String, Option<Picture>),
+    ImageLoaded(u64, String, Option<Picture>),
     UriOpened(Result<(), String>),
     DismissNotice,
     ZoomIn,
@@ -112,7 +112,7 @@ pub enum Message {
         kind: rich::RichKind,
         code_index: Option<usize>,
     },
-    RichReady(rich::RichKey, rich::RichOutput),
+    RichReady(u64, rich::RichKey, rich::RichOutput),
     ToggleMermaidSource(usize),
     LinkHovered(usize, Option<String>),
     CopyLink(String),
@@ -179,6 +179,8 @@ pub enum Message {
     ToggleAssistant,
     #[cfg(target_os = "macos")]
     OpenReadingAssistant,
+    #[cfg(target_os = "macos")]
+    Ask(crate::ask::Destination, u64),
     /// A message from the app's panel in this window's side, which the
     /// app takes back.
     Side(crate::ui::Outside),
@@ -264,6 +266,10 @@ pub enum Effect {
 }
 
 pub struct MarkdownWindow {
+    file_edits: crate::saving::SharedFile<(String, prev_store::atomic::FileIdentity)>,
+    load_generation: u64,
+    content_revision: u64,
+    paper_theme: RefCell<Option<(iced::Color, Theme)>>,
     path: PathBuf,
     items: Vec<markdown::Item>,
     /// Words and lines in the file, for the inspector.
@@ -295,6 +301,8 @@ pub struct MarkdownWindow {
     full_width: bool,
     /// Whether the app shows its assistant panel beside this window.
     assistant_shown: bool,
+    #[cfg(target_os = "macos")]
+    pub ask_destination: crate::ask::Destination,
     /// Whether the window is full screen, for the toolbar's button.
     fullscreen: bool,
     scroll_id: Id,
@@ -331,7 +339,7 @@ pub struct MarkdownWindow {
     /// drop-down open.
     search_drop_down: Cell<bool>,
     /// Where the page's scroll bar is, and the split pane's, for the Laser
-    /// to leave them to the pointer.
+    /// to leave them to the pointer (wish #151).
     doc_bars: crate::pdf::window::laser::NotedBars,
     split_bars: crate::pdf::window::laser::NotedBars,
     /// Reading-side Notability-style Laser Pointer state (never mutates file).
@@ -347,10 +355,22 @@ impl Drop for MarkdownWindow {
     }
 }
 
-fn read(path: PathBuf) -> oneshot::Receiver<Result<String, String>> {
+type LoadResult = Result<(String, prev_store::atomic::FileIdentity), String>;
+
+fn read_revision(path: &Path) -> std::io::Result<(String, prev_store::atomic::FileIdentity)> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let identity = prev_store::atomic::FileIdentity::from_metadata(&file.metadata()?);
+    let mut text = String::new();
+    file.read_to_string(&mut text)?;
+    identity.require_at(path)?;
+    Ok((text, identity))
+}
+
+fn read(path: PathBuf) -> oneshot::Receiver<LoadResult> {
     let (sender, receiver) = oneshot::channel();
     std::thread::spawn(move || {
-        let _ = sender.send(std::fs::read_to_string(&path).map_err(|error| error.to_string()));
+        let _ = sender.send(read_revision(&path).map_err(|error| error.to_string()));
     });
     receiver
 }
@@ -400,6 +420,41 @@ fn image_urls(items: &[markdown::Item], urls: &mut Vec<String>) {
     }
 }
 
+/// Decodes valid UTF-8 `%XX` escapes in a local Markdown path reference,
+/// leaving literal `%` characters that are not valid hex pairs untouched.
+/// Rejects embedded NUL bytes and invalid UTF-8 sequences.
+fn percent_decode_path(raw: &str) -> Option<String> {
+    let bytes = raw.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_value(bytes[i + 1]), hex_value(bytes[i + 2]))
+        {
+            let byte = (hi << 4) | lo;
+            if byte == 0 {
+                return None;
+            }
+            decoded.push(byte);
+            i += 3;
+            continue;
+        }
+        decoded.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(decoded).ok()
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
 /// Resolves a link or image reference against the document's folder.
 /// Web and other scheme URLs return `None`.
 fn local_target(document: &Path, reference: &str) -> Option<PathBuf> {
@@ -407,14 +462,28 @@ fn local_target(document: &Path, reference: &str) -> Option<PathBuf> {
     if reference.is_empty() {
         return None;
     }
-    if let Some(path) = reference.strip_prefix("file://") {
-        return Some(PathBuf::from(path));
+    if let Some(raw) = reference.strip_prefix("file://") {
+        let decoded = percent_decode_path(raw)?;
+        let raw_path = PathBuf::from(raw);
+        let decoded_path = PathBuf::from(&decoded);
+        return Some(if decoded != raw && raw_path.exists() && !decoded_path.exists() {
+            raw_path
+        } else {
+            decoded_path
+        });
     }
     if reference.contains("://") || reference.starts_with("mailto:") {
         return None;
     }
+    let decoded = percent_decode_path(reference)?;
     let base = document.parent().unwrap_or(Path::new("."));
-    Some(base.join(reference))
+    let raw_path = base.join(reference);
+    let decoded_path = base.join(&decoded);
+    Some(if decoded != reference && raw_path.exists() && !decoded_path.exists() {
+        raw_path
+    } else {
+        decoded_path
+    })
 }
 
 /// A picture in the document and the width it is drawn at, in pixels at
@@ -494,11 +563,15 @@ impl MarkdownWindow {
     pub fn open(path: PathBuf) -> (Self, Task<Message>) {
         let watching = Arc::new(AtomicBool::new(true));
         let window = Self {
+            file_edits: Default::default(),
             path: path.clone(),
             items: Vec::new(),
             counts: (0, 0),
             error: None,
             images: HashMap::new(),
+            load_generation: 0,
+            content_revision: 0,
+            paper_theme: RefCell::new(None),
             images_requested: Default::default(),
             rich: HashMap::new(),
             rich_requested: Default::default(),
@@ -520,6 +593,8 @@ impl MarkdownWindow {
             inspector_width: component::SIDE_SHEET_RESIZE,
             full_width: false,
             assistant_shown: false,
+            #[cfg(target_os = "macos")]
+            ask_destination: Default::default(),
             fullscreen: false,
             scroll_id: Id::unique(),
             search_id: Id::unique(),
@@ -552,8 +627,13 @@ impl MarkdownWindow {
             recent_files: Vec::new(),
             escape_handled: false,
         };
-        let load = Task::perform(read(path.clone()), |result| {
-            Message::Loaded(result.unwrap_or_else(|_| Err(crate::fl!("markdown-reading-stopped"))))
+        let initial = path.clone();
+        let load = Task::perform(read(path.clone()), move |result| {
+            Message::FileLoaded(
+                0,
+                initial,
+                result.unwrap_or_else(|_| Err(crate::fl!("markdown-reading-stopped"))),
+            )
         });
         let changes = Task::run(watch(path, watching), |()| Message::FileChanged);
         (window, Task::batch([load, changes]))
@@ -589,6 +669,12 @@ impl MarkdownWindow {
         self.update(Message::ToggleSplitOrientation(orientation))
     }
 
+    pub fn active_split(&self) -> Option<prev_store::settings::SplitOrientation> {
+        self.reading
+            .comparison
+            .or_else(|| self.split_on().then(|| self.split_orientation()))
+    }
+
     pub fn split_view_active(&self) -> bool {
         self.split_active
     }
@@ -608,7 +694,7 @@ impl MarkdownWindow {
         self.recent_files = recents;
     }
 
-    /// Restores the remembered per-file outline sidebar state.
+    /// Restores the remembered per-file outline sidebar state (Wish #130).
     pub fn restore_outline(&mut self, open: bool) {
         self.chrome.outline = open;
         self.chrome.outline_dirty = false;
@@ -693,6 +779,36 @@ impl MarkdownWindow {
         &self.path
     }
 
+    pub fn share_edits_with(&mut self, owner: &Self) {
+        debug_assert_eq!(prev_store::paths::canonical(&self.path), prev_store::paths::canonical(&owner.path));
+        if owner.has_unsaved_edits() || owner.is_saving() {
+            owner.file_edits.acquire();
+        }
+        self.file_edits = owner.file_edits.another_view();
+    }
+
+    pub fn sync_saved_text(&mut self) -> Option<Task<Message>> {
+        let saved = self.file_edits.update()?;
+        // A read started before this commit can no longer supply the buffer.
+        self.load_generation += 1;
+        Some(self.update(Message::Loaded(Ok(saved))))
+    }
+
+    fn take_edit_access(&mut self) -> bool {
+        if self.file_edits.acquire() {
+            true
+        } else {
+            self.notice = Some("Save or finish editing this file in the other tab first.".into());
+            false
+        }
+    }
+
+    fn release_if_clean(&self) {
+        if !self.edit.saving && (!self.file_edits.shared() || !self.edit.is_dirty()) {
+            self.file_edits.release();
+        }
+    }
+
     pub fn has_unsaved_edits(&self) -> bool {
         self.edit.is_dirty() && !self.edit.discarded_for_close
     }
@@ -707,7 +823,7 @@ impl MarkdownWindow {
 
     #[cfg(target_os = "macos")]
     pub fn share_status(&self) -> crate::share_macos::ShareStatus {
-        if self.edit.external_change || self.edit.last_save_failed {
+        if self.edit.external_change || self.edit.last_save_failed || self.file_edits.another_writer() {
             return crate::share_macos::ShareStatus {
                 draft: true,
                 ..Default::default()
@@ -721,7 +837,11 @@ impl MarkdownWindow {
                 stale: false,
             };
         }
-        crate::share_macos::ShareStatus::default()
+        crate::share_macos::ShareStatus {
+            stale: self.edit.disk_identity.is_none()
+                || file_signature(&self.path) != self.edit.disk_identity,
+            ..Default::default()
+        }
     }
 
     /// Limit keyboard navigation to the save question in this document.
@@ -890,6 +1010,7 @@ impl MarkdownWindow {
     }
 
     fn switch_file(&mut self, path: PathBuf, place: ReadingPlace) -> Task<Message> {
+        self.file_edits = Default::default();
         self.watching.store(false, Ordering::Relaxed);
         self.watching = Arc::new(AtomicBool::new(true));
         self.path = path.clone();
@@ -917,9 +1038,12 @@ impl MarkdownWindow {
         self.edit.pending_leave = None;
         self.edit.finish_leave_after_save = false;
         self.edit.discarded_for_close = false;
+        self.load_generation += 1;
+        let generation = self.load_generation;
         let expected_path = path.clone();
         let load = Task::perform(read(path.clone()), move |result| {
             Message::FileLoaded(
+                generation,
                 expected_path,
                 result.unwrap_or_else(|_| Err(crate::fl!("markdown-reading-stopped"))),
             )
@@ -999,6 +1123,7 @@ impl MarkdownWindow {
 
     fn sync_preview_from_buffer(&mut self) -> Task<Message> {
         let text = self.edit.current_text();
+        self.content_revision += 1;
         self.items = markdown::parse(&inline_math::prepare(&text)).collect();
         self.blocks.resize_with(self.items.len(), Id::unique);
         self.source = text;
@@ -1011,7 +1136,7 @@ impl MarkdownWindow {
     }
 
     fn start_save(&mut self) -> Task<Message> {
-        if self.edit.saving {
+        if self.edit.saving || !self.take_edit_access() {
             return Task::none();
         }
         let text = self.edit.current_text();
@@ -1093,6 +1218,9 @@ impl MarkdownWindow {
         // then queue the opposite theme so Light/Dark switches have zero flicker.
         rich::collect_keys(&self.items, dark, self.font_size, &mut keys);
         rich::collect_keys(&self.items, !dark, self.font_size, &mut keys);
+        let wanted: std::collections::HashSet<_> = keys.iter().collect();
+        self.rich.retain(|k, _| wanted.contains(k));
+        self.rich_requested.retain(|k| wanted.contains(k));
         let pending: Vec<rich::RichKey> = keys
             .into_iter()
             .filter(|key| !self.rich.contains_key(key) && self.rich_requested.insert(key.clone()))
@@ -1111,7 +1239,10 @@ impl MarkdownWindow {
                     }
                 }
             });
-        Task::run(receiver, |(key, output)| Message::RichReady(key, output))
+        let generation = self.load_generation;
+        Task::run(receiver, move |(key, output)| {
+            Message::RichReady(generation, key, output)
+        })
     }
 
     /// Synchronously renders any diagrams or display equations not yet cached
@@ -1132,26 +1263,30 @@ impl MarkdownWindow {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             #[cfg(target_os = "macos")]
-            Message::OpenReadingAssistant => Task::none(),
-            Message::FileLoaded(path, result) => {
+            Message::OpenReadingAssistant | Message::Ask(..) => Task::none(),
+            Message::FileLoaded(generation, path, result) => {
+                if generation != self.load_generation {
+                    return Task::none();
+                }
                 if prev_store::paths::canonical(&path) != prev_store::paths::canonical(&self.path) {
                     return Task::none();
                 }
                 self.update(Message::Loaded(result))
             }
-            Message::Loaded(Ok(source)) => {
-                let disk_id = file_signature(&self.path);
+            Message::Loaded(Ok((source, disk_id))) => {
                 let preserve_unsaved = self.edit.is_dirty() && !self.edit.confirm_show_theirs;
                 if preserve_unsaved {
-                    // File changed on disk with unsaved edits: NEVER overwrite buffer!
+                    // File changed on disk while the reader has unsaved edits: NEVER overwrite buffer!
                     self.edit.external_change = true;
                     return Task::none();
                 }
                 let anchor = self.geometry.anchor();
                 let old = anchor.block.and_then(|(index, _)| self.item_key(index));
+                self.content_revision += 1;
                 self.items = markdown::parse(&inline_math::prepare(&source)).collect();
                 self.blocks.resize_with(self.items.len(), Id::unique);
-                self.edit.reset_from_disk(&source, disk_id);
+                self.edit.reset_from_disk(&source, Some(disk_id));
+                self.file_edits.release();
                 self.source = source;
                 self.chrome.selection = None;
                 self.chrome.hovered_link = None;
@@ -1166,6 +1301,8 @@ impl MarkdownWindow {
                 self.rich_requested.clear();
                 let mut urls = Vec::new();
                 image_urls(&self.items, &mut urls);
+                let wanted: std::collections::HashSet<_> = urls.iter().collect();
+                self.images.retain(|k, _| wanted.contains(k));
                 // A reload may change images, so load them all again.
                 self.images_requested.clear();
                 let rich_task = self.request_all_rich();
@@ -1195,6 +1332,11 @@ impl MarkdownWindow {
                 self.source.clear();
                 self.items.clear();
                 self.blocks.clear();
+                self.images.clear();
+                self.images_requested.clear();
+                self.rich.clear();
+                self.rich_requested.clear();
+                self.rich_show_source.clear();
                 self.counts = (0, 0);
                 self.highlights.clear();
                 self.export = None;
@@ -1208,22 +1350,30 @@ impl MarkdownWindow {
                     return Task::none();
                 }
                 if self.edit.is_dirty() {
-                    // Do not touch buffer; show banner under edit strip.
+                    // Do not touch buffer; show banner under edit strip (Opus Spec §4.5).
                     if file_signature(&self.path) != self.edit.disk_identity {
                         self.edit.external_change = true;
                     }
                     return Task::none();
                 }
+                self.load_generation += 1;
+                let generation = self.load_generation;
                 let expected_path = self.path.clone();
                 Task::perform(read(self.path.clone()), move |result| {
                     Message::FileLoaded(
+                        generation,
                         expected_path,
                         result.unwrap_or_else(|_| Err(crate::fl!("markdown-reading-stopped"))),
                     )
                 })
             }
-            Message::RichReady(key, output) => {
-                self.rich.insert(key, output);
+            Message::RichReady(generation, key, output) => {
+                if generation != self.load_generation {
+                    return Task::none();
+                }
+                if self.rich_requested.remove(&key) {
+                    self.rich.insert(key, output);
+                }
                 Task::none()
             }
             Message::ToggleMermaidSource(index) => {
@@ -1233,7 +1383,13 @@ impl MarkdownWindow {
                 }
                 Task::none()
             }
-            Message::ImageLoaded(url, picture) => {
+            Message::ImageLoaded(generation, url, picture) => {
+                if generation != self.load_generation {
+                    return Task::none();
+                }
+                if !self.images_requested.contains(&url) {
+                    return Task::none();
+                }
                 match picture {
                     Some(picture) => {
                         self.images.insert(url, picture);
@@ -1326,11 +1482,15 @@ impl MarkdownWindow {
             }
             Message::ToggleEdit => {
                 self.chrome.context = None;
-                self.chrome.more = false;
                 if self.edit.active {
                     self.edit.active = false;
+                    self.release_if_clean();
                     return self.sync_preview_from_buffer();
                 }
+                if !self.take_edit_access() {
+                    return Task::none();
+                }
+                self.release_if_clean();
                 self.edit.active = true;
                 self.laser.deactivate();
                 self.chrome.pan_mode = false;
@@ -1347,7 +1507,14 @@ impl MarkdownWindow {
             // after the question has appeared, just like a menu shortcut.
             Message::EditAction(_) if self.edit_sheet_id().is_some() => Task::none(),
             Message::EditAction(action) => {
-                if self.edit.perform(action) && self.edit.pane == edit::EditPane::Split {
+                if action.is_edit() && !self.take_edit_access() {
+                    return Task::none();
+                }
+                let changed = self.edit.perform(action);
+                if changed {
+                    self.release_if_clean();
+                }
+                if changed && self.edit.pane == edit::EditPane::Split {
                     return self.sync_preview_from_buffer();
                 }
                 Task::none()
@@ -1366,20 +1533,27 @@ impl MarkdownWindow {
                         identity,
                     } => {
                         // The save went through: a failed save's notice,
-                        // still showing, no longer holds.
+                        // still showing, no longer holds (wish 208).
                         if let Some(failed) = self.edit.save_failed_notice.take()
                             && self.notice.as_ref() == Some(&failed)
                         {
                             self.notice = None;
                         }
+                        if self.file_edits.shared() {
+                            self.file_edits.publish((saved_text.clone(), identity.clone()));
+                        }
                         self.edit.saved_text = saved_text;
                         self.edit.disk_identity = Some(identity);
+                        self.release_if_clean();
                         self.edit.external_change = false;
                         self.edit.last_save_failed = false;
                         self.edit.conflict_sheet = false;
                         self.edit.confirm_show_theirs = false;
                         let preview = self.sync_preview_from_buffer();
                         if self.edit.finish_leave_after_save {
+                            if self.edit.is_dirty() {
+                                return Task::batch([preview, self.start_save()]);
+                            }
                             self.edit.finish_leave_after_save = false;
                             if let Some(leave) = self.edit.pending_leave.take() {
                                 let next = self.perform_pending_leave(leave);
@@ -1479,9 +1653,12 @@ impl MarkdownWindow {
                 self.edit.confirm_show_theirs = true;
                 self.edit.conflict_sheet = false;
                 self.edit.external_change = false;
+                self.load_generation += 1;
+                let generation = self.load_generation;
                 let expected_path = self.path.clone();
                 Task::perform(read(self.path.clone()), move |result| {
                     Message::FileLoaded(
+                        generation,
                         expected_path,
                         result.unwrap_or_else(|_| Err(crate::fl!("markdown-reading-stopped"))),
                     )
@@ -1512,6 +1689,8 @@ impl MarkdownWindow {
                         self.edit.finish_leave_after_save = false;
                         if matches!(pending, edit::PendingLeave::Close) {
                             self.edit.discarded_for_close = true;
+                            self.edit.last_save_failed = false;
+                            self.edit.external_change = false;
                         }
                         self.perform_pending_leave(pending)
                     }
@@ -1653,7 +1832,6 @@ impl MarkdownWindow {
             ),
             Message::Reveal(None) => Task::none(),
             Message::ToggleInspector => {
-                self.chrome.more = false;
                 self.inspector = !self.inspector;
                 Task::none()
             }
@@ -1776,7 +1954,6 @@ impl MarkdownWindow {
                 Task::none()
             }
             Message::ToggleSplitView => {
-                self.chrome.more = false;
                 self.chrome.context = None;
                 if self.edit.active {
                     let next = if self.edit.pane == edit::EditPane::Split {
@@ -1796,7 +1973,6 @@ impl MarkdownWindow {
                 Task::none()
             }
             Message::ToggleSplitOrientation(orientation) => {
-                self.chrome.more = false;
                 self.chrome.context = None;
                 self.split_orientation = orientation;
                 if self.edit.active {
@@ -1834,7 +2010,6 @@ impl MarkdownWindow {
                 Task::none()
             }
             Message::Laser(event) => {
-                self.chrome.more = false;
                 self.open_menu.close();
                 self.chrome.context = None;
                 if self.edit.active
@@ -1903,7 +2078,7 @@ impl MarkdownWindow {
     }
 
     /// How far down the page is scrolled, for its tab to be shown at the
-    /// same place in another window.
+    /// same place in another window (wish 144).
     pub fn scroll_place(&self) -> f32 {
         self.geometry.y
     }
@@ -1922,6 +2097,10 @@ impl MarkdownWindow {
     /// Scrolls back to `y`, once the page is in another window.
     pub fn return_to(&self, y: f32) -> Task<Message> {
         self.to_y(y)
+    }
+
+    pub fn overflow_shown(&self) -> bool {
+        self.chrome.more
     }
 
     pub fn dismiss_overflow(&mut self) {
@@ -1993,7 +2172,11 @@ impl MarkdownWindow {
                 self.update(Message::SaveEdit)
             }
             Action::Undo if self.edit.active && self.edit.can_undo() => {
+                if !self.take_edit_access() {
+                    return Some(Task::none());
+                }
                 self.edit.undo();
+                self.release_if_clean();
                 if self.edit.pane == edit::EditPane::Split {
                     self.sync_preview_from_buffer()
                 } else {
@@ -2001,7 +2184,11 @@ impl MarkdownWindow {
                 }
             }
             Action::Redo if self.edit.active && self.edit.can_redo() => {
+                if !self.take_edit_access() {
+                    return Some(Task::none());
+                }
                 self.edit.redo();
+                self.release_if_clean();
                 if self.edit.pane == edit::EditPane::Split {
                     self.sync_preview_from_buffer()
                 } else {
@@ -2016,7 +2203,7 @@ impl MarkdownWindow {
             Action::Tips => self.update(Message::Tips(true)),
             Action::ToggleSplitView => self.update(Message::ToggleSplitView),
             Action::Paper(mode) => self.update(Message::Paper(mode)),
-            Action::LinkScrolling => self.update(Message::LinkScrolling),
+            Action::LinkScrolling if self.split_active => self.update(Message::LinkScrolling),
             Action::Pointer(hand) => self.update(Message::SetPanMode(hand)),
             Action::ReadingWidth(full) if full != self.full_width => {
                 self.update(Message::ToggleFullWidth)
@@ -2027,6 +2214,10 @@ impl MarkdownWindow {
             Action::Export => self.update(Message::Export),
             Action::Print => self.update(Message::Print),
             // Frontmost popovers/sheets dismiss one step per Escape press.
+            Action::Escape if self.reading.split_options => {
+                self.reading.split_options = false;
+                Task::none()
+            }
             Action::Escape if self.laser.options_open => self.update(Message::Laser(
                 crate::pdf::window::laser::Event::CloseOptions,
             )),
@@ -2070,8 +2261,9 @@ impl MarkdownWindow {
         std::thread::spawn(move || {
             let _ = sender.send(load_image(path));
         });
+        let generation = self.load_generation;
         Task::perform(receiver, move |picture| {
-            Message::ImageLoaded(url, picture.ok().flatten())
+            Message::ImageLoaded(generation, url, picture.ok().flatten())
         })
     }
 
@@ -2082,8 +2274,17 @@ impl MarkdownWindow {
     /// True while a modal sheet, export dialog, or popover owns pointer input
     /// and the top bar must not initiate window moves.
     pub fn blocks_title_bar_drag(&self) -> bool {
+        self.blocks_split_command(false)
+    }
+
+    /// A choice in the open Split View group may adjust its own panes.
+    /// Every other sheet, prompt and menu still blocks the change.
+    pub fn blocks_split_command(&self, from_split: bool) -> bool {
+        if self.reading.split_options && !from_split {
+            return true;
+        }
         self.laser.options_open
-            || self.chrome.more
+            || (self.chrome.more && !(from_split && self.reading.open_panel() == Some(crate::ui::reading::controls::Panel::Split)))
             || self.chrome.name.is_some()
             || self.chrome.context.is_some()
             || self.chrome.history_menu.is_some()
@@ -2114,7 +2315,7 @@ impl MarkdownWindow {
         width: f32,
         companion: Option<ui::reading::split::Companion<'a>>,
     ) -> Element<'a, Message> {
-        let overlay_open = self.laser.options_open
+        let overlay_open = self.reading.split_options || self.laser.options_open
             || self.chrome.more
             || self.chrome.name.is_some()
             || self.chrome.context.is_some()
@@ -2143,9 +2344,8 @@ impl MarkdownWindow {
         // The alternate paper is scoped to the reading panes. Keep chrome,
         // the source editor, exported pictures and print on the app theme.
         *self.theme.borrow_mut() = Some(theme.clone());
-        let paper_theme = (self.paper != crate::pdf::PaperMode::Original).then(|| {
-            ui::scheme::theme("Reading".into(), ui::Scheme::of(theme).primary, true, true)
-        });
+        let paper_theme =
+            (self.paper != crate::pdf::PaperMode::Original).then(|| self.paper_theme(theme));
         let page_theme = paper_theme.as_ref().unwrap_or(theme);
         let reading_body: Element<'_, Message> = match &self.error {
             Some(error) => container(component::empty_state(
@@ -2170,18 +2370,22 @@ impl MarkdownWindow {
                         (width, width)
                     };
                 let split_pane = self.split_controls.view(
-                    self.document(page_theme, primary),
-                    self.split_document(page_theme, secondary),
+                    [
+                        self.document(page_theme, primary),
+                        self.split_document(page_theme, secondary),
+                    ],
                     self.reading.pane,
                     self.split_orientation,
                     self.split_ratio,
                     Message::SplitResized,
-                    Message::ToggleSplitView,
+                    None,
                 );
-                ui::probe::probe(split_pane, &self.split_viewport_bounds).into()
+                ui::probe::probe(split_pane, &self.split_viewport_bounds)
             }
             None => self.document(page_theme, companion.as_ref().map_or(body_width, |c| c.primary_width(body_width))),
         };
+        #[cfg(target_os = "macos")]
+        let reading_body = ui::probe::probe(reading_body, &self.split_viewport_bounds);
         #[cfg(target_os = "macos")]
         let reading_body: Element<'_, Message> = ui::bound::Bound::new((), reading_body)
             .observe(move |event, cursor, bounds| {
@@ -2202,7 +2406,7 @@ impl MarkdownWindow {
             Some(theme) => iced::widget::themer(Some(theme), reading_body).into(),
             None => reading_body,
         };
-        let laser_paused = self.laser.options_open
+        let laser_paused = self.reading.split_options || self.laser.options_open
             || self.chrome.more
             || self.chrome.name.is_some()
             || self.chrome.context.is_some()
@@ -2210,8 +2414,8 @@ impl MarkdownWindow {
             || self.chrome.tips
             || self.export_open();
         let reading_body: Element<'_, Message> = if self.laser.active && !self.edit.active {
-            let bars = if self.split_active {
-                crate::pdf::window::laser::bars(&[&self.doc_bars, &self.split_bars])
+            let bars = if self.active_split().is_some() {
+                Vec::new()
             } else {
                 crate::pdf::window::laser::bars(&[&self.doc_bars])
             };
@@ -2240,10 +2444,9 @@ impl MarkdownWindow {
         } else {
             reading_body
         };
-        let reading_body = iced::widget::stack![reading_body, self.reading.badge(Message::Reading)];
         let reading_body = match companion {
-            Some(c) => c.view(reading_body.into(), Message::Side),
-            None => reading_body.into(),
+            Some(c) => c.view(reading_body, Message::Side),
+            None => reading_body,
         };
         let body = self.with_outline(reading_body, body_width);
         let bar = self.toolbar(width, strip.is_some());
@@ -2689,10 +2892,47 @@ impl MarkdownWindow {
                     .zip(&self.blocks)
                     .enumerate()
                     .map(|(i, (item, id))| {
-                        container(markdown::item(&viewer, preferences, item, i))
-                            .id(id.clone())
-                            .width(Fill)
+                        let block = if query.is_empty()
+                            && let markdown::Item::Paragraph(text) = item
+                        {
+                            // Reserve the same selection index on cache hits and misses.
+                            // Search counts matches while building, so live queries bypass the cache.
+                            let index = viewer.next_text_block();
+                            let key = (
+                                id,
+                                self.content_revision,
+                                index,
+                                width.to_bits(),
+                                self.font_size,
+                                self.paper,
+                                [
+                                    viewer.foreground.into_rgba8(),
+                                    viewer.selection_fill.into_rgba8(),
+                                    theme.palette().primary.into_rgba8(),
+                                    code_fill(theme).into_rgba8(),
+                                    chrome_style::link(theme).into_rgba8(),
+                                ],
+                                viewer
+                                    .selected
+                                    .filter(|s| s.block == index)
+                                    .map(|s| s.range.clone()),
+                                viewer.hovered_link.filter(|(at, _)| *at == index),
+                            );
+                            let mut paragraph = viewer.nested();
+                            paragraph.text_index = std::rc::Rc::new(Cell::new(index));
+                            iced::widget::lazy(key, move |_| -> Element<'static, Message> {
+                                paragraph.text_index.set(index);
+                                paragraph.text(
+                                    &text.spans(preferences.style),
+                                    preferences.text_size,
+                                    None,
+                                )
+                            })
                             .into()
+                        } else {
+                            markdown::item(&viewer, preferences, item, i)
+                        };
+                        container(block).id(id.clone()).width(Fill).into()
                     }),
             )
             .spacing(preferences.spacing.0)
@@ -2700,6 +2940,18 @@ impl MarkdownWindow {
         } else {
             markdown::view_with(&self.items, preferences, &viewer)
         }
+    }
+
+    fn paper_theme(&self, theme: &Theme) -> Theme {
+        let seed = ui::Scheme::of(theme).primary;
+        if let Some((known, paper)) = self.paper_theme.borrow().as_ref()
+            && *known == seed
+        {
+            return paper.clone();
+        }
+        let paper = ui::scheme::theme("Reading".into(), seed, true, true);
+        self.paper_theme.replace(Some((seed, paper.clone())));
+        paper
     }
 
     fn page_style(&self, theme: &Theme) -> container::Style {
@@ -2725,7 +2977,8 @@ impl MarkdownWindow {
         let Some((offset, travel)) = self.split_positions[other] else {
             return Task::none();
         };
-        if !self.reading.linked.enabled
+        if viewport.direct_gesture().is_some()
+            || !self.reading.linked.enabled
             || self.reading.locks.vertical
             || extent != old_extent
             || extent <= 0.
@@ -2755,6 +3008,10 @@ impl MarkdownWindow {
         operation::scroll_to(id.clone(), scrollable::AbsoluteOffset { x: 0., y: target })
     }
 
+    pub fn drop_area(&self) -> iced::Rectangle {
+        self.split_viewport_bounds.get()
+    }
+
     pub fn comparison_canvas(&self, theme: &Theme, width: f32) -> Element<'_, Message> {
         if let Some(error) = &self.error {
             return container(text(error.as_str())).center(Fill).into();
@@ -2762,7 +3019,7 @@ impl MarkdownWindow {
         if self.paper == crate::pdf::PaperMode::Original {
             return self.document(theme, width);
         }
-        let paper = ui::scheme::theme("Reading".into(), ui::Scheme::of(theme).primary, true, true);
+        let paper = self.paper_theme(theme);
         let page = self.document(&paper, width);
         iced::widget::themer(Some(paper), page).into()
     }
@@ -2789,13 +3046,13 @@ impl MarkdownWindow {
                 left: side,
             });
         #[cfg(target_os = "macos")]
-        let scroll_view: Element<'_, Message> = crate::pdf::window::reading_scroll::decorate(
-            crate::ui::renew::Carried::new(
+        let scroll_view = crate::ui::renew::Carried::new(
                 self.reading
                     .configure(
                         crate::pdf::window::reading_scroll::page(container(page).center_x(Fill)),
                         Message::Reading,
                     )
+                    .split_page(self.active_split().is_some())
                     .id(self.scroll_id.clone())
                     .initial_offset(scrollable::AbsoluteOffset {
                         x: 0.,
@@ -2804,9 +3061,16 @@ impl MarkdownWindow {
                     .on_scroll(Message::Scrolled)
                     .width(Fill)
                     .height(Fill),
-            ),
-            crate::pdf::window::reading_scroll::Kind::Page,
-        );
+            );
+        #[cfg(target_os = "macos")]
+        let scroll_view: Element<'_, Message> = if self.active_split().is_some() {
+            scroll_view.into()
+        } else {
+            crate::pdf::window::reading_scroll::decorate(
+                scroll_view,
+                crate::pdf::window::reading_scroll::Kind::Page,
+            )
+        };
         #[cfg(not(target_os = "macos"))]
         let scroll_view: Element<'_, Message> = self
             .reading
@@ -2862,13 +3126,14 @@ impl MarkdownWindow {
             left: side,
         });
         #[cfg(target_os = "macos")]
-        let split_scroll: Element<'_, Message> = crate::pdf::window::reading_scroll::decorate(
+        let split_scroll: Element<'_, Message> =
             self.reading
                 .reference()
                 .configure(
                     crate::pdf::window::reading_scroll::page(container(page).center_x(Fill)),
                     Message::Reading,
                 )
+                .split_page(true)
                 .id(self.split_scroll_id.clone())
                 .initial_offset(scrollable::AbsoluteOffset {
                     x: 0.,
@@ -2876,9 +3141,7 @@ impl MarkdownWindow {
                 })
                 .on_scroll(Message::SplitScrolled)
                 .width(Fill)
-                .height(Fill),
-            crate::pdf::window::reading_scroll::Kind::Page,
-        );
+                .height(Fill).into();
         #[cfg(not(target_os = "macos"))]
         let split_scroll: Element<'_, Message> = self
             .reading
@@ -3842,7 +4105,7 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer<'a> {
     }
 }
 
-/// Subtle non-invasive hover tooltip for Markdown links:
+/// Subtle non-invasive hover tooltip for Markdown links (Opus Spec §4.4):
 /// external links (`http://`, `https://`, `mailto:`) show a tiny 9 pt `↗` arrow
 /// in `primary` inside the overlay tooltip (zero text reflow!) + clean domain +
 /// middle-truncated monospace path. Long local names wrap inside the card.
@@ -3965,6 +4228,124 @@ mod tests {
     use iced::keyboard::{Key, Modifiers};
 
     #[test]
+    fn returning_to_the_same_path_rejects_prior_file_image_and_math_jobs() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.md");
+        std::fs::write(&path, "first").unwrap();
+        let (mut window, _) = MarkdownWindow::open(path.clone());
+        let stale = read_revision(&path).unwrap();
+        let _ = window.switch_file(dir.path().join("other.md"), ReadingPlace::Link(None));
+        let _ = window.switch_file(path.clone(), ReadingPlace::Link(None));
+        let _ = window.update(Message::FileLoaded(0, path.clone(), Ok(stale)));
+        let picture = Picture {
+            width: 2.,
+            handle: Handle::from_rgba(2, 1, vec![0; 8]),
+        };
+        let _ = window.update(Message::ImageLoaded(0, "diagram.png".into(), Some(picture)));
+        let _ = window.update(Message::RichReady(
+            0,
+            rich::RichKey::math("x", false, 16),
+            rich::RichOutput::Failed("old".into()),
+        ));
+        assert!(window.source.is_empty() && window.images.is_empty() && window.rich.is_empty());
+        let generation = window.load_generation;
+        let _ = window.update(Message::FileChanged);
+        let _ = window.update(Message::FileLoaded(
+            generation,
+            path.clone(),
+            Ok(read_revision(&path).unwrap()),
+        ));
+        assert!(window.source.is_empty());
+        let _ = window.update(Message::FileLoaded(
+            window.load_generation,
+            path.clone(),
+            Ok(read_revision(&path).unwrap()),
+        ));
+        assert_eq!(window.source, "first");
+    }
+
+    #[test]
+    fn a_load_reply_keeps_the_revision_read_even_after_an_identical_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.md");
+        std::fs::write(&path, "original").unwrap();
+        let (mut window, _) = MarkdownWindow::open(path.clone());
+        let loaded = iced::futures::executor::block_on(read(path.clone()))
+            .unwrap()
+            .unwrap();
+        let expected = loaded.1.clone();
+        prev_store::atomic::write(&path, b"original").unwrap();
+        let _ = window.update(Message::FileLoaded(
+            window.load_generation,
+            path.clone(),
+            Ok(loaded),
+        ));
+        assert_eq!(window.edit.disk_identity.as_ref(), Some(&expected));
+        assert!(matches!(
+            edit::atomic_save_markdown(
+                &path,
+                "changed",
+                window.edit.disk_identity.as_ref(),
+                "original"
+            ),
+            edit::SaveOutcome::ExternalConflict
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn share_checks_disk_before_the_watcher_reports_a_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.md");
+        std::fs::write(&path, "first").unwrap();
+        let (mut window, _) = MarkdownWindow::open(path.clone());
+        let _ = window.update(Message::Loaded(Ok(read_revision(&path).unwrap())));
+        assert!(window.share_status().permits(true));
+        prev_store::atomic::write(&path, b"other student").unwrap();
+        assert!(!window.share_status().permits(true));
+        assert!(window.share_status().stale);
+    }
+
+    #[test]
+    fn leaving_during_a_save_writes_the_latest_buffer_before_following_a_link() {
+        use iced::futures::{StreamExt, executor::block_on};
+        use iced::widget::text_editor::Content;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("first.md");
+        let next = dir.path().join("second.md");
+        std::fs::write(&path, "initial").unwrap();
+        std::fs::write(&next, "next").unwrap();
+        let (mut window, _) = MarkdownWindow::open(path.clone());
+        let _ = window.update(Message::Loaded(Ok(read_revision(&path).unwrap())));
+        window.edit.content = Content::with_text("grade A");
+        let first = window.start_save();
+        window.edit.content = Content::with_text("grade A+");
+        window.edit.pending_leave = Some(edit::PendingLeave::FollowLink {
+            path: next.clone(),
+            section: None,
+        });
+        let _ = window.update(Message::LeaveDecision(LeaveChoice::Save));
+        let reply = |task| {
+            let mut stream = iced_runtime::task::into_stream(task).unwrap();
+            while let Some(action) = block_on(stream.next()) {
+                if let iced_runtime::Action::Output(msg @ Message::SaveFinished(_)) = action {
+                    return msg;
+                }
+            }
+            panic!("missing save response")
+        };
+        let second = window.update(reply(first));
+        assert_eq!(window.path(), path);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "grade A");
+        assert!(window.edit.finish_leave_after_save && window.edit.pending_leave.is_some());
+        let _ = window.update(reply(second));
+        assert_eq!(window.path(), next);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "grade A+");
+        assert_eq!(std::fs::read_to_string(next).unwrap(), "next");
+    }
+
+    #[test]
     fn local_targets_resolve_against_the_document() {
         let document = Path::new("/notes/readme.md");
         assert_eq!(
@@ -3979,9 +4360,36 @@ mod tests {
             local_target(document, "file:///tmp/x.md"),
             Some(PathBuf::from("/tmp/x.md"))
         );
+        assert_eq!(
+            local_target(document, "Linked%20Note.md"),
+            Some(PathBuf::from("/notes/Linked Note.md"))
+        );
+        assert_eq!(
+            local_target(document, "Linked%20Note.md#section"),
+            Some(PathBuf::from("/notes/Linked Note.md"))
+        );
+        assert_eq!(
+            local_target(document, "caf%C3%A9%20notes.md"),
+            Some(PathBuf::from("/notes/café notes.md"))
+        );
+        assert_eq!(
+            local_target(document, "file:///tmp/my%20note.md"),
+            Some(PathBuf::from("/tmp/my note.md"))
+        );
+        assert_eq!(
+            local_target(document, "100%25.md"),
+            Some(PathBuf::from("/notes/100%.md"))
+        );
+        assert_eq!(local_target(document, "bad%00.md"), None);
         assert_eq!(local_target(document, "https://example.org/a.png"), None);
         assert_eq!(local_target(document, "mailto:someone@example.org"), None);
         assert_eq!(local_target(document, "#heading"), None);
+        // Literal fallback when a file is genuinely named with `%20`.
+        let dir = tempfile::tempdir().unwrap();
+        let doc_file = dir.path().join("index.md");
+        let literal = dir.path().join("Raw%20Name.md");
+        std::fs::write(&literal, "literal").unwrap();
+        assert_eq!(local_target(&doc_file, "Raw%20Name.md"), Some(literal));
     }
 
     #[test]
@@ -4009,9 +4417,10 @@ mod tests {
         let path = dir.path().join("links.md");
         std::fs::write(&path, "").unwrap();
         let (mut window, _) = MarkdownWindow::open(path);
-        let _ = window.update(Message::Loaded(Ok(
+        let _ = window.update(Message::Loaded(Ok((
             "[a link to somewhere](https://example.org) and plain text after it\n".into(),
-        )));
+            file_signature(window.path()).unwrap(),
+        ))));
         let mut renderer = picture_renderer().unwrap();
         let theme = Theme::Light;
         let size = Size::new(800.0, 400.0);
@@ -4068,7 +4477,10 @@ mod tests {
         let path = dir.path().join("notes.md");
         std::fs::write(&path, "").unwrap();
         let (mut window, _) = MarkdownWindow::open(path);
-        let _ = window.update(Message::Loaded(Ok("Some notes about insulin.\n".into())));
+        let _ = window.update(Message::Loaded(Ok((
+            "Some notes about insulin.\n".into(),
+            file_signature(window.path()).unwrap(),
+        ))));
         let _ = window.update(Message::SearchChanged("glucose".into()));
         let mut renderer = picture_renderer().unwrap();
         let theme = Theme::Light;
@@ -4121,7 +4533,10 @@ mod tests {
         let path = dir.path().join("notes.md");
         std::fs::write(&path, "").unwrap();
         let (mut window, _) = MarkdownWindow::open(path);
-        let _ = window.update(Message::Loaded(Ok("Alpha here.\n\nAlpha there.\n".into())));
+        let _ = window.update(Message::Loaded(Ok((
+            "Alpha here.\n\nAlpha there.\n".into(),
+            file_signature(window.path()).unwrap(),
+        ))));
         let _ = window.update(Message::SearchChanged("alpha".into()));
         let focus = window.shortcut(Action::Find).unwrap();
         let mut renderer = picture_renderer().unwrap();
@@ -4198,7 +4613,7 @@ mod tests {
                 .join("\n")
         };
 
-        // The 8 currency & env-var guard cases must remain literal text.
+        // Opus's 8 currency & env-var guard cases must remain literal text.
         assert_eq!(plain_text("It costs $5 and $10."), "It costs $5 and $10.");
         assert_eq!(plain_text("Price: $5–$10."), "Price: $5–$10.");
         assert_eq!(
@@ -4233,7 +4648,10 @@ mod tests {
         let source = "# Notes\n\n```mermaid\nflowchart LR\n  Start[Intake] --> Finish[Graded]\n```\n\n$$\n\\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\n$$\n";
         std::fs::write(&path, source).unwrap();
         let (mut window, _) = MarkdownWindow::open(path);
-        let _ = window.update(Message::Loaded(Ok(source.to_owned())));
+        let _ = window.update(Message::Loaded(Ok((
+            source.to_owned(),
+            file_signature(window.path()).unwrap(),
+        ))));
         *window.theme.borrow_mut() = Some(Theme::Light);
 
         // Pre-populate sync render (just like Print / Export does) and verify no errors.

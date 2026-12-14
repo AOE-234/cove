@@ -166,18 +166,6 @@ impl Prev {
         }
     }
 
-    pub(in crate::app) fn close_split_menu(&mut self, doc: DocId) -> Task<Message> {
-        if self.pdf_mut(doc).is_some() {
-            self.with_pdf(doc, |pdf| pdf.update(pdf_window::Message::Overflow(None)))
-        } else if self.markdown_mut(doc).is_some() {
-            self.update_markdown(doc, |md| md.update(markdown::Message::More(false)))
-        } else {
-            self.with_images(doc, |image| {
-                image.update(image_window::Message::CloseOverflow)
-            })
-        }
-    }
-
     // Both orientation commands open this chooser. An explicit second
     // view of the same document keeps its own reader's command path.
     pub(in crate::app) fn show_split(
@@ -193,9 +181,10 @@ impl Prev {
         if win.comparison_state.is_none() && !win.active_tab().can_choose() {
             return None;
         }
-        let close = self.close_split_menu(doc);
-        if self.window_busy(id) {
-            return Some(close);
+        // An orientation choice also creates the empty pane. The same
+        // flyout remains usable while the reader adjusts or closes it.
+        if self.window_busy_for_split(id, true) {
+            return Some(Task::none());
         }
         let peer = self.windows[&id].pair().and_then(|p| p.other(doc));
         let place = self.preserve_view(doc);
@@ -231,7 +220,7 @@ impl Prev {
         if let Some(o) = orientation {
             self.save_and_broadcast_split_orientation(o);
         }
-        Some(Task::batch([close, place, other_place]))
+        Some(Task::batch([place, other_place]))
     }
 
     pub(in crate::app) fn choose(&mut self, ticket: Ticket, choice: Choice) -> Task<Message> {
@@ -246,7 +235,7 @@ impl Prev {
         else {
             return Task::none();
         };
-        if self.quit_in_progress() || self.window_busy(id) {
+        if self.quit_in_progress() || self.window_busy_for_split(id, matches!(choice, Choice::Swap)) {
             if matches!(choice, Choice::Files(_) | Choice::Probed(_)) {
                 c.pending = false;
                 self.windows.get_mut(&id).unwrap().comparison_state =
@@ -475,6 +464,7 @@ impl Prev {
         if let ComparisonState::Choosing(c) = state {
             let ticket = c.ticket;
             return Some(Companion {
+                link: None,
                 body: self.vacancy(id, c).map(ui::Outside::new),
                 first: c.empty_first,
                 ratio: c.ratio,
@@ -537,13 +527,11 @@ impl Prev {
                 .then(|| (send(PaneAction::Activate), true))
             });
         Some(Companion {
-            body: bar::split::secondary(
-                page.into(),
-                send(PaneAction::Done),
-                Some(peer.content.title()),
-                None,
-            )
-            .map(ui::Outside::new),
+            link: pair.scroll.enabled.then_some(bar::split::ScrollLink {
+                scroll: pair.scroll,
+                mode: self.settings.linked_scroll_mode,
+            }),
+            body: Element::from(page).map(ui::Outside::new),
             first,
             ratio: pair.ratio,
             orientation,
@@ -686,7 +674,8 @@ impl Prev {
                 bar::hover(plus, "Choose a document"),
                 text(hint).align_x(Center).size(13).style(|t| text::Style {
                     color: Some(bar::title(t))
-                })
+                }),
+                small_button("Cancel", send(Choice::Close))
             ]
             .align_x(Center)
             .spacing(12)
@@ -699,12 +688,7 @@ impl Prev {
                 iced::Padding::from(8)
             })
             .center(Fill);
-        container(bar::split::secondary(
-            center.into(),
-            send(Choice::Close),
-            None,
-            None,
-        ))
+        container(center)
         .width(Fill)
         .height(Fill)
         .style(move |t| {

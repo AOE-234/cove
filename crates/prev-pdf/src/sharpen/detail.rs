@@ -139,6 +139,7 @@ mod tests {
     #[test]
     fn resolution_depends_on_page_placement_and_has_a_memory_limit() {
         let mut id = ImageId {
+            copy_only: false,
             ordinal: 0,
             size: (640, 320),
             transform: [460.8, 0., 0., 230.4, 0., 0.],

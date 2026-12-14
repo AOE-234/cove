@@ -374,6 +374,66 @@ pub(in crate::sharpen) fn plane<const N: usize>(
 mod tests {
     use super::*;
 
+    // Measure the middle four fine samples under each original pixel.
+    // An off-centre minimum elsewhere in the row cannot pass this test.
+    fn check_peak_gaps(rows: &[[u8; 8]], gaps: &[(usize, usize, usize)]) {
+        let (w, s) = (32, 4);
+        let mut src = vec![[241u8; 3]; w * (rows.len() + 10)];
+        for (y, row) in rows.iter().enumerate() {
+            for (x, &ink) in row.iter().enumerate() {
+                src[(y + 5) * w + x + 12] = [255 - ink; 3];
+            }
+        }
+        for strength in [Strength::Normal, Strength::Strong] {
+            let mut dst = vec![0; src.len() * 3 * s * s];
+            plane::<3>(src.as_flattened(), &mut dst, w, s, strength);
+            for &(y, left, right) in gaps {
+                let light = |x: usize| {
+                    let j = ((y + 5) * s + 1) * w * s + (12 + x) * s + 1;
+                    [j, j + 1, j + w * s, j + w * s + 1]
+                        .map(|k| i32::from(dst[k * 3 + 1]))
+                        .iter()
+                        .sum::<i32>()
+                        / 4
+                };
+                let wall = light(left).max(light(right));
+                let hole = (left + 1..right).map(light).min().unwrap();
+                assert!(
+                    wall < 125 && hole >= wall + 36,
+                    "{strength:?} row {y}: dimmer wall contrast at {wall}, gap {hole}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn narrow_parallel_peaks_keep_one_and_two_sample_gaps() {
+        for (trace, right) in [
+            ([14, 14, 145, 140, 190, 31, 14, 14], 4),
+            ([14, 14, 193, 189, 205, 64, 14, 14], 4),
+            ([14, 14, 180, 132, 135, 183, 14, 14], 5),
+        ] {
+            check_peak_gaps(
+                &[trace; 24],
+                &[(5, 2, right), (12, 2, right), (18, 2, right)],
+            );
+        }
+    }
+
+    #[test]
+    fn hollow_singlet_opens_where_the_two_walls_diverge() {
+        let mut rows = vec![[14, 14, 30, 205, 24, 14, 14, 14]; 14];
+        rows.extend([
+            [14, 14, 86, 127, 130, 22, 14, 14],
+            [14, 14, 105, 92, 134, 32, 14, 14],
+            [14, 14, 118, 68, 126, 60, 14, 14],
+            [14, 14, 128, 45, 68, 137, 38, 14],
+            [14, 48, 139, 28, 14, 84, 134, 45],
+            [108, 140, 82, 14, 14, 14, 85, 138],
+        ]);
+        check_peak_gaps(&rows, &[(15, 2, 4), (16, 2, 4), (17, 2, 5)]);
+    }
+
     // A subpixel diagonal crossing the sensor grid changes phase every
     // column. A uniform bond must not turn into periodic dots.
     #[test]

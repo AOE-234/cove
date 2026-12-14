@@ -88,7 +88,7 @@ struct MupdfDocument {
     /// The password the document was opened with, if it needed one.
     password: Option<String>,
     /// What the last save left out of the file, for the document read
-    /// back from it to carry.
+    /// back from it to carry (wish 181).
     left_out: Option<KeptObjects>,
     /// What an earlier save left out, carried over from the document this
     /// was read back from: put back before an undo that may need it.
@@ -110,9 +110,9 @@ impl MupdfDocument {
         }
     }
 
-    /// Puts back, of what an earlier save left out, what the
+    /// Puts back, of what an earlier save left out (wish 181), what the
     /// objects `roots` lead to, before an undo that brings them back; the
-    /// rest stays left out.
+    /// rest stays left out (wish 182).
     fn bring_back(&mut self, roots: &[i32]) -> Result<()> {
         if let Some(kept) = self.carried.take() {
             let rest = mupdf_pages::bring_back(&mut self.document, &kept, roots);
@@ -282,6 +282,15 @@ impl MupdfDocument {
 }
 
 impl Document for MupdfDocument {
+    fn figure_access(&self) -> (bool, bool) {
+        use mupdf::pdf::Permission;
+        let copy = self.document.permissions().contains(Permission::COPY);
+        let editable = matches!(
+            self.document.trailer().and_then(|t| t.get_dict("Encrypt")),
+            Ok(None)
+        ) && matches!(mupdf_pages::is_signed(&self.document), Ok(false));
+        (copy, editable)
+    }
     fn needs_password(&self) -> bool {
         self.document.needs_password().unwrap_or(false)
     }
@@ -399,7 +408,7 @@ impl Document for MupdfDocument {
             return page_display(&copy, false);
         }
         let bounds = page.bounds().map_err(engine_error)?;
-        let list = page.to_display_list(true).map_err(engine_error)?;
+        let list = crate::sharpen::page_list(&page, bounds)?;
         Ok(Arc::new(MupdfPage::new(list, bounds, false)))
     }
 
@@ -493,14 +502,14 @@ impl Document for MupdfDocument {
         let mut options = mupdf::pdf::PdfWriteOptions::default();
         // A signature covers the file's bytes as signed, so a signed
         // document is appended to, as long as nothing was taken out of it
-        // and it can be.
+        // (wish 179) and it can be.
         let append = !self.rewrite
             && self.document.can_be_saved_incrementally()
             && mupdf_pages::is_signed(&self.document)?;
         if append {
             // Nothing is left out of an appended save, but what an earlier
             // whole save left out is still not in the document: it goes on
-            // to the document read back, for undo.
+            // to the document read back, for undo (wish 182).
             self.left_out = self.carried.clone();
             options.set_incremental(true);
             let mut bytes = Vec::new();
@@ -510,18 +519,21 @@ impl Document for MupdfDocument {
             return Ok(bytes);
         }
         // Whole, from a copy, with only what the document still uses: no
-        // earlier revision with a grade typed over or a note deleted,
-        // and pages no longer in the document cut loose.
-        // Objects keep their numbers (no renumbering above level
+        // earlier revision with a grade typed over or a note deleted
+        // (wish 181), and pages no longer in the document cut loose (wish
+        // 179). Objects keep their numbers (no renumbering above level
         // 1), so the edits that can be undone still name the right ones
         // once Cove carries on from the file written; what is left out
         // stays in memory for undo.
-        self.left_out = mupdf_pages::left_out(&self.document, self.carried.as_ref())?;
+        // An outline or structure tree can still refer to a deleted page.
+        // Reserve its objects after cutting those links, before collection.
+        let copy = mupdf_pages::clean_copy(&self.document, true, self.password.as_deref())?;
+        self.left_out = mupdf_pages::left_out(&copy, self.carried.as_ref())?;
         options
             .set_garbage_level(1)
             .set_compress(true)
             .set_encryption(mupdf::pdf::Encryption::Keep);
-        mupdf_pages::write_clean(&self.document, options, true, self.password.as_deref())
+        mupdf_pages::write(&copy, options)
     }
 
     fn left_out(&mut self) -> Option<KeptObjects> {
@@ -531,7 +543,7 @@ impl Document for MupdfDocument {
     fn carry(&mut self, kept: KeptObjects) -> Result<()> {
         // Only with their numbers held: otherwise a new note could take
         // one, and an undo put back the wrong thing. Without them, an
-        // undo that needs them says it cannot.
+        // undo that needs them says it cannot (wish 182).
         mupdf_pages::reserve(&mut self.document, &kept)?;
         self.carried = Some(kept);
         Ok(())
@@ -545,7 +557,7 @@ impl Document for MupdfDocument {
         let removed = mupdf_pages::remove_page(&mut self.document, page)?;
         // Like redaction: what the page held, its form fields and grades
         // among it, must not survive in an earlier revision of the file
-        // or as objects nothing leads to.
+        // or as objects nothing leads to (wish 179).
         self.rewrite = true;
         Ok(removed)
     }
@@ -646,7 +658,7 @@ fn first_page_display(document: PdfDocument, transparent: bool) -> Result<Arc<dy
 fn page_display(document: &PdfDocument, transparent: bool) -> Result<Arc<dyn PageDisplay>> {
     let page = document.load_page(0).map_err(engine_error)?;
     let bounds = page.bounds().map_err(engine_error)?;
-    let list = page.to_display_list(true).map_err(engine_error)?;
+    let list = crate::sharpen::page_list(&page, bounds)?;
     Ok(Arc::new(MupdfPage::new(list, bounds, transparent)))
 }
 
@@ -718,6 +730,13 @@ fn offset_quad(quad: mupdf::Quad, origin: &mupdf::Rect) -> Quad {
 }
 
 impl PageDisplay for MupdfPage {
+    fn figure_pixels(
+        &self,
+        image: crate::sharpen::ImageId,
+        strength: Option<crate::sharpen::Strength>,
+    ) -> Result<Bitmap> {
+        crate::sharpen::pixels(&self.list, self.bounds, image, strength)
+    }
     fn image_at(&self, point: Point) -> Option<crate::sharpen::ImageId> {
         crate::sharpen::hit(&self.list, self.bounds, point)
     }
@@ -1137,84 +1156,5 @@ BT /F1 10 Tf 320 398 Td (Right box two) Tj ET";
             )
             .unwrap();
         assert_eq!(text.text(&box_sel), "Left box one\nLeft box two");
-    }
-}
-
-/// A check to run by hand on real PDFs: lists, page by page, the letters
-/// Find and selection now leave out as unseen, and why, so a person can
-/// compare them with the pages. Give one file in `COVE_HIDDEN_PDF` or a
-/// file of paths, one per line, in `COVE_HIDDEN_LIST`:
-///
-/// `COVE_HIDDEN_PDF=/path/file.pdf cargo test -p prev-pdf --lib hidden_text_report -- --ignored --nocapture`
-#[cfg(test)]
-mod hidden_text_report {
-    use super::*;
-
-    #[test]
-    #[ignore]
-    fn hidden_text_report() {
-        let paths: Vec<String> = match std::env::var("COVE_HIDDEN_LIST") {
-            Ok(list) => std::fs::read_to_string(list)
-                .unwrap()
-                .lines()
-                .map(String::from)
-                .collect(),
-            Err(_) => {
-                vec![std::env::var("COVE_HIDDEN_PDF").expect("COVE_HIDDEN_PDF or COVE_HIDDEN_LIST")]
-            }
-        };
-        for path in paths {
-            let Ok(document) = PdfDocument::open(path.as_str()) else {
-                println!("cannot open {path}");
-                continue;
-            };
-            let mut pages = 0;
-            for index in 0..document.page_count().unwrap_or(0) {
-                let Ok(page) = document.load_page(index) else {
-                    continue;
-                };
-                let Ok(list) = page.to_display_list(true) else {
-                    continue;
-                };
-                let Ok(text) = list.to_text_page(TextPageFlags::empty()) else {
-                    continue;
-                };
-                let Some(visibility) = Visibility::of(&list, true) else {
-                    continue;
-                };
-                let mut shown = false;
-                for block in text.blocks() {
-                    for line in block.lines() {
-                        let hidden: Vec<_> = line
-                            .chars()
-                            .filter(|ch| visibility.hides(ch.origin(), &ch.quad()))
-                            .collect();
-                        let letters: String = hidden.iter().filter_map(|ch| ch.char()).collect();
-                        if letters.trim().is_empty() {
-                            continue;
-                        }
-                        if !shown {
-                            println!("{path}, page {}:", index + 1);
-                            shown = true;
-                            pages += 1;
-                        }
-                        let why = hidden
-                            .first()
-                            .and_then(|ch| visibility.reason(ch.origin(), &ch.quad()));
-                        let at = line.bounds();
-                        println!(
-                            "   at ({:.0}, {:.0}), {}: {}",
-                            at.x0,
-                            at.y0,
-                            why.unwrap_or("?"),
-                            letters.chars().take(100).collect::<String>()
-                        );
-                    }
-                }
-            }
-            if pages > 0 {
-                println!("{path}: {pages} pages with unseen letters");
-            }
-        }
     }
 }

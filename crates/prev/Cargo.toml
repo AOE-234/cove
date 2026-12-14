@@ -52,7 +52,7 @@ prev-assist.workspace = true
 rmcp = { version = "3", default-features = false, features = ["server", "transport-io"] }
 tokio = { version = "1", features = ["rt", "sync"] }
 schemars = "1"
-base64 = "0.22"
+base64 = "0.23"
 
 
 # The desktop portal and Wayland drag and drop; Windows has its own side
@@ -76,9 +76,8 @@ zbus = { version = "5", default-features = false, features = ["async-io"] }
 # The pasteboard, and later the app delegate and printing.
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
-sha2 = "0.10"
+sha2 = "0.11"
 futures-timer = "3"
-mupdf = { version = "0.8", default-features = false }
 # iced's own winit, for the files Finder opens (patched, see
 # vendor/PATCHES.md).
 winit = { version = "0.30", default-features = false }
@@ -98,6 +97,8 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gd
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_Console", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
+# Reopen saved output independently in native verification tests only.
+mupdf = { version = "0.8", default-features = false }
 iced_winit = { version = "0.14", default-features = false }
 
 # AppKit's startup property must be tested on the process main thread.

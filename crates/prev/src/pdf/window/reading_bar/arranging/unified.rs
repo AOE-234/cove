@@ -26,7 +26,7 @@ impl Fixture {
         let _ = pdf.update(Message::Customize(Customize::Open));
         assert_eq!(
             pdf.customizing.as_ref().unwrap().target,
-            if full {
+            if pdf.wide_full_screen_bar() {
                 TargetBar::FullScreen
             } else {
                 TargetBar::Window
@@ -149,73 +149,107 @@ fn center(row: &[(Item, Rectangle)], item: Item) -> Point {
 
 #[test]
 fn drag_both_ways_reorder_duplicate_and_remove_without_running_commands() {
-    let mut h = Fixture::open(1400., false);
-    let pen = Item::Markup(M::Pen);
-    let g = h.geometry();
-    let original_tool = h.pdf.viewer().unwrap().edit.tool;
-    h.drag(
-        center(&g.strip_tools, pen),
-        center(&g.tools, Item::FitWidth),
-    );
-    assert!(h.pdf.reading_bar.location(pen).is_some());
-    assert!(!h.pdf.markup_layout.items.contains(&M::Pen));
-    let g = h.geometry();
-    h.drag(
-        center(&g.tools, Item::Share),
-        center(&g.strip_tools, Item::Markup(M::Text)),
-    );
-    assert!(!h.pdf.reading_bar.tools().any(|i| i == Item::Share));
-    assert!(h.pdf.markup_layout.items.contains(&Item::Share.on_strip()));
-    let g = h.geometry();
-    h.drag(
-        center(&g.strip_tools, Item::Share),
-        Point::new(20., g.strip_tools[0].1.center_y()),
-    );
-    assert_eq!(h.pdf.markup_layout.items[0], Item::Share.on_strip());
-    let g = h.geometry();
-    h.drag(
-        center(&g.tiles, pen),
-        Point::new(20., g.strip_tools[0].1.center_y()),
-    );
-    assert_eq!(h.pdf.markup_layout.items[0], M::Pen);
-    assert!(h.pdf.reading_bar.location(pen).is_some());
-    let g = h.geometry();
-    h.drag(center(&g.strip_tools, pen), g.tray.center());
-    assert!(!h.pdf.markup_layout.items.contains(&M::Pen));
-    assert!(h.pdf.reading_bar.location(pen).is_some());
-    assert_eq!(h.pdf.viewer().unwrap().edit.tool, original_tool);
-    assert!(!h.pdf.markup_bar);
-    let pen_at = center(&h.geometry().tools, pen);
-    h.done();
-    let messages = h.click(pen_at);
-    assert_eq!(
-        h.pdf.viewer().unwrap().edit.tool,
-        Tool::Draw,
-        "{messages:?}"
-    );
-    assert!(!h.pdf.markup_bar);
-    h.click(pen_at);
-    assert!(h.pdf.main_markup_anchor);
+    for (width, wide) in [(1140., false), (1400., true)] {
+        let mut h = Fixture::open(width, false);
+        assert_eq!(h.pdf.wide_full_screen_bar(), wide);
+        let pen = Item::Markup(M::Pen);
+        let g = h.geometry();
+        let original_tool = h.pdf.viewer().unwrap().edit.tool;
+        h.drag(
+            center(&g.strip_tools, pen),
+            center(&g.tools, Item::FitWidth),
+        );
+        assert!(h.pdf.main_has(
+            if wide {
+                TargetBar::FullScreen
+            } else {
+                TargetBar::Window
+            },
+            pen
+        ));
+        assert!(!h.pdf.markup_layout.items.contains(&M::Pen));
+        let g = h.geometry();
+        h.drag(
+            center(&g.tools, Item::Share),
+            center(&g.strip_tools, Item::Markup(M::Text)),
+        );
+        assert!(!h.pdf.main_has(
+            if wide {
+                TargetBar::FullScreen
+            } else {
+                TargetBar::Window
+            },
+            Item::Share
+        ));
+        assert!(h.pdf.markup_layout.items.contains(&Item::Share.on_strip()));
+        let g = h.geometry();
+        h.drag(
+            center(&g.strip_tools, Item::Share),
+            Point::new(20., g.strip_tools[0].1.center_y()),
+        );
+        assert_eq!(h.pdf.markup_layout.items[0], Item::Share.on_strip());
+        let g = h.geometry();
+        h.drag(
+            center(&g.tiles, pen),
+            Point::new(20., g.strip_tools[0].1.center_y()),
+        );
+        assert_eq!(h.pdf.markup_layout.items[0], M::Pen);
+        assert!(h.pdf.main_has(
+            if wide {
+                TargetBar::FullScreen
+            } else {
+                TargetBar::Window
+            },
+            pen
+        ));
+        let g = h.geometry();
+        h.drag(center(&g.strip_tools, pen), g.tray.center());
+        assert!(!h.pdf.markup_layout.items.contains(&M::Pen));
+        assert!(h.pdf.main_has(
+            if wide {
+                TargetBar::FullScreen
+            } else {
+                TargetBar::Window
+            },
+            pen
+        ));
+        assert_eq!(h.pdf.viewer().unwrap().edit.tool, original_tool);
+        assert!(!h.pdf.markup_bar);
+        let pen_at = center(&h.geometry().tools, pen);
+        h.done();
+        let messages = h.click(pen_at);
+        assert_eq!(
+            h.pdf.viewer().unwrap().edit.tool,
+            Tool::Draw,
+            "{messages:?}"
+        );
+        assert!(!h.pdf.markup_bar);
+        h.click(pen_at);
+        assert!(h.pdf.main_markup_anchor);
+    }
 }
 
 #[test]
-fn full_screen_drop_and_reset_leave_window_layout_intact() {
-    let mut h = Fixture::open(1660., true);
-    h.pdf.reading_bar.left.push(Item::Bookmark);
-    let window = h.pdf.reading_bar.clone();
-    let g = h.geometry();
-    let pen = Item::Markup(M::Pen);
-    h.drag(
-        center(&g.strip_tools, pen),
-        g.tools.last().unwrap().1.center(),
-    );
-    assert!(h.pdf.full_screen_bar.location(pen).is_some());
-    assert!(!h.pdf.markup_layout.items.contains(&M::Pen));
-    assert_eq!(window, h.pdf.reading_bar);
-    let _ = h.pdf.update(Message::Customize(Customize::Reset));
-    assert!(h.pdf.full_screen_bar.is_standard());
-    assert_eq!(h.pdf.markup_layout, MarkupBar::default());
-    assert_eq!(window, h.pdf.reading_bar);
+fn wide_drop_and_reset_leave_the_compact_layout_intact_in_either_mode() {
+    for full in [false, true] {
+        let mut h = Fixture::open(1660., full);
+        assert!(h.pdf.wide_full_screen_bar());
+        h.pdf.reading_bar.left.push(Item::Bookmark);
+        let window = h.pdf.reading_bar.clone();
+        let g = h.geometry();
+        let pen = Item::Markup(M::Pen);
+        h.drag(
+            center(&g.strip_tools, pen),
+            g.tools.last().unwrap().1.center(),
+        );
+        assert!(h.pdf.full_screen_bar.location(pen).is_some());
+        assert!(!h.pdf.markup_layout.items.contains(&M::Pen));
+        assert_eq!(window, h.pdf.reading_bar);
+        let _ = h.pdf.update(Message::Customize(Customize::Reset));
+        assert!(h.pdf.full_screen_bar.is_standard());
+        assert_eq!(h.pdf.markup_layout, MarkupBar::default());
+        assert_eq!(window, h.pdf.reading_bar);
+    }
 }
 
 #[test]
@@ -346,7 +380,7 @@ fn named_marks_round_trip_update_in_both_rows_and_remove_by_identity() {
         center(&g.strip_tools, Item::Markup(M::Note)),
     );
     assert!(
-        h.pdf.reading_bar.location(favorite).is_some()
+        h.pdf.full_screen_bar.location(favorite).is_some()
             && h.pdf.markup_layout.items.contains(&M::Favorite(id))
     );
     h.favorite([
@@ -377,6 +411,7 @@ fn named_marks_round_trip_update_in_both_rows_and_remove_by_identity() {
     assert_eq!(next.pdf.toolbar_favorites, h.pdf.toolbar_favorites);
     assert_eq!(next.pdf.markup_layout, h.pdf.markup_layout);
     assert_eq!(next.pdf.reading_bar, h.pdf.reading_bar);
+    assert_eq!(next.pdf.full_screen_bar, h.pdf.full_screen_bar);
     let main = center(&next.geometry().tools, favorite);
     next.done();
     let messages = next.click(main);
@@ -411,8 +446,9 @@ fn named_marks_round_trip_update_in_both_rows_and_remove_by_identity() {
     );
     assert_eq!(next.pdf.favorite(id).unwrap().name, "Bolder");
     assert_eq!(next.pdf.reading_bar, h.pdf.reading_bar);
+    assert_eq!(next.pdf.full_screen_bar, h.pdf.full_screen_bar);
     assert_eq!(next.pdf.markup_layout, h.pdf.markup_layout);
-    next.pdf.full_screen_bar.right.push(favorite);
+    next.pdf.reading_bar.right.push(favorite);
     next.favorite([F::Edit(id), F::Remove]);
     assert!(next.pdf.favorite(id).is_some());
     next.favorite([F::Remove]);
@@ -665,7 +701,7 @@ fn visible_editor_buttons_save_reopen_and_cancel_on_narrow_and_wide_sheets() {
         let mut system = iced::advanced::graphics::text::font_system()
             .write()
             .unwrap();
-        for font in ui::font::files().into_iter().chain(ui::reading::fonts()) {
+        for font in ui::font::files().chain(ui::reading::fonts()) {
             system.load_font(font);
         }
     }

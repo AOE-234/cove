@@ -12,7 +12,7 @@ use prev_pdf::worker::{PageEdit, PageOutcome, Restructured};
 
 use super::{PdfMessage, PdfViewer, Request, TileKey};
 use crate::i18n::Describe;
-use crate::pdf::history::{Change, Entry, Insertion, PageChange};
+use crate::pdf::history::{Change, Entry, Insertion, PageChange, Replay};
 
 /// How a click on a thumbnail changes the page selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +32,7 @@ pub struct PagesSent {
     /// Where the change went in the history; `None` for edits that are not
     /// undone, such as applying redactions.
     entry: Option<Entry>,
+    replay: Option<Replay>,
     /// Pages to select afterwards, in the new numbering.
     select: Option<Vec<usize>>,
 }
@@ -142,11 +143,11 @@ impl PdfViewer {
         let erase = self.finish_circle_erase();
         let edit = change.forward();
         let entry = self.edit.history.record(Change::Pages(change));
-        Task::batch([erase, self.send_pages(edit, Some(entry), select)])
+        Task::batch([erase, self.send_pages(edit, Some(entry), select, None)])
     }
 
     pub fn page_change_pending(&self) -> bool {
-        self.page_changes_in_flight > 0
+        self.page_changes_in_flight > 0 || (self.edit.history.shared() && self.peer_changing_pages)
     }
 
     pub fn rotate_pages(&mut self, quarter_turns: i32) -> Task<PdfMessage> {
@@ -211,7 +212,7 @@ impl PdfViewer {
             .record(Change::Pages(PageChange::Reordered(order.clone())));
         Task::batch([
             erase,
-            self.send_pages(PageEdit::Reorder(order), Some(entry), Some(select)),
+            self.send_pages(PageEdit::Reorder(order), Some(entry), Some(select), None),
         ])
     }
 
@@ -271,7 +272,7 @@ impl PdfViewer {
                 };
                 let edit = change.forward();
                 let entry = self.edit.history.record(Change::Pages(change));
-                self.send_pages(edit, Some(entry), None)
+                self.send_pages(edit, Some(entry), None, None)
             })
             .collect();
         Task::batch(std::iter::once(erase).chain(tasks))
@@ -311,16 +312,34 @@ impl PdfViewer {
         if self.page_change_pending() {
             return Task::none();
         }
+        #[cfg(target_os = "macos")]
+        if self.sharpening.is_some() {
+            self.requests.push(Request::Notice(
+                "Wait for image sharpening to finish before redacting.".into(),
+            ));
+            return Task::none();
+        }
+        if !self.enhancements.is_empty() || self.figures_dirty() {
+            self.requests.push(Request::Notice(
+                "Restore the original images and save before redacting.".into(),
+            ));
+            return Task::none();
+        }
         self.edit.history.clear();
         let erase = self.finish_circle_erase();
         Task::batch([
             erase,
-            self.send_pages(PageEdit::ApplyRedactions, None, None),
+            self.send_pages(PageEdit::ApplyRedactions, None, None, None),
         ])
     }
 
-    pub(super) fn undo_pages(&mut self, edit: PageEdit, entry: Entry) -> Task<PdfMessage> {
-        self.send_pages(edit, Some(entry), None)
+    pub(super) fn undo_pages(
+        &mut self,
+        edit: PageEdit,
+        entry: Entry,
+        replay: Replay,
+    ) -> Task<PdfMessage> {
+        self.send_pages(edit, Some(entry), None, Some(replay))
     }
 
     fn send_pages(
@@ -328,14 +347,35 @@ impl PdfViewer {
         edit: PageEdit,
         entry: Option<Entry>,
         select: Option<Vec<usize>>,
+        replay: Option<Replay>,
     ) -> Task<PdfMessage> {
-        self.edits_sent += 1;
+        if self.edit.history.shared() && (self.peer_drafting || self.peer_changing_pages) {
+            if let Some(entry) = entry {
+                self.edit.history.failed(entry, replay);
+            }
+            self.requests.push(Request::Notice(
+                "Finish the edit in the other tab before changing pages.".into(),
+            ));
+            return Task::none();
+        }
+        #[cfg(target_os = "macos")]
+        if self.sharpening.is_some() {
+            if let Some(entry) = entry {
+                self.edit.history.failed(entry, replay);
+            }
+            self.requests.push(Request::Notice(
+                "Wait for image sharpening to finish before editing pages.".into(),
+            ));
+            return Task::none();
+        }
+        self.edits_sent = self.edit.history.number_edit();
         self.edits_in_flight += 1;
         self.page_changes_in_flight += 1;
         let receiver = self.handle.pages(edit.clone());
         let sent = PagesSent {
             edit,
             entry,
+            replay,
             select,
         };
         Task::perform(receiver, move |result| {
@@ -359,7 +399,7 @@ impl PdfViewer {
             Ok(restructured) => restructured,
             Err(error) => {
                 if let Some(entry) = sent.entry {
-                    self.edit.history.discard(entry);
+                    self.edit.history.failed(entry, sent.replay);
                 }
                 self.requests.push(Request::Notice(crate::fl!(
                     "pages-change-failed",
@@ -371,12 +411,31 @@ impl PdfViewer {
         if let Some(entry) = sent.entry {
             self.edit.history.page_outcome(entry, &restructured.outcome);
         }
-        if let PageOutcome::Redacted(count) = restructured.outcome {
-            self.requests.push(Request::Notice(match count {
-                0 => crate::fl!("pages-no-redactions"),
-                count => crate::fl!("pages-redactions-applied", count = count),
-            }));
+        if self.edit.history.shared() {
+            self.shared_changes.push(super::SharedChange::Pages(
+                sent.edit.clone(), restructured.clone(),
+            ));
         }
+        self.show_pages(sent, restructured, false)
+    }
+
+    pub(super) fn show_sibling_pages(&mut self, edit: PageEdit, result: Restructured) -> Task<PdfMessage> {
+        let sent = PagesSent { edit, entry: None, replay: None, select: None };
+        self.show_pages(sent, result, true)
+    }
+
+    fn show_pages(&mut self, sent: PagesSent, restructured: Restructured, sibling: bool) -> Task<PdfMessage> {
+        let redacted_count = match restructured.outcome {
+            PageOutcome::Redacted(0) => {
+                if !sibling {
+                    self.requests
+                        .push(Request::Notice(crate::fl!("pages-no-redactions")));
+                }
+                None
+            }
+            PageOutcome::Redacted(count) if !sibling => Some(count),
+            _ => None,
+        };
         let count = self.page_count();
         let is_rotate = matches!(sent.edit, PageEdit::Rotate { .. });
         let had_selection = !self.selected_pages.is_empty();
@@ -483,6 +542,7 @@ impl PdfViewer {
             .map_or_else(Task::none, |(page, edit)| {
                 self.set_field(page, &edit.field, edit.value)
             });
+        self.enhancements = restructured.figures;
         self.info = restructured.info;
         let mut follow = if is_rotate && rotated_visible {
             None
@@ -507,6 +567,7 @@ impl PdfViewer {
                     follow.into_iter().collect()
                 }
             }
+            None if sibling => std::mem::take(&mut self.selected_pages),
             None => {
                 let added: Vec<usize> = slots
                     .iter()
@@ -553,10 +614,7 @@ impl PdfViewer {
                         (fy * size.height).clamp(0.0, size.height),
                     );
                     if let Some((dx, dy)) = self.layout.to_document(new_page, target) {
-                        self.scroll_to(
-                            dx - self.view.width / 2.0,
-                            dy - self.view.height / 2.0,
-                        );
+                        self.scroll_to(dx - self.view.width / 2.0, dy - self.view.height / 2.0);
                     }
                 } else if let Some((page, point)) = anchor
                     && let Some(page) = new_of.get(&page)
@@ -571,10 +629,15 @@ impl PdfViewer {
                 Task::none()
             }
         };
-        self.requests.push(Request::Changed);
+        if !sibling {
+            self.requests.push(Request::Changed);
+            if let Some(count) = redacted_count {
+                self.requests.push(Request::RedactionsApplied(count));
+            }
+        }
         self.requests.push(Request::PagesChanged {
-            follow_thumbnail: !matches!(sent.edit, PageEdit::Reorder(_) | PageEdit::Rotate { .. }),
-            reload_outline: !is_rotate,
+            follow_thumbnail: !sibling && !matches!(sent.edit, PageEdit::Reorder(_) | PageEdit::Rotate { .. }),
+            reload_outline: true,
         });
         let search = if self.search.query.trim().is_empty() {
             Task::none()
@@ -650,6 +713,8 @@ impl PdfViewer {
             .filter_map(|(old, value)| Some((keep(&old)?, value)))
             .collect();
         moved(&mut self.displays, keep);
+        moved(&mut self.display_use, keep);
+        self.thumbnail_pages.clear();
         moved(&mut self.previews, keep);
         moved(&mut self.texts, keep);
         moved(&mut self.native_texts, keep);
@@ -673,7 +738,9 @@ impl PdfViewer {
         // Generations carry on for changed pages too, so their tiles never
         // reuse a key.
         moved(&mut self.generations, |old| new_of.get(old).copied());
-        moved(&mut self.geometry_generations, |old| new_of.get(old).copied());
+        moved(&mut self.geometry_generations, |old| {
+            new_of.get(old).copied()
+        });
         for page in changed.iter().filter_map(|old| new_of.get(old)) {
             let next_gen = {
                 let entry = self.generations.entry(*page).or_insert(0);
@@ -740,24 +807,27 @@ impl PdfViewer {
         let (expected_w, expected_h) = prev_pdf::engine::page_pixels(*size, scale);
         let page_gen = self.generation(page);
         let sk = super::scale_key(scale);
-        let full_tile = self.tiles.iter().find_map(|(key, (handle, _, _))| {
-            if key.page != page
-                || key.generation != page_gen
-                || key.scale != sk
-                || key.x != 0
-                || key.y != 0
-            {
-                return None;
-            }
-            let iced::widget::image::Handle::Rgba { width, height, .. } = handle else {
-                return None;
-            };
-            (*width + 2 >= expected_w && *height + 2 >= expected_h).then_some(handle)
-        });
-        if let Some(tile) = full_tile {
-            if let Some(rotated) = rotate_preview_handle_capped(tile, quarter_turns, 1200) {
-                return Some(rotated);
-            }
+        let full_tile =
+            self.tiles
+                .range(super::page_tiles(page))
+                .find_map(|(key, (handle, _, _))| {
+                    if key.page != page
+                        || key.generation != page_gen
+                        || key.scale != sk
+                        || key.x != 0
+                        || key.y != 0
+                    {
+                        return None;
+                    }
+                    let iced::widget::image::Handle::Rgba { width, height, .. } = handle else {
+                        return None;
+                    };
+                    (*width + 2 >= expected_w && *height + 2 >= expected_h).then_some(handle)
+                });
+        if let Some(tile) = full_tile
+            && let Some(rotated) = rotate_preview_handle_capped(tile, quarter_turns, 1200)
+        {
+            return Some(rotated);
         }
         let preview = self.previews.get(&page)?;
         rotate_preview_handle(preview, quarter_turns)

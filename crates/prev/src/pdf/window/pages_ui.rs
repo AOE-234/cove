@@ -199,6 +199,10 @@ impl PdfWindow {
         }
     }
 
+    pub fn is_locked(&self) -> bool {
+        matches!(self.state, State::Locked { .. })
+    }
+
     /// The size for pages made from images inserted at `gap`: that
     /// of the page before it, else the first, else Letter.
     fn image_page_size_at(&self, gap: Option<usize>) -> prev_pdf::geometry::Size {
@@ -254,12 +258,9 @@ impl PdfWindow {
             PageAction::InsertFile | PageAction::Export | PageAction::Redact
         ) {
             self.close_overflow();
-        } else if !self.page_tools_pinned {
+        } else if self.overflow.is_none() {
             self.close_page_tools();
             self.menu = None;
-            if !matches!(action, PageAction::RotateLeft | PageAction::RotateRight) {
-                self.close_overflow();
-            }
         }
         let Some(viewer) = self.viewer_mut() else {
             return commit;
@@ -314,8 +315,7 @@ impl PdfWindow {
                 return commit;
             }
             PageAction::Redact => {
-                self.redact_confirm = true;
-                return commit;
+                return Task::batch([commit, self.request_redact_confirm()]);
             }
         };
         Task::batch([commit, self.viewer_task(task)])
@@ -338,7 +338,9 @@ impl PdfWindow {
                 }
                 // Pages are now the latest thing copied, ahead of any text
                 // or image on the clipboard.
-                std::thread::spawn(crate::paste::mark_pages);
+                if !prev_store::paths::ISOLATED_FOR_TESTS {
+                    std::thread::spawn(crate::paste::mark_pages);
+                }
                 self.notice = Some(crate::fl!("pages-copied", count = count));
             }
             Err(error) => self.notice = Some(crate::fl!("pages-copy-failed", error = error)),
@@ -548,8 +550,8 @@ impl PdfWindow {
         Task::none()
     }
 
-    /// The whole rail, including margins, the scrollbar and the narrow
-    /// divider. Do not turn a toolbar or a tab into a page insertion.
+    /// Allow a little vertical overshoot while still over the rail. Keep
+    /// the toolbar and the middle of the sidebar tabs out of the target.
     pub fn drops_on_pages(&self, x: f32, y: f32) -> bool {
         if self.sidebar != Some(super::Sidebar::Thumbnails)
             || !matches!(self.state, State::Ready(_))
@@ -558,14 +560,18 @@ impl PdfWindow {
             return false;
         }
         let area = self.effective_thumbnails_bounds();
-        x >= (area.x - 4.).max(0.)
-            && x <= area.x + area.width + 4.
-            && y >= area.y
-            && y <= area.y + area.height
+        const OVERSHOOT: f32 = 12.;
+        let over_rail = (area.x..=area.x + area.width).contains(&x);
+        let beside_rail = ((area.x - 4.).max(0.)..=area.x + area.width + 4.).contains(&x);
+        if (area.y..=area.y + area.height).contains(&y) {
+            beside_rail
+        } else {
+            over_rail && ((area.y - OVERSHOOT).max(0.)..=area.y + area.height + OVERSHOOT).contains(&y)
+        }
     }
 
     pub fn sidebar_drop_gap(&self) -> Option<usize> {
-        self.drop_hover
+        self.dragging_gap()
             .filter(|_| self.sidebar == Some(super::Sidebar::Thumbnails))
     }
 
@@ -656,13 +662,12 @@ impl PdfWindow {
         }
     }
 
-    pub(super) fn thumbnails_viewport_moved(&mut self, point: Point) {
+    pub(super) fn thumbnails_viewport_moved(&mut self, point: Point) -> Task<Message> {
         self.thumbnail_viewport_pointer = Some(point);
         let Some(drag) = self.thumbnail_drag.as_mut() else {
-            return;
+            return Task::none();
         };
         let start = *drag.start.get_or_insert(point);
-        drag.within_sidebar = (0.0..=self.sidebar_width.value).contains(&point.x);
         // A sideways drag may be taking pages out without reordering them.
         let dx = (point.x - start.x).abs();
         let dy = (point.y - start.y).abs();
@@ -672,11 +677,42 @@ impl PdfWindow {
             // Leaving the window takes the pages to other windows and apps.
             crate::drag::watch_pointer(true);
         }
+        let area = self.effective_thumbnails_bounds();
+        self.thumbnail_drag_moved_in_window(Point::new(area.x + point.x, area.y + point.y))
     }
 
-    pub fn thumbnail_drag_moved_in_window(&mut self, x: f32) {
+    // The window keeps reporting positions after the pointer crosses an
+    // end of the scrollable. Both event paths may see the same move.
+    pub fn thumbnail_drag_moved_in_window(&mut self, point: Point) -> Task<Message> {
+        if !self.reordering_thumbnails() {
+            return Task::none();
+        }
+        let area = self.effective_thumbnails_bounds();
+        let inside = self.drops_on_pages(point.x, point.y)
+            && (area.x..=area.x + area.width).contains(&point.x);
+        if !inside {
+            self.leave_thumbnail_rail();
+            return Task::none();
+        }
         if let Some(drag) = &mut self.thumbnail_drag {
-            drag.within_sidebar = (0.0..=self.sidebar_width.value).contains(&x);
+            drag.within_sidebar = true;
+        }
+        self.index_drag_rows();
+        self.update_reorder_position(point.y);
+        self.track_thumbnail_edge(point.y)
+    }
+
+    pub(super) fn leave_thumbnail_rail(&mut self) {
+        if let Some(drag) = &mut self.thumbnail_drag {
+            drag.within_sidebar = false;
+            self.clear_thumbnail_hover();
+        }
+    }
+
+    pub(super) fn update_reorder_position(&mut self, y: f32) {
+        let area = self.effective_thumbnails_bounds();
+        if let Some(drag) = &mut self.thumbnail_drag {
+            drag.current.y = (y - area.y).clamp(0., area.height) + self.thumbnails_view.0;
         }
     }
 
@@ -692,6 +728,7 @@ impl PdfWindow {
         else {
             return Task::none();
         };
+        self.clear_thumbnail_hover();
         if self.page_commands_wait() {
             return Task::none();
         }
@@ -734,10 +771,11 @@ impl PdfWindow {
         let Some(drag) = self.thumbnail_drag.take() else {
             return Task::none();
         };
+        let gap = self.reorder_gap(&drag);
+        self.clear_thumbnail_hover();
         if self.page_commands_wait() {
             return Task::none();
         }
-        let gap = self.reorder_gap(&drag);
         match gap {
             Some(gap) => {
                 let commit = self.commit_typing();
@@ -755,6 +793,11 @@ impl PdfWindow {
                     && let Some((page, pick)) = drag.select_on_release
                 {
                     viewer.pick_page(page, pick);
+                }
+                // A simple click can now bring a partly visible page fully
+                // into view. Never move the list beneath a held button.
+                if drag.started.is_none() && !self.modifiers.command() && !self.modifiers.shift() {
+                    return self.follow_thumbnail();
                 }
                 Task::none()
             }
@@ -813,6 +856,7 @@ impl PdfWindow {
         if self.thumbnail_drag.take().is_none() {
             return false;
         }
+        self.clear_thumbnail_hover();
         crate::drag::watch_pointer(false);
         true
     }
@@ -979,11 +1023,47 @@ impl PdfWindow {
             .map(|error| crate::fl!("pages-forget-versions-failed", error = error.to_string()))
     }
 
+    pub(super) fn clear_redact_confirm(&mut self) {
+        self.redact_confirm = None;
+        self.redact_confirm_pending = None;
+        self.redact_confirm_ticket = self.redact_confirm_ticket.wrapping_add(1);
+    }
+
+    pub fn cancel_redact_confirm(&mut self) -> bool {
+        if self.redact_confirm.is_some() || self.redact_confirm_pending.is_some() {
+            self.clear_redact_confirm();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn apply_confirmed_redactions(&mut self, ticket: u64) -> Task<Message> {
+        if self.page_commands_wait() {
+            return Task::none();
+        }
+        let Some((confirmed_ticket, count, confirmed_edits)) = self.redact_confirm else {
+            // The confirmation was already cleared (e.g., by an invalidating
+            // edit, Cancel or Escape); ignore any stale queued Apply click.
+            return Task::none();
+        };
+        if confirmed_ticket != ticket || count == 0 {
+            return Task::none();
+        }
+        self.clear_redact_confirm();
+        if self.viewer().is_some_and(|viewer| {
+            viewer.edits_sent() != confirmed_edits || viewer.has_edits_in_flight()
+        }) {
+            return self.request_redact_confirm();
+        }
+        self.apply_redactions()
+    }
+
     pub(super) fn apply_redactions(&mut self) -> Task<Message> {
         if self.page_commands_wait() {
             return Task::none();
         }
-        self.redact_confirm = false;
+        self.clear_redact_confirm();
         // The original must not survive as a version either.
         self.original_kept = true;
         self.redaction_version_warning = self.forget_versions();
@@ -998,11 +1078,100 @@ impl PdfWindow {
         Task::batch([commit, self.viewer_task(task)])
     }
 
-    pub(super) fn redact_dialog<'a>(&'a self, base: Element<'a, Message>) -> Element<'a, Message> {
-        if !self.redact_confirm {
-            return base;
+    pub(super) fn request_redact_confirm(&mut self) -> Task<Message> {
+        // The ⋯ menu that offered it closes behind the question (wish 183).
+        self.close_overflow();
+        if self.page_commands_wait() || self.rename_in_progress() {
+            return Task::none();
         }
-        let count = self.redaction_count();
+        let commit = self.commit_typing();
+        let (edits, cached_current, snapshot) = {
+            let Some(viewer) = self.viewer() else {
+                return commit;
+            };
+            let edits = viewer.edits_sent();
+            let cached_current =
+                !viewer.has_edits_in_flight() && self.notes_current_at == Some(edits);
+            let snapshot = (!cached_current).then(|| viewer.handle.all_annotations());
+            (edits, cached_current, snapshot)
+        };
+        self.clear_redact_confirm();
+        let ticket = self.redact_confirm_ticket;
+        if cached_current {
+            let count = self.redaction_count();
+            if count > 0 {
+                self.redact_confirm = Some((ticket, count, edits));
+            } else {
+                self.notice = Some(crate::fl!("pages-no-redactions"));
+            }
+            return commit;
+        }
+        self.redact_confirm_pending = Some(ticket);
+        let generation = self.viewer_generation;
+        let snapshot = snapshot.expect("snapshot requested when annotations are not current");
+        Task::batch([
+            commit,
+            Task::perform(snapshot, move |result| {
+                Message::RedactCountLoaded(
+                    ticket,
+                    generation,
+                    edits,
+                    flatten(result).map_err(|error| error.describe()),
+                )
+            }),
+        ])
+    }
+
+    pub(super) fn redact_count_loaded(
+        &mut self,
+        ticket: u64,
+        generation: u64,
+        edits: u64,
+        result: Result<prev_pdf::worker::DocumentAnnotations, String>,
+    ) -> Task<Message> {
+        if self.redact_confirm_pending != Some(ticket)
+            || ticket != self.redact_confirm_ticket
+            || generation != self.viewer_generation
+            || self.rename_in_progress()
+            || self.page_commands_wait()
+        {
+            return Task::none();
+        }
+        self.redact_confirm_pending = None;
+        match result {
+            Ok(notes) => {
+                if !self
+                    .viewer()
+                    .is_some_and(|viewer| viewer.edits_sent() == edits)
+                {
+                    return Task::none();
+                }
+                self.notes_current_at = Some(edits);
+                self.expanded_notes.retain(|(page, id)| {
+                    notes.iter().any(|(index, annotations)| {
+                        index == page && annotations.iter().any(|note| &note.id == id)
+                    })
+                });
+                self.notes = notes;
+                let count = self.redaction_count();
+                if count > 0 {
+                    self.redact_confirm = Some((ticket, count, edits));
+                } else {
+                    self.redact_confirm = None;
+                    self.notice = Some(crate::fl!("pages-no-redactions"));
+                }
+            }
+            Err(error) => {
+                self.notice = Some(error);
+            }
+        }
+        Task::none()
+    }
+
+    pub(super) fn redact_dialog<'a>(&'a self, base: Element<'a, Message>) -> Element<'a, Message> {
+        let Some((ticket, count, _)) = self.redact_confirm else {
+            return base;
+        };
         component::dialog(
             base,
             Some(Icon::RemoveSelection),
@@ -1013,7 +1182,7 @@ impl PdfWindow {
                     .on_press(Message::ConfirmRedactions(false))
                     .into(),
                 ui::button(ButtonKind::Filled, crate::fl!("pages-redact-apply"))
-                    .on_press(Message::ApplyRedactions)
+                    .on_press(Message::ApplyConfirmedRedactions(ticket))
                     .into(),
             ],
         )
@@ -1219,7 +1388,8 @@ impl PdfWindow {
             let send = |message: ExportMessage| Message::Export(message);
             let compact = bounds.height < 480.0 || bounds.width < 520.0;
             // On macOS, keep the card cleanly below the entire 54 pt reading
-            // bar and traffic lights so the bar is never sliced in half.
+            // bar and traffic lights so the bar is never sliced in half
+            // (wish #210).
             let top_inset: f32 = if cfg!(target_os = "macos") {
                 if compact { 54.0 + 8.0 } else { 54.0 + 16.0 }
             } else if compact {

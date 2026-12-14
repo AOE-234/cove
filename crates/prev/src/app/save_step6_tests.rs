@@ -30,7 +30,7 @@ fn external_change_and_recovery(name: &str, save_first: bool, overwrite: bool) {
     use std::os::unix::fs::MetadataExt;
 
     let (dir, path) = form_in_folder();
-    let mut driver = Driver::new();
+    let mut driver = Driver::timed(15);
     let id = driver.open(&path);
     if save_first {
         driver.edit(id, note("mine first"));
@@ -174,7 +174,7 @@ fn a5_edit_after_each_whole_export_preserves_protection() {
 fn step5_clean_share_after_export_then_replacement() {
     for did_export in [false, true] {
         let (dir, path) = form_in_folder();
-        let mut d = Driver::new();
+        let mut d = Driver::timed(15);
         let id = d.open(&path);
         d.edit(id, note("open student"));
         wait(&mut d, "saved", |d| {
@@ -375,7 +375,7 @@ fn command_backspace_deletes_the_selected_thumbnail() {
 #[test]
 fn plain_backspace_deletes_a_selected_annotation() {
     let (_dir, path) = form_in_folder();
-    let mut d = Driver::new();
+    let mut d = Driver::timed(15);
     let id = d.open(&path);
     d.edit(id, note("delete me"));
     wait(&mut d, "note selected and written", |d| {
@@ -437,7 +437,7 @@ fn pdf_autosave_keeps_finder_tags_and_date_created() {
     assert!(historical < original_date);
     assert_eq!(tag(), TAG_BYTES);
 
-    let mut d = Driver::new();
+    let mut d = Driver::timed(15);
     let id = d.open(&path);
     d.edit(id, note("checked by autosave"));
     wait(&mut d, "autosave completed", |d| {

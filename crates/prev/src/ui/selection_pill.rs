@@ -1,4 +1,4 @@
-//! Non-invasive floating selection pill (margin rail) shared by
+//! Non-invasive floating selection pill (Opus Margin-Rail design) shared by
 //! the PDF and Markdown readers.
 //!
 //! By default, places a slim `28 pt` vertical rail in the empty margin beside
@@ -49,7 +49,7 @@ pub struct Placement {
     pub bounds: Rectangle,
 }
 
-/// Computes the exact pill mode and viewport-local rectangle using the
+/// Computes the exact pill mode and viewport-local rectangle using Opus's
 /// 3-rule placement spec plus the 8 pt pointer guard.
 pub fn place(input: PlacementInput) -> Placement {
     let count = input.button_count.max(1) as f32;

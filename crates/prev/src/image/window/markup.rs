@@ -144,6 +144,9 @@ impl ImageWindow {
     /// bar of markup without annotations returns to the plain image.
     pub(super) fn toggle_markup(&mut self) -> Task<Message> {
         let index = self.current;
+        if !self.take_edit_access(index) {
+            return Task::none();
+        }
         if self.items[index].markup_starting {
             return Task::none();
         }
@@ -156,7 +159,7 @@ impl ImageWindow {
                 .window
                 .update(pdf_window::Message::ToggleMarkupBar)
                 .map(wrap(index));
-            if !markup.window.markup_bar_shown() && !markup.window.has_annotations() {
+            if !markup.window.markup_bar_shown() && !markup.has_content() {
                 // Back to the plain image, as large and at the same spot
                 // as the markup showed it.
                 let scale = markup.scale;
@@ -199,13 +202,15 @@ impl ImageWindow {
                     Message::MarkupMade(
                         index,
                         scale,
-                        result.unwrap_or_else(|_| Err(crate::fl!("image-markup-stopped"))),
+                        result
+                            .unwrap_or_else(|_| Err(crate::fl!("image-markup-stopped")))
+                            .map(|file| Arc::new(std::sync::Mutex::new(Some(file)))),
                     )
                 },
             ),
             // Display only: after SLOW, say the photo is being prepared if
             // it still is. The making of the page is not changed.
-            Task::perform(spawn(|| std::thread::sleep(SLOW)), move |_| {
+            Task::perform(crate::image::editor::delay(SLOW), move |_| {
                 Message::MarkupSlow(index)
             }),
         ])
@@ -235,7 +240,7 @@ impl ImageWindow {
         &mut self,
         index: usize,
         scale: f32,
-        result: Result<PathBuf, String>,
+        result: Result<super::PendingMarkupFile, String>,
     ) -> Task<Message> {
         // The markup opens as large and at the same spot as the image,
         // unless the image is fitted to the window. PDF zooms count points
@@ -249,13 +254,18 @@ impl ImageWindow {
         };
         item.markup_starting = false;
         let file = match result {
-            Ok(file) => file,
+            Ok(file) => {
+                let Some(path) = file.lock().unwrap_or_else(|err| err.into_inner()).take() else {
+                    return Task::none();
+                };
+                path
+            }
             Err(error) => {
                 self.notice = Some(error);
                 return Task::none();
             }
         };
-        let (mut window, opening) = PdfWindow::open_image_markup(file.clone());
+        let (mut window, opening) = PdfWindow::open_image_markup(file.to_path_buf());
         window.reading = self.reading;
         window.set_color_prefs(self.color_prefs.clone());
         window.set_markup_tools(self.markup_tools);
@@ -266,7 +276,7 @@ impl ImageWindow {
         window.set_pointer_inside(self.pointer_inside);
         item.markup = Some(Markup {
             window: Box::new(window),
-            file,
+            file: Some(file),
             scale,
             exported: 0,
             exporting: 0,
@@ -293,7 +303,7 @@ impl ImageWindow {
         // MuPDF keeps the file open, so it can go now; nothing is left
         // behind however the app ends.
         if opened {
-            let _ = std::fs::remove_file(&markup.file);
+            markup.file = None;
             let item = &mut self.items[index];
             if let Some(on_open) = item.on_open.take()
                 && let Some(markup) = item.markup.as_mut()
@@ -459,7 +469,9 @@ impl ImageWindow {
         let layer = self.items[index]
             .markup
             .as_ref()
-            .filter(|markup| markup.window.has_annotations())
+            .filter(|markup| {
+                markup.window.has_annotations() || markup.window.has_unsaved_in_flight_edits()
+            })
             .and_then(|markup| Some((markup.window.document()?.annotation_layer(0), markup.scale)));
         async move {
             let layer = match layer {

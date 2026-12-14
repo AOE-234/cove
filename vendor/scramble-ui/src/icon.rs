@@ -176,6 +176,7 @@ icons! {
     LocationOff = 0xe0c7, "location_off";
     LocationOn = 0xf1db, "location_on";
     Lock = 0xe899, "lock";
+    LockOpen = 0xe898, "lock_open";
     Loupe = 0xe402, "loupe";
     Mic = 0xe31d, "mic";
     MonitorHeart = 0xeaa2, "monitor_heart";

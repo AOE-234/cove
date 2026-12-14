@@ -1,4 +1,4 @@
-//! When a save failed and the window is closed, the dialog's
+//! Wish #207: when a save failed and the window is closed, the dialog's
 //! three buttons (Export a Copy…, Close Without Saving, Cancel) each sit
 //! on one line, evenly sized, wholly inside the window, at every window
 //! size, light and dark, in PDF and Photo windows. Side by side in the
@@ -26,7 +26,7 @@ fn buttons(app: &mut App) -> Vec<(&'static str, Rectangle, Rectangle)> {
         .collect()
 }
 
-fn check(app: &mut App, scene: &str, out: Option<&Path>) {
+fn check(app: &mut App, scene: &str) {
     let found = buttons(app);
     let line = found
         .iter()
@@ -84,14 +84,10 @@ fn check(app: &mut App, scene: &str, out: Option<&Path>) {
         title.y >= min_title_y && title.height > 0.0,
         "{scene}: the dialog's title at {title:?} overlaps or slices the 54 pt top bar (need y >= {min_title_y})"
     );
-    // Drawn in light and dark; kept as pictures when asked for.
+    // Exercise both themes at each size.
     for dark in [false, true] {
         let theme = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, dark, true);
-        let name = format!("{scene} {}.png", if dark { "dark" } else { "light" });
-        match out {
-            Some(out) => render_with_theme(app, theme, out, &name),
-            None => drop(render_app_rgba(app, theme)),
-        }
+        drop(render_app_rgba(app, theme));
     }
 }
 
@@ -99,7 +95,6 @@ fn check(app: &mut App, scene: &str, out: Option<&Path>) {
 fn ui_invariant_unsaved_dialog_buttons_each_fit_one_line_evenly_at_every_size() {
     load_ui_fonts();
     ui::motion::set_reduced(true);
-    let out = std::env::var_os("COVE_DIALOG_EVIDENCE").map(PathBuf::from);
     for (width, height) in [
         (pdf_window::MIN_WINDOW.width, pdf_window::MIN_WINDOW.height),
         (600., 459.),
@@ -113,7 +108,7 @@ fn ui_invariant_unsaved_dialog_buttons_each_fit_one_line_evenly_at_every_size() 
         pdf.frame(TITLE_BAR, Size::new(width, height), false);
         pdf.prev.pdf_mut(doc).unwrap().ask_unsaved();
         pdf.settle(vec![]);
-        check(&mut pdf, &format!("PDF {width}x{height}"), out.as_deref());
+        check(&mut pdf, &format!("PDF {width}x{height}"));
 
         let mut photo = photo_app(width);
         let doc = photo.doc();
@@ -123,12 +118,11 @@ fn ui_invariant_unsaved_dialog_buttons_each_fit_one_line_evenly_at_every_size() 
         check(
             &mut photo,
             &format!("Photo {width}x{height}"),
-            out.as_deref(),
         );
     }
 }
 
-/// Choosing Export a Copy… from the save-failure dialog opens
+/// Wish #210: choosing Export a Copy… from the save-failure dialog opens
 /// Export options, which at Cove's minimum 420×320 window used to place its
 /// "Export" title under the macOS traffic lights and squash the "Export…"
 /// button to ~15 pt tall, clipping its label. At every window size, light
@@ -136,10 +130,9 @@ fn ui_invariant_unsaved_dialog_buttons_each_fit_one_line_evenly_at_every_size() 
 /// traffic lights and Cancel / Export… stay full-height, single-line and
 /// wholly enclosed inside the window.
 #[test]
-fn ui_invariant_export_dialog_clears_traffic_lights_and_keeps_buttons_whole() {
+fn ui_invariant_wish_210_export_dialog_clears_traffic_lights_and_keeps_buttons_whole() {
     load_ui_fonts();
     ui::motion::set_reduced(true);
-    let out = std::env::var_os("COVE_EXPORT_DIALOG_EVIDENCE").map(PathBuf::from);
 
     for (width, height, expanded) in [
         (pdf_window::MIN_WINDOW.width, pdf_window::MIN_WINDOW.height, false),
@@ -173,14 +166,9 @@ fn ui_invariant_export_dialog_clears_traffic_lights_and_keeps_buttons_whole() {
             "Export {width}x{height}{}",
             if expanded { " expanded" } else { "" }
         );
-        // Save pictures before asserting so before/after runs always capture visuals.
         for dark in [false, true] {
             let theme = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, dark, true);
-            let name = format!("{scene} {}.png", if dark { "dark" } else { "light" });
-            match out.as_deref() {
-                Some(dir) => render_with_theme(&mut pdf, theme, dir, &name),
-                None => drop(render_app_rgba(&mut pdf, theme)),
-            }
+            drop(render_app_rgba(&mut pdf, theme));
         }
 
         let geo = inspect_geometry(&mut pdf);

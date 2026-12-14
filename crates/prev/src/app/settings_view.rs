@@ -385,6 +385,12 @@ impl Prev {
 
     /// Languages and the default app.
     fn general_settings(&self, _id: window::Id) -> iced::widget::Column<'_, Message> {
+        use prev_store::settings::EdgeSplitDelay;
+        let delay = |label, value| {
+            ui::button(Kind::Tonal, label)
+                .selected(self.settings.edge_split_delay == value)
+                .on_press(Message::EdgeSplitDelay(value))
+        };
         let choice = |label, tabs| {
             ui::button(Kind::Tonal, label)
                 .selected(self.settings.open_in_tabs == tabs)
@@ -398,6 +404,14 @@ impl Prev {
             ]
             .spacing(8),
             self.session_settings(),
+            component::section("Edge-Drag Split"),
+            row![
+                delay("Brief hold", EdgeSplitDelay::BriefHold),
+                delay("Instant", EdgeSplitDelay::Instant),
+                delay("Off", EdgeSplitDelay::Off),
+            ].spacing(8),
+            ui::styled("Drag a file, tab or window to an edge to split the view. Choose Off to use the Split View button only.", Type::BodySmall)
+                .style(style::on_surface_variant),
             component::section("Trash"),
             iced::widget::checkbox(self.settings.ask_before_trash)
                 .label("Ask before moving files to the Trash")
@@ -441,7 +455,6 @@ impl Prev {
         .spacing(12)
         .align_y(Center);
         container(row_body)
-            .id(share_section_id(id))
             .width(Fill)
             .into()
     }
@@ -902,7 +915,7 @@ impl Prev {
             column![ui::aligned(
                 ui::styled(accent_note, Type::BodyMedium).style(style::on_surface_variant)
             ),]
-            .extend(cove_tone_row.map(Element::from))
+            .extend(cove_tone_row)
             .extend(swatches.map(Element::from))
             .spacing(8),
             component::section(prev::fl!("settings-windows")),
@@ -1519,68 +1532,6 @@ pub(super) fn settings_scroll_id(id: window::Id) -> iced::widget::Id {
     iced::widget::Id::from(format!("settings-scroll-{id:?}"))
 }
 
-#[cfg(target_os = "macos")]
-fn share_section_id(id: window::Id) -> iced::widget::Id {
-    iced::widget::Id::from(format!("settings-share-{id:?}"))
-}
-
-#[cfg(target_os = "macos")]
-#[allow(dead_code)]
-pub(super) fn scroll_to_share_section(id: window::Id) -> iced::Task<Message> {
-    use iced::Rectangle;
-    use iced::advanced::widget::operation::{Operation, Outcome, Scrollable};
-    use iced::widget::{Id, operation};
-    struct SectionOffset {
-        scroll: Id,
-        section: Id,
-        top: Option<f32>,
-        y: Option<f32>,
-    }
-    impl Operation<f32> for SectionOffset {
-        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<f32>)) {
-            operate(self);
-        }
-        fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
-            if id == Some(&self.section) {
-                self.y = Some(bounds.y);
-            }
-        }
-        fn scrollable(
-            &mut self,
-            id: Option<&Id>,
-            bounds: Rectangle,
-            _: Rectangle,
-            _: iced::Vector,
-            _: &mut dyn Scrollable,
-        ) {
-            if id == Some(&self.scroll) {
-                self.top = Some(bounds.y);
-            }
-        }
-        fn finish(&self) -> Outcome<f32> {
-            match (self.top, self.y) {
-                (Some(top), Some(y)) => Outcome::Some((y - top - 10.).max(0.)),
-                _ => Outcome::None,
-            }
-        }
-    }
-    iced_runtime::task::widget(SectionOffset {
-        scroll: settings_scroll_id(id),
-        section: share_section_id(id),
-        top: None,
-        y: None,
-    })
-    .then(move |y| {
-        operation::scroll_to(
-            settings_scroll_id(id),
-            operation::AbsoluteOffset {
-                x: None,
-                y: Some(y),
-            },
-        )
-    })
-}
-
 /// The text field a storage row types into, to focus when its shown path
 /// is clicked.
 pub(super) fn storage_input_id(storage: super::Storage) -> iced::widget::Id {
@@ -1660,62 +1611,6 @@ pub(super) fn edged_popup<'a>(popup: impl Into<Element<'a, Message>>) -> Element
         .into()
 }
 
-#[cfg(test)]
-mod premium_c_tests {
-    use super::*;
-
-    #[test]
-    fn storage_paths_shorten_in_the_middle_never_at_the_end() {
-        let path = "~/Library/Application Support/prev-dev/signatures";
-        let by = |most: usize| move |s: &str| s.chars().count() <= most;
-        assert_eq!(fit_path(path, by(80)), path);
-        assert_eq!(fit_path(path, by(42)), "~/Library/…/prev-dev/signatures");
-        assert_eq!(fit_path(path, by(30)), "~/Library/…/signatures");
-        assert_eq!(fit_path(path, by(15)), "~/…/signatures");
-        let tiny = fit_path(path, by(10));
-        assert!(tiny.contains('…') && tiny.chars().count() <= 10, "{tiny:?}");
-        for most in 4..60 {
-            let shown = fit_path(path, by(most));
-            // The end of the path is always there: never cut mid-letter.
-            assert!(shown == path || shown.contains('…'), "{most}: {shown:?}");
-            assert!(!shown.ends_with('…'), "{most}: {shown:?}");
-        }
-    }
-
-    fn contrast(a: iced::Color, b: iced::Color) -> f32 {
-        let l = |c: iced::Color| {
-            let f = |v: f32| {
-                if v <= 0.04045 {
-                    v / 12.92
-                } else {
-                    ((v + 0.055) / 1.055).powf(2.4)
-                }
-            };
-            0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
-        };
-        let (x, y) = (l(a) + 0.05, l(b) + 0.05);
-        x.max(y) / x.min(y)
-    }
-
-    #[test]
-    fn settings_popups_and_dark_segments_have_a_visible_edge() {
-        use prev::ui::scheme::{COVE_SEED, DEFAULT_SEED, theme};
-        for (cove, seed) in [(true, COVE_SEED), (false, DEFAULT_SEED)] {
-            for dark in [false, true] {
-                let t = theme("Check".into(), seed, dark, cove);
-                let scheme = ui::Scheme::of(&t);
-                let edge = contrast(field_edge(&t), scheme.chrome);
-                assert!(edge >= 3.0, "pop-up edge cove={cove} dark={dark}: {edge:.2}");
-                if dark {
-                    let well = scheme.surface_container_highest;
-                    let chosen = prev::ui::reading::chosen_segment_edge(&t);
-                    let segment = contrast(chosen, well);
-                    assert!(segment >= 3.0, "segment edge cove={cove}: {segment:.2}");
-                }
-            }
-        }
-    }
-}
 
 /// The Cove paper tone choice in dark mode, where it does not show: the
 /// two choices dimmed, still changeable so the tone can be set ahead of
@@ -1788,4 +1683,64 @@ fn light_only_tones<'a>(tone: prev_store::settings::CoveTone) -> Element<'a, Mes
     ]
     .spacing(6)
     .into()
+}
+
+#[cfg(test)]
+mod premium_c_tests {
+    use super::*;
+
+    #[test]
+    fn storage_paths_shorten_in_the_middle_never_at_the_end() {
+        let path = "~/Library/Application Support/prev-dev/signatures";
+        let by = |most: usize| move |s: &str| s.chars().count() <= most;
+        assert_eq!(fit_path(path, by(80)), path);
+        assert_eq!(fit_path(path, by(42)), "~/Library/…/prev-dev/signatures");
+        assert_eq!(fit_path(path, by(30)), "~/Library/…/signatures");
+        assert_eq!(fit_path(path, by(15)), "~/…/signatures");
+        let tiny = fit_path(path, by(10));
+        assert!(tiny.contains('…') && tiny.chars().count() <= 10, "{tiny:?}");
+        for most in 4..60 {
+            let shown = fit_path(path, by(most));
+            // The end of the path is always there: never cut mid-letter.
+            assert!(shown == path || shown.contains('…'), "{most}: {shown:?}");
+            assert!(!shown.ends_with('…'), "{most}: {shown:?}");
+        }
+    }
+
+    fn contrast(a: iced::Color, b: iced::Color) -> f32 {
+        let l = |c: iced::Color| {
+            let f = |v: f32| {
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
+        };
+        let (x, y) = (l(a) + 0.05, l(b) + 0.05);
+        x.max(y) / x.min(y)
+    }
+
+    #[test]
+    fn settings_popups_and_dark_segments_have_a_visible_edge() {
+        use prev::ui::scheme::{COVE_SEED, DEFAULT_SEED, theme};
+        for (cove, seed) in [(true, COVE_SEED), (false, DEFAULT_SEED)] {
+            for dark in [false, true] {
+                let t = theme("Check".into(), seed, dark, cove);
+                let scheme = ui::Scheme::of(&t);
+                let edge = contrast(field_edge(&t), scheme.chrome);
+                assert!(
+                    edge >= 3.0,
+                    "pop-up edge cove={cove} dark={dark}: {edge:.2}"
+                );
+                if dark {
+                    let well = scheme.surface_container_highest;
+                    let chosen = prev::ui::reading::chosen_segment_edge(&t);
+                    let segment = contrast(chosen, well);
+                    assert!(segment >= 3.0, "segment edge cove={cove}: {segment:.2}");
+                }
+            }
+        }
+    }
 }

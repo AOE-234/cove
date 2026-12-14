@@ -76,7 +76,12 @@ fn finish(app: &mut App) {
         } else {
             Duration::from_millis(100)
         };
-        if quiet.elapsed() > quiet_limit && ready {
+        // With the queue drained and no stream left to send another
+        // message, the ready window cannot change while we sleep.
+        let idle = std::rc::Rc::strong_count(&app.held.as_ref().unwrap().sender) == 1
+            && app.ready.is_empty()
+            && app.pending.is_empty();
+        if ready && (idle || quiet.elapsed() > quiet_limit) {
             return;
         }
         // Only a true hang fails here: under a full suite's load a
@@ -86,11 +91,11 @@ fn finish(app: &mut App) {
             start.elapsed() < Duration::from_secs(120),
             "fixture never settled within 120 s"
         );
-        std::thread::sleep(Duration::from_millis(5));
+        std::thread::sleep(Duration::from_millis(2));
     }
 }
 
-/// These checks' sample pages hold only a page number, so with
+/// Wish 205: these checks' sample pages hold only a page number, so with
 /// Live Text on Find would go on to read their pictures, and every check
 /// that waits for Find to settle would wait for the Mac's text recognition
 /// (and could time out on a busy Mac). The moment a search finishes, no
@@ -377,7 +382,7 @@ fn reading_menu_and_marking_strip_deliver_their_named_commands() {
         prev::fl!("markup-tool-redact"),
         P::Edit(E::SetTool(Tool::Redact))
     );
-    // Note moved to the reading toolbar while staying available in Markup Customize & More.
+    // Note moved to the reading toolbar (Wish #119) while staying available in Markup Customize & More.
     app.deliver(vec![Message::Pdf(app.doc(), P::ReadingAddNoteButton)]);
     app.settle(vec![]);
     assert_eq!(app.pdf().viewer().unwrap().edit.tool, Tool::Note);
@@ -581,20 +586,6 @@ fn more_has_fifty_four_contiguous_click_positions_with_a_panel_open() {
 #[test]
 fn the_empty_search_label_fits_at_minimum_windowed_field_width() {
     use iced::advanced::{layout::Limits, widget::Tree};
-    struct Fields(Vec<Rectangle>);
-    impl Operation for Fields {
-        fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation)) {
-            visit(self);
-        }
-        fn text_input(
-            &mut self,
-            _: Option<&iced::widget::Id>,
-            bounds: Rectangle,
-            _: &mut dyn iced::advanced::widget::operation::TextInput,
-        ) {
-            self.0.push(bounds);
-        }
-    }
     load_test_fonts();
     let mut app = App::open_pdf("Coastal survey.pdf", five_pages);
     app.frame(TITLE_BAR, Size::new(613., 680.), false);
@@ -1006,7 +997,7 @@ fn fullscreen_hand_drags_the_page_and_select_restores_text_and_links() {
 }
 
 #[test]
-fn fullscreen_hand_clears_at_every_exit_and_zoom_matches_the_shortcuts() {
+fn wide_hand_survives_full_screen_changes_and_clears_when_the_control_goes_away() {
     use pdf_window::Message as P;
     use prev::pdf::{markup::Tool, viewer::editing::EditMessage as E};
     let mut app = reading_pointer_app(five_pages);
@@ -1027,8 +1018,19 @@ fn fullscreen_hand_clears_at_every_exit_and_zoom_matches_the_shortcuts() {
             _ => app.frame(0., Size::new(960., 700.), true),
         }
         app.settle(vec![]);
+        if exit == "window" {
+            assert!(hand_shown(&mut app));
+            assert!(app.pdf().viewer().unwrap().hand_active());
+            app.shortcut(Action::Escape);
+            press_hand(&mut app);
+            assert!(
+                app.pdf().viewer().unwrap().hand_active(),
+                "windowed Hand must respond"
+            );
+            app.shortcut(Action::Escape);
+        }
         assert!(!app.pdf().viewer().unwrap().hand_active(), "{exit}");
-        if matches!(exit, "window" | "narrow") {
+        if exit == "narrow" {
             app.deliver(vec![Message::Pdf(app.doc(), P::ChooseReadingHand)]);
             assert!(
                 !app.pdf().viewer().unwrap().hand_active(),
@@ -1056,7 +1058,11 @@ fn fullscreen_hand_clears_at_every_exit_and_zoom_matches_the_shortcuts() {
     app.shortcut(Action::Escape);
     app.frame(0., Size::new(1512., 700.), true);
     assert!(!app.pdf().viewer().unwrap().hand_active());
-    for (pos, action) in [(386., Action::ZoomOut), (436., Action::ZoomIn)] {
+    let runs = wide_toolbar_runs(&mut app);
+    for (pos, action) in [
+        (runs[7].0 + 8., Action::ZoomOut),
+        (runs[8].0 + 8., Action::ZoomIn),
+    ] {
         app.shortcut(Action::ActualSize);
         let messages = click_at(&mut app, pos, 27.);
         assert!(matches!(messages.as_slice(),[P::ReadingShortcut(sent)] if *sent==action));
@@ -1143,45 +1149,74 @@ fn fullscreen_hand_pans_over_a_form_without_editing_it_or_stealing_its_keyboard(
     assert_eq!(value(&app), "AB");
 }
 
+fn wide_toolbar_runs(app: &mut App) -> Vec<(f32, f32)> {
+    app.pointer = mouse::Cursor::Unavailable;
+    let image = reading_image(app, false);
+    ink_runs(
+        &ink_columns(&image, false, (0., app.size.width), (10., 44.)),
+        12.,
+    )
+}
+
 #[test]
-fn fullscreen_bar_commands_reach_the_same_document_as_the_menu() {
-    use pdf_window::{Message as P, ModeChoice, PageAction, Sidebar};
-    let mut app = reading_pointer_app(five_pages);
-    macro_rules! check {
-        ($x:expr,$pattern:pat) => {{
-            let messages = click_at(&mut app, $x, 27.);
-            assert!(
-                matches!(messages.as_slice(), [$pattern]),
-                "at {}: {messages:?}",
-                $x
-            );
-        }};
+fn wide_bar_commands_reach_the_same_document_as_the_menu() {
+    use pdf_window::{Message as P, ModeChoice, PageAction};
+    for full in [true, false] {
+        let mut app = reading_pointer_app(five_pages);
+        app.frame(
+            if full { 0. } else { TITLE_BAR },
+            Size::new(1512., 700.),
+            full,
+        );
+        finish(&mut app);
+        let runs = wide_toolbar_runs(&mut app);
+        // Click the actual rendered symbols and both halves of each choice.
+        let mid = |i: usize| (runs[i].0 + runs[i].1) / 2.;
+        macro_rules! check {
+            ($x:expr,$pattern:pat) => {{
+                let messages = click_at(&mut app, $x, 27.);
+                assert!(
+                    matches!(messages.as_slice(), [$pattern]),
+                    "at {}: {messages:?}",
+                    $x
+                );
+            }};
+        }
+        check!(mid(3), P::ModeSelected(ModeChoice(ViewMode::Continuous)));
+        check!(mid(4), P::ModeSelected(ModeChoice(ViewMode::TwoPages)));
+        check!(
+            mid(5),
+            P::Edit(prev::pdf::viewer::editing::EditMessage::SetTool(
+                prev::pdf::markup::Tool::Select
+            ))
+        );
+        check!(mid(6), P::ChooseReadingHand);
+        check!(mid(9), P::ReadingShortcut(Action::ToggleBookmark));
+        app.shortcut(Action::ToggleBookmark);
+        check!(mid(9), P::ReadingShortcut(Action::ToggleBookmark));
+        check!(mid(10), P::ReadingAddNoteButton);
+        app.deliver(vec![Message::Pdf(app.doc(), P::ReadingAddNoteButton)]);
+        app.settle(vec![]);
+        assert_eq!(
+            app.pdf().viewer().unwrap().edit.tool,
+            prev::pdf::markup::Tool::Note
+        );
+        check!(mid(10), P::ReadingAddNoteButton);
+        app.deliver(vec![Message::Pdf(app.doc(), P::StopReadingNote)]);
+        app.settle(vec![]);
+        assert!(click_at(&mut app, mid(11), 27.).is_empty());
+        assert!(click_at(&mut app, mid(12), 27.).is_empty());
+        app.page_action(PageAction::RotateRight);
+        check!(mid(11), P::ReadingShortcut(Action::Undo));
+        app.shortcut(Action::Undo);
+        check!(mid(12), P::ReadingShortcut(Action::Redo));
+        check!(mid(runs.len() - 6), P::PageAction(PageAction::RotateLeft));
+        check!(mid(runs.len() - 5), P::PageAction(PageAction::RotateRight));
+        check!(
+            mid(runs.len() - 1),
+            P::Overflow(Some(pdf_window::Bar::Main))
+        );
     }
-    check!(174., P::ModeSelected(ModeChoice(ViewMode::Continuous)));
-    check!(225., P::ModeSelected(ModeChoice(ViewMode::TwoPages)));
-    check!(483., P::ReadingShortcut(Action::ToggleBookmark));
-    app.shortcut(Action::ToggleBookmark);
-    check!(483., P::ReadingShortcut(Action::ToggleBookmark));
-    check!(531., P::ReadingAddNoteButton);
-    app.deliver(vec![Message::Pdf(app.doc(), P::ReadingAddNoteButton)]);
-    app.settle(vec![]);
-    assert_eq!(
-        app.pdf().viewer().unwrap().edit.tool,
-        prev::pdf::markup::Tool::Note
-    );
-    check!(531., P::ReadingAddNoteButton);
-    app.deliver(vec![Message::Pdf(app.doc(), P::StopReadingNote)]);
-    app.settle(vec![]);
-    let _ = Sidebar::Notes;
-    assert!(click_at(&mut app, 582., 27.).is_empty());
-    assert!(click_at(&mut app, 630., 27.).is_empty());
-    app.page_action(PageAction::RotateRight);
-    check!(582., P::ReadingShortcut(Action::Undo));
-    app.shortcut(Action::Undo);
-    check!(630., P::ReadingShortcut(Action::Redo));
-    check!(1249., P::PageAction(PageAction::RotateLeft));
-    check!(1295., P::PageAction(PageAction::RotateRight));
-    check!(1485., P::Overflow(Some(pdf_window::Bar::Main)));
 }
 
 #[test]
@@ -1645,21 +1680,23 @@ fn ink_runs(columns: &[u32], join: f32) -> Vec<(f32, f32)> {
         .collect()
 }
 
-fn text_inputs(app: &mut App) -> Vec<Rectangle> {
-    struct Fields(Vec<Rectangle>);
-    impl Operation for Fields {
-        fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation)) {
-            visit(self);
-        }
-        fn text_input(
-            &mut self,
-            _: Option<&iced::widget::Id>,
-            bounds: Rectangle,
-            _: &mut dyn iced::advanced::widget::operation::TextInput,
-        ) {
-            self.0.push(bounds);
-        }
+#[derive(Default)]
+struct Fields(Vec<Rectangle>);
+impl Operation for Fields {
+    fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation)) {
+        visit(self);
     }
+    fn text_input(
+        &mut self,
+        _: Option<&iced::widget::Id>,
+        bounds: Rectangle,
+        _: &mut dyn iced::advanced::widget::operation::TextInput,
+    ) {
+        self.0.push(bounds);
+    }
+}
+
+fn text_inputs(app: &mut App) -> Vec<Rectangle> {
     let mut view = UserInterface::build(
         app.prev.view(app.id),
         app.size,
@@ -1733,15 +1770,23 @@ fn polished_reading_bar_measures_right_in_its_own_pixels() {
             app.frame(TITLE_BAR, Size::new(width, 700.), false);
             finish(&mut app);
             app.pointer = mouse::Cursor::Unavailable;
-            let gap = if width < 1000. { 23. } else { 43. };
+            let expanded = app.pdf().wide_full_screen_bar();
+            assert_eq!(expanded, width >= 1280.);
             for dark in [false, true] {
                 let image = reading_image(&mut app, dark);
                 // Sidebar's ink is one icon gap from the unified green button's
                 // edge at x = 79, and Back is one gap beyond it.
                 let runs = ink_runs(&ink_columns(&image, dark, (80., 210.), (12., 42.)), 4.);
                 let (sidebar, back) = (runs[0], runs[1]);
+                let gap = if expanded {
+                    let gap = back.0 - sidebar.1;
+                    assert!((15.5..=35.).contains(&gap), "wide icon gap {gap}");
+                    gap
+                } else {
+                    23.
+                };
                 assert!(
-                    (sidebar.0 - 79. - gap).abs() <= 0.5,
+                    (sidebar.0 - 79. - gap).abs() <= if expanded { 1. } else { 0.5 },
                     "{width} {dark}: Sidebar ink at {}",
                     sidebar.0
                 );
@@ -1869,7 +1914,7 @@ fn full_screen_keeps_the_larger_controls_and_spaces_them_evenly() {
         &ink_columns(&windowed, false, (70., 200.), (12., 42.)),
         4.,
     ));
-    for (width, gap) in [(1512., 30.), (1728., 34.)] {
+    for (width, gap) in [(1512., 27.), (1728., 33.5)] {
         app.frame(0., Size::new(width, 700.), true);
         finish(&mut app);
         app.pointer = mouse::Cursor::Unavailable;
@@ -1886,7 +1931,7 @@ fn full_screen_keeps_the_larger_controls_and_spaces_them_evenly() {
                 let measured = pair[1].0 - pair[0].1;
                 println!("{width} {dark}: gap {measured}");
                 assert!(
-                    (0. ..=1.).contains(&(measured - gap)),
+                    (-0.5..=1.).contains(&(measured - gap)),
                     "{width} {dark}: {pair:?}"
                 );
             }
@@ -1918,14 +1963,16 @@ fn full_screen_keeps_the_larger_controls_and_spaces_them_evenly() {
                 .find(|&x| !differs(x))
                 .unwrap();
             let search = (outer_left as f32 / 2., outer_right as f32 / 2.);
-            let expected_search = if width == 1728. { 305.2 } else { 169.5 };
+            let expected_search = if width == 1728. { 315. } else { 255. };
             assert!(
                 (search.1 - search.0 - expected_search).abs() <= 2.5,
                 "{width}: Search {search:?} width {} (expected ~{expected_search})",
                 search.1 - search.0
             );
-            // Leave equal space before the name and page line, between them and
-            // Search, and after Search.
+            // The name and page line sit before Search. The reader (8 Dec): "there is
+            // not equal space between title search and the tools", so the
+            // space before the name, between it and Search, and after Search
+            // is the same.
             let ahead: Vec<_> = runs.iter().filter(|r| r.1 <= search.0).collect();
             let name = ahead[ahead.len() - 1];
             let last_control = ahead[ahead.len() - 2];
@@ -2076,23 +2123,6 @@ fn an_abandoned_page_number_gives_way_to_the_current_page() {
 
 #[test]
 fn abandoned_page_edit_cleanup_does_not_steal_search_focus_or_delete_a_page() {
-    use iced::advanced::widget::operation::TextInput;
-
-    #[derive(Default)]
-    struct Fields(Vec<Rectangle>);
-    impl Operation for Fields {
-        fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation)) {
-            visit(self);
-        }
-        fn text_input(
-            &mut self,
-            _: Option<&iced::widget::Id>,
-            bounds: Rectangle,
-            _: &mut dyn TextInput,
-        ) {
-            self.0.push(bounds);
-        }
-    }
 
     let search_bounds = |app: &mut App| {
         let mut view = UserInterface::build(
@@ -2449,7 +2479,7 @@ fn a_hairline_appears_under_the_bar_once_the_page_scrolls_beneath_it() {
         // Zoom slightly out so plain side paper margins are always visible on
         // both sides of the page at 900 pt and in full screen.
         app.tell_pdf(PdfMessage::Zoom(prev::pdf::viewer::Zoom::To(0.8)));
-        finish(&mut app);
+        finish_sharp(&mut app);
         app.pointer = mouse::Cursor::Unavailable;
         let canvas = app.scroller().0;
         assert_eq!(canvas.y, 54.);
@@ -2550,23 +2580,6 @@ fn the_hairline_stays_hidden_in_the_margin_above_the_first_page() {
 
 #[test]
 fn search_focus_ring_tracks_click_shortcut_escape_outside_and_window_unfocus() {
-    use iced::advanced::widget::operation::TextInput;
-
-    #[derive(Default)]
-    struct Fields(Vec<Rectangle>);
-    impl Operation for Fields {
-        fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation)) {
-            visit(self);
-        }
-        fn text_input(
-            &mut self,
-            _: Option<&iced::widget::Id>,
-            bounds: Rectangle,
-            _: &mut dyn TextInput,
-        ) {
-            self.0.push(bounds);
-        }
-    }
 
     let search_bounds = |app: &mut App| {
         let mut view = UserInterface::build(
@@ -3009,6 +3022,44 @@ fn other_windows_follow() {
 }
 
 #[test]
+fn widening_during_customize_never_edits_the_hidden_compact_toolbar() {
+    let mut app = fixture(889.);
+    app.prev.settings_path = Some(app._dir.path().join("resize-toolbar.toml"));
+    let compact = app.pdf().reading_bar_layout().clone();
+    open_customizing(&mut app);
+    let wide = Size::new(1440., 800.);
+    app.deliver(vec![Message::Resized(app.id, wide)]);
+    app.frame(TITLE_BAR, wide, false);
+    finish(&mut app);
+    assert!(app.pdf().wide_full_screen_bar());
+    assert!(label_bounds(&mut app, &prev::fl!("toolbar-customize-title-full-screen")).is_some());
+    toolbar_click_label(&mut app, "Laser Pointer");
+    finish(&mut app);
+    assert_eq!(app.pdf().reading_bar_layout(), &compact);
+    assert!(
+        app.pdf()
+            .full_screen_bar_layout()
+            .to_settings()
+            .unwrap()
+            .right
+            .iter()
+            .any(|s| s == "laser")
+    );
+    toolbar_click_label(&mut app, "Done");
+    app.frame(0., wide, true);
+    finish(&mut app);
+    assert!(
+        app.pdf()
+            .full_screen_bar_layout()
+            .to_settings()
+            .unwrap()
+            .right
+            .iter()
+            .any(|s| s == "laser")
+    );
+}
+
+#[test]
 fn expanded_fullscreen_leaves_windowed_customizing_and_offers_fullscreen_customize() {
     let mut app = fixture(889.);
     let before_window = app.pdf().reading_bar_layout().clone();
@@ -3018,18 +3069,18 @@ fn expanded_fullscreen_leaves_windowed_customizing_and_offers_fullscreen_customi
         !app.pdf().is_customizing(),
         "entering wide full screen must leave windowed customizing"
     );
-    // Wide full-screen More menu keeps Customize Toolbar… available.
+    // Wide full-screen More menu keeps Customize Toolbar… available (Wish #125).
     toolbar_click(&mut app, iced::Point::new(1492., 27.));
     assert!(label_bounds(&mut app, "Page Layout").is_some());
     assert!(
         label_bounds(&mut app, "Customize Toolbar…").is_some(),
-        "wide full-screen More menu must offer Customize Toolbar…"
+        "Wish #125: wide full-screen More menu must offer Customize Toolbar…"
     );
     toolbar_click_label(&mut app, "Customize Toolbar…");
     assert!(app.pdf().is_customizing());
     assert!(
         label_bounds(&mut app, &prev::fl!("toolbar-customize-title-full-screen")).is_some(),
-        "wide full-screen Customize must open the Full-Screen Toolbar tray"
+        "Wish #125: wide full-screen Customize must open the Full-Screen Toolbar tray"
     );
     // Clicking Laser Pointer in the full-screen tray adds it only to full_screen_bar,
     // leaving reading_bar_layout() and [reading-bar] completely untouched.

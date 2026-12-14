@@ -144,6 +144,9 @@ pub struct State {
     pub context_rich: Option<(String, super::rich::RichKind, Option<usize>)>,
     pub context_word: bool,
     pending_word_context: bool,
+    pending_block_context: bool,
+    context_block_hit: bool,
+    context_revision: u64,
     context_cleared_selection: Option<Selection>,
     pub selection: Option<Selection>,
     pub hovered_link: Option<(usize, String)>,
@@ -184,6 +187,9 @@ impl Default for State {
             context_rich: None,
             context_word: false,
             pending_word_context: false,
+            pending_block_context: false,
+            context_block_hit: false,
+            context_revision: 0,
             context_cleared_selection: None,
             selection: None,
             hovered_link: None,
@@ -214,7 +220,7 @@ const BACK_BTN: f32 = 32.;
 
 /// The Search pill's width in its drop-down, empty.
 const SEARCH_OPEN: f32 = 262.;
-/// The Search pill's width once a search is typed, room
+/// Wish #188 & #211: the Search pill's width once a search is typed, room
 /// allowing: the word, a four-digit match count, the arrows and Clear.
 const SEARCH_TYPED: f32 = 340.;
 /// The word a Search pill keeps room for: twelve letters.
@@ -225,7 +231,7 @@ const SEARCH_PAD: f32 = 22. + 7.;
 /// Clear's width with the spacing before it.
 const SEARCH_CLEAR: f32 = 20. + 7.;
 
-/// The match count, in a row attached under a Search pill too
+/// Wish #188: the match count, in a row attached under a Search pill too
 /// narrow to show it beside the typed word.
 fn search_count_row<'a>(count: String, width: f32) -> Element<'a, Message> {
     container(
@@ -255,7 +261,7 @@ fn search_count_row<'a>(count: String, width: f32) -> Element<'a, Message> {
     .into()
 }
 
-/// A pill holding the word, Clear, both step arrows and a
+/// Wish #195 & #211: a pill holding the word, Clear, both step arrows and a
 /// match count of up to "8888 of 8888" beside it.
 fn search_with_count() -> f32 {
     let count = crate::fl!("markdown-match", current = 8888usize, total = 8888usize);
@@ -291,17 +297,17 @@ struct Layout {
     width: f32,
 }
 
-/// The stepper's room besides its own width: the clear room its
+/// Wish #187: the stepper's room besides its own width: the clear room its
 /// four equal spaces keep beside the ink of Back or Forward, the stepper's
 /// outline, the name and Search.
 const STEPPER_MARGINS: f32 = 12.;
 
-/// The bar's layout for a name `name` points wide at most. the
+/// The bar's layout for a name `name` points wide at most. Wish #187: the
 /// text size stepper, Markdown's zoom, sits before the name only while its
 /// four equal spaces each keep `doc::ZOOM_SPACE` with the name at its full
 /// width (up to `doc::NAME_CAP`); otherwise it waits in the `…` menu.
 ///
-/// With a second row under the bar (the tab row, or the edit
+/// Wish #195: with a second row under the bar (the tab row, or the edit
 /// row), a match count hanging under Search would cover it, so while a
 /// search is typed the Cursor and Hand pill steps into `…` when that is
 /// what gives the field room for the count beside the word.
@@ -327,8 +333,17 @@ fn layout(
             );
             let room = with.stepper_room();
             if room >= name.min(doc::NAME_CAP) {
+                // A wide desktop field can use spare room after the actual
+                // filename fits. Reserve the existing four clear spaces and
+                // leave the active search's larger results budget intact.
+                let growth = if !active_search && with.search_width >= 216. {
+                    ((room - name) * 0.5).clamp(0., 320. - with.search_width)
+                } else {
+                    0.
+                };
                 return Layout {
-                    name_width: with.name_width.min(room),
+                    name_width: with.name_width.min(room) - growth,
+                    search_width: with.search_width + growth,
                     ..with
                 };
             }
@@ -380,11 +395,12 @@ fn layout_with(
     stepper: bool,
     pan_allowed: bool,
 ) -> Layout {
-    // Check responsive collapse breakpoints (down to 420 pt).
+    // Follows Opus Spec §4.1 exact responsive collapse breakpoints (down to 420 pt).
     let pan_inline = pan_allowed && width >= 700.;
     // Laser stays in the `…` menu by default and only appears on the bar while active.
-    let laser_inline = laser_active && !editing && width >= 520.;
-    let assistant_inline = width >= 660.;
+    let laser_inline = laser_active && !editing;
+    // Let a typed search keep both step arrows and a four-digit count.
+    let assistant_inline = width >= 660. && (!active_search || width >= 820.);
     let forward_inline = width >= 560.;
     let share_inline = width >= 480.;
 
@@ -394,7 +410,7 @@ fn layout_with(
     let history_w = if forward_inline { 2. * BACK_BTN } else { 0. } + 6.;
     let right_tools = (if pan_inline { POINTER_SLOT } else { 0. })
         + (if laser_inline { doc::PITCH } else { 0. })
-        + doc::PITCH // Pen always stays on the bar
+        + doc::PITCH // Pen
         + (if assistant_inline { doc::PITCH } else { 0. })
         + (if share_inline { doc::PITCH } else { 0. })
         + doc::PITCH; // More always stays on the bar
@@ -414,7 +430,7 @@ fn layout_with(
     } else {
         doc::PITCH
     };
-    // A typed search widens the pill, the name giving way down
+    // Wish #188: a typed search widens the pill, the name giving way down
     // to its 80-point floor, so the word shows whole. A bar with only the
     // Search button keeps it: the word shows in its drop-down.
     let search_width = if active_search && idle > doc::PITCH {
@@ -425,6 +441,12 @@ fn layout_with(
     let after_name = (width - fixed - search_width).max(0.);
     let name_width =
         (after_name - doc::NAME_GAP.min((after_name - doc::NAME_FIRST).max(0.))).max(80.);
+    // Only an active Split exit can reduce the available width below 420.
+    let name_width = if width < 420. {
+        (name_width - 12.).max(72.)
+    } else {
+        name_width
+    };
     Layout {
         search_width,
         stepper,
@@ -447,7 +469,7 @@ impl MarkdownWindow {
             || self.chrome.tips || self.chrome.search || self.chrome.search_focused
             || self.chrome.font_draft.is_some() || self.chrome.more
             || self.chrome.context.is_some() || self.chrome.history_menu.is_some()
-            || self.laser.options_open
+            || self.laser.options_open || self.reading.split_options
     }
 
     pub fn scroll_key(&mut self, key: &Key, modifiers: Modifiers) -> Option<Task<Message>> {
@@ -747,9 +769,7 @@ impl MarkdownWindow {
                 Task::batch([
                     iced::clipboard::write(code),
                     Task::perform(
-                        crate::image::editor::spawn(|| {
-                            std::thread::sleep(std::time::Duration::from_millis(1200))
-                        }),
+                        crate::image::editor::delay(std::time::Duration::from_millis(1200)),
                         move |_| Message::Copied(ticket),
                     ),
                 ])
@@ -762,6 +782,7 @@ impl MarkdownWindow {
             }
             Message::Context(point) => {
                 if point.is_some() {
+                    self.chrome.context_revision = self.content_revision;
                     self.chrome.pill_dismissed = true;
                     if self.chrome.pending_word_context {
                         self.chrome.pending_word_context = false;
@@ -782,8 +803,14 @@ impl MarkdownWindow {
                 }
                 self.chrome.context = point;
                 self.chrome.context_link = None;
-                self.chrome.context_rich = None;
-                self.chrome.context_code = point.and_then(|_| self.hovered_code_source());
+                // The inner block and the outer reader can report the same
+                // press in either order. Hover alone isn't a block click.
+                let pending = std::mem::take(&mut self.chrome.pending_block_context);
+                self.chrome.context_block_hit = point.is_some() && pending;
+                if !self.chrome.context_block_hit {
+                    self.chrome.context_rich = None;
+                    self.chrome.context_code = point.and_then(|_| self.hovered_code_source());
+                }
                 Task::none()
             }
             Message::RightClickWord {
@@ -845,7 +872,6 @@ impl MarkdownWindow {
             Message::TogglePan => {
                 self.laser.deactivate();
                 self.chrome.pan_mode = !self.chrome.pan_mode;
-                self.chrome.more = false;
                 if self.chrome.pan_mode {
                     self.chrome.selection = None;
                 }
@@ -854,7 +880,6 @@ impl MarkdownWindow {
             Message::SetPanMode(pan) => {
                 self.laser.deactivate();
                 self.chrome.pan_mode = pan;
-                self.chrome.more = false;
                 if pan {
                     self.chrome.selection = None;
                 }
@@ -889,6 +914,8 @@ impl MarkdownWindow {
                 Task::none()
             }
             Message::CodeContext(code) => {
+                self.chrome.pending_block_context = self.chrome.context.is_none();
+                self.chrome.context_block_hit = self.chrome.context.is_some();
                 self.chrome.context_code = Some(code);
                 self.chrome.context_rich = None;
                 Task::none()
@@ -898,6 +925,8 @@ impl MarkdownWindow {
                 kind,
                 code_index,
             } => {
+                self.chrome.pending_block_context = self.chrome.context.is_none();
+                self.chrome.context_block_hit = self.chrome.context.is_some();
                 self.chrome.context_rich = Some((source, kind, code_index));
                 self.chrome.context_code = None;
                 Task::none()
@@ -920,9 +949,7 @@ impl MarkdownWindow {
                 Task::batch([
                     iced::clipboard::write(text),
                     Task::perform(
-                        crate::image::editor::spawn(|| {
-                            std::thread::sleep(std::time::Duration::from_millis(600))
-                        }),
+                        crate::image::editor::delay(std::time::Duration::from_millis(600)),
                         move |_| Message::PillCopiedDone(ticket),
                     ),
                 ])
@@ -972,6 +999,10 @@ impl MarkdownWindow {
                 self.chrome.name = None;
             }
             Message::Rename => {
+                if self.file_edits.shared() {
+                    self.notice = Some("Close the other tabs for this file before renaming it.".into());
+                    return Task::none();
+                }
                 let Some(name) = self.chrome.name.as_ref().filter(|name| !name.saving) else {
                     return Task::none();
                 };
@@ -1091,8 +1122,10 @@ impl MarkdownWindow {
             doc::second_line(&[&subtitle_text]),
         )
         .width;
+        let split = self.active_split().is_some();
+        let available = if split { width - doc::PITCH } else { width };
         let layout = layout(
-            width,
+            available,
             has_headings,
             !self.query.is_empty(),
             self.edit.active,
@@ -1128,7 +1161,7 @@ impl MarkdownWindow {
             Some(Message::DragTitle),
             self.chrome.name.is_some(),
         );
-        let spaces = self.name_spaces(width, &layout, &fit);
+        let spaces = self.name_spaces(available, &layout, &fit);
         let name: Element<'_, Message> = if self.edit.is_dirty() {
             let dot = container(space()).width(6).height(6).style(|theme| {
                 container::Style::default()
@@ -1245,7 +1278,7 @@ impl MarkdownWindow {
                         .style(|t| bar::search_drop_surface(t, doc::SCALE))
                         .into()
                 }),
-                // Under the tab row when one shows, so the
+                // Wish #201: under the tab row when one shows, so the
                 // shown tab's name and close button stay in sight.
                 popover::Placement::Search {
                     top: 58. + if tabs { bar::TAB_ROW_HEIGHT } else { 0. },
@@ -1272,12 +1305,22 @@ impl MarkdownWindow {
             Message::More(false),
             Message::EscapeDismiss(Box::new(Message::More(false))),
         );
-        let mut controls = doc::leading(leading);
+        let split_button = split.then(|| {
+            let button = doc::tool(
+                Glyph::Split,
+                bar::split::tip(true),
+                Some(Message::Reading(controls::Control::SplitOptions(true))),
+                true,
+                doc::PITCH,
+            );
+            self.reading.split_options_card(button, Message::Reading, || self.more_panel(Group::Split))
+        });
+        let mut controls = doc::leading(leading, split_button);
         for button in history.into_iter().flatten() {
             controls = controls.push(button);
         }
         if layout.stepper {
-            // Markdown's zoom is its text size, so the text size
+            // Wish #187: Markdown's zoom is its text size, so the text size
             // stepper is the zoom control just before the name.
             controls = controls
                 .push(space().width(spaces[0]))
@@ -1406,9 +1449,9 @@ impl MarkdownWindow {
         doc::bar(controls, drag, self.geometry.y > 0. && !tabs)
     }
 
-    /// The clear space from Back or Forward to the name, from the
+    /// Wish #145: the clear space from Back or Forward to the name, from the
     /// name to Search, and from Search to the next control is equal, ink to
-    /// ink. The last space fills what is left. with the text size
+    /// ink. The last space fills what is left. Wish #187: with the text size
     /// stepper before the name, the space from Back or Forward to the
     /// stepper's outline is a fourth equal space (the first returned; 0
     /// without the stepper).
@@ -1420,7 +1463,9 @@ impl MarkdownWindow {
         // The clear room after the last ink before the name: Forward's
         // chevron, or with Back and Forward in `…`, the outline button or
         // the window buttons.
-        let before = if layout.forward_inline {
+        let before = if !layout.forward_inline && !layout.outline && self.active_split().is_some() {
+            doc::tool_margin(Glyph::Split) + 8.
+        } else if layout.forward_inline {
             let (_, chevron_right) = bar::sf_symbol_ink("chevron.right", 13.5, 16, true);
             BACK_BTN - (BACK_BTN - 16.) / 2. - chevron_right
         } else if layout.outline {
@@ -1518,7 +1563,7 @@ impl MarkdownWindow {
                 },
             )
         } else {
-            // A search still on (after its tab was left and
+            // Wish #202: a search still on (after its tab was left and
             // shown again) keeps its word in the field, not "Search".
             let typed = !self.query.is_empty();
             let label = if typed {
@@ -1551,7 +1596,7 @@ impl MarkdownWindow {
                 )
             }
         });
-        // The typed word comes first; next come the match
+        // Wish #188 & #211: the typed word comes first; next come the match
         // count and clickable previous/next arrows, ahead of the decorative
         // magnifier, so the magnifier steps aside first on tight bars.
         let (show_glyph, show_count, show_arrows) = match &count_label {
@@ -1888,7 +1933,7 @@ impl MarkdownWindow {
                 .push(group(Group::Paper, &controls::paper_name(self.paper), true))
                 .push(group(
                     Group::Split,
-                    if self.split_on() || self.reading.comparison.is_some() {
+                    if self.active_split().is_some() {
                         "On"
                     } else {
                         ""
@@ -2057,15 +2102,12 @@ impl MarkdownWindow {
             Group::Paper => controls::paper_rows(self.paper, Message::Paper),
             Group::Split => self.reading.split_rows(
                 controls::SplitActions {
-                    active: self
-                        .reading
-                        .comparison
-                        .or_else(|| self.split_on().then_some(self.split_orientation)),
+                    active: self.active_split(),
                     close: Message::ToggleSplitView,
                     orient: Message::ToggleSplitOrientation,
                     swap: (!self.edit.active)
                         .then_some(Message::Side(crate::ui::Outside::new(Action::SwapSides))),
-                    link: (self.split_active && !self.edit.active)
+                    link: ((self.split_active || self.reading.paired) && !self.edit.active)
                         .then_some(Message::LinkScrolling),
                 },
                 Message::Reading,
@@ -2113,47 +2155,62 @@ impl MarkdownWindow {
             .or_else(|| headings.first())
             .map(|(i, _, _)| *i);
         let entries = column(headings.into_iter().map(|(i, level, label)| {
-            let active = selected == Some(i);
-            let indent = f32::from(level - 1) * 14. + 10.;
-            let font = if active {
-                bar::name_font()
-            } else {
-                ui::font::TEXT
-            };
-            let full = label;
-            let label = outline_label(&full, indent, font, OUTLINE_WIDTH);
-            let shortened = label != full;
-            let entry = button(
-                container(
-                    text(label)
-                        .size(13)
-                        .font(font)
-                        .wrapping(text::Wrapping::None),
-                )
-                .height(Fill)
-                .align_y(Center),
-            )
-            .on_press(Message::JumpTo(i))
+            container(iced::widget::lazy(
+                (
+                    i,
+                    level,
+                    label,
+                    selected == Some(i),
+                    ui::component::tooltips_suppressed(),
+                ),
+                move |(_, _, label, _, suppress)| -> Element<'static, Message> {
+                    let label = label.clone();
+                    let active = selected == Some(i);
+                    let indent = f32::from(level - 1) * 14. + 10.;
+                    let font = if active {
+                        bar::name_font()
+                    } else {
+                        ui::font::TEXT
+                    };
+                    let full = label;
+                    let label = outline_label(&full, indent, font, OUTLINE_WIDTH);
+                    let shortened = label != full;
+                    let entry = button(
+                        container(
+                            text(label)
+                                .size(13)
+                                .font(font)
+                                .wrapping(text::Wrapping::None),
+                        )
+                        .height(Fill)
+                        .align_y(Center),
+                    )
+                    .on_press(Message::JumpTo(i))
+                    .width(Fill)
+                    .height(30)
+                    .padding(iced::Padding::default().left(indent).right(1))
+                    .style(move |t, status| button::Style {
+                        text_color: if active {
+                            doc::link(t)
+                        } else if level == 1 {
+                            bar::title(t)
+                        } else {
+                            bar::ink(t)
+                        },
+                        ..bar::sidebar_row_style(t, status, active)
+                    });
+                    // Like the file name in the reading bar, a shortened heading
+                    // shows its full text on hover; one that fits needs no tip.
+                    if shortened && !suppress {
+                        bar::hover(entry, full)
+                    } else {
+                        entry.into()
+                    }
+                },
+            ))
             .width(Fill)
             .height(30)
-            .padding(iced::Padding::default().left(indent).right(1))
-            .style(move |t, status| button::Style {
-                text_color: if active {
-                    doc::link(t)
-                } else if level == 1 {
-                    bar::title(t)
-                } else {
-                    bar::ink(t)
-                },
-                ..bar::sidebar_row_style(t, status, active)
-            });
-            // Like the file name in the reading bar, a shortened heading
-            // shows its full text on hover; one that fits needs no tip.
-            if shortened {
-                bar::hover(entry, full)
-            } else {
-                entry.into()
-            }
+            .into()
         }));
         // The contents list is a sidebar: same 22-point zone and bar as the
         // PDF sidebar's (menus keep their own 9-point one).
@@ -2336,6 +2393,15 @@ impl MarkdownWindow {
             self.chrome.context,
             || {
                 let mut items = column![];
+                #[cfg(target_os = "macos")]
+                if self.ask_source().is_some() {
+                    items = items.push(doc::menu_row(
+                        Icon::SmartToy,
+                        self.ask_destination.label(),
+                        "",
+                        Some(Message::Ask(self.ask_destination.clone(), self.content_revision)),
+                    ));
+                }
                 if let Some(selection) = &self.chrome.selection {
                     let excerpt: String = selection.text.chars().take(20).collect();
                     let excerpt = if selection.text.chars().count() > 20 {
@@ -3178,7 +3244,7 @@ mod outline_label_tests {
             let mut system = iced::advanced::graphics::text::font_system()
                 .write()
                 .unwrap();
-            for file in ui::font::files().into_iter().chain(bar::fonts()) {
+            for file in ui::font::files().chain(bar::fonts()) {
                 system.load_font(file);
             }
         });
@@ -3240,5 +3306,88 @@ mod outline_label_tests {
         assert_eq!(fit_end("Glycolysis", |s| s.chars().count() <= 5), "Glyc…");
         assert_eq!(fit_end("  Glycolysis  ", |_| true), "Glycolysis");
         assert_eq!(fit_end("1. Cell Energy", |s| s.chars().count() <= 4), "1.…");
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl MarkdownWindow {
+    fn ask_source(&self) -> Option<&str> {
+        self.chrome.context?;
+        if self.chrome.context_revision != self.content_revision {
+            return None;
+        }
+        if self.chrome.context_word {
+            return self.selected_text().filter(|s| !s.trim().is_empty());
+        }
+        if !self.chrome.context_block_hit {
+            return None;
+        }
+        self.chrome.context_rich.as_ref()
+            .map(|(source, _, _)| source.as_str())
+            .or(self.chrome.context_code.as_deref())
+            .filter(|s| !s.trim().is_empty())
+    }
+
+    pub fn take_ask_draft(&mut self, revision: u64) -> Option<crate::ask::Draft> {
+        let draft = self.ask_source()
+            .filter(|_| revision == self.content_revision)
+            .map(|text| crate::ask::Draft::text(text.to_owned()));
+        let _ = self.update_chrome(Message::Context(None));
+        draft
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn ask_follows_the_highlight_after_either_order_of_markdown_right_click_events() {
+    let (mut doc, _) = MarkdownWindow::open("draft.md".into());
+    doc.items = iced::widget::markdown::parse("# A\n\nVisible paragraph\n\n# B\n\nPrivate tail").collect();
+    doc.geometry.blocks = (0..4).map(|i| Some((i as f32 * 100.,80.))).collect();
+    doc.geometry.viewport = 185.;
+    for word_first in [true, false] {
+        for (block, offset, expected) in [(0, 3, "αβ\n心 🧪"), (1, 0, "different"), (1, 11, "word")] {
+            doc.chrome.selection = Some(Selection { block: 0, range: 0..12, text: "αβ\n心 🧪".into() });
+            let word = Message::RightClickWord { block, offset, plain: "different word".into() };
+            let click = Message::Context(Some(iced::Point::ORIGIN));
+            let events = if word_first { [word, click] } else { [click, word] };
+            for message in events { let _ = doc.update(message); }
+            assert_eq!(doc.selected_text(), Some(expected));
+            assert_eq!(doc.take_ask_draft(doc.content_revision).unwrap().text, expected);
+            assert!(doc.take_ask_draft(doc.content_revision).is_none());
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn ask_never_falls_back_to_the_markdown_viewport() {
+    let (mut doc, _) = MarkdownWindow::open("draft.md".into());
+    doc.items = iced::widget::markdown::parse("Unselected grades").collect();
+    doc.geometry.blocks = vec![Some((0., 100.))];
+    doc.geometry.viewport = 185.;
+    let _ = doc.update(Message::Context(Some(iced::Point::ORIGIN)));
+    assert!(doc.take_ask_draft(doc.content_revision).is_none());
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn ask_uses_only_the_right_clicked_code_or_diagram_in_either_event_order() {
+    for inner_first in [true,false] {
+        for (source, hit) in [
+            ("  if x < 0 { return; }\n", Message::CodeContext("  if x < 0 { return; }\n".into())),
+            ("graph LR\nA --> B", Message::RichContext { source:"graph LR\nA --> B".into(), kind: super::rich::RichKind::Mermaid, code_index: Some(5) }),
+        ] {
+            let (mut doc, _) = MarkdownWindow::open("draft.md".into());
+            let click = Message::Context(Some(iced::Point::ORIGIN));
+            for message in if inner_first { [hit,click] } else { [click,hit] } {
+                let _ = doc.update(message);
+            }
+            assert_eq!(doc.take_ask_draft(doc.content_revision).unwrap().text, source);
+            let _ = doc.update(Message::Context(Some(iced::Point::ORIGIN)));
+            assert!(doc.take_ask_draft(doc.content_revision).is_none());
+            let _ = doc.update(Message::Context(Some(iced::Point::ORIGIN)));
+            let _ = doc.update(Message::CodeContext("stale".into()));
+            assert!(doc.take_ask_draft(doc.content_revision + 1).is_none());
+        }
     }
 }

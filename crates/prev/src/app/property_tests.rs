@@ -22,26 +22,11 @@ use super::save_tests::{Driver, isolate_stores};
 use super::{Content, Message, tabs};
 
 /// Fast, zero-dependency deterministic PRNG (SplitMix64).
-#[derive(Clone)]
-struct Rng(u64);
+#[path = "../../../test_rng.rs"]
+mod random;
+use random::Rng;
 
 impl Rng {
-    fn new(seed: u64) -> Self {
-        Self(seed)
-    }
-
-    fn next_u64(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    fn usize(&mut self, bound: usize) -> usize {
-        (self.next_u64() as usize) % bound
-    }
-
     fn f32_range(&mut self, lo: f32, hi: f32) -> f32 {
         let unit = ((self.next_u64() >> 40) as f32) / ((1u64 << 24) as f32);
         lo + unit * (hi - lo)
@@ -288,20 +273,11 @@ fn property_markup_undo_redo_circle_eraser_and_save_reload() {
         // Save to disk and validate with a fresh MuPDF open.
         let check_path = dir.path().join("reloaded.pdf");
         let out = check_path.clone();
-        let saved = iced::futures::executor::block_on(
-            driver
-                .pdf(id)
-                .unwrap()
-                .viewer()
-                .unwrap()
-                .handle
-                .save(Box::new(move |bytes| {
-                    std::fs::write(&out, bytes).map_err(|e| e.to_string())
-                })),
-        )
+        iced::futures::executor::block_on(driver.pdf(id).unwrap().viewer().unwrap().handle.save(
+            Box::new(move |bytes| std::fs::write(&out, bytes).map_err(|e| e.to_string())),
+        ))
         .expect("worker replied")
         .expect("save succeeded");
-        let _ = saved;
         let reopened = MupdfEngine
             .open(&check_path)
             .unwrap_or_else(|e| panic!("seed {seed:#x}: saved PDF failed MuPDF validation: {e}"));
@@ -496,7 +472,7 @@ fn property_four_rotation_geometry_roundtrip_and_bounds() {
 
 /// Property 3: Across randomized edit + external-replacement sequences, Cove
 /// NEVER overwrites a file replaced on disk by another program, while Export
-/// cleanly preserves unsaved edits.
+/// cleanly preserves the reader's edits.
 #[test]
 fn property_external_file_replacement_never_overwritten() {
     isolate_stores();
@@ -557,7 +533,7 @@ fn property_external_file_replacement_never_overwritten() {
             "seed {seed:#x}: Cove overwrote an externally replaced file on Save/Close!"
         );
 
-        // Export must still recover the edited PDF cleanly without touching `path`.
+        // Export must still recover the reader's graded PDF cleanly without touching `path`.
         let recovered = dir.path().join("recovered-export.pdf");
         driver.export(id, &[], &recovered);
         assert!(
@@ -703,4 +679,310 @@ fn property_laser_markup_autohide_tabbar_state_machine() {
         // 2. Active window can always build its complete Iced view tree cleanly.
         let _ = driver.prev.view(id);
     }
+}
+
+const WAIT: Duration = Duration::from_secs(10);
+
+#[test]
+fn property_p1_same_name_edits_rename_trash_export_and_close() {
+    use super::save_tests::{form_in_folder, note, notes_on_disk};
+    use prev::image::window::Message as Image;
+    let mut rng = Rng::new(0xc06e_0001);
+    for quit in [false, true] {
+        let (_a, a) = form_in_folder();
+        let (_b, b) = form_in_folder();
+        let (target, other) = if rng.bool() { (a, b) } else { (b, a) };
+        let untouched = std::fs::read(&other).unwrap();
+        let mut d = Driver::new();
+        d.prev.settings.open_in_tabs = false;
+        d.prev.settings.ask_before_trash = true;
+        let id = d.open(&target);
+        let peer = d.open(&other);
+        let peer_doc = d.prev.doc(peer);
+        let question = d.prev.trash_front(peer, peer_doc);
+        d.add(question);
+        let ticket = d.prev.trash_tickets;
+        assert!(d.prev.trash_questions.contains_key(&ticket));
+        let cancel = d.prev.trash_answered(ticket, false, false);
+        d.add(cancel);
+        assert!(d.prev.trash_questions.is_empty());
+        let grade = format!("Score {}", rng.usize(101));
+        d.edit(id, note(&grade));
+        let renamed = target.with_file_name("graded.pdf");
+        super::rename_tests::submit_rename(&mut d, id, "graded");
+        assert!(
+            d.run_until(WAIT, |d| {
+                d.pdf(id)
+                    .is_some_and(|pdf| pdf.path() == renamed && !pdf.name_popover_open())
+            })
+        );
+        d.edit(id, note("second edit"));
+        if quit {
+            d.quit(id);
+        } else {
+            d.send(Message::CloseRequested(id));
+        }
+        assert!(d.run_until(WAIT, |d| if quit {
+            d.exited
+        } else {
+            d.closed.contains(&id)
+        }));
+        assert!(!target.exists());
+        assert_eq!(notes_on_disk(&renamed), [grade, "second edit".into()]);
+        assert_eq!(std::fs::read(&other).unwrap(), untouched);
+        // A stale confirmation must not move a replacement at the same path.
+        let mut d = Driver::new();
+        d.prev.settings.ask_before_trash = true;
+        let host = d.open(&renamed);
+        let ask = d.prev.ask_to_trash(host, vec![other.clone()], None);
+        d.add(ask);
+        let ticket = d.prev.trash_tickets;
+        assert!(d.prev.trash_questions.contains_key(&ticket));
+        let replacement = other.with_file_name("replacement.pdf");
+        blank_packet(&replacement, 3);
+        let expected = std::fs::read(&replacement).unwrap();
+        std::fs::rename(replacement, &other).unwrap();
+        let confirm = d.prev.trash_answered(ticket, true, false);
+        d.add(confirm);
+        assert!(d.run_until(WAIT, |d| !d.prev.trash_notes.is_empty()));
+        assert_eq!(std::fs::read(&other).unwrap(), expected);
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let photo = dir.path().join("grade.png");
+    let copy = dir.path().join("export.png");
+    let original = ::image::RgbImage::from_pixel(160, 120, ::image::Rgb([255, 255, 255]));
+    original.save(&photo).unwrap();
+    let mut d = Driver::new();
+    let id = d.open(&photo);
+    let doc = d.prev.doc(id);
+    d.send(Message::Image(doc, Image::ToggleMarkup));
+    assert!(d.run_until(WAIT, |d| {
+        d.images(id)
+            .unwrap()
+            .agent_markup()
+            .is_some_and(|(_, v, _)| v.is_some())
+    }));
+    d.send(Message::Image(
+        doc,
+        Image::Markup(
+            0,
+            pdf_window::Message::Edit(EditMessage::Agent(Box::new(note(&format!(
+                "Score {}",
+                rng.usize(101)
+            ))))),
+        ),
+    ));
+    d.send(Message::Image(doc, Image::Export));
+    d.send(Message::Image(doc, Image::ExportFormat("png")));
+    d.send(Message::Image(
+        doc,
+        Image::ExportTarget(Ok(Some((copy.clone(), vec![])))),
+    ));
+    assert!(d.run_until(WAIT, |_| copy.is_file()));
+    let exported = ::image::open(copy).unwrap().to_rgb8();
+    assert_eq!(exported.dimensions(), original.dimensions());
+    assert!(
+        exported
+            .enumerate_pixels()
+            .any(|(x, y, p)| x < 45 && y < 45 && p.0 != [255; 3])
+    );
+    assert_eq!(::image::open(photo).unwrap().to_rgb8(), original);
+}
+
+#[test]
+fn property_p3_split_pair_reload_keeps_reading_place() {
+    use super::Action;
+    use prev::ui::reading::controls::{Pane, Rate};
+    let mut rng = Rng::new(0xc06e_0003);
+    let dir = tempfile::tempdir().unwrap();
+    let paths = ["left.pdf", "right.pdf"].map(|name| dir.path().join(name));
+    for path in &paths {
+        blank_packet(path, 5);
+    }
+    let mut d = Driver::new();
+    d.prev.settings.open_in_tabs = true;
+    let id = d.open(&paths[0]);
+    let first = d.prev.doc(id);
+    let page = 1 + rng.usize(3);
+    d.send(Message::Pdf(
+        first,
+        pdf_window::Message::Viewer(PdfMessage::GoTo { page, point: None }),
+    ));
+    let show = d.prev.shortcut(first, Action::Thumbnails);
+    d.add(show);
+    d.send(Message::Pdf(first, pdf_window::Message::ThumbnailPressed(page)));
+    assert!(d.pdf(id).unwrap().viewer().unwrap().selected_pages.contains(&page));
+    let hide = d.prev.shortcut(first, Action::HideSidebar);
+    d.add(hide);
+    assert!(d.pdf(id).unwrap().sidebar().is_none());
+    let viewer = d.pdf(id).unwrap().viewer().unwrap();
+    assert!(viewer.selected_pages.is_empty());
+    assert_eq!(viewer.target_pages(), [page]);
+    // Exercise the same-document split separately from the tab chooser.
+    for split in [true, false] {
+        let task = d.prev.pdf_mut(first).unwrap().shortcut(Action::ToggleSplitView).unwrap();
+        d.add(task.map(move |msg| Message::Pdf(first, msg)));
+        let pdf = d.pdf(id).unwrap();
+        assert_eq!(pdf.split_view_active(), split);
+        assert_eq!(pdf.viewer().unwrap().current, page);
+    }
+    let open = d.prev.open_paths(vec![paths[1].clone()]);
+    d.add(open);
+    assert!(d.run_until(WAIT, |d| d.prev.windows[&id].tabs.len() == 2
+        && d.pdf(id).and_then(|p| p.viewer()).is_some()));
+    let second = d.prev.tab_showing(&paths[1]).unwrap();
+    d.send(Message::Perform(id, Action::CompareTabs));
+    let active = d.prev.doc(id);
+    d.prev
+        .windows
+        .get_mut(&id)
+        .unwrap()
+        .toggle_pair_link(active);
+    for round in 0..4 {
+        let active = d.prev.doc(id);
+        let peer = if active == first { second } else { first };
+        let index = usize::from(active == second);
+        let rate = Rate::ALL[rng.usize(Rate::ALL.len())];
+        d.prev
+            .windows
+            .get_mut(&id)
+            .unwrap()
+            .set_pane_speed(active, Pane::Second, rate);
+        let wanted = 1 + rng.usize(3);
+        d.send(Message::Pdf(
+            active,
+            pdf_window::Message::Viewer(PdfMessage::GoTo {
+                page: wanted,
+                point: None,
+            }),
+        ));
+        let replacement = dir.path().join("new.pdf");
+        let pages = 6 + round;
+        blank_packet(&replacement, pages);
+        std::fs::rename(replacement, &paths[index]).unwrap();
+        d.send(Message::Pdf(active, pdf_window::Message::FileChangedOnDisk));
+        assert!(d.run_until(WAIT, |d| {
+            d.pdf(id)
+                .and_then(|p| p.viewer())
+                .is_some_and(|v| v.page_count() == pages)
+        }));
+        let pdf = d.pdf(id).unwrap();
+        assert_eq!(pdf.viewer().unwrap().current, wanted);
+        assert!(pdf.reading.linked.enabled);
+        assert_eq!(pdf.reading.linked.rates[1], rate);
+        assert!(!pdf.split_view_active());
+        assert_eq!(
+            d.prev.windows[&id].pair().unwrap().other(active),
+            Some(peer)
+        );
+        d.send(Message::Pair(
+            id,
+            active,
+            peer,
+            pdf_window::PaneAction::Activate,
+        ));
+        assert_eq!(d.prev.doc(id), peer);
+    }
+}
+
+#[test]
+fn property_p5_markdown_history_stale_images_and_mid_save_edits() {
+    use iced::futures::{StreamExt, executor::block_on};
+    use iced::widget::text_editor::{Action, Edit};
+    use prev::markdown::{LeaveChoice, MarkdownWindow, Message as M};
+    fn reply(task: iced::Task<M>, accept: impl Fn(&M) -> bool) -> M {
+        let mut stream = iced_runtime::task::into_stream(task).unwrap();
+        while let Some(action) = block_on(stream.next()) {
+            if let iced_runtime::Action::Output(msg) = action
+                && accept(&msg)
+            {
+                return msg;
+            }
+        }
+        panic!("missing Markdown response")
+    }
+    let mut rng = Rng::new(0xc06e_0005);
+    let dir = tempfile::tempdir().unwrap();
+    let paths = ["one", "two"].map(|folder| {
+        let base = dir.path().join(folder);
+        std::fs::create_dir(&base).unwrap();
+        let path = base.join("notes.md");
+        let color = if folder == "one" {
+            [255u8, 0, 0]
+        } else {
+            [0, 0, 255]
+        };
+        ::image::RgbImage::from_pixel(48, 48, ::image::Rgb(color))
+            .save(base.join("diagram.png"))
+            .unwrap();
+        std::fs::write(
+            &path,
+            format!(
+                "# Heading\n\n{}\n\n![chart](diagram.png)",
+                "word ".repeat(if folder == "one" { 2 } else { 6 })
+            ),
+        )
+        .unwrap();
+        path
+    });
+    let (mut md, open) = MarkdownWindow::open(paths[0].clone());
+    let file = |task| reply(task, |m| matches!(m, M::FileLoaded(..)));
+    let image = |task| reply(task, |m| matches!(m, M::ImageLoaded(..)));
+    let save = |task| reply(task, |m| matches!(m, M::SaveFinished(..)));
+    let first = file(open);
+    let stale = image(md.update(first.clone()));
+    let link = M::LinkClicked("../two/notes.md#heading".into());
+    let mut load = file(md.update(link.clone()));
+    for _ in 0..3 + rng.usize(4) {
+        let _ = md.update(M::Back);
+        let next = file(md.update(M::Forward));
+        let _ = md.update(load);
+        assert!(!md.has_content());
+        load = next;
+    }
+    let fresh = image(md.update(load));
+    let _ = md.update(fresh);
+    let _ = md.update(stale);
+    let _ = md.update(first);
+    assert_eq!(
+        md.path().canonicalize().unwrap(),
+        paths[1].canonicalize().unwrap()
+    );
+    assert_eq!(md.counts().0, 9);
+    let old = md.reading_preferences().0;
+    let _ = md.update(M::ZoomIn);
+    assert!(md.reading_preferences().0 > old);
+    drop(md.view(&iced::Theme::Light));
+    let _ = md.update(M::Export);
+    let copy = dir.path().join("preview.png");
+    let exported = reply(md.update(M::ExportTarget(Ok(Some(copy.clone())))), |m| {
+        matches!(m, M::Exported(_))
+    });
+    assert!(matches!(exported, M::Exported(Ok(_))), "{exported:?}");
+    let pixels = ::image::open(copy).unwrap().to_rgb8();
+    assert!(pixels.pixels().any(|p| p.0 == [0, 0, 255]));
+    assert!(!pixels.pixels().any(|p| p.0 == [255, 0, 0]));
+    let _ = md.update(M::ToggleEdit);
+    let insert = |c| M::EditAction(Action::Edit(Edit::Insert(c)));
+    let _ = md.update(insert('X'));
+    let saving = md.update(M::SaveEdit);
+    let _ = md.update(insert('Y'));
+    let _ = md.update(M::Back);
+    let _ = md.update(M::LeaveDecision(LeaveChoice::Save));
+    let again = md.update(save(saving));
+    let returning = md.update(save(again));
+    let _ = md.update(file(returning));
+    assert_eq!(md.path(), paths[0]);
+    assert!(std::fs::read_to_string(&paths[1]).unwrap().contains("XY"));
+    let _ = md.update(M::ToggleEdit);
+    let _ = md.update(insert('Z'));
+    std::fs::write(&paths[0], "external replacement").unwrap();
+    let result = save(md.update(M::SaveEdit));
+    let _ = md.update(result);
+    assert!(md.has_unsaved_edits() && md.save_failed());
+    assert_eq!(
+        std::fs::read_to_string(&paths[0]).unwrap(),
+        "external replacement"
+    );
 }

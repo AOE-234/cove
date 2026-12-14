@@ -105,6 +105,8 @@ pub enum OpenFrom {
     Start(window::Id),
     NewTab(window::Id),
     NewWindow,
+    /// A file explicitly dropped to open it as a tab, including the canvas
+    /// Open in New Tab card. Ordinary Open commands still focus an owner.
     Strip(window::Id),
 }
 
@@ -112,12 +114,14 @@ enum Incoming {
     File(PathBuf, Result<Option<FileKind>, String>),
     Photos(Vec<(usize, PathBuf, Source)>),
     Existing(DocId, PathBuf),
+    AnotherView(DocId, PathBuf, FileKind),
 }
 
 impl Incoming {
     fn kind(&self) -> Kind {
         match self {
-            Self::File(_, Ok(Some(FileKind::Pdf))) => Kind::Reading,
+            Self::File(_, Ok(Some(FileKind::Pdf))) | Self::AnotherView(_, _, FileKind::Pdf) => Kind::Reading,
+            Self::AnotherView(..) => Kind::Viewer,
             Self::File(_, Ok(Some(FileKind::Markdown))) | Self::Photos(_) => Kind::Viewer,
             _ => Kind::Single,
         }
@@ -345,6 +349,32 @@ impl Prev {
                 ));
             }
             if let Some(doc) = existing {
+                if let Some(target) = batch.strip
+                    && !self.closing.contains_key(&doc)
+                    && matches!(kind, Ok(Some(FileKind::Pdf)))
+                    && self.pdf_mut(doc).is_some_and(|pdf| pdf.path() == path && pdf.awaiting_first_view())
+                {
+                    self.pending_pdf_views.push((doc, target, path.clone()));
+                }
+                if batch.strip.is_some()
+                    && !self.closing.contains_key(&doc)
+                    && let Some((id, _)) = self.locate(doc)
+                    && self.tab_target(id, window_kind)
+                    && let Ok(Some(kind)) = kind
+                    && let Some(Tab { content: Content::Document(d), .. }) = self.tab(doc)
+                    && match kind {
+                        FileKind::Pdf => d.pdf.as_ref().is_some_and(|pdf| {
+                            pdf.path() == path && !pdf.rename_in_progress()
+                                && !pdf.awaiting_first_view() && pdf.viewer().is_some()
+                        }),
+                        FileKind::Markdown => d.markdown.as_ref().is_some_and(|md| md.path() == path),
+                        FileKind::Image(_) | FileKind::Svg => d.images.as_ref().is_some_and(|im| im.index_of(&path).is_some()),
+                    }
+                {
+                    self.has_linked_views = true;
+                    entries.push((order, Incoming::AnotherView(doc, path, kind)));
+                    continue;
+                }
                 entries.push((order, Incoming::Existing(doc, path)));
                 continue;
             }
@@ -422,7 +452,7 @@ impl Prev {
                 }
                 // `Select` takes the item number, not the place in the
                 // folder's sorted order (`paths()`); mixing them showed the
-                // folder's other picture.
+                // folder's other picture (wish 148).
                 let index = self
                     .images_mut(doc)
                     .and_then(|images| images.index_of(&path));
@@ -438,6 +468,51 @@ impl Prev {
             let windows_before = self.windows.len();
             let (doc, task) = match entry {
                 Incoming::File(path, kind) => self.open_file_in(path, kind, target),
+                Incoming::AnotherView(owner, path, FileKind::Pdf) => {
+                    let Some((mut pdf, ready)) = self.pdf_mut(owner).and_then(|pdf| pdf.duplicate_tab()) else {
+                        tasks.push(self.focus_doc(owner));
+                        continue;
+                    };
+                    self.configure_pdf(&mut pdf);
+                    let (doc, inserted) = self.insert_document(
+                        Content::Document(Document {
+                            path, kind: Ok(Some(FileKind::Pdf)), pdf: Some(Box::new(pdf)),
+                            images: None, markdown: None,
+                        }), target,
+                    );
+                    (doc, Task::batch([inserted, ready.map(move |m| Message::Pdf(doc, m))]))
+                }
+                Incoming::AnotherView(owner, path, FileKind::Markdown) => {
+                    let (mut md, loading) = self.prepare_markdown(&path);
+                    let Some(original) = self.markdown_mut(owner) else { continue };
+                    md.share_edits_with(original);
+                    let (doc, inserted) = self.insert_document(
+                        Content::Document(Document {
+                            path, kind: Ok(Some(FileKind::Markdown)), pdf: None,
+                            images: None, markdown: Some(Box::new(md)),
+                        }), target,
+                    );
+                    (doc, Task::batch([inserted, loading.map(move |m| Message::Markdown(doc, m))]))
+                }
+                Incoming::AnotherView(owner, path, kind) => {
+                    let source = match kind {
+                        FileKind::Image(format) => Source::Raster(format),
+                        FileKind::Svg => Source::Svg,
+                        _ => unreachable!(),
+                    };
+                    let (mut images, loading) = self.prepare_images(vec![(path.clone(),source)]);
+                    if !self.images_mut(owner).is_some_and(|original| images.share_edits_with(original, &path)) {
+                        tasks.push(self.focus_doc(owner));
+                        continue;
+                    }
+                    let (doc, inserted) = self.insert_document(
+                        Content::Document(Document {
+                            path, kind: Ok(None), pdf: None,
+                            images: Some(Box::new(images)), markdown: None,
+                        }), target,
+                    );
+                    (doc, Task::batch([inserted, loading.map(move |m| Message::Image(doc, m))]))
+                }
                 Incoming::Photos(files) => {
                     if let Some(doc) = batch.photo
                         && self
@@ -542,6 +617,79 @@ impl Prev {
             window.active = window.tabs.iter().position(|tab| tab.id == active).unwrap();
             window.strip.show_active();
         }
+    }
+
+    /// A folder may have prefetched this picture before another tab opened
+    /// it. Join just the visited item, without registering the whole folder.
+    pub(super) fn join_photo_if_open(&mut self, doc: DocId, path: &Path) {
+        let mut reader = None;
+        let mut owner = None;
+        for tab in self.windows.values_mut().flat_map(|w| &mut w.tabs) {
+            let Content::Document(document) = &mut tab.content else { continue };
+            let Some(images) = document.images.as_deref_mut() else { continue };
+            if tab.id == doc {
+                reader = Some(images);
+            } else if images.opened_paths().any(|shown| shown == path) {
+                owner = Some(images);
+            }
+            if reader.is_some() && owner.is_some() {
+                break;
+            }
+        }
+        if let (Some(reader), Some(owner)) = (reader, owner) {
+            self.has_linked_views |= reader.share_edits_with(owner, path);
+        }
+    }
+
+    /// Publish worker acknowledgements before an edited tab can close,
+    /// including when its sibling has been torn out to another window.
+    pub(super) fn sync_duplicate_tabs(&mut self) -> Task<Message> {
+        if !self.has_linked_views && self.pending_pdf_views.is_empty() {
+            return Task::none();
+        }
+        let mut tasks = Vec::new();
+        for (owner, target, path) in std::mem::take(&mut self.pending_pdf_views) {
+            if self.quit_in_progress() || self.closing.contains_key(&owner) || !self.windows.contains_key(&target) {
+                continue;
+            }
+            let Some(pdf) = self.pdf_mut(owner).filter(|p| p.path() == path) else { continue };
+            if pdf.awaiting_first_view() {
+                self.pending_pdf_views.push((owner, target, path));
+            } else if pdf.viewer().is_some() {
+                tasks.push(self.open_from(vec![path], OpenFrom::Strip(target)));
+            }
+        }
+        let mut copies = Vec::new();
+        let mut visits = Vec::new();
+        for tab in self.windows.values_mut().flat_map(|w| &mut w.tabs) {
+            let Content::Document(d) = &mut tab.content else { continue };
+            let id = tab.id;
+            if let Some(pdf) = &mut d.pdf {
+                copies.extend(pdf.take_tab_changes());
+            } else if let Some(task) = d.markdown.as_mut().and_then(|m| m.sync_saved_text()) {
+                tasks.push(task.map(move |m| Message::Markdown(id, m)));
+            } else if let Some(images) = &mut d.images {
+                if let Some(path) = images.take_first_visit() {
+                    visits.push((id, path));
+                }
+                if let Some(task) = images.sync_saved_photos() {
+                    tasks.push(task.map(move |m| Message::Image(id, m)));
+                }
+            }
+        }
+        for (id, path) in visits {
+            self.join_photo_if_open(id, &path);
+        }
+        if !copies.is_empty() {
+            for tab in self.windows.values_mut().flat_map(|w| &mut w.tabs) {
+                let Content::Document(d) = &mut tab.content else { continue };
+                if let Some(pdf) = &mut d.pdf {
+                    let id = tab.id;
+                    tasks.push(pdf.sync_tab_changes(&copies).map(move |m| Message::Pdf(id, m)));
+                }
+            }
+        }
+        Task::batch(tasks)
     }
 
     pub(super) fn insert_document(
@@ -653,7 +801,7 @@ mod tests {
         let pending = driver.prev.recent_reads;
         driver.prev.recent_slow = true;
         open(&mut driver, &first);
-        assert_eq!(paths(&driver), [first.clone()]);
+        assert_eq!(paths(&driver), std::slice::from_ref(&first));
         open(&mut driver, &second);
         assert_eq!(paths(&driver), [second.clone(), first.clone()]);
         let _ = driver
@@ -679,7 +827,7 @@ mod tests {
         filetype::detect_path(path)
     }
 
-    /// A photo and a drawing from one folder, opened one after the
+    /// Wish 148: a photo and a drawing from one folder, opened one after the
     /// other and then again, each as Finder or a path hands them over. The
     /// drawing sorts first, so the folder's "1 of 2" order differs from the
     /// order the photo's tab loaded them in.
@@ -737,7 +885,7 @@ mod tests {
         }
     }
 
-    /// The number an agent reads for the shown picture is
+    /// Wish 148, round 2: the number an agent reads for the shown picture is
     /// its "N of M" place, the numbering "go to image N" takes.
     #[test]
     fn the_shown_picture_number_is_its_place_in_the_folder_order() {

@@ -58,7 +58,10 @@ mod macos {
             group(menu.items(), name);
         }
         let find = group(group(menu.items(), "Edit").items(), "Find");
-        children(&find, &["Find", "Show All Results", "Find Next", "Find Previous"]);
+        children(
+            &find,
+            &["Find", "Show All Results", "Find Next", "Find Previous"],
+        );
         let (key, flags) = equivalent(&find, "Show All Results");
         assert_eq!(key.to_lowercase(), "f");
         assert!(flags.contains(Flags::Command | Flags::Shift));
@@ -105,7 +108,10 @@ mod macos {
                 &group(view.items(), "Scroll Speed"),
                 &["Slow", "Normal", "Fast"],
             );
-            let split = group(view.items(), "Split View");
+            let split = group(view.items(), "Split View Options");
+            assert!(view.items().iter().any(|item| matches!(
+                item, MenuItemKind::Check(i) if i.text() == "Split View" && i.is_checked() == state.split_active.is_some()
+            )));
             if state == md {
                 children(
                     &split,
@@ -114,7 +120,6 @@ mod macos {
                         "Top & Bottom",
                         "Swap Sides",
                         "Link Scrolling",
-                        "Close Split View",
                     ],
                 );
             } else {
@@ -209,7 +214,7 @@ mod macos {
                 split_active: Some(SplitOrientation::Vertical),
                 ..state
             });
-            let split = group(view.items(), "Split View");
+            let split = group(view.items(), "Split View Options");
             assert!(split.items().iter().any(|item| matches!(
                 item, MenuItemKind::MenuItem(i) if i.text() == "Swap Sides" && i.is_enabled()
             )));
@@ -219,8 +224,8 @@ mod macos {
             ..md
         });
         children(
-            &group(view.items(), "Split View"),
-            &["Side by Side", "Top & Bottom", "Close Split View"],
+            &group(view.items(), "Split View Options"),
+            &["Side by Side", "Top & Bottom"],
         );
 
         // Rebuild the real AppKit objects with the same path used by install().
@@ -237,7 +242,7 @@ mod macos {
             pair.reading.linked.enabled = true;
             pair.reading.linked.rates = [Rate::Half, Rate::OneAndHalf];
             sync_menu_state(pair);
-            let split = group(view.items(), "Split View");
+            let split = group(view.items(), "Split View Options");
             let titles =
                 [Pane::First, Pane::Second].map(|pane| format!("{} speed", pane.name(layout)));
             children(
@@ -251,7 +256,6 @@ mod macos {
                     "Keep Pages Aligned",
                     &titles[0],
                     &titles[1],
-                    "Close Split View",
                 ],
             );
             for (title, chosen) in titles.iter().zip([0, 4]) {
@@ -272,7 +276,6 @@ mod macos {
                     "Top & Bottom",
                     "Swap Sides",
                     "Link Scrolling",
-                    "Close Split View",
                 ],
             );
             sync_menu_state(pdf);

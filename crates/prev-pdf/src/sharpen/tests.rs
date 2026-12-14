@@ -11,15 +11,20 @@ mod fixtures;
 use fixtures::{assemble_pdf, stream_object as stream};
 
 fn sample(extra: &str, content: &str, mask: bool) -> Vec<u8> {
+    sample_with_ink(extra, content, mask, false)
+}
+
+fn sample_with_ink(extra: &str, content: &str, mask: bool, ink: bool) -> Vec<u8> {
+    let marks = if ink { "15 0 R 16 0 R" } else { "" };
     let page = format!(
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 500 400] {extra} /Resources << /Font << /F 4 0 R >> /XObject << /Im 6 0 R /Fm 10 0 R >> >> /Contents 5 0 R /Annots [8 0 R 11 0 R 14 0 R] >>"
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 500 400] {extra} /Resources << /Font << /F 4 0 R >> /XObject << /Im 6 0 R /Fm 10 0 R >> >> /Contents 5 0 R /Annots [8 0 R 11 0 R 14 0 R {marks}] >>"
     );
     let data = diagram();
     let mask_entry = if mask { "/SMask 9 0 R" } else { "" };
     let image = format!(
         "/Type /XObject /Subtype /Image /Width 440 /Height 160 /ColorSpace /DeviceRGB /BitsPerComponent 8 {mask_entry}"
     );
-    assemble_pdf(&[
+    let mut objects=vec![
         b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [11 0 R] /DA (/F 10 Tf 0 g) /DR << /Font << /F 4 0 R >> >> >> /Outlines 12 0 R >>".to_vec(),
         b"<< /Type /Pages /Kids [3 0 R 7 0 R] /Count 2 >>".to_vec(),page.into_bytes(),
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
@@ -32,7 +37,17 @@ fn sample(extra: &str, content: &str, mask: bool) -> Vec<u8> {
         b"<< /Type /Outlines /First 13 0 R /Last 13 0 R /Count 1 >>".to_vec(),
         b"<< /Title (Reactions) /Parent 12 0 R /Dest [3 0 R /Fit] >>".to_vec(),
         b"<< /Type /Annot /Subtype /Link /Rect [20 360 100 380] /Border [0 0 0] /Dest [7 0 R /Fit] >>".to_vec(),
-    ])
+    ];
+    if ink {
+        for name in ["one", "two"] {
+            objects.push(format!("<< /Type /Annot /Subtype /Ink /NM ({name}) /Rect [10 10 90 90] /InkList [[12 12 88 88]] /AP << /N 17 0 R >> >>").into_bytes());
+        }
+        objects.push(stream(
+            "/Type /XObject /Subtype /Form /BBox [10 10 90 90]",
+            b"12 12 m 88 88 l S\n",
+        ));
+    }
+    assemble_pdf(&objects)
 }
 fn diagram() -> Vec<u8> {
     let vector=assemble_pdf(&[
@@ -163,6 +178,8 @@ fn sharpen_hit_crop_rotation_affine_clip_soft_mask_and_paint_order() {
         false,
     );
     assert_eq!(hit(&*p, 180., 60.), Some(0));
+    let rotated = p.figure_pixels(p.image_at(Point::new(180., 60.)).unwrap(), None).unwrap();
+    assert_eq!((rotated.width, rotated.height), (160, 440));
     assert_eq!(hit(&*p, 90., 190.), None);
     assert_eq!(hit(&*p, -1., 10.), None);
     let p = page("", "q 100 50 -50 100 100 100 cm /Im Do Q", false);
@@ -827,7 +844,9 @@ fn sharpen_detached_copy_keeps_type3_text_above_the_picture() {
     let expected = shown.render(3., area).unwrap();
     let ink = |p: &Bitmap| {
         p.pixels[..240 * 100 * 4]
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|c| c[0] < 40)
             .count()
     };
@@ -896,3 +915,200 @@ fn sharpen_restores_soft_mask_detail_and_preserves_its_other_use() {
         previous = shown;
     }
 }
+
+#[test]
+fn property_p7_sharpen_and_trim_preserve_shared_objects() {
+    use crate::annotation::Kind;
+    let mut rng = crate::random::Rng::new(0xc06e_0007);
+    for round in 0..2 {
+        let content = if round % 2 == 0 {
+            CONTENT.to_owned()
+        } else {
+            CONTENT.replace("/Im", "/Fm")
+        };
+        let bytes = sample_with_ink("", &content, round == 1, true);
+        let mut doc = MupdfEngine.open_bytes(&bytes).unwrap();
+        let index = rng.usize(2);
+        let mut mark = doc
+            .annotations(0)
+            .unwrap()
+            .into_iter()
+            .filter(|a| matches!(a.kind, Kind::Ink(_)))
+            .nth(index)
+            .unwrap();
+        let end = 25. + rng.usize(50) as f32;
+        mark.kind = Kind::Ink(vec![vec![
+            Point::new(12., 388.),
+            Point::new(end, 400. - end),
+        ]]);
+        doc.update_annotation(0, &mark, None).unwrap();
+        let saved = doc.save().unwrap();
+        let pdf = mupdf::pdf::PdfDocument::from_bytes(&saved).unwrap();
+        let appearance = |id| {
+            pdf.new_indirect(id, 0)
+                .unwrap()
+                .get_dict("AP")
+                .unwrap()
+                .unwrap()
+                .get_dict("N")
+                .unwrap()
+                .unwrap()
+        };
+        assert_ne!(
+            appearance(15).as_indirect().unwrap(),
+            appearance(16).as_indirect().unwrap()
+        );
+        assert_eq!(
+            appearance(16 - index as i32).read_stream().unwrap(),
+            b"12 12 m 88 88 l S\n"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source.pdf");
+        std::fs::write(&path, &saved).unwrap();
+        let original = MupdfEngine.open(&path).unwrap();
+        let page = original.display(0).unwrap();
+        let (y, other) = if rng.usize(2) == 0 {
+            (48, 228)
+        } else {
+            (228, 48)
+        };
+        let image = page.image_at(Point::new(350., y as f32 + 80.)).unwrap();
+        let edits = vec![Enhancement {
+            image,
+            strength: Strength::Normal,
+        }];
+        let preview = page.sharpened(&edits).unwrap();
+        let pixels = |page: &dyn PageDisplay, y| render(page, 20, y, 440, 160).pixels;
+        assert_ne!(pixels(&*preview, y), pixels(&*page, y));
+        assert_eq!(pixels(&*preview, other), pixels(&*page, other));
+        let copy = dir.path().join("export.pdf");
+        let target = copy.clone();
+        let (handle, opened) =
+            crate::worker::DocumentHandle::open(Arc::new(MupdfEngine), path.clone());
+        futures::executor::block_on(opened).unwrap().unwrap();
+        futures::executor::block_on(handle.enhanced_copy(
+            BTreeMap::from([(0, edits)]),
+            Box::new(move |data, check| {
+                check(data).unwrap();
+                std::fs::write(target, data).unwrap();
+                Ok(())
+            }),
+        ))
+        .unwrap()
+        .unwrap();
+        let reopened = MupdfEngine.open(&copy).unwrap();
+        let edited = reopened.display(0).unwrap();
+        assert_eq!(pixels(&*edited, other), pixels(&*page, other));
+        assert_eq!(pixels(&*edited, y), pixels(&*preview, y));
+        assert_eq!(edited.search("Chemistry").unwrap().len(), 1);
+        assert_eq!(std::fs::read(path).unwrap(), saved);
+    }
+}
+
+#[test]
+fn figure_layer_survives_save_new_grade_export_print_and_inverse() {
+    use crate::worker::{DocumentHandle, Edit, FileStamp, GuardedWriter};
+    use futures::executor::block_on;
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("Sample.pdf");
+    let bytes = sample("", CONTENT, false);
+    std::fs::write(&source, &bytes).unwrap();
+    let (handle, opened) = DocumentHandle::open(Arc::new(MupdfEngine), source.clone());
+    block_on(opened).unwrap().unwrap();
+    let page = block_on(handle.display(0)).unwrap().unwrap();
+    let image = page.image_at(Point::new(100., 128.)).unwrap();
+    let edits = vec![Enhancement { image, strength: Strength::Normal }];
+    let after = page.sharpened(&edits).unwrap();
+    let expected = render(&*after, 20, 48, 440, 160);
+    let original = render(&*page, 20, 48, 440, 160);
+    assert_ne!(expected, original);
+    let map = BTreeMap::from([(0, edits)]);
+    let writer = || -> GuardedWriter {
+        let path = source.clone();
+        Box::new(move |data, stamp| {
+            assert_eq!(FileStamp::of_path(&path).ok().as_ref(), stamp);
+            std::fs::write(&path, data).unwrap();
+            Ok(Some(FileStamp::of_path(&path).unwrap()))
+        })
+    };
+    let keep = |name: &str, data: &[u8]| {
+        if let Some(dir) = std::env::var_os("COVE_WAVE4_FIXTURES") {
+            std::fs::write(std::path::PathBuf::from(dir).join(name), data).unwrap();
+        }
+    };
+    // Keep the worker inside an earlier export until Save and Undo are
+    // both queued. The stale Save may not briefly publish a filtered file.
+    let (release, wait) = std::sync::mpsc::channel();
+    let export = handle.export(Default::default(), Box::new(move |_| {
+        wait.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        Ok(())
+    }));
+    handle.set_figures(map.clone());
+    let save = handle.save_guarded(Box::new(|_, _| panic!("superseded save wrote")));
+    handle.set_figures(Default::default());
+    release.send(()).unwrap();
+    block_on(export).unwrap().unwrap();
+    block_on(save).unwrap().unwrap();
+    assert_eq!(std::fs::read(&source).unwrap(), bytes);
+    keep("original.pdf", &bytes);
+    handle.set_figures(map.clone());
+    block_on(handle.save_markup(Box::new(|_,_| panic!("background image write")))).unwrap().unwrap();
+    handle.set_figures(Default::default());
+    block_on(handle.save_guarded(Box::new(|_,_| panic!("clean close wrote")))).unwrap().unwrap();
+    assert_eq!(std::fs::read(&source).unwrap(), bytes);
+    handle.set_figures(map.clone());
+    for selected in [None, Some(vec![0])] {
+        let export = dir.path().join("copy.pdf");
+        let path = export.clone();
+        block_on(handle.export(crate::engine::ExportOptions { pages: selected, ..Default::default() },
+            Box::new(move |data| std::fs::write(path, data).map_err(|e| e.to_string())))).unwrap().unwrap();
+        let copy = MupdfEngine.open(&export).unwrap();
+        assert_eq!(render(&*copy.display(0).unwrap(), 20, 48, 440, 160), expected);
+        keep("export.pdf", &std::fs::read(export).unwrap());
+    }
+    let print = block_on(handle.print_copy()).unwrap().unwrap();
+    assert_eq!(render(&*MupdfEngine.open_bytes(&print).unwrap().display(0).unwrap(), 20, 48, 440, 160), expected);
+    keep("print.pdf", &print);
+    block_on(handle.save_guarded(writer())).unwrap().unwrap();
+    assert!(!handle.figures_dirty(&map));
+    let saved = MupdfEngine.open(&source).unwrap();
+    keep("saved.pdf", &std::fs::read(&source).unwrap());
+    assert_eq!(render(&*saved.display(0).unwrap(), 20, 48, 440, 160), expected);
+    assert_eq!(render(&*saved.display(0).unwrap(), 20, 228, 440, 160), original);
+    assert_eq!(render(&*saved.display(1).unwrap(), 20, 48, 440, 160), original);
+    assert_eq!(saved.outline().unwrap()[0].title, "Reactions");
+    assert_eq!(saved.links(0).unwrap().len(), 1);
+    assert_eq!(saved.fields(0).unwrap()[0].value, "Student");
+    assert_eq!(saved.annotations(0).unwrap()[0].contents, "Grade A");
+    assert_eq!(saved.display(0).unwrap().search("Chemistry").unwrap().len(), 1);
+    block_on(handle.edit(0, Edit::SetField { id: 11, value: "Grade B+".into() })).unwrap().unwrap();
+    handle.set_figures(Default::default());
+    block_on(handle.save_markup(writer())).unwrap().unwrap();
+    assert!(handle.figures_dirty(&Default::default()));
+    let graded = MupdfEngine.open(&source).unwrap();
+    assert_eq!(render(&*graded.display(0).unwrap(), 20, 48, 440, 160), expected);
+    assert_eq!(graded.fields(0).unwrap()[0].value, "Grade B+");
+    block_on(handle.save_guarded(writer())).unwrap().unwrap();
+    let restored = MupdfEngine.open(&source).unwrap();
+    keep("restored.pdf", &std::fs::read(&source).unwrap());
+    assert_eq!(render(&*restored.display(0).unwrap(), 20, 48, 440, 160), original);
+    assert_eq!(restored.fields(0).unwrap()[0].value, "Grade B+");
+    assert_eq!(restored.annotations(0).unwrap()[0].contents, "Grade A");
+}
+
+#[test]
+fn figure_copy_keeps_mask_and_native_resolution() {
+    let doc = MupdfEngine.open_bytes(&sample("", CONTENT, true)).unwrap();
+    let page = doc.display(0).unwrap();
+    let image = page.image_at(Point::new(350., 128.)).unwrap();
+    let plain = page.figure_pixels(image, None).unwrap();
+    assert_eq!((plain.width, plain.height), (440,160));
+    let changed = page.figure_pixels(image, Some(Strength::Normal)).unwrap();
+    for pixels in [plain, changed] {
+        assert_eq!(pixels.pixels[3], 0);
+        assert_eq!(pixels.pixels[pixels.pixels.len()-1], 255);
+        assert_eq!(pixels.width * 160, pixels.height * 440);
+    }
+}
+
+mod copy;

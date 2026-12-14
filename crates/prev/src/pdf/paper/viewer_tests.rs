@@ -215,7 +215,9 @@ fn typed_and_drawn_signatures_keep_their_ink_without_a_white_box() {
         let alpha = |image: &Bitmap| {
             image
                 .pixels
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|p| p[3])
                 .collect::<Vec<_>>()
         };
@@ -224,7 +226,15 @@ fn typed_and_drawn_signatures_keep_their_ink_without_a_white_box() {
                 .render(1., area)
                 .unwrap();
             assert_eq!(&page.pixels[..4], &mode.page());
-            assert!(page.pixels.chunks_exact(4).filter(|p| p[0] > 85).count() > 30);
+            assert!(
+                page.pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .filter(|p| p[0] > 85)
+                    .count()
+                    > 30
+            );
             let moving = paper::for_ink(lifted.alone.clone(), paper::moving_ink(&stamp, mode))
                 .render(1., area)
                 .unwrap();
@@ -320,8 +330,8 @@ fn a_moving_pen_mark_and_the_eraser_render_the_chosen_paper() {
             assert_eq!(mark.is_none(), erase);
             if let Some(Handle::Rgba { pixels, .. }) = mark {
                 let [r, g, b] = paper::pen(Rgb::BLACK, mode).channels();
-                assert!(pixels.chunks_exact(4).any(|p| p == [r, g, b, 255]));
-                assert!(pixels.chunks_exact(4).any(|p| p[3] == 0));
+                assert!(pixels.as_chunks::<4>().0.contains(&[r, g, b, 255]));
+                assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[3] == 0));
             }
         }
     }

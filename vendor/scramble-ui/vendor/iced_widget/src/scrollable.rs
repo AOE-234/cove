@@ -81,6 +81,7 @@ pub struct Scrollable<
     content: Element<'a, Message, Theme, Renderer>,
     lock_horizontal: bool,
     lock_vertical: bool,
+    split_page: bool,
     lock_zoom: bool,
     wheel_speed: f32,
     initial_offset: AbsoluteOffset,
@@ -117,6 +118,7 @@ where
             on_scroll: None,
             lock_horizontal: false,
             lock_vertical: false,
+            split_page: false,
             lock_zoom: false,
             wheel_speed: 1.0,
             initial_offset: AbsoluteOffset::default(),
@@ -175,6 +177,13 @@ where
     /// The function takes the [`Viewport`] of the [`Scrollable`]
     pub fn on_scroll(mut self, f: impl Fn(Viewport) -> Message + 'a) -> Self {
         self.on_scroll = Some(Box::new(f));
+        self
+    }
+
+    /// Delegate the page rails to a surrounding split divider. Keep the
+    /// original viewport, clipping, wheel handling and programmatic scroll.
+    pub fn split_page(mut self, enabled: bool) -> Self {
+        self.split_page = enabled;
         self
     }
 
@@ -622,6 +631,24 @@ where
         let translation =
             state.translation(self.direction, bounds, content_bounds);
 
+        if self.split_page {
+            let mut page = SplitPage {
+                height: bounds.height,
+                y: translation.y,
+                extent: (content_bounds.height - bounds.height).max(0.0),
+                locked: self.lock_vertical,
+                request: None,
+            };
+            operation.custom(self.id.as_ref(), bounds, &mut page);
+            if let Some((gesture, y)) = page.request
+                && !self.lock_vertical
+                && y.is_finite()
+            {
+                state.offset_y = Offset::Absolute(y.clamp(0.0, page.extent));
+                state.direct = Some(gesture);
+            }
+        }
+
         operation.scrollable(
             self.id.as_ref(),
             bounds,
@@ -661,11 +688,21 @@ where
         let content = layout.children().next().unwrap();
         let content_bounds = content.bounds();
 
-        let scrollbars =
-            Scrollbars::new(state, self.direction, bounds, content_bounds);
+        let scrollbars = if self.split_page {
+            Scrollbars { x: None, y: None }
+        } else {
+            Scrollbars::new(state, self.direction, bounds, content_bounds)
+        };
 
         let (mouse_over_y_scrollbar, mouse_over_x_scrollbar) =
             scrollbars.is_mouse_over(cursor);
+
+        // Report a direct move before interpreting a subsequent wheel event.
+        // The latter starts with a fresh baseline and no gesture tag.
+        if state.direct.is_some() {
+            let _ = notify_viewport(state, &self.on_scroll, bounds, content_bounds, shell);
+            state.direct = None;
+        }
 
         let last_offsets = (state.offset_x, state.offset_y);
 
@@ -1248,8 +1285,11 @@ where
             return;
         };
 
-        let scrollbars =
-            Scrollbars::new(state, self.direction, bounds, content_bounds);
+        let scrollbars = if self.split_page {
+            Scrollbars { x: None, y: None }
+        } else {
+            Scrollbars::new(state, self.direction, bounds, content_bounds)
+        };
 
         let cursor_over_scrollable = cursor.position_over(bounds);
         let (mouse_over_y_scrollbar, mouse_over_x_scrollbar) =
@@ -1278,7 +1318,7 @@ where
         container::draw_background(renderer, &style.container, layout.bounds());
 
         // Draw inner content
-        if scrollbars.active() {
+        if self.split_page || scrollbars.active() {
             renderer.with_layer(visible_bounds, |renderer| {
                 renderer.with_translation(
                     Vector::new(-translation.x, -translation.y),
@@ -1299,6 +1339,10 @@ where
                     },
                 );
             });
+
+            if self.split_page {
+                return;
+            }
 
             let draw_scrollbar =
                 |renderer: &mut Renderer,
@@ -1418,8 +1462,11 @@ where
         let content_layout = layout.children().next().unwrap();
         let content_bounds = content_layout.bounds();
 
-        let scrollbars =
-            Scrollbars::new(state, self.direction, bounds, content_bounds);
+        let scrollbars = if self.split_page {
+            Scrollbars { x: None, y: None }
+        } else {
+            Scrollbars::new(state, self.direction, bounds, content_bounds)
+        };
 
         let (mouse_over_y_scrollbar, mouse_over_x_scrollbar) =
             scrollbars.is_mouse_over(cursor);
@@ -1692,6 +1739,7 @@ fn notify_viewport<Message>(
     }
 
     let viewport = Viewport {
+        direct: state.direct,
         offset_x: state.offset_x,
         offset_y: state.offset_y,
         bounds,
@@ -1737,6 +1785,7 @@ struct State {
     interaction: Interaction,
     keyboard_modifiers: keyboard::Modifiers,
     last_notified: Option<Viewport>,
+    direct: Option<u64>,
     last_scrolled: Option<Instant>,
     is_scrollbar_visible: bool,
 }
@@ -1762,6 +1811,7 @@ impl Default for State {
             interaction: Interaction::None,
             keyboard_modifiers: keyboard::Modifiers::default(),
             last_notified: None,
+            direct: None,
             last_scrolled: None,
             is_scrollbar_visible: true,
         }
@@ -1820,9 +1870,25 @@ impl Offset {
     }
 }
 
+/// One document viewport exposed only to a split divider operation.
+#[derive(Debug, Clone, Copy)]
+pub struct SplitPage {
+    /// Visible viewport height.
+    pub height: f32,
+    /// Current vertical offset.
+    pub y: f32,
+    /// Maximum vertical offset.
+    pub extent: f32,
+    /// Whether vertical scrolling is locked.
+    pub locked: bool,
+    /// Optional gesture identifier and target offset.
+    pub request: Option<(u64, f32)>,
+}
+
 /// The current [`Viewport`] of the [`Scrollable`].
 #[derive(Debug, Clone, Copy)]
 pub struct Viewport {
+    direct: Option<u64>,
     offset_x: Offset,
     offset_y: Offset,
     bounds: Rectangle,
@@ -1830,6 +1896,11 @@ pub struct Viewport {
 }
 
 impl Viewport {
+    /// The divider gesture that caused this acknowledgement, if any.
+    pub fn direct_gesture(&self) -> Option<u64> {
+        self.direct
+    }
+
     /// Returns the [`AbsoluteOffset`] of the current [`Viewport`].
     pub fn absolute_offset(&self) -> AbsoluteOffset {
         let x = self

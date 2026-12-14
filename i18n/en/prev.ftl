@@ -204,9 +204,9 @@ pdf-no-pages = The document has no pages.
 pdf-document-closed = the document closed
 pdf-keep-original-failed = could not keep the original version: { $error }
 pdf-save-failed = Could not save: { $error }
-# A save failed inside the PDF library: its own words go to the log, not here.
+# A save failed inside the PDF library (wish 197): its own words go to the log, not here.
 pdf-save-failed-internal = Could not save this file because of an internal problem with the PDF. Your changes are still in this window — export a copy to keep them.
-# A save failed because the file is locked in Finder. The window writes nothing more after a failed save, so this does not ask to unlock it.
+# A save failed because the file is locked in Finder (wish 197). The window writes nothing more after a failed save, so this does not ask to unlock it.
 pdf-save-failed-locked = Could not save this file because it is locked in Finder. Your changes are still in this window — export a copy to keep them.
 pdf-save-unwritten = Some changes could not be saved to this file. To keep them, export a copy.
 pdf-unsaved-title = Close without saving your changes?
@@ -636,7 +636,7 @@ image-revert-failed = Could not revert: { $error }
 image-read-failed = Could not read { $path }: { $error }
 image-keep-original-failed = Could not keep the original version: { $error }
 image-save-failed = Could not save { $path }: { $error }
-# A photo's save failed because the file is locked in Finder; the next save tries again.
+# A photo's save failed because the file is locked in Finder (wish 208); the next save tries again.
 image-save-failed-locked = Could not save { $name } because it is locked in Finder. Unlock it there, then save again.
 image-markup-start-failed = Could not start the markup: { $error }
 image-cannot-edit = Animations and SVG drawings can't be edited.
@@ -754,7 +754,7 @@ image-close-anyway = Close Anyway
 markdown-reading-stopped = reading stopped
 markdown-read-failed = Cove can't read this file
 markdown-draw-failed = Could not draw the document
-# A Markdown file's save failed because it is locked in Finder; ⌘S tries again.
+# A Markdown file's save failed because it is locked in Finder (wish 208); ⌘S tries again.
 markdown-save-failed-locked = Could not save this file because it is locked in Finder. Unlock it there, then save again.
 # Under the export's size choices.
 markdown-export-size = The whole document, { $width } × { $height } pixels
@@ -1137,9 +1137,9 @@ rename-bookmarks-failed = Renamed, but could not update bookmarks: { $error }
 
 toolbar-customize = Customize Toolbar…
 toolbar-customize-title = Customize Toolbar
-toolbar-customize-title-full-screen = Customize Full-Screen Toolbar
+toolbar-customize-title-full-screen = Customize Wide Toolbar
 toolbar-customize-hint = Drag tools onto the bar, or drag them off it here.
-toolbar-customize-full-screen-hint = Changes here apply only in full screen.
+toolbar-customize-full-screen-hint = Shared by wide windows and full screen.
 toolbar-customize-drop-hint = Release to take it off the bar.
 toolbar-customize-overflow-hint = Tools that don't fit are in ⋯.
 toolbar-customize-empty = Every tool is on the bar. Drag one here to take it off.
@@ -1148,8 +1148,8 @@ toolbar-customize-tile-tip = Drag it to the bar, or click to add it.
 toolbar-reset = Reset to Default
 toolbar-reset-tip = Put the toolbar back to its standard arrangement.
 toolbar-reset-standard-tip = The toolbar is already in its standard arrangement.
-toolbar-reset-full-screen-tip = Put the full-screen toolbar back to its standard arrangement.
-toolbar-reset-full-screen-standard-tip = The full-screen toolbar is already in its standard arrangement.
+toolbar-reset-full-screen-tip = Put the wide toolbar back to its standard arrangement.
+toolbar-reset-full-screen-standard-tip = The wide toolbar is already in its standard arrangement.
 toolbar-done = Done
 toolbar-item-sidebar = Sidebar
 toolbar-item-back = Back
@@ -1172,6 +1172,7 @@ toolbar-item-rotate-left = Rotate left
 toolbar-item-zoom-out = Zoom out
 toolbar-item-zoom-in = Zoom in
 toolbar-item-one-page = One page
+toolbar-item-split = Split View
 toolbar-item-two-pages = Two pages
 
 reading-tools = Tools
@@ -1206,7 +1207,25 @@ tips-drag-pages-body = Select page thumbnails and drag them onto Finder or the D
 tips-rename = Rename from the bar
 tips-rename-body = Click the file name in the bar to see its full name, or type a new one and press Return to rename the file.
 tips-toolbar = Make the toolbar yours
-tips-toolbar-body = Choose ⋯ → Customize Toolbar… and drag tools onto or off the bar. Reset to Default brings back the standard bar.
+tips-toolbar-body = Widen the window to see more tools. Choose ⋯ → Customize Toolbar… to add, remove or rearrange them. Reset to Default brings back the standard bar.
+tips-reading-locks = Keep your place
+tips-reading-locks-body = Open ⋯ → Reading Locks. Click a lock to stop zooming or scrolling in that direction. Click the closed lock to unlock it.
+tips-shortcuts = Change a shortcut
+tips-shortcuts-body = Open Settings → Shortcuts and click a key to change it. If another action uses that key, pick a suggestion, choose Custom… or leave it blank. Cancel keeps both shortcuts as they were.
+tips-split = Compare two views
+tips-split-body = Choose ⋯ → Split View and pick a layout. Use the same document twice or choose another file. Choose Close Split View to return to one pane.
+tips-context = Search in context
+tips-context-body = Choose Show All Results to see matches with nearby text. Click a result to jump to that page.
+tips-figure = Read a blurry figure
+tips-figure-body = Right-click a figure and choose Sharpen Image. Choose Restore Original Image to undo the change or Save Enhanced Copy… to keep a separate file.
+tips-ask = Ask about a passage
+tips-ask-body = Choose an assistant in Settings → Assistant. Use the Assistant button to open it while you read.
+# Final wording for the split, search, figure and assistant changes. Switch
+# each corresponding tip when its commands are present in the reader.
+tips-split-controls-body = Click Split View to compare two documents. Use the scroll bars beside the center divider to move each pane. To split by dragging, hold a tab or file at a window edge until the split areas appear. Click Split View again to close it.
+tips-context-sections-body = Open Context Search to see matches under their section titles when available. Click a result, then use Back to return to where you were.
+tips-figure-edit-body = Right-click a figure and choose Sharpen Image. Press ⌘Z to undo it. Choose Copy Image to paste just the figure elsewhere.
+tips-ask-selection-body = Select text, right-click and choose Ask Assistant or the name of your AI app. Review the question before you send it.
 tips-replaced-file = Keep both versions of a file
 tips-replaced-file-body = If Cove detects that another app has replaced the PDF, it stops saving to that file. Choose Export a Copy to keep your edits.
 
@@ -1420,9 +1439,9 @@ reading-copy-markdown = Copy Markdown
 reading-copy-all-markdown = Copy All as Markdown
 reading-export-image = Export Image…
 reading-cove-tips = Cove Tips
-reading-markdown-tips = Use the Outline to jump to a heading, or search with ⌘F. Change text size with ⌘− and ⌘+.
-reading-photo-tips = Use the arrow keys to browse the filmstrip. Choose Crop from More to select the area you want to keep.
-reading-svg-tips = Switch the Background to Warm, White, Dark or Checkerboard to check transparency. Copy as PNG or SVG source from More or right-click.
+reading-markdown-tips = Use the Outline to jump to a heading, or search with ⌘F. Change text size with ⌘− and ⌘+. Open ⋯ → Reading Locks to keep your place.
+reading-photo-tips = Use the arrow keys to browse the filmstrip. Choose ⋯ → Image Tools to crop, rotate or flip a photo. Open Reading Locks in ⋯ to keep your place.
+reading-svg-tips = Switch the Background to Warm, White, Dark or Checkerboard to check transparency. Use ⋯ to copy a PNG or the SVG source. Open Reading Locks there to keep your place.
 reading-copy-code = Copy Code
 reading-rename-confirm = Rename
 menu-save = Save

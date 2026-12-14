@@ -840,7 +840,9 @@ impl PdfDocument {
 
     pub fn permissions(&self) -> Permission {
         let bits = unsafe { pdf_document_permissions(context(), self.inner) };
-        Permission::from_bits(bits as u32).unwrap_or_else(Permission::all)
+        // PDF sets reserved high bits in /P. Keep the known permission
+        // bits instead of promoting a restricted reader to full access.
+        Permission::from_bits_truncate(bits as u32)
     }
 
     pub fn save(&self, filename: &str) -> Result<(), Error> {

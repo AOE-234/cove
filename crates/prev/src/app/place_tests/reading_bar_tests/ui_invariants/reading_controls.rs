@@ -34,12 +34,7 @@ fn ui_invariant_wave_one_zoom_lock_consumes_command_wheel_and_laser_pinch() {
             ),
             (z, y)
         );
-        assert!(
-            inspect_geometry(&mut app)
-                .texts
-                .iter()
-                .any(|(s, _)| s == "View locked · Unlock All")
-        );
+        assert!(!inspect_geometry(&mut app).texts.iter().any(|(s, _)| s.contains("Unlock All")));
     }
     for action in [
         Action::ZoomIn,
@@ -53,10 +48,8 @@ fn ui_invariant_wave_one_zoom_lock_consumes_command_wheel_and_laser_pinch() {
     }
     app.frame(TITLE_BAR, Size::new(750., 680.), false);
     assert_eq!(app.pdf().viewer().unwrap().layout.zoom, z);
-    app.deliver(vec![Message::Pdf(id, P::Reading(Dismiss))]);
-    app.settle(vec![]);
-    assert!(label_bounds(&mut app, "View locked · Unlock All").is_none());
-    toolbar_click_label(&mut app, "Unlock All");
+    assert!(label_bounds(&mut app, "Unlock All").is_none());
+    app.shortcut(Action::Reading(Unlock));
     assert!(!app.pdf().reading.locks.any());
     app.shortcut(Action::ZoomIn);
     assert!(app.pdf().viewer().unwrap().layout.zoom > z);
@@ -238,7 +231,7 @@ fn ui_invariant_wave_one_more_menu_clicks_and_native_state_agree() {
             1 => Message::Markdown(id, M::More(true)),
             _ => Message::Image(id, I::ToggleOverflow),
         };
-        app.deliver(vec![open]);
+        app.deliver(vec![open.clone()]);
         app.settle(vec![]);
         toolbar_click_label(
             &mut app,
@@ -248,8 +241,26 @@ fn ui_invariant_wave_one_more_menu_clicks_and_native_state_agree() {
                 "Image Display"
             },
         );
+        toolbar_click_label(&mut app, "Fast");
+        assert_eq!(app.prev.menu_state().reading.speed, ScrollSpeed::Fast);
         toolbar_click_label(&mut app, "Slow");
         assert_eq!(app.prev.menu_state().reading.speed, ScrollSpeed::Slow);
+        if index < 2 {
+            toolbar_click_label(&mut app, "Paper");
+            for mode in ["Night", "Hearth", "Original"] {
+                toolbar_click_label(&mut app, mode);
+                assert!(label_bounds(&mut app, "Night").is_some());
+            }
+        } else {
+            for choice in ["Actual Size", "Zoom to Fit", "Details", "Details"] {
+                toolbar_click_label(&mut app, choice);
+                assert!(label_bounds(&mut app, "Image Display").is_some());
+            }
+        }
+        for _ in 0..2 {
+            toolbar_click_label(&mut app, &prev::fl!("laser-pointer"));
+            assert!(label_bounds(&mut app, "Reading Locks").is_some());
+        }
         toolbar_click_label(&mut app, "Reading Locks");
         toolbar_click_label(&mut app, "Lock Zoom");
         toolbar_click_label(&mut app, "Lock Horizontal Scroll");
@@ -259,8 +270,22 @@ fn ui_invariant_wave_one_more_menu_clicks_and_native_state_agree() {
         assert_eq!(state.reading.locks.horizontal, index != 1);
         assert_eq!(state.enabled_for("lock-horizontal"), index != 1);
         assert!(state.enabled_for("unlock-all"));
-        toolbar_click_label(&mut app, "Unlock All");
+        assert!(label_bounds(&mut app, "Unlock All").is_none());
+        toolbar_click_label(&mut app, "Lock Zoom");
+        toolbar_click_label(&mut app, "Lock Horizontal Scroll");
+        toolbar_click_label(&mut app, "Lock Vertical Scroll");
+        assert!(label_bounds(&mut app, "Lock Zoom").is_some());
         assert!(!app.prev.menu_state().reading.locks.any());
+        dispatch_real_escape(&mut app);
+        assert!(label_bounds(&mut app, "Reading Locks").is_none());
+        app.deliver(vec![open.clone()]);
+        app.settle(vec![]);
+        toolbar_click(&mut app, iced::Point::new(120., 310.));
+        assert!(label_bounds(&mut app, "Reading Locks").is_none());
+        app.deliver(vec![open]);
+        app.settle(vec![]);
+        toolbar_click_label(&mut app, "Cove Tips");
+        assert!(label_bounds(&mut app, "Reading Locks").is_none());
     }
 }
 
@@ -293,8 +318,7 @@ fn ui_invariant_wave_one_edge_bounce_persists_and_settings_ignore_document_locks
     let settings = |app: &mut App| {
         app.scrollers()
             .into_iter()
-            .filter(|(b, c, _)| c.height > b.height + 60.)
-            .next_back()
+            .rfind(|(b, c, _)| c.height > b.height + 60.)
             .expect("scrollable Settings")
     };
     let (bounds, _, start) = settings(&mut app);
@@ -306,7 +330,7 @@ fn ui_invariant_wave_one_edge_bounce_persists_and_settings_ignore_document_locks
 }
 
 #[test]
-fn ui_invariant_reading_defaults_and_nested_agents() {
+fn ui_invariant_wish_220_reading_defaults_and_nested_agents() {
     use prev_store::settings::{LinkedScrollMode, ScrollSpeed, Settings, WidthMargins};
     use settings_view::SettingsTab;
     let mut app = fixture(1000.);
@@ -321,6 +345,28 @@ fn ui_invariant_reading_defaults_and_nested_agents() {
         x = bounds.x;
     }
     assert!(label_bounds(&mut app, "Agents").is_none());
+    assert_eq!(
+        app.prev.settings.edge_split_delay,
+        prev_store::settings::EdgeSplitDelay::BriefHold
+    );
+    toolbar_click_label(&mut app, "Instant");
+    finish(&mut app);
+    assert_eq!(
+        Settings::load_from(&path).unwrap().edge_split_delay,
+        prev_store::settings::EdgeSplitDelay::Instant
+    );
+    toolbar_click_label(&mut app, "Off");
+    finish(&mut app);
+    assert_eq!(
+        Settings::load_from(&path).unwrap().edge_split_delay,
+        prev_store::settings::EdgeSplitDelay::Off
+    );
+    toolbar_click_label(&mut app, "Brief hold");
+    finish(&mut app);
+    assert_eq!(
+        Settings::load_from(&path).unwrap().edge_split_delay,
+        prev_store::settings::EdgeSplitDelay::BriefHold
+    );
     toolbar_click_label(&mut app, "Reading");
     assert_eq!(app.prev.settings_tab, SettingsTab::Reading);
     app.frame(TITLE_BAR, Size::new(420., 640.), false);
@@ -365,7 +411,7 @@ fn ui_invariant_reading_defaults_and_nested_agents() {
 }
 
 #[test]
-fn ui_invariant_more_groups_fit_and_dispatch_in_each_reader() {
+fn ui_invariant_wish_220_more_groups_fit_and_dispatch_in_each_reader() {
     use prev_store::settings::{Settings, SplitOrientation};
     for (index, mut app) in [fixture(1000.), markdown_app(1000.), photo_app(1000.)]
         .into_iter()
@@ -518,7 +564,7 @@ fn ui_invariant_more_groups_fit_and_dispatch_in_each_reader() {
 }
 
 #[test]
-fn ui_invariant_markdown_paper_and_link_follow_only_the_reading_panes() {
+fn ui_invariant_wish_220_markdown_paper_and_link_follow_only_the_reading_panes() {
     use prev::pdf::PaperMode;
     let mut app = App::open_with(
         "Two places.md",
@@ -570,7 +616,7 @@ fn ui_invariant_markdown_paper_and_link_follow_only_the_reading_panes() {
 }
 
 #[test]
-fn ui_invariant_short_menus_scroll_to_settings_without_moving_the_page() {
+fn ui_invariant_wish_220_short_menus_scroll_to_settings_without_moving_the_page() {
     for (index, mut app) in [fixture(420.), markdown_app(420.), photo_app(420.)]
         .into_iter()
         .enumerate()
@@ -611,4 +657,33 @@ fn ui_invariant_short_menus_scroll_to_settings_without_moving_the_page() {
             "{index}: {bounds:?}"
         );
     }
+}
+
+#[test]
+fn ui_invariant_cove_tips_show_reading_controls_and_current_shortcuts() {
+    let mut app = fixture(1100.);
+    app.deliver(vec![Message::Pdf(app.doc(), P::Tips(true))]);
+    app.settle(vec![]);
+    let labels = laid_out_labels(&mut app);
+    for expected in ["Widen the window", "Reading Locks", "⇧⌘F", "Split View", "Sharpen Image",
+        "Ask Assistant", "section titles", "Back", "Copy Image", "⌘Z", "pick a suggestion"] {
+        assert!(labels.iter().any(|(s, _)| s.contains(expected)), "missing {expected}");
+    }
+}
+
+#[test]
+fn ui_invariant_more_hover_grace_only_extends_the_flyout_upward() {
+    let mut app = fixture(1120.);
+    app.frame(TITLE_BAR, Size::new(1120., 980.), false);
+    app.deliver(vec![Message::Pdf(app.doc(), P::Overflow(Some(pdf_window::Bar::Main)))]);
+    app.settle(vec![]);
+    let anchor = label_bounds(&mut app, "Reading Locks").unwrap();
+    move_pointer(&mut app, anchor.center());
+    let first = label_bounds(&mut app, "Lock Zoom").unwrap();
+    move_pointer(&mut app, first.center());
+    move_pointer(&mut app, iced::Point::new(first.center_x(), first.y - 28.));
+    assert!(label_bounds(&mut app, "Lock Zoom").is_some());
+    move_pointer(&mut app, iced::Point::new(first.center_x(), first.y - 64.));
+    assert!(label_bounds(&mut app, "Lock Zoom").is_none());
+    assert!(label_bounds(&mut app, "Reading Locks").is_some());
 }

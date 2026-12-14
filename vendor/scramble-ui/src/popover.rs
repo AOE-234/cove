@@ -24,6 +24,7 @@ pub struct Popover<'a, Message> {
     content: Option<Element<'a, Message>>,
     on_dismiss: Message,
     close_on_choice: bool,
+    dismiss_on_leave: bool,
 }
 
 /// Shows `content` below `anchor` while it is `Some`.
@@ -37,10 +38,18 @@ pub fn popover<'a, Message: Clone + 'a>(
         content,
         on_dismiss,
         close_on_choice: false,
+        dismiss_on_leave: false,
     }
 }
 
 impl<Message> Popover<'_, Message> {
+    /// For a hover-opened panel, keep the path between the anchor
+    /// and the laid-out (possibly flipped or clamped) panel live.
+    pub fn dismiss_on_leave(mut self, enabled: bool) -> Self {
+        self.dismiss_on_leave = enabled;
+        self
+    }
+
     /// Closes once a click inside chooses something, as menus of actions
     /// do, unless the click opens a menu of its own.
     pub fn close_on_choice(mut self) -> Self {
@@ -209,8 +218,27 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Popover
             },
             on_dismiss: self.on_dismiss.clone(),
             close_on_choice: self.close_on_choice,
+            dismiss_on_leave: self.dismiss_on_leave,
         })))
     }
+}
+
+/// The convex corridor from the outer edge of the anchor to the near
+/// edge of the panel also covers diagonal travel to its farthest item.
+/// Only used for hover. The gap never becomes a click target.
+fn hover_path(anchor: Rectangle, panel: Rectangle, point: Point) -> bool {
+    if anchor.contains(point) || panel.contains(point) {
+        return true;
+    }
+    let (from, to) = if panel.y >= anchor.y {
+        (anchor.y, panel.y)
+    } else {
+        (anchor.y + anchor.height, panel.y + panel.height)
+    };
+    let t = (point.y - from) / (to - from);
+    let left = anchor.x + (panel.x - anchor.x) * t;
+    let width = anchor.width + (panel.width - anchor.width) * t;
+    (0.0..=1.0).contains(&t) && (left..=left + width).contains(&point.x)
 }
 
 struct PopoverOverlay<'a, 'b, Message> {
@@ -219,6 +247,7 @@ struct PopoverOverlay<'a, 'b, Message> {
     anchor: Rectangle,
     on_dismiss: Message,
     close_on_choice: bool,
+    dismiss_on_leave: bool,
 }
 
 impl<Message: Clone> overlay::Overlay<Message, Theme, iced::Renderer>
@@ -284,6 +313,18 @@ impl<Message: Clone> overlay::Overlay<Message, Theme, iced::Renderer>
         shell: &mut Shell<'_, Message>,
     ) {
         let bounds = layout.bounds();
+        if self.dismiss_on_leave
+            && match event {
+                Event::Mouse(mouse::Event::CursorMoved { position }) => {
+                    !hover_path(self.anchor, bounds, *position)
+                }
+                Event::Mouse(mouse::Event::CursorLeft) => true,
+                _ => false,
+            }
+        {
+            shell.publish(self.on_dismiss.clone());
+            return;
+        }
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(_)) if !cursor.is_over(bounds) => {
                 // A click on the anchor toggles the popover itself.

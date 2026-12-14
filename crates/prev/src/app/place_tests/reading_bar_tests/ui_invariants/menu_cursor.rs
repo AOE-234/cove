@@ -1,4 +1,4 @@
-//! The pointer vanished over the ⋯ More menu.
+//! Wish #143: the pointer vanished over the ⋯ More menu.
 //!
 //! A popover took every click over its surface but answered for the pointer
 //! only over its clickable rows. Over headings, dividers, gaps and greyed-out
@@ -22,6 +22,32 @@ fn cursor_at(app: &mut App, at: iced::Point) -> mouse::Interaction {
     reading_cursor(app)
 }
 
+/// A grid samples one fixed layout. No mouse events or messages are
+/// delivered between points, so build the widget tree once for the scan.
+fn scan_pointers(app: &mut App, scan: impl FnOnce(&mut dyn FnMut(iced::Point) -> mouse::Interaction)) {
+    let mut view = UserInterface::build(
+        app.prev.view(app.id),
+        app.size,
+        app.cache.take().unwrap_or_default(),
+        &mut app.renderer,
+    );
+    scan(&mut |point| {
+        let (state, _) = view.update(
+            &[],
+            mouse::Cursor::Available(point),
+            &mut app.renderer,
+            &mut clipboard::Null,
+            &mut vec![],
+        );
+        match state {
+            iced_runtime::user_interface::State::Updated { mouse_interaction, .. } => mouse_interaction,
+            _ => panic!("expected a settled canvas"),
+        }
+    });
+    app.cache = Some(view.into_cache());
+    app.pointer = mouse::Cursor::Unavailable;
+}
+
 /// The rows of a menu from its first row's label to its last's: the
 /// headings, dividers, gaps and greyed-out rows between them included.
 /// Clipped to the window, as a long menu scrolls inside it; `width` stays
@@ -42,22 +68,23 @@ fn menu_rows(app: &mut App, first: &str, last: &str, width: f32) -> Rectangle {
 /// hidden pointer, never the page's text, crosshair or eraser pointer.
 fn assert_arrow_over(app: &mut App, area: Rectangle, scene: &str) {
     let mut wrong = Vec::new();
-    let mut y = area.y;
-    while y <= area.y + area.height {
-        let mut x = area.x;
-        while x <= area.x + area.width {
-            let interaction = cursor_at(app, iced::Point::new(x, y));
-            if !matches!(
-                interaction,
-                mouse::Interaction::Idle | mouse::Interaction::Pointer
-            ) {
-                wrong.push((x, y, interaction));
+    scan_pointers(app, |sample| {
+        let mut y = area.y;
+        while y <= area.y + area.height {
+            let mut x = area.x;
+            while x <= area.x + area.width {
+                let interaction = sample(iced::Point::new(x, y));
+                if !matches!(
+                    interaction,
+                    mouse::Interaction::Idle | mouse::Interaction::Pointer
+                ) {
+                    wrong.push((x, y, interaction));
+                }
+                x += 4.;
             }
-            x += 4.;
+            y += 4.;
         }
-        y += 4.;
-    }
-    app.pointer = mouse::Cursor::Unavailable;
+    });
     assert!(
         wrong.is_empty(),
         "{scene}: the pointer over the open menu must be a visible arrow, but {} of the points \
@@ -243,24 +270,26 @@ fn shown(app: &mut App, label: &str) -> bool {
 /// reading bar.
 fn pointer_map(app: &mut App) -> Vec<(iced::Point, mouse::Interaction)> {
     let mut map = Vec::new();
-    let mut y = 64.;
-    while y < app.size.height - 8. {
-        let mut x = 6.;
-        while x < app.size.width - 6. {
-            let at = iced::Point::new(x, y);
-            map.push((at, cursor_at(app, at)));
-            x += 12.;
+    let size = app.size;
+    scan_pointers(app, |sample| {
+        let mut y = 64.;
+        while y < size.height - 8. {
+            let mut x = 6.;
+            while x < size.width - 6. {
+                let at = iced::Point::new(x, y);
+                map.push((at, sample(at)));
+                x += 12.;
+            }
+            y += 12.;
         }
-        y += 12.;
-    }
-    app.pointer = mouse::Cursor::Unavailable;
+    });
     map
 }
 
 /// Over the open menus' cards the pointer is a visible arrow; everywhere
 /// else (the page paper around them included) it is exactly what the window
 /// showed there before any menu opened. The one exception is the Laser,
-/// which stands down while a menu is open: there the page shows
+/// which stands down while a menu is open (wish #94): there the page shows
 /// what it shows with the Laser off (`laser_off`), never a menu's arrow.
 fn assert_only_menus_take_the_pointer(
     app: &mut App,
@@ -277,22 +306,23 @@ fn assert_only_menus_take_the_pointer(
     };
     let mut hidden_in_menu = Vec::new();
     let mut taken_from_page = Vec::new();
-    for (index, &(at, page)) in before.iter().enumerate() {
-        if menus.iter().any(|menu| near(menu, at, -1.)) {
-            let now = cursor_at(app, at);
-            if !matches!(now, mouse::Interaction::Idle | mouse::Interaction::Pointer) {
-                hidden_in_menu.push((at.x, at.y, now));
-            }
-        } else if !menus.iter().any(|menu| near(menu, at, 2.)) {
-            let now = cursor_at(app, at);
-            let standing_down = laser_off.map(|map| map[index]);
-            debug_assert!(standing_down.is_none_or(|(point, _)| point == at));
-            if now != page && standing_down.is_none_or(|(_, plain)| now != plain) {
-                taken_from_page.push((at.x, at.y, page, now));
+    scan_pointers(app, |sample| {
+        for (index, &(at, page)) in before.iter().enumerate() {
+            if menus.iter().any(|menu| near(menu, at, -1.)) {
+                let now = sample(at);
+                if !matches!(now, mouse::Interaction::Idle | mouse::Interaction::Pointer) {
+                    hidden_in_menu.push((at.x, at.y, now));
+                }
+            } else if !menus.iter().any(|menu| near(menu, at, 2.)) {
+                let now = sample(at);
+                let standing_down = laser_off.map(|map| map[index]);
+                debug_assert!(standing_down.is_none_or(|(point, _)| point == at));
+                if now != page && standing_down.is_none_or(|(_, plain)| now != plain) {
+                    taken_from_page.push((at.x, at.y, page, now));
+                }
             }
         }
-    }
-    app.pointer = mouse::Cursor::Unavailable;
+    });
     assert!(
         hidden_in_menu.is_empty(),
         "{scene}: over the open menus the pointer must be a visible arrow, but {} points were \
@@ -332,7 +362,8 @@ fn open_the_chain(app: &mut App, scene: &str) {
 
 /// A PDF with the Eraser chosen or the Laser on, and the page's pointer
 /// with the Laser off (it stands down while a menu is open) and as set up.
-fn pdf_scene(eraser: bool, laser: bool) -> (App, Vec<(iced::Point, mouse::Interaction)>, Vec<(iced::Point, mouse::Interaction)>) {
+type CursorChecks = Vec<(iced::Point, mouse::Interaction)>;
+fn pdf_scene(eraser: bool, laser: bool) -> (App, CursorChecks, CursorChecks) {
     let mut app = pdf_with(eraser, false);
     let plain = pointer_map(&mut app);
     if laser {
@@ -554,6 +585,8 @@ fn ui_invariant_markup_more_opens_shapes_and_styles_beside_the_pointer() {
     assert!(shown(&mut app, "Courier"), "style stays open for further choices");
     toolbar_click_label(&mut app, &star);
     assert_eq!(app.pdf().viewer().unwrap().edit.tool, Tool::Shape(prev::pdf::markup::Shape::Star));
+    assert!(app.pdf().overflow_shown() && shown(&mut app, &star));
+    dispatch_real_escape(&mut app);
     assert!(!app.pdf().overflow_shown());
     app.deliver(vec![open]);
     app.settle(vec![]);

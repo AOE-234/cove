@@ -212,7 +212,7 @@ impl PdfViewer {
     fn commit_circle_cut(&mut self, cut: Cut, group: &mut Option<u64>) -> Task<PdfMessage> {
         let page = cut.page;
         let id = cut.before.id.clone();
-        let order = self.edits_sent + 1;
+        let order = self.edit.history.next_edit();
         if let Some(lift) = self.edit.lift.as_mut()
             && lift.page == page
             && lift.id == id

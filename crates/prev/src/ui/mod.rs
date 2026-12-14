@@ -43,7 +43,7 @@ pub mod style {
 
 /// scramble-ui's popovers, each owning the pointer over its surface, as Cove's
 /// reading-bar popovers do, so the page beneath (an eraser or the laser) can
-/// never hide the pointer over an open menu.
+/// never hide the pointer over an open menu (wish #143).
 pub mod popover {
     pub use scramble_ui::popover::*;
 
@@ -55,7 +55,19 @@ pub mod popover {
         content: Option<Element<'a, Message>>,
         on_dismiss: Message,
     ) -> Element<'a, Message> {
-        super::reading::popover::solid(scramble_ui::popover::popover(anchor, content, on_dismiss))
+        hover_popover(anchor, content, on_dismiss, false)
+    }
+
+    pub fn hover_popover<'a, Message: Clone + 'a>(
+        anchor: impl Into<Element<'a, Message>>,
+        content: Option<Element<'a, Message>>,
+        on_dismiss: Message,
+        dismiss_on_leave: bool,
+    ) -> Element<'a, Message> {
+        super::reading::popover::solid(
+            scramble_ui::popover::popover(anchor, content, on_dismiss)
+                .dismiss_on_leave(dismiss_on_leave),
+        )
     }
 }
 
@@ -74,7 +86,7 @@ pub mod component {
     const STACKED_ROOM: f32 = 460.0;
 
     /// Over `base`, the question for closing a window whose last save
-    /// failed, `supporting` saying what failed: Export a Copy…,
+    /// failed (wish 207), `supporting` saying what failed: Export a Copy…,
     /// Close Without Saving and Cancel, each on one line. Side by side they
     /// did not fit the dialog's width, and Export a Copy… broke onto a
     /// second line. With room they stack like a Mac alert (centered icon,

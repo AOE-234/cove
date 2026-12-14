@@ -48,13 +48,16 @@ use std::sync::{Mutex, OnceLock};
 
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
-use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{
+    AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message as _, define_class,
+    msg_send, sel,
+};
 use objc2_app_kit::{
     NSApplication, NSBitmapImageFileType, NSBitmapImageRep, NSCompositingOperation,
     NSDeviceRGBColorSpace, NSGraphicsContext, NSImage, NSMenu, NSMenuDelegate, NSMenuItem,
-    NSRunningApplication, NSSharingService, NSSharingServiceNameComposeEmail,
-    NSSharingServiceNameComposeMessage, NSSharingServiceNameSendViaAirDrop, NSWorkspace,
-    NSWorkspaceOpenConfiguration,
+    NSRunningApplication, NSSharingService, NSSharingServiceDelegate,
+    NSSharingServiceNameComposeEmail, NSSharingServiceNameComposeMessage,
+    NSSharingServiceNameSendViaAirDrop, NSWorkspace, NSWorkspaceOpenConfiguration,
 };
 use objc2_foundation::{
     NSArray, NSBundle, NSDictionary, NSError, NSFileManager, NSPoint, NSRect, NSSize, NSString,
@@ -144,6 +147,29 @@ fn emit(event: Event) {
     }
 }
 
+type PhotoFolder = std::sync::Arc<tempfile::TempDir>;
+
+struct Transfer {
+    service: Retained<NSSharingService>,
+    url: Retained<NSURL>,
+    // The menu can be rebuilt while the service is still using the file.
+    _delegate: Retained<ShareMenu>,
+    _folder: PhotoFolder,
+}
+
+thread_local! {
+    static TRANSFERS: RefCell<Vec<Transfer>> = const { RefCell::new(Vec::new()) };
+    // A web wrapper only reveals the file in Finder. There is no callback
+    // for when the reader finishes dragging it into the web application.
+    static REVEALED: RefCell<Vec<PhotoFolder>> = const { RefCell::new(Vec::new()) };
+}
+
+fn finish_transfer(service: &NSSharingService, items: &NSArray) {
+    TRANSFERS.with_borrow_mut(|transfers| {
+        transfers.retain(|t| !std::ptr::eq(&*t.service, service) || !items.containsObject(&t.url));
+    });
+}
+
 struct State {
     item: Retained<NSMenuItem>,
     document: RefCell<Option<(usize, PathBuf, ShareStatus)>>,
@@ -154,8 +180,7 @@ struct State {
     /// A service chosen for a file whose edits are being written first.
     pending: RefCell<Option<Pending>>,
     /// While the button presents a rendered photo instead of its original.
-    photo_copy: std::cell::Cell<bool>,
-    photo_folders: RefCell<Vec<std::sync::Arc<tempfile::TempDir>>>,
+    photo_copy: RefCell<Option<PhotoFolder>>,
 }
 
 define_class!(
@@ -166,6 +191,18 @@ define_class!(
     struct ShareMenu;
 
     unsafe impl NSObjectProtocol for ShareMenu {}
+
+    unsafe impl NSSharingServiceDelegate for ShareMenu {
+        #[unsafe(method(sharingService:didShareItems:))]
+        unsafe fn shared(&self, service: &NSSharingService, items: &NSArray) {
+            finish_transfer(service, items);
+        }
+
+        #[unsafe(method(sharingService:didFailToShareItems:error:))]
+        unsafe fn failed(&self, service: &NSSharingService, items: &NSArray, _error: &NSError) {
+            finish_transfer(service, items);
+        }
+    }
 
     unsafe impl NSMenuDelegate for ShareMenu {
         #[unsafe(method(menuNeedsUpdate:))]
@@ -215,10 +252,10 @@ pub fn service_id(service: &NSSharingService) -> String {
     let preferred = preferred_services();
     const KNOWN: [&str; 3] = ["airdrop", "mail", "messages"];
     for (idx, known) in preferred.iter().enumerate() {
-        if **known == *service {
-            if let Some(id) = KNOWN.get(idx) {
-                return (*id).to_owned();
-            }
+        if **known == *service
+            && let Some(id) = KNOWN.get(idx)
+        {
+            return (*id).to_owned();
         }
     }
     format!("service:{}", service.title())
@@ -284,7 +321,7 @@ pub fn customizer_entries(apps: &[PathBuf], order: &[String]) -> Vec<ShareEntry>
     entries
 }
 
-pub fn order_entries<T>(entries: &mut Vec<T>, order: &[String])
+pub fn order_entries<T>(entries: &mut [T], order: &[String])
 where
     T: ShareKeyed,
 {
@@ -437,11 +474,28 @@ impl ShareMenu {
         if self.ivars().listed_url.borrow().as_ref() != Some(&url) {
             return;
         }
-        if self.ivars().photo_copy.get() {
+        let photo = self.ivars().photo_copy.borrow().clone();
+        if let Some(folder) = photo {
             match target {
-                ShareTarget::Service(service) => hand_over_service(&service, &url),
+                ShareTarget::Service(service) => {
+                    let items = attachment(&url);
+                    // SAFETY: the payload is the single local URL checked above.
+                    if unsafe { service.canPerformWithItems(Some(&items)) } {
+                        service.setDelegate(Some(ProtocolObject::from_ref(self)));
+                        TRANSFERS.with_borrow_mut(|transfers| {
+                            transfers.push(Transfer {
+                                service: service.clone(),
+                                url,
+                                _delegate: self.retain(),
+                                _folder: folder,
+                            })
+                        });
+                        // Register first. Some services complete synchronously.
+                        unsafe { service.performWithItems(&items) };
+                    }
+                }
                 ShareTarget::App(app) => {
-                    hand_over_app(&app, &path, &url);
+                    hand_over_app(&app, &path, &url, Some(folder));
                 }
             }
             return;
@@ -564,7 +618,7 @@ pub fn share_pending(requested: &Path, saved: &Path) {
                 if delegate.front_url().as_ref() != Some(&url) {
                     return false;
                 }
-                return hand_over_app(&app, saved, &url);
+                return hand_over_app(&app, saved, &url, None);
             }
         }
         true
@@ -649,13 +703,12 @@ pub fn present_photo_copy(surface: usize, path: &Path, folder: std::sync::Arc<te
     let previous = state
         .document
         .replace(Some((surface, path.to_owned(), ShareStatus::default())));
-    state.photo_folders.borrow_mut().push(folder);
-    state.photo_copy.set(true);
+    let previous_copy = state.photo_copy.replace(Some(folder));
     crate::menu_macos::present_share_menu(
         surface,
         Some(crate::title_bar_macos::PDF_BAR_HEIGHT),
     );
-    state.photo_copy.set(false);
+    state.photo_copy.replace(previous_copy);
     state.document.replace(previous);
     state.listed_url.replace(None);
 }
@@ -675,6 +728,12 @@ pub fn set_prefs(apps: &[PathBuf], order: &[String], hidden: &[String]) {
     DELEGATE.with_borrow(|slot| {
         if let Some(delegate) = slot {
             let state = delegate.ivars();
+            if state.apps.borrow().as_slice() == apps
+                && state.order.borrow().as_slice() == order
+                && state.hidden.borrow().as_slice() == hidden
+            {
+                return;
+            }
             let mut stored_apps = state.apps.borrow_mut();
             if stored_apps.as_slice() != apps {
                 *stored_apps = apps.to_vec();
@@ -835,7 +894,7 @@ fn render_app_icon_rgba(path: &Path, side_px: usize) -> Option<iced::widget::ima
         let mut rgba = Vec::with_capacity(side_px * side_px * 4);
         for y in 0..side_px {
             let row = &raw[y * bpr..y * bpr + side_px * 4];
-            for px in row.chunks_exact(4) {
+            for px in row.as_chunks::<4>().0 {
                 let a = px[3];
                 if a == 0 {
                     rgba.extend_from_slice(&[0, 0, 0, 0]);
@@ -882,7 +941,7 @@ fn app_handoff(kind: AppKind, file: &Path) -> Option<AppHandoff<'_>> {
     }
 }
 
-fn hand_over_app(app: &Path, file: &Path, url: &NSURL) -> bool {
+fn hand_over_app(app: &Path, file: &Path, url: &NSURL, folder: Option<PhotoFolder>) -> bool {
     let Some(handoff) = app_handoff(app_kind(app), file) else {
         return false;
     };
@@ -899,6 +958,22 @@ fn hand_over_app(app: &Path, file: &Path, url: &NSURL) -> bool {
     let name = app_name(app);
     let callback =
         block2::RcBlock::new(move |_: *mut NSRunningApplication, error: *mut NSError| {
+            // Capturing the folder holds a native attachment until Workspace
+            // finishes the open request, including its error path.
+            if web
+                && error.is_null()
+                && let Some(folder) = &folder
+            {
+                // Workspace can complete on a short-lived worker queue.
+                let folder = folder.clone();
+                let hold = block2::RcBlock::new(move || {
+                    REVEALED.with_borrow_mut(|folders| folders.push(folder.clone()));
+                });
+                // SAFETY: the queue copies the block, which owns its folder.
+                unsafe {
+                    objc2_foundation::NSOperationQueue::mainQueue().addOperationWithBlock(&hold)
+                };
+            }
             let leaf = file.file_name().unwrap_or_default().to_string_lossy();
             // SAFETY: Workspace supplies a live NSError for the duration of the block.
             let text = if let Some(error) = unsafe { error.as_ref() } {
@@ -964,8 +1039,7 @@ pub fn install_menu(title: &str, export: &str) {
             order: RefCell::new(Vec::new()),
             hidden: RefCell::new(Vec::new()),
             pending: RefCell::new(None),
-            photo_copy: std::cell::Cell::new(false),
-            photo_folders: RefCell::new(Vec::new()),
+            photo_copy: RefCell::new(None),
         });
         unsafe { msg_send![super(this), init] }
     };

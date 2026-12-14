@@ -3,9 +3,9 @@ use super::*;
 use iced::Point as At;
 use iced::mouse::Event as Mouse;
 
-fn orb(app: &mut App, name: &str) -> Option<At> {
+fn orb(app: &mut App) -> Option<At> {
     let theme = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, false, true);
-    let (w, h, rgba) = render_app_rgba(app, theme);
+    let (w, _, rgba) = render_app_rgba(app, theme);
     let mut x = 0;
     let mut y = 0;
     let mut count = 0;
@@ -15,12 +15,6 @@ fn orb(app: &mut App, name: &str) -> Option<At> {
             y += i as u64 / u64::from(w);
             count += 1;
         }
-    }
-    if let Some(dir) = std::env::var_os("COVE_FLIGHT_EVIDENCE") {
-        ::image::RgbaImage::from_raw(w, h, rgba)
-            .unwrap()
-            .save(Path::new(&dir).join(format!("{name}.png")))
-            .unwrap();
     }
     (count > 35).then(|| {
         At::new(
@@ -123,19 +117,19 @@ fn ui_invariant_laser_bounces_only_after_exit_and_returns_without_a_click() {
         app.shortcut(Action::LaserPointer);
         let position = At::new(524., 339.);
         point(&mut app, position);
-        let shot = |app: &mut App, phase: &str| orb(app, &format!("{format}-{phase}"));
+
         assert!(
-            shot(&mut app, "00-point").is_some_and(|p| p.distance(position) < 2.),
+            orb(&mut app).is_some_and(|p| p.distance(position) < 2.),
             "{format} initial dot"
         );
         point(&mut app, At::new(503., 22.));
-        assert!(shot(&mut app, "01-toolbar").is_none(), "{format} toolbar");
+        assert!(orb(&mut app).is_none(), "{format} toolbar");
         point(&mut app, position);
         leave(&mut app);
         let base = Instant::now();
         tick(&mut app, base + Duration::from_millis(175));
-        let airborne = shot(&mut app, "02-away")
-            .unwrap_or_else(|| panic!("{format} lost the ball on window exit"));
+        let airborne =
+            orb(&mut app).unwrap_or_else(|| panic!("{format} lost the ball on window exit"));
         assert!(
             airborne.distance(position) > 25.,
             "{format} stationary {airborne:?}"
@@ -146,14 +140,14 @@ fn ui_invariant_laser_bounces_only_after_exit_and_returns_without_a_click() {
         ]);
         let back = At::new(211., 439.);
         point(&mut app, back);
-        let returning = shot(&mut app, "03-returning").expect("still visible during return");
+        let returning = orb(&mut app).expect("still visible during return");
         assert!(
             returning.distance(back) > 10.,
             "{format} jumped to the cursor"
         );
         tick(&mut app, base + Duration::from_millis(700));
         assert!(
-            shot(&mut app, "04-attached").is_some_and(|p| p.distance(back) < 2.),
+            orb(&mut app).is_some_and(|p| p.distance(back) < 2.),
             "{format} did not reconnect"
         );
         // Repeat the exit after the OS requests reduced motion. Its
@@ -162,11 +156,8 @@ fn ui_invariant_laser_bounces_only_after_exit_and_returns_without_a_click() {
         let _ = app.prev.update(Message::AnimationsEnabled(Some(false)));
         assert!(ui::motion::reduced());
         leave(&mut app);
-        assert!(
-            shot(&mut app, "05-reduced").is_none(),
-            "{format} reduced motion"
-        );
+        assert!(orb(&mut app).is_none(), "{format} reduced motion");
         point(&mut app, position);
-        assert!(shot(&mut app, "06-inactive").is_some_and(|p| p.distance(position) < 2.));
+        assert!(orb(&mut app).is_some_and(|p| p.distance(position) < 2.));
     }
 }

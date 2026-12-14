@@ -173,3 +173,87 @@ mod preference_tests {
         assert_eq!(app.settings.reading_assistant_app, Some(chosen));
     }
 }
+
+// LaunchServices has no verified editable target for arbitrary applications.
+// Never synthesize a global Paste. Explicit Ask authorizes this clipboard
+// transfer only, and the application path is the launcher's sole argument.
+fn external_transfer(
+    destination: &prev::ask::Destination,
+    draft: &prev::ask::Draft,
+    validate: impl FnOnce(&Path) -> bool,
+    copy: impl FnOnce(&prev::ask::Draft) -> Result<(), String>,
+) -> Result<(PathBuf, String), String> {
+    let prev::ask::Destination::App(Some(path)) = destination else {
+        return Err("Choose an app in Settings → Assistant, then ask again.".into());
+    };
+    if !validate(path) {
+        return Err(prev::fl!("reading-invalid-app"));
+    }
+    copy(draft)?;
+    Ok((
+        path.clone(),
+        format!("Copied for {} — press ⌘V to paste", destination.name()),
+    ))
+}
+
+impl Prev {
+    pub(super) fn deliver_ask(
+        &mut self,
+        id: DocId,
+        destination: prev::ask::Destination,
+        result: Result<prev::ask::Draft, String>,
+    ) -> Task<Message> {
+        let Some((window, _)) = self.locate(id) else {
+            return Task::none();
+        };
+        if self.active(window) != Some(id)
+            || self.windows[&window].settings_open
+            || destination != prev::ask::Destination::from_settings(&self.settings)
+        {
+            return Task::none();
+        }
+        let delivery = match result {
+            Ok(draft) if destination == prev::ask::Destination::Panel => {
+                return self.compose_ask(id, draft);
+            }
+            Ok(draft) => {
+                external_transfer(&destination, &draft, application, prev::paste::copy_ask)
+            }
+            Err(error) => Err(error),
+        };
+        let Some(tab) = self.tab_mut(id) else {
+            return Task::none();
+        };
+        match delivery {
+            Ok((path, notice)) => {
+                tab.notice = Some(notice);
+                launch(id, path)
+            }
+            Err(error) => {
+                tab.notice = Some(error);
+                Task::none()
+            }
+        }
+    }
+}
+
+#[test]
+fn ask_external_copy_is_explicit_and_never_launches_with_content() {
+    let destination = prev::ask::Destination::App(Some("/Applications/Test.app".into()));
+    let draft = prev::ask::Draft::text("心 \nΔ 🧪".into());
+    let mut copied = Vec::new();
+    let (path, notice) = external_transfer(
+        &destination,
+        &draft,
+        |_| true,
+        |data| {
+            copied.push(data.text.clone());
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(copied.as_slice(), std::slice::from_ref(&draft.text));
+    assert_eq!(notice, "Copied for Test — press ⌘V to paste");
+    assert_eq!(launch_command(&path).get_args().count(), 2);
+    assert!(external_transfer(&destination, &draft, |_| false, |_| panic!("invalid app")).is_err());
+}

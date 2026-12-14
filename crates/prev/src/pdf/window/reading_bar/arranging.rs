@@ -97,6 +97,25 @@ impl PdfWindow {
         item.label()
     }
 
+    /// Widening can change the displayed toolbar while Customize stays open.
+    /// Discard a drag from the previous row, but keep any favorite being typed.
+    pub fn resize_customizer(&mut self, width: f32) {
+        let Some(state) = self.customizing.as_ref() else {
+            return;
+        };
+        let Some(viewer) = self.viewer() else {
+            return;
+        };
+        let target = if self.arrangement_full_fit(viewer, width).is_some() {
+            TargetBar::FullScreen
+        } else {
+            TargetBar::Window
+        };
+        if state.target != target {
+            self.customizing = Some(Customizing::for_target(target));
+        }
+    }
+
     fn toolbar_geometry(&self, viewer: &PdfViewer, size: Size) -> Option<Geometry> {
         let state = self.customizing.as_ref()?;
         let width = size.width;

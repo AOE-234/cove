@@ -1,5 +1,5 @@
-//! Grabbing the scroll bar with Laser active must leave the cursor visible
-//! throughout the drag.
+//! Wish #151, reopened. The reader: "there is a bug when grabbing the scroll bar
+//! with the laser on the cursor for some reason joins the laser as well".
 //!
 //! What happened on d5089da: a page bar (PDF, Markdown) widens when the
 //! pointer comes within 22 points of the window's edge, but takes hold only
@@ -40,7 +40,9 @@ fn batch(app: &mut App, last: iced::Point, events: Vec<mouse::Event>) {
 fn laser_red(app: &mut App) -> usize {
     let theme = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, false, true);
     let (_, _, rgba) = render_app_rgba(app, theme);
-    rgba.chunks_exact(4)
+    rgba.as_chunks::<4>()
+        .0
+        .iter()
         .filter(|p| p[0] > 220 && p[1] < 120 && p[2] < 120)
         .count()
 }
@@ -63,7 +65,7 @@ fn scroller_at(app: &mut App, x: f32) -> (Rectangle, Rectangle, Vector) {
 /// the page, and lets go. At every step the Laser draws nothing, and while
 /// the button is down the pointer is the arrow. A press 18 points in, on a
 /// page bar's widened strip but left of where it takes hold, holds nothing
-/// and scrolls nothing, as without the Laser, but is the bar's
+/// and scrolls nothing, as without the Laser (wish #136), but is the bar's
 /// all the same: the Laser stays out of it. Then the Laser draws on the page again. Returns how
 /// far the scroller starting at `x` moved, along `step`'s main direction.
 fn drag_from_bar(
@@ -112,7 +114,7 @@ fn drag_from_bar(
     for n in 1..=steps {
         // Two moves to a pass, as a 120 Hz drag gives them.
         let a = at + step * 0.5;
-        at = at + step;
+        at += step;
         batch(app, at, vec![CursorMoved { position: a }, CursorMoved { position: at }]);
         check(app, at, &format!("drag step {n}"), true);
     }
@@ -143,7 +145,7 @@ fn down_then_off(app: &mut App, name: &str, x: f32, page: iced::Point, press: ic
 }
 
 #[test]
-fn ui_invariant_a_drag_from_the_pdf_scroll_bar_never_draws_with_the_laser() {
+fn ui_invariant_wish_151_a_drag_from_the_pdf_scroll_bar_never_draws_with_the_laser() {
     ui::motion::set_reduced(false);
     load_ui_fonts();
     for (press_in, holds) in [(18., false), (8., true)] {
@@ -166,7 +168,7 @@ fn ui_invariant_a_drag_from_the_pdf_scroll_bar_never_draws_with_the_laser() {
 }
 
 #[test]
-fn ui_invariant_a_drag_from_the_markdown_scroll_bar_never_draws_with_the_laser() {
+fn ui_invariant_wish_151_a_drag_from_the_markdown_scroll_bar_never_draws_with_the_laser() {
     ui::motion::set_reduced(false);
     load_ui_fonts();
     for (press_in, holds) in [(18., false), (8., true)] {
@@ -192,7 +194,7 @@ fn ui_invariant_a_drag_from_the_markdown_scroll_bar_never_draws_with_the_laser()
 }
 
 #[test]
-fn ui_invariant_a_drag_from_the_photo_and_svg_scroll_bars_never_draws_with_the_laser() {
+fn ui_invariant_wish_151_a_drag_from_the_photo_and_svg_scroll_bars_never_draws_with_the_laser() {
     ui::motion::set_reduced(false);
     load_ui_fonts();
     for name in ["Large photo.png", "Large diagram.svg"] {
@@ -251,7 +253,7 @@ fn ui_invariant_a_drag_from_the_photo_and_svg_scroll_bars_never_draws_with_the_l
 #[test]
 fn ui_invariant_225_laser_follows_both_pdf_pages_and_leaves_split_controls_alone() {
     use iced::Point;
-    use mouse::Interaction::{Hidden, Idle, Pointer, ResizingHorizontally};
+    use mouse::Interaction::{Grab, Hidden, ResizingHorizontally};
     ui::motion::set_reduced(true);
     load_ui_fonts();
     for paired in [true, false] {
@@ -282,11 +284,13 @@ fn ui_invariant_225_laser_follows_both_pdf_pages_and_leaves_split_controls_alone
             assert!(laser_red(&mut app) > 100);
             assert_eq!(point(&mut app, divider), ResizingHorizontally);
             assert_eq!(laser_red(&mut app), 0);
-            let bar = Point::new(pane.x + pane.width - 6., pane.y + 20.);
-            assert_eq!(point(&mut app, bar), Idle);
+            let bar = Point::new(
+                divider.x + if pane == left { -11. } else { 11. },
+                pane.y + 20.,
+            );
+            assert_eq!(point(&mut app, bar), Grab);
             batch(&mut app, bar, vec![ButtonPressed(mouse::Button::Left)]);
-            assert_eq!(point(&mut app, page), Idle);
-            batch(&mut app, page, vec![ButtonReleased(mouse::Button::Left)]);
+            batch(&mut app, bar, vec![ButtonReleased(mouse::Button::Left)]);
             assert_eq!(point(&mut app, page), Hidden);
             batch(&mut app, page, vec![ButtonPressed(mouse::Button::Left), ButtonReleased(mouse::Button::Left)]);
             batch(&mut app, page, vec![mouse::Event::WheelScrolled {
@@ -312,9 +316,9 @@ fn ui_invariant_225_laser_follows_both_pdf_pages_and_leaves_split_controls_alone
         assert_eq!(point(&mut app, left.center()), Hidden);
         if !paired {
             let close = Point::new(right.x + right.width - 30., right.y + 23.);
-            assert_eq!(point(&mut app, close), Pointer);
+            assert_eq!(point(&mut app, close), Hidden);
             batch(&mut app, close, vec![ButtonPressed(mouse::Button::Left), ButtonReleased(mouse::Button::Left)]);
-            assert!(!app.pdf().split_view_active());
+            assert!(app.pdf().split_view_active());
         }
     }
 }

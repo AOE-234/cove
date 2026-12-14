@@ -406,17 +406,7 @@ fn ui_invariant_focused_save_button_is_distinct_from_its_keyboard_ring() {
     );
     for dark in [false, true] {
         let theme = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, dark, true);
-        let (width, height, pixels) = render_app_rgba(&mut app, theme);
-        if let Some(dir) = std::env::var_os("COVE_KEY_EVIDENCE") {
-            ::image::save_buffer(
-                std::path::Path::new(&dir).join(if dark { "dark.png" } else { "light.png" }),
-                &pixels,
-                width,
-                height,
-                ::image::ColorType::Rgba8,
-            )
-            .unwrap();
-        }
+        let (width, _, pixels) = render_app_rgba(&mut app, theme);
         // Measure the actual pixels across the top edge of the focused
         // control. A thicker filled button is easy to miss when tabbing.
         let at = |above: i32| -> [u8; 3] {

@@ -1,4 +1,5 @@
-//! Scroll bars remain usable while the Laser Pointer is active.
+//! Wish #151, the reader: "i cant use the laser point and then scroll using the
+//! scroll bar".
 //!
 //! The Laser draws on a see-through layer stacked over the page. That layer
 //! took every press and move over its whole area, the scroll bar's strip at
@@ -30,7 +31,7 @@ fn drag(app: &mut App, from: iced::Point, to: iced::Point) -> Vec<Message> {
 }
 
 #[test]
-fn ui_invariant_the_laser_leaves_the_scroll_bar_to_the_pointer() {
+fn ui_invariant_wish_151_the_laser_leaves_the_scroll_bar_to_the_pointer() {
     ui::motion::set_reduced(true);
     load_ui_fonts();
     let mut app = fixture(1100.);
@@ -128,8 +129,7 @@ fn laser_leaves_bar(
     app: &mut App,
     name: &str,
     x: f32,
-    on_bar: iced::Point,
-    to: iced::Point,
+    [on_bar, to]: [iced::Point; 2],
     page: iced::Point,
     vertical: bool,
     hides: bool,
@@ -171,7 +171,7 @@ fn laser_leaves_bar(
 }
 
 #[test]
-fn ui_invariant_the_laser_leaves_the_markdown_scroll_bar_to_the_pointer() {
+fn ui_invariant_wish_151_the_laser_leaves_the_markdown_scroll_bar_to_the_pointer() {
     ui::motion::set_reduced(true);
     load_ui_fonts();
     let mut app = App::open("Survey notes.md", |path| {
@@ -188,8 +188,7 @@ fn ui_invariant_the_laser_leaves_the_markdown_scroll_bar_to_the_pointer() {
         &mut app,
         "Markdown",
         bounds.x,
-        on_bar,
-        iced::Point::new(right - 60., bounds.y + 320.),
+        [on_bar, iced::Point::new(right - 60., bounds.y + 320.)],
         page,
         true,
         true,
@@ -197,7 +196,7 @@ fn ui_invariant_the_laser_leaves_the_markdown_scroll_bar_to_the_pointer() {
 }
 
 #[test]
-fn ui_invariant_the_laser_leaves_both_split_pdf_scroll_bars_to_the_pointer() {
+fn ui_invariant_wish_151_the_laser_leaves_both_split_pdf_scroll_bars_to_the_pointer() {
     ui::motion::set_reduced(true);
     load_ui_fonts();
     let mut app = fixture(1100.);
@@ -205,6 +204,7 @@ fn ui_invariant_the_laser_leaves_both_split_pdf_scroll_bars_to_the_pointer() {
     finish(&mut app);
     app.shortcut(Action::LaserPointer);
     assert!(app.pdf().laser_active(), "the Laser is chosen");
+    let _ = reading_image(&mut app, false);
     let panes: Vec<_> = app
         .scrollers()
         .into_iter()
@@ -221,13 +221,19 @@ fn ui_invariant_the_laser_leaves_both_split_pdf_scroll_bars_to_the_pointer() {
         ("split, left pane", left, true),
         ("split, right pane", right_pane, true),
     ] {
-        let edge = pane.x + pane.width;
+        let edge = if pane == left {
+            pane.x + pane.width
+        } else {
+            pane.x + 12.
+        };
         laser_leaves_bar(
             &mut app,
             name,
             pane.x,
-            iced::Point::new(edge - 6., pane.y + 20.),
-            iced::Point::new(edge - 6., pane.y + 320.),
+            [
+                iced::Point::new(edge - 6., pane.y + 20.),
+                iced::Point::new(edge - 6., pane.y + 320.),
+            ],
             iced::Point::new(pane.center_x(), pane.y + 200.),
             true,
             hides,
@@ -236,7 +242,7 @@ fn ui_invariant_the_laser_leaves_both_split_pdf_scroll_bars_to_the_pointer() {
 }
 
 #[test]
-fn ui_invariant_the_laser_leaves_photo_and_svg_scroll_bars_to_the_pointer() {
+fn ui_invariant_wish_151_the_laser_leaves_photo_and_svg_scroll_bars_to_the_pointer() {
     ui::motion::set_reduced(true);
     load_ui_fonts();
     for name in ["Large diagram.svg", "Large photo.png"] {
@@ -263,8 +269,10 @@ fn ui_invariant_the_laser_leaves_photo_and_svg_scroll_bars_to_the_pointer() {
             &mut app,
             &format!("{name}, right bar"),
             bounds.x,
-            iced::Point::new(right - 5., bounds.y + 60.),
-            iced::Point::new(right - 5., bounds.y + 300.),
+            [
+                iced::Point::new(right - 5., bounds.y + 60.),
+                iced::Point::new(right - 5., bounds.y + 300.),
+            ],
             page,
             true,
             true,
@@ -273,8 +281,10 @@ fn ui_invariant_the_laser_leaves_photo_and_svg_scroll_bars_to_the_pointer() {
             &mut app,
             &format!("{name}, bottom bar"),
             bounds.x,
-            iced::Point::new(bounds.x + 60., bottom - 5.),
-            iced::Point::new(bounds.x + 400., bottom - 5.),
+            [
+                iced::Point::new(bounds.x + 60., bottom - 5.),
+                iced::Point::new(bounds.x + 400., bottom - 5.),
+            ],
             page,
             false,
             true,
@@ -283,7 +293,7 @@ fn ui_invariant_the_laser_leaves_photo_and_svg_scroll_bars_to_the_pointer() {
 }
 
 #[test]
-fn ui_invariant_the_laser_leaves_a_zoomed_pdf_bottom_scroll_bar_to_the_pointer() {
+fn ui_invariant_wish_151_the_laser_leaves_a_zoomed_pdf_bottom_scroll_bar_to_the_pointer() {
     use prev::pdf::viewer::Zoom;
     ui::motion::set_reduced(true);
     load_ui_fonts();
@@ -298,8 +308,10 @@ fn ui_invariant_the_laser_leaves_a_zoomed_pdf_bottom_scroll_bar_to_the_pointer()
         &mut app,
         "zoomed PDF, bottom bar",
         bounds.x,
-        iced::Point::new(bounds.x + 60., bottom - 5.),
-        iced::Point::new(bounds.x + 400., bottom - 5.),
+        [
+            iced::Point::new(bounds.x + 60., bottom - 5.),
+            iced::Point::new(bounds.x + 400., bottom - 5.),
+        ],
         iced::Point::new(bounds.center_x(), bounds.y + 200.),
         false,
         true,

@@ -220,7 +220,10 @@ where
         | Event::Window(window::Event::RedrawRequested(_)) = event
         {
             let state = tree.state.downcast_mut::<State>();
-            let now = Instant::now();
+            let now = match event {
+                Event::Window(window::Event::RedrawRequested(now)) => *now,
+                _ => Instant::now(),
+            };
             let cursor_position = cursor.position_over(layout.bounds());
 
             let is_mouse = matches!(event, Event::Mouse(_));
@@ -254,8 +257,8 @@ where
                 (State::Hovered { .. }, None) => {
                     *state = State::Idle;
                 }
-                (State::Hovered { at, .. }, _) if at.elapsed() < self.delay => {
-                    shell.request_redraw_at(now + self.delay - at.elapsed());
+                (State::Hovered { at, .. }, _) if now < at + self.delay => {
+                    shell.request_redraw_at(at + self.delay);
                 }
                 (State::Hovered { .. }, Some(cursor_position)) => {
                     *state = State::Open { cursor_position };

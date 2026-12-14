@@ -215,8 +215,12 @@ impl PdfWindow {
             hidden_signatures.then(|| dropdown::surface(self.signature_menu(), 300.0)),
             Message::Menu(None),
         );
-        // Centre the tools and keep More at the right edge. Keep the same overflow
-        // thresholds and shift left just enough to avoid covering More.
+        // Wish #146 (the reader: "bring back the old but keep centered" and "id
+        // still have the ... at the edge"): the tools sit centred in the
+        // window and More stays alone at the right edge. The overflow rule is
+        // 5431ed0's, so the same tools show at every width; if the centred
+        // tools would reach into the room that rule keeps for More, they slide
+        // left only as far as needed and never cover it.
         let left = arranging::centred_start(width, fit.span());
         let row = Row::new()
             .align_y(Center)
@@ -302,8 +306,8 @@ impl PdfWindow {
             }
             extra = extra.push(super::super::tips::rule());
         }
-        // Pen already handles freehand ink, so a separate Sketch tool is
-        // redundant.
+        // Quick selection tools in compact centered rows (Sketch removed per the reader Dec 6:
+        // Pen already handles freehand ink cleanly without redundant clutter).
         extra = extra.push(
             container(options::heading(crate::fl!("markup-more-tools"), 11.0)).padding(
                 iced::Padding {
@@ -632,7 +636,7 @@ impl PdfWindow {
         let options_open = options.is_some_and(|menu| {
             self.menu == Some(menu) && self.markup_option_anchor == Some(item) && anchored
         }) || legacy.is_some_and(|menu| anchored && self.menu == Some(menu));
-        // Clean arrowless pills: single-click inactive selects
+        // Clean arrowless pills (the reader Dec 6 rule): single-click inactive selects
         // tool; clicking active tool (or double-clicking inactive) opens options.
         let tip = if options.is_some() && selected && !in_more {
             // Say the current setting and how to change it: "Pen · 2 pt ·

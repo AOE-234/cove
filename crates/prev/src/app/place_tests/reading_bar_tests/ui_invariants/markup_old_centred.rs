@@ -1,5 +1,9 @@
-//! Centre the 40 pt icon-and-name tools using the existing overflow rule. More (⋯)
-//! stays at the right edge. Synthetic files only.
+//! Wish #146: The reader tried option B's slim icon-only row and wrote "okay i dont
+//! like it. the only thing i like is that it is centered. bring back the old
+//! but keep centered", then "id still have the ... at the edge". The markup
+//! row is 5431ed0's (40 pt, icon-and-name tools, the same overflow rule);
+//! only the tools are centred in the window, and More (⋯) stays alone at the
+//! right edge. Synthetic files only.
 
 use super::premium_a::{color_box, image_of, rgb};
 use super::*;
@@ -120,7 +124,6 @@ fn min_clear_gap(more: (f32, f32)) -> f32 {
 #[test]
 fn ui_invariant_markup_row_old_tools_centred_with_more_at_the_edge() {
     load_ui_fonts();
-    let out = std::env::var_os("COVE_MARKUP_EVIDENCE").map(PathBuf::from);
     for width in [1000., 800.] {
         let mut app = marking(width);
         let r = row(&mut app);
@@ -180,16 +183,6 @@ fn ui_invariant_markup_row_old_tools_centred_with_more_at_the_edge() {
                 pen.x,
                 r.tools.0
             );
-            if let Some(out) = &out
-                && (name == "Cove light" || name == "Cove dark")
-            {
-                std::fs::create_dir_all(out).unwrap();
-                let mode = if name == "Cove dark" { "dark" } else { "light" };
-                ::image::imageops::crop_imm(&img, 0, 0, img.width(), ((ROW_TOP + 40. + 8.) * 2.) as u32)
-                    .to_image()
-                    .save(out.join(format!("markup-row-old-centred-{width}-{mode}.png")))
-                    .unwrap();
-            }
         }
     }
 }
