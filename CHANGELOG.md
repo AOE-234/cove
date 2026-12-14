@@ -2,9 +2,9 @@
 
 All notable changes to **Cove** are listed here. Cove is built on [prev](https://github.com/scrambletoolsllc/prev) (v2.4.2) and [MuPDF](https://mupdf.com).
 
-## 0.14.2 (2026-12-14)
+## 0.14.3 (2026-12-14)
 
-This is the first downloadable 0.14 release. The 0.14.0 and 0.14.1 builds stopped during testing on shared-runner test waits. This update waits for reloaded page text in the markup defaults test, gives the preview helper memory probe time to start on shared runners, and includes all the changes below.
+This is the first downloadable 0.14 release. Earlier 0.14 tags stopped during testing and packaging on GitHub; this update fixes the shared-runner test waits, reads the bundle version directly from `COVE_VERSION`, and includes all the changes below.
 
 ## 0.14.0 (2026-12-14)
 

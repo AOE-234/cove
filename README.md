@@ -9,9 +9,9 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.2-arm64.dmg">Download Cove for Apple Silicon Mac (.dmg)</a></strong><br />
-  <sub>v0.14.2 · Apple Silicon (M1 or newer) · macOS 15+</sub><br />
-  <sub>Built by GitHub Actions from the public source, with a signed provenance record and <a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.2-arm64.dmg.sha256">SHA-256 checksum</a>.</sub>
+  <strong><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.3-arm64.dmg">Download Cove for Apple Silicon Mac (.dmg)</a></strong><br />
+  <sub>v0.14.3 · Apple Silicon (M1 or newer) · macOS 15+</sub><br />
+  <sub>Built by GitHub Actions from the public source, with a signed provenance record and <a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.3-arm64.dmg.sha256">SHA-256 checksum</a>.</sub>
 </p>
 
 <p align="center">
@@ -43,16 +43,16 @@ xattr -dr com.apple.quarantine /Applications/Cove.app
 
 ### Verify your download
 
-Save the [SHA-256 checksum](https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.2-arm64.dmg.sha256) beside the disk image. Run these checks from that folder. The second command uses the [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify).
+Save the [SHA-256 checksum](https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.3-arm64.dmg.sha256) beside the disk image. Run these checks from that folder. The second command uses the [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify).
 
 Starting with `v0.12.1`, releases are built by GitHub Actions from the public source with a signed provenance attestation and `.sha256` checksum. *(The earlier `v0.11.0` download was built locally and does not exactly match its public tag.)*
 
 ```bash
 # Check the SHA-256 checksum
-shasum -a 256 -c Cove-0.14.2-arm64.dmg.sha256
+shasum -a 256 -c Cove-0.14.3-arm64.dmg.sha256
 
 # Verify the GitHub build-provenance attestation
-gh attestation verify Cove-0.14.2-arm64.dmg -R AOE-234/cove
+gh attestation verify Cove-0.14.3-arm64.dmg -R AOE-234/cove
 ```
 
 ### Privacy
@@ -89,7 +89,7 @@ In detail: opening the optional Assistant settings can contact a local or remote
 
 ---
 
-## What's new in 0.14.2
+## What's new in 0.14.3
 
 - **105 customizable keyboard shortcuts:** Rebind tools, Reading & Navigation, View & Split View, and Document & Window in **Settings ▸ Shortcuts** with search filtering, click-to-record chips, conflict checks, per-row reset, **Restore All Defaults**, and live tooltip and menu updates.
 - **4× PDF diagram sharpening & undoable Photo Sharpen:** Right-click supported blurry PDF diagrams (including faint transparent figures) for view-only **Sharpen Image** / **Sharpen More**, one-click restore, or **Save Enhanced Copy…**. Right-clicking a photo and choosing **Sharpen Image** adds an undoable sharpness step that leaves the file untouched if undone back to saved state.
@@ -129,7 +129,7 @@ In detail: opening the optional Assistant settings can contact a local or remote
 
 ## Changelog
 
-See [`CHANGELOG.md`](CHANGELOG.md) for the full 0.14.2 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
+See [`CHANGELOG.md`](CHANGELOG.md) for the full 0.14.3 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
 
 ---
 
