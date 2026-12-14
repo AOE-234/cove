@@ -35,7 +35,7 @@ mod drag_ui;
 pub use drag_ui::{
     CardLook, DropTarget, Fade, JOIN_HINT, JOIN_LINE, JOIN_LINES, JOIN_TITLE, JOIN_TITLES,
     NEW_WINDOW_HINT, NEW_WINDOW_LINE, NEW_WINDOW_TITLE, PAGES_REVEAL_WIDTH, WindowCards,
-    drop_card_bounds, join_card_bounds, join_overlay, new_window_overlay,
+    drop_card_bounds, join_card_bounds, join_card, join_overlay, new_window_overlay, redraws,
 };
 #[cfg(target_os = "macos")]
 mod first_draw;
@@ -689,14 +689,12 @@ pub enum Message {
     WidthMarginsChosen(prev_store::settings::WidthMargins),
 }
 
-/// Whether this tab can be shown beside another, is, and scrolls with it.
+/// Whether this tab can be shown beside another and is currently paired.
 /// The app owns the pair; the `…` menu only shows it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Pairing {
     pub available: bool,
     pub paired: bool,
-    pub linkable: bool,
-    pub linked: bool,
 }
 
 /// Changes the app applies to the window itself, files it opens, or, for
@@ -5043,15 +5041,19 @@ impl PdfWindow {
                 self.finish_live_reload(generation, result)
             }
             Message::LinkScrolling => {
-                if self.can_link_reference()
-                    || (self.split_view_active() && self.reading.linked.enabled)
-                {
+                if self.split_view_active() {
                     self.reading.linked.enabled ^= true;
                 }
                 Task::none()
             }
             Message::ToggleSplitView => self.toggle_split_view(),
-            Message::ToggleSplitOrientation(orientation) => self.open_split_view(orientation),
+            Message::ToggleSplitOrientation(orientation) => {
+                if self.split_view_active() && self.split_orientation == orientation {
+                    self.toggle_split_view()
+                } else {
+                    self.open_split_view(orientation)
+                }
+            }
             Message::SetSplitOrientation(orientation) => {
                 if self.split_viewer.is_some() {
                     self.open_split_view(orientation)

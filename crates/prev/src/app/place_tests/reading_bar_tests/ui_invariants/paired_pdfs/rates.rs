@@ -309,7 +309,9 @@ fn ui_invariant_split_rails_own_one_document_and_rebase_linked_input() {
                 finish(&mut app);
                 app.shortcut(Action::LinkScrolling);
             }
-            app.shortcut(Action::SplitOrientation(orientation));
+            if app.prev.menu_state().split_active != Some(orientation) {
+                app.shortcut(Action::SplitOrientation(orientation));
+            }
             finish(&mut app);
             assert!(app.prev.menu_state().linked);
             rates(&mut app, Half, Double);

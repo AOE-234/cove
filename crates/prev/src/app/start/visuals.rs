@@ -1736,6 +1736,19 @@ fn still_life<'a>() -> Element<'a, Message> {
     .into()
 }
 
+const DROP_PADDING: Padding = Padding {
+    top: 36.0,
+    left: 10.0,
+    right: 10.0,
+    bottom: 10.0,
+};
+
+pub(in crate::app) fn inside_drop_ring(size: Size, at: iced::Point) -> bool {
+    iced::Rectangle::new(iced::Point::ORIGIN, size)
+        .shrink(DROP_PADDING)
+        .contains(at)
+}
+
 pub(in crate::app) fn drop_ring(opaque: bool) -> Element<'static, Message> {
     let disc = container(icon::filled(Icon::FileOpen, 30).style(tint(|p| p.accent)))
         .center_x(60)
@@ -1773,11 +1786,6 @@ pub(in crate::app) fn drop_ring(opaque: bool) -> Element<'static, Message> {
     container(iced::widget::opaque(ring))
         .width(Fill)
         .height(Fill)
-        .padding(Padding {
-            top: 36.0,
-            left: 10.0,
-            right: 10.0,
-            bottom: 10.0,
-        })
+        .padding(DROP_PADDING)
         .into()
 }

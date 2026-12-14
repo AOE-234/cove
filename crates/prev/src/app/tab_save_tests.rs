@@ -234,7 +234,7 @@ fn decoded_drop_and_share_remain_bound_to_their_original_tabs() {
         prev::drag::Action::Copy,
         prev::drag::Dropped::Pages(std::sync::Arc::new(first_before.clone())),
         true,
-        prev::pdf::window::DropTarget::Default,
+        prev::pdf::window::DropTarget::AddToThisPdf,
     ));
     assert!(driver.run_until(LIMIT, |driver| {
         let Some(Content::Document(document)) = driver.prev.tab(b).map(|tab| &tab.content) else {
@@ -281,7 +281,7 @@ fn dock_quit_replies_only_after_both_tabs_are_written() {
 }
 
 #[test]
-fn a_strip_drop_accepts_a_compatible_file_but_refuses_a_page_move() {
+fn a_strip_miss_refuses_files_and_page_moves_but_the_open_card_accepts_files() {
     let (dir, first, second, mut driver, window, a, b) = two_pdfs();
     let state = driver.prev.windows.get_mut(&window).unwrap();
     let surface = 19;
@@ -305,14 +305,47 @@ fn a_strip_drop_accepts_a_compatible_file_but_refuses_a_page_move() {
         x: 30.0,
         y: 62.0,
         mime: prev::dnd::URI_LIST_MIME.into(),
-        data: bytes.into_bytes(),
+        data: bytes.as_bytes().to_vec(),
         action: prev::drag::Action::Copy,
     })));
     assert!(driver.run_until(LIMIT, |driver| driver.prev.open_batches.is_empty()));
+    assert_eq!(driver.prev.windows[&window].tabs.len(), 2);
+    assert_eq!(driver.prev.active(window), Some(b));
+    assert_eq!(driver.prev.windows.len(), 1);
+    let canvas = iced::Rectangle::new(iced::Point::new(0., 86.), Size::new(800., 510.));
+    driver.pdf(window).unwrap().lay_out_canvas(canvas);
+    let open = pdf_window::drop_card_bounds(canvas).1.center();
+    let (x, y) = (open.x.into(), open.y.into());
+    for event in [
+        DragEvent::Entered {
+            surface,
+            x,
+            y,
+            accepted: true,
+        },
+        DragEvent::Dropped {
+            surface,
+            x,
+            y,
+            mime: prev::dnd::URI_LIST_MIME.into(),
+            data: bytes.into_bytes(),
+            action: prev::drag::Action::Copy,
+        },
+    ] {
+        let task = driver.prev.handle_surface_drag(
+            event,
+            surface,
+            prev::dnd::DragPayloadInfo {
+                file_count: 2,
+                is_single_image: false,
+            },
+        );
+        driver.add(task);
+    }
+    assert!(driver.run_until(LIMIT, |driver| driver.prev.open_batches.is_empty()));
     assert_eq!(driver.prev.windows[&window].tabs.len(), 3);
     assert_eq!(driver.prev.active(window), driver.prev.tab_showing(&third));
-    // A photo dropped onto a PDF tab strip does not join the PDF tabs, and now
-    // opens cleanly in its own matching Photo window instead of being silently lost.
+    // The explicit card still opens a photo in its own matching window.
     let photo_doc = driver
         .prev
         .tab_showing(&photo)

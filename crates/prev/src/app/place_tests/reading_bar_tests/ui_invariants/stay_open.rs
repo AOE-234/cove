@@ -26,7 +26,7 @@ fn check(app: &mut App, clicked: &str, panel: &str) {
     } else {
         app.prev.images_mut(doc).unwrap().overflow_shown()
     };
-    let toolbar = panel == "Exit Split View";
+    let toolbar = panel == "Swap Panes";
     assert_eq!(overflow_open, !toolbar, "after {clicked}");
     assert_eq!(
         app.prev.menu_state().reading.split_options,
@@ -69,11 +69,11 @@ fn choices(app: &mut App, panel: &str, labels: &[&str]) {
 
 fn split_choices(app: &mut App, toolbar: bool) {
     let panel = if toolbar {
-        "Exit Split View"
+        "Swap Panes"
     } else {
-        "Close Split View"
+        "Swap Sides"
     };
-    let swap = if toolbar { "Swap Panes" } else { "Swap Sides" };
+    let swap = panel;
     for (label, orientation) in [("Top & Bottom", Horizontal), ("Side by Side", Vertical)] {
         choices(app, panel, &[label]);
         assert_eq!(app.prev.menu_state().split_active, Some(orientation));
@@ -108,7 +108,7 @@ fn ui_invariant_split_options_stay_open_in_every_reader() {
         show_again(&mut app);
         finish(&mut app);
         toolbar_click(&mut app, button);
-        check(&mut app, "toolbar", "Exit Split View");
+        check(&mut app, "toolbar", "Swap Panes");
         split_choices(&mut app, true);
         dispatch_real_escape(&mut app);
         assert!(!app.prev.menu_state().reading.split_options);
@@ -117,8 +117,8 @@ fn ui_invariant_split_options_stay_open_in_every_reader() {
         toolbar_click(&mut app, iced::Point::new(380., 650.));
         assert!(!app.prev.menu_state().reading.split_options);
         toolbar_click(&mut app, button);
-        check(&mut app, "reopen after outside press", "Exit Split View");
-        toolbar_click_label(&mut app, "Exit Split View");
+        check(&mut app, "reopen after outside press", "Swap Panes");
+        toolbar_click_label(&mut app, "Side by Side");
         assert!(app.prev.menu_state().split_active.is_none());
         // Run the same complete window update as the Mac shortcut, including
         // the chooser state copied back to each reader after dispatch.
@@ -127,7 +127,7 @@ fn ui_invariant_split_options_stay_open_in_every_reader() {
         app.settle(vec![]);
         assert!(app.prev.menu_state().split_active.is_some());
         toolbar_click(&mut app, button);
-        check(&mut app, "empty split", "Exit Split View");
+        check(&mut app, "empty split", "Swap Panes");
         app.deliver(vec![toggle]);
         app.settle(vec![]);
         assert!(app.prev.menu_state().split_active.is_none());
@@ -182,19 +182,19 @@ fn ui_invariant_more_keeps_every_non_modal_choice_open() {
                 "Split View",
                 "Side by Side",
                 "Top & Bottom",
-                "Close Split View",
+                "Top & Bottom",
             ],
         );
         assert!(app.prev.menu_state().split_active.is_none());
-        choices(&mut app, "Close Split View", &["Side by Side"]);
+        choices(&mut app, "Swap Sides", &["Side by Side"]);
         // The chooser is outside More. Fill it using actual pointer events.
         toolbar_click_label(&mut app, "+");
         toolbar_click_label(&mut app, "This Document Again");
         finish(&mut app);
         more(&mut app);
-        choices(&mut app, "Close Split View", &["Split View"]);
+        choices(&mut app, "Swap Sides", &["Split View"]);
         split_choices(&mut app, false);
-        choices(&mut app, "Side by Side", &["Close Split View"]);
+        choices(&mut app, "Side by Side", &["Side by Side"]);
         choices(
             &mut app,
             "Open in New Tab",
@@ -400,7 +400,10 @@ pub(super) fn pictures(out: &Path) {
     sideways::select_rate(&mut app, "1.25×", Pane::Second);
     render(&mut app, "options");
     for (label, name) in [("Side by Side", "vertical"), ("Top & Bottom", "horizontal")] {
-        toolbar_click_label(&mut app, label);
+        let layout = if name == "vertical" { Vertical } else { Horizontal };
+        if app.prev.menu_state().split_active != Some(layout) {
+            toolbar_click_label(&mut app, label);
+        }
         dispatch_real_escape(&mut app);
         finish(&mut app);
         let b = app
@@ -417,5 +420,52 @@ pub(super) fn pictures(out: &Path) {
         move_pointer(&mut app, p);
         render(&mut app, name);
         toolbar_click(&mut app, button);
+    }
+}
+
+#[test]
+fn ui_invariant_chooser_link_rates_follow_documents_and_active_layout_closes() {
+    use prev_store::settings::LinkedScrollMode;
+    for mut app in readers().into_iter().chain([svg_app(1120.)]) {
+        app.prev.settings_path = Some(app._dir.path().join("split.toml"));
+        app.frame(TITLE_BAR, Size::new(1120., 820.), false);
+        more(&mut app);
+        choices(&mut app, "Side by Side", &["Split View", "Side by Side"]);
+        for retired in ["Exit Split View", "Close Split View"] {
+            assert!(label_bounds(&mut app, retired).is_none());
+        }
+        choices(&mut app, "Link Scrolling", &["Link Scrolling", "Keep Pages Aligned"]);
+        sideways::select_rate(&mut app, "0.5×", Pane::First);
+        sideways::select_rate(&mut app, "1.5×", Pane::Second);
+        choices(&mut app, "Top speed", &["Top & Bottom", "Swap Sides"]);
+        let check_link = |app: &App| {
+            let state = app.prev.menu_state();
+            assert!(state.linked);
+            assert_eq!(state.reading.mode, LinkedScrollMode::MatchPagePosition);
+            assert_eq!(state.reading.linked.rates, [Rate::OneAndHalf, Rate::Half]);
+            assert_eq!(state.reading.pane, Pane::Second);
+        };
+        check_link(&app);
+        dispatch_real_escape(&mut app);
+        toolbar_click(&mut app, iced::Point::new(105., 27.));
+        check(&mut app, "chooser", "Swap Panes");
+        choices(&mut app, "Swap Panes", &["Link Scrolling", "Link Scrolling"]);
+        check_link(&app);
+        dispatch_real_escape(&mut app);
+        toolbar_click_label(&mut app, "+");
+        toolbar_click_label(&mut app, "This Document Again");
+        finish(&mut app);
+        check_link(&app);
+        app.shortcut(Action::SplitOrientation(Horizontal));
+        assert!(app.prev.menu_state().split_active.is_none());
+        assert!(!app.prev.menu_state().linked);
+        for action in [Action::SplitOrientation(Vertical), Action::LinkScrolling] {
+            app.deliver(vec![Message::External(crate::External::Menu(action))]);
+            app.settle(vec![]);
+        }
+        assert!(app.prev.menu_state().linked);
+        app.deliver(vec![Message::External(crate::External::Menu(Action::SplitOrientation(Vertical)))]);
+        app.settle(vec![]);
+        assert!(app.prev.menu_state().split_active.is_none());
     }
 }

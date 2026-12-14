@@ -558,7 +558,7 @@ fn ui_invariant_wish_220_split_menu_preserves_the_active_pdf_across_swaps() {
         .choosing()
         .expect("empty pane")
         .ticket;
-    assert!(label_bounds(&mut app, "Close Split View").is_some());
+    assert!(label_bounds(&mut app, "Link Scrolling").is_some());
     dispatch_real_escape(&mut app);
     app.deliver(vec![Message::Choose(ticket, paired::Choice::Tab(a))]);
     finish(&mut app);
@@ -577,7 +577,7 @@ fn ui_invariant_wish_220_split_menu_preserves_the_active_pdf_across_swaps() {
     assert_eq!(pair.left_active, !was_left);
     assert!(pair.linked);
     drop(pair);
-    choose(&mut app, "Close Split View");
+    choose(&mut app, "Side by Side");
     assert!(app.prev.windows[&app.id].pair().is_none());
     assert!(!app.pdf().split_view_active());
 }
@@ -822,7 +822,7 @@ fn ui_invariant_wish_224_recent_markdown_and_mixed_pane_activation_keep_one_comm
         .unwrap();
     assert_eq!(app.doc(), owner);
     assert!(app.prev.menu_state().pages);
-    assert!(app.prev.menu_state().linkable_pair);
+    assert!(app.prev.menu_state().split_active.is_some());
     toolbar_click(&mut app, iced::Point::new(105., 27.));
     toolbar_click_label(&mut app, "Link Scrolling");
     assert!(app.prev.menu_state().linked);
@@ -907,7 +907,11 @@ fn ui_invariant_wish_224_full_screen_can_fill_a_vacancy_without_detaching_a_wind
 fn click_split(app: &mut App) {
     let at = iced::Point::new(105., 27.);
     toolbar_click(app, at);
-    toolbar_click_label(app, "Exit Split View");
+    let layout = match app.prev.menu_state().split_active.unwrap() {
+        prev_store::settings::SplitOrientation::Vertical => "Side by Side",
+        prev_store::settings::SplitOrientation::Horizontal => "Top & Bottom",
+    };
+    toolbar_click_label(app, layout);
     app.settle(vec![]);
 }
 
@@ -1018,4 +1022,118 @@ fn ui_invariant_split_toolbar_tracks_tab_swap_and_peer_close() {
     verify(&mut app, Some(Horizontal));
     click_split(&mut app);
     verify(&mut app, None);
+}
+
+#[test]
+fn ui_invariant_off_target_page_moves_require_a_visible_destination() {
+    use prev::dnd::{DragEvent, DragPayloadInfo};
+    let surface = 26301;
+    for (where_to, expected) in [
+        ("toolbar", (12, 5)),
+        ("blank", (12, 5)),
+        ("closed receiver", (12, 5)),
+        ("control toolbar", (12, 5)),
+        ("strip", (12, 5)),
+        ("settings", (12, 5)),
+        ("add", (11, 6)),
+        ("gap", (11, 6)),
+        ("copy to gap", (12, 6)),
+        ("reorder", (12, 5)),
+        ("control page", (11, 6)),
+    ] {
+        let mut app = named_fixture(1120., "Source.pdf");
+        let a = app.doc();
+        let b = add(&mut app, "Receiver.pdf", &[(540, 790); 5]);
+        let action = if where_to == "copy to gap" {
+            prev::drag::Action::Copy
+        } else {
+            prev::drag::Action::Move
+        };
+        let _ = reading_image(&mut app, false);
+        let area = app.pdf().drop_area();
+        let card = iced::Point::new(
+            area.center_x(),
+            pdf_window::drop_card_bounds(area).0.center_y(),
+        );
+        let at = match where_to {
+            "toolbar" | "control toolbar" => iced::Point::new(500., 22.),
+            "blank" => iced::Point::new(806., 196.),
+            "strip" => iced::Point::new(560., 70.),
+            "gap" | "copy to gap" | "reorder" => iced::Point::new(20., area.y + 48.),
+            "control page" => iced::Point::new(500., 230.),
+            _ => card,
+        };
+        let win = app.prev.windows.get_mut(&app.id).unwrap();
+        win.surface = Some(surface);
+        win.settings_open = where_to == "settings";
+        let (origin, index) = if where_to == "reorder" { (b, 4) } else { (a, 0) };
+        app.prev.drag_origin = Some(origin);
+        app.prev.control = where_to.starts_with("control");
+        app.prev.pdf_mut(origin).unwrap().set_outgoing_pages(vec![index]);
+        let send = |app: &mut App, event| {
+            let task = app
+                .prev
+                .handle_surface_drag(event, surface, DragPayloadInfo::default());
+            app.absorb(task);
+        };
+        send(
+            &mut app,
+            DragEvent::Entered {
+                surface,
+                x: card.x.into(),
+                y: card.y.into(),
+                accepted: true,
+            },
+        );
+        let (x, y) = (at.x.into(), at.y.into());
+        send(&mut app, DragEvent::Moved { surface, x, y });
+        if where_to == "add" {
+            assert!(label_bounds(&mut app, "Add to This PDF").is_some());
+            assert!(label_bounds(&mut app, "Open in New Tab").is_none());
+        }
+        if matches!(where_to, "gap" | "copy to gap" | "reorder") {
+            assert_eq!(app.pdf().sidebar_drop_gap(), Some(0));
+        }
+        if where_to == "closed receiver" {
+            app.prev.windows.get_mut(&app.id).unwrap().surface = None;
+        }
+        send(
+            &mut app,
+            DragEvent::Dropped {
+                surface,
+                x,
+                y,
+                mime: if where_to == "blank" {
+                    "application/pdf"
+                } else {
+                    prev::paste::PAGES_TYPE
+                }
+                .into(),
+                data: numbered_packet_bytes(&[(612, 792)]),
+                action,
+            },
+        );
+        app.deliver(vec![Message::External(crate::External::Drag(
+            DragEvent::SourceEnded {
+                action: Some(action),
+            },
+        ))]);
+        finish(&mut app);
+        assert_eq!(
+            (viewer(&app, a).page_count(), viewer(&app, b).page_count()),
+            expected,
+            "{where_to}"
+        );
+        if where_to == "reorder" {
+            assert_eq!(printed_numbers(&app), [5, 1, 2, 3, 4]);
+        } else if expected == (12, 5) {
+            for doc in [a, b] {
+                assert_eq!(app.prev.pdf_mut(doc).unwrap().edits(), 0, "{where_to}");
+            }
+        } else if where_to.contains("gap") {
+            assert_eq!(printed_numbers(&app), [1, 1, 2, 3, 4, 5]);
+        } else {
+            assert_eq!(printed_numbers(&app), [1, 2, 3, 4, 5, 1]);
+        }
+    }
 }

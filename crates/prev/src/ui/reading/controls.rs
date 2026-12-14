@@ -218,7 +218,6 @@ pub const LINK_HEADING: &str = "Linked Scrolling";
 /// The heading over Fit Width, Zoom to Fit and Actual Size.
 pub const ZOOM_HEADING: &str = "Zoom";
 /// The two ways to show a second pane, in every format's Split View group.
-pub const CLOSE_SPLIT: &str = "Close Split View";
 pub const SWAP_SIDES: &str = "Swap Sides";
 pub const SIDE_BY_SIDE: &str = "Side by Side";
 pub const TOP_AND_BOTTOM: &str = "Top & Bottom";
@@ -450,13 +449,10 @@ impl Reading {
         Column::new().extend(LOCKS.map(|control| {
             let enabled = control != Horizontal || horizontal;
             let locked = self.selected(control);
-            let tint = match (enabled, locked) {
-                (false, _) => bar::SymbolTint::Disabled,
-                (true, true) => bar::SymbolTint::Active,
-                (true, false) => bar::SymbolTint::Ink,
-            };
+            let (symbol, tint) = lock_appearance(locked);
+            let tint = if enabled { tint } else { bar::SymbolTint::Disabled };
             let fallback = if locked { Icon::Lock } else { Icon::LockOpen };
-            let icon = bar::sf_symbol(lock_symbol(locked), fallback, 13., 15, true, tint);
+            let icon = bar::sf_symbol(symbol, fallback, 13., 15, true, tint);
             let hint = crate::shortcuts::label(crate::shortcuts::Action::Reading(control))
                 .unwrap_or_default();
             explain(
@@ -473,6 +469,11 @@ impl Reading {
     }
 }
 
+fn lock_appearance(locked: bool) -> (&'static str, bar::SymbolTint) {
+    let tint = if locked { bar::SymbolTint::Active } else { bar::SymbolTint::Ink };
+    (lock_symbol(locked), tint)
+}
+
 fn lock_symbol(locked: bool) -> &'static str {
     if locked { "lock.fill" } else { "lock.open" }
 }
@@ -485,6 +486,12 @@ fn reading_locks_have_distinct_open_and_closed_symbols() {
             horizontal: bits & 2 != 0,
             vertical: bits & 4 != 0,
         };
+        let appearance = lock_appearance(locks.any());
+        if bits == 0 {
+            assert!(matches!(appearance, ("lock.open", bar::SymbolTint::Ink)));
+        } else {
+            assert!(matches!(appearance, ("lock.fill", bar::SymbolTint::Active)));
+        }
         assert_eq!(
             Panel::Locks.icon(locks),
             if bits == 0 {
@@ -624,7 +631,6 @@ impl Commands {
 /// Split commands are shared across PDF, Markdown, Photo and SVG.
 pub struct SplitActions<M> {
     pub active: Option<SplitOrientation>,
-    pub close: M,
     pub orient: fn(SplitOrientation) -> M,
     pub swap: Option<M>,
     pub link: Option<M>,
@@ -687,9 +693,7 @@ impl Reading {
         let Some(orientation) = actions.active else {
             return rows;
         };
-        if let Some(swap) = actions.swap
-            && (!self.split_options || self.comparison.is_none() || self.paired)
-        {
+        if let Some(swap) = actions.swap {
             let symbol = match orientation {
                 SplitOrientation::Vertical => "arrow.left.arrow.right",
                 SplitOrientation::Horizontal => "arrow.up.arrow.down",
@@ -761,20 +765,7 @@ impl Reading {
                 }
             }
         }
-        rows.push(document::divider()).push(explain(
-            choice_row(
-                Icon::Close,
-                if self.split_options {
-                    "Exit Split View"
-                } else {
-                    CLOSE_SPLIT
-                },
-                &key(Action::ToggleSplitView),
-                false,
-                Some(actions.close),
-            ),
-            "Return to a single pane without closing any tabs.",
-        ))
+        rows
     }
 }
 
@@ -820,8 +811,8 @@ fn nav_row<'a, M: Clone + 'a>(
     let enabled = message.is_some();
     let icon = panel.icon(locks);
     let leading = if panel == Panel::Locks {
-        let symbol = if locks.any() { "lock" } else { "lock.open" };
-        bar::sf_symbol(symbol, icon, 13., 15, true, bar::SymbolTint::Ink)
+        let (symbol, tint) = lock_appearance(locks.any());
+        bar::sf_symbol(symbol, icon, 13., 15, true, tint)
     } else {
         ui::icon(icon, 15.).into()
     };

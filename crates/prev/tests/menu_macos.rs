@@ -232,9 +232,24 @@ mod macos {
         use objc2_app_kit::NSEventModifierFlags as Flags;
         use prev::ui::reading::controls::{Pane, Rate};
         for layout in [SplitOrientation::Horizontal, SplitOrientation::Vertical] {
+            for mut chooser in [pdf, md, photo] {
+                chooser.split_active = Some(layout);
+                chooser.reading.comparison = Some(layout);
+                chooser.markdown_linkable = false;
+                sync_menu_state(chooser);
+                let split = group(view.items(), "Split View Options");
+                for (index, orientation) in [SplitOrientation::Vertical, SplitOrientation::Horizontal].iter().enumerate() {
+                    let entries = split.items();
+                    let layout_item = entries[index].as_check_menuitem_unchecked();
+                    assert_eq!(layout_item.is_checked(), *orientation == layout);
+                    assert!(layout_item.is_enabled(), "the checked layout must toggle off");
+                }
+                assert!(split.items().iter().any(|item| matches!(
+                    item, MenuItemKind::Check(i) if i.text() == "Link Scrolling" && i.is_enabled() && !i.is_checked()
+                )));
+            }
             let mut pair = MenuState {
                 split_active: Some(layout),
-                linkable_pair: true,
                 linked: true,
                 ..pdf
             };

@@ -28,10 +28,6 @@ pub(super) enum Carry {
     Photo(f32, f32),
 }
 
-/// How far above or below another window's tab row a tab carried over it
-/// still counts as over the row.
-pub(super) const ROW_REACH: f32 = 12.0;
-
 /// What is under the pointer where a tab is carried or let go.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Under {
@@ -45,8 +41,10 @@ pub(super) enum Under {
     /// A Cove window showing a choice, a sheet or a menu, or closing: the
     /// tab stays where it was.
     Busy,
-    /// No Cove window, one of another kind, or one away from its tab row:
-    /// the tab gets a window of its own there.
+    /// Another visible window, outside a compatible tab row. Only an
+    /// explicit card, gap or split target can take the tab here.
+    Other(window::Id, iced::Point),
+    /// No visible Cove window. The tab can detach onto the desktop.
     Nothing,
 }
 
@@ -174,8 +172,8 @@ impl Prev {
             // window, the front window there, away from its page or as its
             // only tab, as the click that began the drag left it, whatever
             // window may be behind.
-            Under::Busy => Task::none(),
-            Under::Own if !self.over_own_page(id, doc, to) => Task::none(),
+            Under::Busy | Under::Other(..) => Task::none(),
+            Under::Own if !self.over_own_page(id, doc, to) || !source.card_bounds().contains(to) => Task::none(),
             Under::Takes(target, local) => {
                 let window = &self.windows[&target];
                 // Where the gap opened for it, or else the nearest one.
@@ -192,7 +190,7 @@ impl Prev {
             }
             // Wish 184, the reader: "What about pulling a tab out on its own
             // window? And dropping it there can it open a new window?"
-            // Over its own window's page, it does, as anywhere else.
+            // Only the centre card or a release out on the desktop detaches it.
             Under::Own | Under::Nothing => {
                 // The new window's top bar is under the pointer, as far in
                 // from its left as the tab was in from the old window's.
@@ -553,16 +551,11 @@ impl Prev {
             let takes = kind != Kind::Single
                 && window.kind == kind
                 && matches!(window.active_tab().content, Content::Document(_))
-                && window.strip.bounds.get().is_some_and(|row| {
-                    local.x >= row.x
-                        && local.x <= row.x + row.width
-                        && local.y >= row.y - ROW_REACH
-                        && local.y <= row.y + row.height + ROW_REACH
-                });
+                && window.strip.contains(local);
             return if takes {
                 Under::Takes(id, local)
             } else {
-                Under::Nothing
+                Under::Other(id, local)
             };
         }
         Under::Nothing

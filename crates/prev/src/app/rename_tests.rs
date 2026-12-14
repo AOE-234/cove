@@ -967,7 +967,7 @@ fn opening_target_during_inflight_rename_focuses_existing_window_without_duplica
 
 #[test]
 fn page_move_drop_into_renaming_window_keeps_sheet_in_source_while_control_moves() {
-    for during_rename in [false, true] {
+    for (during_rename, toolbar_miss) in [(false, false), (true, false), (false, true)] {
         let (dir, source) = pdf_in_folder("Source.pdf", "PAGE THAT MUST SURVIVE");
         let root = dir.path().canonicalize().unwrap();
         let target = root.join("Target.pdf");
@@ -992,6 +992,10 @@ fn page_move_drop_into_renaming_window_keeps_sheet_in_source_while_control_moves
         let mut driver = Driver::timed(15);
         let a = driver.open(&source);
         let b = driver.open(&target);
+        driver.pdf(b).unwrap().lay_out_canvas(iced::Rectangle::new(
+            iced::Point::new(0., 86.),
+            Size::new(800., 520.),
+        ));
         driver.send(Message::SurfaceKnown(a, Some(0xA001)));
         driver.send(Message::SurfaceKnown(b, Some(0xB002)));
         assert!(!prev::dnd::is_surface_blocked(0xB002));
@@ -1028,7 +1032,7 @@ fn page_move_drop_into_renaming_window_keeps_sheet_in_source_while_control_moves
             driver.add(t);
         }
 
-        // Exact headless DropDecoded + SourceEnded sequence.
+        // Control selects the visible page canvas, never the toolbar.
         driver
             .prev
             .pdf_mut(driver.prev.doc(a))
@@ -1037,8 +1041,8 @@ fn page_move_drop_into_renaming_window_keeps_sheet_in_source_while_control_moves
         driver.prev.drag_origin = Some(driver.prev.doc(a));
         driver.send(Message::DropDecodedTargeted(
             driver.prev.doc(b),
-            0.0,
-            0.0,
+            500.,
+            if toolbar_miss { 22. } else { 320. },
             prev::drag::Action::Move,
             prev::drag::Dropped::Pages(std::sync::Arc::new(page_bytes)),
             true,
@@ -1063,16 +1067,16 @@ fn page_move_drop_into_renaming_window_keeps_sheet_in_source_while_control_moves
         check_qpdf(&end_target);
         let source_text = extract_pdftotext(&source);
         let target_text = extract_pdftotext(&end_target);
-        if during_rename {
+        if during_rename || toolbar_miss {
             assert!(
                 source_text.contains("PAGE THAT MUST SURVIVE")
                     && source_text.contains("Second source sheet"),
-                "source lost page during rename refusal: {source_text:?}"
+                "source lost page on refusal: {source_text:?}"
             );
             assert!(
                 target_text.contains("Target sheet")
                     && !target_text.contains("PAGE THAT MUST SURVIVE"),
-                "renaming destination should stay intact: {target_text:?}"
+                "refusing destination should stay intact: {target_text:?}"
             );
         } else {
             assert!(

@@ -2865,7 +2865,13 @@ impl ImageWindow {
                 Task::none()
             }
             Message::ToggleSplitView => self.toggle_split_view(),
-            Message::ToggleSplitOrientation(orientation) => self.open_split_view(orientation),
+            Message::ToggleSplitOrientation(orientation) => {
+                if self.split_view_active() && self.split_orientation == orientation {
+                    self.toggle_split_view()
+                } else {
+                    self.open_split_view(orientation)
+                }
+            }
             Message::SetSplitOrientation(orientation) => {
                 self.split_orientation = orientation;
                 Task::none()
@@ -6502,8 +6508,9 @@ mod meta_tests {
         }));
         assert!(matches!(win.split_pane.as_ref().unwrap().fit, Fit::Zoom(_)));
         let _ = win.update(Message::ToggleSplitOrientation(SplitOrientation::Horizontal));
-        assert!(win.split_view_active(), "choosing this layout again keeps it open");
-        assert!(matches!(win.split_pane.as_ref().unwrap().fit, Fit::Zoom(_)));
+        assert!(!win.split_view_active(), "choosing this layout again closes it");
+        let _ = win.update(Message::ToggleSplitView);
+        assert!(win.split_view_active());
         let _ = win.update(Message::ToggleSplitView);
         assert!(!win.split_view_active());
 

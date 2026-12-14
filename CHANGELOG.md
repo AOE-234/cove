@@ -2,6 +2,14 @@
 
 All notable changes to **Cove** are listed here. Cove is built on [prev](https://github.com/scrambletoolsllc/prev) (v2.4.2) and [MuPDF](https://mupdf.com).
 
+## 0.14.4 (2026-12-14)
+
+### Split View Menus, Reading Locks & Drag-and-Drop Polish
+- **Reversible Split View layout buttons:** Clicking the already-active **Side by Side** or **Top & Bottom** button in `⋯ → Split View`, the toolbar Split View options menu, or the Mac Menu Bar now closes Split View cleanly while keeping your reading spot, removing the redundant `Close Split View` row.
+- **Linked Scrolling before picking a second document:** Turning on Split View now shows **Link Scrolling**, **Same Distance** / **Keep Pages Aligned**, and per-pane scroll speeds immediately on the empty `+` chooser pane and carries those choices straight into the paired or same-document split once filled.
+- **Bold filled active Reading Locks icon:** When one or more Reading Locks are enabled, the **Reading Locks** row in `⋯` displays the same filled active lock icon as the locked rows inside its submenu.
+- **Visible 4-edge Split View drop targets & strict off-target cancellation:** With edge splitting enabled (**Brief hold** or **Instant**), dragging an eligible file, tab, or Cove window over a document window shows **Split Left**, **Split Right**, **Split Top**, and **Split Bottom** zones alongside the center drop cards (turning edge splitting **Off** hides them). Releasing a Finder file, window, tab, or outgoing page drag over a Cove window outside a valid target cancels cleanly without opening a tab, adding pages, or modifying either PDF, while releasing a pulled-out tab on the desktop still opens it in its own window.
+
 ## 0.14.3 (2026-12-14)
 
 This is the first downloadable 0.14 release. Earlier 0.14 tags stopped during testing and packaging on GitHub; this update fixes the shared-runner test waits, reads the bundle version directly from `COVE_VERSION`, and includes all the changes below.

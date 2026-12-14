@@ -665,6 +665,11 @@ struct Window {
     last_dnd_blocked: Option<(usize, bool)>,
     drag_hover: bool,
     drag_accepted: bool,
+    // Local files and outgoing pages use explicit cards. Text and
+    // markup stamps retain their own destinations.
+    file_hover: Option<(DocId, iced::Point, usize)>,
+    #[cfg(target_os = "macos")]
+    drag_rails: bool,
     #[cfg(target_os = "macos")]
     file_split: Option<paired::Hold>,
     strip: tabs::Strip,
@@ -711,6 +716,9 @@ impl Window {
             last_dnd_blocked: None,
             drag_hover: false,
             drag_accepted: false,
+            file_hover: None,
+            #[cfg(target_os = "macos")]
+            drag_rails: false,
             #[cfg(target_os = "macos")]
             file_split: None,
             strip: tabs::Strip::default(),
@@ -749,8 +757,10 @@ impl Window {
     fn clear_file_drag(&mut self) {
         self.drag_hover = false;
         self.drag_accepted = false;
+        self.file_hover = None;
         #[cfg(target_os = "macos")]
         {
+            self.drag_rails = false;
             self.file_split = None;
             if let Some(paired::ComparisonState::Choosing(choice)) = &mut self.comparison_state {
                 choice.hovering = false;
@@ -763,6 +773,36 @@ impl Window {
                 pdf.drag_over(None);
             }
         }
+    }
+
+    // The same measured canvas places and hit-tests centre cards and
+    // split targets, including when a sidebar takes part of the window.
+    fn below_toolbar(&self) -> iced::Rectangle {
+        let top = self.strip.bounds.get().map_or(self.title_bar, |r| r.y + r.height).max(54.);
+        iced::Rectangle {
+            x: 0., y: top, width: self.size.width, height: (self.size.height - top).max(0.),
+        }
+    }
+
+    fn card_area(&self) -> iced::Rectangle {
+        self.document_area().unwrap_or_else(|| self.below_toolbar())
+    }
+
+    fn document_area(&self) -> Option<iced::Rectangle> {
+        let Content::Document(d) = &self.active_tab().content else { return None };
+        let measured = if let Some(pdf) = &d.pdf {
+            pdf.drop_area()
+        } else if let Some(md) = &d.markdown {
+            md.drop_area()
+        } else {
+            d.images.as_ref()?.drop_area()
+        };
+        measured.intersection(&self.below_toolbar())
+    }
+
+    fn card_bounds(&self) -> iced::Rectangle {
+        let area = self.card_area();
+        pdf_window::join_card_bounds(area.size()) + iced::Vector::new(area.x, area.y)
     }
 
     fn integrated_reading_bar(&self) -> bool {
@@ -3364,21 +3404,16 @@ impl Prev {
             | Message::Markdown(doc, markdown::Message::ToggleSplitView) => {
                 if let Some(task) = self.show_split(*doc, None) { return task; }
             }
-            Message::Pdf(
-                doc,
-                pdf_window::Message::ToggleSplitOrientation(o)
-                | pdf_window::Message::SetSplitOrientation(o),
-            )
-            | Message::Markdown(
-                doc,
-                markdown::Message::ToggleSplitOrientation(o)
-                | markdown::Message::SetSplitOrientation(o),
-            )
-            | Message::Image(
-                doc,
-                image_window::Message::ToggleSplitOrientation(o)
-                | image_window::Message::SetSplitOrientation(o),
-            ) => {
+            Message::Pdf(doc, pdf_window::Message::ToggleSplitOrientation(o))
+            | Message::Markdown(doc, markdown::Message::ToggleSplitOrientation(o))
+            | Message::Image(doc, image_window::Message::ToggleSplitOrientation(o)) => {
+                if let Some(task) = self.toggle_orientation(*doc, *o) {
+                    return task;
+                }
+            }
+            Message::Pdf(doc, pdf_window::Message::SetSplitOrientation(o))
+            | Message::Markdown(doc, markdown::Message::SetSplitOrientation(o))
+            | Message::Image(doc, image_window::Message::SetSplitOrientation(o)) => {
                 if let Some(task) = self.show_split(*doc, Some(*o)) {
                     return task;
                 }
@@ -3719,11 +3754,11 @@ impl Prev {
             #[cfg(target_os = "macos")]
             Message::Key(_, Key::Named(keyboard::key::Named::Escape), _)
             | Message::EscapeCaptured(_)
-                if self.windows.values().any(|w| w.file_split.is_some()) =>
+                if self.windows.values().any(|w| w.file_split.is_some() || w.file_hover.is_some()) =>
             {
                 for window in self.windows.values_mut() {
-                    if window.file_split.take().is_some() {
-                        window.drag_accepted = false;
+                    if window.file_split.is_some() || window.file_hover.is_some() {
+                        window.clear_file_drag();
                     }
                 }
                 self.cancel_window_drop()
@@ -4691,7 +4726,7 @@ impl Prev {
             )
             | Message::Image(doc, image_window::Message::Reading(ReadingControl::PaneSpeed(side, rate)))
             | Message::Markdown(doc, markdown::Message::Reading(ReadingControl::PaneSpeed(side, rate)))
-            if self.locate(doc).is_some_and(|(w, _)| self.windows[&w].pair().is_some()) =>
+            if self.locate(doc).is_some_and(|(w, _)| self.windows[&w].comparison_state.is_some()) =>
             {
                 if let Some((w, _)) = self.locate(doc) {
                     self.windows
@@ -4715,7 +4750,7 @@ impl Prev {
             #[cfg(target_os = "macos")]
             Message::Image(doc, image_window::Message::LinkScrolling)
             | Message::Markdown(doc, markdown::Message::LinkScrolling)
-                if self.locate(doc).is_some_and(|(w, _)| self.windows[&w].pair().is_some()) =>
+                if self.locate(doc).is_some_and(|(w, _)| self.windows[&w].comparison_state.is_some()) =>
             {
                 if let Some((w, _)) = self.locate(doc)
                     && !self.quit_in_progress()
@@ -5245,12 +5280,10 @@ impl Prev {
                     return Task::none();
                 };
                 let (x, y) = (window.size.width / 2.0, window.size.height / 2.0);
-                if window.tabs.len() > 1
-                    && !window.settings_open
-                    && window.strip.over.get()
-                    && window.strip.bounds.get().is_some()
+                if window.settings_open
+                    || (window.strip.over.get() && window.strip.bounds.get().is_some())
                 {
-                    return self.open_from(vec![path], OpenFrom::Strip(id));
+                    return Task::none();
                 }
                 #[cfg(target_os = "macos")]
                 if let Some(c) = window.choosing() {
@@ -6245,21 +6278,41 @@ impl Prev {
             if matches!(event, DragEvent::Left { .. } | DragEvent::Dropped { .. }) {
                 prev::dnd::clear_surface_drag(surface);
             }
+            // The receiver may have closed after the last hover.
+            if matches!(event, DragEvent::Dropped { .. })
+                && let Some(origin) = self.drag_origin
+                && let Some(src) = self.pdf_mut(origin)
+            {
+                src.cancel_outgoing_move();
+            }
             return Task::none();
         };
+        // Native modifier state is sampled once per event. Synthetic drags
+        // supply their own modifiers, independent of the user's keyboard.
+        let to_panel = self.control || (!cfg!(test) && prev::dnd::control_held());
         #[cfg(target_os = "macos")]
         let may_split = self.settings.edge_split_delay.duration().is_some()
             && self.drag_origin.is_none()
-            && !self.control
-            && !prev::dnd::control_held()
+            && !to_panel
             && !self.window_busy(id)
             && !self.quit_in_progress();
+        // Cove's page payload has no Finder file count. It can only offer
+        // insertion, never the file opener or a split.
+        let pages = self.drag_origin
+            .and_then(|origin| self.pdf_mut(origin))
+            .and_then(|pdf| pdf.outgoing_page_count());
         let window = self.windows.get_mut(&id).unwrap();
-        if matches!(event, DragEvent::Left { .. }) {
+        if matches!(event, DragEvent::Left { .. }) || window.settings_open {
             window.clear_file_drag();
             prev::dnd::clear_surface_drag(surface);
             if let Some(dialog) = self.combine_dialog.as_mut().filter(|d| d.window == Some(id)) {
                 dialog.drag_hover = false;
+            }
+            if matches!(event, DragEvent::Dropped { .. })
+                && let Some(origin) = self.drag_origin
+                && let Some(src) = self.pdf_mut(origin)
+            {
+                src.cancel_outgoing_move();
             }
             return Task::none();
         }
@@ -6345,26 +6398,44 @@ impl Prev {
                 DragEvent::SourceEnded { .. } => return Task::none(),
             }
         }
-        let on_strip = match &event {
+        let point = match &event {
             DragEvent::Entered { x, y, .. }
             | DragEvent::Moved { x, y, .. }
-            | DragEvent::Dropped { x, y, .. } => {
-                window.tabs.len() > 1
-                    && !window.settings_open
-                    && window
-                        .strip
-                        .contains(iced::Point::new(*x as f32, *y as f32))
-            }
-            _ => false,
-        };
-        let doc = window.active_tab().id;
-        let settings_open = window.settings_open;
-        #[cfg(target_os = "macos")]
-        let vacant = match &event {
-            DragEvent::Entered {x,y,..} | DragEvent::Moved {x,y,..} | DragEvent::Dropped {x,y,..} =>
-                window.vacant_at(iced::Point::new(*x as f32, *y as f32)),
+            | DragEvent::Dropped { x, y, .. } => Some(iced::Point::new(*x as f32, *y as f32)),
             _ => None,
         };
+        let on_strip = point.is_some_and(|at| window.strip.contains(at));
+        let doc = window.active_tab().id;
+        let outside_start = matches!(window.active_tab().content, Content::Start(_))
+            && point.is_some_and(|at| !start::inside_drop_ring(window.size, at));
+        let hover_at = match &event {
+            DragEvent::Entered { accepted: true, .. } => point,
+            DragEvent::Moved { .. } if window.drag_accepted => point,
+            _ => None,
+        };
+        let previous_hover = window.file_hover.take();
+        if let Some(at) = hover_at
+            && (drag_info.file_count > 0 || pages.is_some())
+            && let Content::Document(d) = &window.active_tab().content
+            && (d.pdf.as_ref().is_some_and(|pdf| !pdf.is_image_mode()
+                && !(pdf.markup_bar_shown() && drag_info.is_single_image))
+                || d.markdown.is_some()
+                || d.images.as_ref().is_some_and(|image| !drag_info.is_single_image
+                    || !image.drop_on_markup(at.x, at.y, to_panel)))
+            && (pages.is_none() || d.pdf.is_some())
+        {
+            window.file_hover = Some((doc, at, drag_info.file_count));
+        }
+        #[cfg(target_os = "macos")]
+        let split_left = {
+            window.drag_rails = may_split && !on_strip && window.file_hover.is_some() && drag_info.file_count == 1;
+            window.drag_rails.then(|| window.split_targets(drag_info.is_single_image))
+                .flatten().map(|targets| targets[0].bounds())
+        };
+        #[cfg(not(target_os = "macos"))]
+        let split_left = None;
+        #[cfg(target_os = "macos")]
+        let vacant = point.and_then(|at| window.vacant_at(at));
         #[cfg(target_os = "macos")]
         if let Some(paired::ComparisonState::Choosing(c)) = window.comparison_state.as_mut() {
             c.hovering = vacant.is_some() && match &event {
@@ -6386,7 +6457,7 @@ impl Prev {
         #[cfg(not(target_os = "macos"))]
         let wake = Task::none();
         let pdf = match &mut window.tabs[window.active].content {
-            Content::Document(Document { pdf: Some(pdf), .. }) if !settings_open => Some(pdf),
+            Content::Document(Document { pdf: Some(pdf), .. }) => Some(pdf),
             _ => None,
         };
         let renaming = pdf.as_ref().is_some_and(|pdf| pdf.rename_in_progress());
@@ -6394,8 +6465,7 @@ impl Prev {
         // a pane title or the divider fall back to the active PDF's page.
         // Apply this before decoding, so a rejected Move keeps its source.
         #[cfg(target_os = "macos")]
-        let outside_target = edge.is_some()
-            || (indicated.is_some() && matches!(event, DragEvent::Dropped { .. }))
+        let outside_target = (edge.is_some() || indicated.is_some()) && matches!(event, DragEvent::Dropped { .. })
             || vacant.is_some()
             || window.comparison_state.is_some()
                 && match &event {
@@ -6419,15 +6489,17 @@ impl Prev {
             }
             _ => false,
         };
-        let blocked = renaming || on_strip || settings_open || outside_target || outside_window;
+        let blocked = renaming || on_strip || outside_start || outside_target || outside_window;
         match event {
             DragEvent::Entered { accepted, x, y, .. } => {
                 window.drag_accepted = accepted;
                 let accepted = accepted && !blocked;
                 window.drag_hover = accepted;
                 if let Some(pdf) = pdf {
-                    let task = pdf
-                        .drag_over_with_info(accepted.then_some((x as f32, y as f32)), drag_info);
+                    let task = pdf.drag_over_file(
+                        accepted.then_some((x as f32, y as f32)),
+                        drag_info, split_left, to_panel, pages,
+                    );
                     return Task::batch([
                         wake,
                         task.map(move |message| Message::Pdf(doc, message)),
@@ -6438,9 +6510,9 @@ impl Prev {
             DragEvent::Moved { x, y, .. } => {
                 window.drag_hover = window.drag_accepted && !blocked;
                 if let Some(pdf) = pdf {
-                    let task = pdf.drag_over_with_info(
+                    let task = pdf.drag_over_file(
                         window.drag_hover.then_some((x as f32, y as f32)),
-                        drag_info,
+                        drag_info, split_left, to_panel, pages,
                     );
                     return Task::batch([
                         wake,
@@ -6456,27 +6528,45 @@ impl Prev {
                 action,
                 ..
             } => {
+                let stale_file = !window.drag_accepted && drag_info.file_count > 0 && mime == prev::dnd::URI_LIST_MIME;
                 window.drag_accepted = false;
                 window.drag_hover = false;
                 let (x, y) = (x as f32, y as f32);
-                let to_panel = self.control || prev::dnd::control_held();
-                let drop_target = if !blocked {
-                    pdf.map_or(pdf_window::DropTarget::Default, |pdf| {
-                        pdf.take_drop_target(x, y, to_panel)
-                    })
+                use pdf_window::DropTarget;
+                let drop_target = if !blocked && !stale_file {
+                    if let Some(pdf) = pdf {
+                        let target = pdf.take_drop_target(x, y, to_panel);
+                        if previous_hover.is_some() && target == DropTarget::Default {
+                            DropTarget::Cancel
+                        } else {
+                            target
+                        }
+                    } else if let Some((owner, at, _)) = previous_hover {
+                        let card = window.card_bounds();
+                        if owner == doc && card.contains(at) && card.contains(iced::Point::new(x, y)) {
+                            DropTarget::OpenInNewTab
+                        } else {
+                            DropTarget::Cancel
+                        }
+                    } else {
+                        DropTarget::Default
+                    }
                 } else {
                     if let Some(pdf) = pdf {
                         pdf.drag_over(None);
                     }
-                    pdf_window::DropTarget::Default
+                    DropTarget::Cancel
                 };
                 prev::dnd::clear_surface_drag(surface);
-                if blocked {
+                if drop_target == DropTarget::Cancel {
                     if action == prev::drag::Action::Move
                         && let Some(origin) = self.drag_origin
                         && let Some(src) = self.pdf_mut(origin)
                     {
                         src.cancel_outgoing_move();
+                    }
+                    if stale_file || on_strip || outside_window || outside_start {
+                        return Task::none();
                     }
                     #[cfg(target_os = "macos")]
                     if let Some(indicated) = indicated {
@@ -6505,21 +6595,12 @@ impl Prev {
                             .filter_map(|uri| dialog::file_uri_to_path(uri)).collect();
                         return self.choose(ticket, paired::Choice::Files(Ok(paths)));
                     }
-                    if (on_strip || settings_open) && mime == prev::dnd::URI_LIST_MIME {
-                        let files = prev::dnd::parse_uri_list(&String::from_utf8_lossy(&data))
-                            .iter()
-                            .filter_map(|uri| dialog::file_uri_to_path(uri))
-                            .collect();
-                        return self.open_from(
-                            files,
-                            if settings_open {
-                                OpenFrom::External
-                            } else {
-                                OpenFrom::Strip(id)
-                            },
-                        );
-                    }
                     return Task::none();
+                }
+                if drop_target == DropTarget::OpenInNewTab && mime == prev::dnd::URI_LIST_MIME {
+                    let files = prev::dnd::parse_uri_list(&String::from_utf8_lossy(&data))
+                        .iter().filter_map(|uri| dialog::file_uri_to_path(uri)).collect();
+                    return self.open_from(files, OpenFrom::Strip(id));
                 }
                 // Reserve the indicated gap while this page order still
                 // applies. File I/O remains on the insertion worker. A URL
@@ -6629,17 +6710,11 @@ impl Prev {
             }
             return Task::none();
         };
-        if self.windows[&id].settings_open {
-            if is_page_move
-                && let Some(origin) = self.drag_origin
-                && let Some(src) = self.pdf_mut(origin)
-            {
+        if target == pdf_window::DropTarget::Cancel || self.windows[&id].settings_open {
+            if is_page_move && let Some(origin) = self.drag_origin && let Some(src) = self.pdf_mut(origin) {
                 src.cancel_outgoing_move();
             }
-            return match dropped {
-                prev::drag::Dropped::Files(files) => self.open_from(files, OpenFrom::External),
-                _ => Task::none(),
-            };
+            return Task::none();
         }
         let from_here = self.drag_origin == Some(doc);
         // A file already in a filmstrip would otherwise be silently skipped
@@ -6650,11 +6725,16 @@ impl Prev {
         if !from_here && let prev::drag::Dropped::Files(paths) = &mut dropped
             && let Some(Content::Document(Document { images: Some(images), .. })) =
                 self.tab(doc).map(|t| &t.content)
-            && !(paths.len() == 1 && images.drop_on_markup(x, y, to_panel))
         {
+            // The explicit Open card and split edges have already been
+            // routed. A markup or filmstrip drop must not open other files,
+            // even if the drag's filename suggested a raster image.
+            let markup = paths.len() == 1 && images.drop_on_markup(x, y, to_panel);
             paths.retain(|path| {
-                if self.tab_showing(path).is_some() {
-                    duplicates.push(path.clone());
+                if !markup && self.tab_showing(path).is_some() {
+                    if matches!(filetype::detect_path(path), Ok(Some(FileKind::Image(_) | FileKind::Svg))) {
+                        duplicates.push(path.clone());
+                    }
                     false
                 } else {
                     true
@@ -6689,7 +6769,7 @@ impl Prev {
                 let accepted = !matches!(dropped, prev::drag::Dropped::Pages(_));
                 #[cfg(target_os = "macos")]
                 let mut opened = Vec::new();
-                let (task, files) = images.drop_in(x, y, dropped, action, to_panel, |_paths| {
+                let (task, _) = images.drop_in(x, y, dropped, action, to_panel, |_paths| {
                     #[cfg(target_os = "macos")]
                     for path in _paths {
                         if let Some(info) = prev::recents_macos::note(path) {
@@ -6700,7 +6780,7 @@ impl Prev {
                 let task = task.map(move |message| Message::Image(doc, message));
                 #[cfg(target_os = "macos")]
                 let task = Task::batch([task, self.opened_recents(opened)]);
-                (task, files, accepted)
+                (task, Vec::new(), accepted)
             }
             _ => match dropped {
                 prev::drag::Dropped::Files(files) => (Task::none(), files, true),
@@ -6999,7 +7079,7 @@ impl Prev {
         }
         if let Action::SplitOrientation(orientation) = action {
             #[cfg(target_os = "macos")]
-            if let Some(task) = self.show_split(id, Some(orientation)) {
+            if let Some(task) = self.toggle_orientation(id, orientation) {
                 return task;
             }
             if self.pdf_mut(id).is_some_and(|pdf| !pdf.is_image_mode()) {
@@ -7095,6 +7175,10 @@ impl Prev {
                 }
                 if let Some(c) = window.choosing() {
                     return match action {
+                        Action::LinkScrolling => {
+                            self.windows.get_mut(&window_id).unwrap().toggle_pair_link(id);
+                            Task::none()
+                        }
                         Action::SwapSides => self.choose(c.ticket, paired::Choice::Swap),
                         Action::CompareTabs => self.choose(c.ticket, paired::Choice::ToggleMenu),
                         _ => Task::none(),
@@ -7247,16 +7331,12 @@ impl Prev {
                         hand: false,
                         markdown_linkable: false,
                         split_active: pdf.active_split(),
-                        linked: (pdf.split_view_active() && pdf.reading.linked.enabled)
-                            || window
-                                .pair()
-                                .is_some_and(|p| p.linked(window.active_tab().id)),
+                        linked: pdf.active_split().is_some() && pdf.reading.linked.enabled,
                         delete_pages: ready && pdf.can_delete_pages(),
                         paste_pages: ready && pdf.can_paste_pages(),
                         redact: ready && pdf.can_apply_redactions(),
                         compare_tabs: ready && window.can_compare(),
                         paired: window.pair().is_some(),
-                        linkable_pair: window.linkable_pair() || pdf.can_link_reference(),
                         customize_toolbar: pdf.can_customize_toolbar(),
                         history: ready,
                         pages: ready,
@@ -7295,7 +7375,6 @@ impl Prev {
                         hand: md.pan_mode(),
                         split_view: true,
                         split_active: md.active_split(),
-                        linkable_pair: window.linkable_pair(),
                         markdown_linkable: md.split_view_active() && !md.is_editing(),
                         linked: md.reading.linked.enabled && !md.is_editing(),
                         paper: (!md.is_editing()).then_some(md.paper),
@@ -7333,7 +7412,6 @@ impl Prev {
                         backdrop: Some(images.backdrop()),
                         split_view: ready && !images.is_marking_up(),
                         split_active: images.active_split(),
-                        linkable_pair: window.linkable_pair() || images.split_view_active(),
                         linked: images.reading.linked.enabled,
                         laser_pointer: ready,
                         tips: true,
@@ -7928,10 +8006,24 @@ impl Prev {
         } else {
             notice
         };
+        let card_layer = |content: Element<'static, Message>| {
+            let area = window.card_area();
+            container(container(content).width(area.width).height(area.height))
+                .padding(iced::Padding::default().top(area.y).left(area.x))
+                .width(Fill).height(Fill)
+        };
         let drop = if window.drag_hover && !window.settings_open {
             if matches!(tab.content, Content::Start(_)) {
                 start::drop_ring(self.recent().is_empty())
-            } else if matches!(
+            } else if let Some((owner, at, files)) = window.file_hover
+                && owner == doc
+                && matches!(&tab.content, Content::Document(d) if d.pdf.is_none())
+            {
+                let area = window.card_area();
+                let lit = window.card_bounds().contains(at);
+                let look = pdf_window::CardLook { lit, fill: 0., fade: pdf_window::Fade::shown() };
+                card_layer(pdf_window::join_card(area.size(), files, look, true)).into()
+            } else if window.file_hover.is_some() || matches!(
                 &tab.content,
                 Content::Document(Document { pdf: Some(pdf), .. }) if pdf.has_canvas_drop_overlay() || pdf.sidebar_drop_gap().is_some()
             ) {
@@ -7943,7 +8035,9 @@ impl Prev {
             full()
         };
         #[cfg(target_os = "macos")]
-        let drop = self.side_preview(id).unwrap_or(drop);
+        let rails = self.split_rails(id).unwrap_or_else(full);
+        #[cfg(not(target_os = "macos"))]
+        let rails = full();
         // Wish 184: a tab pulled out of its row over its own window's page
         // brings up the card saying letting go opens it in a new window,
         // over the window below its tab row.
@@ -7951,52 +8045,18 @@ impl Prev {
         let on_vacancy = window.strip.dragging().is_some_and(|drag| window.vacant_at(drag.at).is_some());
         #[cfg(not(target_os = "macos"))]
         let on_vacancy = false;
-        let new_window = match window.strip.bounds.get().filter(|_| !on_vacancy) {
-            Some(row) if self.new_window_card == Some(id) && !window.settings_open => {
-                let top = row.y + row.height;
-                let area = Size::new(window.size.width, (window.size.height - top).max(0.0));
-                #[cfg(target_os = "macos")]
-                let targets = if window.file_split.is_some() {
-                    full()
-                } else {
-                    pdf_window::new_window_overlay(area)
-                };
-                #[cfg(not(target_os = "macos"))]
-                let targets = pdf_window::new_window_overlay(area);
-                container(targets)
-                    .width(Fill)
-                    .height(Fill)
-                    .padding(iced::Padding {
-                        top,
-                        ..iced::Padding::ZERO
-                    })
-                    .into()
-            }
-            _ => full(),
-        };
-        // Wish 186: a dragged window over a Markdown, photo or drawing
-        // window's page brings up the card saying letting go opens its tabs
-        // here, over the window below its tab row; it fades in and out.
-        let join = match (self.join_card, self.page_area(id)) {
-            (Some(card), Some((top, area)))
-                if card.window == id
-                    && !window.settings_open
-                    && (card.look.fade.now() > 0.0
-                        || card.look.fade.until() > std::time::Instant::now()) =>
+        let new_window = if self.new_window_card == Some(id)
+            && window.strip.bounds.get().is_some() && !on_vacancy && !window.settings_open {
+            let lit = window.strip.dragging().is_some_and(|drag| window.card_bounds().contains(drag.at));
+            card_layer(pdf_window::new_window_overlay(window.card_area().size(), lit)).into()
+        } else { full() };
+        let join = match self.join_card {
+            Some(card) if card.window == id && !window.settings_open
+                && (card.look.fade.now() > 0. || card.look.fade.until() > std::time::Instant::now()) =>
             {
-                // The ordinary arrow over it, as over the PDF cards, not
-                // the text pointer of the page beneath.
-                iced::widget::mouse_area(
-                    container(prev::pdf::window::join_overlay(area, card.tabs, card.look))
-                        .width(Fill)
-                        .height(Fill)
-                        .padding(iced::Padding {
-                            top,
-                            ..iced::Padding::ZERO
-                        }),
-                )
-                .interaction(iced::mouse::Interaction::Idle)
-                .into()
+                let content = pdf_window::join_overlay(window.card_area().size(), card.tabs, card.look);
+                iced::widget::mouse_area(card_layer(content))
+                    .interaction(iced::mouse::Interaction::Idle).into()
             }
             _ => full(),
         };
@@ -8109,6 +8169,7 @@ impl Prev {
             drop,
             new_window,
             join,
+            rails,
             settings,
             region(KeyboardLayer::Share, share_customizer),
             region(KeyboardLayer::Combine, combine_layer),
@@ -9893,17 +9954,16 @@ printing = true
             };
             let _ = tab_open::finish_probes(&mut prev, probe);
             let target = std::fs::canonicalize(&second).unwrap();
-            let dropped = prev
-                .tab_showing(&target)
-                .expect("dropped PDF opened immediately");
-            let (where_opened, _) = prev.locate(dropped).unwrap();
             assert_eq!(prev.pdf_mut(old).unwrap().viewer().unwrap().page_count(), 1);
             assert_eq!(std::fs::read(&first).unwrap(), bytes);
             if settings_open {
-                assert_ne!(where_opened, id);
+                assert!(prev.tab_showing(&target).is_none());
+                assert_eq!(prev.windows.len(), 1);
                 assert_eq!(prev.windows[&id].tabs.len(), 1);
                 assert!(prev.windows[&id].settings_open);
             } else {
+                let dropped = prev.tab_showing(&target).expect("dropped PDF opened immediately");
+                let (where_opened, _) = prev.locate(dropped).unwrap();
                 assert_eq!(where_opened, id);
                 assert_eq!(prev.windows[&id].tabs.len(), 2);
                 assert!(prev.pdf_mut(dropped).unwrap().tab_strip_visible());

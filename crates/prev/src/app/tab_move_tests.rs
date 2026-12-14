@@ -561,9 +561,18 @@ fn a_tab_let_go_on_its_own_window_never_reaches_one_behind() {
         assert_eq!(tabs_of(&driver, back), [c], "let go at {to:?}");
     }
 
-    // Over its own page, where the window behind is too: a window of its
-    // own, never the one behind.
-    driver.send(drag_out(front, b, iced::Point::new(600.0, 300.0)));
+    // Only the visible card detaches a tab. A miss must not reach the
+    // window behind this one either.
+    let (top, area) = driver.prev.page_area(front).unwrap();
+    let card = pdf_window::join_card_bounds(area).center() + iced::Vector::new(0., top);
+    let blank = iced::Point::new(600., 300.);
+    carry(&mut driver, front, b, Some(card));
+    carry(&mut driver, front, b, Some(blank));
+    driver.send(drag_out(front, b, blank));
+    assert_eq!(tabs_of(&driver, front), [a, b]);
+    assert_eq!(tabs_of(&driver, back), [c]);
+    carry(&mut driver, front, b, Some(card));
+    driver.send(drag_out(front, b, card));
     let (own, _) = driver.prev.locate(b).unwrap();
     assert!(own != front && own != back);
     assert_eq!(tabs_of(&driver, front), [a]);
@@ -875,10 +884,8 @@ fn a_reordered_tab_keeps_its_document_and_the_shown_tab() {
     assert_eq!(std::fs::read(&third).unwrap(), third_before);
 }
 
-/// The reader, 9 Dec: a tab let go away from every tab row gets a window of its
-/// own, over another Cove window's page too; over that window's tab row,
-/// it joins the row at the gap opened for it, which follows the pointer
-/// while the tab is carried and closes again once it moves off the row.
+/// A miss over another window cancels. The desktop detaches the tab and
+/// the gap in a visible tab row accepts it.
 #[test]
 fn a_tab_joins_another_window_only_over_its_row_at_the_gap_opened() {
     let (dir, first, second, mut driver, window, a, b) = two_tabs();
@@ -912,6 +919,14 @@ fn a_tab_joins_another_window_only_over_its_row_at_the_gap_opened() {
     carry(&mut driver, Some(onto));
     assert_eq!(driver.prev.windows[&other].strip.incoming(), Some(b));
     assert_eq!(driver.prev.windows[&window].strip.incoming(), None);
+    let row = driver.prev.windows[&other].strip.bounds.get().unwrap();
+    let from = driver.prev.windows[&window].position.unwrap();
+    let to = driver.prev.windows[&other].position.unwrap();
+    for (dy, expected) in [(-0.5, Some(b)), (0.5, None), (9., None)] {
+        let at = iced::Point::new(to.x - from.x + row.center_x(), to.y - from.y + row.y + row.height + dy);
+        carry(&mut driver, Some(at));
+        assert_eq!(driver.prev.windows[&other].strip.incoming(), expected);
+    }
     let page = over_row(&driver, window, other, 300.0) + iced::Vector::new(0.0, 200.0);
     carry(&mut driver, Some(page));
     assert_eq!(driver.prev.windows[&other].strip.incoming(), None);
@@ -919,9 +934,12 @@ fn a_tab_joins_another_window_only_over_its_row_at_the_gap_opened() {
     carry(&mut driver, None);
     assert_eq!(driver.prev.windows[&other].strip.incoming(), None);
 
-    // Let go over the other window's page: a window of its own.
+    // Without a selected target, only the desktop detaches the tab.
     driver.edit(window, fill(&second, "Own window over a page"));
     driver.send(drag_out(window, b, page));
+    assert_eq!(tabs_of(&driver, window), [a, b]);
+    assert_eq!(tabs_of(&driver, other), [c, d]);
+    driver.send(drag_out(window, b, below(&driver, window)));
     let (own, _) = driver.prev.locate(b).unwrap();
     assert!(own != window && own != other);
     assert_eq!(tabs_of(&driver, other), [c, d]);

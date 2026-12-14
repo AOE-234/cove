@@ -2103,12 +2103,10 @@ impl MarkdownWindow {
             Group::Split => self.reading.split_rows(
                 controls::SplitActions {
                     active: self.active_split(),
-                    close: Message::ToggleSplitView,
                     orient: Message::ToggleSplitOrientation,
                     swap: (!self.edit.active)
                         .then_some(Message::Side(crate::ui::Outside::new(Action::SwapSides))),
-                    link: ((self.split_active || self.reading.paired) && !self.edit.active)
-                        .then_some(Message::LinkScrolling),
+                    link: (!self.edit.active).then_some(Message::LinkScrolling),
                 },
                 Message::Reading,
             ),

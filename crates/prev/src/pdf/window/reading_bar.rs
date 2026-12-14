@@ -2395,16 +2395,13 @@ impl PdfWindow {
             Panel::Split => self.reading.split_rows(
                 controls::SplitActions {
                     active: self.active_split(),
-                    close: Message::ToggleSplitView,
                     orient: Message::ToggleSplitOrientation,
                     swap: Some(Message::WindowAction(Action::SwapSides)),
-                    link: if self.pairing.paired {
-                        (self.pairing.linkable || self.pairing.linked)
-                            .then_some(Message::WindowAction(Action::LinkScrolling))
+                    link: Some(if self.reading.comparison.is_some() {
+                        Message::WindowAction(Action::LinkScrolling)
                     } else {
-                        (self.can_link_reference() || self.reading.linked.enabled)
-                            .then_some(Message::LinkScrolling)
-                    },
+                        Message::LinkScrolling
+                    }),
                 },
                 send,
             ),

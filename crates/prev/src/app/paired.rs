@@ -7,7 +7,7 @@ pub(super) use chooser::{Choice, ComparisonState, Ticket};
 #[cfg(test)]
 pub(super) use edge::TEST_EDGE_TIME;
 pub(super) use edge::{Edge, Hold, edge_now};
-use prev::pdf::viewer::{PdfMessage, PdfViewer};
+use prev::pdf::viewer::PdfMessage;
 use prev::pdf::window::{Comparison, PaneAction};
 use prev::ui::reading::controls::{LinkedScroll, Pane, Rate};
 use ui::resize::Drag;
@@ -86,29 +86,39 @@ impl Window {
     /// An event from a closed menu or a tab that lost focus must not
     /// change another pair's rates.
     pub(super) fn set_pane_speed(&mut self, doc: DocId, side: Pane, rate: Rate) {
-        if self.active_tab().id == doc
-            && let Some(mut pair) = self.pair().filter(|p| p.linked(doc))
-        {
-            pair.scroll.rates[side as usize] = rate;
-            self.comparison_state = Some(ComparisonState::Paired(pair));
-            self.sync_pair_scrolling(pair);
+        if self.active_tab().id != doc {
+            return;
+        }
+        match &mut self.comparison_state {
+            Some(ComparisonState::Choosing(c)) if c.ticket.owner == doc && c.scroll.enabled => {
+                c.scroll.rates[side as usize] = rate;
+            }
+            Some(ComparisonState::Paired(pair)) if pair.linked(doc) => {
+                pair.scroll.rates[side as usize] = rate;
+                let pair = *pair;
+                self.sync_pair_scrolling(pair);
+            }
+            _ => {}
         }
     }
 
     // Linking changes no tabs, focus, or pane geometry. Keep the initiating
     // menu open so the two new speed controls are immediately usable.
     pub(super) fn toggle_pair_link(&mut self, doc: DocId) {
-        let Some(mut pair) = self.pair() else { return };
-        if self.active_tab().id != doc || !pair.docs.contains(&doc) {
+        if self.active_tab().id != doc {
             return;
         }
-        if !pair.scroll.enabled && !self.linkable_pair() {
-            self.active_tab_mut().notice = Some(prev::fl!("pair-continuous"));
-            return;
+        match &mut self.comparison_state {
+            Some(ComparisonState::Choosing(c)) if c.ticket.owner == doc => {
+                c.scroll.enabled ^= true;
+            }
+            Some(ComparisonState::Paired(pair)) if pair.docs.contains(&doc) => {
+                pair.scroll.enabled ^= true;
+                let pair = *pair;
+                self.sync_pair_scrolling(pair);
+            }
+            _ => {}
         }
-        pair.scroll.enabled ^= true;
-        self.comparison_state = Some(ComparisonState::Paired(pair));
-        self.sync_pair_scrolling(pair);
     }
 
     fn live_pair_candidate(&self, doc: DocId) -> Option<&PdfWindow> {
@@ -147,19 +157,6 @@ impl Window {
                     .reading_pdf()
                     .is_some_and(|p| p.viewer().is_some() && p.can_show_beside())
                 && self.neighbor(self.active_tab().id).is_some())
-    }
-
-    pub(super) fn linkable_pair(&self) -> bool {
-        self.pair().is_some_and(|p| {
-            p.docs.iter().all(|&id| {
-                self.tabs.iter().find(|t| t.id == id).is_some_and(|tab| {
-                    tab.can_choose()
-                        && tab
-                            .reading_pdf()
-                            .is_none_or(|pdf| pdf.viewer().is_some_and(PdfViewer::can_link))
-                })
-            })
-        })
     }
 
     pub(super) fn comparison(&self, id: window::Id) -> Option<Comparison<'_>> {
@@ -264,13 +261,12 @@ impl Prev {
             let pairing = prev::pdf::window::Pairing {
                 available: window.can_compare(),
                 paired: window.pair().is_some(),
-                linkable: window.linkable_pair(),
-                linked: window.pair().is_some_and(|pair| pair.linked(tab.id)),
             };
             if let Some(pair) = window.pair() {
                 window.sync_pair_scrolling(pair);
             }
             let pair = window.pair();
+            let choosing = window.choosing();
             let active = window.active_tab().id;
             // An inactive pane needs the same divider ownership and scrollbar
             // policy as its peer. Clear both when the comparison ends.
@@ -301,7 +297,10 @@ impl Prev {
                 };
                 reading.comparison = orientation;
                 reading.paired = pair.is_some_and(|p| p.docs.contains(&tab.id));
-                if !reading.paired && !reference {
+                if let Some(c) = choosing.filter(|c| c.ticket.owner == tab.id) {
+                    reading.linked = c.scroll;
+                    reading.pane = if c.empty_first { Pane::Second } else { Pane::First };
+                } else if !reading.paired && !reference {
                     reading.linked = LinkedScroll::default();
                     reading.pane = Pane::First;
                 }

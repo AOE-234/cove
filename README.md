@@ -5,13 +5,13 @@
 <h1 align="center">Cove</h1>
 
 <p align="center">
-  A free, open-source Mac Preview alternative with built-in tabs, clean Split View, 4× PDF diagram sharpening, standard embedded markup, live Markdown editing, and photo/SVG viewing.
+  A free, open-source alternative to Apple Preview. Read PDFs side by side, sharpen blurry diagrams, and save notes right in the file. Edit Markdown, browse photos, and view SVGs, too.
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.3-arm64.dmg">Download Cove for Apple Silicon Mac (.dmg)</a></strong><br />
-  <sub>v0.14.3 · Apple Silicon (M1 or newer) · macOS 15+</sub><br />
-  <sub>Built by GitHub Actions from the public source, with a signed provenance record and <a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.3-arm64.dmg.sha256">SHA-256 checksum</a>.</sub>
+  <strong><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.4-arm64.dmg">Download Cove for Mac (.dmg)</a></strong><br />
+  <sub>v0.14.4 · Apple Silicon (M1 or newer) · macOS 15+</sub><br />
+  <sub>GitHub builds current releases automatically from the public code in this project.</sub>
 </p>
 
 <p align="center">
@@ -25,41 +25,64 @@
 
 ---
 
-### First launch (macOS Gatekeeper)
+### Opening Cove the first time
 
-macOS blocks Cove on first launch because the project does not have a $99/year Apple Developer ID yet. Apple removed the Control-click override in macOS Sequoia 15, and Tahoe follows the same rule.
+Cove doesn’t yet have the Developer ID that comes with Apple’s $99 annual membership, so your Mac asks you to [approve it once](https://support.apple.com/en-us/102445).
 
-1. Drag **Cove.app** into **Applications** and open it once. Click **Done** on the warning (not **Move to Trash**).
-2. Within about an hour, open **Apple menu → System Settings → Privacy & Security**, scroll to **Security**, and click **Open Anyway** beside Cove (or **Open → Open Anyway** on newer macOS dialogs).
-3. Click **Open** and enter your Mac login password. After that, macOS remembers Cove. *(Managed Macs may restrict this option.)*
+1. Open the downloaded **Cove-0.14.4-arm64.dmg** file, drag **Cove.app** into **Applications**, and open it. Click **Done** on the warning.
+2. Open **System Settings → Privacy & Security**, scroll to **Security**, and click **Open Anyway** beside Cove.
+3. Click **Open** and enter your Mac login password if asked. After that, your Mac remembers Cove.
 
-If you have [verified your download](#verify-your-download) and trust the app, you can also clear its quarantine flag in Terminal.
+If **Open Anyway** is missing, try opening Cove again. The button is available for about an hour. Work or school Macs may restrict this option.
+
+<details>
+<summary>Prefer Terminal? (optional)</summary>
+
+Only use this if you’ve [checked the download](#verify-your-download) and trust it. After you move Cove to Applications, this command skips the warning.
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/Cove.app
 ```
 
-**Homebrew:** A personal Homebrew tap is not live yet. The official Homebrew cask list requires Apple notarization, and first-launch approval still applies.
-
-### Verify your download
-
-Save the [SHA-256 checksum](https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.3-arm64.dmg.sha256) beside the disk image. Run these checks from that folder. The second command uses the [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify).
-
-Starting with `v0.12.1`, releases are built by GitHub Actions from the public source with a signed provenance attestation and `.sha256` checksum. *(The earlier `v0.11.0` download was built locally and does not exactly match its public tag.)*
-
-```bash
-# Check the SHA-256 checksum
-shasum -a 256 -c Cove-0.14.3-arm64.dmg.sha256
-
-# Verify the GitHub build-provenance attestation
-gh attestation verify Cove-0.14.3-arm64.dmg -R AOE-234/cove
-```
+</details>
 
 ### Privacy
 
-Cove reads and edits files locally on your Mac with no built-in analytics, crash uploader, or automatic update check. It contacts the network only when you use a feature that needs it, such as setting up or chatting with the optional Assistant or dropping a web image or PDF link.
+Your documents stay on your Mac as you read and edit. Cove has no accounts, no tracking, and no automatic uploads. It doesn’t send crash reports or check for updates on its own.
 
-In detail: opening the optional Assistant settings can contact a local or remote model server before a model is saved, and chatting sends the chosen provider your file name, selected text, and other document content. Dropping a web image or PDF link downloads that file from its host. Links and web searches open in your default browser or app, and macOS handles printing, sharing, and Look Up. Optional local MCP automation uses a private per-user Unix socket and opens no network port.
+<details>
+<summary>When does Cove use the internet?</summary>
+
+- **Assistant.** Opening the optional Assistant’s settings can contact a service on your Mac or online, even before you finish setup. When you chat, your chosen service receives the file name, selected text, and other document content.
+- **Links.** Drop a link to an image or PDF into Cove and it downloads the file from that website. Links you click and web searches open in your usual browser or app.
+- **Mac features.** macOS handles printing, sharing, and Look Up. Optional automation stays on your Mac through a private local connection and never opens a network port.
+
+</details>
+
+### Verify your download
+
+<details>
+<summary>Check the download in Terminal (optional)</summary>
+
+Save the [SHA-256 checksum file](https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.4-arm64.dmg.sha256) in the same folder as the disk image (usually Downloads), open Terminal, and move to that folder (for example, `cd ~/Downloads`).
+
+1. Check that the file matches the published checksum using the tool built into macOS:
+
+   ```bash
+   shasum -a 256 -c Cove-0.14.4-arm64.dmg.sha256
+   ```
+
+2. Optional: if you have the [GitHub CLI](https://cli.github.com/) installed and signed in (`gh auth login`), check the [signed GitHub build record](https://cli.github.com/manual/gh_attestation_verify):
+
+   ```bash
+   gh attestation verify Cove-0.14.4-arm64.dmg -R AOE-234/cove
+   ```
+
+Starting with `v0.12.1`, each release includes a signed build record from GitHub Actions and a checksum. The earlier `v0.11.0` download was built locally and does not exactly match its public tag.
+
+</details>
+
+**Homebrew:** Cove doesn’t have its own Homebrew tap yet. The official list requires Apple notarization.
 
 ---
 
@@ -89,8 +112,11 @@ In detail: opening the optional Assistant settings can contact a local or remote
 
 ---
 
-## What's new in 0.14.3
+## What's new in 0.14.4
 
+- **Visible 4-edge Split View targets & strict off-target cancellation:** With edge splitting enabled (**Brief hold** or **Instant**), dragging an eligible file, tab, or Cove window over a document window shows **Split Left**, **Split Right**, **Split Top**, and **Split Bottom** zones alongside the center drop cards (turning edge splitting **Off** hides them). Releasing over a Cove window outside a valid target cancels cleanly without opening a tab, adding pages, or moving pages between PDFs, while dropping a pulled-out tab on the desktop still opens it in its own window.
+- **Reversible Split View menus & early Linked Scrolling:** Clicking the active **Side by Side** or **Top & Bottom** layout again closes Split View cleanly while keeping your reading spot (no redundant `Close Split View` row), and **Link Scrolling** with independent pane speeds appears even before picking a second document.
+- **Bold filled active Reading Locks icon:** When any reading lock is enabled, the **Reading Locks** row in `⋯` displays the same filled active lock icon as the locked items inside its submenu.
 - **105 customizable keyboard shortcuts:** Rebind tools, Reading & Navigation, View & Split View, and Document & Window in **Settings ▸ Shortcuts** with search filtering, click-to-record chips, conflict checks, per-row reset, **Restore All Defaults**, and live tooltip and menu updates.
 - **4× PDF diagram sharpening & undoable Photo Sharpen:** Right-click supported blurry PDF diagrams (including faint transparent figures) for view-only **Sharpen Image** / **Sharpen More**, one-click restore, or **Save Enhanced Copy…**. Right-clicking a photo and choosing **Sharpen Image** adds an undoable sharpness step that leaves the file untouched if undone back to saved state.
 - **Contextual Search Results sidebar (`⇧⌘F`):** Keeps `⌘F` compact, opens page-grouped matches starting at your current page, highlights hits in bold, tags OCR matches `"From scan"`, and restores your prior sidebar on close. (Slideshow moves to `⌥⌘P`.)
@@ -118,7 +144,7 @@ In detail: opening the optional Assistant settings can contact a local or remote
 
 ## Known Limitations
 
-- **Not notarized yet:** Requires one-time Gatekeeper approval on first launch (see above).
+- **First launch:** [Approve Cove once in System Settings](#opening-cove-the-first-time).
 - **Apple Silicon `.dmg` only:** Pre-built releases target Apple Silicon (`arm64`); Intel Macs must build from source.
 - **No in-place PDF body-text editing:** Cove annotates, redacts, fills forms, and manages pages, and PDF diagram sharpening is view-only unless you choose **Save Enhanced Copy…**.
 - **No VoiceOver support yet:** Built with `iced`, which does not yet expose an accessibility tree to macOS VoiceOver.
@@ -129,7 +155,7 @@ In detail: opening the optional Assistant settings can contact a local or remote
 
 ## Changelog
 
-See [`CHANGELOG.md`](CHANGELOG.md) for the full 0.14.3 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
+See [`CHANGELOG.md`](CHANGELOG.md) for the full 0.14.4 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
 
 ---
 

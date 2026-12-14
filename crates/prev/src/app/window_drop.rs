@@ -1,7 +1,7 @@
 //! Wish 172: a whole Cove window, dragged by its top bar, or a tab pulled
 //! out of one, dropped onto another Cove PDF window's pages as a file from
 //! Finder is: the same cards come up (Add to This PDF, Open in New Tab, and
-//! the left edge or Pages sidebar to go in between pages), and letting go
+//! the top-left corner or Pages sidebar to go in between pages), and letting go
 //! on one does what it says.
 //!
 //! Wish 186, the reader, after trying it: "it is so finicky dragging and waiting
@@ -82,6 +82,8 @@ pub(super) enum Over {
     #[cfg(target_os = "macos")]
     Edge(window::Id, paired::Edge),
     #[cfg(target_os = "macos")]
+    Rails(window::Id),
+    #[cfg(target_os = "macos")]
     Vacant(paired::Ticket),
     /// A PDF's pages.
     Pages(window::Id, Point),
@@ -97,7 +99,7 @@ impl Over {
             #[cfg(target_os = "macos")]
             Over::Vacant(ticket) => ticket.window,
             #[cfg(target_os = "macos")]
-            Over::Edge(id, _) => id,
+            Over::Edge(id, _) | Over::Rails(id) => id,
             Over::Pages(id, _) | Over::Join(id, _) | Over::Row(id, _) => id,
         }
     }
@@ -508,8 +510,8 @@ impl Prev {
                     }
                     (drop.source, local)
                 }
-                Under::Takes(..) | Under::Busy => return None,
-                Under::Nothing => self.window_beneath(pointer, drop.source)?,
+                Under::Other(id, local) => (id, local),
+                Under::Takes(..) | Under::Busy | Under::Nothing => return None,
             },
         };
         if self.window_busy(target) {
@@ -524,29 +526,28 @@ impl Prev {
                 .then_some(Over::Vacant(ticket));
         }
         let shows_document = matches!(window.active_tab().content, Content::Document(_));
-        let on_row = window.strip.bounds.get().is_some_and(|row| {
-            local.x >= row.x
-                && local.x <= row.x + row.width
-                && local.y >= row.y - tab_move::ROW_REACH
-                && local.y <= row.y + row.height + tab_move::ROW_REACH
-        });
-        if on_row {
+        if window.strip.contains(local) {
             let joins = matches!(drop.origin, Origin::TopBar { .. })
                 && window.kind == source.kind
                 && shows_document;
             return joins.then_some(Over::Row(target, local));
         }
+        let mut fallback = None;
         #[cfg(target_os = "macos")]
         if self.settings.edge_split_delay.duration().is_some()
-            && target != drop.source
-            && drop.docs.len() == 1
+            && target != drop.source && drop.docs.len() == 1
             && self.tab(drop.doc).is_some_and(Tab::can_share_pane)
-            && let Some(edge) = window.split_edge(local, false)
+            && let Some(area) = window.split_area(false)
         {
-            return Some(Over::Edge(target, edge));
+            if let Some(edge) = window.split_edge(local, false) {
+                return Some(Over::Edge(target, edge));
+            }
+            if area.contains(local) {
+                fallback = Some(Over::Rails(target));
+            }
         }
         if let Some(pdf) = self.pdf_shown_in(target) {
-            let cards = self.cards_for(drop)?;
+            let Some(cards) = self.cards_for(drop) else { return fallback };
             let over_pages =
                 pdf.is_over_pages(local.x, local.y) || pdf.drops_on_pages(local.x, local.y);
             // The left edge opens the Pages sidebar, as for a dragged file.
@@ -564,7 +565,7 @@ impl Prev {
             && shows_document
             && local.y >= top
             && local.y <= top + area.height;
-        joins.then_some(Over::Join(target, local))
+        joins.then_some(Over::Join(target, local)).or(fallback)
     }
 
     /// The receiver must be visible and distinct from the carried tab.
@@ -616,6 +617,8 @@ impl Prev {
             Over::Vacant(ticket) => Some(Spot::Vacant(ticket)),
             #[cfg(target_os = "macos")]
             Over::Edge(id, edge) => Some(Spot::Edge(id, edge)),
+            #[cfg(target_os = "macos")]
+            Over::Rails(_) => None,
             Over::Row(id, _) => Some(Spot::Row(id)),
             Over::Pages(id, local) => {
                 let pdf = self.pdf_shown_in(id)?;
@@ -623,9 +626,7 @@ impl Prev {
                     .map(|target| Spot::Card(id, target))
             }
             Over::Join(id, local) => {
-                let (top, area) = self.page_area(id)?;
-                let card = prev::pdf::window::join_card_bounds(area);
-                let card = card + iced::Vector::new(0.0, top);
+                let card = self.windows.get(&id)?.card_bounds();
                 card.contains(local).then_some(Spot::Join(id))
             }
         }
@@ -727,21 +728,21 @@ impl Prev {
         let chosen = drop.chosen;
         match over {
             #[cfg(target_os = "macos")]
-            Over::Edge(_, _) => {
-                if self.join_card.is_some_and(|card| card.window == target) {
-                    self.join_card = None;
+            Over::Edge(_, edge) => {
+                // Keep the centre cards visible, with no card selected.
+                let at = edge.bounds().center();
+                if self.pdf_shown_in(target).is_some() && self.cards_for(&drop).is_some() {
+                    self.show_drop(Over::Pages(target, at), 0.)
+                } else if self.windows[&target].kind == Kind::Viewer
+                    && self.windows[&drop.source].kind == Kind::Viewer
+                {
+                    self.show_drop(Over::Join(target, at), 0.)
+                } else {
+                    self.clear_cards(target)
                 }
-                if let Some(window) = self.windows.get(&target) {
-                    window.strip.set_incoming(None);
-                    let doc = window.active_tab().id;
-                    if let Some(pdf) = self.pdf_mut(doc) {
-                        pdf.preview_split_drop();
-                    }
-                }
-                Task::none()
             }
             #[cfg(target_os = "macos")]
-            Over::Vacant(_) => {
+            Over::Rails(_) | Over::Vacant(_) => {
                 if let Some(window) = self.windows.get(&target) {
                     window.strip.set_incoming(None);
                 }
@@ -757,11 +758,18 @@ impl Prev {
                 let Some(doc) = self.windows.get(&target).map(|w| w.active_tab().id) else {
                     return Task::none();
                 };
+                #[cfg(target_os = "macos")]
+                let rail = (self.settings.edge_split_delay.duration().is_some()
+                    && drop.docs.len() == 1 && self.tab(drop.doc).is_some_and(Tab::can_share_pane))
+                    .then(|| self.windows[&target].split_targets(false))
+                    .flatten().map(|edges| edges[0].bounds());
+                #[cfg(not(target_os = "macos"))]
+                let rail = None;
                 let Some(pdf) = self.pdf_mut(doc) else {
                     return Task::none();
                 };
                 let hover = pdf
-                    .window_drag_over(Some((local.x, local.y)), cards, chosen, settle)
+                    .window_drag_with_rails(Some((local.x, local.y)), cards, chosen, settle, rail)
                     .map(move |message| Message::Pdf(doc, message));
                 if cards.add
                     && let Some(gap) = pdf.sidebar_drop_gap()
@@ -1220,9 +1228,8 @@ impl Prev {
         Task::batch(tasks)
     }
 
-    /// A tab pulled out of its row is let go: on a card, it does what the
-    /// card says, and `true`; anywhere else `false`, for the tab to go
-    /// where it would without cards.
+    /// A tab released over an overlay stays put on a miss. Return `true`
+    /// when the overlay consumed the release.
     pub(super) fn tab_dropped(
         &mut self,
         doc: DocId,
@@ -1233,31 +1240,25 @@ impl Prev {
         };
         let (task, dropped) = self.drop_where_armed(&drop, screen);
         let end = self.end_window_drop();
-        #[cfg(target_os = "macos")]
-        let consumed = drop.cancelled || matches!(drop.over, Some(Over::Edge(..)));
-        #[cfg(not(target_os = "macos"))]
-        let consumed = drop.cancelled;
+        // A missed card or an unfinished hold consumed the drag too.
+        // Falling through would detach the tab into an unrelated window.
+        let consumed = drop.cancelled || drop.over.is_some();
         (Task::batch([task, end]), dropped.is_some() || consumed)
     }
 
-    /// Drop `drop`, let go at `screen` (or where last seen), where its
-    /// cards are, if on the one the pointer settled on.
+    /// A cached hover cannot establish where the button came up.
     fn drop_where_armed(
         &mut self,
         drop: &WindowDrop,
         screen: Option<Point>,
     ) -> (Task<Message>, Option<Dropped>) {
-        let over = match screen {
-            Some(screen) if !drop.cancelled => self.drop_over(drop, screen),
-            Some(_) => None,
-            None => drop.over,
-        };
+        let over = screen.and_then(|screen| self.drop_over(drop, screen));
         let (Some(armed), Some(over)) = (drop.armed, over) else {
             return (Task::none(), None);
         };
         let chosen = match drop.spot {
             #[cfg(target_os = "macos")]
-            Some((spot @ Spot::Edge(..), since)) => spot
+            Some((spot @ Spot::Edge(..), since)) => drop.chosen && spot
                 .settle(self.settings.edge_split_delay)
                 .is_some_and(|wait| paired::edge_now() >= since + wait),
             _ => drop.chosen,
@@ -1287,6 +1288,8 @@ impl Prev {
             return (Task::none(), None);
         }
         match over {
+            #[cfg(target_os = "macos")]
+            Over::Rails(_) => (Task::none(), None),
             #[cfg(target_os = "macos")]
             Over::Edge(target, edge) => {
                 let task = self.open_on_side(target, edge, paired::Choice::Tab(drop.doc));

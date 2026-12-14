@@ -1,7 +1,7 @@
 {
-  "source_commit": "8ff1ca64e53340d6f12555ee6c0ea98bcf0b8d32",
+  "source_commit": "6f8f9169f9eb808a40cd384eb296eb56e1f7d748",
   "ui_commit": "dc4279600741dff97ca890c000984e121b9b9bb0",
-  "generated_at": "2026-12-14T11:46:17Z",
+  "generated_at": "2026-12-14T19:15:04Z",
   "screenshots": {
     "cove-icon-dark.png": {
       "sha256": "49dbfd7654c4254a3c4bc53b5ee9d149a67d91cb060a33866e6ca733e300343b",
@@ -76,13 +76,13 @@
       "windowed": true
     },
     "more-menu-dark.png": {
-      "sha256": "88646d9b878d6240987bd1801ff317c9e3b45596bac0e166f68d13afe57e4fa5",
+      "sha256": "faf948fd004fa4d67b5e0a19886dafbe2921e24e3901e2497348072ef505c20c",
       "width": 2304,
       "height": 1556,
       "windowed": true
     },
     "more-menu-light.png": {
-      "sha256": "f46825bce2690699fcac362253156585482bca4b4408028b002d630a5d9240b4",
+      "sha256": "f8702e93b31847f82e822b9b7021a1f2f30ece76747c769d7b8323e3e105bbd9",
       "width": 2304,
       "height": 1556,
       "windowed": true
@@ -106,13 +106,13 @@
       "windowed": true
     },
     "reading-locks-dark.png": {
-      "sha256": "15c9db3d7781ca02ed63da6873a83e0eb8aebe96d730fdbfef76a4e37cb58c42",
+      "sha256": "dcee4cd6f1d171b51103f0040141cdd58193dfbfa5918df283b32c9e7bb3cd14",
       "width": 2240,
       "height": 1400,
       "windowed": true
     },
     "reading-locks-light.png": {
-      "sha256": "a1a3fb14fb2a60b55c25492540acc66403c04fd9c8d803ad390cee6828f7c48c",
+      "sha256": "c9567e8f79f2e09f59d6702a61605eea2246e361004a231ce9e4171550c4d1ab",
       "width": 2240,
       "height": 1400,
       "windowed": true
@@ -130,13 +130,13 @@
       "windowed": true
     },
     "settings-shortcuts-dark.png": {
-      "sha256": "95cdcbd053c0ba6705f9509fb6fe92752689330775770f85c4bb5df47b8fc59f",
+      "sha256": "3b8574f21fd98e4478cfc25d4ecb4fd52117d2e4c43bae76005aa2a3e5864312",
       "width": 1920,
       "height": 1728,
       "windowed": true
     },
     "settings-shortcuts-light.png": {
-      "sha256": "06daf16dfc50f5c4f0bfde8715c6a00c60fb7aa086129e05bffe4023218bcb4b",
+      "sha256": "96c64b16f613641f819fbc232f17a8a6e5f40bb018f99f40322c5501fbb2e2db",
       "width": 1920,
       "height": 1728,
       "windowed": true

@@ -23,6 +23,7 @@ mod tab_drag_out;
 mod pages_sidebar;
 mod sideways;
 mod stay_open;
+mod split_drops;
 mod wave_b;
 mod contents;
 /// Wish #207: the save-failure dialog's three buttons each on one line.
@@ -2930,14 +2931,9 @@ fn ui_audit_contact_sheet() {
             iced::Point::new(bounds.center_x(), bounds.y + bounds.height - 16.),
         ),
     ] {
-        let win = edges.prev.windows.get_mut(&edges.id).unwrap();
-        let edge = win.split_edge(point, false).expect("split edge");
-        let _ = win.track_edge(
-            edges.id,
-            Some(edge),
-            None,
-            prev_store::settings::EdgeSplitDelay::Instant,
-        );
+        split_drops::enter(&mut edges, point);
+        assert!(edges.prev.side_preview(edges.id).is_some());
+        assert!(edges.pdf().has_canvas_drop_overlay());
         for (name, theme) in [("light", &cove_light), ("dark", &cove_dark)] {
             render_with_theme(
                 &mut edges,
@@ -3678,7 +3674,7 @@ fn ui_invariant_council_laser_wheel_custom_swatch_and_overflow_hygiene() {
     let hint_entry = drop_geo
         .text_ancestors
         .iter()
-        .find(|(t, _, _)| t.contains("Drag to the left edge or Pages sidebar"))
+        .find(|(t, _, _)| t.contains("Drag to the top-left corner or Pages sidebar"))
         .expect("drop hint text must be visible");
     let pill_box = hint_entry
         .2
@@ -4274,7 +4270,7 @@ fn ui_invariant_cross_format_split_laser_and_sidebar_drag_parity() {
             .ticket;
         let owner = app.doc();
         if label_bounds(app, "Reading Locks").is_some() {
-            assert!(label_bounds(app, "Close Split View").is_some());
+            assert!(label_bounds(app, "Link Scrolling").is_some());
             dispatch_real_escape(app);
         }
         app.deliver(vec![Message::Choose(ticket, paired::Choice::Again)]);
@@ -5423,7 +5419,7 @@ fn ui_invariant_wish_249_split_is_a_temporary_left_control_in_every_reader() {
                 let theme = app.prev.theme.clone();
                 assert!(accent_pixels(&mut app, &theme, iced::Point::new(105., 27.)) > 0);
                 toolbar_click(&mut app, iced::Point::new(105., 27.));
-                toolbar_click_label(&mut app, "Exit Split View");
+                toolbar_click_label(&mut app, "Side by Side");
             } else if step == 0 {
                 show_again(&mut app);
                 finish(&mut app);

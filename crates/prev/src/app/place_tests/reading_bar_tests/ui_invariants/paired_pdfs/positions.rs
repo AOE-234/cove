@@ -80,6 +80,7 @@ fn split_position_stays_on_page_seven_when_a_file_is_dropped_in_the_empty_pane()
     let place = go_to_seven(&mut app, true);
     app.shortcut(Action::SplitOrientation(Vertical));
     stays(&mut app, owner, place, "open side by side");
+    prepare_link(&mut app);
     let _ = reading_image(&mut app, false);
     let at = app.prev.windows[&app.id].companion_bounds.get().center();
     let path = app._dir.path().join("Answers.pdf");
@@ -96,6 +97,7 @@ fn split_position_stays_on_page_seven_when_a_file_is_dropped_in_the_empty_pane()
         },
     ))]);
     stays(&mut app, owner, place, "drop a file");
+    check_link(&app);
     assert!(app.prev.windows[&app.id].pair().is_some());
     assert_eq!(app.doc(), owner);
     app.shortcut(Action::SplitOrientation(Horizontal));
@@ -104,7 +106,8 @@ fn split_position_stays_on_page_seven_when_a_file_is_dropped_in_the_empty_pane()
     stays(&mut app, owner, place, "swap");
     app.shortcut(Action::SplitOrientation(Vertical));
     stays(&mut app, owner, place, "side by side again");
-    app.shortcut(Action::ToggleSplitView);
+    app.shortcut(Action::SplitOrientation(Vertical));
+    assert!(app.prev.menu_state().split_active.is_none());
     stays(&mut app, owner, place, "close split");
 }
 
@@ -119,9 +122,11 @@ fn split_position_survives_fitting_and_selecting_an_open_tab() {
     let place = go_to_seven(&mut app, false);
     app.shortcut(Action::SplitOrientation(Vertical));
     stays(&mut app, owner, place, "fit when opening");
+    prepare_link(&mut app);
     let ticket = app.prev.windows[&app.id].choosing().unwrap().ticket;
     app.deliver(vec![Message::Choose(ticket, paired::Choice::Tab(notes))]);
     stays(&mut app, owner, place, "fit when choosing tab");
+    check_link(&app);
     stays(&mut app, notes, notes_place, "other tab");
     app.shortcut(Action::SwapSides);
     stays(&mut app, owner, place, "fit when swapping");
@@ -129,7 +134,8 @@ fn split_position_survives_fitting_and_selecting_an_open_tab() {
     app.shortcut(Action::SplitOrientation(Horizontal));
     stays(&mut app, owner, place, "fit after rotating");
     stays(&mut app, notes, notes_place, "other tab after rotating");
-    app.shortcut(Action::ToggleSplitView);
+    app.shortcut(Action::SplitOrientation(Horizontal));
+    assert!(app.prev.menu_state().split_active.is_none());
     stays(&mut app, owner, place, "fit after closing");
     assert!((position(&app, owner).zoom - place.zoom).abs() < 0.001);
 }
@@ -220,4 +226,28 @@ fn ui_invariant_walkthrough_same_pdf_begins_at_the_same_line_on_seven() {
         .collect();
     assert_eq!(views.len(), 2);
     assert!((views[0].2.y - views[1].2.y).abs() < 0.51, "{views:?}");
+}
+
+fn prepare_link(app: &mut App) {
+    use prev::ui::reading::controls::{Control, Pane, Rate};
+    for action in [
+        Action::LinkScrolling,
+        Action::Reading(Control::Link(prev_store::settings::LinkedScrollMode::MatchPagePosition)),
+        Action::Reading(Control::PaneSpeed(Pane::First, Rate::Double)),
+        Action::Reading(Control::PaneSpeed(Pane::Second, Rate::Half)),
+        Action::SwapSides,
+    ] {
+        app.deliver(vec![Message::External(crate::External::Menu(action))]);
+        app.settle(vec![]);
+    }
+    check_link(app);
+}
+
+fn check_link(app: &App) {
+    use prev::ui::reading::controls::{Pane, Rate};
+    let reading = app.prev.menu_state().reading;
+    assert!(reading.linked.enabled);
+    assert_eq!(reading.mode, prev_store::settings::LinkedScrollMode::MatchPagePosition);
+    assert_eq!(reading.linked.rates, [Rate::Half, Rate::Double]);
+    assert_eq!(reading.pane, Pane::Second);
 }

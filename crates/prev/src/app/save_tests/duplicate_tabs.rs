@@ -74,7 +74,7 @@ fn check_grade_with_qpdf(path: &Path, expected: Option<&str>) {
 fn finder_can_duplicate_the_background_form_without_grading_its_same_named_neighbor() {
     use iced::{Point, Rectangle, Size};
     use prev::dnd::{DragEvent, DragPayloadInfo};
-    for strip in [true, false] {
+    for miss_strip_first in [true, false] {
         let (_dir, path) = form_in_folder();
         let (_other_dir, other) = form_in_folder();
         assert_eq!(path.file_name(), other.file_name());
@@ -99,7 +99,7 @@ fn finder_can_duplicate_the_background_form_without_grading_its_same_named_neigh
         let canvas = Rectangle::new(Point::new(0., 90.), Size::new(1100., 690.));
         d.pdf(w).unwrap().lay_out_canvas(canvas);
         let open = pdf_window::drop_card_bounds(canvas).1;
-        let point = if strip { row.center() } else { open.center() };
+        let point = open.center();
         let (x, y) = (f64::from(point.x), f64::from(point.y));
         let send = |d: &mut Driver, event| {
             let info = DragPayloadInfo {
@@ -118,8 +118,35 @@ fn finder_can_duplicate_the_background_form_without_grading_its_same_named_neigh
                 accepted: true,
             },
         );
+        if miss_strip_first {
+            let (x, y) = (row.center_x().into(), row.center_y().into());
+            send(&mut d, DragEvent::Moved { surface, x, y });
+            assert!(!d.pdf(w).unwrap().has_canvas_drop_overlay());
+            send(
+                &mut d,
+                DragEvent::Dropped {
+                    surface,
+                    x,
+                    y,
+                    mime: prev::dnd::URI_LIST_MIME.into(),
+                    data: prev::drag::uri_list(&path),
+                    action: prev::drag::Action::Copy,
+                },
+            );
+            assert_eq!(d.prev.windows[&w].tabs.len(), 2);
+            assert_eq!(d.prev.doc(w), neighbor);
+            send(
+                &mut d,
+                DragEvent::Entered {
+                    surface,
+                    x,
+                    y,
+                    accepted: true,
+                },
+            );
+        }
         send(&mut d, DragEvent::Moved { surface, x, y });
-        assert_eq!(d.pdf(w).unwrap().has_canvas_drop_overlay(), !strip);
+        assert!(d.pdf(w).unwrap().has_canvas_drop_overlay());
         send(
             &mut d,
             DragEvent::Dropped {

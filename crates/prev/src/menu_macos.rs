@@ -63,8 +63,7 @@ struct FormatMenus {
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 struct SplitChoices {
     active: Option<SplitOrientation>,
-    swap: bool,
-    link: bool,
+    reading: bool,
     linked: bool,
 }
 
@@ -81,8 +80,7 @@ impl SplitMenu {
     fn refresh(&mut self, state: MenuState) -> muda::Result<()> {
         let next = SplitChoices {
             active: state.split_active,
-            swap: state.can_swap(),
-            link: state.linkable_pair || state.markdown_linkable || state.linked,
+            reading: state.reading_split(),
             linked: state.linked,
         };
         if next == self.visible {
@@ -93,10 +91,8 @@ impl SplitMenu {
         }
         if let Some(layout) = next.active {
             let separator = PredefinedMenuItem::separator;
-            if next.swap {
+            if next.reading {
                 self.menu.append(&self.swap)?;
-            }
-            if next.link {
                 self.menu.append_items(&[&separator(), &self.link])?;
                 if next.linked {
                     for mode in &self.modes {
@@ -1137,7 +1133,6 @@ pub struct MenuState {
     pub redact: bool,
     pub compare_tabs: bool,
     pub paired: bool,
-    pub linkable_pair: bool,
     pub customize_toolbar: bool,
     pub history: bool,
     pub pages: bool,
@@ -1154,7 +1149,7 @@ pub struct MenuState {
 
 impl MenuState {
     // In the Markdown editor the source and preview occupy fixed roles.
-    fn can_swap(self) -> bool {
+    fn reading_split(self) -> bool {
         self.split_active.is_some()
             && (self.markdown_width.is_none()
                 || self.markdown_linkable
@@ -1235,9 +1230,9 @@ impl MenuState {
             "one-page" | "two-pages" => self.two_pages.is_some(),
             "margins-edge" | "margins-small" | "margins-wide" => self.margins.is_some(),
             "compare-tabs" => self.compare_tabs,
-            "link-scrolling" => self.linkable_pair || self.markdown_linkable || self.linked,
+            "link-scrolling" => self.reading_split(),
             "split-side" | "split-stack" => self.split_view,
-            "swap-sides" => self.can_swap(),
+            "swap-sides" => self.reading_split(),
             "width-focused" | "width-full" | "pointer-hand" | "pointer-cursor" => {
                 self.markdown_width.is_some()
             }

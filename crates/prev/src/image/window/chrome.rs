@@ -1440,10 +1440,9 @@ impl ImageWindow {
             Group::Split => self.reading.split_rows(
                 controls::SplitActions {
                     active: self.active_split(),
-                    close: Message::ToggleSplitView,
                     orient: Message::ToggleSplitOrientation,
                     swap: Some(Message::Side(crate::ui::Outside::new(Action::SwapSides))),
-                    link: (self.reading.paired || self.split_view_active()).then_some(Message::LinkScrolling),
+                    link: Some(Message::LinkScrolling),
                 },
                 Message::Reading,
             ),

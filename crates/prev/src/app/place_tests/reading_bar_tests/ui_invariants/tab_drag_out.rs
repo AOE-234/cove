@@ -1097,6 +1097,8 @@ fn ui_invariant_a_tab_over_its_own_page_shows_the_open_in_new_window_card() {
                 Size::new(width, height - row.y - row.height),
             );
             app.prev.new_window_card = Some(app.id);
+            let at = pdf_window::join_card_bounds(below.size()).center() + iced::Vector::new(0., below.y);
+            app.prev.windows[&app.id].strip.carry_pulled_for_test(app.doc(), row.center(), at);
             let labels = laid_out_labels(&mut app);
             let (title_text, title) = found(&labels, NEW_WINDOW_TITLE, &case);
             let (line_text, line) = found(&labels, NEW_WINDOW_LINE, &case);
@@ -1136,9 +1138,15 @@ fn ui_invariant_a_tab_over_its_own_page_shows_the_open_in_new_window_card() {
             );
             // The hint in its pill, below the card, inside the window.
             let pill_fill = rgb(ui::reading::menu_fill(&theme));
+            // The edge targets share the pill's fill. Measure only the
+            // corridor between the rails and above the bottom split box.
+            let edges = app.prev.windows[&app.id].split_targets(false).unwrap();
+            let left = edges[0].bounds();
+            let right = edges[1].bounds();
+            let bottom = edges[3].bounds();
             let pill_region = Rectangle::new(
-                iced::Point::new(0., card.y + card.height),
-                Size::new(width, below.y + below.height - card.y - card.height),
+                iced::Point::new(left.x + left.width + 1., card.y + card.height),
+                Size::new(right.x - left.x - left.width - 2., bottom.y - card.y - card.height - 1.),
             );
             let pill = color_box(&img, pill_fill, pill_region, 20)
                 .unwrap_or_else(|| panic!("{case}: no hint pill below the card"));

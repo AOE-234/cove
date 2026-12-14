@@ -42,7 +42,8 @@ impl Ticket {
 pub(in crate::app) struct Choosing {
     pub(in crate::app) ticket: Ticket,
     orientation: SplitOrientation,
-    empty_first: bool,
+    pub(super) empty_first: bool,
+    pub(super) scroll: LinkedScroll,
     ratio: f32,
     drag_start: Option<f32>,
     pub(in crate::app) menu: bool,
@@ -166,7 +167,17 @@ impl Prev {
         }
     }
 
-    // Both orientation commands open this chooser. An explicit second
+    pub(in crate::app) fn toggle_orientation(
+        &mut self,
+        doc: DocId,
+        orientation: SplitOrientation,
+    ) -> Option<Task<Message>> {
+        let (id, _) = self.locate(doc)?;
+        let active = self.windows[&id].comparison_state.map(ComparisonState::orientation);
+        self.show_split(doc, (active != Some(orientation)).then_some(orientation))
+    }
+
+    // Internal layout requests, including edge drops, never toggle off. An explicit second
     // view of the same document keeps its own reader's command path.
     pub(in crate::app) fn show_split(
         &mut self,
@@ -209,6 +220,7 @@ impl Prev {
                         .or_else(|| win.active_tab().orientation())
                         .unwrap_or_default(),
                     empty_first: false,
+                    scroll: LinkedScroll::default(),
                     ratio: 0.5,
                     drag_start: None,
                     menu: false,
@@ -249,6 +261,7 @@ impl Prev {
             Choice::ToggleMenu => c.menu = !c.menu,
             Choice::Swap => {
                 c.empty_first ^= true;
+                c.scroll.rates.swap(0, 1);
                 c.ratio = 1. - c.ratio;
                 c.drag_start = None;
                 c.hovering = false;
@@ -275,6 +288,7 @@ impl Prev {
                     owner,
                     ui::reading::split::Reference::Fill {
                         empty_first: c.empty_first,
+                        scroll: c.scroll,
                         first_share: c.ratio,
                         orientation: c.orientation,
                     },
@@ -448,7 +462,7 @@ impl Prev {
             ratio: c.ratio,
             orientation: c.orientation,
             drag_start: None,
-            scroll: LinkedScroll::default(),
+            scroll: c.scroll,
         }));
         Task::batch([moved, open, place])
     }

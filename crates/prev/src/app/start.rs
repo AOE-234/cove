@@ -566,7 +566,7 @@ impl Prev {
     }
 }
 
-pub(super) use visuals::drop_ring;
+pub(super) use visuals::{drop_ring, inside_drop_ring};
 
 /// Gives the recent files at `keys`' paths their keys as found now, and
 /// gives whether any changed. A row whose file changed no longer finds its

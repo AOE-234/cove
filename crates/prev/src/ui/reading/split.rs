@@ -24,6 +24,7 @@ pub(crate) fn tip(active: bool) -> String {
 pub enum Reference {
     Fill {
         empty_first: bool,
+        scroll: controls::LinkedScroll,
         first_share: f32,
         orientation: SplitOrientation,
     },
@@ -42,9 +43,11 @@ impl Reference {
         match self {
             Self::Fill {
                 empty_first,
+                scroll,
                 first_share: share,
                 orientation,
             } if !active => {
+                reading.linked = scroll;
                 reading.pane = if empty_first {
                     Pane::Second
                 } else {

@@ -666,7 +666,8 @@ impl MarkdownWindow {
             return Task::none();
         };
         self.split_drag_start = None;
-        self.update(Message::ToggleSplitOrientation(orientation))
+        self.split_active = true;
+        self.update(Message::SetSplitOrientation(orientation))
     }
 
     pub fn active_split(&self) -> Option<prev_store::settings::SplitOrientation> {
@@ -1973,6 +1974,9 @@ impl MarkdownWindow {
                 Task::none()
             }
             Message::ToggleSplitOrientation(orientation) => {
+                if self.split_on() && self.split_orientation == orientation {
+                    return self.update(Message::ToggleSplitView);
+                }
                 self.chrome.context = None;
                 self.split_orientation = orientation;
                 if self.edit.active {

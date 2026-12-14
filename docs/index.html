@@ -86,7 +86,7 @@
     nav {gap:clamp(14px,2.3vw,34px); font-size:15px}
     .mode,.quick {justify-content:center; font-size:15px; font-weight:600; border-radius:12px; min-height:40px}
     .mode {gap:7px; width:90px; border:1px solid var(--line); color:var(--ink); background:var(--card); border-radius:30px}
-    .mode:hover,.copy:hover,.segments button:hover {background:var(--well)}
+    .mode:hover,.segments button:hover {background:var(--well)}
     .quick {display:flex; align-items:center; width:108px}
     @media (min-width:1101px) { .quick {margin-inline-end:-16px} }
     .quick.active {background:var(--button); color:var(--on-button)}
@@ -101,8 +101,8 @@
       color:var(--accent); opacity:.13; stroke-width:1; pointer-events:none;
       mask-image:linear-gradient(to bottom,transparent,#000 7% 73%,transparent 81%);
     }
-    .hero-grid,.verify,.trust,.pair,.stories,.caption,.columns {display:grid; gap:24px; align-items:center}
-    .hero-grid,.verify {grid-template-columns:minmax(0,5fr) minmax(0,6.7fr); gap:clamp(26px,3.8vw,56px)}
+    .hero-grid,.trust,.pair,.stories,.caption,.columns {display:grid; gap:24px; align-items:center}
+    .hero-grid {grid-template-columns:minmax(0,5fr) minmax(0,6.7fr); gap:clamp(26px,3.8vw,56px)}
     .hero-grid {position:relative; padding-block:clamp(38px,4.2vw,64px) clamp(34px,3.8vw,56px)}
     .eyebrow {display:flex; align-items:center; gap:12px; font-size:14px; font-weight:550; color:var(--soft); flex-wrap:wrap}
     .eyebrow a {border-radius:20px; padding:3px 11px; background:color-mix(in srgb,var(--accent) 10%,var(--paper)); text-decoration:none; font-weight:650}
@@ -124,18 +124,16 @@
     }
     .shot:hover::after,.shot:focus-visible::after {opacity:1}
     figcaption {text-align:center; margin-top:16px; text-wrap:balance}
-    .verify {border-top:1px solid var(--line); padding-block:22px; font-size:16px}
-    .verify p {display:flex; gap:14px; align-items:flex-start; font-size:15px; line-height:1.45}
-    .verify strong {display:block; margin-bottom:4px; font-size:18px; letter-spacing:-.02em}
-    .verify svg,.trust svg {color:var(--accent); width:28px; height:28px}
-    .command {background:var(--card); border:1px solid var(--line); padding:5px 6px 5px 14px; gap:12px; border-radius:12px; justify-content:space-between}
-    .command+.command {margin-top:6px}
-    code {white-space:pre-wrap; font:13px/1.45 ui-monospace,"SFMono-Regular",Menlo,monospace; user-select:all; min-width:0}
+    .trust svg {color:var(--accent); width:28px; height:28px}
+    .command {margin-top:8px; background:var(--paper); border:1px solid var(--line); padding:5px 6px 5px 14px; gap:12px; border-radius:12px; justify-content:space-between}
+    code {white-space:pre-wrap; text-wrap:pretty; font:13px/1.45 ui-monospace,"SFMono-Regular",Menlo,monospace; user-select:all; min-width:0}
     .copy {flex:none; font-weight:640; font-size:14px; color:var(--accent); width:74px; min-height:34px; border-radius:8px}
-    .trust {grid-template-columns:minmax(0,1.55fr) minmax(0,1fr); align-items:stretch; font-size:16px; margin-top:6px}
+    .trust {grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); align-items:stretch; font-size:16px; margin-top:6px}
     .panel {background:var(--card); border:1px solid var(--line); border-radius:20px; padding:clamp(22px,2.1vw,32px)}
-    .trust h2,.trust h3,#goal h2,#changelog h2 {font-size:clamp(24px,2vw,30px)}
-    .trust h2,.trust h3 {max-width:none; display:flex; align-items:center; gap:12px}
+    .trust h2,#goal h2,#changelog h2 {font-size:clamp(24px,2vw,30px)}
+    .trust h2 {max-width:none; display:flex; align-items:center; gap:12px}
+    .trust:has(details[open]) {align-items:start}
+    .panel>p+p {margin-top:12px}
     ol {list-style:none; padding:0; counter-reset:step; margin:20px 0}
     ol li {position:relative; min-height:26px; padding-left:38px; counter-increment:step}
     ol li+li {margin-top:12px}
@@ -143,10 +141,9 @@
       content:counter(step); position:absolute; left:0; top:0; width:26px; height:26px; border-radius:50%;
       background:var(--well); color:var(--accent); font-weight:700; font-size:14px; text-align:center; line-height:26px;
     }
-    .trust .command {margin-top:8px; background:var(--paper)}
-    .trust .copy:hover {background:var(--card)}
+    .copy:hover {background:var(--card)}
     details {margin-top:18px; border-top:1px solid var(--line); padding-top:16px}
-    summary {width:fit-content}
+    summary {width:fit-content; text-wrap:balance}
     details p {margin-top:12px; font-size:15px}
     .section {padding-block:clamp(54px,5.6vw,80px)}
     .stories,.columns {grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start}
@@ -221,26 +218,14 @@
       th,td {padding:12px 9px; font-size:14px}
       thead th {font-size:15px}
     }
-    @media (min-width:1101px) and (max-width:1160px) {
-      .verify code {font-size:12px}
-    }
     @media (max-width:1100px) {
-      .hero-grid,.verify {grid-template-columns:minmax(0,1fr) minmax(0,1.2fr)}
-      .trust {grid-template-columns:minmax(0,1.55fr) minmax(0,1fr)}
+      .hero-grid {grid-template-columns:minmax(0,1fr) minmax(0,1.2fr)}
       dl {grid-template-columns:repeat(2,1fr)}
       .stories {column-gap:20px}
       .segments button {padding:6px 9px}
       .segments {gap:2px}
       h1 {font-size:clamp(33px,3.9vw,42px)}
       .eyebrow {gap:8px; font-size:13px}
-      .verify code {font-size:12px}
-      .verify .command {gap:4px; padding-left:9px}
-      .verify {gap:18px; grid-template-columns:minmax(0,1fr) minmax(0,1.75fr)}
-    }
-    @media (min-width:831px) and (max-width:930px) {
-      .verify {grid-template-columns:minmax(0,1fr); gap:12px}
-      .verify>div {display:grid; grid-template-columns:1.15fr 1fr; gap:12px}
-      .verify .command {margin-top:0}
     }
     @media (min-width:831px) and (max-width:975px), (max-width:435px) {
       .segments:has(button:nth-child(4)) {display:grid; grid-template-columns:1fr 1fr; width:100%}
@@ -250,7 +235,7 @@
       html {scroll-padding-top:112px}
       header .row {flex-wrap:wrap; padding-block:9px; gap:6px}
       nav {order:3; width:100%; justify-content:space-between; font-size:14px; gap:6px}
-      .hero-grid,.verify,.trust,.stories,.columns,.wide .caption,.takeaways {grid-template-columns:minmax(0,1fr)}
+      .hero-grid,.trust,.stories,.columns,.wide .caption,.takeaways {grid-template-columns:minmax(0,1fr)}
       .hero-grid,.wide .caption {gap:16px}
       .hero-grid {padding-bottom:22px}
       .hero-grid>div {display:contents}
@@ -266,7 +251,6 @@
       .eyebrow {font-size:13px}
       h1 {max-width:24ch; font-size:clamp(34px,6.7vw,45px)}
       .lead {max-width:58ch}
-      .verify p {align-items:start}
       .trust,.takeaways {gap:16px}
       .stories article:not(.wide) .visual {aspect-ratio:1.28}
       .caption {margin-top:20px}
@@ -301,7 +285,7 @@
       .hero-grid {padding-top:26px; gap:15px}
       .quick {font-size:13px}
       nav {min-height:35px}
-      .trust h2,.trust h3 {text-wrap:pretty}
+      .trust h2 {text-wrap:pretty}
       .eyebrow {font-size:12px}
       .eyebrow a {padding:3px 8px}
       #demo figcaption {display:none}
@@ -374,16 +358,16 @@
     <section class="hero">
       <div class="wrap hero-grid">
         <div>
-          <p class="eyebrow"><a href="#changelog">v0.14.3</a> Free · Open source (AGPL-3.0-or-later)</p>
+          <p class="eyebrow"><a href="#changelog">v0.14.4</a> · Free &amp; open source for Mac</p>
           <h1>The free Mac Preview alternative with <span><span class="keep">tabs,</span> <span class="keep">Split View</span>, and markup.</span></h1>
-          <p class="lead">Open long PDFs in tabs, sharpen blurry diagrams at 4×, trim ink without deleting whole strokes, and edit Markdown in one local Mac app.</p>
+          <p class="lead">Read two PDFs side by side, sharpen blurry diagrams, and erase just part of a pen stroke. You can edit Markdown and browse photos, too.</p>
           <div class="download-links">
-            <a id="get" class="button" href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.3-arm64.dmg">
+            <a id="get" class="button" href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.4-arm64.dmg">
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
               Download for Mac (.dmg)
             </a>
             <div class="meta"><span>Apple Silicon (M1 or newer)</span><span>macOS 15+</span></div>
-            <div class="meta links"><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.3-arm64.dmg.sha256">SHA-256</a><a href="https://github.com/AOE-234/cove/blob/main/CHANGELOG.md">Changelog</a><a href="https://github.com/AOE-234/cove">Source code</a></div>
+            <div class="meta links"><a href="https://github.com/AOE-234/cove/blob/main/CHANGELOG.md">Changelog</a><a href="https://github.com/AOE-234/cove">Source code</a></div>
           </div>
         </div>
         <figure id="demo">
@@ -401,36 +385,41 @@
             <img fetchpriority="high" class="light" src="screenshots/cove-reading-bar-hero.png" width="2400" height="1400" alt="Cove PDF window showing Coastal survey.pdf with the reading bar, page thumbnails sidebar, and an interactive form field.">
             <img fetchpriority="high" class="dark" src="screenshots/cove-reading-bar-hero-dark.png" width="2400" height="1400" alt="Cove PDF window showing Coastal survey.pdf with the reading bar, page thumbnails sidebar, and an interactive form field.">
           </button>
-          <figcaption>Cove 0.14.3 reading bar, page thumbnails, and interactive PDF forms.</figcaption>
+          <figcaption>Cove 0.14.4 reading bar, page thumbnails, and interactive PDF forms.</figcaption>
         </figure>
-      </div>
-      <div class="wrap verify">
-        <p><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2l8 3v6c0 5-4 9-8 11-4-2-8-6-8-11V5l8-3ZM8.5 11.5l2.5 2.5 5-5"/></svg>
-          <span><strong>Verify your download</strong>GitHub Actions builds Cove from the public Rust source. Check the signed build record with the <a href="https://cli.github.com/manual/gh_attestation_verify">GitHub CLI</a> and the file with SHA-256. Run both commands in the download folder.</span></p>
-        <div>
-          <div class="command"><code>gh attestation verify Cove-0.14.3-arm64.dmg -R AOE-234/cove</code><button class="copy" aria-live="polite">Copy</button></div>
-          <div class="command"><code>shasum -a 256 -c Cove-0.14.3-arm64.dmg.sha256</code><button class="copy" aria-live="polite">Copy</button></div>
-        </div>
       </div>
     </section>
     <section class="wrap trust" id="install">
       <div class="panel">
-        <h2><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 4h14q2 0 2 2v9q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM12 17v4m-4 0h8M9 10l2 2 4-4"/></svg> Approve Cove on first launch</h2>
-        <p>Cove isn’t notarized yet. If you trust the download, <a href="https://support.apple.com/en-us/102445">approve it in macOS</a> once.</p>
+        <h2><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 4h14q2 0 2 2v9q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM12 17v4m-4 0h8M9 10l2 2 4-4"/></svg> Opening Cove the first time</h2>
+        <p>Cove doesn’t yet have the Developer ID that comes with Apple’s $99 annual membership, so your Mac asks you to <a href="https://support.apple.com/en-us/102445">approve it once</a>.</p>
         <ol>
-          <li>Drag <strong>Cove.app</strong> into <strong>Applications</strong> and open it. Click <strong>Done</strong> on the warning.</li>
-          <li>In System Settings → <strong>Privacy &amp; Security</strong>, scroll to Security and click <strong>Open Anyway</strong> beside Cove.</li>
-          <li>Click <strong>Open</strong> and enter your Mac login password if prompted.</li>
+          <li>Open the downloaded <strong>Cove-0.14.4-arm64.dmg</strong> file, drag <strong>Cove.app</strong> into <strong>Applications</strong>, and open it. Click <strong>Done</strong> on the warning.</li>
+          <li>Open <strong>System Settings → Privacy &amp; Security</strong>, scroll to <strong>Security</strong>, and click <strong class="keep">Open Anyway</strong> beside Cove.</li>
+          <li>Click <strong>Open</strong> and enter your Mac login password if asked. After that, your Mac remembers Cove.</li>
         </ol>
-        <p>Prefer Terminal? After verification, clear Cove’s quarantine flag.</p>
-        <div class="command"><code>xattr -dr com.apple.quarantine /Applications/Cove.app</code><button class="copy" aria-live="polite">Copy</button></div>
+        <details>
+          <summary>Prefer Terminal? (optional)</summary>
+          <p>Only use this if you’ve checked the download and trust it. After you move Cove to Applications, this command skips the warning.</p>
+          <div class="command"><code>xattr -dr com.apple.quarantine /Applications/Cove.app</code><button class="copy" aria-live="polite">Copy</button></div>
+        </details>
       </div>
       <div class="panel">
-        <h3><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 10h12q2 0 2 2v7q0 2-2 2H6q-2 0-2-2v-7q0-2 2-2ZM7 10V7a5 5 0 0 1 10 0v3m-5 4v3"/></svg> Local files, no tracking</h3>
-        <p>Cove reads and edits files locally on your Mac with no analytics, no crash uploader, and no automatic update check. The optional Assistant and dropped web links can use the network.</p>
+        <h2><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 10h12q2 0 2 2v7q0 2-2 2H6q-2 0-2-2v-7q0-2 2-2ZM7 10V7a5 5 0 0 1 10 0v3m-5 4v3"/></svg> Private &amp; built in the open</h2>
+        <p>Your documents stay on your Mac as you read and edit. Cove has no accounts, no tracking, and no automatic uploads.</p>
+        <p>Anyone can see <a href="https://github.com/AOE-234/cove">Cove’s code on GitHub</a>. GitHub automatically builds current releases from that code.</p>
         <details>
-          <summary>What connects to the network</summary>
-          <p>Opening the optional Assistant settings can contact a local or remote model server before a model is saved, and chatting sends the chosen provider your file name, selected text, and other document content. Dropping a web image or PDF link downloads that file from its host. Links and web searches open in your default browser, and macOS handles printing, sharing, and Look Up. Optional local MCP automation uses a private per-user Unix socket and opens no network port.</p>
+          <summary>When does Cove use the internet?</summary>
+          <p><strong>Assistant.</strong> Opening the optional Assistant’s settings can contact a service on your Mac or online, even before you finish setup. When you chat, your chosen service receives the file name, selected text, and other document content.</p>
+          <p><strong>Links.</strong> Drop a link to an image or PDF into Cove and it downloads the file from that website. Links you click and web searches open in your usual browser or app.</p>
+          <p><strong>Mac features.</strong> macOS handles printing, sharing, and Look Up. Optional automation stays on your Mac through a private local connection and never opens a network port.</p>
+        </details>
+        <details>
+          <summary>Verify the download in Terminal (optional)</summary>
+          <p>To verify the file with tools already built into macOS, save the <a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.4-arm64.dmg.sha256">SHA-256 checksum file</a> in the same folder as the download (usually Downloads), open Terminal, run <code>cd ~/Downloads</code>, and check it with:</p>
+          <div class="command"><code>shasum -a 256 -c Cove-0.14.4-arm64.dmg.sha256</code><button class="copy" aria-live="polite">Copy</button></div>
+          <p>If you have the <a href="https://cli.github.com/">GitHub CLI</a> installed and signed in (<code>gh auth login</code>), you can also check the <a href="https://cli.github.com/manual/gh_attestation_verify">signed GitHub build record</a> from that folder:</p>
+          <div class="command"><code>gh attestation verify Cove-0.14.4-arm64.dmg -R AOE-234/cove</code><button class="copy" aria-live="polite">Copy</button></div>
         </details>
       </div>
     </section>
@@ -442,12 +431,12 @@
         <article class="wide">
           <div class="visual pair">
             <button class="shot" title="Enlarge screenshot">
-              <img loading="lazy" decoding="async" class="light" src="screenshots/split-view-plus-light.png" width="2400" height="1400" alt="Cove Split View showing Coastal survey.pdf beside a clean plus second pane.">
-              <img loading="lazy" decoding="async" class="dark" src="screenshots/split-view-plus-dark.png" width="2400" height="1400" alt="Cove Split View showing Coastal survey.pdf beside a clean plus second pane.">
+              <img loading="lazy" decoding="async" class="light" src="screenshots/split-view-plus-light.png" width="2400" height="1400" alt="Cove Split View showing Coastal survey.pdf beside a second pane with a plus button.">
+              <img loading="lazy" decoding="async" class="dark" src="screenshots/split-view-plus-dark.png" width="2400" height="1400" alt="Cove Split View showing Coastal survey.pdf beside a second pane with a plus button.">
             </button>
             <button class="shot" title="Enlarge screenshot">
-              <img loading="lazy" decoding="async" class="light" src="screenshots/more-menu-light.png" width="2304" height="1556" alt="The sideways More menu with 1.5× and 0.5× linked pane scroll speeds.">
-              <img loading="lazy" decoding="async" class="dark" src="screenshots/more-menu-dark.png" width="2304" height="1556" alt="The sideways More menu with 1.5× and 0.5× linked pane scroll speeds.">
+              <img loading="lazy" decoding="async" class="light" src="screenshots/more-menu-light.png" width="2304" height="1556" alt="The More menu showing 1.5× and 0.5× linked pane scroll speeds.">
+              <img loading="lazy" decoding="async" class="dark" src="screenshots/more-menu-dark.png" width="2304" height="1556" alt="The More menu showing 1.5× and 0.5× linked pane scroll speeds.">
             </button>
           </div>
           <div class="caption">
@@ -463,7 +452,7 @@
           </div>
           <div class="caption">
             <h3><span class="num" aria-hidden="true">02</span>Sharpen blurry PDF diagrams up to 4×</h3>
-            <p>Right-click a figure and choose <strong>Sharpen Image</strong> to see finer lines without changing the file. Restore the original in one click or choose <strong>Save Enhanced Copy…</strong> to create a validated PDF.</p>
+            <p>Right-click a figure and choose <strong>Sharpen Image</strong> to see finer lines without changing the file. Restore the original in one click or choose <strong>Save Enhanced Copy…</strong> to save a checked PDF copy.</p>
           </div>
         </article>
         <article>
@@ -492,12 +481,12 @@
           <div class="visual">
             <div class="stage">
               <button class="shot" title="Enlarge screenshot">
-                <img loading="lazy" decoding="async" class="light" src="screenshots/settings-shortcuts-light.png" width="1920" height="1728" alt="Cove Settings window on the Shortcuts tab showing the filter box, grouped action rows, click-to-record chips, and Restore All Defaults.">
-                <img loading="lazy" decoding="async" class="dark" src="screenshots/settings-shortcuts-dark.png" width="1920" height="1728" alt="Cove Settings window on the Shortcuts tab showing the filter box, grouped action rows, click-to-record chips, and Restore All Defaults.">
+                <img loading="lazy" decoding="async" class="light" src="screenshots/settings-shortcuts-light.png" width="1920" height="1728" alt="Cove Settings window on the Shortcuts tab showing the filter box, grouped action rows, buttons for changing shortcuts, and Restore All Defaults.">
+                <img loading="lazy" decoding="async" class="dark" src="screenshots/settings-shortcuts-dark.png" width="1920" height="1728" alt="Cove Settings window on the Shortcuts tab showing the filter box, grouped action rows, buttons for changing shortcuts, and Restore All Defaults.">
               </button>
               <button class="shot" hidden title="Enlarge screenshot">
-                <img loading="lazy" decoding="async" class="light" src="screenshots/search-results-sidebar-light.png" width="2280" height="1400" alt="Cove PDF window with the Search Results sidebar open on Page 14, showing bold matches grouped by page and From scan tags on OCR hits.">
-                <img loading="lazy" decoding="async" class="dark" src="screenshots/search-results-sidebar-dark.png" width="2280" height="1400" alt="Cove PDF window with the Search Results sidebar open on Page 14, showing bold matches grouped by page and From scan tags on OCR hits.">
+                <img loading="lazy" decoding="async" class="light" src="screenshots/search-results-sidebar-light.png" width="2280" height="1400" alt="Cove PDF window with the Search Results sidebar open on Page 14, showing bold matches grouped by page and “From scan” labels for text found in scanned images.">
+                <img loading="lazy" decoding="async" class="dark" src="screenshots/search-results-sidebar-dark.png" width="2280" height="1400" alt="Cove PDF window with the Search Results sidebar open on Page 14, showing bold matches grouped by page and “From scan” labels for text found in scanned images.">
               </button>
             </div>
             <div class="segments" role="group" aria-label="Shortcuts and search">
@@ -552,7 +541,7 @@
           </div>
           <div class="caption">
             <h3><span class="num" aria-hidden="true">06</span>Keep your place and protect your edits</h3>
-            <p>Hold <kbd>⌘</kbd> and scroll to zoom under your pointer, or freeze zoom and scrolling with Reading Locks. Cove validates each PDF before saving over the original and stops if it detects a replacement file.</p>
+            <p>Hold <kbd>⌘</kbd> and scroll to zoom under your pointer, or freeze zoom and scrolling with Reading Locks. Cove checks each saved PDF before replacing your original. If another app has replaced the file, Cove stops the save.</p>
           </div>
         </article>
       </div>
@@ -601,12 +590,12 @@
           <tbody>
             <tr><th scope="row">Price &amp; license</th><td>Free, open source (AGPL-3.0-or-later)</td><td>Free, built into macOS</td><td>Free, open source (BSD)</td><td>Free viewer, paid full editor</td><td>Free, closed source</td></tr>
             <tr><th scope="row">Tabs &amp; Split View</th><td>Tabs and linked panes, side by side or stacked</td><td>macOS tabs, no in-app split</td><td>macOS tabs, split one PDF</td><td>Tabs plus Split View</td><td>Tabs</td></tr>
-            <tr><th scope="row">Where PDF notes save</th><td>Inside the PDF (standard annotations)</td><td>Inside the PDF</td><td>Extended attributes by default (export to embed)</td><td>Inside the PDF</td><td>Inside the PDF</td></tr>
+            <tr><th scope="row">Where PDF notes save</th><td>Inside the PDF</td><td>Inside the PDF</td><td>Stored separately by default. Export to include notes in the PDF.</td><td>Inside the PDF</td><td>Inside the PDF</td></tr>
             <tr><th scope="row">4× diagram sharpening</th><td>View only or save a copy</td><td>No</td><td>No</td><td>No</td><td>No</td></tr>
             <tr><th scope="row">Custom shortcuts</th><td>Built in (105 actions)</td><td>macOS System Settings only</td><td>macOS System Settings only</td><td>Limited built-in</td><td>Limited built-in</td></tr>
             <tr><th scope="row">Markdown &amp; SVG viewing</th><td>Built in (live split, Mermaid, LaTeX)</td><td>No</td><td>No</td><td>No</td><td>No</td></tr>
             <tr><th scope="row">Edit PDF body text</th><td>No</td><td>No</td><td>No</td><td>Yes</td><td>Yes</td></tr>
-            <tr><th scope="row">First launch</th><td>Manual approval, not notarized yet</td><td>Built-in</td><td>Signed &amp; notarized</td><td>Signed &amp; notarized</td><td>Mac App Store (Apple-reviewed)</td></tr>
+            <tr><th scope="row">First launch</th><td>One-time approval in System Settings</td><td>Built-in</td><td>Signed by the developer and checked by Apple</td><td>Signed by the developer and checked by Apple</td><td>Mac App Store (Apple-reviewed)</td></tr>
           </tbody>
         </table>
       </div>
@@ -635,22 +624,22 @@
     <div class="wrap columns section end">
       <section class="panel" id="goal">
         <h2>$99 for an Apple Developer ID</h2>
-        <p>Cove is free and open source. This single goal funds a year of Apple Developer membership so Cove can be signed and notarized for easier first launch.</p>
+        <p>Cove is free. Your support covers one year in the Apple Developer Program so we can sign Cove and submit it to Apple for checks. Then you’ll be able to open it without the extra steps in System Settings.</p>
         <div class="links">
           <a class="button" href="https://ko-fi.com/aoe234">Support the $99 Developer ID goal</a>
           <a href="https://github.com/AOE-234/cove">View source on GitHub</a>
         </div>
       </section>
       <section class="panel" id="changelog">
-        <h2>What’s new in 0.14.3</h2>
+        <h2>What’s new in 0.14.4</h2>
         <ul>
-          <li>105 customizable shortcuts with live conflict checks</li>
-          <li>4× diagram sharpening, Copy Image and undoable Photo Sharpen</li>
-          <li>Search by page with “From scan” labels for recognized text</li>
-          <li>Drag a tab to split the view, link speeds or set Reading Locks</li>
+          <li>Visible Split Left, Right, Top, and Bottom targets during eligible drags with Brief hold or Instant (hidden when Off), canceling misses over Cove windows while desktop tab drops still open a new window</li>
+          <li>Simpler Split View menus: click the active layout again to close, and link scrolling even before picking a second document</li>
+          <li>Customize 105 shortcuts, sharpen blurry PDF diagrams up to 4×, and search by page with “From scan” labels</li>
+          <li>Bold filled Reading Locks icon when active, plus plain-language first-launch steps on the website</li>
         </ul>
         <div class="links">
-          <a href="https://github.com/AOE-234/cove/blob/main/CHANGELOG.md">Read full CHANGELOG.md</a>
+          <a href="https://github.com/AOE-234/cove/blob/main/CHANGELOG.md">Read the full changelog</a>
           <a href="https://github.com/AOE-234/cove/releases">All GitHub Releases</a>
         </div>
       </section>

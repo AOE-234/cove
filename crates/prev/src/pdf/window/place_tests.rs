@@ -698,14 +698,14 @@ fn the_add_card_is_on_the_left_and_drops_follow_the_drawn_cards() {
                 Modifiers::default(),
                 (left.x - 10.0, left.center_y()),
                 None,
-                DropTarget::OpenInNewTab,
+                DropTarget::Cancel,
             ),
-            // In the gap, nearer the open card, opens a tab.
+            // The gap is not a target, even nearer the open card.
             (
                 Modifiers::default(),
                 (right.x - 4.0, right.center_y()),
                 None,
-                DropTarget::OpenInNewTab,
+                DropTarget::Cancel,
             ),
             (
                 Modifiers::CTRL,

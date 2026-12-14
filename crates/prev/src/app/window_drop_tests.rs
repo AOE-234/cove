@@ -530,7 +530,7 @@ fn a_window_let_go_on_add_copies_its_pages_with_the_typed_grade() {
 fn a_window_let_go_between_pages_goes_in_there() {
     let mut s = setup("Student A.pdf", None);
     s.driver.edit(s.source, fill(&s.source_path, "Source A"));
-    let edge = s.on_target(Point::new(20.0, 400.0));
+    let edge = s.on_target(Point::new(20., s.canvas.y + 48.));
     s.move_on(edge);
     assert!(
         s.driver
@@ -675,7 +675,10 @@ fn a_photo_window_adds_a_page_and_a_markdown_window_brings_no_cards() {
     assert!(s.driver.prev.window_drop.is_some(), "watched");
     past_settle(&mut s.driver);
     assert!(!s.cards_up(), "nothing of a Markdown page can be added");
-    assert_eq!(s.driver.prev.window_drop.as_ref().unwrap().armed, None);
+    let drag = s.driver.prev.window_drop.as_ref().unwrap();
+    assert!(drag.spot.is_none() && !drag.chosen);
+    #[cfg(target_os = "macos")]
+    assert!(s.driver.prev.split_rails(s.target).is_some());
     s.let_go();
     assert_eq!(s.pages(s.target), 2);
     TEST_POINTER.set(None);
@@ -1392,7 +1395,7 @@ fn pages_sidebar_window_can_release_on_the_first_frame_after_switching_gaps() {
         .edit(s.target, fill(&s.target_path, "Keep on original"));
     s.move_on(s.card(true));
     assert!(s.cards_up());
-    s.move_on(s.on_target(Point::new(18., 453.)));
+    s.move_on(s.on_target(Point::new(18., s.canvas.y + 48.)));
     assert!(!s.cards_up());
     let top = Point::new(115., s.canvas.y + 56.);
     s.move_on(s.on_target(top));
@@ -1476,7 +1479,7 @@ fn split_edge_takes_a_single_window_after_the_hint_and_keeps_the_receiver_active
     s.move_on(s.card(true));
     s.move_on(s.on_target(Point::new(s.canvas.width - 22., 340.)));
     assert!(s.driver.prev.side_preview(target).is_none());
-    assert!(!s.driver.pdf(target).unwrap().has_canvas_drop_overlay());
+    assert!(s.driver.pdf(target).unwrap().has_canvas_drop_overlay());
     wait_for_choice(&mut s.driver, target);
     assert!(s.driver.prev.side_preview(target).is_some());
     s.let_go();
@@ -1514,21 +1517,22 @@ fn split_edge_finder_prefers_the_sidebar_and_interprets_the_confirmed_side_only(
         );
         d.add(task);
     };
+    let y = f64::from(s.canvas.center_y());
     let enter = |x| DragEvent::Entered {
         surface,
         x,
-        y: 240.,
+        y,
         accepted: true,
     };
     let to = |x| DragEvent::Moved {
         surface,
         x,
-        y: 240.,
+        y,
     };
     let release = |x| DragEvent::Dropped {
         surface,
         x,
-        y: 240.,
+        y,
         mime: prev::dnd::URI_LIST_MIME.into(),
         data: prev::drag::uri_list(&incoming),
         action: prev::drag::Action::Copy,
@@ -1548,8 +1552,8 @@ fn split_edge_finder_prefers_the_sidebar_and_interprets_the_confirmed_side_only(
     send(&mut s.driver, enter(right), 1);
     assert!(s.driver.prev.side_preview(target).is_some());
     send(&mut s.driver, to(25.), 1);
-    assert!(s.driver.prev.side_preview(target).is_none());
-    assert!(s.driver.pdf(target).unwrap().drops_on_pages(25., 240.));
+    assert!(s.driver.prev.side_preview(target).is_some());
+    assert!(!s.driver.pdf(target).unwrap().drops_on_pages(25., y as f32));
     send(&mut s.driver, to(right), 1);
     assert!(s.driver.prev.side_preview(target).is_some());
     assert!(s.driver.pdf(target).unwrap().sidebar_drop_gap().is_none());
@@ -1557,10 +1561,10 @@ fn split_edge_finder_prefers_the_sidebar_and_interprets_the_confirmed_side_only(
     assert!(s.driver.prev.windows[&target].comparison_state.is_none());
     assert!(s.driver.prev.side_preview(target).is_none());
     assert_eq!(s.pages(target), 1);
-    send(&mut s.driver, enter(85.), 1);
+    send(&mut s.driver, enter(25.), 1);
     assert!(s.driver.prev.side_preview(target).is_some());
-    assert!(!s.driver.pdf(target).unwrap().has_canvas_drop_overlay());
-    send(&mut s.driver, release(85.), 1);
+    assert!(s.driver.pdf(target).unwrap().has_canvas_drop_overlay());
+    send(&mut s.driver, release(25.), 1);
     assert!(s.driver.run_until(LIMIT, |d| {
         d.prev.windows[&target].comparison(target).is_some()
     }));
@@ -2063,4 +2067,106 @@ fn ui_invariant_a_quick_trip_off_the_edge_restarts_the_hold() {
     s.let_go();
     TEST_POINTER.set(None);
     assert!(s.driver.prev.windows[&s.target].comparison_state.is_none());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn ui_invariant_torn_tab_and_window_cancel_off_a_previously_settled_card() {
+    for tab in [true, false] {
+        let mut s = setup("Do not move.pdf", None);
+        let doc = s.source_doc;
+        if tab {
+            second_tab(&mut s);
+        }
+        let home = s.home;
+        let local = |p: Point| p - Vector::new(home.x, home.y);
+        let card = s.card(false);
+        let blank = s.on_target(s.canvas.center());
+        if tab {
+            let task = s.driver.prev.carry_tab(s.source, doc, Some(local(card)), Vector::ZERO);
+            s.driver.add(task);
+            TEST_POINTER.set(Some(card));
+            TEST_BUTTON.set(true);
+            next_drag_frame(&mut s.driver);
+        } else {
+            s.move_on(card);
+        }
+        s.settle();
+        assert!(s.driver.prev.window_drop.as_ref().unwrap().chosen);
+        if tab {
+            TEST_POINTER.set(Some(blank));
+            let task = s.driver.prev.carry_tab(s.source, doc, Some(local(blank)), Vector::ZERO);
+            s.driver.add(task);
+            assert!(!s.driver.prev.window_drop.as_ref().unwrap().chosen);
+            let task = s.driver.prev.drag_tab_out(s.source, doc, Point::new(60., 72.), local(blank));
+            s.driver.add(task);
+        } else {
+            s.move_on(blank);
+            assert!(!s.driver.prev.window_drop.as_ref().unwrap().chosen);
+            s.let_go();
+        }
+        assert_eq!(s.driver.prev.windows.len(), 2);
+        assert_eq!(s.driver.prev.locate(doc).unwrap().0, s.source);
+        assert_eq!(s.driver.prev.windows[&s.target].tabs.len(), 1);
+        assert!(s.driver.prev.windows[&s.target].comparison_state.is_none());
+        assert_eq!(s.pages(s.target), 1);
+        TEST_POINTER.set(None);
+        TEST_BUTTON.set(false);
+    }
+}
+
+#[test]
+fn ui_invariant_off_target_torn_tab_on_another_title_bar_stays_home() {
+    for single in [false, true] {
+        let mut s = setup("Stay here.pdf", None);
+        if !single {
+            second_tab(&mut s);
+        }
+        let doc = s.source_doc;
+        let origin = Vector::new(s.home.x, s.home.y);
+        let title = s.on_target(Point::new(500., 22.)) - origin;
+        for at in [s.card(false) - origin, title] {
+            let task = s
+                .driver
+                .prev
+                .carry_tab(s.source, doc, Some(at), Vector::ZERO);
+            s.driver.add(task);
+            if at != title {
+                s.settle();
+                assert!(s.cards_up());
+            }
+        }
+        assert!(s.driver.prev.window_drop.as_ref().unwrap().over.is_none());
+        let task = s
+            .driver
+            .prev
+            .drag_tab_out(s.source, doc, Point::new(60., 72.), title);
+        assert_eq!(s.driver.prev.windows.len(), 2);
+        assert_eq!(s.driver.prev.locate(doc).unwrap().0, s.source);
+        if let Some(mut actions) = iced_runtime::task::into_stream(task) {
+            use iced::futures::{FutureExt, StreamExt};
+            while let Some(Some(action)) = actions.next().now_or_never() {
+                assert!(!matches!(
+                    action,
+                    iced_runtime::Action::Window(iced_runtime::window::Action::Move(..))
+                ));
+            }
+        }
+        assert!(!s.cards_up());
+    }
+}
+
+#[test]
+fn ui_invariant_off_target_window_needs_a_fresh_pointer_on_release() {
+    for release in [None, Some(Point::new(500., 122.))] {
+        let mut s = setup("Stay separate.pdf", None);
+        s.move_on(s.card(false));
+        s.settle();
+        TEST_POINTER.set(release);
+        s.let_go();
+        TEST_POINTER.set(None);
+        assert_eq!(s.driver.prev.locate(s.source_doc).unwrap().0, s.source);
+        assert_eq!(s.driver.prev.windows[&s.target].tabs.len(), 1);
+        assert!(!s.cards_up());
+    }
 }

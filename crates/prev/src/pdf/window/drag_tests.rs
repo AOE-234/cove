@@ -375,6 +375,7 @@ fn two_card_drop_overlay_targets_new_tab_by_default_and_single_undo_adds_multipl
         Some(super::CanvasDropHover {
             card: Some(super::CanvasDropCard::OpenInNewTab),
             file_count: 2,
+            page_count: None,
         })
     );
     let (_task, opened_files, accepted) = window.drop_in_checked(
@@ -395,6 +396,7 @@ fn two_card_drop_overlay_targets_new_tab_by_default_and_single_undo_adds_multipl
         Some(super::CanvasDropHover {
             card: Some(super::CanvasDropCard::AddToThisPdf),
             file_count: 2,
+            page_count: None,
         })
     );
     let (task, others, accepted) = window.drop_in_checked(
@@ -822,6 +824,7 @@ fn left_edge_drag_auto_opens_pages_sidebar_inserts_between_specific_pages_and_ma
         Some(super::CanvasDropHover {
             card: Some(super::CanvasDropCard::AddToThisPdf),
             file_count: 1,
+            page_count: None,
         }),
         "PDF drag must show the Two-Card Drop Overlay even when Markup bar is open"
     );
@@ -1310,7 +1313,7 @@ fn leaving_either_card_clears_the_choice_in_both_layouts() {
             assert_eq!(pdf.canvas_drop_hover.unwrap().card, None);
             assert_eq!(
                 pdf.take_drop_target(blank.0, blank.1, false),
-                DropTarget::OpenInNewTab
+                DropTarget::Cancel
             );
             let _ = pdf.window_drag_over(Some(hit), WindowCards::BOTH, true, 1.);
             let _ = pdf.window_drag_over(Some(blank), WindowCards::BOTH, false, 0.);

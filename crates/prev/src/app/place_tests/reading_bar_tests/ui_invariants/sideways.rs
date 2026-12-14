@@ -198,7 +198,7 @@ fn compare() -> App {
     toolbar_click_label(&mut app, "Side by Side");
     let ticket = app.prev.windows[&app.id].choosing().unwrap().ticket;
     // Choosing a file is an outside click, unlike adjusting the split.
-    assert!(label_bounds(&mut app, "Close Split View").is_some());
+    assert!(label_bounds(&mut app, "Link Scrolling").is_some());
     dispatch_real_escape(&mut app);
     app.deliver(vec![Message::Choose(ticket, paired::Choice::Tab(first))]);
     finish(&mut app);
@@ -257,7 +257,7 @@ fn ui_invariant_linked_speeds_are_clickable_for_both_panes_and_follow_their_file
     assert!(label_bounds(&mut app, "Bottom speed").is_none());
     toolbar_click_label(&mut app, "Link Scrolling");
     assert_eq!(app.prev.menu_state().reading.linked.rates, flipped);
-    toolbar_click_label(&mut app, "Close Split View");
+    toolbar_click_label(&mut app, "Top & Bottom");
     assert!(!app.prev.menu_state().linked);
     assert_eq!(app.prev.menu_state().reading.linked.rates, [Rate::One; 2]);
 }
@@ -531,16 +531,17 @@ fn ui_invariant_short_linked_split_scrolls_only_its_own_options() {
     let (_, _, after) = flyout(&mut app);
     assert!(after.y > initial.y, "{initial:?} -> {after:?}");
     assert_eq!(before, menu_scroll(&mut app));
-    let mut close = at(&mut app, "Close Split View");
-    // The operating tree reports content coordinates, before the scroller's translation.
-    close.y -= after.y;
-    assert!(
-        area.contains(close.center()),
-        "close {close:?}, area {area:?}"
-    );
+    let mut bottom = at(&mut app, "Right speed");
+    // The operating tree reports content coordinates before scrolling.
+    bottom.y -= after.y;
+    assert!(area.contains(bottom.center()), "speed {bottom:?}, area {area:?}");
     assert_eq!(anchor, at(&mut app, "Split View"));
     assert_eq!(source, app.pdf().viewer().unwrap().view.y);
-    toolbar_click(&mut app, close.center());
+    app.pointer = mouse::Cursor::Available(bottom.center());
+    app.settle(vec![Event::Mouse(mouse::Event::WheelScrolled {
+        delta: mouse::ScrollDelta::Pixels { x: 0., y: 500. },
+    })]);
+    toolbar_click_label(&mut app, "Side by Side");
     assert!(app.prev.menu_state().split_active.is_none());
 }
 
