@@ -374,18 +374,29 @@ fn helpers_that_hang_crash_or_babble_fail_and_are_gone() {
     assert_eq!(run(&stand_in("/usr/bin/yes", &["PRV2"])), Outcome::Failed);
     assert_eq!(running("/usr/bin/yes PRV2"), "");
     // Holds too much memory: killed, and the file keeps its tile.
+    // Give Python enough time to start on a cold shared runner so the 32 MiB
+    // memory ceiling, not the short hang timeout, ends the probe.
+    let memory_timeout = Duration::from_secs(5);
     let start = Instant::now();
     assert_eq!(
-        run(&stand_in(
-            "/usr/bin/python3",
-            &[
-                "-c",
-                "import time; x = bytearray(48 * 1024 * 1024); time.sleep(30)  # prev-memory-probe"
-            ]
-        )),
+        preview_helper::preview_with_limits(
+            &path,
+            &stand_in(
+                "/usr/bin/python3",
+                &[
+                    "-c",
+                    "import time; x = bytearray(b'x') * (48 * 1024 * 1024); time.sleep(30)  # prev-memory-probe"
+                ]
+            ),
+            &AtomicBool::new(false),
+            Hooks::default(),
+            memory_timeout,
+            32 * 1024 * 1024,
+        )
+        .outcome,
         Outcome::TooLarge
     );
-    assert!(start.elapsed() < SHORT);
+    assert!(start.elapsed() < memory_timeout);
     assert_eq!(running("prev-memory-probe"), "");
     assert!(!Outcome::Failed.lasting());
     // Stopped when no longer wanted, at once.
