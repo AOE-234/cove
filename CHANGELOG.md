@@ -2,6 +2,10 @@
 
 All notable changes to **Cove** are listed here. Cove is built on [prev](https://github.com/scrambletoolsllc/prev) (v2.4.2) and [MuPDF](https://mupdf.com).
 
+## 0.14.1 (2026-12-14)
+
+This is the first downloadable 0.14 release. The 0.14.0 build stopped during testing on a shared-runner test wait. This update waits for reloaded page text before dragging highlights in the markup defaults test and includes all the changes below.
+
 ## 0.14.0 (2026-12-14)
 
 ### Custom Keyboard Shortcuts

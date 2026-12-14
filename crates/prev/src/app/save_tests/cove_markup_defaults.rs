@@ -46,6 +46,17 @@ fn gesture(driver: &mut Driver, id: window::Id, from: (f32, f32), to: (f32, f32)
     viewer(driver, id, PdfMessage::Release { x, y });
 }
 
+fn ready(driver: &mut Driver, id: window::Id) {
+    assert!(
+        driver.run_until(Duration::from_secs(8), |d| {
+            d.pdf(id)
+                .and_then(|pdf| pdf.viewer())
+                .is_some_and(|v| v.texts.contains_key(&0) && v.markup.contains_key(&0))
+        }),
+        "page 0 text and markup should load before gesture"
+    );
+}
+
 fn settled(driver: &mut Driver, id: window::Id) {
     assert!(
         driver.run_until(Duration::from_secs(8), |d| d.pdf(id).unwrap().save_state()
@@ -92,18 +103,23 @@ fn markup_defaults_round_trip_through_the_same_tools() {
             height: 720.0,
         }),
     );
-    driver.run_for(Duration::from_millis(150));
+    ready(&mut driver, id);
     tool(&mut driver, id, Tool::Draw);
     gesture(&mut driver, id, (45.0, 63.0), (130.0, 63.0));
     gesture(&mut driver, id, (45.0, 90.0), (130.0, 90.0));
     settled(&mut driver, id);
+    ready(&mut driver, id);
     tool(&mut driver, id, Tool::Eraser);
     gesture(&mut driver, id, (90.0, 90.0), (90.0, 90.0));
     settled(&mut driver, id);
 
+    // Each annotation edit invalidates cached page text and queues a fresh
+    // extraction; wait until page 0 text has reloaded before dragging over it.
+    ready(&mut driver, id);
     tool(&mut driver, id, Tool::Highlight(TextMarkup::Highlight));
     gesture(&mut driver, id, (50.0, 145.0), (97.0, 145.0));
     settled(&mut driver, id);
+    ready(&mut driver, id);
     tool(&mut driver, id, Tool::Highlight(TextMarkup::Underline));
     gesture(&mut driver, id, (112.0, 145.0), (151.0, 145.0));
     settled(&mut driver, id);
