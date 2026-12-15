@@ -1,19 +1,19 @@
 {
   "source_commit": "362eb89ffdd97f50da5c132318e186a2acc4c513",
   "ui_commit": "d7fc71f30bc640f288b70b2cd826d9d03a7a5617",
-  "generated_at": "2026-12-15T08:43:20.604006+00:00",
+  "generated_at": "2026-12-15T08:47:06+00:00",
   "screenshots": {
-    "bar-windowed-900-dark.png": {
-      "sha256": "186667f86e07ab77f101b05d44191dacf22fe20d0ccc3d5ac197b50cea2fbe2d",
-      "width": 1920,
-      "height": 1360,
-      "windowed": true
+    "cove-icon-dark.png": {
+      "sha256": "49dbfd7654c4254a3c4bc53b5ee9d149a67d91cb060a33866e6ca733e300343b",
+      "width": 128,
+      "height": 128,
+      "windowed": false
     },
-    "bar-windowed-900-light.png": {
-      "sha256": "a85a2fa9954938246f18cbd27aa2295a161bd463d6363878fd84cb7e9b88b499",
-      "width": 1920,
-      "height": 1360,
-      "windowed": true
+    "cove-icon.png": {
+      "sha256": "450af0352bbea2b738364c2ea8251df9765ced4ff7628dbd9fa8f4643000bb29",
+      "width": 128,
+      "height": 128,
+      "windowed": false
     },
     "cove-reading-bar-hero-dark.png": {
       "sha256": "5cc659e723a9dc6864914f72d57a7bbe228028b1d7d3821d21e8b8e830202104",
@@ -75,17 +75,23 @@
       "height": 1360,
       "windowed": true
     },
-    "pen-dropdown-dark.png": {
-      "sha256": "0ee34d0fd6e95efba4cfc1f6c4a29f6e910882b41503521b76e1dd187a697232",
-      "width": 2000,
-      "height": 1360,
+    "more-menu-dark.png": {
+      "sha256": "acb08274d3c8cc5d9412aa6ee30ebb28ffab49735be612cf15be89e4035d2860",
+      "width": 2304,
+      "height": 1556,
       "windowed": true
     },
-    "pen-dropdown-light.png": {
-      "sha256": "948710cdd59b2a95f6d1435f5c9dccacbe24ab0a5efa5a4d4843603c53c8b93e",
-      "width": 2000,
-      "height": 1360,
+    "more-menu-light.png": {
+      "sha256": "4a5c1ba074b6f71af7fe30f6515cb422df9da6b3cb16ee543f37c3e7d78c5162",
+      "width": 2304,
+      "height": 1556,
       "windowed": true
+    },
+    "pdf-image-sharpen-compare.png": {
+      "sha256": "3c56d6eac529a566c184d763bddc4da280b1622e7b95b5358296be1e7375f16f",
+      "width": 3528,
+      "height": 834,
+      "windowed": false
     },
     "photo-filmstrip-dark.png": {
       "sha256": "dad0cbbf130ce1c1820ee4dedd0f7370d610b38fd32efe76ba8767c7a2c33bb1",
@@ -99,16 +105,52 @@
       "height": 1560,
       "windowed": true
     },
-    "selection-pill-dark.png": {
-      "sha256": "de36fc99163849959c67e9636b3faded1c8489014c43e1692be43899485ff8e1",
-      "width": 2080,
-      "height": 1360,
+    "reading-locks-dark.png": {
+      "sha256": "b3673ecc93aeaf129de853e27680aea4a1a5134a266525fa9e1fb714196a1fc1",
+      "width": 2240,
+      "height": 1400,
       "windowed": true
     },
-    "selection-pill-light.png": {
-      "sha256": "7912b41ccd4ed3342dd5385e43884813c5e7bc9214330bf6fc7a815f6aa18dfb",
-      "width": 2080,
-      "height": 1360,
+    "reading-locks-light.png": {
+      "sha256": "25e27f9c0e6900c0be59a5ce615a4247ff5cfcf62288ce77e2ee3019037a65df",
+      "width": 2240,
+      "height": 1400,
+      "windowed": true
+    },
+    "search-results-sidebar-dark.png": {
+      "sha256": "181b36a06b029d3255b3eb89501b17d46c4c13ae239836c9e8c7d971db3b15b2",
+      "width": 2280,
+      "height": 1400,
+      "windowed": true
+    },
+    "search-results-sidebar-light.png": {
+      "sha256": "e405f7b106058143f9c4dff3017b3322bd9e7007c47abe87787add18c03e0fd2",
+      "width": 2280,
+      "height": 1400,
+      "windowed": true
+    },
+    "selection-menu-dark.png": {
+      "sha256": "54af30785bf2db70007293759da0887e6b4c5829df6c57ec8dc832a8d02cbcdc",
+      "width": 2200,
+      "height": 1400,
+      "windowed": true
+    },
+    "selection-menu-light.png": {
+      "sha256": "a7ce1abb29daa80fae15faa5c2a719b76eb50a5d6510ee928b43208c029ddbbf",
+      "width": 2200,
+      "height": 1400,
+      "windowed": true
+    },
+    "settings-shortcuts-dark.png": {
+      "sha256": "772f18d6ee2f56aa0049db9147cb84b9aad14afbef97aee9a75cc0eb64ed3241",
+      "width": 1920,
+      "height": 1728,
+      "windowed": true
+    },
+    "settings-shortcuts-light.png": {
+      "sha256": "5ee2013cc8863e18b4fe54554047eb00015d9847c7059d709dc05fcf398bdbb3",
+      "width": 1920,
+      "height": 1728,
       "windowed": true
     },
     "split-view-dark.png": {
@@ -123,34 +165,10 @@
       "height": 1400,
       "windowed": true
     },
-    "start-recents-dark.png": {
-      "sha256": "dd63906b965c97b99051b6f4ffb8d4868f8162e666089bf711795da763f0ea5d",
-      "width": 1920,
-      "height": 1360,
-      "windowed": true
-    },
-    "start-recents-light.png": {
-      "sha256": "97e7a410d3f86a65fcfc6e1beefe8b8985927d5e4a9c71547101fa2c215280fa",
-      "width": 1920,
-      "height": 1360,
-      "windowed": true
-    },
     "svg-dark-backdrop-dark.png": {
       "sha256": "c498a0617f734f0873465d383e399641128a5bd9f3aaa9e89abee7426c0827c1",
       "width": 2080,
       "height": 880,
-      "windowed": true
-    },
-    "two-card-drop-dark.png": {
-      "sha256": "4cf21e4dfa8312ff5c6ccddb4f8ebbd5e9bd773e12777196791b18ac6cd6d40a",
-      "width": 2000,
-      "height": 1360,
-      "windowed": true
-    },
-    "two-card-drop-light.png": {
-      "sha256": "0d27702cd5eb642868dfbcc2eb414a5ca35420db7c992b6422ed3d3548707393",
-      "width": 2000,
-      "height": 1360,
       "windowed": true
     }
   }

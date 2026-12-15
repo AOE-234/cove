@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.4-arm64.dmg">Download Cove for Mac (.dmg)</a></strong><br />
-  <sub>v0.14.4 · Apple Silicon (M1 or newer) · macOS 15+</sub><br />
+  <strong><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.10-arm64.dmg">Download Cove for Mac (.dmg)</a></strong><br />
+  <sub>v0.14.10 · Apple Silicon (M1 or newer) · macOS 15+</sub><br />
   <sub>GitHub builds current releases automatically from the public code in this project.</sub>
 </p>
 
@@ -29,7 +29,7 @@
 
 Cove doesn’t yet have the Developer ID that comes with Apple’s $99 annual membership, so your Mac asks you to [approve it once](https://support.apple.com/en-us/102445).
 
-1. Open the downloaded **Cove-0.14.4-arm64.dmg** file, drag **Cove.app** into **Applications**, and open it. Click **Done** on the warning.
+1. Open the downloaded **Cove-0.14.10-arm64.dmg** file, drag **Cove.app** into **Applications**, and open it. Click **Done** on the warning.
 2. Open **System Settings → Privacy & Security**, scroll to **Security**, and click **Open Anyway** beside Cove.
 3. Click **Open** and enter your Mac login password if asked. After that, your Mac remembers Cove.
 
@@ -64,18 +64,18 @@ Your documents stay on your Mac as you read and edit. Cove has no accounts, no t
 <details>
 <summary>Check the download in Terminal (optional)</summary>
 
-Save the [SHA-256 checksum file](https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.4-arm64.dmg.sha256) in the same folder as the disk image (usually Downloads), open Terminal, and move to that folder (for example, `cd ~/Downloads`).
+Save the [SHA-256 checksum file](https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.10-arm64.dmg.sha256) in the same folder as the disk image (usually Downloads), open Terminal, and move to that folder (for example, `cd ~/Downloads`).
 
 1. Check that the file matches the published checksum using the tool built into macOS:
 
    ```bash
-   shasum -a 256 -c Cove-0.14.4-arm64.dmg.sha256
+   shasum -a 256 -c Cove-0.14.10-arm64.dmg.sha256
    ```
 
 2. Optional: if you have the [GitHub CLI](https://cli.github.com/) installed and signed in (`gh auth login`), check the [signed GitHub build record](https://cli.github.com/manual/gh_attestation_verify):
 
    ```bash
-   gh attestation verify Cove-0.14.4-arm64.dmg -R AOE-234/cove
+   gh attestation verify Cove-0.14.10-arm64.dmg -R AOE-234/cove
    ```
 
 Starting with `v0.12.1`, each release includes a signed build record from GitHub Actions and a checksum. The earlier `v0.11.0` download was built locally and does not exactly match its public tag.
@@ -112,24 +112,16 @@ Starting with `v0.12.1`, each release includes a signed build record from GitHub
 
 ---
 
-## What's new in 0.14.4
+## What's new in 0.14.10
 
-- **Visible 4-edge Split View targets & strict off-target cancellation:** With edge splitting enabled (**Brief hold** or **Instant**), dragging an eligible file, tab, or Cove window over a document window shows **Split Left**, **Split Right**, **Split Top**, and **Split Bottom** zones alongside the center drop cards (turning edge splitting **Off** hides them). Releasing over a Cove window outside a valid target cancels cleanly without opening a tab, adding pages, or moving pages between PDFs, while dropping a pulled-out tab on the desktop still opens it in its own window.
-- **Reversible Split View menus & early Linked Scrolling:** Clicking the active **Side by Side** or **Top & Bottom** layout again closes Split View cleanly while keeping your reading spot (no redundant `Close Split View` row), and **Link Scrolling** with independent pane speeds appears even before picking a second document.
-- **Bold filled active Reading Locks icon:** When any reading lock is enabled, the **Reading Locks** row in `⋯` displays the same filled active lock icon as the locked items inside its submenu.
-- **105 customizable keyboard shortcuts:** Rebind tools, Reading & Navigation, View & Split View, and Document & Window in **Settings ▸ Shortcuts** with search filtering, click-to-record chips, conflict checks, per-row reset, **Restore All Defaults**, and live tooltip and menu updates.
-- **4× PDF diagram sharpening & undoable Photo Sharpen:** Right-click supported blurry PDF diagrams (including faint transparent figures) for view-only **Sharpen Image** / **Sharpen More**, one-click restore, or **Save Enhanced Copy…**. Right-clicking a photo and choosing **Sharpen Image** adds an undoable sharpness step that leaves the file untouched if undone back to saved state.
-- **Contextual Search Results sidebar (`⇧⌘F`):** Keeps `⌘F` compact, opens page-grouped matches starting at your current page, highlights hits in bold, tags OCR matches `"From scan"`, and restores your prior sidebar on close. (Slideshow moves to `⌥⌘P`.)
+- **Find a passage while Cove reads scanned pages.** Step through matches as soon as they’re available. Your current match stays selected as new ones appear.
+- **Right-click what you want to change.** Select text to highlight it, or right-click a sticky note to move it to a folder. You can cut across a corner on the way to a submenu without closing it.
+- **Get around long PDFs.** Spin the mouse wheel quickly to cover more ground. Drag a page near the top or bottom of the Pages sidebar to scroll faster. For more space beside the page, try **Wide** or **Extra Wide** in Fit Width.
+- **Compare two places in one file.** Drag the title to an edge of its own window with edge splitting enabled. You can also drag a Cove window with several tabs onto another window.
+- **Browse photos sooner.** In tests with 40 photos, the filmstrip filled about 2× to 4× faster than in 0.14.9. Rotate and Flip now take effect even if you click before the photo finishes loading.
+- **Edit busy pages more easily.** A small wobble as you click leaves a note in place. On a test page with about 1,000 marks, Cove processed each Eraser movement 6× to 15× faster.
 
-<details>
-<summary>Split View, Reading Locks, redactions and more</summary>
-
-- **Simpler Split View, edge dragging & duplicate tabs:** Clean Side by Side and Top & Bottom layout with no extra top bar and a quiet corner close button, preserving your reading position (`⌘\`), adding a `+` picker pane (**Open Tabs**, **This Document Again**, **Recent Files**, **Open File…**), edge-drag splitting (`Brief hold`, `Instant`, or `Off`), smooth center-divider scrollbars, independent tabs of the same file sharing one guarded writer, a stay-open Split View toolbar menu, and **Same Distance** or **Keep Pages Aligned** with per-pane `0.5×` to `2×` scroll speeds.
-- **Stay-open sideways `⋯` menus, unified wide/fullscreen toolbars, Settings & Reading Locks:** Consistent left-opening submenus across PDF, Markdown, and Photo that stay open while toggling settings, ~700 ms plain-English hover help cards, one balanced toolbar layout across wide windowed and fullscreen views with full-filename hover tips, reorganized Settings (**General · Reading · Appearance · Shortcuts · Assistant · Storage**), **Scroll Speed**, **PDF Page Margins**, and per-document **Reading Locks** (`Lock Zoom`, `Lock Horizontal Scroll`, `Lock Vertical Scroll`) with accurate unlocked/locked icons.
-- **Night & Hearth PDF paper, Copy Image, closed-tab recovery & safer redactions:** Read PDFs on Night or Hearth paper without modifying the file, right-click PDF figures for crisp white-paper **Copy Image** (PNG and 72 DPI TIFF) or **Ask Assistant** (which stages a draft in the Assistant panel or copies it for pasting in external-app mode using only your selected text, area, or clicked word/figure), reopen closed tabs (`⇧⌘T`), restore windows optionally after a clean quit, save shared toolbar layouts and named markup favorites, open percent-encoded relative links in Markdown, and confirm exact saved redaction counts on reopened PDFs with disk-verified completion notices.
-- **Live pen drawing, Pages sidebar dragging & Laser Pointer polish:** Low-latency pen drawing with real-time page-edge clipping, steady insertion-line dragging with edge auto-scroll in the Pages sidebar, **Add to This PDF** / **Open in New Tab** drop cards, smooth Laser gravity with an **Edge Bounce** toggle (respecting Reduce Motion), Split View pointer fixes, exact Back/Forward position history, full filenames on hover, and faster rapid navigation.
-
-</details>
+See the [release notes](CHANGELOG.md) for the measurements, motion settings, and fixes for large photos and SVG drawings.
 
 ---
 
@@ -155,7 +147,7 @@ Starting with `v0.12.1`, each release includes a signed build record from GitHub
 
 ## Changelog
 
-See [`CHANGELOG.md`](CHANGELOG.md) for the full 0.14.4 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
+See [`CHANGELOG.md`](CHANGELOG.md) for the full 0.14.10 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
 
 ---
 

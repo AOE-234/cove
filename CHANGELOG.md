@@ -2,6 +2,39 @@
 
 All notable changes to **Cove** are listed here. Cove is built on [prev](https://github.com/scrambletoolsllc/prev) (v2.4.2) and [MuPDF](https://mupdf.com).
 
+## 0.14.10 (2026-12-15)
+
+This release includes the changes from 0.14.5 through 0.14.10.
+
+### Find text and move through long documents
+
+- **Start using Find as soon as a match appears.** Step through PDF text while Cove recognizes words on scanned pages in the background. If a new match appears earlier in the file, your current match stays selected. The previous, next, and clear buttons respond across the full height of the search field.
+- **Turn the mouse wheel faster to travel farther** through PDFs, Markdown, and lists. Slow clicks still move in small steps. Trackpad gestures, Scroll Speed, Reading Locks, and Linked Scrolling keep their usual behavior.
+- **Move pages farther in one drag.** Hold a page or PDF near the top or bottom of the Pages sidebar to speed up scrolling. Move away from the edge to place it precisely.
+- **Leave more space beside a PDF in Fit Width.** In PDF Page Margins, choose Edge to Edge (0 points), Small (4), the wider Wide setting (up to 48), or the new Extra Wide setting (up to 96). Cove limits the larger margins in narrow panes.
+- **Compare two places in one document.** With edge splitting enabled, drag the title over its own window to see all four Split View targets. Dragging a Cove window with several tabs also shows the targets. The center cards now have clean corners, and the green plus disappears when you leave a valid add target.
+
+### Menus, markup, and everyday controls
+
+- **Right-click a PDF page, selection, thumbnail, sticky note, tab bar, or Start card** for grouped commands with icons and shortcuts in Warm Cream or Dark. Use Move to Folder to organize notes.
+- **Move diagonally into a submenu** without losing it when the pointer crosses another row. Pause on a different row to switch. Fixed crashes when moving through the ⋯ menu or closing a sidebar.
+- **Click a note or mark without nudging it.** Cove allows up to four points of pointer movement before starting a drag. Selected page thumbnails now have an even gap inside the outline.
+- **See the full title in a warm hover card.** Button hints use the same style. Markdown links wait half a second before showing a hint. On Start, the outline follows your pointer and two-line names leave room for the folder path.
+- **Smooth Animations is on by default for new installations** and respects Reduce Motion in macOS.
+
+### Photos and large files
+
+- **Rotate or flip a photo while it loads.** Cove applies the change once to the photo you chose, and Share waits for it. In a narrow window, the photo name stays centered when the details below it no longer fit.
+- **Open large files more safely.** Cove warns you before decoding a photo that would need more than 512 MB. At extreme zoom levels in a huge SVG, Cove suggests zooming out instead of crashing or repeatedly trying to draw the same area.
+- Closing, sharing, and quitting now release background helpers promptly.
+
+### What got faster
+
+- **Photo filmstrips filled about 2× to 4× faster** in tests against 0.14.9 with folders of 40 JPEG or HEIC photos. For example, all 40 previews of 12-megapixel HEIC photos were ready in 1.7 to 2.7 seconds, down from 5.6 seconds. Nearby previews load together without holding up the photo you pick.
+- **Eraser work per pointer move was 6× to 15× faster** on a page with about 1,000 marks. The saved and reopened result matched 0.14.9.
+- **Page previews take priority during fast scrolling.** Cove cancels text processing for distant pages. During zoom, it loads just the visible part of the temporary preview.
+- Ordinary scrolling, pinching, and deep zooming were already well within the 8.3 milliseconds available per frame at 120 Hz. Cove’s own work usually took under 1 millisecond in both versions. Very fast jumps at 400% zoom can still show a blank page for a frame or two.
+
 ## 0.14.4 (2026-12-14)
 
 ### Split View Menus, Reading Locks & Drag-and-Drop Polish
