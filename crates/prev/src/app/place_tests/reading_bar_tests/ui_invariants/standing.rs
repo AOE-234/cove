@@ -289,12 +289,41 @@ fn ui_invariant_scroll_thumb_matches_visible_fraction_and_retracts_promptly() {
     }
 }
 
+/// The macOS release the `standing/*.png` references were drawn on. The bar
+/// uses macOS's own symbols and system font, which another release draws a
+/// pixel or two differently, enough to move the first icon.
+const REFERENCE_MACOS: u32 = 27;
+
+fn macos_major() -> Option<u32> {
+    let out = std::process::Command::new("/usr/bin/sw_vers")
+        .arg("-productVersion")
+        .output()
+        .ok()?;
+    String::from_utf8(out.stdout).ok()?.trim().split('.').next()?.parse().ok()
+}
+
 #[test]
 fn ui_invariant_complete_default_bars_keep_their_icons() {
     // 1280 pt at 2x, the entire 54 pt bar including disabled icons.
     // The five PNGs are offscreen samples of Cove 0.14.9 on macOS 27.2.1.
     // Compare local patches so removing one small icon cannot be hidden
     // by a large expanse of blank paper. Allow minor antialiasing noise.
+    let major = macos_major();
+    if major != Some(REFERENCE_MACOS) {
+        // The public build machines run an older macOS. Off them, a
+        // different release fails here, so the references are retaken
+        // after the bars are checked by eye, never skipped by accident.
+        assert!(
+            std::env::var_os("CI").is_some(),
+            "the default-bar references were drawn on macOS {REFERENCE_MACOS}, \
+             this Mac runs {major:?}: check the bars by eye and retake standing/*.png"
+        );
+        eprintln!(
+            "default-bar picture comparison skipped: references drawn on macOS \
+             {REFERENCE_MACOS}, this build machine runs {major:?}"
+        );
+        return;
+    }
     let pdf = pdf_fixture_with(1280., "Coastal survey.pdf", |p| {
         numbered_packet(p, &[(612, 792); 12]);
     });
