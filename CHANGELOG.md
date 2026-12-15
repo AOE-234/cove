@@ -20,12 +20,12 @@ This release includes the changes from 0.14.5 through 0.14.10.
 - **Move diagonally into a submenu** without losing it when the pointer crosses another row. Pause on a different row to switch. Fixed crashes when moving through the ⋯ menu or closing a sidebar.
 - **Click a note or mark without nudging it.** Cove allows up to four points of pointer movement before starting a drag. Selected page thumbnails now have an even gap inside the outline.
 - **See the full title in a warm hover card.** Button hints use the same style. Markdown links wait half a second before showing a hint. On Start, the outline follows your pointer and two-line names leave room for the folder path.
-- **Smooth Animations is on by default for new installations** and respects Reduce Motion in macOS.
+- **Animations is on by default for new installations** and respects Reduce Motion in macOS.
 
 ### Photos and large files
 
 - **Rotate or flip a photo while it loads.** Cove applies the change once to the photo you chose, and Share waits for it. In a narrow window, the photo name stays centered when the details below it no longer fit.
-- **Open large files more safely.** Cove warns you before decoding a photo that would need more than 512 MB. At extreme zoom levels in a huge SVG, Cove suggests zooming out instead of crashing or repeatedly trying to draw the same area.
+- **Open large files more safely.** Cove declines to open a photo that would need more than 512 MB to decode, and says why, instead of running out of memory. At extreme zoom levels in a huge SVG, Cove suggests zooming out instead of crashing or repeatedly trying to draw the same area.
 - Closing, sharing, and quitting now release background helpers promptly.
 
 ### What got faster
