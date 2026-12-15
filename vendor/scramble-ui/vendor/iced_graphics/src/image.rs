@@ -26,6 +26,15 @@ pub enum Image {
 }
 
 impl Image {
+    /// The image at `alpha` of its strength.
+    pub fn faded(mut self, alpha: f32) -> Self {
+        match &mut self {
+            Image::Raster { image, .. } => image.opacity *= alpha,
+            Image::Vector { svg, .. } => svg.opacity *= alpha,
+        }
+        self
+    }
+
     /// Returns the bounds of the [`Image`].
     pub fn bounds(&self) -> Rectangle {
         match self {

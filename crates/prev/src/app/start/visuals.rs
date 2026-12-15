@@ -124,6 +124,16 @@ pub(crate) const NAME_SIZE: f32 = 14.0;
 pub(crate) const GRID_NAME_LINE: f32 = 17.0;
 /// Space between a Grid card's name and its date and folder line.
 pub(crate) const GRID_CAPTION_GAP: f32 = 6.0;
+/// The date and folder line under it, with room for its descenders.
+const GRID_FOLDER_LINE: f32 = 16.0;
+/// Space between a Grid card's picture and its name.
+const GRID_NAME_GAP: f32 = 5.0;
+/// Everything under a Grid card's picture: the gap to a name of two lines,
+/// the name, and the date and folder line. The button that holds a card is
+/// RING_INSET taller than the card, and the picture keeps that much free on
+/// both sides for the ring, so the card itself needs one more.
+pub(crate) const GRID_CAPTION: f32 =
+    RING_INSET + GRID_NAME_GAP + 2.0 * GRID_NAME_LINE + GRID_CAPTION_GAP + GRID_FOLDER_LINE;
 
 fn label<'a>(
     s: impl Into<String>,
@@ -149,21 +159,15 @@ fn action_tip(action: Action) -> String {
 fn chrome_button(theme: &Theme, status: button::Status, radius: f32, clear: bool) -> button::Style {
     let s = ui::Scheme::of(theme);
     let color = if clear { s.hint } else { s.on_surface_variant };
-    let background = match status {
-        button::Status::Pressed if !clear => Some(s.pressed.into()),
-        button::Status::Hovered | button::Status::Pressed => Some(
-            if clear {
-                s.on_surface_variant.scale_alpha(0.10)
-            } else {
-                s.hover
-            }
-            .into(),
-        ),
-        _ => None,
+    let (hover, pressed) = if clear {
+        let shade = s.on_surface_variant.scale_alpha(0.10);
+        (shade, shade)
+    } else {
+        (s.hover, s.pressed)
     };
     button::Style {
         text_color: color,
-        background,
+        background: bar::shade::fill(status, hover, pressed).map(Into::into),
         border: border::rounded(radius),
         ..Default::default()
     }
@@ -239,14 +243,14 @@ fn toolbar<'a>(
     .spacing(7)
     .align_y(Center);
     let settings = bar::hover(
-        button(
+        bar::shade::eased(button(
             container(icon::icon(Icon::Settings, 16))
                 .center_x(30)
                 .center_y(30),
         )
         .padding(0)
         .on_press(Message::Perform(id, Action::Settings))
-        .style(|theme, status| chrome_button(theme, status, 8.0, false)),
+        .style(|theme, status| chrome_button(theme, status, 8.0, false))),
         action_tip(Action::Settings),
     );
     let mut right = row![].align_y(Center).spacing(8);
@@ -417,7 +421,7 @@ fn search<'a>(
         .id(start.search.clone())
         .on_input(move |query| Message::StartQuery(id, query))
         .align_x(ui::dir::input_align(&start.query))
-        .size(13.0)
+        .size(bar::SEARCH_TEXT)
         .padding(0)
         .width(Fill)
         .style(move |theme, status| {
@@ -441,8 +445,8 @@ fn search<'a>(
         move |on| Message::StartSearchFocus(id, on),
         Message::StartSearchEngaged(id),
     );
-    let mut contents = row![icon::icon(Icon::Search, 16), field]
-        .spacing(7)
+    let mut contents = row![bar::search_glass(), field]
+        .spacing(bar::SEARCH_SPACING)
         .align_y(Center);
     if typed {
         let clear = button(
@@ -453,21 +457,17 @@ fn search<'a>(
         .padding(0)
         .on_press(Message::StartQuery(id, String::new()))
         .style(|theme, status| chrome_button(theme, status, 5.0, true));
-        contents = contents.push(bar::hover(clear, prev::fl!("app-start-clear-filter")));
+        contents = contents.push(bar::hover(bar::shade::eased(clear), prev::fl!("app-start-clear-filter")));
     } else if width >= 200.0
         && let Some(keys) = shortcuts::label(Action::Find)
     {
-        contents = contents.push(label(keys, 11.5, Weight::Normal));
+        contents = contents.push(label(keys, bar::SEARCH_KEYS, Weight::Normal));
     }
     container(contents)
         .width(width)
-        .height(30)
+        .height(bar::SEARCH_HEIGHT)
         .align_y(Center)
-        .padding(Padding {
-            left: 10.0,
-            right: if typed { 6.0 } else { 10.0 },
-            ..Padding::ZERO
-        })
+        .padding([0.0, bar::SEARCH_PADDING])
         .style(move |theme| {
             let (width, color) = if ringed {
                 (2.0, bar::search_focus_ring(theme))
@@ -477,36 +477,40 @@ fn search<'a>(
             container::Style::default()
                 .background(bar::field(theme))
                 .color(bar::field_hint(theme))
-                .border(edge(15.0, width, color))
+                .border(edge(bar::SEARCH_RADIUS, width, color))
         })
         .into()
+}
+
+fn view_pill(theme: &Theme) -> button::Style {
+    let s = ui::Scheme::of(theme);
+    button::Style {
+        background: Some(s.menu.into()),
+        border: edge(6.0, 0.0, Color::TRANSPARENT),
+        shadow: shadow(Palette::new(theme).chip_shadow, 1.0, 2.0),
+        text_color: s.primary,
+        ..Default::default()
+    }
 }
 
 fn view_switch(id: window::Id, view: StartView) -> Element<'static, Message> {
     let segment = |choice, glyph, title| {
         let selected = choice == view;
         bar::hover(
-            button(container(icon::icon(glyph, 14)).center_x(28).center_y(24))
+            bar::shade::eased(button(container(icon::icon(glyph, 14)).center_x(28).center_y(24))
                 .padding(0)
                 .on_press(Message::StartView(id, choice))
                 .style(move |theme, status| {
-                    let s = ui::Scheme::of(theme);
                     if selected {
-                        button::Style {
-                            background: Some(s.menu.into()),
-                            border: edge(6.0, 0.0, Color::TRANSPARENT),
-                            shadow: shadow(Palette::new(theme).chip_shadow, 1.0, 2.0),
-                            text_color: s.primary,
-                            ..Default::default()
-                        }
+                        bar::pill::resting(view_pill(theme), true)
                     } else {
                         chrome_button(theme, status, 6.0, false)
                     }
-                }),
+                })),
             title,
         )
     };
-    container(
+    container(bar::pill::track(
         row![
             segment(
                 StartView::Grid,
@@ -521,7 +525,10 @@ fn view_switch(id: window::Id, view: StartView) -> Element<'static, Message> {
         ]
         .spacing(2)
         .align_y(Center),
+        2,
+        Some(usize::from(view == StartView::List)),
     )
+    .pill(view_pill))
     .center_x(60)
     .center_y(28)
     .style(|theme| {
@@ -553,7 +560,7 @@ fn pills(id: window::Id, recent: &[RecentFile], kind: Kind) -> Element<'static, 
             continue;
         }
         let active = choice == kind;
-        pills = pills.push(
+        pills = pills.push(bar::shade::eased(
             button(
                 container(label(
                     title,
@@ -582,7 +589,7 @@ fn pills(id: window::Id, recent: &[RecentFile], kind: Kind) -> Element<'static, 
                     chrome_button(theme, status, 14.0, false)
                 }
             }),
-        );
+        ));
     }
     pills.into()
 }
@@ -661,7 +668,7 @@ pub(super) fn page<'a>(
                                 target.clone().open(id),
                             ),
                         };
-                        recent_target(id, file, target, tile, modifiers, view == StartView::Grid)
+                        recent_target(id, file, target, tile, modifiers, view == StartView::Grid, cursor)
                     });
                     rows = rows.push(row(tiles).spacing(24.0 - 2.0 * RING_INSET));
                 }
@@ -880,16 +887,14 @@ fn recent_target<'a>(
     (tile, hidden): (Element<'a, Message>, bool),
     modifiers: keyboard::Modifiers,
     grid: bool,
+    current: bool,
 ) -> Element<'a, Message> {
     let bound: Element<'_, Message> = ui::bound::Bound::new(target.clone(), tile).into();
-    let tile = if grid {
-        mouse_area(bound)
-            .on_enter(Message::StartHover(id, file.path.clone(), true))
-            .on_exit(Message::StartHover(id, file.path.clone(), false))
-            .into()
-    } else {
-        bound
-    };
+    // Cards and list rows alike: the ring follows the pointer (wish 277).
+    let tile: Element<'_, Message> = mouse_area(bound)
+        .on_enter(Message::StartHover(id, file.path.clone(), true))
+        .on_exit(Message::StartHover(id, file.path.clone(), false))
+        .into();
     let tile = stack![
         tile,
         canvas(RecentPress {
@@ -897,6 +902,7 @@ fn recent_target<'a>(
             target,
             modifiers,
             grid,
+            current,
         })
         .width(Fill)
         .height(Fill)
@@ -920,6 +926,9 @@ struct RecentPress {
     /// change itself.
     modifiers: keyboard::Modifiers,
     grid: bool,
+    /// Whether this file is the one Return opens now: a pointer moving
+    /// over it need not say so again (wish 277).
+    current: bool,
 }
 
 impl canvas::Program<Message> for RecentPress {
@@ -936,6 +945,17 @@ impl canvas::Program<Message> for RecentPress {
         if let Event::Keyboard(keyboard::Event::ModifiersChanged(new)) = event {
             *held = Some(*new);
         }
+        // Wish 277: the ring follows the pointer itself. Only a real move
+        // reaches here as `CursorMoved`; a list scrolled or filtered under a
+        // resting pointer sends none, so the keys keep the ring.
+        if let Event::Mouse(Mouse::CursorMoved { .. }) = event {
+            return (!self.current && cursor.is_over(bounds)).then(|| {
+                canvas::Action::publish(Message::StartPointed(
+                    self.id,
+                    self.target.path.clone(),
+                ))
+            });
+        }
         let Event::Mouse(Mouse::ButtonPressed(button)) = event else {
             return None;
         };
@@ -945,8 +965,9 @@ impl canvas::Program<Message> for RecentPress {
         let modifiers = held.unwrap_or(self.modifiers);
         #[cfg(target_os = "macos")]
         if *button == Button::Right || (*button == Button::Left && modifiers.control()) {
+            let at = cursor.position()?;
             return Some(
-                canvas::Action::publish(Message::StartContext(self.id, self.target.clone()))
+                canvas::Action::publish(Message::StartContext(self.id, self.target.clone(), at))
                     .and_capture(),
             );
         }
@@ -1091,7 +1112,7 @@ fn cover_tile<'a>(
     );
     let content = column![
         tray,
-        space().height(5),
+        space().height(GRID_NAME_GAP),
         // The name takes the lines it needs (at most two), so the date and
         // folder line sits GRID_CAPTION_GAP below it rather than below an
         // empty second line.
@@ -1108,7 +1129,7 @@ fn cover_tile<'a>(
         space().height(GRID_CAPTION_GAP),
         container(caption)
             .width(width)
-            .height(15)
+            .height(GRID_FOLDER_LINE)
             .padding([0, 2])
             .clip(true),
     ]
@@ -1231,44 +1252,15 @@ fn list_row<'a>(
     (tile, hidden_name || hidden_folder)
 }
 
-/// The outline of a picked or chosen row in the List view: the accent,
-/// at the softness the list has always used where that keeps 3:1 or
-/// better against both colours it borders, the page outside and the
-/// row's own picked fill inside, and stronger where it would not (wish
-/// 177: in Cove's dark colours it measured 2.7:1).
+/// The outline of a picked or chosen row in the List view (wish 177), which
+/// the outline and the search results share (wish 272).
 pub(super) fn picked_outline(theme: &Theme) -> Color {
-    let p = Palette::new(theme);
-    let page = ui::Scheme::of(theme).surface;
-    let fill = over(bar::tool_sel_fill(theme), page);
-    // The border is drawn outside the row's fill, over the page, so the
-    // outline as seen is the outline laid over the page, beside both.
-    let stands_out = |outline: Color| {
-        let drawn = over(outline, page);
-        [page, fill]
-            .into_iter()
-            .all(|beside| ui::scheme::contrast_ratio(drawn, beside) >= 3.0)
-    };
-    let mut alpha: f32 = if p.dark { 0.55 } else { 0.75 };
-    while alpha < 1.0 && !stands_out(p.accent.scale_alpha(alpha)) {
-        alpha = (alpha + 0.05).min(1.0);
-    }
-    let mut outline = p.accent.scale_alpha(alpha);
-    // An accent too close to the page at full strength leans toward the
-    // title ink until it stands out.
-    let mut toward: f32 = 0.0;
-    while toward < 1.0 && !stands_out(outline) {
-        toward = (toward + 0.1).min(1.0);
-        outline = Color {
-            r: p.accent.r + (p.title.r - p.accent.r) * toward,
-            g: p.accent.g + (p.title.g - p.accent.g) * toward,
-            b: p.accent.b + (p.title.b - p.accent.b) * toward,
-            a: 1.0,
-        };
-    }
-    outline
+    let scheme = ui::Scheme::of(theme);
+    ui::style::picked_outline(&scheme, scheme.surface)
 }
 
 /// `top` laid over the opaque `under`.
+#[cfg(test)]
 pub(super) fn over(top: Color, under: Color) -> Color {
     Color {
         r: top.r * top.a + under.r * (1.0 - top.a),

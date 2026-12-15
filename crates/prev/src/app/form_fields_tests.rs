@@ -172,7 +172,7 @@ fn settled(driver: &Driver, id: window::Id, pages: usize) -> bool {
 #[test]
 fn graded_forms_added_by_every_route_keep_their_own_grades() {
     isolate_stores();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let root = std::fs::canonicalize(dir.path()).unwrap();
     let students = [
         ("Ada", ["91", "88"]),
@@ -318,7 +318,7 @@ fn whole_file(path: &Path) -> String {
 #[test]
 fn an_added_student_undone_and_saved_leaves_no_trace_and_redo_brings_it_back() {
     isolate_stores();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let root = std::fs::canonicalize(dir.path()).unwrap();
     let ada = root.join("Ada.pdf");
     let bo = root.join("Bo.pdf");
@@ -406,7 +406,7 @@ fn an_added_student_undone_and_saved_leaves_no_trace_and_redo_brings_it_back() {
 #[test]
 fn a_grade_typed_over_and_saved_leaves_only_the_new_grade_in_the_file() {
     isolate_stores();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let root = std::fs::canonicalize(dir.path()).unwrap();
     let ada = root.join("Ada.pdf");
     std::fs::write(&ada, graded("Ada", ["Grade-old-84", "Ada-two"])).unwrap();

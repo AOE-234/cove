@@ -236,29 +236,6 @@ impl PdfWindow {
     }
 
     #[cfg(target_os = "macos")]
-    pub(super) fn folder_context(&self, surface: usize, id: u64) -> Option<Message> {
-        use crate::pdf::context_macos::{self, MenuEntry, MenuPick};
-        self.note_folders
-            .iter()
-            .any(|folder| folder.id == id)
-            .then_some(())?;
-        match context_macos::show(
-            surface,
-            &[
-                MenuEntry::item(MenuPick::RenameFolder, crate::fl!("notes-folder-rename")),
-                MenuEntry::item(
-                    MenuPick::DeleteFolder,
-                    crate::fl!("notes-folder-delete-action"),
-                ),
-            ],
-        )? {
-            MenuPick::RenameFolder => Some(Message::RenameNoteFolder(id)),
-            MenuPick::DeleteFolder => Some(Message::DeleteNoteFolder(id)),
-            _ => None,
-        }
-    }
-
-    #[cfg(target_os = "macos")]
     pub(super) fn note_folder_menu(
         &self,
         annotation: &Annotation,
@@ -414,7 +391,7 @@ impl PdfWindow {
         return crate::pdf::context_macos::area(
             row.into(),
             self.modifiers,
-            Message::SidebarContext(ContextTarget::Folder(id)),
+            ContextTarget::Folder(id),
         );
         #[cfg(not(target_os = "macos"))]
         row.into()

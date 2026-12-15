@@ -455,8 +455,8 @@ fn step5_photo_mark_export_and_close() {
 
     let mut results = Vec::new();
     for rotate in [false, true] {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().canonicalize().unwrap().join("grade.png");
+        let dir = crate::app::test_folder();
+        let path = dir.path().join("grade.png");
         let base = ::image::Rgba([200, 30, 30, 255]);
         ::image::RgbaImage::from_pixel(150, 100, base)
             .save(&path)

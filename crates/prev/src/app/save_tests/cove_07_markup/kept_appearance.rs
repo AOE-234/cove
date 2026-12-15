@@ -23,7 +23,7 @@ const DPI: f64 = 144.;
 
 /// The page rendered by Poppler at 144 dpi.
 fn render(path: &Path) -> RgbImage {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let prefix = dir.path().join("page");
     let out = Command::new("pdftoppm")
         .args(["-png", "-singlefile", "-r", "144"])
@@ -302,7 +302,7 @@ fn quads_of(annotation: &Annotation) -> usize {
 }
 
 fn pdfkit(bytes: &[u8]) -> (tempfile::TempDir, PathBuf) {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let path = dir.path().join("graded.pdf");
     std::fs::write(&path, bytes).unwrap();
     (dir, path)

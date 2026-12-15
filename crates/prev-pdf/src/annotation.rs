@@ -283,24 +283,26 @@ impl Annotation {
 
     /// The bounds of a drawing's points, inside its rect.
     fn point_bounds(&self) -> Option<Rect> {
-        let points: Vec<Point> = match &self.kind {
-            Kind::Ink(strokes) => strokes.iter().flatten().copied().collect(),
-            Kind::Polygon(points) | Kind::PolyLine(points) => points.clone(),
-            _ => return None,
-        };
-        let first = points.first()?;
-        let bounds = points.iter().fold(
-            Rect::new(first.x, first.y, first.x, first.y),
-            |bounds, point| {
-                Rect::new(
-                    bounds.x0.min(point.x),
-                    bounds.y0.min(point.y),
-                    bounds.x1.max(point.x),
-                    bounds.y1.max(point.y),
-                )
-            },
-        );
-        (bounds.width() > 0.0 && bounds.height() > 0.0).then_some(bounds)
+        fn bounds<'a>(mut points: impl Iterator<Item = &'a Point>) -> Option<Rect> {
+            let first = points.next()?;
+            let bounds = points.fold(
+                Rect::new(first.x, first.y, first.x, first.y),
+                |bounds, point| {
+                    Rect::new(
+                        bounds.x0.min(point.x),
+                        bounds.y0.min(point.y),
+                        bounds.x1.max(point.x),
+                        bounds.y1.max(point.y),
+                    )
+                },
+            );
+            (bounds.width() > 0.0 && bounds.height() > 0.0).then_some(bounds)
+        }
+        match &self.kind {
+            Kind::Ink(strokes) => bounds(strokes.iter().flatten()),
+            Kind::Polygon(points) | Kind::PolyLine(points) => bounds(points.iter()),
+            _ => None,
+        }
     }
 
     fn mapped(&self, map: impl Fn(Point) -> Point) -> Self {
@@ -445,6 +447,31 @@ pub const REDACTION_SHADE: f32 = 0.35;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn point_bounds_span_subpaths_but_flat_or_empty_paths_keep_the_pdf_rect() {
+        let rect = Rect::new(10., 20., 110., 150.);
+        let a = Point::new(5., 9.);
+        let b = Point::new(7., 1.);
+        for kind in [
+            Kind::Ink(vec![vec![], vec![a], vec![], vec![b]]),
+            Kind::Polygon(vec![a, b]),
+            Kind::PolyLine(vec![b, a]),
+        ] {
+            assert_eq!(
+                Annotation::new("x", kind, rect).frame(),
+                Rect::new(5., 1., 7., 9.)
+            );
+        }
+        for kind in [
+            Kind::Ink(vec![vec![]]),
+            Kind::Ink(vec![vec![a, Point::new(5., 15.)]]),
+            Kind::Polygon(vec![]),
+            Kind::PolyLine(vec![a, Point::new(9., 9.)]),
+        ] {
+            assert_eq!(Annotation::new("x", kind, rect).frame(), rect);
+        }
+    }
 
     #[test]
     fn resizing_moves_geometry_with_the_rect() {

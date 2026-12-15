@@ -387,3 +387,30 @@ fn off_switch_outline_and_handle_meet_wcag_non_text_contrast() {
         failures.join("\n  ")
     );
 }
+
+/// A grey or cool surface can have excellent contrast and low chroma.
+/// Check the approved default, including the intentionally white menu.
+#[test]
+fn cove_defaults_keep_the_approved_warm_cream_surfaces() {
+    assert_eq!(CoveTone::default(), CoveTone::WarmCream);
+    for dark in [false, true] {
+        let s = Scheme::new(COVE_SEED, dark, true);
+        for (role, color, light, night) in [
+            ("surface", s.surface, 0xf2ede6, 0x1c1a18),
+            ("low", s.surface_container_low, 0xfaf6f0, 0x201e1c),
+            ("bars", s.surface_container, 0xf6f2ec, 0x252220),
+            ("chrome", s.chrome, 0xf6f2ec, 0x252220),
+            ("high", s.surface_container_high, 0xffffff, 0x2e2b28),
+            ("menu", s.menu, 0xffffff, 0x2e2b28),
+            ("field", s.surface_container_highest, 0xece6dd, 0x35312e),
+            ("selected tool", s.tool_sel, 0xe6dfd5, 0x3c3834),
+            ("hover", s.hover, 0xede7df, 0x35312d),
+            ("pressed", s.pressed, 0xe2dbd0, 0x403b37),
+            ("tab well", s.tab_well, 0xeae4db, 0x171513),
+        ] {
+            let rgb: u32 = if dark { night } else { light };
+            assert_eq!(color.into_rgba8(), [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255],
+                "Cove {role}, dark={dark}");
+        }
+    }
+}

@@ -480,7 +480,7 @@ fn two_pages_fit_width_fits_the_pair_in_view() {
 fn chosen_width_margins_set_the_manual_zoom_threshold_too() {
     use prev_store::settings::WidthMargins;
     let (_dir, mut viewer) = mixed_pdf();
-    for margins in [WidthMargins::Edge, WidthMargins::Small, WidthMargins::Wide] {
+    for margins in [WidthMargins::Edge, WidthMargins::Small, WidthMargins::Wide, WidthMargins::ExtraWide] {
         viewer.placement = layout::Placement::reading(margins);
         for page in [0, WIDE_PAGES[0]] {
             go_to(&mut viewer, page);

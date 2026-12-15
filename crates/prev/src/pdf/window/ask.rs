@@ -431,14 +431,14 @@ mod tests {
             v.texts.remove(&0);
             assert!(v.image_display(0).is_some());
             let pending = if split {
-                pdf.split_image_context(0, x, y, Destination::Panel)
+                pdf.split_image_context(x, y, Destination::Panel)
             } else {
-                pdf.context_menu(0, x, y, Destination::Panel)
+                pdf.context_menu(x, y, Destination::Panel)
             };
             let Message::ContextPageReady(ready) = test_output(pending) else {
                 panic!()
             };
-            let _ = pdf.resume_context(0, *ready, Destination::Panel);
+            let _ = pdf.resume_context(*ready, Destination::Panel);
             let v = pane(&mut pdf, split);
             assert_eq!(v.selected_text().as_deref(), Some("ocean"));
             let capture = Capture::new(v, 0, last, split, Destination::Panel).unwrap();

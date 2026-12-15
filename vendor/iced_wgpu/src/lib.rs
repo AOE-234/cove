@@ -65,6 +65,7 @@ use crate::core::renderer;
 use crate::core::{
     Background, Color, Font, Pixels, Point, Rectangle, Size, Transformation,
 };
+use crate::graphics::afterimage::{self, Op};
 use crate::graphics::mesh;
 use crate::graphics::text::{Editor, Paragraph};
 use crate::graphics::{Shell, Viewport};
@@ -678,18 +679,22 @@ impl Renderer {
 
 impl core::Renderer for Renderer {
     fn start_layer(&mut self, bounds: Rectangle) {
+        afterimage::note(|| Op::StartLayer(bounds));
         self.layers.push_clip(bounds);
     }
 
     fn end_layer(&mut self) {
+        afterimage::note(|| Op::EndLayer);
         self.layers.pop_clip();
     }
 
     fn start_transformation(&mut self, transformation: Transformation) {
+        afterimage::note(|| Op::StartTransformation(transformation));
         self.layers.push_transformation(transformation);
     }
 
     fn end_transformation(&mut self) {
+        afterimage::note(|| Op::EndTransformation);
         self.layers.pop_transformation();
     }
 
@@ -698,8 +703,11 @@ impl core::Renderer for Renderer {
         quad: core::renderer::Quad,
         background: impl Into<Background>,
     ) {
+        let background = background.into();
+        afterimage::note(|| Op::Quad(quad, background));
+        let (quad, background) = afterimage::quad(quad, background);
         let (layer, transformation) = self.layers.current_mut();
-        layer.draw_quad(quad, background.into(), transformation);
+        layer.draw_quad(quad, background, transformation);
     }
 
     fn reset(&mut self, new_bounds: Rectangle) {
@@ -749,12 +757,15 @@ impl core::text::Renderer for Renderer {
         color: Color,
         clip_bounds: Rectangle,
     ) {
+        afterimage::note(|| {
+            Op::Paragraph(text.clone(), position, color, clip_bounds)
+        });
         let (layer, transformation) = self.layers.current_mut();
 
         layer.draw_paragraph(
             text,
             position,
-            color,
+            afterimage::color(color),
             clip_bounds,
             transformation,
         );
@@ -768,6 +779,7 @@ impl core::text::Renderer for Renderer {
         clip_bounds: Rectangle,
     ) {
         let (layer, transformation) = self.layers.current_mut();
+        let color = afterimage::color(color);
         layer.draw_editor(editor, position, color, clip_bounds, transformation);
     }
 
@@ -778,6 +790,10 @@ impl core::text::Renderer for Renderer {
         color: Color,
         clip_bounds: Rectangle,
     ) {
+        afterimage::note(|| {
+            Op::Text(text.clone(), position, color, clip_bounds)
+        });
+        let color = afterimage::color(color);
         let (layer, transformation) = self.layers.current_mut();
         layer.draw_text(text, position, color, clip_bounds, transformation);
     }
@@ -815,6 +831,8 @@ impl core::image::Renderer for Renderer {
         bounds: Rectangle,
         clip_bounds: Rectangle,
     ) {
+        afterimage::note(|| Op::Image(image.clone(), bounds, clip_bounds));
+        let image = afterimage::image(image);
         let (layer, transformation) = self.layers.current_mut();
         layer.draw_raster(image, bounds, clip_bounds, transformation);
     }
@@ -839,6 +857,7 @@ impl core::svg::Renderer for Renderer {
 
 impl graphics::mesh::Renderer for Renderer {
     fn draw_mesh(&mut self, mesh: graphics::Mesh) {
+        let mesh = mesh.faded(afterimage::alpha());
         debug_assert!(
             !mesh.indices().is_empty(),
             "Mesh must not have empty indices"
@@ -869,6 +888,9 @@ impl graphics::geometry::Renderer for Renderer {
     }
 
     fn draw_geometry(&mut self, geometry: Self::Geometry) {
+        let geometry = afterimage::geometry(geometry);
+        afterimage::note(|| Op::Geometry(std::rc::Rc::new(geometry.clone())));
+        let geometry = geometry.faded(afterimage::alpha());
         let (layer, transformation) = self.layers.current_mut();
 
         match geometry {

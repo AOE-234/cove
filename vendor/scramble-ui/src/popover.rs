@@ -9,6 +9,7 @@ use iced::advanced::{Clipboard, Shell};
 use iced::mouse::{self, Cursor};
 use iced::{Element, Event, Length, Point, Rectangle, Size, Theme, Vector, keyboard};
 
+use super::fade::{self, Look, Presence};
 use super::{Scheme, elevation, shape};
 
 const GAP: f32 = 4.0;
@@ -77,7 +78,11 @@ pub fn surface<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Ele
 
 impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Popover<'a, Message> {
     fn tag(&self) -> tree::Tag {
-        tree::Tag::stateless()
+        tree::Tag::of::<Presence>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(Presence::new(self.content.is_some(), true, &Look::MENU))
     }
 
     fn children(&self) -> Vec<Tree> {
@@ -89,6 +94,9 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Popover
     }
 
     fn diff(&self, tree: &mut Tree) {
+        tree.state
+            .downcast_mut::<Presence>()
+            .set(self.content.is_some(), &Look::MENU);
         match &self.content {
             Some(content) => tree.diff_children(&[&self.anchor, content]),
             None => tree.diff_children(&[&self.anchor]),
@@ -133,6 +141,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Popover
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        tree.state.downcast_mut::<Presence>().update(event, shell);
         if let Event::Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::ButtonReleased(_)) =
             event
             && cursor.is_over(layout.bounds())
@@ -197,20 +206,23 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Popover
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, iced::Renderer>> {
+        let presence = tree.state.downcast_ref::<Presence>();
         let (anchor_tree, rest) = tree.children.split_first_mut()?;
         let Some(content) = self.content.as_mut() else {
-            return self.anchor.as_widget_mut().overlay(
+            let anchor = self.anchor.as_widget_mut().overlay(
                 anchor_tree,
                 layout,
                 renderer,
                 viewport,
                 translation,
             );
+            return fade::with_leaving(anchor, presence, Look::MENU);
         };
         let bounds = layout.bounds();
         Some(overlay::Element::new(Box::new(PopoverOverlay {
             content,
             tree: &mut rest[0],
+            presence,
             anchor: Rectangle {
                 x: bounds.x + translation.x,
                 y: bounds.y + translation.y,
@@ -244,6 +256,7 @@ fn hover_path(anchor: Rectangle, panel: Rectangle, point: Point) -> bool {
 struct PopoverOverlay<'a, 'b, Message> {
     content: &'a mut Element<'b, Message>,
     tree: &'a mut Tree,
+    presence: &'a Presence,
     anchor: Rectangle,
     on_dismiss: Message,
     close_on_choice: bool,
@@ -287,9 +300,12 @@ impl<Message: Clone> overlay::Overlay<Message, Theme, iced::Renderer>
         cursor: Cursor,
     ) {
         let bounds = layout.bounds();
-        self.content
-            .as_widget()
-            .draw(self.tree, renderer, theme, style, layout, cursor, &bounds);
+        self.presence
+            .draw(renderer, &Look::MENU, bounds, bounds, |renderer| {
+                self.content
+                    .as_widget()
+                    .draw(self.tree, renderer, theme, style, layout, cursor, &bounds);
+            });
     }
 
     fn operate(

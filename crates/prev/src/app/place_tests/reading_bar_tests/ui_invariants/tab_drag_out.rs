@@ -10,7 +10,7 @@ use super::*;
 const HINT: &str = "Drag out to open in a new window";
 
 /// Coastal survey.pdf with a second, longer-named PDF as its second tab.
-fn two_tabs(width: f32) -> App {
+pub(super) fn two_tabs(width: f32) -> App {
     let mut app = fixture(width);
     let second = app
         ._dir
@@ -26,7 +26,7 @@ fn two_tabs(width: f32) -> App {
 
 /// The middle of tab `index`'s name, from where the strip was last drawn:
 /// two tabs share the row after its 8 pt inset, the 24 pt `+` and 4 pt.
-fn tab_name_at(app: &App, index: usize) -> iced::Point {
+pub(super) fn tab_name_at(app: &App, index: usize) -> iced::Point {
     let strip = app.prev.windows[&app.id]
         .strip
         .bounds
@@ -93,12 +93,16 @@ fn ui_invariant_tab_hover_card_names_the_tab_and_says_it_drags_out() {
         let (fill, ink) = ui::style::tooltip_colors(&ui::Scheme::of(&theme));
         let fill = rgb(fill);
         let strip = app.prev.windows[&app.id].strip.bounds.get().unwrap();
+        // From just below the tab's pill (the active tab may share the
+        // card's tone in dark mode), before the 6 pt gap ends.
         let below = Rectangle::new(
-            iced::Point::new(0., strip.y + 24.),
-            Size::new(app.size.width, 90.),
+            iced::Point::new(0., strip.y + 30.),
+            Size::new(app.size.width, 84.),
         );
+        // Wish 278: the fill ends inside the card's 1 pt outline.
         let card = color_box(&img, fill, below, 12)
-            .unwrap_or_else(|| panic!("dark {dark}: no hover card under the tab"));
+            .unwrap_or_else(|| panic!("dark {dark}: no hover card under the tab"))
+            .expand(ui::style::tooltip(&theme).border.width);
         // Under the pointed tab, 6 pt below its pill, inside the window.
         assert!(
             (card.y - (strip.y + 4. + 24. + 6.)).abs() <= 1.0,
@@ -304,9 +308,11 @@ fn ui_invariant_no_tab_hover_card_while_a_tab_is_carried_along_the_row() {
     let card = |app: &mut App| {
         let img = image_of(app, &theme);
         let strip = app.prev.windows[&app.id].strip.bounds.get().unwrap();
+        // From just below the tab's pill (the active tab may share the
+        // card's tone in dark mode), before the 6 pt gap ends.
         let below = Rectangle::new(
-            iced::Point::new(0., strip.y + 24.),
-            Size::new(app.size.width, 90.),
+            iced::Point::new(0., strip.y + 30.),
+            Size::new(app.size.width, 84.),
         );
         color_box(&img, fill, below, 12)
     };
@@ -859,11 +865,12 @@ fn ui_invariant_drag_and_hover_text_fits_its_bubble_at_every_size() {
                 hover_until_tip(&mut app, point);
                 let img = image_of(&mut app, &theme);
                 let below = Rectangle::new(
-                    iced::Point::new(0., row.y + 24.),
-                    Size::new(app.size.width, 90.),
+                    iced::Point::new(0., row.y + 30.),
+                    Size::new(app.size.width, 84.),
                 );
                 let card = color_box(&img, fill, below, 12)
-                    .unwrap_or_else(|| panic!("{at}: no hover card under the tab at {point:?}"));
+                    .unwrap_or_else(|| panic!("{at}: no hover card under the tab at {point:?}"))
+                    .expand(ui::style::tooltip(&theme).border.width);
                 assert!(
                     card.x >= 0. && card.x + card.width <= app.size.width,
                     "{at}: the card {card:?} leaves the window"

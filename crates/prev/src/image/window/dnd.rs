@@ -220,6 +220,7 @@ impl Item {
             known_revision: None,
             save_failed: false,
             awaiting_restore: false,
+            reloading_after_revert: false,
             visited,
         }
     }

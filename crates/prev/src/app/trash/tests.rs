@@ -56,7 +56,7 @@ fn marker() -> String {
 /// A folder with files named `names`, each holding its own name, listed
 /// as recent files of `prev`, newest first.
 fn recent_folder(prev: &mut Prev, names: &[&str]) -> (tempfile::TempDir, Vec<PathBuf>) {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let folder = std::fs::canonicalize(dir.path()).unwrap();
     let paths: Vec<PathBuf> = names
         .iter()
@@ -193,6 +193,7 @@ fn cancel_moves_nothing() {
             path: files[0].clone(),
             picture: None,
         },
+        iced::Point::new(80., 120.),
     ));
     let (key, modifiers) = command_backspace();
     let _ = prev.update(Message::Key(id, key, modifiers));
@@ -492,7 +493,7 @@ fn an_open_pdf_is_saved_and_closed_before_it_moves() {
 #[test]
 fn typing_in_an_open_markdown_file_is_saved_before_it_moves() {
     use prev::markdown::Message as M;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let folder = std::fs::canonicalize(dir.path()).unwrap();
     let path = folder.join(format!("{}-notes.md", marker()));
     std::fs::write(&path, "# Notes\n").unwrap();
@@ -542,7 +543,7 @@ fn typing_in_an_open_markdown_file_is_saved_before_it_moves() {
 /// leaves it.
 #[test]
 fn command_backspace_on_a_photo_asks_first() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let folder = std::fs::canonicalize(dir.path()).unwrap();
     let photo = folder.join(format!("{}-photo.png", marker()));
     image::RgbaImage::new(3, 2).save(&photo).unwrap();
@@ -599,7 +600,7 @@ fn the_warning_names_few_files_and_counts_the_rest() {
 /// asking and then doing nothing (⌘⌫: the next test).
 #[test]
 fn a_photo_with_markup_says_why_it_stays() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let folder = std::fs::canonicalize(dir.path()).unwrap();
     let photo = folder.join(format!("{}-marked.png", marker()));
     image::RgbaImage::new(3, 2).save(&photo).unwrap();
@@ -634,7 +635,7 @@ fn a_photo_with_markup_says_why_it_stays() {
 /// the check is made when the file would move, not only when Cove asked.
 #[test]
 fn an_open_file_replaced_while_asking_stays_where_it_is() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let folder = std::fs::canonicalize(dir.path()).unwrap();
     let path = folder.join(format!("{}-open.md", marker()));
     std::fs::write(&path, "# Open\n").unwrap();
@@ -877,7 +878,7 @@ fn photo_notices(driver: &mut Driver, doc: DocId) -> Vec<String> {
 /// why it stays, as File > Move to Trash does, instead of doing nothing.
 #[test]
 fn command_backspace_on_a_photo_with_drawn_markup_says_why() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let folder = std::fs::canonicalize(dir.path()).unwrap();
     let photo = folder.join(format!("{}-drawnmarkup.png", marker()));
     image::RgbaImage::new(3, 2).save(&photo).unwrap();
@@ -905,7 +906,7 @@ fn command_backspace_on_a_photo_with_drawn_markup_says_why() {
 /// photo moves.
 #[test]
 fn a_photo_with_mark_up_open_and_nothing_drawn_moves() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let folder = std::fs::canonicalize(dir.path()).unwrap();
     let photo = folder.join(format!("{}-blankmarkup.png", marker()));
     image::RgbaImage::new(3, 2).save(&photo).unwrap();

@@ -373,7 +373,7 @@ impl Prev {
 }
 
 #[cfg(target_os = "macos")]
-#[allow(unsafe_code)]
+#[expect(unsafe_code, reason = "Intercept AppKit key equivalents while recording a shortcut")]
 mod native {
     use super::*;
     use objc2::{MainThreadMarker, rc::Retained, runtime::AnyObject};

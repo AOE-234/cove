@@ -23,7 +23,7 @@ fn fixture(annotations: &[&str]) -> (tempfile::TempDir, PathBuf) {
 }
 
 fn fixture_with_content(annotations: &[&str], content: &[u8]) -> (tempfile::TempDir, PathBuf) {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let path = dir.path().join("marked.pdf");
     let references = (5..5 + annotations.len())
         .map(|index| format!("{index} 0 R"))

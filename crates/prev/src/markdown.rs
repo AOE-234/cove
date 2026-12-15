@@ -2452,7 +2452,8 @@ impl MarkdownWindow {
             Some(c) => c.view(reading_body, Message::Side),
             None => reading_body,
         };
-        let body = self.with_outline(reading_body, body_width);
+        let around = u8::from(self.inspector) << 1 | u8::from(side.is_some()) << 2;
+        let body = self.with_outline(reading_body, body_width, around);
         let bar = self.toolbar(width, strip.is_some());
         let mut window = iced::widget::column![bar];
         if let Some(strip) = strip {
@@ -2470,18 +2471,18 @@ impl MarkdownWindow {
             body
         };
         let mut contents = iced::widget::row![body].height(Fill);
-        if self.inspector {
-            contents = contents.push(chrome_style::sheet(
+        let inspector = self.inspector.then(|| {
+            chrome_style::sheet(
                 crate::fl!("markdown-inspector"),
                 self.inspector_view(),
                 inspector_width,
                 Message::ToggleInspector,
                 Message::InspectorResized,
-            ));
-        }
-        if let Some(side) = side {
-            contents = contents.push(side);
-        }
+            )
+        });
+        contents = contents
+            .push(ui::fade::slot(inspector, ui::fade::Look::FROM_RIGHT).settled())
+            .push(ui::fade::slot(side, ui::fade::Look::FROM_RIGHT).settled());
         let page = container(window.push(contents))
             .width(Fill)
             .height(Fill)
@@ -2490,12 +2491,20 @@ impl MarkdownWindow {
             Some(notice) => component::snackbar(page, notice, Message::DismissNotice),
             None => page.into(),
         };
-        let page = self.with_tips(page);
         let page = self.with_edit_sheets(page);
-        match self.export.as_ref().filter(|choice| choice.open) {
-            Some(choice) => self.export_dialog(page, choice),
-            None => page,
-        }
+        let full = || Element::from(iced::widget::space().width(Fill).height(Fill));
+        let tips = self.chrome.tips.then(|| self.with_tips(full()));
+        let export = self
+            .export
+            .as_ref()
+            .filter(|choice| choice.open)
+            .map(|choice| self.export_dialog(full(), choice));
+        iced::widget::stack![
+            page,
+            ui::fade::slot(tips, ui::fade::Look::DIALOG),
+            ui::fade::slot(export, ui::fade::Look::DIALOG),
+        ]
+        .into()
     }
 
     pub fn export_open(&self) -> bool {
@@ -2959,15 +2968,8 @@ impl MarkdownWindow {
     }
 
     fn page_style(&self, theme: &Theme) -> container::Style {
-        if self.paper == crate::pdf::PaperMode::Original {
-            return bar::reading_page(theme).color(reading_text(theme));
-        }
-        let [r, g, b, _] = self.paper.page();
-        container::Style::default()
-            .background(iced::Color::from_rgb8(r, g, b))
-            .color(reading_text(theme))
+        paper_style(self.paper, theme)
     }
-
     fn follow_split(&mut self, source: usize, viewport: scrollable::Viewport) -> Task<Message> {
         if !self.split_active || self.edit.active {
             return Task::none();
@@ -4208,9 +4210,11 @@ fn link_hover_tooltip<'a>(url: &str) -> Element<'a, Message> {
         };
 
     let target = iced::widget::space().width(Fill).height(Fill);
+    // It waits as long as every other hover help, so a pointer crossing
+    // a paragraph never flashes a card.
     tooltip(target, card, tooltip::Position::FollowCursor)
         .gap(8)
-        .delay(Duration::from_millis(450))
+        .delay(bar::TIP_DELAY)
         .into()
 }
 
@@ -4224,6 +4228,17 @@ fn middle_truncate(s: &str, max_chars: usize) -> String {
     let left: String = chars[..keep_left].iter().collect();
     let right: String = chars[chars.len() - keep_right..].iter().collect();
     format!("{left}…{right}")
+}
+
+/// The page's own colours on `paper`.
+fn paper_style(paper: crate::pdf::PaperMode, theme: &Theme) -> container::Style {
+    if paper == crate::pdf::PaperMode::Original {
+        return bar::reading_page(theme).color(reading_text(theme));
+    }
+    let [r, g, b, _] = paper.page();
+    container::Style::default()
+        .background(iced::Color::from_rgb8(r, g, b))
+        .color(reading_text(theme))
 }
 
 #[cfg(test)]

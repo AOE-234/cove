@@ -252,6 +252,8 @@ struct Frames {
     worst_missing: f64,
     empty_frames: usize,
     travel: f32,
+    horizontal: f32,
+    peak_zoom: f32,
 }
 
 fn percentile(values: &[f64], share: f64) -> f64 {
@@ -272,6 +274,19 @@ fn ms(duration: Duration) -> f64 {
 mod pacing;
 
 fn scroll(window: &mut Window, steps: &[f32], cursor: mouse::Cursor) -> Frames {
+    drive(window, steps, cursor, |_, dy| mouse::ScrollDelta::Pixels {
+        x: 0.0,
+        y: -dy,
+    })
+}
+
+fn drive(
+    window: &mut Window,
+    steps: &[f32],
+    cursor: mouse::Cursor,
+    delta: impl Fn(usize, f32) -> mouse::ScrollDelta,
+) -> Frames {
+    let mut last_x = window.window.viewer().map(|v| v.view.x);
     #[cfg(target_os = "macos")]
     let mut replay = pacing::Replay::from_env();
     let mut frames = Frames::default();
@@ -298,7 +313,7 @@ fn scroll(window: &mut Window, steps: &[f32], cursor: mouse::Cursor) -> Frames {
         let mut events_time = Duration::ZERO;
         if dy != 0.0 {
             let event = Event::Mouse(mouse::Event::WheelScrolled {
-                delta: mouse::ScrollDelta::Pixels { x: 0.0, y: -dy },
+                delta: delta(index, dy),
             });
             let events = std::slice::from_ref(&event);
             #[cfg(target_os = "macos")]
@@ -334,6 +349,10 @@ fn scroll(window: &mut Window, steps: &[f32], cursor: mouse::Cursor) -> Frames {
         frames.total.push(ms(total));
         if let Some(viewer) = window.window.viewer() {
             let (images, missing, total, empty_page) = drawn(viewer);
+            frames.peak_zoom = frames.peak_zoom.max(viewer.layout.zoom);
+            if let Some(x) = last_x.replace(viewer.view.x) {
+                frames.horizontal += (viewer.view.x - x).abs();
+            }
             frames.empty_frames += usize::from(empty_page);
             if let Some(y) = last_y.replace(viewer.view.y) {
                 frames.travel += (viewer.view.y - y).abs();
@@ -490,3 +509,84 @@ pub fn run(dir: &Path, only: Option<&str>) {
 
 #[cfg(target_os = "macos")]
 pub mod memory;
+
+pub(super) fn timings(samples: &[f64]) -> String {
+    format!(
+        "p50/p95/p99/max {:.3}/{:.3}/{:.3}/{:.3} ms, over 8.33 ms {}/{}",
+        percentile(samples, 0.50),
+        percentile(samples, 0.95),
+        percentile(samples, 0.99),
+        percentile(samples, 1.0),
+        samples.iter().filter(|&&ms| ms > 8.33).count(),
+        samples.len()
+    )
+}
+
+/// Real wheel events through the full headless window. Late means missing
+/// at least one sharp tile. Blank means a visible page had no image at all.
+pub fn deep_zoom(dir: &Path) {
+    use iced::keyboard::{Event::ModifiersChanged, Modifiers};
+    use prev::pdf::viewer::Zoom;
+    let cursor = mouse::Cursor::Available(Point::new(WINDOW.0 / 2.0, WINDOW.1 / 2.0 + 20.0));
+    for file in ["packet-300.pdf", "scans-20.pdf"] {
+        let report = |name: &str, f: Frames| {
+            println!(
+                "{file} {name}: {}, late {}, blank {}, travel {:.0}×{:.0} pt, peak {:.1}%",
+                timings(&f.total),
+                f.late,
+                f.empty_frames,
+                f.horizontal,
+                f.travel,
+                100.0 * f.peak_zoom
+            );
+        };
+        let mut window = open(&dir.join(file), cursor);
+        let set_zoom = |window: &mut Window, zoom| {
+            window.apply(vec![Message::Viewer(PdfMessage::Zoom(Zoom::To(zoom)))]);
+            settle(window, cursor, Duration::from_millis(600));
+            assert!((window.window.viewer().unwrap().layout.zoom - zoom).abs() < 0.01);
+        };
+        for zoom in [4.0, 6.0] {
+            set_zoom(&mut window, zoom);
+            let pan = drive(&mut window, &[24.0; 360], cursor, |i, dy| {
+                mouse::ScrollDelta::Pixels {
+                    x: if (i + 30) % 120 < 60 { -20.0 } else { 20.0 },
+                    y: -dy,
+                }
+            });
+            assert!(pan.travel > 1000.0 && pan.horizontal > 1000.0);
+            report(&format!("pan {}%", zoom * 100.0), pan);
+        }
+        set_zoom(&mut window, 4.0);
+        let command = |window: &mut Window, modifiers| {
+            let messages = window.events(&[Event::Keyboard(ModifiersChanged(modifiers))], cursor);
+            window.apply(messages);
+        };
+        command(&mut window, Modifiers::COMMAND);
+        let wheel = drive(&mut window, &[1.0; 240], cursor, |i, _| {
+            mouse::ScrollDelta::Lines {
+                x: 0.0,
+                y: if i % 8 < 4 { 1.0 } else { -1.0 },
+            }
+        });
+        assert!(wheel.peak_zoom > 5.8 && wheel.peak_zoom < 6.0);
+        report("Command-wheel", wheel);
+        command(&mut window, Modifiers::empty());
+        settle(&mut window, cursor, Duration::from_millis(600));
+        // Accelerate from a fraction of a view to a whole view per tick,
+        // reversing often enough to keep even the short scan moving.
+        let jumps: Vec<_> = (0..360)
+            .map(|i| {
+                let step = (i % 60 + 1) as f32;
+                if i % 120 < 60 {
+                    18.0 * step
+                } else {
+                    -18.0 * step
+                }
+            })
+            .collect();
+        let jump = scroll(&mut window, &jumps, cursor);
+        assert!(jump.travel > 100_000.0);
+        report("accelerated", jump);
+    }
+}

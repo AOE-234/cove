@@ -148,6 +148,8 @@ fn stationary_drop(internal: bool, up: bool) {
     } else {
         area.y + area.height - 3.
     };
+    let edge_start = Instant::now();
+    let mut previous_tick = edge_start;
     if internal {
         let start = iced::Point::new(111., area.y + 110. + if up { row } else { 0. });
         move_pointer(&mut app, start);
@@ -168,7 +170,9 @@ fn stationary_drop(internal: bool, up: bool) {
     let mut changes = 0;
     for _ in 0..500 {
         assert!(app.pdf().wants_thumb_drag_scroll());
+        let tick = Instant::now();
         app.deliver(vec![Message::ThumbDragScrollTick]);
+        let observed = Instant::now();
         app.settle(vec![]);
         let offset = rail(&mut app).2.y;
         let step = if up {
@@ -176,7 +180,21 @@ fn stationary_drop(internal: bool, up: bool) {
         } else {
             offset - previous
         };
-        assert!((0.0..=22.).contains(&step), "unexpected step {step}");
+        // The outer edge starts at 14 pt/16 ms, rises to 64 over 1.2 s
+        // and accounts for at most 24 ms per callback. The original 22 pt
+        // bound describes only a fresh hold. Bound the actual interval
+        // between calls, including scheduler delays and one point of pixel
+        // rounding. At ordinary frame rates this is stricter than 22 pt.
+        let held = observed.duration_since(edge_start).as_secs_f32();
+        let interval = observed.duration_since(previous_tick).as_secs_f32();
+        let t = (held / 1.2).min(1.);
+        let peak = 14. + 50. * t * t * (3. - 2. * t);
+        let limit = peak * (interval.clamp(0.001, 0.024) / 0.016) + 1.;
+        assert!(
+            (0.0..=limit).contains(&step),
+            "{step} pt exceeds {limit} after {held} s, interval {interval} s"
+        );
+        previous_tick = tick;
         changes += usize::from(step > 0.);
         previous = offset;
         if app.pdf().sidebar_drop_gap() != Some(first) && changes >= 3 {

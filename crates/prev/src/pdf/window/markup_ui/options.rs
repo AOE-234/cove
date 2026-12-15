@@ -724,7 +724,13 @@ pub(in crate::pdf::window) fn popover<'a>(
                         tip,
                     )
                 });
-                let well = container(Row::with_children(sizes).spacing(2))
+                let well = container(bar::pill::track(
+                    Row::with_children(sizes).spacing(2),
+                    3,
+                    [CircleSize::Small, CircleSize::Medium, CircleSize::Large]
+                        .iter()
+                        .position(|&size| size == tools.eraser_size),
+                ))
                     .width(Fill)
                     .padding(2)
                     .style(|theme| {

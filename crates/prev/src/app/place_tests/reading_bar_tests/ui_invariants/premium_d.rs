@@ -107,10 +107,10 @@ fn ui_invariant_bookmarks_sidebar_keeps_delete_all_in_bookmark_actions() {
     );
 }
 
-/// D3: dark-mode tooltips are drawn in the theme's warm inverse (its title
-/// ink as the card, its surface as the text), not the library's cool slate,
-/// at 4.5:1 or better in every theme; light mode keeps its own inverse.
-/// The drawn card has that colour.
+/// D3, revised by wish 278: tooltips are a raised card in the theme's own
+/// colours (the palest warm cream in light mode, the menus' raised tone
+/// in dark), never the inverted slate, at 4.5:1 or better in every theme. The
+/// drawn card has that colour.
 #[test]
 fn ui_invariant_dark_tooltips_use_the_warm_inverse() {
     use ui::scheme::contrast_ratio;
@@ -130,16 +130,19 @@ fn ui_invariant_dark_tooltips_use_the_warm_inverse() {
             let ratio = contrast_ratio(fill, ink);
             eprintln!("D3 tooltip {name} dark {dark}: {ratio:.2}:1");
             assert!(ratio >= 4.5, "{name} dark {dark}: {ratio:.2}:1");
-            if dark {
-                assert_eq!((fill, ink), (scheme.on_surface, scheme.surface), "{name}");
+            // Wish 278: never the inverted dark card with white text in
+            // light mode (in dark mode the raised tone of the plain System
+            // greys happens to be that slate's colour, and is meant).
+            if !dark {
                 assert_ne!(fill, scheme.inverse_surface, "{name}: not the slate");
-            } else {
-                assert_eq!(
-                    (fill, ink),
-                    (scheme.inverse_surface, scheme.inverse_on_surface),
-                    "{name}: light keeps its inverse"
-                );
             }
+            assert_eq!(ink, scheme.on_surface, "{name} dark {dark}: the title ink");
+            if dark {
+                assert_eq!(fill, scheme.menu, "{name}: the menus' raised tone");
+            } else {
+                assert_eq!(fill, scheme.surface_container_low, "{name}: the palest warm cream");
+            }
+            assert!(style.border.width >= 1.0, "{name} dark {dark}: outlined");
         }
     }
     let dark = cove(true);
@@ -163,7 +166,7 @@ fn ui_invariant_dark_tooltips_use_the_warm_inverse() {
         &dark,
         true,
     );
-    let card = ui::Scheme::of(&dark).on_surface.into_rgba8();
+    let card = ui::style::tooltip_colors(&ui::Scheme::of(&dark)).0.into_rgba8();
     let found = shot.pixels().filter(|p| (0..3).all(|c| p.0[c].abs_diff(card[c]) <= 2)).count();
     assert!(found > 400, "the warm card is drawn ({found} pixels)");
 }
@@ -194,7 +197,8 @@ fn ui_invariant_markdown_contents_tint_clears_the_widened_bar() {
     let edge = 222.;
     for dark in [false, true] {
         let theme = cove(dark);
-        let tint = ui::Scheme::of(&theme).secondary_container.into_rgba8();
+        // Wish 272: the chosen file's beige on Start.
+        let tint = ui::Scheme::of(&theme).tool_sel.into_rgba8();
         let near = |a: [u8; 3], b: [u8; 4]| (0..3).all(|c| a[c].abs_diff(b[c]) <= 3);
         // The selected row: the tinted band down the list at x = 100.
         app.pointer = mouse::Cursor::Unavailable;

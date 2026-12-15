@@ -61,19 +61,14 @@ impl ImageWindow {
     /// from the one shown. `None` where the engine does not take part:
     /// other systems, formats other than phone photos, or a thumbnail it
     /// already failed to make.
-    pub(super) fn start_early(
-        &mut self,
-        index: usize,
-        only_thumbnail: bool,
-    ) -> Option<Task<Message>> {
-        debug_assert!(only_thumbnail);
+    pub(super) fn start_thumbnail(&mut self, index: usize) -> Option<Task<Message>> {
         let item = self.items.get_mut(index)?;
         if !in_play(item.source) || item.early_tried {
             return None;
         }
         item.early_tried = true;
-        item.state = ItemState::Loading;
         let load = super::next_load();
+        self.thumbnail_loading.insert(index, load);
         item.load = load;
         item.early = None;
         let path = item.path.clone();
@@ -185,21 +180,29 @@ impl ImageWindow {
         only_thumbnail: bool,
         image: Option<EarlyImage>,
     ) -> Task<Message> {
+        if only_thumbnail {
+            if self.thumbnail_loading.get(&index) != Some(&load) {
+                return Task::none();
+            }
+            self.thumbnail_loading.remove(&index);
+            if let Some(item) = self.items.get_mut(index)
+                && item.load == load
+                && matches!(item.state, ItemState::Waiting)
+                && item.thumbnail.is_none()
+                && let Some(image) = image
+            {
+                item.thumbnail = Some(image.thumbnail);
+                item.thumbnail_early = true;
+                item.size = Some(image.size);
+            }
+            // Refill even if the reader selected or reloaded this photo.
+            return self.load_next();
+        }
         let Some(item) = self.items.get_mut(index) else {
             return Task::none();
         };
-        if item.load != load {
+        if item.load != load || !matches!(item.state, ItemState::Loading) {
             return Task::none();
-        }
-        // Only while the photo is still loading: once prev's own decode has
-        // answered, or failed, the engine's late copy is not wanted, and a
-        // file prev could not open gets no thumbnail from it.
-        if !matches!(item.state, ItemState::Loading) {
-            return if only_thumbnail {
-                self.load_next()
-            } else {
-                Task::none()
-            };
         }
         if let Some(image) = &image
             && item.thumbnail.is_none()
@@ -207,11 +210,6 @@ impl ImageWindow {
             item.thumbnail = Some(image.thumbnail.clone());
             item.thumbnail_early = true;
             item.size = Some(image.size);
-        }
-        if only_thumbnail {
-            // Failed, the next look at it decodes it whole, as before.
-            item.state = ItemState::Waiting;
-            return self.load_next();
         }
         if let Some(handle) = image.and_then(|image| image.copy) {
             item.early = Some(Early { handle });
@@ -277,9 +275,9 @@ fn make(
             size.0.max(size.1) / level_for(size, screen)
         }
     })?;
-    let thumbnail = super::thumbnail_of(&copy.frame);
+    let (handle, thumbnail) = super::photo_handles(copy.frame);
     Some(EarlyImage {
-        copy: (!only_thumbnail).then(|| super::frame_handle(&copy.frame)),
+        copy: (!only_thumbnail).then_some(handle),
         thumbnail,
         size: copy.size,
     })
@@ -363,6 +361,129 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_extreme_svg_keeps_the_overview_at_its_far_edge_without_retrying() {
+        let dir = tempfile::tempdir().unwrap();
+        for (w, h) in [(2_147_483_648u32, 512u32), (512, 2_147_483_648)] {
+            let path = dir.path().join("poster.svg");
+            std::fs::write(&path, format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><rect width="100%" height="100%" fill="red"/></svg>"#
+            )).unwrap();
+            let (mut window, task) = ImageWindow::open(vec![(path, Source::Svg)]);
+            run(&mut window, task);
+            let task = window.update(Message::ActualSize);
+            run(&mut window, task);
+            // This headless driver drops GPU requests. Cancel the initial
+            // tile still waiting for one so the new viewport can render.
+            window.shown_mut(0).unwrap().discard_svg_tile(0);
+            let task = window.update(Message::Canvas(CanvasEvent::ViewChanged {
+                x: (w - 512) as f32,
+                y: (h - 512) as f32,
+                width: 512.,
+                height: 512.,
+            }));
+            use iced::futures::{StreamExt, executor::block_on};
+            let mut replies = iced_runtime::task::into_stream(task).unwrap();
+            let mut failed = 0;
+            while let Some(action) = block_on(replies.next()) {
+                if let iced_runtime::Action::Output(message @ Message::SvgTileRendered(..)) = action
+                {
+                    assert!(matches!(&message, Message::SvgTileRendered(
+                        _, _, false, _, _, (x, y), (tw, th), Err(error))
+                        if i64::from(*x) + i64::from(*tw) >= i64::from(w)-1
+                            && i64::from(*y) + i64::from(*th) >= i64::from(h)-1
+                            && error.contains("Zoom out")));
+                    assert_eq!(window.update(message).units(), 0, "failed tile retried");
+                    failed += 1;
+                }
+            }
+            assert_eq!(failed, 1);
+            assert!(window.notices().iter().any(|s| s.contains("Zoom out")));
+            assert!(window.display_handle().is_some());
+            assert!(!window.shown().unwrap().svg_tile_pending[0]);
+        }
+    }
+
+    #[test]
+    fn failed_svg_upload_waits_for_a_new_viewport_before_retrying() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("drawing.svg");
+        std::fs::write(&path, br#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="48"><rect width="64" height="48"/></svg>"#).unwrap();
+        let (mut window, task) = ImageWindow::open(vec![(path, Source::Svg)]);
+        let messages = run(&mut window, task);
+        let (index, load, req, scale) = messages
+            .iter()
+            .find_map(|m| match m {
+                Message::SvgRendered(i, load, req, scale, Some(_)) => {
+                    Some((*i, *load, *req, *scale))
+                }
+                _ => None,
+            })
+            .expect("the first render was offered to the GPU");
+        let retry = window.update(Message::SvgAllocated(index, load, req, scale, None));
+        assert_eq!(retry.units(), 0, "the same request must not spin");
+        assert!(window.shown().unwrap().render_pending.is_none());
+        assert!(
+            window.display_handle().is_some(),
+            "thumbnail stays available"
+        );
+        let zoomed = window.update(Message::ZoomIn);
+        assert!(run(&mut window, zoomed).iter().any(|m| matches!(m,
+            Message::SvgRendered(_,_,next,_,Some(_)) if *next != req)));
+    }
+
+    /// Retain one probe of each *actual* backing store. shown_image makes
+    /// a copy for automation, so checking that copy would miss leaks.
+    #[test]
+    fn closing_after_switching_releases_decoded_frames_and_thumbnails() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut files = Vec::new();
+        for (ext, format) in [
+            ("jpg", ImageFormat::Jpeg),
+            ("png", ImageFormat::Png),
+            ("tiff", ImageFormat::Tiff),
+            ("heic", ImageFormat::Heif),
+        ] {
+            let path = dir.path().join(format!("photo.{ext}"));
+            if format == ImageFormat::Heif {
+                std::fs::write(&path, include_bytes!("../../app/corpus_tests/coral.heic")).unwrap();
+            } else {
+                photo(&path, 64, 48, 100);
+            }
+            files.push((path, Source::Raster(format)));
+        }
+        let svg = dir.path().join("photo.svg");
+        std::fs::write(&svg, br#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="48"><rect width="64" height="48"/></svg>"#).unwrap();
+        files.push((svg, Source::Svg));
+        for cycle in 0..4 {
+            let (mut window, task) = ImageWindow::open(files.clone());
+            run(&mut window, task);
+            let mut payloads = Vec::new();
+            for (index, (_, source)) in files.iter().enumerate() {
+                let task = window.select(index);
+                run(&mut window, task);
+                let image = &window.shown().expect("full image decoded").image;
+                assert_eq!((image.width, image.height), (64, 48));
+                if matches!(source, Source::Raster(_)) {
+                    let pixels = image.full.as_ref().unwrap();
+                    assert_eq!(pixels.len(), 64 * 48 * 4);
+                    payloads.push(pixels.clone());
+                }
+                let Handle::Rgba { pixels, .. } = &image.thumbnail else {
+                    panic!("no thumbnail for item {index}");
+                };
+                assert!(!pixels.is_empty());
+                payloads.push(pixels.clone());
+                assert!(!pixels.is_unique());
+            }
+            assert_eq!(payloads.len(), 9);
+            drop(window);
+            for (index, pixels) in payloads.iter().enumerate() {
+                assert!(pixels.is_unique(), "cycle {cycle} kept pixel buffer {index}");
+            }
+        }
+    }
+
     /// The photo shown decodes in full as before; photos further away get
     /// their thumbnails from the photo engine without a full decode.
     #[test]
@@ -387,6 +508,82 @@ mod tests {
             assert!(item.thumbnail.is_some() && item.early_tried && item.thumbnail_early);
             assert_eq!(item.size, Some((2400, 1600)));
         }
+    }
+
+    #[test]
+    fn a_full_thumbnail_queue_never_owns_the_selected_photo() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("small.jpg");
+        photo(&path, 80, 60, 123);
+        let source = Source::Raster(ImageFormat::Jpeg);
+        let (mut window, first) = ImageWindow::open(vec![(path.clone(), source)]);
+        run(&mut window, first);
+        // Place the loaded picture in the middle of a reordered strip.
+        // Keep the fitted jobs out of this test of thumbnail order.
+        for index in 1..=16 {
+            let mut item = super::super::Item::new(path.clone(), source);
+            item.fitted_failed = Some((
+                item.load,
+                prev_store::atomic::FileIdentity::of_path(&path).ok(),
+            ));
+            if index == 8 || index == 9 {
+                item.state = ItemState::Failed("unavailable".into());
+            }
+            window.items.push(item);
+        }
+        window.order = (1..=8).chain([0]).chain(9..=16).collect();
+        window.travel_dir = -1;
+        let pending = window.load_next();
+        let mut jobs: Vec<_> = window
+            .thumbnail_loading
+            .iter()
+            .map(|(&i, &id)| (id, i))
+            .collect();
+        jobs.sort_unstable();
+        assert_eq!(
+            jobs.iter().map(|&(_, i)| i).collect::<Vec<_>>(),
+            [7, 10, 6, 11, 5, 12]
+        );
+        assert!(
+            jobs.iter()
+                .all(|&(_, i)| matches!(window.items[i].state, ItemState::Waiting))
+        );
+        let (old, index) = jobs[0];
+        let selected = window.select(index);
+        let fresh = window.items[index].load;
+        assert_ne!(fresh, old);
+        assert!(window.is_current_load(index, fresh));
+        let stale = super::EarlyImage {
+            copy: None,
+            thumbnail: Handle::from_rgba(1, 1, vec![0; 4]),
+            size: (1, 1),
+        };
+        let _ = window.early_arrived(index, old, true, Some(stale.clone()));
+        assert!(window.is_current_load(index, fresh));
+        assert!(!window.has_thumbnail(index));
+        run(&mut window, selected);
+        run(&mut window, pending);
+        let _ = window.early_arrived(index, old, true, Some(stale));
+        assert!(matches!(window.items[index].state, ItemState::Loaded(_)));
+        assert_eq!(window.items[index].size, Some((80, 60)));
+        assert!(window.thumbnail_loading.is_empty());
+    }
+
+    #[test]
+    fn thumbnail_sized_imageio_pixels_are_shared() {
+        let frame = prev_image::decode::Frame {
+            width: 480,
+            height: 2,
+            pixels: vec![12; 480 * 2 * 4],
+            delay: std::time::Duration::ZERO,
+        };
+        let address = frame.pixels.as_ptr();
+        let (handle, thumbnail) = super::super::photo_handles(frame);
+        assert_eq!(handle.id(), thumbnail.id());
+        let Handle::Rgba { pixels, .. } = thumbnail else {
+            panic!("missing pixels")
+        };
+        assert_eq!(pixels.as_ptr(), address);
     }
 
     /// Review point 1: Once prev's decode arrives, the reduced view on screen is made
@@ -690,34 +887,44 @@ mod tests {
 
     /// The review's other sequence: Rotate pressed while the photo engine's
     /// copy shows, then another file moved over the photo before its decode
-    /// arrives. Nothing was kept to do, so nothing writes over that file.
+    /// arrives. A queued turn must never write over the replacement.
     #[test]
     fn rotate_while_the_early_copy_shows_never_writes_over_a_replaced_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("submission.jpg");
-        photo(&path, 2400, 1600, 31);
-        let (mut window, decoded) = opened_early(&path);
-        let _ = window.shortcut(Action::RotateRight).unwrap();
-        let other = dir.path().join("different.jpg");
-        photo(&other, 64, 32, 211);
-        std::fs::rename(&other, &path).unwrap();
-        let replacement = std::fs::read(&path).unwrap();
-        let task = window.update(decoded);
-        let replies = run(&mut window, task);
-        assert!(!saved(&replies));
-        assert_eq!(std::fs::read(&path).unwrap(), replacement);
-        assert_eq!(output_size(&window), None, "nothing turned");
+        for replace_first in [false, true] {
+            photo(&path, 2400, 1600, 31);
+            let (mut window, decoded) = opened_early(&path);
+            let replace = || {
+                let other = dir.path().join("different.jpg");
+                photo(&other, 64, 32, 211);
+                std::fs::rename(&other, &path).unwrap();
+            };
+            if replace_first {
+                replace();
+            }
+            let _ = window.shortcut(Action::RotateRight).unwrap();
+            if !replace_first {
+                replace();
+            }
+            let replacement = std::fs::read(&path).unwrap();
+            let task = window.update(decoded);
+            let replies = run(&mut window, task);
+            assert!(!saved(&replies));
+            assert_eq!(std::fs::read(&path).unwrap(), replacement);
+            assert_eq!(output_size(&window), None, "nothing turned");
+            assert!(window.can_live_reload_current(), "allow the replacement to load");
+        }
     }
 
-    /// While only the photo engine's copy shows, Rotate, both flips,
-    /// Markup, Paste into a new Markup and a drop onto a new Markup do
-    /// nothing, from the toolbar and from the menu and keys alike, and
-    /// nothing is kept for later; once the photo's own decode is in, they
-    /// work as usual.
+    /// The preview itself is never edited. Only rotation and flipping can
+    /// wait for the real pixels. Markup, paste and drops must still wait
+    /// for the user to try again after decoding.
     #[test]
-    fn edits_on_the_early_copy_do_nothing_by_any_route() {
+    fn only_turns_and_flips_wait_for_the_full_photo() {
         let dir = tempfile::tempdir().unwrap();
-        let files = photos(dir.path(), 2);
+        let files = photos(dir.path(), 1);
+        photo(&files[0].0, 240, 160, 31);
         let (mut window, task) = small_screen(files.clone());
         run(&mut window, task);
         let (load, image) = early_only(&mut window, &files[0].0);
@@ -744,6 +951,8 @@ mod tests {
         for action in [
             Action::RotateLeft,
             Action::RotateRight,
+            Action::FlipHorizontal,
+            Action::FlipVertical,
             Action::ShowMarkup,
             Action::Paste,
         ] {
@@ -761,27 +970,37 @@ mod tests {
         );
         assert!(refused.is_empty());
         assert!(untouched(&window), "a drop");
-        // The decode arrives: nothing was kept to do.
+        assert_eq!(window.save_state(), crate::saving::SaveState::Saving);
+        assert!(!window.share_status().permits(true), "the original lacks these edits");
         let _ = window.update(Message::Loaded(0, load, Ok(image)));
-        assert!(matches!(window.items[0].state, ItemState::Loaded(_)));
-        assert!(untouched(&window), "nothing done once decoded");
-        // Now they work.
+        let item = &window.items[0];
+        assert!(!item.markup_starting && item.markup.is_none() && item.on_open.is_none());
+        let editor = window.shown().unwrap().editor.as_ref().unwrap();
+        use prev_image::edit::Operation;
+        let sequence = [
+            Operation::Rotate(3),
+            Operation::Rotate(1),
+            Operation::FlipHorizontal,
+            Operation::FlipVertical,
+        ];
+        assert_eq!(editor.stack.operations(), sequence.repeat(2));
+        // Markup and ordinary edits work after decoding.
+        let (mut window, task) = small_screen(files.clone());
+        run(&mut window, task);
         let _ = window.update(Message::ToggleMarkup);
         assert!(window.items[0].markup_starting, "Markup on its way");
         let mut window = small_screen(files.clone()).0;
         let (load, image) = early_only(&mut window, &files[0].0);
         let _ = window.update(Message::Loaded(0, load, Ok(image)));
         let _ = window.update(Message::Edit(Edit::RotateLeft));
-        assert_eq!(output_size(&window), Some((1600, 2400)));
+        assert_eq!(output_size(&window), Some((160, 240)));
         let _ = window.shortcut(Action::RotateRight);
-        assert_eq!(output_size(&window), Some((2400, 1600)));
+        assert_eq!(output_size(&window), Some((240, 160)));
     }
 
-    /// While only the early preview is active, the window reports preparing,
-    /// edit controls are disabled in the toolbar, and the "Preparing…" cue
-    /// appears; once full decode loads, the cue disappears and edits unlock.
+    /// Rotate accepts a press during preparation. Markup still needs a decode.
     #[test]
-    fn early_preview_shows_preparing_cue_and_disables_edit_controls_until_loaded() {
+    fn early_preview_shows_preparing_and_accepts_rotate_but_not_markup() {
         use iced::advanced::widget::Operation;
         use iced::advanced::{clipboard, renderer::Headless};
         use iced::{Event, Rectangle, Size, mouse};
@@ -861,18 +1080,11 @@ mod tests {
             "expected preparing cue while early preview is active"
         );
         let early_clicks = click_all_toolbar_points(&window);
-        assert!(
-            !early_clicks.iter().any(|message| matches!(
-                message,
-                Message::Edit(
-                    Edit::RotateLeft
-                        | Edit::RotateRight
-                        | Edit::FlipHorizontal
-                        | Edit::FlipVertical
-                ) | Message::ToggleMarkup
-            )),
-            "edit and markup buttons must be disabled while preparing: {early_clicks:?}"
-        );
+        assert!(early_clicks.iter().any(|message| matches!(
+            message,
+            Message::Edit(Edit::RotateLeft)
+        )));
+        assert!(!early_clicks.iter().any(|message| matches!(message, Message::ToggleMarkup)));
 
         let _ = window.update(decoded);
         assert!(!window.is_early_preview());

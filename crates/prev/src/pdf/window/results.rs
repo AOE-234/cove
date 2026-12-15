@@ -357,10 +357,7 @@ impl PdfWindow {
                     let mut style = bar::menu_row_style(t, status, false);
                     style.text_color = bar::title(t);
                     if current {
-                        style.background = Some(bar::selection_fill(t).into());
-                        style.border = iced::border::rounded(8)
-                            .width(1.)
-                            .color(bar::active_ink(t).scale_alpha(0.5));
+                        (style.background, style.border) = bar::picked_row(t);
                     }
                     style
                 })

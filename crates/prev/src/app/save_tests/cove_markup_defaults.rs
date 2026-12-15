@@ -80,7 +80,7 @@ fn write_text(driver: &mut Driver, id: window::Id, words: &str) {
 
 #[test]
 fn markup_defaults_round_trip_through_the_same_tools() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let path = dir.path().join("grades.pdf");
     let data = fixture::assemble_pdf(&[
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),

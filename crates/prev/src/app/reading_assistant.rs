@@ -136,7 +136,7 @@ mod tests {
     }
     #[test]
     fn app_choice_rejects_a_document_or_an_empty_bundle() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = crate::app::test_folder();
         let fake = tmp.path().join("notes.app");
         std::fs::create_dir(&fake).unwrap();
         assert!(!application(&fake));
@@ -150,7 +150,7 @@ mod preference_tests {
     use super::*;
     #[test]
     fn changing_the_preference_only_remembers_the_application() {
-        let scratch = tempfile::tempdir().unwrap();
+        let scratch = crate::app::test_folder();
         let prefs = scratch.path().join("prefs.toml");
         let mut app = Prev::with_settings(Settings::default(), Some(prefs.clone()), None, None);
         let id = window::Id::unique();

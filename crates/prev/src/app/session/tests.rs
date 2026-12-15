@@ -317,7 +317,7 @@ fn closing_a_whole_window_restores_its_group_and_reopening_a_duplicate_focuses_i
 
 #[test]
 fn markdown_and_a_filmstrip_restore_their_individual_views_and_selected_picture() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let root = dir.path().canonicalize().unwrap();
     let md = root.join("reader.md");
     let png = root.join("red.png");
@@ -514,7 +514,7 @@ fn closing_the_last_document_is_final_and_the_preference_stays_on() {
 
 #[test]
 fn damaged_preference_fails_closed_and_a_failed_change_cannot_claim_success() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let mut d = Driver::new();
     let store = enable(&mut d, dir.path());
     fs::write(&store, "version = 1\nenabled = true\nwindows = [").unwrap();
@@ -554,7 +554,7 @@ fn rapid_second_quit_keeps_sleeping_tabs_without_starting_their_viewers() {
 
 #[test]
 fn quitting_before_the_filmstrip_has_decoded_preserves_only_the_requested_pictures() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let root = dir.path().canonicalize().unwrap();
     let mut d = Driver::new();
     let store = enable(&mut d, dir.path());

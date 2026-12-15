@@ -5,8 +5,8 @@ use prev::preview_helper::{Identity, Snapshot};
 use sha2::{Digest, Sha256};
 
 fn fixture(name: &str) -> (tempfile::TempDir, Prev, start::preview::Key, Snapshot) {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().canonicalize().unwrap().join(name);
+    let dir = crate::app::test_folder();
+    let path = dir.path().join(name);
     if name.ends_with(".pdf") {
         let bitmap = prev_pdf::engine::Bitmap {
             width: 4,
@@ -431,8 +431,8 @@ fn reopened_nonzero_page_resolves_first_draw_without_false_toast() {
     objects.extend((3..13).map(|_| {
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] >>".to_vec()
     }));
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().canonicalize().unwrap().join("study-guide.pdf");
+    let dir = crate::app::test_folder();
+    let path = dir.path().join("study-guide.pdf");
     std::fs::write(&path, crate::app::save_tests::fixture::assemble_pdf(&objects)).unwrap();
     let (mut p, k) = listing(&path);
     let s = Snapshot {
@@ -654,7 +654,7 @@ fn s2_requires_the_pictured_identity_and_digest_independently() {
 fn the_stale_message_leaves_every_row_where_it_was() {
     use iced::advanced::renderer::Headless;
     use iced_runtime::user_interface::{Cache, UserInterface};
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let root = dir.path().canonicalize().unwrap();
     let mut renderer = block_on(iced::Renderer::new(
         ui::font::TEXT,
@@ -761,7 +761,7 @@ fn a_press_never_opens_the_file_that_moved_under_the_pointer() {
         Some("tiny-skia"),
     ))
     .unwrap();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let root = dir.path().canonicalize().unwrap();
     let mut files = Vec::new();
     for name in ["A.pdf", "B.pdf", "C.pdf", "D.pdf"] {

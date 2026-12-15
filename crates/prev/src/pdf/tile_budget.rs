@@ -102,7 +102,7 @@ pub fn total() -> usize {
 
 /// The memory installed, as `sysctl hw.memsize` reports it.
 #[cfg(target_os = "macos")]
-#[allow(unsafe_code)]
+#[expect(unsafe_code, reason = "Read installed memory from the macOS sysctl interface")]
 fn memory_installed() -> Option<usize> {
     use std::ffi::{c_char, c_int, c_void};
     unsafe extern "C" {

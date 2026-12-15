@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Instant;
 
 use iced::Task;
 use prev_pdf::engine::Bitmap;
@@ -105,9 +106,15 @@ impl Fade {
         self.from + (self.to - self.from) * eased
     }
 
-    /// The opacity now.
+    /// The opacity now, and less of it where what is drawn steps aside for
+    /// a split spot ([`crate::ui::aside`]).
     pub fn now(&self) -> f32 {
-        self.at(std::time::Instant::now())
+        self.at(std::time::Instant::now()) * crate::ui::aside::share()
+    }
+
+    /// Whether it fades out.
+    pub fn going(&self) -> bool {
+        self.to <= 0.0
     }
 
     /// When it is done.
@@ -125,6 +132,50 @@ pub struct CardLook {
     pub lit: bool,
     pub fill: f32,
     pub fade: Fade,
+}
+
+/// What a drop card is painted with: its fill and its thin edge, its fill
+/// once lit, and the soft shadow under it. The split spots at the edges are
+/// the same cards (wish 273), with a little more of the accent once chosen,
+/// as each fills half the window.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CardPaint {
+    pub fill: iced::Color,
+    pub lit: iced::Color,
+    pub chosen_spot: iced::Color,
+    pub edge: iced::Color,
+    pub shadow: iced::Shadow,
+}
+
+pub(crate) fn card_paint(theme: &iced::Theme) -> CardPaint {
+    use iced::Color;
+    let dark = crate::ui::Scheme::of(theme).dark;
+    let (fill, lit, chosen_spot, edge) = if dark {
+        (
+            Color::from_rgb8(0x2B, 0x2D, 0x31),
+            Color::from_rgb8(0x35, 0x29, 0x27),
+            Color::from_rgb8(0x3E, 0x2F, 0x2B),
+            Color::from_rgb8(0x45, 0x48, 0x52),
+        )
+    } else {
+        (
+            Color::WHITE,
+            Color::from_rgb8(0xFD, 0xF3, 0xF0),
+            Color::from_rgb8(0xFD, 0xF3, 0xF0),
+            Color::from_rgb8(0xD8, 0xDC, 0xE2),
+        )
+    };
+    CardPaint {
+        fill,
+        lit,
+        chosen_spot,
+        edge,
+        shadow: iced::Shadow {
+            color: Color::BLACK.scale_alpha(if dark { 0.35 } else { 0.12 }),
+            offset: iced::Vector::new(0.0, 4.0),
+            blur_radius: 16.0,
+        },
+    }
 }
 
 /// How much of the accent shows in a card resting `fill` of the way to lit:
@@ -153,7 +204,7 @@ struct Redraws<'a, M> {
     until: std::time::Instant,
 }
 
-pub fn redraws<'a, M: 'a>(
+fn redraws<'a, M: 'a>(
     content: impl Into<iced::Element<'a, M>>,
     until: std::time::Instant,
 ) -> iced::Element<'a, M> {
@@ -277,8 +328,15 @@ pub const PAGES_REVEAL_WIDTH: f32 = 56.0;
 /// page list smoothly while dragging a file over it.
 const THUMB_DRAG_SCROLL_ZONE: f32 = 56.0;
 const THUMB_DRAG_SCROLL_MIN_STEP: f32 = 2.5;
-const THUMB_DRAG_SCROLL_MAX_STEP: f32 = 14.0;
+const THUMB_DRAG_SCROLL_INITIAL_STEP: f32 = 14.0;
+const THUMB_DRAG_SCROLL_MAX_STEP: f32 = 64.0;
+const THUMB_DRAG_RAMP_SECONDS: f32 = 1.2;
 const THUMB_DRAG_STEP_SECONDS: f32 = 0.016;
+
+pub(super) struct EdgeHold {
+    start: Instant,
+    last: Instant,
+}
 
 const DROP_FOOTER_GAP: f32 = 14.0;
 const DROP_FOOTER_HEIGHT: f32 = 30.0;
@@ -314,7 +372,7 @@ pub(super) fn fitting_line(choices: &[String], size: f32, font: iced::Font, room
 }
 
 /// How wide `line` is on one line at `size` in `font`.
-pub(super) fn line_width(line: &str, size: f32, font: iced::Font) -> f32 {
+pub(crate) fn line_width(line: &str, size: f32, font: iced::Font) -> f32 {
     use iced::advanced::graphics::text::Paragraph;
     use iced::advanced::text::{self, Paragraph as _};
     Paragraph::with_text(text::Text {
@@ -539,26 +597,11 @@ impl DropCard {
         let card = if stacked { card } else { card.center_x(card_w) };
         let share = accent_share(look);
         card.style(move |theme| {
-            let dark = ui::Scheme::of(theme).dark;
+            let paint = card_paint(theme);
             let accent = bar::accent(theme);
             let alpha = fade.now();
-            let lit_bg = if dark {
-                iced::Color::from_rgb8(0x35, 0x29, 0x27)
-            } else {
-                iced::Color::from_rgb8(0xFD, 0xF3, 0xF0)
-            };
-            let idle_bg = if dark {
-                iced::Color::from_rgb8(0x2B, 0x2D, 0x31)
-            } else {
-                iced::Color::WHITE
-            };
-            let idle_border = if dark {
-                iced::Color::from_rgb8(0x45, 0x48, 0x52)
-            } else {
-                iced::Color::from_rgb8(0xD8, 0xDC, 0xE2)
-            };
-            let bg = mix(idle_bg, lit_bg, share);
-            let border_color = mix(idle_border, accent, share);
+            let bg = mix(paint.fill, paint.lit, share);
+            let border_color = mix(paint.edge, accent, share);
             container::Style {
                 background: Some(bg.scale_alpha(alpha).into()),
                 text_color: Some(
@@ -568,14 +611,8 @@ impl DropCard {
                     .width(1.0 + 1.5 * share)
                     .color(border_color.scale_alpha(alpha)),
                 shadow: iced::Shadow {
-                    color: iced::Color::from_rgba(
-                        0.0,
-                        0.0,
-                        0.0,
-                        if dark { 0.35 } else { 0.12 } * alpha,
-                    ),
-                    offset: iced::Vector::new(0.0, 4.0),
-                    blur_radius: 16.0,
+                    color: paint.shadow.color.scale_alpha(alpha),
+                    ..paint.shadow
                 },
                 snap: true,
             }
@@ -639,16 +676,21 @@ fn drop_hint_pill<'a, M: 'a>(hint: String, room: f32, fade: Fade) -> iced::Eleme
 
 /// `cards` with `hint` a set gap below them, centred on the translucent
 /// veil over the canvas. Wish 186: the veil fades as `fade` says, and the
-/// cards grow gently into place as they come up.
+/// cards grow gently into place as they come up. Wish 273: the cards and the
+/// hint step `aside` while a split spot fills half the canvas, but not the
+/// veil. `None` leaves them as they are.
 fn drop_veil<'a, M: 'a>(
     cards: iced::Element<'a, M>,
     hint: iced::Element<'a, M>,
     fade: Fade,
+    aside: Option<bool>,
 ) -> iced::Element<'a, M> {
     use crate::ui;
     use iced::widget::{column, container};
     use iced::{Center, Fill};
 
+    let cards = ui::aside::aside(cards, aside, 0.97);
+    let hint = ui::aside::aside(hint, aside, 1.0);
     let cards = column![cards, hint]
         .spacing(DROP_FOOTER_GAP)
         .align_x(Center);
@@ -684,8 +726,13 @@ pub const NEW_WINDOW_HINT: [&str; 2] = [
 /// window below its tab row): Open in New Window, as the cards a file or
 /// another window's tab brings up look (wishes 169, 172), its lines each on
 /// one line that fits at every window size. It is the one card, in the
-/// accent when the pointer is inside the card.
-pub fn new_window_overlay<'a, M: 'a>(area: iced::Size, lit: bool) -> iced::Element<'a, M> {
+/// accent when the pointer is inside the card, and steps `aside` while a
+/// split spot is chosen.
+pub fn new_window_overlay<'a, M: 'a>(
+    area: iced::Size,
+    lit: bool,
+    aside: bool,
+) -> iced::Element<'a, M> {
     use crate::ui::{self, Icon, reading as bar};
 
     let canvas = iced::Rectangle::new(iced::Point::ORIGIN, area);
@@ -719,6 +766,7 @@ pub fn new_window_overlay<'a, M: 'a>(area: iced::Size, lit: bool) -> iced::Eleme
         card.view(Icon::Add, "macwindow.badge.plus", title, line, look),
         drop_hint_pill(hint, room, look.fade),
         look.fade,
+        Some(aside),
     )
 }
 
@@ -755,8 +803,9 @@ pub fn join_overlay<'a, M: 'a>(
     area: iced::Size,
     tabs: usize,
     look: CardLook,
+    aside: Option<bool>,
 ) -> iced::Element<'a, M> {
-    join_card(area, tabs, look, false)
+    join_card(area, tabs, look, false, aside)
 }
 
 pub fn join_card<'a, M: 'a>(
@@ -764,6 +813,7 @@ pub fn join_card<'a, M: 'a>(
     tabs: usize,
     look: CardLook,
     finder: bool,
+    aside: Option<bool>,
 ) -> iced::Element<'a, M> {
     use crate::ui::{self, Icon, reading as bar};
     let canvas = iced::Rectangle::new(iced::Point::ORIGIN, area);
@@ -797,6 +847,7 @@ pub fn join_card<'a, M: 'a>(
         card.view(Icon::Add, "plus.rectangle.on.rectangle", title, line, look),
         drop_hint_pill(hint, room, look.fade),
         look.fade,
+        aside,
     )
 }
 
@@ -849,7 +900,7 @@ impl PdfWindow {
         self.thumb_drag_y = None;
         self.thumb_rows = None;
         self.thumb_scroll_target = None;
-        self.last_thumb_scroll_at = None;
+        self.thumb_scroll_hold = None;
     }
 
     /// The thumbnails viewport bounds, or an immediate estimate on the first
@@ -903,7 +954,7 @@ impl PdfWindow {
         at: Option<(f32, f32)>,
         info: crate::dnd::DragPayloadInfo,
     ) -> Task<Message> {
-        self.drag_over_file(at, info, None, self.modifiers.control(), None)
+        self.drag_over_file(at, info, None, crate::dnd::sidebar_shortcut(self.modifiers), None)
     }
 
     pub fn drag_over_file(
@@ -965,30 +1016,35 @@ impl PdfWindow {
         let previous = self.thumb_drag_y.replace(y);
         // Mouse events set the speed. The frame timer alone advances
         // it, so a moving pointer never scrolls faster than a still one.
-        let speed = self.thumb_drag_scroll_delta(y);
-        let old = previous.map_or(0., |pos| self.thumb_drag_scroll_delta(pos));
+        let speed = self.thumb_drag_scroll_delta(y, 0.);
+        let old = previous.map_or(0., |pos| self.thumb_drag_scroll_delta(pos, 0.));
         if speed == 0. {
             self.thumb_scroll_target = None;
-            self.last_thumb_scroll_at = None;
-        } else if self.last_thumb_scroll_at.is_none() || old * speed <= 0. {
+            self.thumb_scroll_hold = None;
+        } else if self.thumb_scroll_hold.is_none() || old * speed <= 0. {
             self.thumb_scroll_target = None;
-            self.last_thumb_scroll_at = None;
-            return self.auto_scroll_thumbnails_for_drag(y);
+            self.thumb_scroll_hold = None;
+            return self.auto_scroll_thumbnails_for_drag(y, Instant::now());
         }
         Task::none()
     }
 
     /// Velocity-proportional scroll step (in logical pt per 16 ms tick) when
     /// hovering inside the top or bottom edge band of the thumbnails list.
-    fn thumb_drag_scroll_delta(&self, y: f32) -> f32 {
+    fn thumb_drag_scroll_delta(&self, y: f32, held: f32) -> f32 {
         let bounds = self.effective_thumbnails_bounds();
         let zone = THUMB_DRAG_SCROLL_ZONE.min(bounds.height * 0.25).max(1.);
         let top_edge = bounds.y + zone;
         let bottom_edge = bounds.y + bounds.height - zone;
         let step = |depth: f32| {
             let t = depth.clamp(0.0, 1.0).powf(1.4);
+            // Ease in at the outer edge. Pulling back toward the middle
+            // restores fine control even after a long hold.
+            let u = (held / THUMB_DRAG_RAMP_SECONDS).clamp(0., 1.);
+            let ramp = u * u * (3. - 2. * u);
             THUMB_DRAG_SCROLL_MIN_STEP
-                + (THUMB_DRAG_SCROLL_MAX_STEP - THUMB_DRAG_SCROLL_MIN_STEP) * t
+                + (THUMB_DRAG_SCROLL_INITIAL_STEP - THUMB_DRAG_SCROLL_MIN_STEP) * t
+                + (THUMB_DRAG_SCROLL_MAX_STEP - THUMB_DRAG_SCROLL_INITIAL_STEP) * ramp * t * t
         };
         if y < top_edge {
             -step((top_edge - y) / zone)
@@ -1013,33 +1069,35 @@ impl PdfWindow {
         }) else {
             return false;
         };
-        let velocity = self.thumb_drag_scroll_delta(y);
+        let velocity = self.thumb_drag_scroll_delta(y, 0.);
         let base = self.thumb_scroll_target.unwrap_or(self.thumbnails_view.0);
         velocity < 0. && base > 0. || velocity > 0. && base < self.thumbnail_scroll_limit()
     }
 
     pub fn tick_thumb_drag_scroll(&mut self) -> Task<Message> {
         if let Some(y) = self.thumb_drag_y.filter(|_| self.wants_thumb_drag_scroll()) {
-            return self.auto_scroll_thumbnails_for_drag(y);
+            return self.auto_scroll_thumbnails_for_drag(y, Instant::now());
         }
         Task::none()
     }
 
     /// Integrate the elapsed time, bounding a late frame. Only an actual
     /// scroll report changes the offset used by the line and the release.
-    fn auto_scroll_thumbnails_for_drag(&mut self, y: f32) -> Task<Message> {
-        let now = std::time::Instant::now();
-        let elapsed = self
-            .last_thumb_scroll_at
-            .map_or(THUMB_DRAG_STEP_SECONDS, |at| {
-                now.saturating_duration_since(at)
+    fn auto_scroll_thumbnails_for_drag(&mut self, y: f32, now: Instant) -> Task<Message> {
+        let (start, elapsed) = match &self.thumb_scroll_hold {
+            Some(hold) => (
+                hold.start,
+                now.saturating_duration_since(hold.last)
                     .as_secs_f32()
-                    .clamp(0.001, 0.024)
-            });
-        let delta = self.thumb_drag_scroll_delta(y) * (elapsed / THUMB_DRAG_STEP_SECONDS);
+                    .clamp(0.001, 0.024),
+            ),
+            None => (now, THUMB_DRAG_STEP_SECONDS),
+        };
+        self.thumb_scroll_hold = Some(EdgeHold { start, last: now });
+        let held = now.saturating_duration_since(start).as_secs_f32();
+        let delta = self.thumb_drag_scroll_delta(y, held) * (elapsed / THUMB_DRAG_STEP_SECONDS);
         let base = self.thumb_scroll_target.unwrap_or(self.thumbnails_view.0);
         let next = (base + delta).clamp(0., self.thumbnail_scroll_limit());
-        self.last_thumb_scroll_at = Some(now);
         if next == base {
             return Task::none();
         }
@@ -1083,7 +1141,7 @@ impl PdfWindow {
         if over_sidebar {
             return DropTarget::Cancel;
         }
-        let control_add = self.modifiers.control()
+        let control_add = crate::dnd::sidebar_shortcut(self.modifiers)
             && overlay_hover.is_some_and(|hover| hover.card == Some(CanvasDropCard::AddToThisPdf));
         if (to_panel || control_add) && self.is_over_pages(x, y) {
             return DropTarget::AddToThisPdf;
@@ -1097,6 +1155,48 @@ impl PdfWindow {
             };
         }
         DropTarget::Default
+    }
+
+    /// Wish 275: what letting go at `(x, y)` would do now, as
+    /// [`Self::take_drop_target`] would answer, without clearing anything:
+    /// so macOS shows the green plus only where a drop adds or opens.
+    pub fn drop_target_now(&self, x: f32, y: f32, to_panel: bool) -> DropTarget {
+        if self.image_mode || self.rename_in_progress() || !matches!(self.state, State::Ready(_)) {
+            return DropTarget::Default;
+        }
+        let over_sidebar = self.drops_on_pages(x, y);
+        if let Some(gap) = self.sidebar_drop_gap()
+            && over_sidebar
+            && self.thumbnail_gap(y) == Some(gap)
+        {
+            return DropTarget::PagesGap(gap);
+        }
+        if over_sidebar {
+            return DropTarget::Cancel;
+        }
+        let overlay_hover = self.canvas_drop_hover;
+        let control_add = crate::dnd::sidebar_shortcut(self.modifiers)
+            && overlay_hover.is_some_and(|hover| hover.card == Some(CanvasDropCard::AddToThisPdf));
+        if (to_panel || control_add) && self.is_over_pages(x, y) {
+            return DropTarget::AddToThisPdf;
+        }
+        if let Some(hover) = overlay_hover {
+            let point = iced::Point::new(x, y);
+            let open_card = self.open_card_rect(self.drop_cards.unwrap_or(WindowCards::BOTH));
+            let add_card = self.add_card_for(hover.page_count.is_some());
+            return match hover.card {
+                Some(CanvasDropCard::AddToThisPdf) if add_card.contains(point) => DropTarget::AddToThisPdf,
+                Some(CanvasDropCard::OpenInNewTab) if open_card.contains(point) => DropTarget::OpenInNewTab,
+                _ => DropTarget::Cancel,
+            };
+        }
+        DropTarget::Default
+    }
+
+    /// Wish 273: whether the cards step aside, as a split spot at the
+    /// canvas's edge is chosen and fills half of it.
+    pub fn set_drop_cards_aside(&self, aside: bool) {
+        self.drop_cards_aside.set(aside);
     }
 
     /// Whether the Two-Card Drop Overlay is currently showing over the canvas.
@@ -1114,7 +1214,7 @@ impl PdfWindow {
                 file_count,
                 is_single_image: false,
             },
-            self.modifiers.control(),
+            crate::dnd::sidebar_shortcut(self.modifiers),
             None,
         );
     }
@@ -1371,7 +1471,7 @@ impl PdfWindow {
     /// the PDF it writes. The drop's pages never go into this document's
     /// file; only its own committed typing is saved to it, by the usual
     /// autosave, as when switching tabs.
-    #[allow(clippy::type_complexity)]
+    #[expect(clippy::type_complexity, reason = "Return immediate UI work separately from the deferred PDF bytes")]
     pub fn export_document(
         &mut self,
     ) -> (
@@ -1570,7 +1670,14 @@ impl PdfWindow {
                 .align_y(Center)
                 .into()
         };
-        drop_veil(card_pair, drop_hint_pill(hint, hint_room, fade), fade)
+        // Going, they stay as they were, aside or not.
+        let aside = live.then(|| self.drop_cards_aside.get());
+        drop_veil(
+            card_pair,
+            drop_hint_pill(hint, hint_room, fade),
+            fade,
+            aside,
+        )
     }
 
     /// Which card the pointer of a Cove window's drag is on, if any: a

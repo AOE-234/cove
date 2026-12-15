@@ -2129,7 +2129,7 @@ impl PdfWindow {
             let card = crate::pdf::context_macos::area(
                 card,
                 self.modifiers,
-                Message::SidebarContext(super::ContextTarget::Note(page, id)),
+                super::ContextTarget::Note(page, id),
             );
             card
         };
@@ -2500,7 +2500,7 @@ impl PdfWindow {
         stack![
             base,
             iced::widget::opaque(
-                container(ui::enter::grow(card))
+                container(card)
                     .center(Fill)
                     .style(style::scrim)
             )

@@ -67,6 +67,10 @@ fn menu_rows(app: &mut App, first: &str, last: &str, width: f32) -> Rectangle {
 /// Every point of `area`, 4 points apart, shows a visible arrow: never the
 /// hidden pointer, never the page's text, crosshair or eraser pointer.
 fn assert_arrow_over(app: &mut App, area: Rectangle, scene: &str) {
+    assert!(
+        area.width > 0. && area.height > 0. && area.intersects(&Rectangle::with_size(app.size)),
+        "{scene}: no visible menu area to sample: {area:?}"
+    );
     let mut wrong = Vec::new();
     scan_pointers(app, |sample| {
         let mut y = area.y;
@@ -198,14 +202,15 @@ fn ui_invariant_pointer_stays_a_visible_arrow_over_markup_and_other_format_menus
     let more = menu_rows(&mut md, &prev::fl!("menu-start-screen"), &prev::fl!("menu-settings"), 196.);
     assert_arrow_over(&mut md, more, "Markdown, Laser on, More menu");
 
-    let mut photo = photo_app(1100.);
-    let photo_doc = photo.doc();
-    photo.deliver(vec![Message::Image(photo_doc, I::Laser(Laser::SetActive(true)))]);
-    photo.settle(vec![]);
-    photo.deliver(vec![Message::Image(photo_doc, I::ToggleOverflow)]);
-    photo.settle(vec![]);
-    let more = menu_rows(&mut photo, &prev::fl!("menu-start-screen"), &prev::fl!("menu-settings"), 196.);
-    assert_arrow_over(&mut photo, more, "Photo, Laser on, More menu");
+    for (name, mut photo) in [("Photo", photo_app(1100.)), ("SVG", svg_app(1100.))] {
+        let photo_doc = photo.doc();
+        photo.deliver(vec![Message::Image(photo_doc, I::Laser(Laser::SetActive(true)))]);
+        photo.settle(vec![]);
+        photo.deliver(vec![Message::Image(photo_doc, I::ToggleOverflow)]);
+        photo.settle(vec![]);
+        let more = menu_rows(&mut photo, &prev::fl!("menu-start-screen"), &prev::fl!("menu-settings"), 196.);
+        assert_arrow_over(&mut photo, more, &format!("{name}, Laser on, More menu"));
+    }
 }
 
 
@@ -304,6 +309,18 @@ fn assert_only_menus_take_the_pointer(
             && at.y >= surface.y - margin
             && at.y <= surface.y + surface.height + margin
     };
+    // A missing or clipped-away card must not silently shrink the scan.
+    assert!(!menus.is_empty(), "{scene}: no menus");
+    for card in menus {
+        assert!(
+            before.iter().any(|(at, _)| near(card, *at, -1.)),
+            "{scene}: no samples inside {card:?}"
+        );
+    }
+    assert!(
+        before.iter().any(|(at, _)| menus.iter().all(|m| !near(m, *at, 2.))),
+        "{scene}: no page samples outside the menus"
+    );
     let mut hidden_in_menu = Vec::new();
     let mut taken_from_page = Vec::new();
     scan_pointers(app, |sample| {

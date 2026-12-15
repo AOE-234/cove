@@ -58,6 +58,7 @@ const KEEP_AROUND: usize = 1;
 const FITTED_AHEAD: usize = 3;
 const FITTED_BEHIND: usize = 1;
 const MAX_CONCURRENT_FITTED: usize = 2;
+const MAX_THUMBNAILS: usize = 6;
 /// Animation frames kept on the GPU ahead of the one showing. iced draws
 /// nothing the first time it meets an image, so a frame shows only once it
 /// is uploaded; uploading every frame of a long animation would take too
@@ -376,6 +377,8 @@ struct Item {
     /// A restored entry is a label only until its own decode is verified.
     /// Leave it blocked on failure, even when a neighbor loaded successfully.
     awaiting_restore: bool,
+    /// A revert replaced the file. Wait for its new pixels before accepting edits.
+    reloading_after_revert: bool,
     /// Explicitly opened or visited by the user (unvisited folder siblings
     /// stay out of already-open lookups and session restore); cleared when
     /// the picture is moved to Trash.
@@ -506,7 +509,7 @@ pub enum Message {
         f32,
         (i32, i32),
         (u32, u32),
-        Option<Handle>,
+        Result<Handle, String>,
     ),
     SvgTileAllocated(
         usize,
@@ -782,9 +785,8 @@ pub struct ImageWindow {
     closing: bool,
     /// Pixel saves under way, with the exact operations handed to each writer.
     saves_running: Vec<(usize, u64, Vec<Operation>)>,
-    /// Bound filmstrip edits waiting for an unloaded target photo to finish
-    /// reloading its verified file before applying.
-    pending_filmstrip_edits: Vec<(usize, Edit, Option<editor::Revision>)>,
+    /// Edits bound to the photo and disk revision at the time of the press.
+    pending_edits: Vec<(usize, Edit, prev_store::atomic::FileIdentity)>,
     /// Metadata writes under way.
     metadata_running: usize,
     restoring: Option<(usize, u64)>,
@@ -813,6 +815,8 @@ pub struct ImageWindow {
     travel_dir: isize,
     /// Neighbor indices currently decoding a screen-fitted copy off-thread.
     fitted_loading: HashSet<usize>,
+    /// Thumbnail jobs do not occupy the full-image decoder's slot.
+    thumbnail_loading: HashMap<usize, u64>,
     /// Last sharp frame drawn, held briefly across a cold arrow step so the
     /// canvas never flashes blank while a skipped-to photo decodes.
     last_shown: Option<(Handle, (u32, u32))>,
@@ -896,8 +900,7 @@ fn decode_fitted_neighbor(
     if prev_image::apple::handles(format) {
         let bytes = Arc::new(bytes);
         let copy = prev_image::apple::copy(&bytes, |(w, h)| w.max(h).min(target_px))?;
-        let thumb = thumbnail_of(&copy.frame);
-        let handle = frame_handle(&copy.frame);
+        let (handle, thumb) = photo_handles(copy.frame);
         return Some(FittedPayload {
             handle,
             thumbnail: Some(thumb),
@@ -1031,6 +1034,16 @@ fn loaded_raster(decoded: prev_image::decode::Decoded) -> LoadedImage {
     }
 }
 
+/// Transfer ImageIO's pixels directly. A thumbnail-sized frame can serve
+/// both roles with the same handle and no second buffer.
+#[cfg(target_os = "macos")]
+fn photo_handles(frame: Frame) -> (Handle, Handle) {
+    let thumb = (frame.width.max(frame.height) > THUMBNAIL_SIZE).then(|| thumbnail_of(&frame));
+    let handle = rgba_handle(frame.width, frame.height, frame.pixels.into());
+    let thumb = thumb.unwrap_or_else(|| handle.clone());
+    (handle, thumb)
+}
+
 fn thumbnail_of(frame: &Frame) -> Handle {
     // Read in place: copying a 48-megapixel photo's pixels first costs
     // about 190 MB and time, for the same thumbnail.
@@ -1160,7 +1173,7 @@ impl ImageWindow {
             close_prompt: false,
             closing: false,
             saves_running: Vec::new(),
-            pending_filmstrip_edits: Vec::new(),
+            pending_edits: Vec::new(),
             metadata_running: 0,
             restoring: None,
             save_failed_notice: None,
@@ -1174,6 +1187,7 @@ impl ImageWindow {
             folder_discovery: 0,
             travel_dir: 1,
             fitted_loading: HashSet::new(),
+            thumbnail_loading: HashMap::new(),
             last_shown: None,
             color_prefs: pdf_window::ColorPrefs::default(),
             markup_tools: prev_store::settings::MarkupTools::default(),
@@ -1318,7 +1332,7 @@ impl ImageWindow {
             || self.item_is_early_preview(index)
             || self.item_is_marked(index)
             || self.saves_running.iter().any(|&(i, ..)| i == index)
-            || self.pending_filmstrip_edits.iter().any(|(i, _, _)| *i == index)
+            || self.pending_edits.iter().any(|(i, _, _)| *i == index)
             || self.restoring.is_some_and(|(i, _)| i == index)
             || item.save_failed
             || self.has_unsaved_metadata()
@@ -1588,6 +1602,11 @@ impl ImageWindow {
         self.load_next()
     }
 
+    /// Has the filmstrip accepted a thumbnail for this item?
+    pub fn has_thumbnail(&self, index: usize) -> bool {
+        self.items.get(index).is_some_and(|item| item.thumbnail.is_some())
+    }
+
     fn photo_position_of(&self, target: usize) -> Option<usize> {
         self.order.iter().position(|&index| index == target)
     }
@@ -1758,7 +1777,11 @@ impl ImageWindow {
 
     #[cfg(target_os = "macos")]
     pub fn share_status(&self) -> crate::share_macos::ShareStatus {
-        if self.shared_files.get(&self.current).is_some_and(|file| file.another_writer()) {
+        // Until decode confirms the file and its editability, Share cannot
+        // promise to write these edits or offer the original without them.
+        if self.pending_edits.iter().any(|(i, ..)| *i == self.current)
+            || self.shared_files.get(&self.current).is_some_and(|file| file.another_writer())
+        {
             return crate::share_macos::ShareStatus { draft: true, ..Default::default() };
         }
         let editor = self.shown().and_then(|s| s.editor.as_ref());
@@ -1821,7 +1844,7 @@ impl ImageWindow {
         use crate::saving::SaveState;
         if !self.saves_running.is_empty()
             || self.metadata_running > 0
-            || !self.pending_filmstrip_edits.is_empty()
+            || !self.pending_edits.is_empty()
         {
             return SaveState::Saving;
         }
@@ -1868,7 +1891,7 @@ impl ImageWindow {
         }
         let unsaved: Vec<(usize, u64, bool, bool)> = self.unsaved_rendering().collect();
         // Written through, so the next edit waits the autosave's time.
-        self.flushing = !unsaved.is_empty() || !self.pending_filmstrip_edits.is_empty();
+        self.flushing = !unsaved.is_empty() || !self.pending_edits.is_empty();
         let mut tasks = Vec::new();
         for (index, generation, drawn, rendering) in unsaved {
             if drawn {
@@ -1879,7 +1902,7 @@ impl ImageWindow {
             }
         }
         let reload_targets: Vec<usize> = self
-            .pending_filmstrip_edits
+            .pending_edits
             .iter()
             .map(|(index, _, _)| *index)
             .collect();
@@ -2086,6 +2109,9 @@ impl ImageWindow {
     /// filmstrip is open) sidebar thumbnails, dropping full images far from
     /// the current one unless they are being edited.
     fn load_next(&mut self) -> Task<Message> {
+        if self.order.is_empty() {
+            return Task::none();
+        }
         let prefetch = self.prefetch_fitted();
         if self
             .items
@@ -2097,24 +2123,17 @@ impl ImageWindow {
         let current = self.photo_position();
         let dir = if self.travel_dir < 0 { -1isize } else { 1isize };
         let show_filmstrip = !self.folder_browsing || self.sidebar || self.chrome.filmstrip_overlay;
+        // Use positions in the current filmstrip order, not decoder indices.
+        let outward = (1..self.order.len()).flat_map(move |step| {
+            let offset = dir * step as isize;
+            [current.checked_add_signed(offset), current.checked_add_signed(-offset)]
+                .into_iter()
+                .flatten()
+        });
         let next = std::iter::once(current)
-            .chain((1..=KEEP_AROUND).flat_map(|step| {
-                let s = step as isize;
-                [(current as isize + dir * s), (current as isize - dir * s)]
-                    .into_iter()
-                    .filter(|&p| p >= 0)
-                    .map(|p| p as usize)
-            }))
-            .filter_map(|position| self.order.get(position).map(|&index| (position, index)))
-            .find(|&(_, index)| matches!(self.items[index].state, ItemState::Waiting))
-            .or_else(|| {
-                show_filmstrip.then(|| {
-                    self.order.iter().copied().enumerate().find(|&(_, index)| {
-                        let item = &self.items[index];
-                        item.thumbnail.is_none() && matches!(item.state, ItemState::Waiting)
-                    })
-                })?
-            });
+            .chain(outward.clone().take_while(|p| p.abs_diff(current) <= KEEP_AROUND))
+            .filter_map(|position| self.order.get(position).copied())
+            .find(|&index| matches!(self.items[index].state, ItemState::Waiting));
         for (position, &index) in self.order.iter().enumerate() {
             let item = &mut self.items[index];
             let editing = matches!(&item.state, ItemState::Loaded(shown) if shown.editor.is_some())
@@ -2124,7 +2143,7 @@ impl ImageWindow {
                     .filmstrip_context
                     .is_some_and(|(target, _)| target == index)
                 || self
-                    .pending_filmstrip_edits
+                    .pending_edits
                     .iter()
                     .any(|(target, _, _)| *target == index);
             if position.abs_diff(current) > KEEP_AROUND
@@ -2134,17 +2153,37 @@ impl ImageWindow {
                 item.state = ItemState::Waiting;
             }
         }
-        let Some((position, index)) = next else {
-            return prefetch;
+        let Some(index) = next else {
+            if !show_filmstrip {
+                return prefetch;
+            }
+            let mut tasks = vec![prefetch];
+            for position in outward {
+                if self.thumbnail_loading.len() >= MAX_THUMBNAILS {
+                    break;
+                }
+                let Some(&index) = self.order.get(position) else {
+                    continue;
+                };
+                let item = &self.items[index];
+                if item.thumbnail.is_some()
+                    || !matches!(item.state, ItemState::Waiting)
+                    || self.thumbnail_loading.contains_key(&index)
+                    || self.fitted_loading.contains(&index)
+                {
+                    continue;
+                }
+                if let Some(task) = self.start_thumbnail(index) {
+                    tasks.push(task);
+                } else {
+                    // Other formats and failed thumbnails still use the
+                    // single full decoder, one photo at a time.
+                    tasks.push(self.load_item_now(index));
+                    break;
+                }
+            }
+            return Task::batch(tasks);
         };
-        // Photos away from the one shown are only wanted for their
-        // thumbnails, which the Mac's photo engine makes without a full
-        // decode.
-        if position.abs_diff(current) > KEEP_AROUND
-            && let Some(task) = self.start_early(index, true)
-        {
-            return Task::batch([prefetch, task]);
-        }
         let item = &mut self.items[index];
         item.state = ItemState::Loading;
         let this_load = next_load();
@@ -2263,7 +2302,7 @@ impl ImageWindow {
             | Message::Side(_) => Task::none(),
             Message::Loaded(index, load, result) => {
                 let has_pending_edit = self
-                    .pending_filmstrip_edits
+                    .pending_edits
                     .iter()
                     .any(|(target, _, _)| *target == index);
                 let near = has_pending_edit
@@ -2282,6 +2321,7 @@ impl ImageWindow {
                 let state = match result {
                     Ok(mut image) => {
                         item.awaiting_restore = false;
+                        item.reloading_after_revert = false;
                         item.thumbnail = Some(image.thumbnail.clone());
                         item.thumbnail_early = false;
                         item.size = Some((image.width, image.height));
@@ -2318,7 +2358,7 @@ impl ImageWindow {
                 let mut pending_tasks = Vec::new();
                 if has_pending_edit {
                     let mut queued = Vec::new();
-                    self.pending_filmstrip_edits.retain(|entry| {
+                    self.pending_edits.retain(|entry| {
                         if entry.0 == index {
                             queued.push((entry.1, entry.2.clone()));
                             false
@@ -2326,30 +2366,24 @@ impl ImageWindow {
                             true
                         }
                     });
-                    if matches!(self.items[index].state, ItemState::Loaded(_)) {
-                        for (pending_edit, expected_revision) in queued {
-                            let path = self.items[index].path.clone();
-                            if expected_revision
-                                .as_ref()
-                                .is_some_and(|revision| !revision.matches(&path))
+                    if let Some(shown) = self.item_shown(index) {
+                        // Never relabel stale pixels with a newer file's revision.
+                        let decoded = shown.image.session_identity();
+                        for (edit, expected) in queued {
+                            let path = &self.items[index].path;
+                            if decoded.as_ref() != Some(&expected)
+                                || expected.require_at(path).is_err()
                             {
-                                self.items[index].save_failed = true;
-                                self.notice = Some(crate::fl!(
-                                    "image-save-failed",
-                                    path = path.display().to_string(),
-                                    error = "the file changed on disk"
-                                ));
+                                self.photo_changed(index);
                                 continue;
                             }
-                            if let Some(expected) = expected_revision
-                                && let Some(shown) = self.shown_mut(index)
-                            {
-                                shown.image.revision = Some(expected);
-                            }
-                            pending_tasks.push(self.edit_at(index, pending_edit));
+                            pending_tasks.push(self.edit_at(index, edit));
                         }
                     } else {
                         self.items[index].save_failed = true;
+                    }
+                    if self.pending_edits.is_empty() && self.unsaved().next().is_none() {
+                        self.flushing = false;
                     }
                 }
                 let frames = if index == self.current {
@@ -2423,18 +2457,18 @@ impl ImageWindow {
                             prev_store::atomic::FileIdentity::of_path(&item.path).ok(),
                         ));
                     }
-                    return self.prefetch_fitted();
+                    return self.load_next();
                 };
                 let still_near = index == self.current || self.fitted_neighbors().contains(&index);
                 let Some(item) = self.items.get_mut(index) else {
-                    return self.prefetch_fitted();
+                    return self.load_next();
                 };
                 if !still_near
                     || item.load != load
                     || matches!(item.state, ItemState::Loaded(ref s) if s.editor.is_some())
                     || markup::keeps(item)
                 {
-                    return self.prefetch_fitted();
+                    return self.load_next();
                 }
                 if item.size.is_none() {
                     item.size = Some(payload.size);
@@ -2540,9 +2574,12 @@ impl ImageWindow {
                     && shown.svg_req == req
                 {
                     shown.render_pending = None;
-                    if let Some(allocation) = allocation {
-                        shown.render = Some((scale, allocation));
-                    }
+                    // A failed draw or GPU upload cannot improve by immediately
+                    // scheduling the same request again. Keep the thumbnail.
+                    let Some(allocation) = allocation else {
+                        return Task::none();
+                    };
+                    shown.render = Some((scale, allocation));
                 }
                 self.schedule()
             }
@@ -2564,14 +2601,19 @@ impl ImageWindow {
                     return Task::none();
                 }
                 match handle {
-                    Some(handle) => allocate(handle, move |allocation| {
+                    Ok(handle) => allocate(handle, move |allocation| {
                         Message::SvgTileAllocated(
                             index, load, split, req, scale, origin_px, size_px, allocation,
                         )
                     }),
-                    None => self.update(Message::SvgTileAllocated(
-                        index, load, split, req, scale, origin_px, size_px, None,
-                    )),
+                    Err(error) => {
+                        if self.current == index && self.notice.is_none() {
+                            self.notice = Some(error);
+                        }
+                        self.update(Message::SvgTileAllocated(
+                            index, load, split, req, scale, origin_px, size_px, None,
+                        ))
+                    }
                 }
             }
             Message::SvgTileAllocated(
@@ -2591,14 +2633,16 @@ impl ImageWindow {
                     && shown.svg_tile_req[usize::from(split)] == req
                 {
                     shown.svg_tile_pending[usize::from(split)] = false;
-                    if let Some(allocation) = allocation {
-                        shown.svg_tile[usize::from(split)] = Some(SvgTile {
-                            scale,
-                            origin_px,
-                            size_px,
-                            allocation,
-                        });
-                    }
+                    // Leave the overview in place until the viewport changes.
+                    let Some(allocation) = allocation else {
+                        return Task::none();
+                    };
+                    shown.svg_tile[usize::from(split)] = Some(SvgTile {
+                        scale,
+                        origin_px,
+                        size_px,
+                        allocation,
+                    });
                 }
                 self.schedule()
             }
@@ -3045,7 +3089,7 @@ impl ImageWindow {
                         // Written through: later edits wait the autosave's
                         // time again, as File > Share leaves the window open.
                         if self.unsaved().next().is_none()
-                            && self.pending_filmstrip_edits.is_empty()
+                            && self.pending_edits.is_empty()
                         {
                             self.flushing = false;
                         }
@@ -3257,6 +3301,7 @@ impl ImageWindow {
                         file.publish(());
                     }
                     item.state = ItemState::Waiting;
+                    item.reloading_after_revert = true;
                     item.early = None;
                     if index == self.current {
                         self.cancel_crop();
@@ -3271,6 +3316,7 @@ impl ImageWindow {
                 }
                 // Reload from disk and start editing afresh.
                 self.items[self.current].state = ItemState::Waiting;
+                self.items[self.current].reloading_after_revert = true;
                 self.items[self.current].early = None;
                 self.selection = None;
                 Task::batch([self.load_next(), self.refresh_inspector()])
@@ -3885,8 +3931,10 @@ impl ImageWindow {
                         let pad_y = ((raw_y1 - raw_y0) as f32 * 0.125).ceil() as i32;
                         let ox = (raw_x0 - pad_x).clamp(0, art_w.saturating_sub(1));
                         let oy = (raw_y0 - pad_y).clamp(0, art_h.saturating_sub(1));
-                        let ex = (raw_x1 + pad_x).clamp(ox + 1, art_w);
-                        let ey = (raw_y1 + pad_y).clamp(oy + 1, art_h);
+                        // An enormous SVG can reach i32::MAX at the far edge.
+                        // Clip the extra margin before it can overflow.
+                        let ex = raw_x1.saturating_add(pad_x).clamp(ox + 1, art_w);
+                        let ey = raw_y1.saturating_add(pad_y).clamp(oy + 1, art_h);
                         let tw = (ex - ox) as u32;
                         let th = (ey - oy) as u32;
                         let covers = shown.svg_tile[usize::from(split)]
@@ -3913,8 +3961,15 @@ impl ImageWindow {
                                 spawn(move || svg.render_region(wanted, ox, oy, tw, th)),
                                 move |result| {
                                     let handle = result
-                                        .ok()
-                                        .and_then(Result::ok)
+                                        .map_err(|_| crate::fl!("image-rendering-stopped"))
+                                        .and_then(|result| {
+                                            result.map_err(|e| match e {
+                                                prev_image::decode::DecodeError::Invalid(
+                                                    detail,
+                                                ) => detail,
+                                                other => other.describe(),
+                                            })
+                                        })
                                         .map(|frame| frame_handle(&frame));
                                     Message::SvgTileRendered(
                                         index,
@@ -4045,20 +4100,46 @@ impl ImageWindow {
         self.edit_at(self.current, edit)
     }
 
+    fn photo_changed(&mut self, index: usize) {
+        // No pixels were edited. Leave live reload free to show the new file.
+        self.notice = Some(crate::fl!(
+            "image-save-failed",
+            path = self.items[index].path.display().to_string(),
+            error = "the file changed on disk"
+        ));
+    }
+
     pub(super) fn edit_at(&mut self, index: usize, edit: Edit) -> Task<Message> {
         let is_current = index == self.current;
         if index >= self.items.len() || !self.take_edit_access(index) {
             return Task::none();
         }
-        // Until prev's own decode of the photo is in, only the photo
-        // engine's copy of it may show: nothing turns or flips that, and
-        // nothing is kept to do later.
         if matches!(
             edit,
             Edit::RotateLeft | Edit::RotateRight | Edit::FlipHorizontal | Edit::FlipVertical
         ) && !self.item_decoded(index)
         {
-            return Task::none();
+            if !self.can_queue_turn(index) {
+                return Task::none();
+            }
+            let item = &self.items[index];
+            let Ok(identity) = prev_store::atomic::FileIdentity::of_path(&item.path) else {
+                self.photo_changed(index);
+                return Task::none();
+            };
+            // A fitted preview or an earlier full decode may already identify
+            // the picture the reader saw. Refuse a replacement in its place.
+            if item
+                .known_revision
+                .iter()
+                .chain(item.fitted.as_ref().and_then(|fitted| fitted.revision.as_ref()))
+                .any(|revision| revision.snapshot().as_ref() != Some(&identity))
+            {
+                self.photo_changed(index);
+                return Task::none();
+            }
+            self.pending_edits.push((index, edit, identity));
+            return self.load_item_now(index);
         }
         if is_current {
             match edit {
@@ -4808,9 +4889,7 @@ impl ImageWindow {
         }
     }
 
-    /// Whether prev's own decode of the photo shown is in. Before it, at
-    /// most the Mac photo engine's copy shows, and Rotate, flip and Markup
-    /// do nothing, by any route.
+    /// Whether prev's own decode of the photo shown is in.
     pub(super) fn decoded(&self) -> bool {
         self.item_decoded(self.current)
     }
@@ -4859,7 +4938,7 @@ impl ImageWindow {
     }
 
     pub(super) fn has_unsaved_pixel_edits(&self) -> bool {
-        self.unsaved_rendering().next().is_some() || !self.pending_filmstrip_edits.is_empty()
+        self.unsaved_rendering().next().is_some() || !self.pending_edits.is_empty()
     }
 
     /// Whether the image shown can be edited: not an SVG drawing or an
@@ -4925,7 +5004,7 @@ impl ImageWindow {
         if !self.item_decoded(index)
             || self.item_is_early_preview(index)
             || self.saves_running.iter().any(|&(i, ..)| i == index)
-            || self.pending_filmstrip_edits.iter().any(|(i, _, _)| *i == index)
+            || self.pending_edits.iter().any(|(i, _, _)| *i == index)
             || self.restoring.is_some_and(|(i, _)| i == index)
             || item.save_failed
         {
@@ -5108,6 +5187,27 @@ impl ImageWindow {
         self.shown().is_some() || self.is_early_preview()
     }
 
+    /// Only turns and flips can wait for full pixels. Their target and
+    /// operation are independent of the current selection and view.
+    fn can_queue_turn(&self, index: usize) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.chrome.rename_target.is_some() {
+            return false;
+        }
+        let item = &self.items[index];
+        matches!(item.state, ItemState::Waiting | ItemState::Loading)
+            && !item.awaiting_restore
+            && !item.reloading_after_revert
+            && !self.item_is_svg(index)
+            && !self.item_is_marked(index)
+            && self.restoring.is_none_or(|(i, _)| i != index)
+            && item.visited
+    }
+
+    pub fn can_rotate_or_flip(&self) -> bool {
+        self.can_edit_without_markup() || self.can_queue_turn(self.current)
+    }
+
     pub fn can_edit_without_markup(&self) -> bool {
         self.can_edit_current() && !self.marked()
     }
@@ -5210,10 +5310,10 @@ impl ImageWindow {
             Action::ResizeImage if self.can_edit_without_markup() => {
                 self.update(Message::TogglePanel(Panel::AdjustSize))
             }
-            Action::FlipHorizontal if self.can_edit_without_markup() => {
+            Action::FlipHorizontal if self.can_rotate_or_flip() => {
                 self.update(Message::Edit(Edit::FlipHorizontal))
             }
-            Action::FlipVertical if self.can_edit_without_markup() => {
+            Action::FlipVertical if self.can_rotate_or_flip() => {
                 self.update(Message::Edit(Edit::FlipVertical))
             }
             Action::AdjustColor => self.update(Message::TogglePanel(Panel::AdjustColor)),
@@ -5567,15 +5667,21 @@ impl ImageWindow {
         let bottom = markup_bar.is_some();
         let canvas = ui::probe::probe(self.with_canvas_chrome(canvas), &self.split_bounds);
         let mut content = iced::widget::Row::new().height(Fill);
-        if self.sidebar && self.order.len() > 1 && !self.chrome.narrow.get() {
-            content = content.push(
+        let filmstrip =
+            (self.sidebar && self.order.len() > 1 && !self.chrome.narrow.get()).then(|| {
                 container(self.sidebar_view())
                     .clip(true)
                     .width(self.sidebar_width.value)
                     .height(Fill)
-                    .style(ui::reading::paper),
-            );
-        }
+                    .style(ui::reading::paper)
+                    .into()
+            });
+        // The photo moves over as these come and go.
+        let panels = u8::from(filmstrip.is_some())
+            | u8::from(self.panel.is_some()) << 1
+            | u8::from(side.is_some()) << 2
+            | u8::from(bottom) << 3;
+        content = content.push(ui::fade::slot(filmstrip, ui::fade::Look::FROM_LEFT).settled());
         let canvas =
             if self.chrome.narrow.get() && self.chrome.filmstrip_overlay && self.order.len() > 1 {
                 iced::widget::stack![
@@ -5634,23 +5740,28 @@ impl ImageWindow {
             Some(c) => c.view(canvas, Message::Side),
             None => canvas,
         };
-        content = content.push(canvas);
+        let backdrop = self.backdrop();
+        content = content.push(
+            ui::follow::follow(canvas, panels)
+                .subject(self.photo_shown())
+                .backdrop(move |theme| {
+                    container::Style::default().background(backdrop.color(theme))
+                }),
+        );
         let mut window = iced::widget::column![self.toolbar()];
         if let Some(strip) = strip {
             window = window.push(strip);
         }
-        if let Some(markup_bar) = markup_bar {
-            window = window.push(markup_bar);
-        }
-        if let Some(panel) = self.panel {
-            content = content.push(Element::new(ui::bound::Bound::new(
+        window = window.push(ui::fade::slot(markup_bar, ui::fade::Look::FROM_ABOVE).settled());
+        let panel = self.panel.map(|panel| {
+            Element::new(ui::bound::Bound::new(
                 (self.current, self.items[self.current].load),
                 self.panel_view(panel),
-            )));
-        }
-        if let Some(side) = side {
-            content = content.push(side);
-        }
+            ))
+        });
+        content = content
+            .push(ui::fade::slot(panel, ui::fade::Look::FROM_RIGHT).settled())
+            .push(ui::fade::slot(side, ui::fade::Look::FROM_RIGHT).settled());
         let page = container(window.push(content))
             .width(Fill)
             .height(Fill)
@@ -5661,23 +5772,47 @@ impl ImageWindow {
             }
             None => page.into(),
         };
-        let page = match &self.pending_export {
-            Some(pending) => self.export_prompt(page, pending),
-            None => page,
-        };
-        let page = match self.export_choice.as_ref().filter(|choice| choice.open) {
-            Some(choice) => self.export_dialog_view(page, choice),
-            None => page,
-        };
-        let page = if self.close_prompt {
-            self.close_prompt_view(page)
-        } else if self.unsaved_prompt {
-            self.unsaved_dialog(page)
+        let full = || Element::from(space().width(Fill).height(Fill));
+        let dialog = |dialog| ui::fade::slot(dialog, ui::fade::Look::DIALOG);
+        let pending = self
+            .pending_export
+            .as_ref()
+            .map(|pending| self.export_prompt(full(), pending));
+        let export = self
+            .export_choice
+            .as_ref()
+            .filter(|choice| choice.open)
+            .map(|choice| self.export_dialog_view(full(), choice));
+        let close = if self.close_prompt {
+            Some(self.close_prompt_view(full()))
         } else {
-            page
+            self.unsaved_prompt.then(|| self.unsaved_dialog(full()))
         };
-        let page = self.with_reading_dialog(page);
-        iced::widget::stack![page, overlay].into()
+        let reading = (self.chrome.revert.is_some() || self.chrome.tips)
+            .then(|| self.with_reading_dialog(full()));
+        iced::widget::stack![
+            page,
+            dialog(pending),
+            dialog(export),
+            dialog(close),
+            dialog(reading),
+            overlay
+        ]
+        .into()
+    }
+
+    /// Where the photo shows in its part of the window.
+    fn photo_shown(&self) -> Option<iced::Rectangle> {
+        if self.split_pane.is_some() || self.markup_parts().is_some() {
+            return None;
+        }
+        let image = self.placement()?.image;
+        Some(iced::Rectangle {
+            x: image.x - self.view.0,
+            y: image.y - self.view.1,
+            width: image.width,
+            height: image.height,
+        })
     }
 
     fn export_dialog_open(&self) -> bool {

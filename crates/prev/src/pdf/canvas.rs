@@ -20,9 +20,11 @@ use super::layout::{Area, visible_tiles};
 use super::markup::{self, Handle, Tool};
 use super::overlay::{self, Mapping};
 use super::viewer::{PdfMessage, PdfViewer, Zoom};
+use glide::Placed;
 use crate::ui::reading::find_marks;
 use prev_pdf::annotation::{FieldKind, Kind};
 
+mod glide;
 mod ink;
 
 const LINE_SCROLL_ZOOM: f32 = 1.1;
@@ -42,6 +44,9 @@ pub struct PageCanvas<'a, Message> {
     backdrop: Option<Color>,
     /// True while the reading-side laser pointer overlay is active.
     laser_active: bool,
+    /// Which panels and rows stand around the pages, so the pages move over
+    /// with one as it comes or goes.
+    panels: u8,
 }
 
 impl<'a, Message> PageCanvas<'a, Message> {
@@ -57,6 +62,7 @@ impl<'a, Message> PageCanvas<'a, Message> {
             on_message: Box::new(on_message),
             backdrop: None,
             laser_active: false,
+            panels: 0,
             #[cfg(target_os = "macos")]
             on_context: None,
             #[cfg(target_os = "macos")]
@@ -69,6 +75,11 @@ impl<'a, Message> PageCanvas<'a, Message> {
         self
     }
 
+    pub fn panels(mut self, panels: u8) -> Self {
+        self.panels = panels;
+        self
+    }
+
     pub fn laser_active(mut self, active: bool) -> Self {
         self.laser_active = active;
         self
@@ -77,6 +88,7 @@ impl<'a, Message> PageCanvas<'a, Message> {
 
 #[derive(Default)]
 struct State {
+    pages: glide::Pages,
     ink: std::cell::RefCell<Option<ink::InkCache>>,
     last_ink: Option<(f32, f32)>,
     pressed: bool,
@@ -282,7 +294,7 @@ impl<Message> PageCanvas<'_, Message> {
         let (page, point) = viewer.layout.hit(x, y)?;
         let markup = viewer.markup.get(&page)?;
         let slop = markup::HIT_SLOP * per_pixel.max(1.0);
-        if markup::hit_annotation(&markup.annotations, point, slop).is_some() {
+        if markup.hit(point, slop).is_some() {
             return Some(mouse::Interaction::Idle);
         }
         let field = markup
@@ -366,6 +378,19 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             }
         }
 
+        // Where the pages are painted follows where they are.
+        if let Event::Window(window::Event::RedrawRequested(now)) = event {
+            let pane = Rectangle::new(bounds.position(), viewport.size());
+            let was = state.pages.pane(pane);
+            if state.pages.advance(self.viewer, view, pane, self.panels, *now)
+                || was != state.pages.pane(pane)
+            {
+                shell.request_redraw();
+            }
+        } else if glide::takes_hold(event) && state.pages.land() {
+            shell.request_redraw();
+        }
+
         let to_document = |point: iced::Point| (point.x - bounds.x, point.y - bounds.y);
         // The viewer's copy is a message behind: a press and its release
         // that come together would otherwise leave a pan going.
@@ -423,11 +448,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                         let markup = self.viewer.markup.get(&page)?;
                         let per_pixel =
                             1.0 / super::layout::points_to_pixels(self.viewer.layout.zoom);
-                        let note = markup::hit_annotation(
-                            &markup.annotations,
-                            pt,
-                            markup::HIT_SLOP * per_pixel,
-                        )?;
+                        let note = markup.hit(pt, markup::HIT_SLOP * per_pixel)?;
                         (note.kind == Kind::Note).then(|| (page, note.id.clone()))
                     });
                     if hovered != state.hovered_note {
@@ -866,9 +887,72 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
         viewport: &Rectangle,
     ) {
         use iced::advanced::Renderer as _;
+
+        let state = tree.state.downcast_ref::<State>();
+        let bounds = layout.bounds();
+        let view = visible_area(bounds, viewport);
+        let pane = Rectangle::new(bounds.position(), viewport.size());
+        state
+            .pages
+            .painted_at(self.viewer, view, pane, self.panels);
+        let Some(passes) = state.pages.painted(self.viewer, view, pane) else {
+            let viewer = self.viewer;
+            let pages: Vec<Placed> = viewer
+                .layout
+                .visible_pages(&view)
+                .into_iter()
+                .filter_map(|page| {
+                    let area = viewer.layout.page_area(page)?;
+                    Some(Placed {
+                        page,
+                        area,
+                        rect: snapped_page(bounds, viewport, &area, viewer.device_scale),
+                        scale: 1.0,
+                        angle: 0.0,
+                    })
+                })
+                .collect();
+            self.draw_pages(tree, renderer, theme, bounds, cursor, viewport, &pages, true);
+            return;
+        };
+        // While a panel comes or goes the pages show in all of the room it
+        // has left, which is more or less than the pane they are laid out in.
+        let shift = iced::Vector::new(viewport.x - bounds.x, viewport.y - bounds.y);
+        let shown = state.pages.pane(pane) + shift;
+        let last = passes.len() - 1;
+        for (pass, (alpha, mut pages)) in passes.into_iter().enumerate() {
+            for page in &mut pages {
+                page.rect = page.rect + shift;
+            }
+            renderer.with_layer(shown, |renderer| {
+                iced::advanced::graphics::afterimage::with_alpha(alpha, || {
+                    self.draw_pages(
+                        tree, renderer, theme, bounds, cursor, &shown, &pages, pass == last,
+                    );
+                });
+            });
+        }
+    }
+}
+
+impl<Message> PageCanvas<'_, Message> {
+    /// Paints `pages` in `viewport`, with what is on them when `marks` is
+    /// set: matches, fields, the selection and what is being drawn.
+    #[expect(clippy::too_many_arguments, reason = "Draw one page layer using the current viewport and renderer state")]
+    fn draw_pages(
+        &self,
+        tree: &Tree,
+        renderer: &mut iced::Renderer,
+        theme: &Theme,
+        bounds: Rectangle,
+        cursor: Cursor,
+        viewport: &Rectangle,
+        pages: &[Placed],
+        marks: bool,
+    ) {
+        use iced::advanced::Renderer as _;
         use iced::advanced::image::Renderer as _;
 
-        let bounds = layout.bounds();
         let viewer = self.viewer;
         if let Some(color) = self.backdrop {
             renderer.fill_quad(
@@ -879,31 +963,24 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 Background::Color(color),
             );
         }
-        let view = visible_area(bounds, viewport);
-        let scale = viewer.render_scale();
-        let points_to_pixels = scale / viewer.device_scale;
+        let points_to_pixels = viewer.render_scale() / viewer.device_scale;
+        let at_rest = !tree.state.downcast_ref::<State>().pages.moving();
         let palette = theme.extended_palette();
         let selection_color = Color {
             a: 0.35,
             ..palette.primary.base.color
         };
 
-        let pages: Vec<(usize, Rectangle)> = viewer
-            .layout
-            .visible_pages(&view)
-            .into_iter()
-            .filter_map(|page| {
-                let area = viewer.layout.page_area(page)?;
-                Some((
-                    page,
-                    snapped_page(bounds, viewport, &area, viewer.device_scale),
-                ))
-            })
-            .collect();
-
         // Previews and tiles share the linear filter: iced batches images by
         // filter method, which would otherwise reorder them.
-        for &(page, page_rect) in &pages {
+        for &Placed {
+            page,
+            area,
+            rect: page_rect,
+            scale: shown_scale,
+            angle,
+        } in pages
+        {
             let shadow = if self.backdrop.is_some() {
                 Shadow::default()
             } else {
@@ -913,78 +990,112 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             // backing sits a device pixel inside the page, where the tiles
             // drawn over it hide that edge.
             let inset = 1.0 / viewer.device_scale.max(0.01);
-            renderer.fill_quad(
-                Quad {
-                    bounds: Rectangle {
-                        x: page_rect.x + inset,
-                        y: page_rect.y + inset,
-                        width: (page_rect.width - 2.0 * inset).max(0.0),
-                        height: (page_rect.height - 2.0 * inset).max(0.0),
+            let image = |handle: &iced::widget::image::Handle| {
+                Image::new(handle.clone())
+                    .filter_method(FilterMethod::Linear)
+                    .rotation(iced::Radians(angle))
+            };
+            let paper = page_rect.shrink(inset);
+            if angle == 0.0 {
+                renderer.fill_quad(
+                    Quad {
+                        bounds: paper,
+                        border: Border::default(),
+                        shadow,
+                        snap: false,
                     },
-                    border: Border::default(),
-                    shadow,
-                    snap: false,
-                },
-                Background::Color(viewer.paper_color()),
-            );
-            let area = viewer.layout.page_area(page).unwrap_or_default();
+                    Background::Color(viewer.paper_color()),
+                );
+            } else {
+                renderer.draw_image(image(&glide::swatch(viewer.paper_color())), paper, *viewport);
+            }
+            // Device pixels of the page's own tiles, as they show.
+            let per_device = shown_scale / viewer.device_scale;
+            let view = if angle == 0.0 {
+                Area {
+                    x: area.x + (viewport.x - page_rect.x) / shown_scale,
+                    y: area.y + (viewport.y - page_rect.y) / shown_scale,
+                    width: viewport.width / shown_scale,
+                    height: viewport.height / shown_scale,
+                }
+            } else {
+                area
+            };
+            // The pages at rest ask for exactly what the view shows.
+            let view = if at_rest {
+                visible_area(bounds, viewport)
+            } else {
+                view
+            };
             let tiles: Vec<_> = visible_tiles(&area, &view, viewer.device_scale)
                 .into_iter()
                 .map(|tile| {
                     let rect = Rectangle::new(
                         iced::Point::new(
-                            page_rect.x + tile.x as f32 / viewer.device_scale,
-                            page_rect.y + tile.y as f32 / viewer.device_scale,
+                            page_rect.x + tile.x as f32 * per_device,
+                            page_rect.y + tile.y as f32 * per_device,
                         ),
                         Size::new(
-                            tile.width as f32 / viewer.device_scale,
-                            tile.height as f32 / viewer.device_scale,
+                            tile.width as f32 * per_device,
+                            tile.height as f32 * per_device,
                         ),
                     );
                     (rect, viewer.tile(&viewer.tile_key(page, &tile)))
                 })
                 .collect();
+            let points_to_pixels = points_to_pixels * shown_scale;
             // While tiles render, as after a zoom, the page's tiles from the
             // zooms before stand in, over its preview for what they miss.
             if tiles.iter().any(|(_, handle)| handle.is_none()) {
                 if let Some(preview) = viewer.previews.get(&page) {
+                    renderer.draw_image(image(preview), page_rect, *viewport);
+                }
+                let clip = (angle == 0.0).then_some(*viewport);
+                for (rect, handle) in viewer.visible_stand_ins(page, page_rect, points_to_pixels, clip) {
+                    prev_frame_timing::tile(handle.id());
                     renderer.draw_image(
-                        Image::new(preview.clone()).filter_method(FilterMethod::Linear),
-                        page_rect,
+                        image(handle),
+                        glide::turned(rect, page_rect, angle),
                         *viewport,
                     );
-                }
-                for (pixels, scale, handle) in viewer.stand_in_tiles(page) {
-                    let per_pixel = points_to_pixels / scale;
-                    let rect = Rectangle::new(
-                        iced::Point::new(
-                            page_rect.x + pixels.x as f32 * per_pixel,
-                            page_rect.y + pixels.y as f32 * per_pixel,
-                        ),
-                        Size::new(
-                            pixels.width as f32 * per_pixel,
-                            pixels.height as f32 * per_pixel,
-                        ),
-                    );
-                    if rect.intersects(viewport) {
-                        prev_frame_timing::tile(handle.id());
-                        renderer.draw_image(
-                            Image::new(handle.clone()).filter_method(FilterMethod::Linear),
-                            rect,
-                            *viewport,
-                        );
-                    }
                 }
             }
             for (rect, handle) in tiles {
                 if let Some(handle) = handle {
                     prev_frame_timing::tile(handle.id());
                     renderer.draw_image(
-                        Image::new(handle.clone()).filter_method(FilterMethod::Linear),
-                        rect,
+                        image(handle),
+                        glide::turned(rect, page_rect, angle),
                         *viewport,
                     );
                 }
+            }
+            if angle != 0.0 {
+                // The fields' tints turn with their page; the rest of what
+                // is drawn over a page comes back when it is in place.
+                if let Some(markup) = viewer.markup.get(&page)
+                    && marks
+                    && viewer.edit.tool == Tool::Select
+                {
+                    for field in markup.fields.iter().filter(|field| tinted(field)) {
+                        let rect = Rectangle::new(
+                            iced::Point::new(
+                                page_rect.x + field.rect.x0 * points_to_pixels,
+                                page_rect.y + field.rect.y0 * points_to_pixels,
+                            ),
+                            Size::new(
+                                field.rect.width() * points_to_pixels,
+                                field.rect.height() * points_to_pixels,
+                            ),
+                        );
+                        renderer.draw_image(
+                            image(&glide::swatch(FIELD_TINT)),
+                            glide::turned(rect, page_rect, angle),
+                            *viewport,
+                        );
+                    }
+                }
+                continue;
             }
             // An annotation being moved: the page without it where it was,
             // then the annotation where it is going.
@@ -1015,12 +1126,21 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 draw_lift(background, area);
             }
         }
+        if !marks {
+            return;
+        }
+        // What is drawn over the pages follows those lying straight.
+        let pages: Vec<(usize, Rectangle, f32)> = pages
+            .iter()
+            .filter(|placed| placed.angle == 0.0)
+            .map(|placed| (placed.page, placed.rect, points_to_pixels * placed.scale))
+            .collect();
 
         // Quads draw before images within a layer, so highlights need their own.
         let mut slanted_selections: Vec<(usize, prev_pdf::geometry::Quad)> = Vec::new();
         let highlights = viewer.selection.is_some()
             || viewer.pointed.is_some()
-            || pages.iter().any(|&(page, _)| {
+            || pages.iter().any(|&(page, _, _)| {
                 viewer.page_matches(page).next().is_some()
                     || (viewer.edit.tool == Tool::Select
                         && self.backdrop.is_none()
@@ -1031,7 +1151,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             });
         if highlights {
             renderer.with_layer(*viewport, |renderer| {
-                for &(page, page_rect) in &pages {
+                for &(page, page_rect, points_to_pixels) in &pages {
                     let to_screen = |rect: prev_pdf::geometry::Rect| {
                         Rectangle::new(
                             iced::Point::new(
@@ -1135,10 +1255,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                         && self.backdrop.is_none()
                         && let Some(markup) = viewer.markup.get(&page)
                     {
-                        for field in markup.fields.iter().filter(|field| {
-                            !field.read_only
-                                && !matches!(field.kind, FieldKind::Button | FieldKind::Signature)
-                        }) {
+                        for field in markup.fields.iter().filter(|field| tinted(field)) {
                             let bounds = to_screen(field.rect);
                             // Radio buttons are round, so their tint is too.
                             let radius = if field.kind == FieldKind::Radio {
@@ -1155,7 +1272,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                                     },
                                     ..Quad::default()
                                 },
-                                Background::Color(Color::from_rgba8(80, 140, 255, 0.12)),
+                                Background::Color(FIELD_TINT),
                             );
                         }
                     }
@@ -1185,7 +1302,8 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
         }
         use iced::advanced::graphics::geometry::Renderer as _;
         let mapping_for = |page: usize| {
-            let (_, page_rect) = pages.iter().find(|(visible, _)| *visible == page)?;
+            let (_, page_rect, points_to_pixels) =
+                *pages.iter().find(|(visible, _, _)| *visible == page)?;
             Some(Mapping {
                 origin: iced::Point::new(page_rect.x - viewport.x, page_rect.y - viewport.y),
                 scale: points_to_pixels,
@@ -1227,7 +1345,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             || viewer.shown_area().is_some()
             || viewer.edit.tool == Tool::Eraser
             || viewer.live_ink().is_some()
-            || pages.iter().any(|&(page, _)| {
+            || pages.iter().any(|&(page, _, _)| {
                 viewer.circle_lift(page).is_some()
                     || viewer.pending_overlays(page).next().is_some()
                     || viewer.markup.get(&page).is_some_and(|m| {
@@ -1238,7 +1356,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             });
         if overlays {
             let mut frame = iced::widget::canvas::Frame::new(renderer, viewport.size());
-            for &(page, _) in &pages {
+            for &(page, _, _) in &pages {
                 if let Some((_, _, Some(survivor))) = viewer.circle_lift(page)
                     && let Some(mapping) = mapping_for(page)
                 {
@@ -1264,7 +1382,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             };
             // Redaction marks have no outline of their own; the selected one
             // gets its handles with it below.
-            for (page, _) in pages.iter() {
+            for (page, _, _) in &pages {
                 let (Some(markup), Some(mapping)) = (viewer.markup.get(page), mapping_for(*page))
                 else {
                     continue;
@@ -1285,7 +1403,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             if live.is_none() {
                 *ink = None;
             }
-            for &(page, rect) in &pages {
+            for &(page, rect, _) in &pages {
                 let active = live.filter(|(p, _, _)| *p == page);
                 let mut pending = viewer.pending_overlays(page).peekable();
                 if active.is_none() && pending.peek().is_none() {
@@ -1419,11 +1537,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                     Tool::Select | Tool::Note => {
                         if let Some((page, point)) = viewer.layout.hit(x, y)
                             && let Some(markup) = viewer.markup.get(&page)
-                            && let Some(note) = markup::hit_annotation(
-                                &markup.annotations,
-                                point,
-                                markup::HIT_SLOP / points_to_pixels,
-                            )
+                            && let Some(note) = markup.hit(point, markup::HIT_SLOP / points_to_pixels)
                             && note.kind == Kind::Note
                             && let Some(mapping) = mapping_for(page)
                         {
@@ -1542,6 +1656,13 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
     }
 }
 
+/// Preview's light blue over a form field that can be filled in.
+const FIELD_TINT: Color = Color::from_rgba8(80, 140, 255, 0.12);
+
+fn tinted(field: &prev_pdf::annotation::Field) -> bool {
+    !field.read_only && !matches!(field.kind, FieldKind::Button | FieldKind::Signature)
+}
+
 impl<'a, Message: 'a> From<PageCanvas<'a, Message>> for Element<'a, Message> {
     fn from(canvas: PageCanvas<'a, Message>) -> Self {
         Element::new(canvas)
@@ -1635,7 +1756,7 @@ mod lookup_tests {
     use prev_pdf::text::{TextChar, TextLayout, TextLine};
 
     #[derive(Debug, Clone)]
-    #[allow(clippy::large_enum_variant)] // Test messages mirror production canvas events.
+    #[expect(clippy::large_enum_variant, reason = "Test messages mirror production canvas events")]
     enum TestMsg {
         Pdf(PdfMessage),
         Context(f32, f32),
@@ -2773,7 +2894,7 @@ mod lookup_tests {
 mod force_click_tests;
 
 #[cfg(all(test, target_os = "macos"))]
-#[allow(dead_code)]
+#[expect(dead_code, reason = "Run the native pinch tests without compiling the entire winit event loop")]
 #[path = "../../../../vendor/winit/src/platform/pinch.rs"]
 mod pinch_tests;
 

@@ -23,6 +23,7 @@ use iced::{
 };
 
 use super::button::Size as Height;
+use super::fade::{self, Look as Motion, Presence};
 use super::font::{self, Type};
 use super::icon::Icon;
 use super::{Scheme, component, dir, faded, shape, state_layer};
@@ -666,9 +667,10 @@ impl<Message> DropdownWidget<'_, Message> {
     }
 }
 
-#[derive(Default)]
 struct State {
     open: bool,
+    /// The menu as it comes and goes.
+    presence: Presence,
     hovered: bool,
     /// The label last measured, in its type style, and its width.
     measured: Option<(String, Type, f32)>,
@@ -729,7 +731,15 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer>
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(State::default())
+        tree::State::new(State {
+            open: false,
+            presence: Presence::new(false, true, &Motion::MENU),
+            hovered: false,
+            measured: None,
+            measured_detail: None,
+            shown: String::new(),
+            shown_detail: String::new(),
+        })
     }
 
     fn children(&self) -> Vec<Tree> {
@@ -835,11 +845,17 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer>
         {
             match &self.open {
                 Some((open, on_toggle)) => shell.publish(on_toggle(!open)),
-                None => state.open = !state.open,
+                None => {
+                    state.open = !state.open;
+                    shell.invalidate_layout();
+                }
             }
             shell.capture_event();
             shell.request_redraw();
         }
+        let open = self.is_open(state);
+        state.presence.set(open, &Motion::MENU);
+        state.presence.update(event, shell);
     }
 
     fn draw(
@@ -1062,17 +1078,18 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer>
             state, children, ..
         } = tree;
         let state = state.downcast_mut::<State>();
-        let on_toggle = match &self.open {
-            Some((false, _)) => return None,
-            Some((true, on_toggle)) => Some(on_toggle.clone()),
-            None if !state.open => return None,
-            None => None,
-        };
+        let open = self.is_open(state);
+        state.presence.set(open, &Motion::MENU);
+        if !open {
+            return fade::with_leaving(None, &state.presence, Motion::MENU);
+        }
+        let on_toggle = self.open.as_ref().map(|(_, on_toggle)| on_toggle.clone());
         let bounds = layout.bounds();
         Some(overlay::Element::new(Box::new(Menu {
             content: &mut self.menu,
             tree: &mut children[0],
             open: &mut state.open,
+            presence: &state.presence,
             on_toggle,
             natural: self.natural,
             anchor: bounds + translation,
@@ -1089,6 +1106,7 @@ struct Menu<'a, 'b, Message> {
     content: &'a mut Element<'b, Pick<Message>>,
     tree: &'a mut Tree,
     open: &'a mut bool,
+    presence: &'a Presence,
     /// Asks the app to close the menu, when the app keeps whether it is
     /// open.
     on_toggle: Option<OnToggle<Message>>,
@@ -1102,7 +1120,10 @@ impl<Message> Menu<'_, '_, Message> {
     fn close(&mut self, shell: &mut Shell<'_, Message>) {
         match &self.on_toggle {
             Some(on_toggle) => shell.publish(on_toggle(false)),
-            None => *self.open = false,
+            None => {
+                *self.open = false;
+                shell.invalidate_layout();
+            }
         }
         shell.request_redraw();
     }
@@ -1148,9 +1169,12 @@ impl<Message: Clone> overlay::Overlay<Message, Theme, iced::Renderer> for Menu<'
         cursor: Cursor,
     ) {
         let bounds = layout.bounds();
-        self.content
-            .as_widget()
-            .draw(self.tree, renderer, theme, style, layout, cursor, &bounds);
+        self.presence
+            .draw(renderer, &Motion::MENU, bounds, bounds, |renderer| {
+                self.content
+                    .as_widget()
+                    .draw(self.tree, renderer, theme, style, layout, cursor, &bounds);
+            });
     }
 
     fn operate(
@@ -1258,6 +1282,49 @@ impl<Message: Clone> overlay::Overlay<Message, Theme, iced::Renderer> for Menu<'
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_uncontrolled_menu_opens_and_closes_beside_an_open_sibling() {
+        use iced::advanced::{clipboard, renderer::Headless};
+        use iced_runtime::UserInterface;
+
+        let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
+            font::TEXT,
+            Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .unwrap();
+        // The right menu stays open even when an outside press asks it to close.
+        let left = menu("Style", vec![Entry::item("Thin", "thin")]);
+        let right = menu("Paper", vec![Entry::item("Night", "night")]).open(true, |_| "toggle");
+        let mut ui = UserInterface::build(
+            iced::widget::row![left, right].spacing(80),
+            Size::new(480., 320.),
+            Default::default(),
+            &mut renderer,
+        );
+        let mut press = |position| {
+            let (state, _) = ui.update(
+                &[Event::Mouse(mouse::Event::ButtonPressed(
+                    mouse::Button::Left,
+                ))],
+                Cursor::Available(position),
+                &mut renderer,
+                &mut clipboard::Null,
+                &mut vec![],
+            );
+            state.has_layout_changed()
+        };
+        let button = Point::new(10., 10.);
+        let opened = press(button);
+        assert!(
+            press(Point::new(450., 290.)),
+            "outside press closed the menu"
+        );
+        assert!(opened, "the menu opened");
+        assert!(press(button), "the menu reopened");
+        assert!(press(button), "the button closed the menu");
+    }
 
     #[test]
     fn picks_mark_the_one_selected() {

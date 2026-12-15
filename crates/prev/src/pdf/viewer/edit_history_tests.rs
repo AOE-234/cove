@@ -612,3 +612,128 @@ fn cove_05_pkg_b_paste_uses_the_exact_context_point() {
     assert_eq!(annotation.rect.center(), point);
     assert_eq!(annotation.contents, "14 / 15");
 }
+
+/// Wishes 196 and 234. Each sheet carries its own short ink stroke. Follow
+/// the sheet by identity, independently of the viewer's page mapping. Check
+/// both the worker's current drawing and what a new reader gets from disk.
+#[test]
+fn property_ink_follows_moved_rotated_cropped_and_removed_sheets_through_history() {
+    use crate::pdf::history::PageChange;
+    use prev_pdf::engine::Engine;
+
+    #[derive(Clone, Debug)]
+    struct Sheet {
+        id: String,
+        size: Size,
+        stroke: [Point; 2],
+    }
+
+    fn check(viewer: &PdfViewer, dir: &TempDir, sheets: &[Sheet]) {
+        let _saved = saved(viewer, dir);
+        let disk = MupdfEngine
+            .open(&dir.path().join("navigation.pdf"))
+            .unwrap();
+        assert_eq!(viewer.page_count(), sheets.len());
+        assert_eq!(disk.page_count().unwrap(), sheets.len());
+        for (page, sheet) in sheets.iter().enumerate() {
+            assert_eq!(viewer.info.page_sizes[page], sheet.size);
+            assert_eq!(disk.page_size(page).unwrap(), sheet.size);
+            let live = flatten(block_on(viewer.handle.markup(page))).unwrap();
+            for marks in [live.annotations, disk.annotations(page).unwrap()] {
+                assert_eq!(marks.len(), 1, "page {page}: {sheet:?}");
+                assert_eq!(marks[0].id, sheet.id, "page {page}");
+                let Kind::Ink(strokes) = &marks[0].kind else {
+                    panic!("missing ink on {sheet:?}");
+                };
+                assert_eq!(strokes.len(), 1);
+                assert_eq!(strokes[0].len(), 2);
+                for (found, want) in strokes[0].iter().zip(sheet.stroke) {
+                    assert!(
+                        (found.x - want.x).abs() < 0.01 && (found.y - want.y).abs() < 0.01,
+                        "{sheet:?} on page {page}: {found:?} instead of {want:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    for seed in [0xc07e_0287, 0xc07e_0234, 0xc07e_0196] {
+        let mut rng = random::Rng::new(seed);
+        let (dir, mut viewer) = tests::navigation_pdf();
+        let mut sheets = Vec::new();
+        for page in 0..3 {
+            let x = 80. + rng.usize(350) as f32;
+            let y = 100. + rng.usize(500) as f32;
+            let stroke = [Point::new(x, y), Point::new(x + 45., y + 23.)];
+            let id = format!("grade-{page}");
+            let annotation = Annotation::new(
+                id.clone(),
+                Kind::Ink(vec![stroke.to_vec()]),
+                Rect::new(x - 2., y - 2., x + 47., y + 25.),
+            );
+            let ack = agent(&mut viewer, AgentEdit::Add { page, annotation });
+            assert_eq!(deliver(&mut viewer, ack), 1);
+            sheets.push(Sheet {
+                id,
+                size: Size::new(600., 800.),
+                stroke,
+            });
+        }
+        let mut history = vec![sheets.clone()];
+        let from = rng.usize(3);
+        let to = if from == 0 || (from == 1 && rng.usize(2) == 0) {
+            2
+        } else {
+            0
+        };
+        let moved = sheets.remove(from);
+        sheets.insert(to, moved);
+        let ack = reply(viewer.move_pages(&[from], if to == 0 { 0 } else { 3 }));
+        assert_eq!(deliver(&mut viewer, ack), 1);
+        assert_eq!(viewer.target_pages(), [to]);
+        history.push(sheets.clone());
+
+        for _ in 0..1 + rng.usize(3) {
+            let ack = reply(viewer.rotate_pages(1));
+            assert_eq!(deliver(&mut viewer, ack), 1);
+            let sheet = &mut sheets[to];
+            for point in &mut sheet.stroke {
+                *point = Point::new(sheet.size.height - point.y, point.x);
+            }
+            sheet.size = Size::new(sheet.size.height, sheet.size.width);
+            history.push(sheets.clone());
+        }
+        let sheet = &mut sheets[to];
+        let dx = 5. + rng.usize(30) as f32;
+        let dy = 5. + rng.usize(30) as f32;
+        let rect = Rect::new(dx, dy, sheet.size.width - 8., sheet.size.height - 17.);
+        let ack = reply(viewer.change_pages(PageChange::Cropped {
+            pages: vec![to],
+            rect,
+            before: None,
+        }));
+        assert_eq!(deliver(&mut viewer, ack), 1);
+        for point in &mut sheet.stroke {
+            point.x -= dx;
+            point.y -= dy;
+        }
+        sheet.size = Size::new(rect.width(), rect.height());
+        history.push(sheets.clone());
+        let remove = (to + 1 + rng.usize(2)) % sheets.len();
+        viewer.pick_page(remove, Pick::Only);
+        let ack = reply(viewer.remove_pages());
+        assert_eq!(deliver(&mut viewer, ack), 1);
+        sheets.remove(remove);
+        history.push(sheets.clone());
+        check(&viewer, &dir, &sheets);
+        for before in history.iter().rev().skip(1) {
+            step(&mut viewer, EditMessage::Undo);
+            check(&viewer, &dir, before);
+        }
+        for after in history.iter().skip(1) {
+            step(&mut viewer, EditMessage::Redo);
+            check(&viewer, &dir, after);
+        }
+        assert!(!viewer.edit.history.can_redo());
+    }
+}

@@ -14,7 +14,7 @@ const AMPLE: Duration = Duration::from_secs(10);
 /// A form with a text field `name` and a checkbox `agree`, in a folder of
 /// its own.
 pub(super) fn form_fixture_in_folder() -> (tempfile::TempDir, PathBuf) {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let path = std::fs::canonicalize(dir.path())
         .unwrap()
         .join("original.pdf");
@@ -41,7 +41,7 @@ pub(super) fn page_count(path: &Path, password: Option<&str>) -> Option<usize> {
 
 /// `bytes` encrypted with `password`, as a protected student form is.
 fn protect(bytes: &[u8], password: &str) -> Vec<u8> {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let path = dir.path().join("plain.pdf");
     std::fs::write(&path, bytes).unwrap();
     MupdfEngine
@@ -185,7 +185,7 @@ pub(super) fn has_text(path: &Path, text: &str) -> bool {
 }
 
 pub(super) fn student_in_folder(name: &str) -> (tempfile::TempDir, PathBuf) {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let path = std::fs::canonicalize(dir.path())
         .unwrap()
         .join("original.pdf");
@@ -639,7 +639,7 @@ fn export_a_copy_holds_the_text_being_typed() {
 #[test]
 fn export_a_copy_holds_every_page_whatever_is_selected() {
     let (_dir, path) = student_in_folder("OLD");
-    let elsewhere = tempfile::tempdir().unwrap();
+    let elsewhere = crate::app::test_folder();
     let copy = elsewhere.path().join("recovery.pdf");
     let mut driver = Driver::new();
     let id = driver.open(&path);
@@ -716,7 +716,7 @@ fn printed_copy(driver: &mut Driver, id: window::Id) -> (tempfile::TempDir, Path
         driver.run_until(AMPLE, |driver| driver.printed.len() > before),
         "nothing was printed"
     );
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let path = dir.path().join("printed.pdf");
     std::fs::write(&path, driver.printed.last().unwrap()).unwrap();
     (dir, path)
@@ -972,7 +972,7 @@ fn a_protected_original_keeps_its_password_after_page_and_picture_exports() {
 #[test]
 fn quitting_with_several_windows_writes_every_grade() {
     for count in [2, 3] {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::app::test_folder();
         let folder = std::fs::canonicalize(dir.path()).unwrap();
         let mut driver = Driver::new();
         let mut windows = Vec::new();
@@ -999,7 +999,7 @@ fn quitting_with_several_windows_writes_every_grade() {
 /// one stays open with its grade, and its file is as it was.
 #[test]
 fn closing_three_windows_at_once_with_one_file_locked() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let folder = std::fs::canonicalize(dir.path()).unwrap();
     let one = folder.join("one.pdf");
     let two = folder.join("two.pdf");
@@ -1056,7 +1056,7 @@ fn closing_three_windows_at_once_with_one_file_locked() {
 /// Quit finish.
 #[test]
 fn quitting_with_one_locked_file_keeps_prev_open_until_discarded() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let folder = std::fs::canonicalize(dir.path()).unwrap();
     let mut driver = Driver::timed(25);
     let mut windows = Vec::new();
@@ -1277,7 +1277,7 @@ fn a_photo_locked_in_finder_says_so_and_saves_once_unlocked() {
 /// photo clears its warning.
 #[test]
 fn saving_another_photo_keeps_the_locked_photos_warning_until_that_photo_saves() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let root = std::fs::canonicalize(dir.path()).unwrap();
     let path_a = root.join("a.png");
     let path_b = root.join("b.png");
@@ -1387,8 +1387,8 @@ fn saving_another_photo_keeps_the_locked_photos_warning_until_that_photo_saves()
 #[test]
 fn a_markdown_file_locked_in_finder_says_so_and_saves_once_unlocked() {
     use prev::markdown::Message as M;
-    let dir = tempfile::tempdir().unwrap();
-    let path = std::fs::canonicalize(dir.path()).unwrap().join("notes.md");
+    let dir = crate::app::test_folder();
+    let path = dir.path().join("notes.md");
     std::fs::write(&path, "# Notes\n\nGrade later.\n").unwrap();
     let mut driver = Driver::new();
     let task = driver.prev.open_document(path.clone());
@@ -1466,7 +1466,7 @@ fn reading_and_quitting_leaves_files_alone() {
         ("no appearances", form_pdf()),
         ("needs appearances", needs_appearances),
     ] {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::app::test_folder();
         let path = std::fs::canonicalize(dir.path())
             .unwrap()
             .join("original.pdf");
@@ -1518,8 +1518,8 @@ fn photo_in_folder(
     height: u32,
     rgb: [u8; 3],
 ) -> (tempfile::TempDir, PathBuf) {
-    let dir = tempfile::tempdir().unwrap();
-    let path = std::fs::canonicalize(dir.path()).unwrap().join(name);
+    let dir = crate::app::test_folder();
+    let path = dir.path().join(name);
     ::image::RgbImage::from_pixel(width, height, ::image::Rgb(rgb))
         .save(&path)
         .unwrap();

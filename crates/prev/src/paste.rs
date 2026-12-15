@@ -239,12 +239,11 @@ pub use mac::{
 };
 
 #[cfg(all(test, target_os = "macos"))]
-pub(crate) use mac::test_board;
+pub(crate) use mac::{pasteboard_turn, test_board};
 
 /// The macOS general pasteboard, its types named for `choose`: prev's
 /// page marker, images, a copied file's URL and UTF-8 text.
 #[cfg(target_os = "macos")]
-#[allow(unsafe_code)]
 mod mac {
     use std::path::Path;
 
@@ -270,32 +269,119 @@ mod mac {
         ("public.utf8-plain-text", "text/plain;charset=utf-8"),
     ];
 
-    #[cfg(not(test))]
-    fn board() -> Retained<NSPasteboard> {
-        NSPasteboard::generalPasteboard()
+    /// The pasteboard to use: the person's general pasteboard in the app,
+    /// and a private one in any test build. The app's own interface tests
+    /// run in the program's test build, which links this library as a
+    /// normal (not `cfg(test)`) dependency, so the choice follows
+    /// `prev_store::paths::ISOLATED_FOR_TESTS`, which is true in every test
+    /// build, not `cfg(test)`. Otherwise those tests read the person's real
+    /// clipboard, from many threads at once.
+    fn board() -> Board {
+        if prev_store::paths::ISOLATED_FOR_TESTS {
+            test_board()
+        } else {
+            Board { board: NSPasteboard::generalPasteboard(), _turn: None }
+        }
     }
 
-    // Exercise actual NSPasteboard writes and reads, without touching the
-    // user's clipboard or sharing a board across parallel test readers.
+    // Tests exercise actual NSPasteboard writes and reads, without touching
+    // the person's clipboard or sharing a board across parallel test readers.
+    //
+    // Each test thread has a board of its own, but AppKit keeps state shared
+    // by all of them (its type cache and the pasteboard server connection).
+    // Parallel test threads using or releasing their boards at the same
+    // moment crashed inside it (EXC_BAD_ACCESS in
+    // -[NSPasteboard _updateTypeCacheIfNeeded], or an Objective-C exception
+    // that aborted the whole test program). So test threads take turns: a
+    // board is used, and released, by one thread at a time. A thread may
+    // take its turn again while it holds it.
+    static TURN_TAKEN: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
+    static TURN_FREED: std::sync::Condvar = std::sync::Condvar::new();
+    thread_local! {
+        static TURNS_HELD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    fn wait_turn() {
+        use std::sync::PoisonError;
+        let mut taken = TURN_TAKEN.lock().unwrap_or_else(PoisonError::into_inner);
+        while *taken {
+            taken = TURN_FREED.wait(taken).unwrap_or_else(PoisonError::into_inner);
+        }
+        *taken = true;
+    }
+
+    fn free_turn() {
+        *TURN_TAKEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = false;
+        TURN_FREED.notify_one();
+    }
+
+    /// A test thread's turn with the pasteboard, until dropped.
+    pub(crate) struct Turn(());
+
+    impl Turn {
+        fn take() -> Self {
+            TURNS_HELD.with(|held| {
+                if held.get() == 0 {
+                    wait_turn();
+                }
+                held.set(held.get() + 1);
+            });
+            Turn(())
+        }
+    }
+
+    impl Drop for Turn {
+        fn drop(&mut self) {
+            TURNS_HELD.with(|held| {
+                held.set(held.get() - 1);
+                if held.get() == 0 {
+                    free_turn();
+                }
+            });
+        }
+    }
+
+    /// A turn for a test that makes a pasteboard of its own, such as a
+    /// drag's, so it does not use AppKit's pasteboard state at the same
+    /// moment as another test thread.
     #[cfg(test)]
-    pub(crate) fn test_board() -> Retained<NSPasteboard> {
+    pub(crate) fn pasteboard_turn() -> Turn {
+        Turn::take()
+    }
+
+    /// A pasteboard, and in a test build the turn that goes with it.
+    pub(crate) struct Board {
+        board: Retained<NSPasteboard>,
+        _turn: Option<Turn>,
+    }
+
+    impl std::ops::Deref for Board {
+        type Target = NSPasteboard;
+        fn deref(&self) -> &NSPasteboard {
+            &self.board
+        }
+    }
+
+    /// A test thread's own pasteboard, held for one turn.
+    pub(crate) fn test_board() -> Board {
         struct PrivateBoard(Retained<NSPasteboard>);
+        #[expect(unsafe_code, reason = "Release the private test pasteboard via AppKit")]
         impl Drop for PrivateBoard {
             fn drop(&mut self) {
+                // Runs as the thread ends, after every Board of this
+                // thread is gone, so the thread holds no turn here.
+                wait_turn();
                 // SAFETY: only this test owns the unique named board.
                 // AppKit declares releaseGlobally as a no-argument void method.
                 unsafe { let _: () = objc2::msg_send![&*self.0, releaseGlobally]; }
+                free_turn();
             }
         }
         thread_local! {
             static BOARD: PrivateBoard = PrivateBoard(NSPasteboard::pasteboardWithUniqueName());
         }
-        BOARD.with(|board| board.0.clone())
-    }
-
-    #[cfg(test)]
-    fn board() -> Retained<NSPasteboard> {
-        test_board()
+        let turn = Turn::take();
+        Board { board: BOARD.with(|board| board.0.clone()), _turn: Some(turn) }
     }
 
     fn pasteboard_type(name: &str) -> Option<&'static str> {

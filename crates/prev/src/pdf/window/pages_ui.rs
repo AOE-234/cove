@@ -25,6 +25,7 @@ use crate::pdf::viewer::{PdfMessage, PdfViewer, Pick};
 use crate::ui::button::{self, Kind as ButtonKind};
 use crate::ui::component::{self, Backdrop};
 use crate::ui::dropdown::{self, Entry};
+use crate::ui::reading::switch::{self, choice};
 use crate::ui::{self, Icon, Type, style};
 
 /// Pages copied with Ctrl+C, as a PDF, for pasting into any window.
@@ -1423,17 +1424,13 @@ impl PdfWindow {
             let max_options_h =
                 (available_card_h - (pad_v * 2.0 + gap * 2.0 + title_h + action_h)).max(60.0);
 
-            let formats = component::connected(
-                Format::ALL
-                    .iter()
-                    .map(|format| {
-                        ui::button(ButtonKind::Tonal, format.label())
-                            .size(button::Size::ExtraSmall)
-                            .selected(export.format == *format)
-                            .on_press(send(ExportMessage::Format(*format)))
-                    })
-                    .collect(),
-            );
+            let formats = switch::switch(Format::ALL.map(|format| {
+                choice(
+                    format.label(),
+                    export.format == format,
+                    send(ExportMessage::Format(format)),
+                )
+            }));
             let check = |label: String, checked: bool, message: fn(bool) -> ExportMessage| {
                 iced::widget::checkbox(checked)
                     .label(label)
@@ -1494,33 +1491,24 @@ impl PdfWindow {
                 }
             } else {
                 options = options.push(component::section(crate::fl!("pages-export-resolution")));
-                options = options.push(component::connected(
-                    export::RESOLUTIONS
-                        .iter()
-                        .map(|dpi| {
-                            ui::button(
-                                ButtonKind::Tonal,
-                                crate::fl!("pages-export-dpi", dpi = (dpi.round() as i64)),
-                            )
-                            .size(button::Size::ExtraSmall)
-                            .selected(export.dpi == *dpi)
-                            .on_press(send(ExportMessage::Dpi(*dpi)))
-                        })
-                        .collect(),
-                ));
+                options = options.push(switch::switch(export::RESOLUTIONS.map(|dpi| {
+                    choice(
+                        crate::fl!("pages-export-dpi", dpi = (dpi.round() as i64)),
+                        export.dpi == dpi,
+                        send(ExportMessage::Dpi(dpi)),
+                    )
+                })));
                 if export.format == Format::Jpeg {
                     options = options.push(component::section(crate::fl!("pages-export-quality")));
-                    options = options.push(component::connected(
-                        export::qualities()
-                            .into_iter()
-                            .map(|(label, quality)| {
-                                ui::button(ButtonKind::Tonal, label)
-                                    .size(button::Size::ExtraSmall)
-                                    .selected(export.quality == quality)
-                                    .on_press(send(ExportMessage::Quality(quality)))
-                            })
-                            .collect(),
-                    ));
+                    options = options.push(switch::switch(export::qualities().into_iter().map(
+                        |(label, quality)| {
+                            choice(
+                                label,
+                                export.quality == quality,
+                                send(ExportMessage::Quality(quality)),
+                            )
+                        },
+                    )));
                 }
                 let note = if export.format.is_multipage() {
                     crate::fl!("pages-export-one-file")
@@ -1572,7 +1560,7 @@ impl PdfWindow {
             .width(body_width);
 
             let card = container(body).padding([pad_v, pad_h]).style(style::dialog);
-            container(ui::enter::grow(card))
+            container(card)
                 .center(Fill)
                 .padding(iced::Padding {
                     top: top_inset,

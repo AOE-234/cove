@@ -1,5 +1,6 @@
 //! A paint-only layer. The containing iced button still owns the whole hit area.
 use super::*;
+use super::shade::Shading;
 use iced::advanced::{Clipboard, Renderer as _, Shell, widget::tree};
 use iced::{Event, window};
 
@@ -25,12 +26,35 @@ pub(super) struct TileState {
     pressed: bool,
 }
 
+/// A tile's pointer, and how far its shading has come.
+struct Shaded {
+    pointer: TileState,
+    shading: Shading,
+}
+
+impl Tile {
+    /// Whether the pointer is over the tile, and whether it is down on it.
+    fn pointer(&self, pointer: TileState, bounds: Rectangle, cursor: mouse::Cursor) -> (bool, bool) {
+        let pointer = TileState {
+            hovered: cursor.is_over(bounds),
+            pressed: pointer.pressed,
+        };
+        #[cfg(target_os = "macos")]
+        let pointer = self.heading.as_ref().map_or(pointer, |state| state.get());
+        let over = self.held || pointer.hovered;
+        (over, over && (self.held || pointer.pressed))
+    }
+}
+
 impl<M> Widget<M, Theme, iced::Renderer> for Tile {
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<TileState>()
+        tree::Tag::of::<Shaded>()
     }
     fn state(&self) -> tree::State {
-        tree::State::new(TileState::default())
+        tree::State::new(Shaded {
+            pointer: TileState::default(),
+            shading: Shading::new(self.held),
+        })
     }
     fn size(&self) -> Size<Length> {
         Size::new(Length::Fill, Length::Fill)
@@ -54,7 +78,14 @@ impl<M> Widget<M, Theme, iced::Renderer> for Tile {
         shell: &mut Shell<'_, M>,
         _: &Rectangle,
     ) {
-        let state = tree.state.downcast_mut::<TileState>();
+        let shaded = tree.state.downcast_mut::<Shaded>();
+        if let Event::Window(window::Event::RedrawRequested(now)) = event {
+            let (over, down) = self.pointer(shaded.pointer, layout.bounds(), cursor);
+            if shaded.shading.advance(over, down, *now) {
+                shell.request_redraw();
+            }
+        }
+        let state = &mut shaded.pointer;
         let previous = *state;
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
@@ -115,20 +146,16 @@ impl<M> Widget<M, Theme, iced::Renderer> for Tile {
         if self.active {
             renderer.fill_quad(quad, tool_sel_fill(theme));
         }
-        let pointer = TileState {
-            hovered: cursor.is_over(bounds),
-            pressed: tree.state.downcast_ref::<TileState>().pressed,
-        };
-        #[cfg(target_os = "macos")]
-        let pointer = self.heading.as_ref().map_or(pointer, |state| state.get());
-        if (self.outset.is_none() || !self.active) && (self.held || pointer.hovered) {
-            let pressed = self.held || pointer.pressed;
-            let alpha = match (theme.extended_palette().is_dark, pressed) {
-                (false, false) => 0.08,
-                (false, true) => 0.16,
-                (true, false) => 0.12,
-                (true, true) => 0.22,
+        let shaded = tree.state.downcast_ref::<Shaded>();
+        let (over, down) = self.pointer(shaded.pointer, bounds, cursor);
+        let (hover, press) = shaded.shading.shown(over, down);
+        if (self.outset.is_none() || !self.active) && hover > 0. {
+            let (over, down) = if theme.extended_palette().is_dark {
+                (0.12, 0.22)
+            } else {
+                (0.08, 0.16)
             };
+            let alpha = hover * (over + press * (down - over));
             let shade = if self.active {
                 Color::BLACK
             } else {
@@ -137,12 +164,13 @@ impl<M> Widget<M, Theme, iced::Renderer> for Tile {
             renderer.fill_quad(quad, shade.scale_alpha(alpha));
         }
         #[cfg(target_os = "macos")]
-        if self.ink.is_some() && (self.active || pointer.hovered)
+        if self.ink.is_some() && (self.active || hover > 0.)
             && let Some(handle) = super::symbols_macos::tinted_sf_symbol_medium("chevron.down", 9., 12, title(theme))
         {
             let r = quad.bounds;
             let rect = Rectangle { x: r.x + r.width - super::PLATE_X - 11., y: r.center_y() - 6., width: 12., height: 12. };
-            renderer.draw_image(Image::new(handle), rect, rect);
+            let shown = if self.active { 1. } else { hover };
+            renderer.draw_image(Image::new(handle).opacity(shown), rect, rect);
         }
     }
 }

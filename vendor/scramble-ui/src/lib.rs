@@ -10,6 +10,7 @@ pub mod desktop;
 pub mod dir;
 pub mod dropdown;
 pub mod enter;
+pub mod fade;
 pub mod field;
 pub mod font;
 pub mod icon;

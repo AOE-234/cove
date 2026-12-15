@@ -209,7 +209,7 @@ impl PdfWindow {
             let card = crate::pdf::context_macos::area(
                 card,
                 self.modifiers,
-                Message::SidebarContext(ContextTarget::Bookmark(page)),
+                ContextTarget::Bookmark(page),
             );
             card
         });

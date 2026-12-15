@@ -3,9 +3,9 @@ use super::*;
 use prev::dnd::{DragEvent, DragPayloadInfo};
 use prev_store::settings::EdgeSplitDelay::{BriefHold, Instant as Immediate, Off};
 
-const SURFACE: usize = 26263;
+pub(super) const SURFACE: usize = 26263;
 
-fn send(app: &mut App, event: DragEvent) {
+pub(super) fn send(app: &mut App, event: DragEvent) {
     let info = DragPayloadInfo {
         file_count: 1,
         is_single_image: false,
@@ -28,7 +28,7 @@ pub(super) fn enter(app: &mut App, at: iced::Point) {
     );
 }
 
-fn hover(app: &mut App, at: iced::Point) {
+pub(super) fn hover(app: &mut App, at: iced::Point) {
     send(
         app,
         DragEvent::Moved {
@@ -39,7 +39,7 @@ fn hover(app: &mut App, at: iced::Point) {
     );
 }
 
-fn drop_file(app: &mut App, at: iced::Point) {
+pub(super) fn drop_file(app: &mut App, at: iced::Point) {
     let path = app._dir.path().join("Incoming.pdf");
     numbered_packet(&path, &[(430, 610); 2]);
     send(
@@ -56,7 +56,15 @@ fn drop_file(app: &mut App, at: iced::Point) {
     finish(app);
 }
 
-fn prepare(app: &mut App, size: Size) -> Rectangle {
+/// Whether `inner` lies in `outer`, its edges included.
+pub(super) fn within(inner: Rectangle, outer: Rectangle) -> bool {
+    inner.x >= outer.x - 0.01
+        && inner.y >= outer.y - 0.01
+        && inner.x + inner.width <= outer.x + outer.width + 0.01
+        && inner.y + inner.height <= outer.y + outer.height + 0.01
+}
+
+pub(super) fn prepare(app: &mut App, size: Size) -> Rectangle {
     app.prev.settings_path = Some(app._dir.path().join("settings.toml"));
     app.prev.windows.get_mut(&app.id).unwrap().surface = Some(SURFACE);
     app.frame(TITLE_BAR, size, false);
@@ -97,10 +105,7 @@ fn ui_invariant_four_edges_match_their_hits_and_blank_releases_cancel() {
             assert!(!open.contains(blank) && (pages.is_none() || !add.contains(blank)));
             for (i, edge) in targets.iter().enumerate() {
                 let b = edge.bounds();
-                assert!(
-                    area.contains(b.position())
-                        && area.contains(iced::Point::new(b.x + b.width, b.y + b.height))
-                );
+                assert!(within(b, area), "{b:?} in {area:?}");
                 assert!(b.intersection(&open).is_none());
                 assert!(pages.is_none() || b.intersection(&add).is_none());
                 for other in &targets[..i] {
@@ -116,6 +121,32 @@ fn ui_invariant_four_edges_match_their_hits_and_blank_releases_cancel() {
                     window.split_edge(iced::Point::new(b.x - 0.1, b.center_y()), false),
                     None
                 );
+                // The spot lies within where holding on it counts, which
+                // goes on to the very edge of the document.
+                let rest = edge.rest();
+                assert!(within(rest, b), "{rest:?} in {b:?}");
+                let (centre, right, bottom) =
+                    (area.center(), area.x + area.width, area.y + area.height);
+                let (edge_point, past) = [
+                    (
+                        iced::Point::new(area.x, centre.y),
+                        iced::Point::new(area.x - 0.1, centre.y),
+                    ),
+                    (
+                        iced::Point::new(right, centre.y),
+                        iced::Point::new(right + 0.1, centre.y),
+                    ),
+                    (
+                        iced::Point::new(centre.x, area.y),
+                        iced::Point::new(centre.x, area.y - 0.1),
+                    ),
+                    (
+                        iced::Point::new(centre.x, bottom),
+                        iced::Point::new(centre.x, bottom + 0.1),
+                    ),
+                ][i];
+                assert_eq!(window.split_edge(edge_point, false), Some(*edge));
+                assert_eq!(window.split_edge(past, false), None);
             }
             for delay in [BriefHold, Immediate, Off] {
                 app.prev.settings.edge_split_delay = delay;
@@ -232,51 +263,19 @@ fn ui_invariant_split_drop_pictures_and_feedback() {
     picture(&mut app, "drag-overlay-4edges-resting", true);
     let left = app.prev.windows[&app.id].split_targets(false).unwrap()[0].bounds();
     hover(&mut app, left.center());
-    assert!(label_bounds(&mut app, "Hold to split").is_some());
+    // Held, it still says its name, as do the others.
+    assert!(label_bounds(&mut app, "Split Left").is_some());
+    assert!(label_bounds(&mut app, "Split Right").is_some());
     assert!(label_bounds(&mut app, "Open in New Tab").is_some());
-    // Sample the actual edge fill, away from its icon and label. The
-    // border and fill use the same progress clock as the release guard.
-    let light = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, false, true);
-    let fill = [0, 95, 190, 285].map(|ms| {
-        paired::TEST_EDGE_TIME.set(Some(start + Duration::from_millis(ms)));
-        let frame = premium_a::image_of(&mut app, &light);
-        frame
-            .get_pixel((left.center_x() * 2.) as u32, ((left.y + 20.) * 2.) as u32)
-            .0[2]
-    });
-    assert!(fill.windows(2).all(|p| p[0] > p[1]), "hold fill {fill:?}");
     let generation = app.prev.windows[&app.id].file_split.unwrap().generation;
     paired::TEST_EDGE_TIME.set(Some(start + BriefHold.duration().unwrap()));
     app.deliver(vec![Message::EdgeWake(app.id, generation)]);
     app.settle(vec![]);
-    assert!(label_bounds(&mut app, "Release to split").is_some());
-    picture(&mut app, "drag-overlay-edge-ready", false);
-    // A ready half must never paint across a centre-card icon or title.
-    app.prev.settings.edge_split_delay = Immediate;
-    hover(&mut app, area.center());
-    let resting = premium_a::image_of(&mut app, &light);
-    let (add, open) = pdf_window::drop_card_bounds(area);
-    for edge in app.prev.windows[&app.id].split_targets(false).unwrap() {
-        hover(&mut app, edge.bounds().center());
-        assert!(app.prev.side_preview(app.id).is_some());
-        let ready = premium_a::image_of(&mut app, &light);
-        for card in [add, open] {
-            let crop = |frame: &::image::RgbaImage| {
-                ::image::imageops::crop_imm(
-                    frame,
-                    (card.x * 2.) as u32,
-                    (card.y * 2.) as u32,
-                    (card.width * 2.) as u32,
-                    (card.height * 2.) as u32,
-                )
-                .to_image()
-            };
-            assert!(
-                crop(&resting) == crop(&ready),
-                "preview covers {card:?} for {edge:?}"
-            );
-        }
+    assert!(label_bounds(&mut app, "Release to open here").is_some());
+    for gone in ["Split Left", "Split Right", "Split Top", "Open in New Tab"] {
+        assert!(label_bounds(&mut app, gone).is_none(), "{gone}");
     }
+    picture(&mut app, "drag-overlay-edge-ready", false);
     paired::TEST_EDGE_TIME.set(None);
     send(&mut app, DragEvent::Left { surface: SURFACE });
     let area = prepare(&mut app, Size::new(420., 320.));
@@ -297,7 +296,7 @@ fn ui_invariant_pages_corner_and_split_left_do_not_steal_each_others_drops() {
     let rail = app.prev.windows[&app.id].split_targets(false).unwrap()[0].bounds();
     let left = iced::Point::new(20., rail.center_y());
     enter(&mut app, left);
-    assert!(app.prev.side_preview(app.id).is_some());
+    assert!(app.prev.chosen_edge(app.id).is_some());
     assert_eq!(app.pdf().sidebar(), original);
     let corner = iced::Point::new(20., area.y + 60.);
     assert!(corner.y < rail.y);
@@ -326,7 +325,7 @@ fn ui_invariant_pages_corner_and_split_left_do_not_steal_each_others_drops() {
             assert!(b.intersection(&add).is_none() && b.intersection(&open).is_none());
         }
         enter(&mut app, edges[0].bounds().center());
-        assert!(app.prev.side_preview(app.id).is_some());
+        assert!(app.prev.chosen_edge(app.id).is_some());
         assert!(app.pdf().sidebar_drop_gap().is_none());
         assert!(app.prev.split_rails(app.id).is_some());
         send(&mut app, DragEvent::Left { surface: SURFACE });
@@ -382,8 +381,9 @@ fn ui_invariant_finder_edge_splits_markdown_photo_and_svg_without_changing_the_o
             .bounds()
             .center();
         enter(&mut app, edge);
-        assert!(app.prev.side_preview(app.id).is_some());
-        assert!(label_bounds(&mut app, "Open in New Tab").is_some());
+        assert!(app.prev.chosen_edge(app.id).is_some());
+        assert!(label_bounds(&mut app, "Open in New Tab").is_none());
+        assert!(label_bounds(&mut app, "Release to open here").is_some());
         drop_file(&mut app, edge);
         assert_eq!(app.doc(), owner);
         let win = &app.prev.windows[&app.id];
@@ -491,7 +491,7 @@ fn ui_invariant_off_target_brief_hold_waits_for_the_preview_wake() {
     paired::TEST_EDGE_TIME.set(Some(start));
     enter(&mut app, at);
     paired::TEST_EDGE_TIME.set(Some(start + BriefHold.duration().unwrap()));
-    assert!(app.prev.side_preview(app.id).is_none());
+    assert!(app.prev.chosen_edge(app.id).is_none());
     drop_file(&mut app, at);
     paired::TEST_EDGE_TIME.set(None);
     assert!(app.prev.windows[&app.id].comparison_state.is_none());

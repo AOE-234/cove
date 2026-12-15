@@ -23,12 +23,11 @@ use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once};
 
-use muda::{ContextMenu, Menu, MenuItem, PredefinedMenuItem};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAlert, NSAlertFirstButtonReturn, NSApplication, NSButton, NSDocumentController, NSEvent,
+    NSAlert, NSAlertFirstButtonReturn, NSButton, NSDocumentController, NSEvent,
     NSEventMask, NSMenu, NSMenuDelegate, NSMenuItem, NSWorkspace,
 };
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSSize, NSString, NSURL, NSUserDefaults};
@@ -291,64 +290,6 @@ pub fn clear_question(mtm: MainThreadMarker) -> (Retained<NSAlert>, Retained<NSB
             .as_deref(),
     );
     (alert, cancel)
-}
-
-#[derive(Clone, Copy)]
-pub enum StartMenu {
-    Open,
-    Reveal,
-    Remove,
-    /// Move to Trash, for the files picked or the one clicked (wish 173).
-    Trash,
-}
-
-const CONTEXT_PREFIX: &str = "prev-start-context-";
-
-thread_local! {
-    static PICKED: Cell<Option<StartMenu>> = const { Cell::new(None) };
-}
-
-pub(crate) fn handle_context_event(id: &str) -> bool {
-    let pick = match id.strip_prefix(CONTEXT_PREFIX) {
-        Some("open") => StartMenu::Open,
-        Some("reveal") => StartMenu::Reveal,
-        Some("remove") => StartMenu::Remove,
-        Some("trash") => StartMenu::Trash,
-        _ => return false,
-    };
-    PICKED.set(Some(pick));
-    true
-}
-
-pub fn context_menu(surface: usize) -> Option<StartMenu> {
-    let view = NSApplication::sharedApplication(MainThreadMarker::new()?)
-        .keyWindow()?
-        .contentView()?;
-    if Retained::as_ptr(&view) as usize != surface {
-        return None;
-    }
-    let menu = Menu::new();
-    for (name, label) in [
-        ("open", crate::fl!("app-start-menu-open")),
-        ("reveal", crate::fl!("app-start-menu-reveal")),
-        ("remove", crate::fl!("app-start-menu-remove")),
-        ("trash", "Move to Trash".to_owned()),
-    ] {
-        if matches!(name, "remove" | "trash") {
-            menu.append(&PredefinedMenuItem::separator()).ok()?;
-        }
-        menu.append(&MenuItem::with_id(
-            format!("{CONTEXT_PREFIX}{name}"),
-            label.replace('&', "&&"),
-            true,
-            None,
-        ))
-        .ok()?;
-    }
-    PICKED.set(None);
-    // This retained view belongs to the key window on the main thread.
-    unsafe { menu.show_context_menu_for_nsview(Retained::as_ptr(&view).cast(), None) };
-    PICKED.take()
 }
 
 /// The recent files, newest first, combining AppKit's live list with Cove's

@@ -775,7 +775,7 @@ mod tests {
         // The system temp and drag folders are intentionally absent from Recents.
         // These two scratch documents stand in for ordinary Finder files.
         let files = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
-        let transient = tempfile::tempdir().unwrap();
+        let transient = crate::app::test_folder();
         let write = |file: PathBuf| {
             std::fs::write(&file, b"# Reading\n").unwrap();
             file.canonicalize().unwrap()
@@ -833,7 +833,7 @@ mod tests {
     /// order the photo's tab loaded them in.
     #[test]
     fn opening_a_picture_again_shows_that_picture_not_its_folder_neighbour() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::app::test_folder();
         let photo = dir.path().join("Red photo.png");
         let drawing = dir.path().join("Blue drawing.svg");
         let pixel = image::RgbImage::from_pixel(8, 6, image::Rgb([220, 30, 30]));
@@ -889,7 +889,7 @@ mod tests {
     /// its "N of M" place, the numbering "go to image N" takes.
     #[test]
     fn the_shown_picture_number_is_its_place_in_the_folder_order() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::app::test_folder();
         let photo = dir.path().join("Red photo.png");
         let first = dir.path().join("Blue drawing.png");
         for path in [&photo, &first] {
@@ -924,7 +924,7 @@ mod tests {
 
     #[test]
     fn a_stalled_probe_does_not_stop_fast_files_or_ui_updates_and_tabs_keep_request_order() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::app::test_folder();
         let slow = dir.path().join("slow.pdf");
         let fast = dir.path().join("fast.pdf");
         let later = dir.path().join("later.pdf");

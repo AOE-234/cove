@@ -96,6 +96,8 @@ fn button_rebuilt_by_responsive_repaints_on_hover() {
 
 #[test]
 fn button_inside_popover_repaints_on_hover() {
+    // Its own way in, when motion is on, asks for frames too.
+    scramble_ui::motion::set_reduced(true);
     let anchor = iced::widget::space().width(60).height(30);
     check_redraws(
         scramble_ui::popover::popover(anchor, Some(responsive_button()), ()).into(),

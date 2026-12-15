@@ -9,35 +9,21 @@ pub use scramble_ui::*;
 pub mod style {
     pub use scramble_ui::style::*;
 
+    use iced::Theme;
     use iced::widget::container;
-    use iced::{Background, Theme, border};
 
-    /// The hover-help card, in the theme's inverse colours. Light mode keeps
-    /// the library's dark card. In dark mode the library's card is a cool
-    /// slate, so Cove inverts its own warm roles instead: the dark theme's
-    /// title ink becomes the card and its surface the text (cream on
-    /// espresso in Cove's palette), well over 4.5:1.
+    /// The hover-help card (wish 278): never the inverted dark card with
+    /// white text. In light mode it is the palest warm cream with the title
+    /// ink; in dark mode the menus' raised tone with the light title ink.
+    /// A faint warm outline and a soft shadow keep it apart from the page
+    /// and from the bars, and its text stays well over 4.5:1 on it.
     pub fn tooltip(theme: &Theme) -> container::Style {
-        let scheme = scramble_ui::Scheme::of(theme);
-        if !scheme.dark {
-            return scramble_ui::style::tooltip(theme);
-        }
-        let (fill, ink) = tooltip_colors(&scheme);
-        container::Style {
-            background: Some(Background::Color(fill)),
-            text_color: Some(ink),
-            border: border::rounded(scramble_ui::shape::EXTRA_SMALL),
-            ..container::Style::default()
-        }
+        scramble_ui::style::tooltip(theme)
     }
 
     /// The tooltip card's fill and text colours for `scheme`.
     pub fn tooltip_colors(scheme: &scramble_ui::Scheme) -> (iced::Color, iced::Color) {
-        if scheme.dark {
-            (scheme.on_surface, scheme.surface)
-        } else {
-            (scheme.inverse_surface, scheme.inverse_on_surface)
-        }
+        scramble_ui::style::tooltip_colors(scheme)
     }
 }
 
@@ -193,7 +179,7 @@ pub mod component {
                 .width(card_width)
                 .style(super::style::dialog);
             iced::widget::opaque(
-                container(scramble_ui::enter::grow(card))
+                container(card)
                     .center(Fill)
                     .padding(Padding {
                         top: top_inset,
@@ -299,25 +285,6 @@ pub mod component {
     pub fn connected_with_tips<'a, Message: Clone + 'a>(
         buttons: Vec<(button::Button<'a, Message>, Option<text::Fragment<'a>>)>,
     ) -> Element<'a, Message> {
-        connected_group(buttons, |button, label| match label {
-            Some(label) => tip(button, label),
-            None => button.into(),
-        })
-    }
-
-    /// Longer reading explanations share the same delay as More.
-    pub fn connected_with_help<'a, Message: Clone + 'a>(
-        buttons: Vec<(button::Button<'a, Message>, &'static str)>,
-    ) -> Element<'a, Message> {
-        connected_group(buttons, |button, help| {
-            super::reading::controls::settings_help(button, help)
-        })
-    }
-
-    fn connected_group<'a, Message: Clone + 'a, T>(
-        buttons: Vec<(button::Button<'a, Message>, T)>,
-        decorate: impl Fn(button::Button<'a, Message>, T) -> Element<'a, Message>,
-    ) -> Element<'a, Message> {
         use button::Position;
         let count = buttons.len();
         crate::ui::dir::row(
@@ -331,7 +298,11 @@ pub mod component {
                         (index, count) if index + 1 == count => Position::Last,
                         _ => Position::Middle,
                     };
-                    decorate(button.position(position), label)
+                    let button = button.position(position);
+                    match label {
+                        Some(label) => tip(button, label),
+                        None => button.into(),
+                    }
                 }),
         )
         .spacing(2)
@@ -413,20 +384,18 @@ pub mod component {
         ])
         .into()
     }
-
-    /// A connected button group, where one choice is selected.
-    pub fn connected<'a, Message: Clone + 'a>(
-        buttons: Vec<button::Button<'a, Message>>,
-    ) -> Element<'a, Message> {
-        connected_with_tips(buttons.into_iter().map(|button| (button, None)).collect())
-    }
 }
 
+pub mod aside;
 pub mod bound;
+pub mod reach;
 pub(crate) mod key_button;
 pub mod color_picker;
 pub mod drag_region;
+#[cfg(target_os = "macos")]
+pub mod edge_spots;
 pub mod export;
+pub mod follow;
 pub mod renew;
 pub mod selection_pill;
 pub mod spinner;

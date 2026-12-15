@@ -71,7 +71,26 @@ impl Driver {
     }
 
     fn send(&mut self, message: Message) {
+        // Count accepted pixels, not a stale decode or a failed fitted copy.
+        #[cfg(feature = "early")]
+        let candidate = match &message {
+            Message::FittedReady(index, ..)
+            | Message::Early(index, ..)
+            | Message::Loaded(index, ..)
+                if !self.window.has_thumbnail(*index) =>
+            {
+                Some(*index)
+            }
+            _ => None,
+        };
         let task = self.window.update(message);
+        #[cfg(feature = "early")]
+        if let Some(index) = candidate
+            && self.window.has_thumbnail(index)
+        {
+            self.seen
+                .push(("thumbnail", index, "ok".into(), self.started.elapsed()));
+        }
         self.push(task);
     }
 
@@ -417,17 +436,11 @@ pub fn time(folders: &Path, rounds: usize) {
             let first_picture = [sharp, first_thumbnail].into_iter().flatten().min();
             let thumbnails: Option<Vec<Duration>> = (0..count)
                 .map(|index| {
-                    // The photo engine's copy of the photo shown brings
-                    // its thumbnail too.
-                    [
-                        driver.first("loaded", index),
-                        driver.first("early-thumbnail", index),
-                        driver.first("early", index),
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .map(|e| e.3)
-                    .min()
+                    #[cfg(feature = "early")]
+                    let event = "thumbnail";
+                    #[cfg(not(feature = "early"))]
+                    let event = "loaded";
+                    driver.first(event, index).map(|e| e.3)
                 })
                 .collect();
             let full_decodes = driver

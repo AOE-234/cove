@@ -598,6 +598,16 @@ impl PdfViewer {
             self.current = page;
         }
         self.page_cause = super::PageChangeCause::Relaid(previous);
+        let turn = match &sent.edit {
+            PageEdit::Rotate {
+                pages,
+                quarter_turns,
+            } => super::PageMove::Turned {
+                pages: pages.clone(),
+                quarter_turns: *quarter_turns,
+            },
+            _ => super::PageMove::Still,
+        };
         self.relayout(page);
         let follow = match follow {
             // Show the pages that moved or turned.
@@ -629,6 +639,8 @@ impl PdfViewer {
                 Task::none()
             }
         };
+        // Last, as following the pages counts as a step of its own.
+        self.moved(turn);
         if !sibling {
             self.requests.push(Request::Changed);
             if let Some(count) = redacted_count {
@@ -771,7 +783,7 @@ impl PdfViewer {
         self.previews_requested.clear();
         self.previews_stale.clear();
         self.thumbnails_waiting.clear();
-        self.texts_requested.clear();
+        self.cancel_text_requests();
         self.ocr_in_flight.clear();
         self.ocr_manual_waiting.clear();
         self.links_requested.clear();

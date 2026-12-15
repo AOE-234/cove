@@ -44,7 +44,7 @@ fn within(frame: Frame, areas: &[Rectangle]) -> (Size, Option<Point>) {
 }
 
 #[cfg(all(target_os = "macos", not(test)))]
-#[allow(unsafe_code)]
+#[expect(unsafe_code, reason = "Read macOS display work areas through AppKit")]
 fn areas() -> Vec<Rectangle> {
     use objc2::{MainThreadMarker, class, msg_send, runtime::AnyObject};
     use objc2_foundation::NSRect;

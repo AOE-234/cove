@@ -45,7 +45,7 @@ impl Backdrop {
         }
     }
 
-    fn color(self, theme: &Theme) -> Color {
+    pub(super) fn color(self, theme: &Theme) -> Color {
         match self {
             Self::Warm => ui::Scheme::of(theme).surface,
             Self::Light | Self::Check => Color::WHITE,
@@ -321,38 +321,7 @@ impl ImageWindow {
                 // Editing from the strip opens this picture even without
                 // navigating away from the current one.
                 self.items[index].visited = true;
-                if !self.take_edit_access(index) { return Task::none(); }
-                if self.item_decoded(index) {
-                    if !self.item_editable(index) {
-                        return Task::none();
-                    }
-                    return self.edit_at(index, edit);
-                }
-                // A distant selection change may have unloaded the clicked
-                // thumbnail before this bound command executed. Reload the
-                // same verified file and apply the edit once decoded.
-                if matches!(
-                    self.items[index].state,
-                    super::ItemState::Waiting | super::ItemState::Loading
-                ) {
-                    let expected = self.items[index].known_revision.clone();
-                    let path = self.items[index].path.clone();
-                    if expected
-                        .as_ref()
-                        .is_some_and(|revision| !revision.matches(&path))
-                    {
-                        self.items[index].save_failed = true;
-                        self.notice = Some(crate::fl!(
-                            "image-save-failed",
-                            path = path.display().to_string(),
-                            error = "the file changed on disk"
-                        ));
-                        return Task::none();
-                    }
-                    self.pending_filmstrip_edits.push((index, edit, expected));
-                    return self.load_item_now(index);
-                }
-                return Task::none();
+                return self.edit_at(index, edit);
             }
             Message::Copied(file_path, result) => {
                 self.notice = result
@@ -536,7 +505,6 @@ impl ImageWindow {
 
     fn tool(&self, tool: Tool, hidden: bool) -> Element<'_, Message> {
         let fit = self.fit == Fit::Fit;
-        let editable = self.can_edit_current() && !self.marked();
         let (glyph, caption, message, active) = match tool {
             Tool::Fit => {
                 let (label, key, action) = if fit {
@@ -573,7 +541,7 @@ impl ImageWindow {
             Tool::Rotate => (
                 Glyph::RotateLeft,
                 shortcuts::hint(crate::fl!("reading-rotate-left"), Action::RotateLeft),
-                editable.then_some(Message::Edit(Edit::RotateLeft)),
+                self.can_rotate_or_flip().then_some(Message::Edit(Edit::RotateLeft)),
                 false,
             ),
             Tool::Laser => {
@@ -1300,6 +1268,7 @@ impl ImageWindow {
     /// The image options beside the More menu.
     fn more_panel(&self, group: Group) -> Element<'_, Message> {
         let editable = self.can_edit_current() && !self.marked();
+        let turn = self.can_rotate_or_flip();
         let rows = match group {
             Group::Backdrop => column![self.backdrop_control(true)],
             Group::Display => {
@@ -1377,7 +1346,7 @@ impl ImageWindow {
                                     crate::fl!("reading-rotate-left"),
                                     Action::RotateLeft
                                 ),
-                                editable.then_some(Message::Edit(Edit::RotateLeft)),
+                                turn.then_some(Message::Edit(Edit::RotateLeft)),
                                 false,
                                 44.,
                                 bar::BarScale::Standard
@@ -1393,7 +1362,7 @@ impl ImageWindow {
                                     crate::fl!("reading-rotate-right"),
                                     Action::RotateRight
                                 ),
-                                editable.then_some(Message::Edit(Edit::RotateRight)),
+                                turn.then_some(Message::Edit(Edit::RotateRight)),
                                 false,
                                 44.,
                                 bar::BarScale::Standard
@@ -1410,7 +1379,7 @@ impl ImageWindow {
                                     Action::FlipHorizontal
                                 ),
                                 false,
-                                editable.then_some(Message::Edit(Edit::FlipHorizontal))
+                                turn.then_some(Message::Edit(Edit::FlipHorizontal))
                             ))
                             .width(Fill)
                             .center_x(Fill),
@@ -1424,7 +1393,7 @@ impl ImageWindow {
                                     Action::FlipVertical
                                 ),
                                 false,
-                                editable.then_some(Message::Edit(Edit::FlipVertical))
+                                turn.then_some(Message::Edit(Edit::FlipVertical))
                             ))
                             .width(Fill)
                             .center_x(Fill),
@@ -1646,7 +1615,8 @@ impl ImageWindow {
             (!self.item_is_early_preview(target) && self.item_shown(target).is_some())
                 .then_some(Message::FilmstripCopyImage(target)),
         ));
-        let editable = self.item_editable(target) && !self.item_is_marked(target);
+        let editable = (self.item_editable(target) && !self.item_is_marked(target))
+            || (target == self.current && self.can_queue_turn(target));
         if !self.item_is_svg(target) && editable {
             menu = menu
                 .push(doc::divider())
@@ -1854,13 +1824,13 @@ impl ImageWindow {
                     Icon::RotateLeft,
                     crate::fl!("reading-rotate-left"),
                     &shortcuts::label(Action::RotateLeft).unwrap_or_default(),
-                    editable.then_some(Message::Edit(Edit::RotateLeft)),
+                    self.can_rotate_or_flip().then_some(Message::Edit(Edit::RotateLeft)),
                 ))
                 .push(doc::menu_row(
                     Icon::RotateRight,
                     crate::fl!("reading-rotate-right"),
                     &shortcuts::label(Action::RotateRight).unwrap_or_default(),
-                    editable.then_some(Message::Edit(Edit::RotateRight)),
+                    self.can_rotate_or_flip().then_some(Message::Edit(Edit::RotateRight)),
                 ))
                 .push(doc::menu_row(
                     Icon::Crop,
@@ -1884,25 +1854,25 @@ impl ImageWindow {
                 .push(doc::menu_row(
                     Icon::FitPage,
                     crate::fl!("reading-fit"),
-                    "",
+                    &shortcuts::label(Action::ZoomToFit).unwrap_or_default(),
                     Some(Message::FitToWindow),
                 ))
                 .push(doc::menu_row(
                     Icon::OneToOne,
                     crate::fl!("reading-actual-size"),
-                    "",
+                    &shortcuts::label(Action::ActualSize).unwrap_or_default(),
                     Some(Message::ActualSize),
                 ))
                 .push(doc::menu_row(
                     Icon::ZoomIn,
                     crate::fl!("reading-zoom-in"),
-                    "",
+                    &shortcuts::label(Action::ZoomIn).unwrap_or_default(),
                     Some(Message::ZoomIn),
                 ))
                 .push(doc::menu_row(
                     Icon::ZoomOut,
                     crate::fl!("reading-zoom-out"),
-                    "",
+                    &shortcuts::label(Action::ZoomOut).unwrap_or_default(),
                     Some(Message::ZoomOut),
                 ))
                 .push(doc::divider())
@@ -1915,7 +1885,7 @@ impl ImageWindow {
                 .push(doc::menu_row(
                     Icon::Print,
                     crate::fl!("reading-print"),
-                    "",
+                    &shortcuts::label(Action::Print).unwrap_or_default(),
                     Some(Message::Print),
                 )),
         )

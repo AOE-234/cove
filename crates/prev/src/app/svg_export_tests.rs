@@ -5,7 +5,7 @@ use std::time::Duration;
 #[test]
 fn svg_cutout_survives_jpeg_and_switching_back_to_png() {
     use image_window::Message as Image;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let path = dir.path().join("minus-sign.svg");
     // A white square with a transparent minus sign cut out of its center.
     let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><path fill="white" fill-rule="evenodd" d="M0 0h100v100H0z M26 46h48v8H26z"/></svg>"#;

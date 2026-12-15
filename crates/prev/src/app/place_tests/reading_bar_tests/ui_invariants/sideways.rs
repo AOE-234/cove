@@ -107,9 +107,14 @@ fn ui_invariant_delayed_menu_help_survives_redraw_and_yields_to_the_click() {
         let gap =
             prev::ui::reading::controls::margin_help(prev_store::settings::WidthMargins::Wide);
         rest(&mut app, "Wide", gap);
+        let extra = prev::ui::reading::controls::margin_help(
+            prev_store::settings::WidthMargins::ExtraWide,
+        );
+        rest(&mut app, "Extra Wide", extra);
         let speed = at(&mut app, "Slow").center();
         move_pointer(&mut app, speed);
         assert!(label_bounds(&mut app, gap).is_none());
+        assert!(label_bounds(&mut app, extra).is_none());
         rest(
             &mut app,
             "Slow",

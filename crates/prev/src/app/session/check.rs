@@ -93,7 +93,7 @@ fn a_stalled_volume_does_not_hide_a_local_file_or_publish_late_results() {
         }
         Some(FileKind::Pdf)
     }
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let identity = FileIdentity::from_metadata(&dir.path().metadata().unwrap());
     let mut paths = vec![
         Reference {

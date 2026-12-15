@@ -379,6 +379,78 @@ mod tests {
     }
 
     #[test]
+    fn rotate_during_open_turns_only_the_opening_photo_once() {
+        check_loading_edit(false);
+    }
+
+    #[test]
+    fn flip_during_selection_follows_the_photo_even_after_moving_away() {
+        check_loading_edit(true);
+    }
+
+    fn check_loading_edit(move_away: bool) {
+        use super::super::{Edit, ImageWindow, ItemState, Message};
+        use ::image::{Rgba, RgbaImage, imageops};
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = ["1.png", "2.png", "3.png"].map(|name| dir.path().join(name));
+        let target = if move_away { 2 } else { 0 };
+        let original = RgbaImage::from_fn(8, 5, |x, y| Rgba([x as u8 * 20, y as u8 * 30, 90, 255]));
+        for path in &paths {
+            write_png(path, 12, 9, [30, 60, 90, 255]);
+        }
+        original.save(&paths[target]).unwrap();
+        let before = paths.each_ref().map(|path| std::fs::read(path).unwrap());
+        let (mut window, opened) =
+            ImageWindow::open(vec![(paths[0].clone(), Source::Raster(ImageFormat::Png))]);
+        let discover = window.discover_folder();
+        let opening = iced::Task::batch([opened, discover]);
+        // Hold back the actual decode response, independent of decoder speed.
+        let (loading, edit, expected) = if move_away {
+            drain_window(&mut window, opening);
+            let index = window.index_of(&paths[target]).unwrap();
+            let select = window.update(Message::Select(index));
+            (
+                select,
+                Edit::FlipHorizontal,
+                imageops::flip_horizontal(&original),
+            )
+        } else {
+            (opening, Edit::RotateRight, imageops::rotate90(&original))
+        };
+        let index = window.current;
+        assert_eq!(window.current_path(), paths[target]);
+        assert!(matches!(window.items[index].state, ItemState::Loading));
+        let pressed = window.update(Message::Edit(edit));
+        let step = if move_away {
+            window.update(Message::Select(0))
+        } else {
+            iced::Task::none()
+        };
+        let flush = window.flush();
+        drain_window(
+            &mut window,
+            iced::Task::batch([loading, pressed, step, flush]),
+        );
+        assert_eq!(window.current_path(), paths[0]);
+        let frame = window
+            .item_shown(index)
+            .and_then(|shown| shown.current_frame());
+        drop(window);
+
+        let saved = ::image::open(&paths[target]).unwrap().to_rgba8();
+        assert_eq!(saved, expected, "{edit:?} must reach the saved file once");
+        let frame = frame.expect("keep the edited photo even after moving away");
+        assert_eq!((frame.width, frame.height), expected.dimensions());
+        assert_eq!(frame.pixels, *expected.as_raw());
+        for (i, path) in paths.iter().enumerate() {
+            if i != target {
+                assert_eq!(std::fs::read(path).unwrap(), before[i], "{path:?}");
+            }
+        }
+    }
+
+    #[test]
     fn rotating_then_flipping_in_folder_preserves_edit_for_intended_photo_only() {
         use iced::keyboard::{Key, Modifiers, key::Named};
 

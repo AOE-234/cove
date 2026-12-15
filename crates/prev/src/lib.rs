@@ -52,9 +52,11 @@ pub mod rename_macos;
 pub mod saving;
 #[cfg(target_os = "macos")]
 pub mod share_macos;
+#[cfg(test)]
+mod shared_file_model;
 pub mod shortcuts;
 #[cfg(target_os = "macos")]
-#[allow(unsafe_code)]
+#[expect(unsafe_code, reason = "Present the native macOS confirmation sheet before trashing files")]
 pub mod trash_macos;
 #[cfg(target_os = "macos")]
 pub mod title_bar_macos;

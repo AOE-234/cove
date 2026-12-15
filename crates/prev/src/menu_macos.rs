@@ -40,7 +40,6 @@ thread_local! {
     static LAYOUT: RefCell<Vec<(Layout, muda::CheckMenuItem)>> = const { RefCell::new(Vec::new()) };
     static GROUPS: RefCell<Option<FormatMenus>> = const { RefCell::new(None) };
     static CHOICES: RefCell<Vec<(&'static str, muda::CheckMenuItem)>> = const { RefCell::new(Vec::new()) };
-    static TAB_CONTEXT: Cell<Option<bool>> = const { Cell::new(None) };
     static MENU: RefCell<Option<Menu>> = const { RefCell::new(None) };
 }
 
@@ -200,16 +199,7 @@ pub fn set_handler(handler: impl Fn(Action) + Send + 'static) {
         // AppKit may have toggled a checkmark even when the action is a no-op.
         LAST_MENU_STATE.set(None);
         winit::platform::macos::flush_document_scroll();
-        if crate::pdf::context_macos::handle_event(event.id.as_ref())
-            || crate::recents_macos::handle_context_event(event.id.as_ref())
-        {
-            return;
-        }
         let id = event.id.as_ref();
-        if id == "tab-context-close" || id == "tab-context-others" {
-            TAB_CONTEXT.set(Some(id == "tab-context-others"));
-            return;
-        }
         let name = id.split_once(':').map_or(id, |(name, _)| name);
         let Some(action) = menu_action(name)
         else {
@@ -356,6 +346,10 @@ const ACTIONS: &[(&str, Action)] = &[
     (
         "margins-wide",
         Action::Layout(Layout::Margins(WidthMargins::Wide)),
+    ),
+    (
+        "margins-extra-wide",
+        Action::Layout(Layout::Margins(WidthMargins::ExtraWide)),
     ),
     ("paper-original", Action::Paper(PaperMode::Original)),
     ("paper-night", Action::Paper(PaperMode::Night)),
@@ -733,9 +727,17 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
         Layout::Margins(WidthMargins::Wide),
         fl!("settings-width-wide"),
     );
+    let extra_wide = layout(
+        "margins-extra-wide",
+        Layout::Margins(WidthMargins::ExtraWide),
+        fl!("settings-width-extra-wide"),
+    );
     LAYOUT.with_borrow_mut(|items| *items = layouts);
-    let margins =
-        Submenu::with_items(fl!("settings-width-margins"), true, &[&edge, &small, &wide])?;
+    let margins = Submenu::with_items(
+        fl!("settings-width-margins"),
+        true,
+        &[&edge, &small, &wide, &extra_wide],
+    )?;
     let actual = item("actual-size", fl!("menu-actual-size"), &mut items);
     let fit = item("zoom-to-fit", fl!("reading-fit-page"), &mut items);
     let width = item("fit-width", fl!("menu-fit-width"), &mut items);
@@ -1140,6 +1142,7 @@ pub struct MenuState {
     pub bookmark: bool,
     pub markup: bool,
     pub rotate: bool,
+    pub flip: bool,
     pub crop: bool,
     pub insert_pages: bool,
     pub recognize_text: bool,
@@ -1228,7 +1231,9 @@ impl MenuState {
             "split-view" => self.split_view,
             "paper-original" | "paper-night" | "paper-hearth" => self.paper.is_some(),
             "one-page" | "two-pages" => self.two_pages.is_some(),
-            "margins-edge" | "margins-small" | "margins-wide" => self.margins.is_some(),
+            "margins-edge" | "margins-small" | "margins-wide" | "margins-extra-wide" => {
+                self.margins.is_some()
+            }
             "compare-tabs" => self.compare_tabs,
             "link-scrolling" => self.reading_split(),
             "split-side" | "split-stack" => self.split_view,
@@ -1243,7 +1248,8 @@ impl MenuState {
             "delete-pages" => self.delete_pages,
             "paste-pages" => self.paste_pages,
             "redact" => self.redact,
-            "resize-image" | "flip-horizontal" | "flip-vertical" => self.adjust_color,
+            "resize-image" => self.adjust_color,
+            "flip-horizontal" | "flip-vertical" => self.flip,
             "equal-distance" | "match-page" => self.linked,
             "lock-horizontal" => self.zoom && self.horizontal,
             "unlock-all" => self.zoom && self.reading.locks.any(),
@@ -1400,39 +1406,6 @@ pub fn sync_menu_state(state: MenuState) {
     });
 }
 
-/// Shows the tab's context menu. `true` means closing the other tabs.
-#[allow(unsafe_code)]
-pub fn choose_tab_context(surface: usize, closing: bool) -> Option<bool> {
-    use muda::ContextMenu;
-    use objc2::{MainThreadMarker, rc::Retained};
-    use objc2_app_kit::NSApplication;
-
-    let app = NSApplication::sharedApplication(MainThreadMarker::new()?);
-    let view = app.keyWindow()?.contentView()?;
-    if Retained::as_ptr(&view) as usize != surface {
-        return None;
-    }
-    let menu = Menu::new();
-    menu.append(&MenuItem::with_id(
-        "tab-context-close",
-        crate::fl!("menu-close-tab"),
-        !closing,
-        None,
-    ))
-    .ok()?;
-    menu.append(&MenuItem::with_id(
-        "tab-context-others",
-        crate::fl!("menu-close-other-tabs"),
-        true,
-        None,
-    ))
-    .ok()?;
-    TAB_CONTEXT.set(None);
-    // SAFETY: the retained view belongs to this menu's window.
-    unsafe { menu.show_context_menu_for_nsview(Retained::as_ptr(&view).cast(), None) };
-    TAB_CONTEXT.take()
-}
-
 /// Half the width of a bar button, in points: the pointer is somewhere on
 /// the Share button, so its edges are taken as this far either side.
 const SHARE_BUTTON_HALF: f64 = 16.;
@@ -1578,6 +1551,7 @@ mod reading_bar_menu_tests {
             ("go-to-page", Action::GoToPage),
             ("first-page", Action::FirstPage),
             ("last-page", Action::LastPage),
+            ("margins-extra-wide", Action::Layout(Layout::Margins(WidthMargins::ExtraWide))),
             ("customize-toolbar", Action::CustomizeToolbar),
             ("tips", Action::Tips),
         ] {

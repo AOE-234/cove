@@ -561,14 +561,13 @@ pub(super) fn film_letter(order: &str, renders: bool, sidebar: bool) -> Film {
         point: Some(Point::new(0.0, 150.0)),
     });
     film.release("read");
-    film.into_and_out(order, renders);
+    film.enter_and_leave_fullscreen(order, renders);
     film
 }
 
 impl Film {
     /// From the place read now: into full screen and out again in `order`.
-    #[allow(clippy::wrong_self_convention)]
-    fn into_and_out(&mut self, order: &str, renders: bool) {
+    fn enter_and_leave_fullscreen(&mut self, order: &str, renders: bool) {
         for shot in &mut self.shots {
             shot.chrome = Vec::new();
         }
@@ -771,7 +770,7 @@ fn check_mixed_or_zoomed_fullscreen(
     if zoom.is_some() {
         assert!(film.app.offset().x > 0.0, "{what}: not scrolled sideways");
     }
-    film.into_and_out(order, false);
+    film.enter_and_leave_fullscreen(order, false);
     check_pages(&film, &what);
     assert_eq!(film.shots[film.start].page, Some(page), "{what}");
 }

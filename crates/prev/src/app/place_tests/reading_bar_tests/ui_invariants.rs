@@ -10,9 +10,12 @@ use image_window::Message as I;
 
 /// Premium pass C: reading and Start fixes from the on-screen audit.
 mod premium_c;
+mod damaged_files;
+mod standing;
 mod premium_c_pictures;
 /// Wish #143: the pointer stays a visible arrow over every open menu.
 mod menu_cursor;
+mod context_menus;
 /// Wish #151: the Laser leaves the scroll bar to the pointer.
 mod laser_scroll_bar;
 /// Wish #151, reopened: a drag from the scroll bar never draws with the Laser.
@@ -22,8 +25,25 @@ mod laser_icon_c;
 mod tab_drag_out;
 mod pages_sidebar;
 mod sideways;
+/// Wish #285: submenus stay open while the pointer cuts the corner toward them.
+mod menu_aim;
+/// Wish #285: a click that wobbles on a mark opens it, never nudges it.
+mod click_wobble;
+/// Wish #285: the selected thumbnail's ring keeps one even gap all round.
+mod thumbnail_ring;
+/// Wish #285: a Markdown link's hint waits as long as other hover help.
+mod link_hint_delay;
+/// Wish #285: a name with nothing under it sits level with the tools.
+mod single_line_name;
+/// Wish #285: Find's arrows and Clear answer over the whole field.
+mod find_targets;
 mod stay_open;
 mod split_drops;
+#[cfg(target_os = "macos")]
+mod split_grow;
+mod restyle;
+/// Wishes #268 and #269: short movements, and the Start card's folder line.
+mod motion;
 mod wave_b;
 mod contents;
 /// Wish #207: the save-failure dialog's three buttons each on one line.
@@ -160,8 +180,12 @@ fn svg_app(width: f32) -> App {
 
 fn start_app(width: f32, with_recents: bool) -> App {
     load_ui_fonts();
-    let dir = tempfile::tempdir().unwrap();
-    let mut prev = Prev::with_settings(Settings::default(), None, None, None);
+    let dir = crate::app::test_folder();
+    let still = Settings {
+        animations: false,
+        ..Settings::default()
+    };
+    let mut prev = Prev::with_settings(still, None, None, None);
     let start = Content::Start(Default::default());
     let (size, _) = window_sizes(&start, usize::from(with_recents));
     let tab = prev.new_tab(start);
@@ -284,15 +308,17 @@ fn check_row_optical_centering(
         position: row_box.center(),
     })]);
     let img = reading_image(app, false);
-    // Restrict horizontal scan to the text/label region so tall icons don't mask text shift.
+    // Restrict horizontal scan to the text/label region so tall icons don't mask text shift,
+    // and look within the thin edge a selected row has.
+    const EDGE: f32 = 2.0;
     let label_strip = Rectangle {
         x: text_bounds.x,
-        y: row_box.y,
+        y: row_box.y + EDGE,
         width: text_bounds
             .width
             .min(row_box.width - (text_bounds.x - row_box.x) - 2.0)
             .max(8.0),
-        height: row_box.height,
+        height: row_box.height - 2.0 * EDGE,
     };
     let Some((top_pad, bot_pad)) = optical_vertical_margins(&img, label_strip, 24) else {
         failures.push(format!(
@@ -300,6 +326,7 @@ fn check_row_optical_centering(
         ));
         return;
     };
+    let (top_pad, bot_pad) = (top_pad + EDGE, bot_pad + EDGE);
     let delta = (top_pad - bot_pad).abs();
     if delta > 3.0 || top_pad < 3.0 || bot_pad < 3.0 {
         failures.push(format!(
@@ -829,7 +856,7 @@ fn ui_invariant_durable_recents_survive_update_wipe_and_sync_open_recent_menu() 
 
     // 2. Simulate full persistence + ad-hoc re-sign update wipe + File > Open Recent sync
     //    + moved/deleted file pruning in an isolated temporary directory.
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let store_path = dir.path().join("recents.toml");
     let f1 = dir.path().join("essay-1.pdf");
     let f2 = dir.path().join("notes-2.md");
@@ -962,7 +989,7 @@ fn ui_invariant_cove_10_1_data_safety_regressions() {
 
     // 1. Astra #3: Pressing Return at the end of a Markdown file without a trailing newline
     //    must preserve the real trailing newline and mark the document dirty.
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let path_a = dir.path().join("grade-a.md");
     let path_b = dir.path().join("grade-b.md");
     std::fs::write(&path_a, "Grade B").unwrap();
@@ -2380,6 +2407,7 @@ fn ui_audit_contact_sheet() {
     wave_b::pictures(&out);
     search_results::pictures(&out);
     pages_sidebar::picture(&out);
+    context_menus::pictures(&out, &cove_light, &cove_dark);
     sideways::pictures(&out, cove_light.clone(), cove_dark.clone());
     // 1. Start screen (Recents + Empty) & Settings Appearance/Colors
     let mut start = start_app(960., true);
@@ -2932,7 +2960,7 @@ fn ui_audit_contact_sheet() {
         ),
     ] {
         split_drops::enter(&mut edges, point);
-        assert!(edges.prev.side_preview(edges.id).is_some());
+        assert!(edges.prev.chosen_edge(edges.id).is_some());
         assert!(edges.pdf().has_canvas_drop_overlay());
         for (name, theme) in [("light", &cove_light), ("dark", &cove_dark)] {
             render_with_theme(
@@ -3594,7 +3622,7 @@ fn ui_invariant_council_laser_wheel_custom_swatch_and_overflow_hygiene() {
     );
 
     // 4. Previously saved standalone custom swatch survives v3 palette upgrade
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let path = dir.path().join("settings.toml");
     std::fs::write(
         &path,
@@ -4173,7 +4201,8 @@ fn ui_invariant_waves_3_and_4_tab_plus_share_drag_notes_filter_and_split_view() 
     .into_iter()
     .map(|e| e.id)
     .collect();
-    if before_order.len() >= 2 {
+    assert!(before_order.len() >= 2, "Share needs two entries to test reordering");
+    {
         let first_id = before_order[0].clone();
         app.deliver(vec![
             Message::ShareDragStart(first_id.clone()),
@@ -5305,7 +5334,7 @@ fn ui_invariant_wishes_125_to_131_fullscreen_customize_note_laser_and_sidebar() 
 
     // 5. Wish #130: Brand-new PDF with outline stays sidebar-closed; toggling sidebar
     //    persists per-file in places.toml and restores on reopen.
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let places_path = dir.path().join("places.toml");
     let pdf_a = dir.path().join("lecture-a.pdf");
     let pdf_b = dir.path().join("lecture-b.pdf");
@@ -6230,6 +6259,8 @@ mod paired_pdfs;
 mod reading_controls;
 #[cfg(target_os = "macos")]
 mod filename_reveal;
+#[cfg(target_os = "macos")]
+mod polish_275_278;
 mod travel;
 mod laser_flight;
 mod keyboard_focus;

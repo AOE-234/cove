@@ -22,7 +22,6 @@ use super::{Content, DocId, Message, Prev};
 
 /// What a tool does, which decides whether prev asks first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code, reason = "the tools of most kinds come in later steps")]
 pub(crate) enum Kind {
     Read,
     View,

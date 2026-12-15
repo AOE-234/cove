@@ -45,6 +45,11 @@ pub struct Cache {
 pub struct Id(u64);
 
 impl Cache {
+    /// The text it holds.
+    pub(crate) fn to_vec(&self) -> Vec<Text> {
+        self.text.to_vec()
+    }
+
     pub fn new(group: cache::Group, text: Vec<Text>) -> Option<Self> {
         static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 

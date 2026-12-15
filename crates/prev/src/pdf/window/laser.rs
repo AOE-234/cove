@@ -28,7 +28,7 @@ mod flight;
 use flight::Flight;
 
 // Laser is a presentation tool, like the stroke and its fading tail.
-// The default setting for sliding panels and springy buttons is off.
+// The default setting for moving panels, pages and menus is off.
 // System Reduce Motion still disables flight in every reader on this UI thread.
 thread_local! {
     static SYSTEM_MOTION: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
@@ -976,7 +976,7 @@ pub fn benchmark_frame_mesh(
 
 /// Builds the single combined `Mesh::Solid` vertex/index buffer for one frame
 /// (trail strip first, then orb wake strip on top) with zero CPU tessellation.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "The benchmark supplies independent trail, style and clock inputs")]
 pub fn build_frame_mesh(
     trail_src: &[(Point, Instant)],
     wake_src: &[(Point, Instant)],
@@ -994,7 +994,7 @@ pub fn build_frame_mesh(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "Draw each stroke separately with the same cursor, style and clock")]
 fn build_strokes_mesh<'a>(
     strokes: impl Iterator<Item = &'a [(Point, Instant)]>,
     wake_src: &[(Point, Instant)],
@@ -2102,7 +2102,7 @@ pub fn options_card<'a>(state: &'a LaserState) -> Element<'a, Event> {
             )
     };
 
-    let mode_well = container(
+    let mode_well = container(bar::pill::track(
         Row::new()
             .spacing(2)
             .align_y(Center)
@@ -2118,7 +2118,9 @@ pub fn options_card<'a>(state: &'a LaserState) -> Element<'a, Event> {
                 !state.tail,
                 Event::SetTail(false),
             )),
-    )
+        2,
+        Some(usize::from(!state.tail)),
+    ))
     .width(Fill)
     .padding(2)
     .style(well_style);
@@ -2133,7 +2135,11 @@ pub fn options_card<'a>(state: &'a LaserState) -> Element<'a, Event> {
             Event::SetSize(sz),
         ));
     }
-    let size_well = container(size_row).width(Fill).padding(2).style(well_style);
+    let size_well = container(bar::pill::track(
+        size_row,
+        LaserSize::ALL.len(),
+        LaserSize::ALL.iter().position(|&size| size == state.size),
+    )).width(Fill).padding(2).style(well_style);
 
     let mut panel = Column::new()
         .spacing(12)
@@ -2154,13 +2160,19 @@ pub fn options_card<'a>(state: &'a LaserState) -> Element<'a, Event> {
         }
         panel = panel.push(section(
             crate::fl!("laser-section-length"),
-            container(dur_row).width(Fill).padding(2).style(well_style),
+            container(bar::pill::track(
+                dur_row,
+                LaserTrailDuration::ALL.len(),
+                LaserTrailDuration::ALL
+                    .iter()
+                    .position(|&duration| duration == state.duration),
+            )).width(Fill).padding(2).style(well_style),
         ));
     }
 
     panel = panel.push(section(
         crate::fl!("laser-edge-bounce"),
-        container(
+        container(bar::pill::track(
             iced::widget::row![
                 segment_button(
                     "On".into(),
@@ -2176,7 +2188,9 @@ pub fn options_card<'a>(state: &'a LaserState) -> Element<'a, Event> {
                 ),
             ]
             .spacing(2),
-        )
+            2,
+            Some(usize::from(!state.gravity)),
+        ))
         .width(Fill)
         .padding(2)
         .style(well_style),

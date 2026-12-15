@@ -269,8 +269,8 @@ fn ui_invariant_selection_pill_hover_reads_the_theme() {
 }
 
 /// Decision 4: one hover-help style. The reading bar, the selection pill and
-/// Start all draw the library's tooltip card (inverse theme colours, 12 pt
-/// type and its padding) 6 pt from the control.
+/// Start all draw the library's tooltip card (Cove's warm card since wish
+/// 278, 12 pt type and its padding) 6 pt from the control.
 #[test]
 fn ui_invariant_one_tooltip_style_for_reading_bar_selection_pill_and_start() {
     load_ui_fonts();
@@ -279,8 +279,10 @@ fn ui_invariant_one_tooltip_style_for_reading_bar_selection_pill_and_start() {
     assert_eq!(ui::reading::TIP_DELAY, Duration::from_millis(500));
     for dark in [false, true] {
         let theme = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, dark, true);
-        // Pass D: dark mode draws the card in its warm inverse (see D3).
+        // Wish 278: the warm card (see D3); its fill ends inside a 1 pt
+        // outline, which is part of the card.
         let card = rgb(ui::style::tooltip_colors(&ui::Scheme::of(&theme)).0);
+        let outline = ui::style::tooltip(&theme).border.width;
 
         // The reference: the shared helper below a 30 pt control at (100, 100).
         let reference = hovered_element(
@@ -305,7 +307,8 @@ fn ui_invariant_one_tooltip_style_for_reading_bar_selection_pill_and_start() {
             Rectangle::new(iced::Point::new(60., 120.), Size::new(200., 60.)),
             6,
         )
-        .expect("the shared hover help card");
+        .expect("the shared hover help card")
+        .expand(outline);
         assert!(
             (reference.y - 136.).abs() <= 0.5,
             "dark {dark}: the card sits 6 pt below the control (top at {})",
@@ -367,7 +370,8 @@ fn ui_invariant_one_tooltip_style_for_reading_bar_selection_pill_and_start() {
             ),
             6,
         )
-        .expect("the selection pill's hover help");
+        .expect("the selection pill's hover help")
+        .expand(outline);
         assert!(
             (pill_card.height - reference.height).abs() <= 0.5,
             "dark {dark}: pill help is {} pt tall, the shared card {}",
@@ -387,10 +391,13 @@ fn ui_invariant_one_tooltip_style_for_reading_bar_selection_pill_and_start() {
         let bar_card = color_box(
             &img,
             card,
-            Rectangle::new(iced::Point::new(20., 36.), Size::new(320., 60.)),
+            // From just below the button (its hover fill may share the
+            // card's tone in dark mode), before the 6 pt gap ends.
+            Rectangle::new(iced::Point::new(20., 44.), Size::new(320., 52.)),
             6,
         )
-        .expect("the reading bar's hover help");
+        .expect("the reading bar's hover help")
+        .expand(outline);
         assert!(
             (bar_card.height - reference.height).abs() <= 0.5,
             "dark {dark}: reading-bar help is {} pt tall, the shared card {}",
@@ -413,10 +420,11 @@ fn ui_invariant_one_tooltip_style_for_reading_bar_selection_pill_and_start() {
         let start_card = color_box(
             &img,
             card,
-            Rectangle::new(iced::Point::new(600., 36.), Size::new(360., 70.)),
+            Rectangle::new(iced::Point::new(600., 44.), Size::new(360., 62.)),
             6,
         )
-        .expect("Start's hover help");
+        .expect("Start's hover help")
+        .expand(outline);
         assert!(
             (start_card.height - reference.height).abs() <= 0.5,
             "dark {dark}: Start help is {} pt tall, the shared card {}",

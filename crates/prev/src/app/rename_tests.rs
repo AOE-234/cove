@@ -62,7 +62,7 @@ fn text_form_pdf(body: &str) -> Vec<u8> {
 }
 
 fn pdf_in_folder(name: &str, body: &str) -> (tempfile::TempDir, PathBuf) {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let root = std::fs::canonicalize(dir.path()).unwrap();
     let path = root.join(name);
     std::fs::write(&path, text_form_pdf(body)).unwrap();
@@ -723,7 +723,7 @@ fn external_replacement_with_live_grade_before_return_keeps_replacement_and_allo
             driver.pdf(id).unwrap().is_typing(),
             "prior_save={prior_save}: live form edit must remain in editor"
         );
-        let export_dir = tempfile::tempdir().unwrap();
+        let export_dir = crate::app::test_folder();
         let copy = export_dir.path().join("Alpha_recovery.pdf");
         let commit = driver
             .prev

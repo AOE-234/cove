@@ -26,6 +26,8 @@ use super::viewer::{PdfMessage, PdfViewer, Request, Zoom};
 
 mod bookmarks_ui;
 mod contents;
+#[cfg(target_os = "macos")]
+mod context_menu;
 mod linked;
 #[cfg(target_os = "macos")]
 mod paired;
@@ -35,8 +37,10 @@ mod drag_ui;
 pub use drag_ui::{
     CardLook, DropTarget, Fade, JOIN_HINT, JOIN_LINE, JOIN_LINES, JOIN_TITLE, JOIN_TITLES,
     NEW_WINDOW_HINT, NEW_WINDOW_LINE, NEW_WINDOW_TITLE, PAGES_REVEAL_WIDTH, WindowCards,
-    drop_card_bounds, join_card_bounds, join_card, join_overlay, new_window_overlay, redraws,
+    drop_card_bounds, join_card_bounds, join_card, join_overlay, new_window_overlay,
 };
+#[cfg(target_os = "macos")]
+pub(crate) use drag_ui::{card_paint, line_width};
 #[cfg(target_os = "macos")]
 mod first_draw;
 pub mod laser;
@@ -91,8 +95,15 @@ pub use markup_ui::{LoadedSignature, Menu, SignatureTab};
 pub use pages_ui::{ExportMessage, PageAction};
 
 const SIDEBAR_WIDTH: Width = Width::new(232.0, 216.0, 480.0);
-/// Sidebar width not taken by a thumbnail: margins, frame and scrollbar.
-const THUMBNAIL_INSET: f32 = 40.0;
+/// The hairline between the sidebar and the page.
+const SIDEBAR_DIVIDER: f32 = 1.0;
+/// Space each side of the thumbnail list.
+const THUMBNAIL_MARGIN: f32 = 16.0;
+/// Sidebar width not taken by a thumbnail: the divider, the list's margins
+/// and the selection ring's frame. The scroll bar floats over the list and
+/// takes none. Any less, and each thumbnail is squeezed narrower than the
+/// height it was given, leaving bands above and below the page inside it.
+const THUMBNAIL_INSET: f32 = SIDEBAR_DIVIDER + 2.0 * THUMBNAIL_MARGIN + 2.0 * style::THUMBNAIL_RING;
 const THUMBNAIL_SPACING: f32 = 41.0;
 /// Space before the actual paper in each thumbnail row.
 const THUMBNAIL_LEAD: f32 = 7.0;
@@ -385,14 +396,15 @@ pub enum Message {
     ),
     #[cfg(target_os = "macos")]
     AskReady(Box<ask::Capture>, Result<crate::ask::Draft, String>),
+    /// A command chosen from the open right-click menu.
     #[cfg(target_os = "macos")]
-    OpenContextMenu {
-        capture: Option<Box<ask::Capture>>,
-        surface: usize,
-        x: f32,
-        y: f32,
-        word_only: bool,
-    },
+    ContextPick(super::context_macos::MenuPick),
+    /// The right-click menu closes without a command.
+    #[cfg(target_os = "macos")]
+    ContextClose,
+    /// The right-click menu shows a submenu in its place, or its own rows.
+    #[cfg(target_os = "macos")]
+    ContextDrill(Option<usize>),
     #[cfg(target_os = "macos")]
     CopyNoteText(String),
     #[cfg(target_os = "macos")]
@@ -410,8 +422,10 @@ pub enum Message {
     OpenReadingAssistant,
     #[cfg(target_os = "macos")]
     ReadingBarPressed,
+    /// A right-click on a sidebar row, a bookmark, a folder or a toolbar,
+    /// at a window point.
     #[cfg(target_os = "macos")]
-    SidebarContext(ContextTarget),
+    SidebarContext(ContextTarget, iced::Point),
     #[cfg(target_os = "macos")]
     Customize(Customize),
     #[cfg(target_os = "macos")]
@@ -1034,8 +1048,8 @@ pub struct PdfWindow {
     /// Queued edge-scroll target offset while waiting for `ThumbnailsScrolled`
     /// to confirm the rendered scroll position.
     thumb_scroll_target: Option<f32>,
-    /// Last integrated edge-scroll tick. Pointer motion sets direction only.
-    last_thumb_scroll_at: Option<std::time::Instant>,
+    /// One continuous hold at the same edge of the Pages sidebar.
+    thumb_scroll_hold: Option<drag_ui::EdgeHold>,
     /// Sidebar state before a drag over the left edge temporarily opened
     /// `Sidebar::Thumbnails`, restored if the drag leaves or cancels.
     drag_prev_sidebar: Option<Option<Sidebar>>,
@@ -1061,11 +1075,16 @@ pub struct PdfWindow {
     /// ones go (wish 186).
     drop_fade_in: Option<drag_ui::Fade>,
     drop_leaving: Option<(drag_ui::CanvasDropHover, Option<drag_ui::WindowCards>, drag_ui::Fade)>,
+    /// Whether they step aside for a split spot (wish 273).
+    drop_cards_aside: std::cell::Cell<bool>,
     live_text_enabled: bool,
     selection_pill_enabled: bool,
     pill_dismissed: bool,
     #[cfg(target_os = "macos")]
     menu_request: u64,
+    /// The open right-click menu (wish #281).
+    #[cfg(target_os = "macos")]
+    context: Option<Box<context_menu::OpenMenu>>,
     pill_copied: bool,
     pill_copy_ticket: u64,
     /// Monotonic id guarding in-flight live reloads against stale replies.
@@ -1357,7 +1376,7 @@ impl PdfWindow {
             thumb_rows: None,
             thumb_drag_y: None,
             thumb_scroll_target: None,
-            last_thumb_scroll_at: None,
+            thumb_scroll_hold: None,
             drag_prev_sidebar: None,
             canvas_drop_hover: None,
             add_drop_card_bounds: std::cell::Cell::default(),
@@ -1368,11 +1387,14 @@ impl PdfWindow {
             drop_settle: 0.0,
             drop_fade_in: None,
             drop_leaving: None,
+            drop_cards_aside: std::cell::Cell::new(false),
             live_text_enabled: true,
             selection_pill_enabled: true,
             pill_dismissed: false,
             #[cfg(target_os = "macos")]
             menu_request: 0,
+            #[cfg(target_os = "macos")]
+            context: None,
             pill_copied: false,
             pill_copy_ticket: 0,
             live_reload_generation: 0,
@@ -1664,6 +1686,8 @@ impl PdfWindow {
         self.tab_active = active;
         if !active {
             self.laser.clear_trail();
+            #[cfg(target_os = "macos")]
+            self.close_context_menu();
         }
         if let Some(viewer) = self.viewer_mut() {
             viewer.set_tab_active(active);
@@ -2879,10 +2903,10 @@ impl PdfWindow {
     }
 
     #[cfg(target_os = "macos")]
-    pub fn context_menu(&mut self, surface: usize, x: f32, y: f32, destination: crate::ask::Destination) -> Task<Message> {
-        use super::context_macos::{self, MenuPick};
+    pub fn context_menu(&mut self, x: f32, y: f32, destination: crate::ask::Destination) -> Task<Message> {
         self.pill_dismissed = true;
         self.menu_request = self.menu_request.wrapping_add(1);
+        self.close_context_menu();
 
         let Some(viewer) = self.viewer() else {
             return Task::none();
@@ -2899,49 +2923,13 @@ impl PdfWindow {
             && annotation.kind.is_editable()
         {
             let id = annotation.id.clone();
-            let kind = annotation.kind.clone();
-            let copy_text = note_copy_text(annotation);
-            let annotation_snapshot = annotation.clone();
+            let annotation = annotation.clone();
             let edit = &mut self.viewer_mut().unwrap().edit;
             if edit.text.is_none() {
-                edit.selected = Some((page, id.clone()));
+                edit.selected = Some((page, id));
             }
-            let menu_entries = if kind == prev_pdf::annotation::Kind::Note {
-                context_macos::page_note_entries(&annotation_snapshot, copy_text.is_some())
-            } else {
-                context_macos::annotation_entries(&kind)
-            };
-            return match context_macos::show(surface, &menu_entries) {
-                Some(MenuPick::EditNote) => self.edit_page_note(page, &id),
-                Some(MenuPick::SetNoteColor(index)) => {
-                    if let Some(&(default_color, _)) = markup_ui::palette::NOTES.get(index) {
-                        let color = self.color_prefs.resolved(
-                            markup_ui::ColorPalette::Note,
-                            index,
-                            default_color,
-                        );
-                        self.update(Message::SetNoteColor(page, id, color))
-                    } else {
-                        Task::none()
-                    }
-                }
-                Some(MenuPick::CustomNoteColor) => {
-                    let initial = annotation_snapshot.style.color.unwrap_or(
-                        prev_pdf::annotation::Rgb::from_channels(prev_store::settings::CREAM_CORAL),
-                    );
-                    let show = self.update(Message::ShowSidebar(Some(Sidebar::Notes)));
-                    Task::batch([
-                        show,
-                        self.update(Message::OpenNoteCustomColor(page, id, initial)),
-                    ])
-                }
-                Some(MenuPick::CopyNote) => copy_text
-                    .map(|text| self.update(Message::CopyNoteText(text)))
-                    .unwrap_or_else(Task::none),
-                Some(MenuPick::ApplyRedactions) => self.page_action(PageAction::Redact),
-                Some(MenuPick::DeleteNote) => self.update(Message::DeleteNote(page, id)),
-                _ => Task::none(),
-            };
+            self.open_page_note_menu(page, (x, y), &annotation);
+            return Task::none();
         }
 
         if !self.image_mode
@@ -2949,333 +2937,26 @@ impl PdfWindow {
         {
             return load;
         }
-        self.ready_context_menu(surface, (x, y), (page, point), destination)
+        self.ready_context_menu((x, y), (page, point), destination)
     }
 
     #[cfg(target_os = "macos")]
     fn ready_context_menu(
         &mut self,
-        surface: usize,
         (x, y): (f32, f32),
         (page, point): (usize, prev_pdf::geometry::Point),
         destination: crate::ask::Destination,
     ) -> Task<Message> {
+        // A word under the pointer is selected first, so its menu opens
+        // with the word already marked on the page.
         let word_only = ask::Capture::resolve_word(self.viewer_mut().unwrap(), x, y);
         let capture = if self.image_mode {
             None
         } else {
             ask::Capture::new(self.viewer().unwrap(), page, point, false, destination).map(Box::new)
         };
-        if word_only {
-            #[cfg(not(test))]
-            {
-                return Task::perform(
-                    spawn(|| std::thread::sleep(std::time::Duration::from_millis(16))),
-                    move |_| Message::OpenContextMenu {
-                        capture,
-                        surface,
-                        x,
-                        y,
-                        word_only: true,
-                    },
-                );
-            }
-            #[cfg(test)]
-            {
-                return self.run_context_menu(surface, x, y, true, capture);
-            }
-        }
-
-        self.run_context_menu(surface, x, y, false, capture)
-    }
-
-    #[cfg(target_os = "macos")]
-    fn run_context_menu(
-        &mut self,
-        surface: usize,
-        x: f32,
-        y: f32,
-        word_only: bool,
-        capture: Option<Box<ask::Capture>>,
-    ) -> Task<Message> {
-        use super::context_macos::{self, Command, PageMenuActions};
-        use prev_pdf::annotation::TextMarkup;
-        let Some(viewer) = self.viewer() else {
-            return Task::none();
-        };
-        if !viewer.view.contains(x, y) || viewer.page_change_pending() || self.rename_in_progress()
-        {
-            return Task::none();
-        }
-        let Some((page, point)) = viewer.layout.hit(x, y) else {
-            return Task::none();
-        };
-        let link = viewer.link_at(x, y);
-        let copy_link = matches!(&link, Some(prev_pdf::engine::LinkTarget::Uri(_)));
-        if capture.as_ref().is_some_and(|c| !c.matches_menu(self)) {
-            return Task::none();
-        }
-        let image = if self.image_mode {
-            None
-        } else {
-            capture.as_deref().and_then(ask::Capture::figure)
-                .map(|id| Self::menu_for_image(viewer, page, id))
-                .or_else(|| Self::image_menu(viewer, page, point))
-        };
-        let actions = PageMenuActions {
-            ask: capture.as_ref().map(|c| c.destination.label()),
-            image: image.as_ref().map(|(_, menu)| *menu),
-            paste: !self.image_mode && crate::paste::can_paste_markup(),
-            bookmarked: self.bookmarks.iter().any(|b| b.page == page),
-            image_mode: self.image_mode,
-            ocr_active: viewer.is_page_ocr(page),
-            has_native_text: viewer.page_has_native_text(page),
-            share: self.share_available(),
-            print: self.print_available(),
-        };
-        let lookup_anchor = viewer
-            .selection_lookup_anchor()
-            .map(|(_, origin, h)| self.lookup_window_point(viewer, origin, h));
-        let message = match context_macos::choose(
-            surface,
-            viewer,
-            link.is_some(),
-            copy_link,
-            actions,
-            word_only,
-            lookup_anchor,
-        ) {
-            Some(Command::Ask) => return capture.map_or_else(Task::none, |c| c.prepare(self)),
-            Some(Command::Image(action)) => {
-                let Some((id, _)) = image else {
-                    return Task::none();
-                };
-                return self.image_action(page, id, action, false);
-            }
-            Some(Command::Copy) => {
-                return self
-                    .viewer_mut()
-                    .unwrap()
-                    .copy_selection()
-                    .map(Message::Viewer);
-            }
-            Some(Command::CopyArea) => {
-                return self
-                    .viewer_mut()
-                    .unwrap()
-                    .copy_area()
-                    .map_or_else(Task::none, |task| task.map(Message::Viewer));
-            }
-            Some(Command::CropSelection) => return self.page_action(PageAction::Crop),
-            Some(command @ (Command::Highlight | Command::Underline | Command::Strikethrough)) => {
-                let style = match command {
-                    Command::Underline => TextMarkup::Underline,
-                    Command::Strikethrough => TextMarkup::StrikeOut,
-                    _ => TextMarkup::Highlight,
-                };
-                let commit = self.commit_typing();
-                let task = self.viewer_mut().unwrap().highlight_selection(style);
-                return Task::batch([commit, self.viewer_task(task)]);
-            }
-            Some(Command::OpenLink) => match link {
-                Some(target) => PdfMessage::FollowLink(target),
-                None => return Task::none(),
-            },
-            Some(Command::CopyLink) => {
-                return match link {
-                    Some(prev_pdf::engine::LinkTarget::Uri(url)) => iced::clipboard::write(url),
-                    _ => Task::none(),
-                };
-            }
-            Some(command @ (Command::AddNote | Command::AddText)) => {
-                PdfMessage::Editing(EditMessage::CreateContextText {
-                    page,
-                    point,
-                    note: command == Command::AddNote,
-                })
-            }
-            Some(Command::Paste) => {
-                let commit = self.commit_typing();
-                let edit_count = self.viewer().unwrap().edits_sent();
-                return Task::batch([
-                    commit,
-                    self.read_markup_clipboard()
-                        .map(move |result| Message::PastedOnPage(page, point, edit_count, result)),
-                ]);
-            }
-            Some(Command::Bookmark | Command::RemoveBookmark) => {
-                return self.toggle_bookmark(page);
-            }
-            Some(command @ (Command::RotateLeft | Command::RotateRight)) => {
-                let action = if command == Command::RotateLeft {
-                    PageAction::RotateLeft
-                } else {
-                    PageAction::RotateRight
-                };
-                return self.page_action_at(action, Some(page));
-            }
-            Some(Command::RecognizeText | Command::RerecognizeText) => {
-                PdfMessage::RecognizePageText(page)
-            }
-            Some(Command::UseNativeText) => PdfMessage::UseNativePageText(page),
-            Some(Command::Back) => PdfMessage::Back,
-            Some(Command::Forward) => PdfMessage::Forward,
-            Some(Command::ZoomIn) => PdfMessage::Zoom(Zoom::In),
-            Some(Command::ZoomOut) => PdfMessage::Zoom(Zoom::Out),
-            Some(Command::ActualSize) => PdfMessage::Zoom(Zoom::ActualSize),
-            Some(Command::ZoomFit) => PdfMessage::Zoom(Zoom::FitPage),
-            Some(Command::Share) => return Task::done(Message::ShowShareMenu),
-            Some(Command::Print) => {
-                return self.update(Message::ReadingShortcut(Action::Print));
-            }
-            Some(Command::SearchWeb) => {
-                let query = self
-                    .viewer()
-                    .and_then(|viewer| viewer.selected_text())
-                    .and_then(|text| crate::portal::web_search_url(&text));
-                return match query {
-                    Some(url) => Task::perform(crate::portal::open_uri(url), Message::OpenUriFinished),
-                    None => Task::none(),
-                };
-            }
-            Some(Command::LookUp) | None => return Task::none(),
-        };
-        if matches!(
-            message,
-            PdfMessage::Editing(EditMessage::CreateContextText { .. })
-        ) {
-            let commit = self.commit_typing();
-            return Task::batch([commit, self.viewer_update(message)]);
-        }
-        self.viewer_update(message)
-    }
-
-    #[cfg(target_os = "macos")]
-    pub fn sidebar_context(&mut self, surface: usize, target: ContextTarget) -> Option<Message> {
-        use super::context_macos::{self as context, Command, MenuPick};
-        if self.rename_in_progress() {
-            return None;
-        }
-        match target {
-            ContextTarget::Bookmark(page) => {
-                self.bookmarks
-                    .iter()
-                    .any(|bookmark| bookmark.page == page)
-                    .then_some(())?;
-                match context::show(surface, &context::bookmark_entries())? {
-                    MenuPick::RenameBookmark => Some(Message::RenameBookmark(page)),
-                    MenuPick::DeleteBookmark => Some(Message::ToggleBookmark(page)),
-                    _ => None,
-                }
-            }
-            ContextTarget::Note(page, id) => {
-                let (_, notes) = self.notes.iter().find(|(number, _)| *number == page)?;
-                let annotation = notes.iter().find(|note| note.id == id)?;
-                let label = self.viewer()?.page_label(page);
-                let copy_text = note_copy_text(annotation);
-                let current_color = annotation.style.color;
-                let mut items =
-                    context::note_entries(&label, &annotation.kind, copy_text.is_some());
-                if annotation.kind == prev_pdf::annotation::Kind::Note {
-                    let insert_at = items
-                        .iter()
-                        .position(|e| {
-                            matches!(
-                                e,
-                                context::MenuEntry::Item {
-                                    id: MenuPick::EditNote,
-                                    ..
-                                }
-                            )
-                        })
-                        .map_or(items.len(), |i| i + 1);
-                    items.insert(insert_at, context::note_color_submenu(current_color));
-                }
-                self.note_folder_menu(annotation, &mut items);
-                items.extend([
-                    context::MenuEntry::Divider,
-                    context::delete_entry(&annotation.kind),
-                ]);
-                match context::show(surface, &items)? {
-                    MenuPick::GoToNote => Some(Message::ShowAnnotation(page, id)),
-                    MenuPick::EditNote => Some(Message::EditSidebarNote(page, id)),
-                    MenuPick::SetNoteColor(index) => {
-                        let &(default_color, _) = markup_ui::palette::NOTES.get(index)?;
-                        let color = self.color_prefs.resolved(
-                            markup_ui::ColorPalette::Note,
-                            index,
-                            default_color,
-                        );
-                        Some(Message::SetNoteColor(page, id, color))
-                    }
-                    MenuPick::CustomNoteColor => {
-                        let initial =
-                            current_color.unwrap_or(prev_pdf::annotation::Rgb::from_channels(
-                                prev_store::settings::CREAM_CORAL,
-                            ));
-                        Some(Message::OpenNoteCustomColor(page, id, initial))
-                    }
-                    MenuPick::CopyNote => copy_text.map(Message::CopyNoteText),
-                    MenuPick::DeleteNote => Some(Message::DeleteNote(page, id)),
-                    MenuPick::MoveNote(folder) => Some(Message::MoveNote(page, id, folder)),
-                    _ => None,
-                }
-            }
-            ContextTarget::Thumbnail(page) => {
-                if self.image_mode || self.sidebar != Some(Sidebar::Thumbnails) {
-                    return None;
-                }
-                let viewer = self.viewer_mut()?;
-                if viewer.page_change_pending() || page >= viewer.page_count() {
-                    return None;
-                }
-                if !viewer.selected_pages.contains(&page) {
-                    viewer.pick_page(page, super::viewer::Pick::Only);
-                }
-                let count = viewer.selected_pages.len();
-                let can_delete = count < viewer.page_count();
-                self.pages_focus = true;
-                self.search_focused = false;
-                let bookmarked = self.bookmarks.iter().any(|b| b.page == page);
-                let paste_pages = pages_ui::clipboard().map(|(_, pages)| pages);
-                match context::show(
-                    surface,
-                    &context::thumbnail_entries(bookmarked, count, can_delete, paste_pages),
-                )? {
-                    MenuPick::Page(Command::RotateLeft) => {
-                        Some(Message::PageAction(PageAction::RotateLeft))
-                    }
-                    MenuPick::Page(Command::RotateRight) => {
-                        Some(Message::PageAction(PageAction::RotateRight))
-                    }
-                    MenuPick::Page(Command::Bookmark) => Some(Message::ToggleBookmark(page)),
-                    MenuPick::CopyPages => Some(Message::PageAction(PageAction::Copy)),
-                    MenuPick::PastePages => Some(Message::PageAction(PageAction::Paste)),
-                    MenuPick::InsertBlank => Some(Message::PageAction(PageAction::InsertBlank)),
-                    MenuPick::InsertFile => Some(Message::PageAction(PageAction::InsertFile)),
-                    MenuPick::ExportPages => Some(Message::PageAction(PageAction::Export)),
-                    MenuPick::DeletePages => Some(Message::PageAction(PageAction::Delete)),
-                    _ => None,
-                }
-            }
-            ContextTarget::Folder(id) => self.folder_context(surface, id),
-            ContextTarget::Toolbar => {
-                if !self.toolbar_context_available() {
-                    return None;
-                }
-                (context::show(surface, &context::toolbar_entries())
-                    == Some(MenuPick::CustomizeToolbar))
-                .then_some(Message::Customize(Customize::Open))
-            }
-            ContextTarget::MarkupToolbar => {
-                if !self.markup_toolbar_context_available() {
-                    return None;
-                }
-                (context::show(surface, &context::toolbar_entries())
-                    == Some(MenuPick::CustomizeToolbar))
-                .then_some(Message::Customize(Customize::Open))
-            }
-        }
+        self.open_page_menu(x, y, word_only, capture);
+        Task::none()
     }
 
     #[cfg(target_os = "macos")]
@@ -3291,11 +2972,7 @@ impl PdfWindow {
     #[cfg(target_os = "macos")]
     fn toolbar_context<'a>(&self, content: Element<'a, Message>) -> Element<'a, Message> {
         if self.toolbar_context_available() {
-            super::context_macos::area(
-                content,
-                self.modifiers,
-                Message::SidebarContext(ContextTarget::Toolbar),
-            )
+            super::context_macos::area(content, self.modifiers, ContextTarget::Toolbar)
         } else {
             content
         }
@@ -3304,11 +2981,7 @@ impl PdfWindow {
     #[cfg(target_os = "macos")]
     fn markup_toolbar_context<'a>(&self, content: Element<'a, Message>) -> Element<'a, Message> {
         if self.markup_toolbar_context_available() {
-            super::context_macos::area(
-                content,
-                self.modifiers,
-                Message::SidebarContext(ContextTarget::MarkupToolbar),
-            )
+            super::context_macos::area(content, self.modifiers, ContextTarget::MarkupToolbar)
         } else {
             content
         }
@@ -3984,19 +3657,23 @@ impl PdfWindow {
                 self.enhanced_target(ticket, epoch, target)
             }
             #[cfg(target_os = "macos")]
-            Message::OpenContextMenu {
-                capture,
-                surface,
-                x,
-                y,
-                word_only,
-            } => self.run_context_menu(surface, x, y, word_only, capture),
+            Message::ContextPick(pick) => self.context_pick(pick),
+            #[cfg(target_os = "macos")]
+            Message::ContextClose => {
+                self.close_context_menu();
+                Task::none()
+            }
+            #[cfg(target_os = "macos")]
+            Message::ContextDrill(drill) => {
+                self.drill_context_menu(drill);
+                Task::none()
+            }
             #[cfg(target_os = "macos")]
             Message::AskReady(..)
             | Message::ContextPageReady(_)
             | Message::ContextMenu { .. }
             | Message::SplitImageContext { .. }
-            | Message::SidebarContext(_)
+            | Message::SidebarContext(..)
             | Message::ShowShareMenu
             | Message::OpenReadingAssistant
             | Message::ReadingBarPressed
@@ -5198,10 +4875,10 @@ impl PdfWindow {
         if self.sidebar != Some(Sidebar::Thumbnails) {
             return Task::none();
         }
+        let width = self.thumbnail_width();
         let State::Ready(viewer) = &mut self.state else {
             return Task::none();
         };
-        let width = (self.sidebar_width.value - THUMBNAIL_INSET).max(1.0);
         let sizes = &viewer.info.page_sizes;
         let mut y = 0.0;
         let mut pages = Vec::new();
@@ -6084,6 +5761,8 @@ impl PdfWindow {
             || self.customizing.is_some()
             || self.markup_customizing.is_some()
             || self.note_color_strip.is_some();
+        #[cfg(target_os = "macos")]
+        let overlay_open = overlay_open || self.context_open();
         component::with_tooltips_suppressed(overlay_open, || self.view_with_inner(side, strip, comparison, companion))
     }
 
@@ -6122,10 +5801,12 @@ impl PdfWindow {
             State::Ready(viewer) => {
                 // Hidden parts leave an empty slot, so the canvas keeps its
                 // place in the widget tree, and with it the scroll position.
-                let (sidebar, handle_overlay): (Element<'_, Message>, Element<'_, Message>) =
-                    match self.sidebar {
+                let (sidebar, handle_overlay): (
+                    Option<Element<'_, Message>>,
+                    Element<'_, Message>,
+                ) = match self.sidebar {
                         Some(sidebar) => {
-                            let divider = container(space()).width(1).height(Fill).style(|t| {
+                            let divider = container(space()).width(SIDEBAR_DIVIDER).height(Fill).style(|t| {
                                 container::Style::default().background(ui::reading::hairline(t))
                             });
                             let panel = iced::widget::row![
@@ -6143,24 +5824,39 @@ impl PdfWindow {
                                 .padding(iced::Padding::default().left(straddle_x))
                                 .width(Fill)
                                 .height(Fill);
-                            (ui::enter::from_left(panel), handle.into())
+                            (Some(panel.into()), handle.into())
                         }
-                        None => (space().into(), space().into()),
+                        None => (None, space().into()),
                     };
+                // Each comes and goes in a place of its own, and the page
+                // moves over with it: see `panels_around`.
+                let sidebar: Element<'_, Message> =
+                    ui::fade::slot(sidebar, ui::fade::Look::FROM_LEFT)
+                        .settled()
+                        .into();
                 let markup = self.markup_bar.then(|| self.markup_toolbar(viewer));
                 #[cfg(target_os = "macos")]
                 let markup = markup.map(|bar| self.markup_toolbar_context(bar));
                 // The Inspector sits under the reading bar, beside the page,
                 // as the left sidebar does, so the bar keeps its full width.
                 #[cfg(target_os = "macos")]
-                let inspector: Element<'_, Message> = match &self.inspector {
-                    Some(metadata) => self.inspector_view(viewer, metadata.as_ref()),
-                    None => space().into(),
-                };
+                let inspector: Element<'_, Message> = ui::fade::slot(
+                    self.inspector
+                        .as_ref()
+                        .map(|metadata| self.inspector_view(viewer, metadata.as_ref())),
+                    ui::fade::Look::FROM_RIGHT,
+                )
+                .settled()
+                .into();
                 // The Assistant goes there too, after the Inspector, as it
                 // does under the Markdown and Photo bars.
                 #[cfg(target_os = "macos")]
-                let assistant: Element<'_, Message> = side.take().unwrap_or_else(|| space().into());
+                let has_side = side.is_some();
+                #[cfg(target_os = "macos")]
+                let assistant: Element<'_, Message> =
+                    ui::fade::slot(side.take(), ui::fade::Look::FROM_RIGHT)
+                        .settled()
+                        .into();
                 #[cfg(target_os = "macos")]
                 let bars: Element<'_, Message> = {
                     let has_tabs = strip.is_some();
@@ -6183,10 +5879,12 @@ impl PdfWindow {
                             (top.into(), space().into())
                         };
                     let secondary_strip: Element<'_, Message> =
-                        markup.unwrap_or_else(|| space().into());
+                        ui::fade::slot(markup, ui::fade::Look::FROM_ABOVE)
+                            .settled()
+                            .into();
                     let peer = comparison.as_ref().map(|c| c.peer);
                     let primary_pane = iced::widget::stack![
-                        self.canvas_with_peer(viewer, None, peer, self.laser_on_page()),
+                        self.canvas_beside(viewer, None, peer, self.laser_on_page(), self.panels_around(has_side)),
                         if has_tabs {
                             space().into()
                         } else {
@@ -6316,6 +6014,9 @@ impl PdfWindow {
             .width(Fill)
             .height(Fill)
             .style(style::surface);
+        // The right-click menu opens over the whole window, at the click.
+        #[cfg(target_os = "macos")]
+        let body = self.with_context_menu(body.into());
         // Stacks take their size from the first layer.
         let full = || Element::from(space().width(Fill).height(Fill));
         // Layers over the document are always in the tree, empty when not
@@ -6340,7 +6041,12 @@ impl PdfWindow {
         } else {
             #[cfg(target_os = "macos")]
             if self.tips {
-                return iced::widget::stack![body, notice, self.tips_view(full())].into();
+                return iced::widget::stack![
+                    body,
+                    notice,
+                    ui::fade::slot(Some(self.tips_view(full())), ui::fade::Look::DIALOG)
+                ]
+                .into();
             }
             None
         };
@@ -6350,7 +6056,11 @@ impl PdfWindow {
             None
         };
         let note_drag = dialog.is_none().then(|| self.note_drag_layer()).flatten();
-        let stack = iced::widget::stack![body, notice, dialog.unwrap_or_else(|| space().into())];
+        let stack = iced::widget::stack![
+            body,
+            notice,
+            ui::fade::slot(dialog, ui::fade::Look::DIALOG)
+        ];
         if let Some(ghost) = ghost.or(note_drag) {
             stack.push(ghost).into()
         } else {
@@ -6471,14 +6181,40 @@ impl PdfWindow {
         self.canvas_with_peer(viewer, backdrop, None, self.laser_on_page())
     }
 
+    /// Which panels and rows stand around the pages. When one comes or goes
+    /// the pages move over with it. Beside a second pane they do not: its
+    /// divider is where it is at once.
+    #[cfg(target_os = "macos")]
+    fn panels_around(&self, side: bool) -> u8 {
+        if self.reading.comparison.is_some() || self.split_view_active() {
+            return 0;
+        }
+        u8::from(self.sidebar.is_some())
+            | u8::from(self.inspector.is_some()) << 1
+            | u8::from(self.markup_bar) << 2
+            | u8::from(side) << 3
+    }
+
     fn canvas_with_peer<'a>(
+        &'a self,
+        viewer: &'a PdfViewer,
+        backdrop: Option<Color>,
+        peer: Option<&'a PdfWindow>,
+        laser_active: bool,
+    ) -> Element<'a, Message> {
+        self.canvas_beside(viewer, backdrop, peer, laser_active, 0)
+    }
+
+    fn canvas_beside<'a>(
         &'a self,
         viewer: &'a PdfViewer,
         backdrop: Option<Color>,
         _peer: Option<&'a PdfWindow>,
         laser_active: bool,
+        panels: u8,
     ) -> Element<'a, Message> {
         let mut canvas = PageCanvas::new(viewer, Message::Viewer, !self.image_mode)
+            .panels(panels)
             .laser_active(laser_active);
         #[cfg(target_os = "macos")]
         if !self.image_mode {
@@ -7211,7 +6947,7 @@ impl PdfWindow {
                         let row = super::context_macos::area(
                             row.into(),
                             self.modifiers,
-                            Message::SidebarContext(ContextTarget::Thumbnail(page)),
+                            ContextTarget::Thumbnail(page),
                         );
                         rows.push(Element::from(row));
                     }
@@ -7223,7 +6959,7 @@ impl PdfWindow {
                     .spacing(0)
                     .width(Fill)
                     .align_x(Center);
-                let list = mouse_area(container(list).width(Fill).padding([0, 16]))
+                let list = mouse_area(container(list).width(Fill).padding([0., THUMBNAIL_MARGIN]))
                     .on_move(Message::ThumbnailsMoved);
                 let scroll_area: Element<'_, Message> = mouse_area(ui::probe::probe(
                     self.sidebar_scroll(
@@ -7354,10 +7090,6 @@ impl PdfWindow {
 
 /// The Inspector's padding on each side of its content.
 const INSPECTOR_PAD: f32 = 24.0;
-/// The Inspector's title size, in points, set semibold.
-pub const INSPECTOR_TITLE_SIZE: f32 = 15.0;
-/// The Inspector's close button, in points on each side.
-pub const INSPECTOR_CLOSE_SIZE: f32 = 24.0;
 
 /// The PDF Inspector panel: a compact title row (15-point semibold title and
 /// a 24-point close button) over its scrolling facts, in the chrome colour,
@@ -7373,19 +7105,16 @@ fn inspector_sheet<'a>(content: Element<'a, Message>, width: f32) -> Element<'a,
             false,
             ui::reading::SymbolTint::Ink,
         ))
-        .center(INSPECTOR_CLOSE_SIZE),
+        .center(ui::reading::PANEL_BUTTON),
     )
-    .width(INSPECTOR_CLOSE_SIZE)
-    .height(INSPECTOR_CLOSE_SIZE)
+    .width(ui::reading::PANEL_BUTTON)
+    .height(ui::reading::PANEL_BUTTON)
     .padding(0)
     .on_press(Message::ToggleInspector)
     .style(|theme, status| ui::reading::menu_row_style(theme, status, false));
     let close = ui::reading::hover(close, ui::labels::get().close);
     let header = iced::widget::row![
-        text(crate::i18n::lasting(crate::fl!("pdf-inspector")))
-            .size(INSPECTOR_TITLE_SIZE)
-            .font(ui::reading::name_font())
-            .wrapping(text::Wrapping::None),
+        ui::reading::panel_title(crate::i18n::lasting(crate::fl!("pdf-inspector"))),
         space::horizontal(),
         close,
     ]
@@ -7410,7 +7139,7 @@ fn inspector_sheet<'a>(content: Element<'a, Message>, width: f32) -> Element<'a,
     .width(width)
     .height(Fill)
     .style(style::chrome);
-    ui::enter::from_right(ui::resize::on_left_edge(sheet, Message::InspectorResized))
+    ui::resize::on_left_edge(sheet, Message::InspectorResized)
 }
 
 /// History buttons share the shortcuts' messages and show their current bindings.
@@ -8566,7 +8295,7 @@ pub(super) mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn editing_an_existing_grade_supersedes_a_waiting_find_step() {
-        use crate::pdf::viewer::find_tests::with_recognition_pending;
+        use crate::pdf::viewer::find_tests::pending_find;
         use iced::widget::text_editor;
         use prev_pdf::annotation::{Annotation, Kind};
         use prev_pdf::geometry::Rect;
@@ -8579,7 +8308,7 @@ pub(super) mod tests {
             let _ = pdf.update(test_output(open));
             let viewer = pdf.viewer_mut().unwrap();
             let _ = viewer.update(PdfMessage::SetMode(crate::pdf::layout::ViewMode::SinglePage));
-            let generation = with_recognition_pending(viewer, 0, 1);
+            let remaining = pending_find(viewer, 0, 1);
             let _ = viewer.update(PdfMessage::NextMatch);
             assert_eq!(viewer.current, 0);
             let before = viewer.view;
@@ -8597,7 +8326,9 @@ pub(super) mod tests {
             let viewer = pdf.viewer_mut().unwrap();
             let typed = viewer.edit.text.as_ref().unwrap().content.text();
             assert!(typed.contains('9'));
-            let _ = viewer.update(PdfMessage::SearchOcrFinished(generation));
+            for msg in remaining {
+                let _ = viewer.update(msg);
+            }
             assert_eq!(viewer.current, 0, "a delayed result hid the editor, sidebar={sidebar}");
             assert_eq!(viewer.view, before);
             let edit = viewer.edit.text.as_ref().unwrap();
@@ -8613,7 +8344,7 @@ pub(super) mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn resuming_typing_after_next_keeps_the_grade_in_view() {
-        use crate::pdf::viewer::{editing::FieldEdit, find_tests::with_recognition_pending};
+        use crate::pdf::viewer::{editing::FieldEdit, find_tests::pending_find};
         use iced::widget::text_editor;
 
         let mut doc = MupdfEngine.open_bytes(&fixture::form_fixture()).unwrap();
@@ -8625,7 +8356,7 @@ pub(super) mod tests {
             let (_dir, mut pdf) = open_fixture(bytes.clone());
             let viewer = pdf.viewer_mut().unwrap();
             let _ = viewer.update(PdfMessage::SetMode(crate::pdf::layout::ViewMode::SinglePage));
-            let generation = with_recognition_pending(viewer, 0, 1);
+            let remaining = pending_find(viewer, 0, 1);
             if input == "field" {
                 let markup = flatten(iced::futures::executor::block_on(viewer.handle.markup(0))).unwrap();
                 let field = markup.fields.into_iter().find(|f| f.name == "name").unwrap();
@@ -8659,7 +8390,9 @@ pub(super) mod tests {
                 _ => EditMessage::TextAction(text_editor::Action::Move(text_editor::Motion::Left)),
             };
             let _ = pdf.update(Message::Edit(edit));
-            let _ = pdf.update(Message::Viewer(PdfMessage::SearchOcrFinished(generation)));
+            for msg in remaining {
+                let _ = pdf.update(Message::Viewer(msg));
+            }
             let viewer = pdf.viewer().unwrap();
             if input == "cursor only" {
                 assert_eq!(viewer.current, 1, "an explicit Next still works");

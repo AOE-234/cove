@@ -8,8 +8,8 @@ use super::*;
 const AMPLE: Duration = Duration::from_secs(10);
 
 fn in_folder(name: &str, bytes: &[u8]) -> (tempfile::TempDir, PathBuf) {
-    let dir = tempfile::tempdir().unwrap();
-    let path = std::fs::canonicalize(dir.path()).unwrap().join(name);
+    let dir = crate::app::test_folder();
+    let path = dir.path().join(name);
     std::fs::write(&path, bytes).unwrap();
     (dir, path)
 }

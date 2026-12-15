@@ -733,7 +733,7 @@ impl Prev {
 
         Some(
             mouse_area(
-                container(opaque(ui::enter::grow(card)))
+                container(opaque(card))
                     .padding(24)
                     .center(Fill)
                     .style(style::scrim),

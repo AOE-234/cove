@@ -93,7 +93,7 @@ fn start_prev() -> io::Result<()> {
 /// Windows hands a new process every inheritable handle, and an agent
 /// waits for the pipes to close, which a running prev would hold open.
 #[cfg(windows)]
-#[allow(unsafe_code)]
+#[allow(unsafe_code, reason = "Clear Windows handle inheritance before launching the viewer")]
 fn keep_std_handles() {
     use windows_sys::Win32::Foundation::{
         HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation,

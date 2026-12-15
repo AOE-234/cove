@@ -438,7 +438,7 @@ pub fn temp_file(name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
 // process-wide folder. Never remove a directory from under the writer.
 static DRAG_FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-#[allow(clippy::disallowed_methods)] // Temporary drag payload, owned by this process.
+#[allow(clippy::disallowed_methods, reason = "Write only the temporary payload owned by this drag")]
 fn temp_file_in(base: &Path, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
     let _guard = DRAG_FILES.lock().unwrap_or_else(|e| e.into_inner());
     std::fs::create_dir_all(base)?;
@@ -454,7 +454,7 @@ pub fn clean_up() {
     clean_up_folder(&drag_folder());
 }
 
-#[allow(clippy::disallowed_methods)] // Only this process's drag cache.
+#[allow(clippy::disallowed_methods, reason = "Remove only the current process drag cache")]
 fn clean_up_folder(path: &Path) {
     let _guard = DRAG_FILES.lock().unwrap_or_else(|e| e.into_inner());
     let _ = std::fs::remove_dir_all(path);

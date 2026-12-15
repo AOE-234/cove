@@ -64,6 +64,10 @@ pub(super) fn fit_end(content: &str, mut fits: impl FnMut(&str) -> bool) -> Stri
     cut(low)
 }
 const STEPPER: f32 = 96.;
+/// Space between the parts of the search field.
+const FIND_SPACING: f32 = 7.;
+/// The search field's height.
+const FIND_HEIGHT: f32 = 37.8;
 const POINTER_SLOT: f32 = 76.;
 
 #[derive(Debug, Clone)]
@@ -1361,7 +1365,7 @@ impl MarkdownWindow {
                     tip,
                 )
             };
-            let pointer_pill = container(
+            let pointer_pill = container(bar::pill::track(
                 row![
                     seg_btn(
                         Glyph::Select,
@@ -1377,7 +1381,9 @@ impl MarkdownWindow {
                     ),
                 ]
                 .align_y(Center),
-            )
+                2,
+                Some(usize::from(self.chrome.pan_mode)),
+            ))
             .padding(1)
             .height(28)
             .align_y(Center)
@@ -1627,7 +1633,7 @@ impl MarkdownWindow {
         } else {
             iced::widget::Space::new().width(0.).into()
         };
-        let mut parts = row![glyph, input].spacing(7).align_y(Center);
+        let mut parts = row![glyph, input].spacing(FIND_SPACING).align_y(Center);
         let mut below = None;
         if empty && width >= 216. {
             parts = parts
@@ -1641,17 +1647,20 @@ impl MarkdownWindow {
                 below = Some(search_count_row(count_label, width));
             }
             if show_arrows {
+                // Each answers over the field's whole height and halfway to
+                // its neighbours, not only on its small symbol.
+                let reach = |arrow| ui::reach::reach(arrow, FIND_SPACING / 2., FIND_HEIGHT);
                 parts = parts
-                    .push(bar::find_arrow(
+                    .push(reach(bar::find_arrow(
                         ui::icon(Icon::KeyboardArrowUp, 18).into(),
                         (count > 0).then_some(Message::PreviousMatch),
                         doc::SCALE,
-                    ))
-                    .push(bar::find_arrow(
+                    )))
+                    .push(reach(bar::find_arrow(
                         ui::icon(Icon::KeyboardArrowDown, 18).into(),
                         (count > 0).then_some(Message::NextMatch),
                         doc::SCALE,
-                    ));
+                    )));
             }
             parts = parts.push(doc::tool(
                 Glyph::ClearSearch,
@@ -1664,7 +1673,7 @@ impl MarkdownWindow {
         let pill = ui::drag_region::no_drag(iced::widget::opaque(
             container(parts)
                 .width(width)
-                .height(37.8)
+                .height(FIND_HEIGHT)
                 .align_y(Center)
                 .padding([0, 11])
                 .clip(true)
@@ -1999,7 +2008,7 @@ impl MarkdownWindow {
         let stay = Message::Reading(Control::Show(panel));
         let rows = match panel {
             Group::Layout => {
-                let width = container(row![
+                let width = container(bar::pill::track(row![
                     controls::explain(
                         doc::segment(
                             text(crate::fl!("reading-width-focused")).size(bar::MENU_OPTION_SIZE),
@@ -2024,7 +2033,7 @@ impl MarkdownWindow {
                         ),
                         "Use the full window width for the text."
                     ),
-                ])
+                ], 2, Some(usize::from(self.full_width))))
                 .padding(2)
                 .style(doc::field);
                 let cursor_tint = if self.chrome.pan_mode {
@@ -2037,7 +2046,7 @@ impl MarkdownWindow {
                 } else {
                     bar::SymbolTint::Ink
                 };
-                let pointer = container(row![
+                let pointer = container(bar::pill::track(row![
                     controls::explain(
                         doc::segment(
                             row![
@@ -2080,7 +2089,7 @@ impl MarkdownWindow {
                         ),
                         "Drag the page to move through the document."
                     ),
-                ])
+                ], 2, Some(usize::from(self.chrome.pan_mode))))
                 .padding(2)
                 .style(doc::field);
                 column![
@@ -2124,20 +2133,45 @@ impl MarkdownWindow {
         }
     }
 
+    /// The page with the contents list beside it, or over it in a narrow
+    /// window. The list and the page keep their places in the widget tree
+    /// whether or not it shows, so it can slide and the page move over.
     pub(super) fn with_outline<'a>(
         &self,
         page: Element<'a, Message>,
         width: f32,
+        panels: u8,
     ) -> Element<'a, Message> {
+        use ui::fade::{Look, slot};
+        let paper = self.paper;
+        let list = self.outline_list(width);
+        let wide = width >= OUTLINE_MIN;
+        let over = !wide && list.is_some();
+        let (beside, above) = if wide { (list, None) } else { (None, list) };
+        let panels = panels | u8::from(beside.is_some());
+        let page = row![
+            slot(beside, Look::FROM_LEFT).settled(),
+            ui::follow::follow(page, panels).backdrop(move |theme| super::paper_style(paper, theme))
+        ]
+        .height(Fill);
+        let page = mouse_area(page);
+        stack![
+            if over { page.on_press(Message::Outline) } else { page },
+            slot(above, Look::FROM_LEFT).settled()
+        ]
+        .into()
+    }
+
+    fn outline_list<'a>(&self, width: f32) -> Option<Element<'a, Message>> {
         if (width >= OUTLINE_MIN && !self.chrome.outline)
             || (width < OUTLINE_MIN && !self.chrome.outline_overlay)
         {
-            return page;
+            return None;
         }
         let current = self.geometry.y + self.geometry.viewport * 0.25;
         let headings: Vec<_> = self.headings().collect();
         if headings.is_empty() {
-            return page;
+            return None;
         }
         let selected = headings
             .iter()
@@ -2187,15 +2221,17 @@ impl MarkdownWindow {
                     .width(Fill)
                     .height(30)
                     .padding(iced::Padding::default().left(indent).right(1))
-                    .style(move |t, status| button::Style {
-                        text_color: if active {
-                            doc::link(t)
-                        } else if level == 1 {
+                    .style(move |t, status| {
+                        let mut style = bar::sidebar_row_style(t, status, false);
+                        if active {
+                            (style.background, style.border) = bar::picked_row(t);
+                        }
+                        style.text_color = if active || level == 1 {
                             bar::title(t)
                         } else {
                             bar::ink(t)
-                        },
-                        ..bar::sidebar_row_style(t, status, active)
+                        };
+                        style
                     });
                     // Like the file name in the reading bar, a shortened heading
                     // shows its full text on hover; one that fits needs no tip.
@@ -2231,15 +2267,11 @@ impl MarkdownWindow {
         .width(OUTLINE_WIDTH)
         .height(Fill)
         .padding(10);
-        if width >= OUTLINE_MIN {
-            row![sidebar.style(bar::paper), page].height(Fill).into()
+        Some(if width >= OUTLINE_MIN {
+            sidebar.style(bar::paper).into()
         } else {
-            stack![
-                mouse_area(page).on_press(Message::Outline),
-                sidebar.style(bar::menu_surface)
-            ]
-            .into()
-        }
+            sidebar.style(bar::menu_surface).into()
+        })
     }
 
     pub(super) fn selection_pill_visible(&self) -> bool {
@@ -2386,10 +2418,12 @@ impl MarkdownWindow {
                 None
             },
         ));
+        // The same live shortcuts the menu bar and the PDF menus show.
+        let key = |action| crate::shortcuts::label(action).unwrap_or_default();
         doc::with_context(
             page,
             self.chrome.context,
-            || {
+            move || {
                 let mut items = column![];
                 #[cfg(target_os = "macos")]
                 if self.ask_source().is_some() {
@@ -2410,20 +2444,20 @@ impl MarkdownWindow {
                     items = items.push(doc::menu_row(
                         Icon::ContentCopy,
                         crate::fl!("reading-copy"),
-                        "⌘C",
+                        &key(crate::shortcuts::Action::Copy),
                         Some(Message::CopySelected),
                     ));
                     #[cfg(target_os = "macos")]
                     {
                         items = items.push(doc::menu_row(
-                            Icon::Search,
+                            Icon::AutoStories,
                             crate::fl!("pdf-look-up", text = excerpt.clone()),
                             "⌃⌘D",
                             Some(Message::LookUpSelected),
                         ));
                     }
                     items = items.push(doc::menu_row(
-                        Icon::Search,
+                        Icon::Language,
                         crate::fl!("pdf-search-web"),
                         "",
                         Some(Message::SearchWebSelected),
@@ -2514,19 +2548,19 @@ impl MarkdownWindow {
                         .push(doc::menu_row(
                             Icon::ZoomIn,
                             crate::fl!("reading-larger-text"),
-                            "",
+                            &key(crate::shortcuts::Action::ZoomIn),
                             Some(Message::ZoomIn),
                         ))
                         .push(doc::menu_row(
                             Icon::ZoomOut,
                             crate::fl!("reading-smaller-text"),
-                            "",
+                            &key(crate::shortcuts::Action::ZoomOut),
                             Some(Message::ZoomOut),
                         ))
                         .push(doc::menu_row(
                             Icon::OneToOne,
                             crate::fl!("reading-actual-size"),
-                            "",
+                            &key(crate::shortcuts::Action::ActualSize),
                             Some(Message::ActualSize),
                         ))
                         .push(doc::divider())
@@ -2539,7 +2573,7 @@ impl MarkdownWindow {
                         .push(doc::menu_row(
                             Icon::Print,
                             crate::fl!("reading-print"),
-                            "",
+                            &key(crate::shortcuts::Action::Print),
                             has_text.then_some(Message::Print),
                         )),
                 )
@@ -2621,7 +2655,13 @@ impl MarkdownWindow {
             segs = segs.push(seg(crate::fl!("markdown-split"), EditPane::Split));
         }
         segs = segs.push(seg(crate::fl!("markdown-preview"), EditPane::Preview));
-        let switcher_box = container(segs).padding(2).style(|t| {
+        let panes: &[EditPane] = if allow_split {
+            &[EditPane::Source, EditPane::Split, EditPane::Preview]
+        } else {
+            &[EditPane::Source, EditPane::Preview]
+        };
+        let chosen = panes.iter().position(|&pane| pane == effective_pane);
+        let switcher_box = container(bar::pill::track(segs, panes.len(), chosen)).padding(2).style(|t| {
             let s = ui::Scheme::of(t);
             container::Style::default()
                 .background(s.tab_well)
@@ -3177,7 +3217,7 @@ impl MarkdownWindow {
                 base,
                 iced::widget::opaque(stack![
                     scrim,
-                    container(iced::widget::opaque(ui::enter::grow(card))).center(Fill)
+                    container(iced::widget::opaque(card)).center(Fill)
                 ])
             ]
             .into()

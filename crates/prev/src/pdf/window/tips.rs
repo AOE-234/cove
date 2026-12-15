@@ -92,7 +92,7 @@ impl PdfWindow {
                     ..surface
                 }
             });
-            container(iced::widget::opaque(ui::enter::grow(card)))
+            container(iced::widget::opaque(card))
                 .padding(iced::Padding {
                     top: top_pad,
                     right: 24.,

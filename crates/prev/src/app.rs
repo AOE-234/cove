@@ -28,8 +28,37 @@ use raw_window_handle::RawWindowHandle;
 
 use crate::External;
 
+/// Give test documents the same spelling as paths returned by the open
+/// worker, even when TMPDIR runs through /var or another directory link.
+#[cfg(test)]
+fn test_folder() -> tempfile::TempDir {
+    test_folder_in(&std::env::temp_dir())
+}
+
+#[cfg(test)]
+fn test_folder_in(parent: &Path) -> tempfile::TempDir {
+    tempfile::tempdir_in(prev_store::paths::canonical(parent)).unwrap()
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn temporary_document_paths_match_the_open_worker_under_a_link() {
+    let parent = test_folder();
+    let link = parent.path().join("linked");
+    let real = parent.path().join("real");
+    std::fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let dir = test_folder_in(&link);
+    let file = dir.path().join("example.md");
+    std::fs::write(&file, "Feedback").unwrap();
+    assert_eq!(file, std::fs::canonicalize(&file).unwrap());
+    assert!(file.starts_with(real) && !file.starts_with(link));
+}
+
 mod agents;
 pub(crate) mod assistant;
+#[cfg(all(test, target_os = "macos"))]
+mod corpus_tests;
 mod combine_ui;
 #[cfg(all(test, target_os = "macos"))]
 mod place_tests;
@@ -294,6 +323,13 @@ pub struct Prev {
     preview_ticket: u64,
     /// The tab that started the drag under way, told how it ends.
     drag_origin: Option<DocId>,
+    /// Wish 276: the document whose title is being handled now, while its
+    /// message runs, so a drag it starts is known to carry the whole tab.
+    title_press: Option<DocId>,
+    /// Wish 276: the drag under way was started from a document's title, so
+    /// it carries that whole document (not some of its pages, a picture or
+    /// text), and another Cove window may take the tab itself into Split View.
+    drag_whole: bool,
     #[cfg(target_os = "macos")]
     reading_app_picker: bool,
     #[cfg(all(test, target_os = "macos"))]
@@ -644,8 +680,39 @@ enum KeyboardLayer {
     Prompt,
 }
 
+/// What a window's own right-click menu was opened on (wish #281).
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone)]
+enum WindowMenuTarget {
+    Start(start::Target),
+    Tab(DocId),
+}
+
+/// The commands of a Start file's or a tab's right-click menu.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WindowPick {
+    Open,
+    Reveal,
+    Remove,
+    Trash,
+    CloseTab,
+    CloseOtherTabs,
+}
+
+/// A Start file's or a tab's open right-click menu, at a window point.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone)]
+struct WindowMenu {
+    at: iced::Point,
+    target: WindowMenuTarget,
+}
+
 struct Window {
     tab_scope: iced::widget::Id,
+    /// The open right-click menu over a Start file or a tab.
+    #[cfg(target_os = "macos")]
+    menu: Option<WindowMenu>,
     // A live window always has at least one tab, and active indexes it.
     tabs: Vec<Tab>,
     active: usize,
@@ -699,6 +766,8 @@ impl Window {
     fn new(tab: Tab, size: Size) -> Self {
         Self {
             tab_scope: iced::widget::Id::unique(),
+            #[cfg(target_os = "macos")]
+            menu: None,
             kind: Kind::of(&tab.content),
             tabs: vec![tab],
             active: 0,
@@ -959,7 +1028,6 @@ pub enum Message {
     MotionTick,
     /// The recent files a slow read found, and which read it was.
     #[cfg(target_os = "macos")]
-    #[allow(clippy::type_complexity)]
     RecentFilesRead(u64, Option<Vec<(PathBuf, std::fs::Metadata)>>),
     WindowOpened(window::Id),
     SurfaceKnown(window::Id, Option<usize>),
@@ -1010,6 +1078,8 @@ pub enum Message {
     StartSearchEngaged(window::Id),
     StartClearFilter(window::Id),
     StartHover(window::Id, PathBuf, bool),
+    /// The pointer itself moved over a recent file (wish 277).
+    StartPointed(window::Id, PathBuf),
     StartPress(window::Id, PathBuf),
     /// A ⌘-click or ⇧-click on a recent file picks it (wish 173).
     StartPick(window::Id, PathBuf, start::Pick),
@@ -1019,8 +1089,13 @@ pub enum Message {
     StartClear(window::Id),
     #[cfg(target_os = "macos")]
     StartBarPressed(window::Id),
+    /// A right-click on a Start file, at a window point.
     #[cfg(target_os = "macos")]
-    StartContext(window::Id, start::Target),
+    StartContext(window::Id, start::Target, iced::Point),
+    /// A command chosen from a window's Start or tab menu, or `None` when
+    /// the menu closes without one (wish #281).
+    #[cfg(target_os = "macos")]
+    WindowMenu(window::Id, Option<WindowPick>),
     /// What making a recent file's preview, off the update thread, came
     /// to: the key asked for, the key of the file it was made from, and
     /// what it made.
@@ -1253,8 +1328,13 @@ impl Prev {
         let loaded_failed = matches!(loaded, Some(Err(_)));
         let (settings, settings_error) = match loaded {
             Some(Ok(settings)) => (settings, None),
+            // There is a file, so this is no new download: Animations stay
+            // as off as they are for a file that does not say (wish 272).
             Some(Err(error)) => (
-                Settings::default(),
+                Settings {
+                    animations: false,
+                    ..Settings::default()
+                },
                 Some(prev::i18n::Describe::describe(&error)),
             ),
             None => (Settings::default(), None),
@@ -1342,9 +1422,11 @@ impl Prev {
         settings_error: Option<String>,
         omarchy_dir: Option<PathBuf>,
     ) -> Self {
-        Self {
+        let prev = Self {
             session: session::Session::default(),
             drag_origin: None,
+            title_press: None,
+            drag_whole: false,
             #[cfg(target_os = "macos")]
             reading_app_picker: false,
             #[cfg(all(test, target_os = "macos"))]
@@ -1453,7 +1535,10 @@ impl Prev {
             accent_picker: None,
             model_form: assistant::ModelForm::default(),
             notices_seen: BTreeMap::new(),
-        }
+        };
+        // The first picture already moves, or does not, as the settings say.
+        ui::motion::set_reduced(prev.motion_off());
+        prev
     }
 
     fn reload_omarchy(&mut self) {
@@ -1568,6 +1653,7 @@ impl Prev {
                 let closing = images.take_closing();
                 if started {
                     self.drag_origin = Some(id);
+                    self.drag_whole = self.title_press.take() == Some(id);
                 }
                 if closing {
                     Task::batch([
@@ -1737,7 +1823,7 @@ impl Prev {
         let ticket = self.close_waits;
         self.closing.insert(doc, CloseWait { ticket, scope });
         let limit = Task::perform(
-            prev::image::editor::spawn(|| std::thread::sleep(CLOSE_WAIT)),
+            prev::image::editor::delay(CLOSE_WAIT),
             move |_| Message::CloseWaitOver(doc, ticket),
         );
         Task::batch([saving, limit])
@@ -1889,7 +1975,7 @@ impl Prev {
             checking_disk: false,
         });
         let limit = Task::perform(
-            prev::image::editor::spawn(|| std::thread::sleep(CLOSE_WAIT)),
+            prev::image::editor::delay(CLOSE_WAIT),
             move |_| Message::ShareWaitOver(id, wait),
         );
         Task::batch([saving, limit])
@@ -2050,7 +2136,7 @@ impl Prev {
             return saving;
         }
         let limit = Task::perform(
-            prev::image::editor::spawn(|| std::thread::sleep(CLOSE_WAIT)),
+            prev::image::editor::delay(CLOSE_WAIT),
             move |_| Message::SystemQuitWaitOver(ticket),
         );
         Task::batch([saving, limit])
@@ -2249,6 +2335,7 @@ impl Prev {
         let effects = pdf.take_effects();
         if started {
             self.drag_origin = Some(id);
+            self.drag_whole = self.title_press.take() == Some(id);
         }
         let effect_tasks: Vec<Task<Message>> = effects
             .into_iter()
@@ -2332,7 +2419,7 @@ impl Prev {
         let doc = match &message {
             StripMessage::Select(doc)
             | StripMessage::Close(doc)
-            | StripMessage::Context(doc)
+            | StripMessage::Context(doc, _)
             | StripMessage::PlusHover(doc)
             | StripMessage::PlusTogglePin(doc)
             | StripMessage::PlusClose(doc)
@@ -2419,27 +2506,120 @@ impl Prev {
                 }
                 Task::none()
             }
-            StripMessage::Context(_) => {
+            StripMessage::Context(_, _at) => {
                 #[cfg(target_os = "macos")]
-                if let Some(other) = self.windows[&id].surface.and_then(|surface| {
-                    prev::menu_macos::choose_tab_context(surface, self.closing.contains_key(&doc))
-                }) {
-                    if !other {
-                        return self.begin_tab_close(doc, false);
-                    }
-                    let others: Vec<_> = self.windows[&id]
-                        .tabs
-                        .iter()
-                        .filter(|tab| tab.id != doc)
-                        .map(|tab| tab.id)
-                        .collect();
-                    return Task::batch(
-                        others
-                            .into_iter()
-                            .map(|doc| self.begin_tab_close(doc, false)),
-                    );
+                if let Some(window) = self.windows.get_mut(&id) {
+                    window.menu = Some(WindowMenu {
+                        at: _at,
+                        target: WindowMenuTarget::Tab(doc),
+                    });
                 }
                 Task::none()
+            }
+        }
+    }
+
+    /// The open Start or tab menu over `body`, drawn as the readers' are.
+    #[cfg(target_os = "macos")]
+    fn window_menu_view<'a>(
+        &'a self,
+        id: window::Id,
+        window: &'a Window,
+        body: Element<'a, Message>,
+    ) -> Element<'a, Message> {
+        use ui::reading::ContextRow;
+        let item = |icon, label: String, hint: Option<String>, pick: Option<WindowPick>| ContextRow::Item {
+            icon,
+            label,
+            hint: hint.unwrap_or_default(),
+            message: pick.map(|pick| Message::WindowMenu(id, Some(pick))),
+        };
+        let rows = move || match window.menu.as_ref().map(|menu| &menu.target) {
+            Some(WindowMenuTarget::Start(_)) => vec![
+                item(Icon::FileOpen, prev::fl!("app-start-menu-open"), None, Some(WindowPick::Open)),
+                item(
+                    Icon::FolderOpen,
+                    prev::fl!("app-start-menu-reveal"),
+                    shortcuts::label(Action::RevealInFinder),
+                    Some(WindowPick::Reveal),
+                ),
+                ContextRow::Divider,
+                item(Icon::Remove, prev::fl!("app-start-menu-remove"), None, Some(WindowPick::Remove)),
+                item(Icon::Delete, "Move to Trash".to_owned(), None, Some(WindowPick::Trash)),
+            ],
+            Some(WindowMenuTarget::Tab(doc)) => vec![
+                item(
+                    Icon::Close,
+                    prev::fl!("menu-close-tab"),
+                    shortcuts::label(Action::CloseWindow),
+                    (!self.closing.contains_key(doc)).then_some(WindowPick::CloseTab),
+                ),
+                item(
+                    Icon::Stacks,
+                    prev::fl!("menu-close-other-tabs"),
+                    None,
+                    (window.tabs.len() > 1).then_some(WindowPick::CloseOtherTabs),
+                ),
+            ],
+            None => Vec::new(),
+        };
+        ui::reading::context_menu(
+            body,
+            window.menu.as_ref().map(|menu| menu.at),
+            rows,
+            220.,
+            Message::WindowMenu(id, None),
+        )
+    }
+
+    /// Runs the command chosen from a window's Start or tab menu, which
+    /// then closes, through the same steps as the keys and menu bar.
+    #[cfg(target_os = "macos")]
+    fn window_menu_pick(&mut self, id: window::Id, pick: Option<WindowPick>) -> Task<Message> {
+        use prev::recents_macos;
+        let Some(menu) = self.windows.get_mut(&id).and_then(|window| window.menu.take()) else {
+            return Task::none();
+        };
+        let Some(pick) = pick else {
+            return Task::none();
+        };
+        let window = &self.windows[&id];
+        match menu.target {
+            WindowMenuTarget::Start(target) => {
+                if window.settings_open || !matches!(window.active_tab().content, Content::Start(_)) {
+                    return Task::none();
+                }
+                match pick {
+                    WindowPick::Open => self.update_inner(target.open(id)),
+                    WindowPick::Reveal => {
+                        recents_macos::reveal(&target.path);
+                        Task::none()
+                    }
+                    WindowPick::Remove => self.forget_recents(&[target.path]),
+                    WindowPick::Trash => self.trash_from_start(id, Some(target.path)),
+                    WindowPick::CloseTab | WindowPick::CloseOtherTabs => Task::none(),
+                }
+            }
+            WindowMenuTarget::Tab(doc) => {
+                // Only a tab still in this window.
+                if !window.tabs.iter().any(|tab| tab.id == doc) {
+                    return Task::none();
+                }
+                match pick {
+                    WindowPick::CloseTab if !self.closing.contains_key(&doc) => {
+                        self.begin_tab_close(doc, false)
+                    }
+                    WindowPick::CloseOtherTabs => {
+                        let others: Vec<_> = window
+                            .tabs
+                            .iter()
+                            .filter(|tab| tab.id != doc)
+                            .map(|tab| tab.id)
+                            .collect();
+                        Task::batch(others.into_iter().map(|doc| self.begin_tab_close(doc, false)))
+                    }
+                    _ => Task::none(),
+                }
             }
         }
     }
@@ -3487,11 +3667,13 @@ impl Prev {
             }
             Message::StartHover(id, path, hovering) => {
                 if let Some(start) = self.start_mut(id) {
-                    if hovering {
-                        start.hovered = Some(path);
-                    } else if start.hovered.as_ref() == Some(&path) {
-                        start.hovered = None;
-                    }
+                    start.hover(path, hovering);
+                }
+                Task::none()
+            }
+            Message::StartPointed(id, path) => {
+                if let Some(start) = self.start_mut(id) {
+                    start.pointed(path);
                 }
                 Task::none()
             }
@@ -3537,25 +3719,21 @@ impl Prev {
             })
             .discard(),
             #[cfg(target_os = "macos")]
-            Message::StartContext(id, target) => {
-                use prev::recents_macos::{self, StartMenu};
-                let Some(window) = self.windows.get(&id).filter(|w| !w.settings_open) else {
+            Message::StartContext(id, target, at) => {
+                let Some(window) = self.windows.get_mut(&id).filter(|w| !w.settings_open) else {
                     return Task::none();
                 };
                 if !matches!(window.active_tab().content, Content::Start(_)) {
                     return Task::none();
                 }
-                match window.surface.and_then(recents_macos::context_menu) {
-                    Some(StartMenu::Open) => self.update_inner(target.open(id)),
-                    Some(StartMenu::Reveal) => {
-                        recents_macos::reveal(&target.path);
-                        Task::none()
-                    }
-                    Some(StartMenu::Remove) => self.forget_recents(&[target.path]),
-                    Some(StartMenu::Trash) => self.trash_from_start(id, Some(target.path)),
-                    None => Task::none(),
-                }
+                window.menu = Some(WindowMenu {
+                    at,
+                    target: WindowMenuTarget::Start(target),
+                });
+                Task::none()
             }
+            #[cfg(target_os = "macos")]
+            Message::WindowMenu(id, pick) => self.window_menu_pick(id, pick),
             Message::StartPreview(asked, job, of, made) => {
                 // Kept only while a start window can show it.
                 let open = self.start_shown() && self.previews_on();
@@ -4665,7 +4843,7 @@ impl Prev {
                 Task::none()
             }
             #[cfg(target_os = "macos")]
-            Message::Pdf(id, pdf_window::Message::SidebarContext(target)) => {
+            Message::Pdf(id, pdf_window::Message::SidebarContext(target, at)) => {
                 let Some((window, _)) = self.locate(id) else {
                     return Task::none();
                 };
@@ -4673,15 +4851,7 @@ impl Prev {
                 if origin.settings_open || origin.active_tab().id != id {
                     return Task::none();
                 }
-                let Some(surface) = origin.surface else {
-                    return Task::none();
-                };
-                let action = self
-                    .pdf_mut(id)
-                    .and_then(|pdf| pdf.sidebar_context(surface, target));
-                action.map_or_else(Task::none, |action| {
-                    self.update_inner(Message::Pdf(id, action))
-                })
+                self.with_pdf(id, |pdf| pdf.sidebar_context(target, at))
             }
             #[cfg(target_os = "macos")]
             Message::Pdf(
@@ -4690,20 +4860,19 @@ impl Prev {
                 | pdf_window::Message::ContextPageReady(_)
                 | pdf_window::Message::SplitImageContext { .. }),
             ) => {
-                let Some(surface) = self.locate(id).and_then(|(window, _)| {
+                // Only the shown tab of a window without Settings over it.
+                if !self.locate(id).is_some_and(|(window, _)| {
                     let origin = &self.windows[&window];
-                    (!origin.settings_open && origin.active_tab().id == id)
-                        .then_some(origin.surface)
-                        .flatten()
-                }) else {
+                    !origin.settings_open && origin.active_tab().id == id
+                }) {
                     return Task::none();
-                };
+                }
                 let destination = prev::ask::Destination::from_settings(&self.settings);
                 self.with_pdf(id, |pdf| match context {
-                    pdf_window::Message::ContextPageReady(click) => pdf.resume_context(surface, *click, destination),
-                    pdf_window::Message::ContextMenu { x, y } => pdf.context_menu(surface, x, y, destination),
+                    pdf_window::Message::ContextPageReady(click) => pdf.resume_context(*click, destination),
+                    pdf_window::Message::ContextMenu { x, y } => pdf.context_menu(x, y, destination),
                     pdf_window::Message::SplitImageContext { x, y } => {
-                        pdf.split_image_context(surface, x, y, destination)
+                        pdf.split_image_context(x, y, destination)
                     }
                     _ => Task::none(),
                 })
@@ -4848,6 +5017,8 @@ impl Prev {
                 Task::none()
             }
             Message::Pdf(id, message) => {
+                self.title_press =
+                    matches!(message, pdf_window::Message::DragDocumentTitle).then_some(id);
                 if matches!(
                     message,
                     pdf_window::Message::SearchReturn { .. }
@@ -4916,6 +5087,8 @@ impl Prev {
                 task
             }
             Message::Image(id, message) => {
+                self.title_press =
+                    matches!(message, image_window::Message::DragTitle).then_some(id);
                 if let image_window::Message::FilmstripEdit(index, _) = &message
                     && let Some(path) = self.images_mut(id).and_then(|im| im.item_path(*index)).map(Path::to_owned)
                 {
@@ -4992,6 +5165,7 @@ impl Prev {
                 Task::batch([task, refresh])
             }
             Message::Markdown(id, message) => {
+                self.title_press = matches!(message, markdown::Message::DragTitle).then_some(id);
                 if matches!(
                     message,
                     markdown::Message::SearchReturn { .. } | markdown::Message::SearchChanged(_)
@@ -5076,6 +5250,7 @@ impl Prev {
                 };
                 if drag_started {
                     self.drag_origin = Some(id);
+                    self.drag_whole = self.title_press.take() == Some(id);
                 }
                 if let Some(tab) = self.tab_mut(id)
                     && let Content::Document(document) = &mut tab.content
@@ -5432,7 +5607,7 @@ impl Prev {
                 };
                 // Shift, or Command on macOS, moves dropped pages instead of
                 // copying them; Ctrl puts drops in the sidebar.
-                self.control = modifiers.control();
+                self.control = prev::dnd::sidebar_shortcut(modifiers);
                 self.modifiers = modifiers;
                 prev::dnd::set_prefer_move(
                     modifiers.shift() || (cfg!(target_os = "macos") && modifiers.logo()),
@@ -5888,7 +6063,17 @@ impl Prev {
             #[cfg(target_os = "macos")]
             Message::EdgeWake(id, generation) => {
                 if let Some(win) = self.windows.get_mut(&id) {
-                    return win.wake_edge(id, generation);
+                    let task = win.wake_edge(id, generation);
+                    // Wish 275: the spot a Finder file rests on has come up,
+                    // so letting go there now opens it beside: the plus
+                    // shows at once, before the next drag update.
+                    if let Some(surface) = win.surface
+                        && win.file_split.is_some_and(|hold| hold.shown() && hold.tab.is_none())
+                        && prev::dnd::dragging_info_for(surface).file_count == 1
+                    {
+                        prev::dnd::set_surface_takes_drop(surface, true);
+                    }
+                    return task;
                 }
                 Task::none()
             }
@@ -6249,6 +6434,7 @@ impl Prev {
                     window.clear_file_drag();
                 }
             }
+            self.drag_whole = false;
             let Some(id) = self.drag_origin.take() else {
                 return Task::none();
             };
@@ -6262,6 +6448,29 @@ impl Prev {
             DragEvent::SourceEnded { .. } => return Task::none(),
         };
         self.handle_surface_drag(event, surface, prev::dnd::dragging_info_for(surface))
+    }
+
+    /// A title over its own window can show This Document Again, even in
+    /// full screen. Only a different window needs permission to move the tab.
+    fn carried_by_title(&self, id: window::Id, pages: bool) -> Option<DocId> {
+        let doc = self.drag_origin.filter(|_| self.drag_whole && !pages)?;
+        let (owner, _) = self.locate(doc)?;
+        ((owner == id || self.can_move_tab(doc))
+            && !self.window_busy(owner)
+            && self.tab(doc).is_some_and(Tab::can_share_pane))
+        .then_some(doc)
+    }
+
+    /// Whether `path`, as dropped, is the file document `doc` shows: the
+    /// title drag's own file, not one swapped in since.
+    fn carries_path(&self, doc: DocId, path: &Path) -> bool {
+        let Some(Content::Document(d)) = self.tab(doc).map(|tab| &tab.content) else {
+            return false;
+        };
+        let same = |a: &Path, b: &Path| {
+            a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+        };
+        same(d.shown_path(), path)
     }
 
     fn handle_surface_drag(
@@ -6289,19 +6498,29 @@ impl Prev {
         };
         // Native modifier state is sampled once per event. Synthetic drags
         // supply their own modifiers, independent of the user's keyboard.
-        let to_panel = self.control || (!cfg!(test) && prev::dnd::control_held());
-        #[cfg(target_os = "macos")]
-        let may_split = self.settings.edge_split_delay.duration().is_some()
-            && self.drag_origin.is_none()
-            && !to_panel
-            && !self.window_busy(id)
-            && !self.quit_in_progress();
+        // During a native drag the cached key event can predate Command
+        // joining Control for a screenshot. AppKit has the current chord.
+        let to_panel = (cfg!(any(test, not(target_os = "macos"))) && self.control)
+            || (!cfg!(test) && prev::dnd::control_held());
         // Cove's page payload has no Finder file count. It can only offer
         // insertion, never the file opener or a split.
         let pages = self.drag_origin
             .and_then(|origin| self.pdf_mut(origin))
             .and_then(|pdf| pdf.outgoing_page_count());
+        // Both split spots and vacant panes let the chooser reuse the
+        // original document, whether as another view or as a moved tab.
+        let carried = self.carried_by_title(id, pages.is_some());
+        #[cfg(target_os = "macos")]
+        let may_split = self.settings.edge_split_delay.duration().is_some()
+            && (self.drag_origin.is_none() || carried.is_some())
+            && !to_panel
+            && !self.window_busy(id)
+            && !self.quit_in_progress();
         let window = self.windows.get_mut(&id).unwrap();
+        if matches!(event, DragEvent::Left { .. } | DragEvent::Dropped { .. }) || window.settings_open {
+            // Wish 275: no plus once the drag has gone, or over Settings.
+            prev::dnd::set_surface_takes_drop(surface, false);
+        }
         if matches!(event, DragEvent::Left { .. }) || window.settings_open {
             window.clear_file_drag();
             prev::dnd::clear_surface_drag(surface);
@@ -6340,12 +6559,15 @@ impl Prev {
             match event {
                 DragEvent::Entered { accepted, .. } => {
                     window.drag_accepted = accepted;
+                    // The Combine list takes a drop anywhere over it.
+                    prev::dnd::set_surface_takes_drop(surface, accepted && !busy);
                     if let Some(dialog) = self.combine_dialog.as_mut() {
                         dialog.drag_hover = accepted && !busy;
                     }
                     return Task::none();
                 }
                 DragEvent::Moved { .. } => {
+                    prev::dnd::set_surface_takes_drop(surface, window.drag_accepted && !busy);
                     if let Some(dialog) = self.combine_dialog.as_mut() {
                         dialog.drag_hover = window.drag_accepted && !busy;
                     }
@@ -6456,6 +6678,25 @@ impl Prev {
         };
         #[cfg(not(target_os = "macos"))]
         let wake = Task::none();
+        // Wish 275: what letting go here would do, besides the PDF's own
+        // spots, so macOS draws the green plus only where a drop adds or
+        // opens: a split spot that has come up, a vacant side of Split
+        // View, or the Open in New Tab card over another kind of page.
+        let on_card = point.is_some_and(|at| window.card_bounds().contains(at));
+        #[cfg(target_os = "macos")]
+        let (split_takes, edge_blocks) = (
+            window.file_split.is_some_and(|hold| hold.ready(edge, None, paired::edge_now()))
+                && drag_info.file_count == 1,
+            edge.is_some() || window.file_split.is_some(),
+        );
+        #[cfg(not(target_os = "macos"))]
+        let (split_takes, edge_blocks) = (false, false);
+        #[cfg(target_os = "macos")]
+        let vacant_takes = vacant.is_some() && drag_info.file_count > 0;
+        #[cfg(not(target_os = "macos"))]
+        let vacant_takes = false;
+        let file_hover = window.file_hover;
+        let accepted_drag = window.drag_accepted;
         let pdf = match &mut window.tabs[window.active].content {
             Content::Document(Document { pdf: Some(pdf), .. }) => Some(pdf),
             _ => None,
@@ -6490,21 +6731,46 @@ impl Prev {
             _ => false,
         };
         let blocked = renaming || on_strip || outside_start || outside_target || outside_window;
+        // Wish 275: the same choices the release below makes, asked now.
+        let takes = |accepted: bool, pdf: Option<&PdfWindow>, (x, y): (f32, f32)| {
+            if !accepted || outside_window || on_strip || outside_start || renaming {
+                return false;
+            }
+            if split_takes || vacant_takes {
+                return true;
+            }
+            if blocked || edge_blocks {
+                return false;
+            }
+            match pdf {
+                Some(pdf) => {
+                    let target = pdf.drop_target_now(x, y, to_panel);
+                    target != pdf_window::DropTarget::Cancel
+                        && !(file_hover.is_some() && target == pdf_window::DropTarget::Default)
+                }
+                None => file_hover.is_none_or(|(owner, at, _)| owner == doc && on_card && at == iced::Point::new(x, y)),
+            }
+        };
         match event {
             DragEvent::Entered { accepted, x, y, .. } => {
                 window.drag_accepted = accepted;
-                let accepted = accepted && !blocked;
-                window.drag_hover = accepted;
+                let hovering = accepted && !blocked;
+                window.drag_hover = hovering;
                 if let Some(pdf) = pdf {
                     let task = pdf.drag_over_file(
-                        accepted.then_some((x as f32, y as f32)),
+                        hovering.then_some((x as f32, y as f32)),
                         drag_info, split_left, to_panel, pages,
+                    );
+                    prev::dnd::set_surface_takes_drop(
+                        surface,
+                        takes(accepted, Some(&**pdf), (x as f32, y as f32)),
                     );
                     return Task::batch([
                         wake,
                         task.map(move |message| Message::Pdf(doc, message)),
                     ]);
                 }
+                prev::dnd::set_surface_takes_drop(surface, takes(accepted, None, (x as f32, y as f32)));
             }
             DragEvent::Left { .. } => unreachable!("handled before routing the drag"),
             DragEvent::Moved { x, y, .. } => {
@@ -6514,11 +6780,19 @@ impl Prev {
                         window.drag_hover.then_some((x as f32, y as f32)),
                         drag_info, split_left, to_panel, pages,
                     );
+                    prev::dnd::set_surface_takes_drop(
+                        surface,
+                        takes(accepted_drag, Some(&**pdf), (x as f32, y as f32)),
+                    );
                     return Task::batch([
                         wake,
                         task.map(move |message| Message::Pdf(doc, message)),
                     ]);
                 }
+                prev::dnd::set_surface_takes_drop(
+                    surface,
+                    takes(accepted_drag, None, (x as f32, y as f32)),
+                );
             }
             DragEvent::Dropped {
                 x,
@@ -6580,19 +6854,26 @@ impl Prev {
                             if let [uri] = uris.as_slice()
                                 && let Some(path) = dialog::file_uri_to_path(uri)
                             {
-                                return self.open_on_side(
-                                    id,
-                                    indicated.edge,
-                                    paired::Choice::Files(Ok(vec![path])),
-                                );
+                                let item = match carried {
+                                    Some(doc) if self.carries_path(doc, &path) => {
+                                        paired::Choice::Tab(doc)
+                                    }
+                                    _ => paired::Choice::Files(Ok(vec![path])),
+                                };
+                                return self.open_on_side(id, indicated.edge, item);
                             }
                         }
                         return Task::none();
                     }
                     #[cfg(target_os = "macos")]
                     if let Some(ticket) = vacant && mime == prev::dnd::URI_LIST_MIME && !renaming {
-                        let paths = prev::dnd::parse_uri_list(&String::from_utf8_lossy(&data)).iter()
+                        let paths: Vec<PathBuf> = prev::dnd::parse_uri_list(&String::from_utf8_lossy(&data)).iter()
                             .filter_map(|uri| dialog::file_uri_to_path(uri)).collect();
+                        if let (Some(doc), [path]) = (carried, paths.as_slice())
+                            && self.carries_path(doc, path)
+                        {
+                            return self.choose(ticket, paired::Choice::Tab(doc));
+                        }
                         return self.choose(ticket, paired::Choice::Files(Ok(paths)));
                     }
                     return Task::none();
@@ -7344,6 +7625,7 @@ impl Prev {
                         bookmark: ready,
                         markup: ready,
                         rotate: ready,
+                        flip: false,
                         crop: pdf.can_crop(),
                         insert_pages: ready,
                         recognize_text: ready,
@@ -7387,6 +7669,7 @@ impl Prev {
                     let svg = images.is_current_svg();
                     let ready = images.is_current_ready();
                     let edit = images.can_edit_without_markup();
+                    let turn = images.can_rotate_or_flip();
                     let multi = images.has_multiple();
                     MenuState {
                         has_window: true,
@@ -7406,7 +7689,8 @@ impl Prev {
                         inspector: images.current_file_available(),
                         pages: multi,
                         markup: !svg && images.can_edit_current(),
-                        rotate: !svg && edit,
+                        rotate: turn,
+                        flip: turn,
                         crop: !svg && edit,
                         adjust_color: !svg && edit,
                         backdrop: Some(images.backdrop()),
@@ -8012,6 +8296,15 @@ impl Prev {
                 .padding(iced::Padding::default().top(area.y).left(area.x))
                 .width(Fill).height(Fill)
         };
+        // Wish 273: the cards step aside while a split spot at an edge has
+        // been chosen and fills half the window.
+        #[cfg(target_os = "macos")]
+        let aside = self.chosen_edge(id).is_some();
+        #[cfg(not(target_os = "macos"))]
+        let aside = false;
+        if let Content::Document(Document { pdf: Some(pdf), .. }) = &tab.content {
+            pdf.set_drop_cards_aside(aside);
+        }
         let drop = if window.drag_hover && !window.settings_open {
             if matches!(tab.content, Content::Start(_)) {
                 start::drop_ring(self.recent().is_empty())
@@ -8022,7 +8315,7 @@ impl Prev {
                 let area = window.card_area();
                 let lit = window.card_bounds().contains(at);
                 let look = pdf_window::CardLook { lit, fill: 0., fade: pdf_window::Fade::shown() };
-                card_layer(pdf_window::join_card(area.size(), files, look, true)).into()
+                card_layer(pdf_window::join_card(area.size(), files, look, true, Some(aside))).into()
             } else if window.file_hover.is_some() || matches!(
                 &tab.content,
                 Content::Document(Document { pdf: Some(pdf), .. }) if pdf.has_canvas_drop_overlay() || pdf.sidebar_drop_gap().is_some()
@@ -8048,44 +8341,43 @@ impl Prev {
         let new_window = if self.new_window_card == Some(id)
             && window.strip.bounds.get().is_some() && !on_vacancy && !window.settings_open {
             let lit = window.strip.dragging().is_some_and(|drag| window.card_bounds().contains(drag.at));
-            card_layer(pdf_window::new_window_overlay(window.card_area().size(), lit)).into()
+            card_layer(pdf_window::new_window_overlay(window.card_area().size(), lit, aside)).into()
         } else { full() };
         let join = match self.join_card {
             Some(card) if card.window == id && !window.settings_open
                 && (card.look.fade.now() > 0. || card.look.fade.until() > std::time::Instant::now()) =>
             {
-                let content = pdf_window::join_overlay(window.card_area().size(), card.tabs, card.look);
+                // On its way out it stays as it was, aside or not.
+                let aside = (!card.look.fade.going()).then_some(aside);
+                let content =
+                    pdf_window::join_overlay(window.card_area().size(), card.tabs, card.look, aside);
                 iced::widget::mouse_area(card_layer(content))
                     .interaction(iced::mouse::Interaction::Idle).into()
             }
             _ => full(),
         };
         let front = self.keyboard_layer(id, window);
-        let settings = if window.settings_open {
+        let dialog = |content| ui::fade::slot(content, ui::fade::Look::DIALOG);
+        let settings = dialog(window.settings_open.then(|| {
             ui::bound::Bound::new((), self.settings_dialog(id))
                 .block_keyboard(front != KeyboardLayer::Settings)
                 .into()
-        } else {
-            full()
-        };
+        }));
         #[cfg(target_os = "macos")]
-        let share_customizer = if window.share_customizer_open {
+        let share_customizer = dialog(window.share_customizer_open.then(|| {
             ui::bound::Bound::new((), self.share_customizer_dialog(id))
                 .block_keyboard(front != KeyboardLayer::Share)
                 .into()
-        } else {
-            full()
-        };
+        }))
+        .into();
         #[cfg(not(target_os = "macos"))]
         let share_customizer = full();
-        let combine_layer = self
-            .combine_dialog_view(id)
-            .map(|dialog| {
-                ui::bound::Bound::new((), dialog)
-                    .block_keyboard(front != KeyboardLayer::Combine)
-                    .into()
-            })
-            .unwrap_or_else(full);
+        let combine_layer = dialog(self.combine_dialog_view(id).map(|dialog| {
+            ui::bound::Bound::new((), dialog)
+                .block_keyboard(front != KeyboardLayer::Combine)
+                .into()
+        }))
+        .into();
         // The panel keeps its side in every language, as the inspector does.
         let body = match beside {
             Some(panel) => iced::widget::row![body, panel].into(),
@@ -8149,6 +8441,9 @@ impl Prev {
             && !window.fullscreen
             && !modal_open
             && !content_blocks_drag;
+        // A Start file's or a tab's right-click menu, over the window.
+        #[cfg(target_os = "macos")]
+        let body = self.window_menu_view(id, window, body);
         // Markdown renders its own sheet inside the reader. It blocks the
         // underlying editor itself so the sheet still sees Return and Space.
         let body = ui::bound::Bound::new((), body)
@@ -8173,7 +8468,7 @@ impl Prev {
             settings,
             region(KeyboardLayer::Share, share_customizer),
             region(KeyboardLayer::Combine, combine_layer),
-            region(KeyboardLayer::Prompt, prompt.unwrap_or_else(full))
+            region(KeyboardLayer::Prompt, dialog(prompt).into())
         ]);
         ui::drag_region::scope(bar_draggable, bar_height, root)
     }
@@ -9123,7 +9418,7 @@ mod tests {
 
     #[test]
     fn window_kind_follows_its_document_viewer() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::app::test_folder();
         let path = dir.path().join("fixture");
         let document = || Document {
             path: path.clone(),
@@ -9280,7 +9575,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn only_the_latest_read_of_the_recent_files_is_used() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::app::test_folder();
         let mut prev = bare(false);
         prev.recent_reads = 2;
         let _ = prev.update(Message::RecentFilesRead(
@@ -9310,7 +9605,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn a_slow_read_of_the_recent_files_is_not_repeated_until_it_finishes() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::app::test_folder();
         let mut prev = bare(false);
         prev.recent_slow = true;
         let reads = prev.recent_reads;
@@ -9361,7 +9656,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn previews_off_start_nothing_in_the_preview_module() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::app::test_folder();
         let mut prev = bare(false);
         let id = start_window(&mut prev);
         let before = looks();
@@ -9389,7 +9684,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn previews_on_reach_the_preview_module_until_turned_off() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::app::test_folder();
         let mut prev = bare(true);
         let _ = start_window(&mut prev);
         // Keys as a listing with previews on gives them, without starting
@@ -9435,7 +9730,7 @@ mod tests {
     /// settings never writes the switch.
     #[test]
     fn the_previews_switch_lives_in_its_own_file() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::app::test_folder();
         let settings_path = dir.path().join("prev.toml");
         let switch = dir.path().join("recent-previews");
         let mut prev =
@@ -9486,7 +9781,7 @@ mod tests {
     /// Settings says why; with no folder for it at all, the same.
     #[test]
     fn a_previews_switch_that_cannot_be_written_stays_off_and_says_so() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::app::test_folder();
         let switch = dir.path().join("recent-previews");
         std::fs::create_dir(&switch).unwrap();
         let mut prev = Prev::with_settings(Settings::default(), None, None, None);
@@ -9514,7 +9809,7 @@ mod tests {
     fn a_previews_switch_that_cannot_be_turned_off_says_so() {
         use std::os::unix::fs::PermissionsExt;
         for mode in [0o000, 0o555] {
-            let dir = tempfile::tempdir().unwrap();
+            let dir = crate::app::test_folder();
             let folder = dir.path().join("config");
             std::fs::create_dir(&folder).unwrap();
             let switch = folder.join("recent-previews");
@@ -9570,7 +9865,7 @@ exporting = false
 printing = true
 "##;
         let expected = {
-            let dir = tempfile::tempdir().unwrap();
+            let dir = crate::app::test_folder();
             let path = dir.path().join("prev.toml");
             std::fs::write(&path, SEED).unwrap();
             Settings::load_or_create(&path, None).unwrap()
@@ -9592,7 +9887,7 @@ printing = true
         for value in odd {
             let text = format!("recent-previews = {value}\n{SEED}");
             for legacy in [false, true] {
-                let dir = tempfile::tempdir().unwrap();
+                let dir = crate::app::test_folder();
                 let modern = dir.path().join("prev.toml");
                 let old = dir.path().join("settings.toml");
                 let written = if legacy { &old } else { &modern };
@@ -9627,7 +9922,7 @@ printing = true
         }
         // The key as a table at the end, too.
         let text = format!("{SEED}\n[recent-previews]\non = true\n");
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::app::test_folder();
         let path = dir.path().join("prev.toml");
         std::fs::write(&path, &text).unwrap();
         assert_eq!(Settings::load_or_create(&path, None).ok(), Some(expected));
@@ -9641,7 +9936,7 @@ printing = true
     #[cfg(target_os = "macos")]
     #[test]
     fn a_file_open_in_a_window_keeps_its_tile_after_it_is_replaced() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::app::test_folder();
         let dir = std::fs::canonicalize(dir.path()).unwrap();
         let path = dir.join("student.png");
         std::fs::write(&path, b"first submission").unwrap();
@@ -9756,7 +10051,7 @@ printing = true
     #[cfg(target_os = "macos")]
     #[test]
     fn looks_at_the_rows_are_one_at_a_time_and_let_go_when_out_of_date() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::app::test_folder();
         let (mut prev, id) = settled(dir.path());
         let pdf = prev.recent_files[0].path.clone();
         let old = prev.recent_files[0].preview.clone().unwrap();
@@ -9827,7 +10122,7 @@ printing = true
     #[cfg(target_os = "macos")]
     #[test]
     fn closing_any_start_window_changes_the_previews_wanted() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::app::test_folder();
         let mut prev = bare(true);
         // Room for one row only.
         let short = start_window(&mut prev);
@@ -9858,7 +10153,7 @@ printing = true
     #[cfg(target_os = "macos")]
     #[test]
     fn previews_default_on_and_the_explicit_off_choice_survives_relaunch() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::app::test_folder();
         let settings = dir.path().join("prev.toml");
         let switch = dir.path().join("recent-previews");
         let launch = || {
@@ -9887,7 +10182,7 @@ printing = true
     #[test]
     fn drop_anywhere_opens_a_second_pdf_tab_or_skips_the_document_under_settings() {
         use iced::futures::{StreamExt, executor::block_on};
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::app::test_folder();
         let first = dir.path().join("Original.pdf");
         let second = dir.path().join("Dropped.pdf");
         let bitmap = prev_pdf::engine::Bitmap {
@@ -10101,7 +10396,7 @@ mod storage_tests {
 
     #[test]
     fn storage_paths_must_exist_and_be_writable() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::app::test_folder();
         let folder = dir.path().join("signatures");
         assert!(
             check_storage(Storage::Signatures, &folder).is_err(),

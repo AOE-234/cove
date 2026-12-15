@@ -1,6 +1,7 @@
 //! M3 Expressive spring motion.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::cell::Cell;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 
 /// Stiffness and damping ratio of a spring, from the M3 motion tokens.
@@ -32,15 +33,18 @@ impl Motion {
     };
 }
 
-static REDUCED: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    // The interface lives on one thread; tests run several of them at once.
+    static REDUCED: Cell<bool> = const { Cell::new(false) };
+}
 
 /// Makes every spring jump straight to its target.
 pub fn set_reduced(reduced: bool) {
-    REDUCED.store(reduced, Ordering::Relaxed);
+    REDUCED.set(reduced);
 }
 
 pub fn reduced() -> bool {
-    REDUCED.load(Ordering::Relaxed)
+    REDUCED.get()
 }
 
 /// Physical pixels to a logical one, as last heard: 1.0 until a window
@@ -158,6 +162,104 @@ impl Spring {
     }
 }
 
+/// A short timed move from one value to another, easing out: quick to
+/// answer, soft to land, never past its end. Springs are for things that
+/// bounce; this is for panels, menus and pages, which must be in place by a
+/// known moment.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Glide {
+    from: f32,
+    target: f32,
+    seconds: f32,
+    value: f32,
+    start: Option<Instant>,
+    moving: bool,
+}
+
+/// One frame at 120 Hz. The frame that starts a move already shows this
+/// much of it, so an answer is on screen at once.
+const FIRST_FRAME: f32 = 1.0 / 120.0;
+
+impl Glide {
+    /// Panels, and the page that moves with them.
+    pub const PANEL: f32 = 0.2;
+    /// Menus, popovers and dialogs coming in.
+    pub const APPEAR: f32 = 0.14;
+    /// Menus, popovers and dialogs going away.
+    pub const VANISH: f32 = 0.1;
+    /// Button shading, and the pill of a switch.
+    pub const SHADE: f32 = 0.12;
+    /// Jumps between pages, zoom steps and page turns.
+    pub const PAGE: f32 = 0.2;
+
+    pub fn new(value: f32) -> Self {
+        Self {
+            from: value,
+            target: value,
+            seconds: 0.0,
+            value,
+            start: None,
+            moving: false,
+        }
+    }
+
+    pub fn value(&self) -> f32 {
+        self.value
+    }
+
+    pub fn target(&self) -> f32 {
+        self.target
+    }
+
+    pub fn moving(&self) -> bool {
+        self.moving
+    }
+
+    /// Moves to `target` from wherever it is now, in `seconds`.
+    pub fn go_to(&mut self, target: f32, seconds: f32) {
+        if target == self.target {
+            return;
+        }
+        self.from = self.value;
+        self.target = target;
+        self.seconds = seconds;
+        self.start = None;
+        self.moving = true;
+        if reduced() {
+            self.jump_to(target);
+        }
+    }
+
+    pub fn jump_to(&mut self, target: f32) {
+        *self = Self::new(target);
+    }
+
+    /// Advances to `now`. Returns whether it still moves.
+    pub fn advance(&mut self, now: Instant) -> bool {
+        if !self.moving {
+            return false;
+        }
+        if reduced() {
+            self.jump_to(self.target);
+            return false;
+        }
+        let start = *self.start.get_or_insert(now);
+        let elapsed = now.saturating_duration_since(start).as_secs_f32() + FIRST_FRAME;
+        let t = (elapsed / self.seconds.max(FIRST_FRAME)).min(1.0);
+        if t >= 1.0 {
+            self.jump_to(self.target);
+            return false;
+        }
+        self.value = self.from + (self.target - self.from) * ease_out(t);
+        true
+    }
+}
+
+/// Most of the way early, and no speed left at the end.
+pub fn ease_out(t: f32) -> f32 {
+    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,5 +313,47 @@ mod tests {
         spring.jump_to(2.0);
         assert!(!spring.advance(Instant::now()));
         assert_eq!(spring.value, 2.0);
+    }
+
+    /// Every length Cove uses is over in well under a quarter of a second,
+    /// shows something on its first frame and never goes past its end.
+    #[test]
+    fn glides_answer_at_once_and_land_without_a_bounce() {
+        for seconds in [
+            Glide::PANEL,
+            Glide::APPEAR,
+            Glide::VANISH,
+            Glide::SHADE,
+            Glide::PAGE,
+        ] {
+            set_reduced(false);
+            let mut glide = Glide::new(0.0);
+            glide.go_to(1.0, seconds);
+            let start = Instant::now();
+            let (mut frames, mut last) = (0, 0.0);
+            while glide.advance(start + Duration::from_secs_f32(frames as f32 / 120.0)) {
+                assert!(glide.value() > last && glide.value() < 1.0);
+                last = glide.value();
+                frames += 1;
+            }
+            assert_eq!(glide.value(), 1.0);
+            assert!(frames > 8, "{seconds}: {frames} frames is a cut");
+            assert!((frames as f32) / 120.0 < 0.25, "{seconds}: {frames} frames");
+        }
+    }
+
+    #[test]
+    fn a_glide_turned_back_goes_from_where_it_is() {
+        let mut glide = Glide::new(0.0);
+        glide.go_to(1.0, 0.2);
+        let start = Instant::now();
+        glide.advance(start);
+        glide.advance(start + Duration::from_millis(50));
+        let there = glide.value();
+        assert!(there > 0.3 && there < 1.0);
+        glide.go_to(0.0, 0.2);
+        assert_eq!(glide.value(), there);
+        glide.advance(start + Duration::from_millis(58));
+        assert!(glide.value() < there && glide.value() > 0.5 * there);
     }
 }

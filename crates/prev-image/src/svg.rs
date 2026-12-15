@@ -256,6 +256,18 @@ impl Svg {
         if !scale.is_finite() || scale <= 0.0 || width == 0 || height == 0 {
             return Err(DecodeError::Invalid("invalid region dimensions".into()));
         }
+        // tiny-skia translates the tile in f32. Past the last consecutive
+        // integer it can round a clipped span outside its actual pixel row.
+        // Keep the scaled overview instead of handing it an inexact origin.
+        const EXACT: i64 = 1 << f32::MANTISSA_DIGITS;
+        let fits = |origin: i32, length: u32| {
+            i64::from(origin) >= -EXACT && i64::from(origin) + i64::from(length) <= EXACT
+        };
+        if !fits(origin_x, width) || !fits(origin_y, height) {
+            return Err(DecodeError::Invalid(
+                "This drawing is too large to show fine detail here. Zoom out to see more.".into(),
+            ));
+        }
         let total = u64::from(width) * u64::from(height);
         if total > MAX_REGION_PIXELS {
             return Err(DecodeError::Invalid("region exceeds pixel budget".into()));
@@ -331,7 +343,10 @@ impl Svg {
         if !max_side.is_finite() || max_side <= 0.0 {
             return None;
         }
-        let scale = (64.0 / max_side).clamp(0.01, 64.0);
+        // A one-percent minimum alone turns a 2^31-wide artboard into a
+        // 21-million-pixel sample row. Bound this thumbnail independently
+        // of the full render budget while preserving ordinary sample sizes.
+        let scale = (64.0 / max_side).clamp(0.01, 64.0).min(512.0 / max_side);
         let frame = self.render(scale).ok()?;
         let mut weighted_lum = 0.0f64;
         let mut total_alpha = 0.0f64;
@@ -436,6 +451,18 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(pixel(&linked, 1, 1), [255, 0, 0, 255]);
         assert_eq!(pixel(&isolated, 1, 1)[3], 0, "the linked picture was read");
+    }
+
+    #[test]
+    fn far_edge_of_extreme_svg() {
+        let input = br#"<svg xmlns="http://www.w3.org/2000/svg" width="2147483648" height="512"><rect width="100%" height="100%" fill="red"/></svg>"#;
+        let svg = Svg::parse(input, None).unwrap();
+        let error = svg
+            .render_region(1., 2_147_483_072, 0, 575, 512)
+            .unwrap_err();
+        assert!(error.to_string().contains("Zoom out"));
+        let overview = svg.render(2048. / svg.size().0).unwrap();
+        assert_eq!((overview.width, overview.height), (2048, 1));
     }
 
     #[test]

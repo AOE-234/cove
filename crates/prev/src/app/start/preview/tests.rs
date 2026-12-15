@@ -36,7 +36,7 @@ fn set_modified(path: &Path, when: SystemTime) {
 /// A new folder, and its path with links resolved, as prev writes the
 /// paths of the files it opens.
 fn folder() -> (tempfile::TempDir, PathBuf) {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let resolved = std::fs::canonicalize(dir.path()).unwrap();
     (dir, resolved)
 }

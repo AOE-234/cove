@@ -36,6 +36,18 @@ pub enum Mesh {
 }
 
 impl Mesh {
+    /// The mesh at `alpha` of its strength. Gradients keep their colors.
+    pub fn faded(mut self, alpha: f32) -> Self {
+        if alpha < 1.0
+            && let Self::Solid { buffers, .. } = &mut self
+        {
+            for vertex in &mut buffers.vertices {
+                vertex.color = vertex.color.scale_alpha(alpha);
+            }
+        }
+        self
+    }
+
     /// Returns the indices of the [`Mesh`].
     pub fn indices(&self) -> &[u32] {
         match self {

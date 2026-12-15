@@ -71,6 +71,17 @@ pub enum Text {
 }
 
 impl Text {
+    /// The text at `alpha` of its strength.
+    pub fn faded(mut self, alpha: f32) -> Self {
+        match &mut self {
+            Text::Paragraph { color, .. }
+            | Text::Editor { color, .. }
+            | Text::Cached { color, .. } => *color = color.scale_alpha(alpha),
+            Text::Raw { .. } => {}
+        }
+        self
+    }
+
     /// Returns the visible bounds of the [`Text`].
     pub fn visible_bounds(&self) -> Option<Rectangle> {
         match self {

@@ -93,16 +93,13 @@ pub(super) fn assistant_close(app: &mut App) -> iced::Point {
 }
 
 /// Counts, in the drawn window, the pixels of Cove's tooltip card and of the
-/// library's slate card within `area` (in points).
+/// old inverted slate card (wish 278 retired it) within `area` (in points).
 fn tooltip_pixels(app: &mut App, theme: &Theme, area: Rectangle) -> (usize, usize) {
     let (w, h, rgba) = render_app_rgba(app, theme.clone());
     let shot = ::image::RgbaImage::from_raw(w, h, rgba).unwrap();
     let scheme = ui::Scheme::of(theme);
     let warm = ui::style::tooltip_colors(&scheme).0.into_rgba8();
-    let slate = match scramble_ui::style::tooltip(theme).background {
-        Some(iced::Background::Color(color)) => color.into_rgba8(),
-        _ => panic!("the library's card has a colour"),
-    };
+    let slate = scheme.inverse_surface.into_rgba8();
     let near = |p: &::image::Rgba<u8>, c: [u8; 4]| (0..3).all(|i| p.0[i].abs_diff(c[i]) <= 2);
     let (mut warm_n, mut slate_n) = (0, 0);
     let x0 = (area.x.max(0.) * 2.) as u32;
@@ -126,8 +123,8 @@ fn below(at: iced::Point) -> Rectangle {
 
 /// E1: in dark mode the PDF sidebar's four tabs and the Assistant panel's
 /// close button name themselves in Cove's warm card, the same colour as
-/// every other tooltip, never the library's slate one; light mode is
-/// unchanged. Checked on the drawn window.
+/// every other tooltip, never the old inverted slate one, in light and dark
+/// alike (wish 278). Checked on the drawn window.
 #[test]
 fn ui_invariant_sidebar_tabs_and_assistant_close_use_coves_tooltip() {
     ui::motion::set_reduced(true);
@@ -147,9 +144,7 @@ fn ui_invariant_sidebar_tabs_and_assistant_close_use_coves_tooltip() {
             let (warm, slate) = tooltip_pixels(&mut app, &theme, below(at));
             eprintln!("E1 tab {name} dark {dark}: warm {warm}, slate {slate}");
             assert!(warm > 400, "{name} (dark {dark}): Cove's card is drawn ({warm} pixels)");
-            if dark {
-                assert!(slate < 40, "{name}: no slate card ({slate} pixels)");
-            }
+            assert!(slate < 40, "{name} (dark {dark}): no slate card ({slate} pixels)");
         }
 
         let mut app = with_assistant(1100.);
@@ -159,9 +154,7 @@ fn ui_invariant_sidebar_tabs_and_assistant_close_use_coves_tooltip() {
         let (warm, slate) = tooltip_pixels(&mut app, &theme, below(close));
         eprintln!("E1 Assistant close dark {dark}: warm {warm}, slate {slate}");
         assert!(warm > 300, "Close (dark {dark}): Cove's card is drawn ({warm} pixels)");
-        if dark {
-            assert!(slate < 40, "Close: no slate card ({slate} pixels)");
-        }
+        assert!(slate < 40, "Close (dark {dark}): no slate card ({slate} pixels)");
     }
 }
 

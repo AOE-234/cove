@@ -12,6 +12,7 @@ use iced::widget::{
 use iced::{Center, Element, Fill, Length, Padding, Task};
 use prev::control::{Call, Error};
 use prev::ui::button::Kind;
+use prev::ui::reading as bar;
 use prev::ui::resize::{self, Drag, Width};
 use prev::ui::{self, Icon, Type, component, style};
 use prev_assist::{Chat, Content, Event, ToolCall, ToolResult};
@@ -825,23 +826,33 @@ impl Prev {
             .as_ref()
             .filter(|panel| panel.open)?;
         let message = move |message: PanelMessage| Message::Assistant(id, message);
+        // The Inspector's title row, with one more button in it.
+        let tool = |glyph, label, message| {
+            component::tip(
+                ui::icon_button(glyph)
+                    .height(bar::PANEL_BUTTON)
+                    .on_press_maybe(message),
+                label,
+            )
+        };
+        let [top, end, bottom, start] = bar::PANEL_HEADER;
         let header = row![
-            ui::styled(prev::fl!("assistant-title"), Type::TitleLarge),
+            bar::panel_title(prev::fl!("assistant-title")),
             space::horizontal(),
-            component::tool(
+            tool(
                 Icon::EditSquare,
                 prev::fl!("assistant-new-chat"),
                 (!panel.entries.is_empty()).then_some(message(PanelMessage::NewChat)),
             ),
-            component::tool(
+            tool(
                 Icon::Close,
                 prev::fl!("common-close"),
                 Some(Message::ToggleAssistant(id)),
             ),
         ]
-        .spacing(4)
+        .spacing(20)
         .align_y(Center)
-        .padding(ui::dir::padding(12.0, 12.0, 4.0, 24.0));
+        .padding(ui::dir::padding(top, end, bottom, start));
         let has_models = !self.assistant_models.is_empty();
         let model_row: Element<'_, Message> = if !has_models {
             column![
@@ -940,16 +951,15 @@ impl Prev {
             bottom: 8.0,
             left: 24.0,
         });
-        // It slides in from the right, as the inspector does, and its
-        // left edge resizes it.
+        // Its left edge resizes it. The window slides it in from the right,
+        // as it does the inspector.
         let sheet = container(column![header, entries, input, model_row])
             .width(panel.width.value)
             .height(Fill)
             .style(style::chrome);
-        Some(prev::ui::enter::from_right(resize::on_left_edge(
-            sheet,
-            move |drag| message(PanelMessage::Resized(drag)),
-        )))
+        Some(
+            resize::on_left_edge(sheet, move |drag| message(PanelMessage::Resized(drag))),
+        )
     }
 }
 

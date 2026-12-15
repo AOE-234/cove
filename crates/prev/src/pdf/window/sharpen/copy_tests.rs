@@ -268,16 +268,16 @@ fn right_click_before_the_menu_loads_the_missing_page_and_rejects_stale_clicks()
         };
         let click = |w: &mut PdfWindow| {
             let task = if split {
-                w.split_image_context(0, x, y, Destination::Panel)
+                w.split_image_context(x, y, Destination::Panel)
             } else {
-                w.context_menu(0, x, y, Destination::Panel)
+                w.context_menu(x, y, Destination::Panel)
             };
             let Message::ContextPageReady(ready) = test_output(task) else {
                 panic!()
             };
             *ready
         };
-        let resume = |w: &mut PdfWindow, ready| w.resume_context(0, ready, Destination::Panel);
+        let resume = |w: &mut PdfWindow, ready| w.resume_context(ready, Destination::Panel);
         let first = click(&mut w);
         let second = click(&mut w);
         assert!(iced_runtime::task::into_stream(resume(&mut w, first)).is_none());

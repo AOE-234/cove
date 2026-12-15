@@ -555,7 +555,7 @@ settings-accent-chosen-note = Colors are built from the color chosen below.
 settings-auto-hide = Hide the toolbar when the pointer leaves
 settings-auto-hide-note = The toolbar floats over the document and slides away while the pointer is outside the window.
 settings-animations = Animations
-settings-animations-note = Sliding bars and panels, growing dialogs and springy buttons.
+settings-animations-note = Sliding bars and panels, gliding pages, and softly fading menus and dialogs.
 settings-animations-reduced = Off while the system asks for reduced motion.
 settings-recent-previews = Show previews of recent files
 settings-recent-previews-note = A small picture of each recent PDF, image or drawing in the start window. Previews are made safely in a separate process. When off, files show their type icon and no recent file is read.
@@ -1631,6 +1631,7 @@ settings-width-margins = Page Margins
 settings-width-edge = Edge to Edge
 settings-width-small = Small
 settings-width-wide = Wide
+settings-width-extra-wide = Extra Wide
 settings-width-hint = Used for Fit Width and when you zoom out until the page fits.
 
 menu-paper = PDF Paper

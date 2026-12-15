@@ -18,7 +18,7 @@ fn start_window_at(prev: &mut Prev, size: Size, at: iced::Point) -> window::Id {
 /// check that shrinks new windows leaves that frame alone.
 #[test]
 fn a_file_opened_from_start_keeps_the_start_windows_frame() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let path = dir.path().join("Lab notes.md");
     std::fs::write(&path, "# Lab notes\n\nTide pools.\n").unwrap();
     let mut prev = Prev::with_settings(Settings::default(), None, None, None);

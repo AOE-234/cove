@@ -132,6 +132,7 @@ impl PdfViewer {
                         tasks.push(self.paint_circle_cut(cut));
                     }
                 }
+                let sent = swipe.sent.get(&page);
                 let hits: Vec<_> = self
                     .markup
                     .get(&page)
@@ -147,15 +148,21 @@ impl PdfViewer {
                             })
                     })
                     .filter_map(|snapshot| {
-                        let before = match swipe
-                            .sent
-                            .get(&page)
-                            .and_then(|sent| sent.get(&snapshot.id))
-                        {
+                        let latest = sent.and_then(|sent| sent.get(&snapshot.id));
+                        let before = match latest {
                             Some(latest) => latest.as_ref()?,
-                            None if self.pending_erase(page, &snapshot.id) => return None,
                             None => snapshot,
                         };
+                        // Reject a distant stroke before looking through pending edits.
+                        // A previous cut can have newer geometry than the snapshot.
+                        if matches!(before.kind, Kind::Ink(_))
+                            && !may_cut_ink(before, a, b, swipe.radius)
+                        {
+                            return None;
+                        }
+                        if latest.is_none() && self.pending_erase(page, &snapshot.id) {
+                            return None;
+                        }
                         let after = match make_cut(before) {
                             Result::Unchanged => return None,
                             Result::Trimmed(survivors) => Some(*survivors),
@@ -264,6 +271,11 @@ impl PdfViewer {
     }
 }
 
+fn may_cut_ink(annotation: &Annotation, a: Point, b: Point, radius: f32) -> bool {
+    let reach = radius + annotation.style.line_width.max(0.0) / 2.0;
+    markup::clip_segment(markup::expand(annotation.rect, reach), a, b).is_some()
+}
+
 fn trim(annotation: &Annotation, a: Point, b: Point, radius: f32) -> Result {
     if let Kind::Markup { style, quads } = &annotation.kind {
         return text::trim(annotation, *style, quads, a, b, radius);
@@ -273,7 +285,7 @@ fn trim(annotation: &Annotation, a: Point, b: Point, radius: f32) -> Result {
     };
     let half_width = annotation.style.line_width.max(0.0) / 2.0;
     let reach = radius + half_width;
-    if markup::clip_segment(markup::expand(annotation.rect, reach), a, b).is_none() {
+    if !may_cut_ink(annotation, a, b, radius) {
         return Result::Unchanged;
     }
     let mut changed = false;
@@ -405,6 +417,94 @@ fn crossing(from: Point, to: Point, a: Point, b: Point, threshold: f64) -> Optio
     if d0 <= threshold && d1 <= threshold {
         return Some((0.0, 1.0));
     }
+    let length = dx * dx + dy * dy;
+    if length == 0.0 {
+        return None;
+    }
+
+    // A swept disk is a rectangle plus two circular caps. Its intersection
+    // with the stroke is convex, so the outermost endpoints suffice.
+    let (mut enter, mut leave) = (1.0_f64, 0.0_f64);
+    let mut include = |lo: f64, hi: f64| {
+        if lo < hi {
+            enter = enter.min(lo.max(0.0));
+            leave = leave.max(hi.min(1.0));
+        }
+    };
+    let cap = |center: Point| {
+        let (cx, cy) = (f64::from(center.x) - x, f64::from(center.y) - y);
+        let projection = cx * dx + cy * dy;
+        let discriminant = threshold * length - (cx * dy - cy * dx).powi(2);
+        (discriminant > 0.0).then(|| {
+            let span = discriminant.sqrt();
+            ((projection - span) / length, (projection + span) / length)
+        })
+    };
+    if let Some((lo, hi)) = cap(a) {
+        include(lo, hi);
+    }
+    if a != b {
+        if let Some((lo, hi)) = cap(b) {
+            include(lo, hi);
+        }
+        let (u, v) = (
+            f64::from(b.x) - f64::from(a.x),
+            f64::from(b.y) - f64::from(a.y),
+        );
+        let (px, py) = (x - f64::from(a.x), y - f64::from(a.y));
+        let sweep = u * u + v * v;
+        let width = (threshold * sweep).sqrt();
+        // Intersect the stroke's projections along and across the sweep.
+        // Parallel tangency alone does not cut a strand.
+        let band = |start: f64, delta: f64, low: f64, high: f64| {
+            if delta == 0.0 {
+                return (low < start && start < high).then_some((0.0, 1.0));
+            }
+            let (l, h) = ((low - start) / delta, (high - start) / delta);
+            Some((l.min(h), l.max(h)))
+        };
+        if let Some(along) = band(px * u + py * v, dx * u + dy * v, 0.0, sweep)
+            && let Some(across) = band(px * v - py * u, dx * v - dy * u, -width, width)
+        {
+            include(along.0.max(across.0), along.1.min(across.1));
+        }
+    }
+    if enter >= leave {
+        return None;
+    }
+    // A graze narrower than the old search's final bracket can be
+    // missed by its midpoint. Preserve that decision on these rare cuts.
+    if leave - enter <= (2.0_f64 / 3.0).powi(24) {
+        return reference_crossing(from, to, a, b, threshold);
+    }
+    Some((
+        if d0 <= threshold { 0.0 } else { enter },
+        if d1 <= threshold { 1.0 } else { leave },
+    ))
+}
+
+fn reference_crossing(
+    from: Point,
+    to: Point,
+    a: Point,
+    b: Point,
+    threshold: f64,
+) -> Option<(f64, f64)> {
+    let radius = threshold.sqrt() as f32;
+    let sweep = markup::expand(markup::normalized(a, b), radius);
+    markup::clip_segment(sweep, from, to)?;
+    let x = f64::from(from.x);
+    let y = f64::from(from.y);
+    let dx = f64::from(to.x) - x;
+    let dy = f64::from(to.y) - y;
+    let d = |t| distance_xy(x + dx * t, y + dy * t, a, b);
+    let d0 = d(0.0);
+    let d1 = d(1.0);
+    // Distance squared to a line segment is convex along `from..to`, so if both
+    // endpoints are already inside the eraser reach, the entire segment is cut.
+    if d0 <= threshold && d1 <= threshold {
+        return Some((0.0, 1.0));
+    }
     let (mut low, mut high) = (0.0, 1.0);
     for _ in 0..24 {
         let delta = (high - low) / 3.0;
@@ -447,6 +547,56 @@ fn crossing(from: Point, to: Point, a: Point, b: Point, threshold: f64) -> Optio
 mod tests {
     use super::*;
     use prev_pdf::annotation::Style;
+
+    #[test]
+    fn analytical_capsule_matches_reference_search() {
+        let mut seed = 0xd5f1_04d2_u32;
+        let mut sample = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            seed as f32 / u32::MAX as f32 * 400.0 - 200.0
+        };
+        let check = |from, to, a, b, radius: f64| {
+            let old = reference_crossing(from, to, a, b, radius.powi(2));
+            let new = crossing(from, to, a, b, radius.powi(2));
+            // Each old binary search has 18 steps on an interval at most 1.
+            let tolerance = 1.0 / 262144.0;
+            let agrees = match (old, new) {
+                (None, None) => true,
+                (Some((l, h)), Some((x, y))) => {
+                    (x - l).abs() <= tolerance && (y - h).abs() <= tolerance
+                }
+                _ => false,
+            };
+            assert!(
+                agrees,
+                "{from:?}..{to:?} sweep {a:?}..{b:?} r={radius}: {old:?} vs {new:?}"
+            );
+        };
+        for i in 0..50000 {
+            let from = Point::new(sample(), sample());
+            let to = if i % 13 == 0 {
+                from
+            } else {
+                Point::new(sample(), sample())
+            };
+            let a = Point::new(sample(), sample());
+            let b = if i % 5 == 0 {
+                a
+            } else {
+                Point::new(sample(), sample())
+            };
+            check(from, to, a, b, 0.5 + f64::from(sample()).abs() / 4.);
+        }
+        for y in [0., 1., 2., 2.1] {
+            let a = Point::new(0., 0.);
+            let b = Point::new(4., 0.);
+            let from = Point::new(-5., y);
+            let to = Point::new(10., y);
+            check(from, to, a, b, 2.);
+            check(to, from, a, a, 2.);
+            check(a, b, from, to, 2.);
+        }
+    }
 
     fn line() -> Annotation {
         Annotation::new(

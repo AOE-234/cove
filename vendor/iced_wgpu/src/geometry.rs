@@ -20,7 +20,7 @@ use lyon::tessellation;
 use std::borrow::Cow;
 use std::sync::Arc;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Geometry {
     Live {
         meshes: Vec<Mesh>,
@@ -35,6 +35,33 @@ pub struct Cache {
     pub meshes: Option<mesh::Cache>,
     pub images: Option<Arc<[Image]>>,
     pub text: Option<text::Cache>,
+}
+
+impl Geometry {
+    /// The drawing at `alpha` of its strength. A cached one is drawn anew
+    /// while it fades, as its cache holds it at full strength.
+    pub(crate) fn faded(self, alpha: f32) -> Self {
+        if alpha >= 1.0 {
+            return self;
+        }
+        let (meshes, images, text) = match self {
+            Self::Live {
+                meshes,
+                images,
+                text,
+            } => (meshes, images, text),
+            Self::Cached(cache) => (
+                cache.meshes.map_or_else(Vec::new, |m| m.batch().to_vec()),
+                cache.images.map_or_else(Vec::new, |i| i.to_vec()),
+                cache.text.map_or_else(Vec::new, |t| t.to_vec()),
+            ),
+        };
+        Self::Live {
+            meshes: meshes.into_iter().map(|m| m.faded(alpha)).collect(),
+            images: images.into_iter().map(|i| i.faded(alpha)).collect(),
+            text: text.into_iter().map(|t| t.faded(alpha)).collect(),
+        }
+    }
 }
 
 impl Cached for Geometry {

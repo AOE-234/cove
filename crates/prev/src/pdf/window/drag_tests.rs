@@ -1098,7 +1098,7 @@ fn sidebar_file_drag_edge_scroll_scales_smoothly_and_never_jumps_offset() {
 
     // Deeper near bottom edge (y = 698): faster smooth cruise step (> gentle_step, <= 14 pt).
     window.thumb_scroll_target = None;
-    window.last_thumb_scroll_at = None;
+    window.thumb_scroll_hold = None;
     let _ = window.drag_over_with_info(Some((120.0, 698.0)), pdf_drag);
     let fast_target = window.thumb_scroll_target.unwrap();
     let fast_step = fast_target - 200.0;
@@ -1243,6 +1243,84 @@ fn pages_sidebar_has_no_fading_cards_or_repeat_scroll_steps_from_mouse_updates()
     let _ = pdf.window_drag_over(None, WindowCards::BOTH, false, 0.);
     assert!(!pdf.wants_thumb_drag_scroll());
     assert!(pdf.dragging_gap().is_none());
+}
+
+#[test]
+fn held_sidebar_edges_accelerate_for_files_and_pages_and_reset_at_the_middle_or_reversal() {
+    use std::time::Duration;
+    let _guard = THUMBNAIL_DRAG.lock().unwrap();
+    for page in [false, true] {
+        let (_dir, mut pdf) = open_form(0);
+        pdf.sidebar = Some(Sidebar::Thumbnails);
+        let area = iced::Rectangle::new(Point::new(0., 100.), iced::Size::new(232., 560.));
+        pdf.thumbnails_bounds.set(area);
+        pdf.thumbnails_view = (360., area.height);
+        if page {
+            let _ = pdf.update(Message::ThumbnailsViewportMoved(Point::new(60., 400.)));
+            let _ = pdf.update(Message::ThumbnailPressed(1));
+        }
+        let hover = |pdf: &mut PdfWindow, y| {
+            let _ = if page {
+                pdf.update(Message::ThumbnailsViewportMoved(Point::new(
+                    60.,
+                    y - area.y,
+                )))
+            } else {
+                pdf.drag_over_with_info(
+                    Some((60., y)),
+                    crate::dnd::DragPayloadInfo {
+                        file_count: 1,
+                        is_single_image: false,
+                    },
+                )
+            };
+        };
+        hover(&mut pdf, 660.);
+        assert!(pdf.wants_thumb_drag_scroll());
+        let start = pdf.thumb_scroll_hold.as_ref().unwrap().start;
+        let initial = pdf.thumb_scroll_target.unwrap() - 360.;
+        assert_eq!(initial, 14.);
+        // Use a simulated clock. Each pair ends in a 16 ms frame, even
+        // after a late callback, so the distances are comparable.
+        let mut previous = initial;
+        for ms in [300, 600, 900, 1200, 1800] {
+            let now = start + Duration::from_millis(ms);
+            let _ = pdf.auto_scroll_thumbnails_for_drag(660., now - Duration::from_millis(16));
+            let before = pdf.thumb_scroll_target.unwrap();
+            hover(&mut pdf, 660.);
+            assert_eq!(pdf.thumb_scroll_target, Some(before));
+            let _ = pdf.auto_scroll_thumbnails_for_drag(660., now);
+            let step = pdf.thumb_scroll_target.unwrap() - before;
+            assert!(step <= 64.01);
+            if ms <= 1200 {
+                assert!(step > previous, "{ms} ms: {step} after {previous}");
+            } else {
+                assert!((step - 64.).abs() < 0.01);
+            }
+            previous = step;
+        }
+        assert!(pdf.thumb_drag_scroll_delta(610., 2.) < 6.);
+        assert_eq!(pdf.thumbnails_view.0, 360.);
+        hover(&mut pdf, 100.);
+        assert_eq!(pdf.thumb_scroll_target, Some(360. - initial));
+        assert_eq!(pdf.thumb_drag_scroll_delta(100., 2.), -64.);
+        hover(&mut pdf, 360.);
+        assert!(!pdf.wants_thumb_drag_scroll());
+        assert!(pdf.thumb_scroll_hold.is_none() && pdf.thumb_scroll_target.is_none());
+        hover(&mut pdf, 660.);
+        assert_eq!(pdf.thumb_scroll_target, Some(360. + initial));
+        if page {
+            let _ = pdf.shortcut(crate::shortcuts::Action::Escape);
+        } else {
+            hover(&mut pdf, 360.);
+            let gap = pdf.dragging_gap().unwrap();
+            assert_eq!(
+                pdf.take_drop_target(60., 360., false),
+                DropTarget::PagesGap(gap)
+            );
+        }
+        assert!(pdf.thumb_scroll_hold.is_none());
+    }
 }
 
 #[test]

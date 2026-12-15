@@ -90,6 +90,8 @@ pub struct HeadingFit {
     /// The heading's box: no wider than its lines need.
     pub width: f32,
     pub ink: bar::HeadingInk,
+    /// Whether anything is written under the name.
+    pub second: bool,
 }
 
 /// The line under a name: its ink `(left, right)` and its width. `None`
@@ -123,6 +125,7 @@ pub fn heading_fit(name: &str, room: f32, second: SecondLine) -> HeadingFit {
         shown,
         width,
         ink: bar::HeadingInk::new((left, right.min(width)), 15., second, 12.5),
+        second: second.is_some(),
     }
 }
 
@@ -238,7 +241,14 @@ pub fn heading<'a, M: Clone + 'a>(
         .style(|t| text::Style {
             color: Some(bar::title(t)),
         });
-    let two_lines = button(column![label, subtitle])
+    // With nothing under it, the name stands alone, level with the tools
+    // rather than above an empty line.
+    let lines = if fit.second {
+        column![label, subtitle]
+    } else {
+        column![label]
+    };
+    let two_lines = button(lines)
         .padding(0)
         .style(|_, _| button::Style::default())
         .on_press(on_press);
@@ -811,6 +821,51 @@ pub fn context_overlay<'a, M: Clone + 'a>(
         point.map(|_| menu()),
         super::popover::Placement::Context(point.unwrap_or(iced::Point::ORIGIN)),
         true,
+        dismiss,
+    )
+}
+
+/// One row of a [`context_menu`].
+pub enum ContextRow<M> {
+    Item {
+        icon: Icon,
+        label: String,
+        /// The live shortcut, or nothing.
+        hint: String,
+        /// `None` shows the row greyed out.
+        message: Option<M>,
+    },
+    Divider,
+}
+
+/// The Cove right-click menu the readers draw, for the app's own surfaces:
+/// the Start screen's files and the tab row (wish #281). It opens at
+/// `point`, in window points, over `content`, `width` points wide.
+pub fn context_menu<'a, M: Clone + 'a>(
+    content: Element<'a, M>,
+    point: Option<iced::Point>,
+    rows: impl FnOnce() -> Vec<ContextRow<M>>,
+    width: f32,
+    dismiss: M,
+) -> Element<'a, M> {
+    context_overlay(
+        content,
+        point,
+        move || {
+            let mut menu = column![];
+            for row in rows() {
+                menu = menu.push(match row {
+                    ContextRow::Item {
+                        icon,
+                        label,
+                        hint,
+                        message,
+                    } => menu_row(icon, label, &hint, message),
+                    ContextRow::Divider => divider(),
+                });
+            }
+            menu_width(menu, width)
+        },
         dismiss,
     )
 }

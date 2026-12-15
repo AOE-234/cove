@@ -861,7 +861,7 @@ pub(super) const BIOCHEMISTRY: &str = "Biochemistry (Reginald H. Garrett, Charle
 fn ui_invariant_wave_b_wide_names_and_tools() {
     ui::motion::set_reduced(true);
     let mut failures = vec![];
-    for format in [Format::Pdf, Format::Markdown, Format::Photo] {
+    for format in [Format::Pdf, Format::Markdown, Format::Photo, Format::Svg] {
         let mut app = open(format, BIOCHEMISTRY);
         finish(&mut app);
         let title = format!("{BIOCHEMISTRY}{}", format.extension());
@@ -911,7 +911,7 @@ fn ui_invariant_wave_b_full_filename_hover() {
     for dark in [false, true] {
         let theme = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, dark, true);
         let stem = STEMS[2];
-        for format in [Format::Pdf, Format::Markdown, Format::Photo] {
+        for format in [Format::Pdf, Format::Markdown, Format::Photo, Format::Svg] {
             let mut app = open(format, stem);
             app.prev.theme = theme.clone();
             app.frame(TITLE_BAR, Size::new(840., 650.), false);

@@ -291,7 +291,7 @@ fn add_black_mark(viewer: &mut PdfViewer) -> prev_pdf::annotation::Annotation {
     .snapshot
     .unwrap();
     viewer.displays.insert(0, edited.display);
-    viewer.markup.insert(0, edited.markup);
+    viewer.markup.insert(0, edited.markup.into());
     viewer.edit.tool = crate::pdf::markup::Tool::Select;
     ink
 }

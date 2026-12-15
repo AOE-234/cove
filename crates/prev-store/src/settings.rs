@@ -68,8 +68,11 @@ pub struct Settings {
     pub corner_radius: f32,
     /// How see-through floating toolbars are, in percent, 0 to 90.
     pub overlay_transparency: f32,
-    /// Interface motion: springs, slides and growing dialogs. Off, or the
-    /// system's reduced motion setting, makes changes happen at once.
+    /// Interface motion: panels, pages, menus and dialogs. Off, or the
+    /// system's reduced motion setting, makes changes happen at once. On in
+    /// a new download (wish 272). A settings file that does not say is an
+    /// earlier user's, for whom it has always been off: it stays off.
+    #[serde(default)]
     pub animations: bool,
     /// Let programs such as AI agents control prev over its control
     /// channel, through `prev --mcp`.
@@ -260,6 +263,7 @@ pub enum WidthMargins {
     #[default]
     Small,
     Wide,
+    ExtraWide,
 }
 
 impl WidthMargins {
@@ -407,7 +411,7 @@ impl Default for Settings {
             auto_hide_toolbar: false,
             corner_radius: DEFAULT_CORNER_RADIUS,
             overlay_transparency: 25.0,
-            animations: false,
+            animations: true,
             outside_control: true,
             allowed_agents: Vec::new(),
             signatures: locations.signatures,
@@ -838,7 +842,12 @@ assistant-model = "saved-model"
         std::fs::write(&path, "open-in-tabs = false\n").unwrap();
         let mut settings = Settings::load_from(&path).unwrap();
         assert_eq!(settings.width_margins, WidthMargins::Small);
-        for choice in [WidthMargins::Edge, WidthMargins::Wide, WidthMargins::Small] {
+        for choice in [
+            WidthMargins::Edge,
+            WidthMargins::Wide,
+            WidthMargins::ExtraWide,
+            WidthMargins::Small,
+        ] {
             settings.width_margins = choice;
             settings.save_to(&path).unwrap();
             let read = Settings::load_from(&path).unwrap();
@@ -912,7 +921,7 @@ assistant-model = "saved-model"
         assert!(!text.contains("system-accent ="), "{text}");
         assert!(text.contains("auto-hide-toolbar = true"), "{text}");
         assert!(text.contains("corner-radius = 20"), "{text}");
-        assert!(text.contains("animations = false"), "{text}");
+        assert!(text.contains("animations = true"), "{text}");
         assert!(text.contains("outside-control = true"), "{text}");
         assert!(text.contains("[ask-before]"), "{text}");
         assert!(text.contains("signing = true"), "{text}");
@@ -936,6 +945,62 @@ assistant-model = "saved-model"
         std::fs::write(&path, "[ask-before]\nsigning = false\nexporting = true\n").unwrap();
         let ask = Settings::load_from(&path).unwrap().ask_before;
         assert!(!ask.signing && ask.exporting && ask.printing);
+    }
+
+    /// Wish 272: only a download with no settings file yet starts with
+    /// Animations on, and the file it writes says so.
+    #[test]
+    fn a_new_download_starts_with_animations_on_and_keeps_the_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prev.toml");
+        let no_legacy = dir.path().join("prev").join("settings.toml");
+        assert!(!path.exists() && !no_legacy.exists());
+        let mut settings = Settings::load_or_create(&path, Some(&no_legacy)).unwrap();
+        assert!(settings.animations);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("animations = true"), "{text}");
+        // The next start reads that file, and turning it off is kept.
+        settings = Settings::load_or_create(&path, Some(&no_legacy)).unwrap();
+        assert!(settings.animations);
+        settings.animations = false;
+        settings.save_to(&path).unwrap();
+        for _ in 0..2 {
+            let again = Settings::load_or_create(&path, Some(&no_legacy)).unwrap();
+            assert!(!again.animations);
+        }
+    }
+
+    /// Wish 272: whoever has a settings file already keeps what they had.
+    /// Saved off stays off, saved on stays on, and a file that does not say
+    /// (or the older file it was moved from) stays off, then and on every
+    /// later start.
+    #[test]
+    fn an_upgrade_never_turns_animations_on() {
+        for (text, expected) in [
+            ("", false),
+            ("appearance = \"dark\"\n", false),
+            ("appearance = \"dark\"\nanimations = false\n", false),
+            ("animations = true\n", true),
+        ] {
+            for legacy in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("prev.toml");
+                let old = dir.path().join("settings.toml");
+                std::fs::write(if legacy { &old } else { &path }, text).unwrap();
+                for start in 1..=3 {
+                    let settings = Settings::load_or_create(&path, Some(&old)).unwrap();
+                    assert_eq!(
+                        settings.animations, expected,
+                        "{text:?} legacy={legacy}, start {start}"
+                    );
+                }
+                let saved = std::fs::read_to_string(&path).unwrap();
+                assert!(
+                    saved.contains(&format!("animations = {expected}")),
+                    "{saved}"
+                );
+            }
+        }
     }
 
     #[test]

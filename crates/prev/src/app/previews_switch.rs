@@ -158,7 +158,7 @@ mod tests {
     use super::*;
 
     fn switch() -> (tempfile::TempDir, PathBuf) {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::app::test_folder();
         let path = dir.path().join(FILE_NAME);
         (dir, path)
     }

@@ -45,7 +45,7 @@ settings-system-accent-note = Colours are built from the system's accent colour.
 settings-system-accent-none = No system accent colour is set, so Cove uses Cove Coral. Choose Custom to pick your own.
 settings-accent-chosen-note = Colours are built from the colour chosen below.
 
-settings-animations-note = Sliding bars and panels, growing dialogues and springy buttons.
+settings-animations-note = Sliding bars and panels, gliding pages, and softly fading menus and dialogues.
 
 settings-corner-radius-note = For dialogues and the floating toolbar.
 

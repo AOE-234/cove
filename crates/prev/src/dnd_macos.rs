@@ -40,6 +40,10 @@ static PREFER_MOVE: AtomicBool = AtomicBool::new(false);
 static DRAGGING_FILE_COUNT: AtomicUsize = AtomicUsize::new(0);
 static SURFACE_DRAGS: RwLock<Option<HashMap<usize, DragPayloadInfo>>> = RwLock::new(None);
 static BLOCKED_SURFACES: RwLock<Option<HashSet<usize>>> = RwLock::new(None);
+/// Wish 275: the windows whose app last said that letting go at the pointer
+/// would add or open what is dragged. Only over those does macOS show the
+/// green plus; anywhere else the drag shows a plain pointer.
+static TAKING_SURFACES: RwLock<Option<HashSet<usize>>> = RwLock::new(None);
 
 const TEXT_MIME: &str = "text/plain;charset=utf-8";
 const PAGES_MIME: &str = crate::paste::PAGES_TYPE;
@@ -146,6 +150,55 @@ pub fn set_surface_blocked(surface: usize, blocked: bool) {
         set.insert(surface);
     } else {
         set.remove(&surface);
+    }
+}
+
+/// Wish 275: the app says whether letting go over `surface` (a window's
+/// content view) at the pointer would add or open what is dragged.
+pub fn set_surface_takes_drop(surface: usize, takes: bool) {
+    let mut guard = TAKING_SURFACES
+        .write()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let set = guard.get_or_insert_with(HashSet::new);
+    if takes {
+        set.insert(surface);
+    } else {
+        set.remove(&surface);
+    }
+}
+
+pub fn surface_takes_drop(surface: usize) -> bool {
+    TAKING_SURFACES
+        .read()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .as_ref()
+        .is_some_and(|set| set.contains(&surface))
+}
+
+/// What to tell AppKit while a drag is over a window (wish 275). With no
+/// type the window reads, nothing. Over a spot where letting go adds or
+/// opens (`takes`), the drop's own operation: the copy that draws the
+/// green plus, or a move. Anywhere else no plus: the generic operation
+/// draws a plain pointer without the green plus, keeps AppKit sending
+/// updates across the window, and keeps stationary brief-hold split drops
+/// deliverable once the hold finishes; `Phase::Perform` then refuses any
+/// release whose `takes` flag is still false so the dragged picture slides
+/// back cleanly.
+fn shown_operation(
+    _phase: Phase,
+    accepted: bool,
+    takes: bool,
+    wanted: NSDragOperation,
+    allowed: NSDragOperation,
+) -> NSDragOperation {
+    if !accepted {
+        NSDragOperation::None
+    } else if takes {
+        wanted
+    } else if allowed.contains(NSDragOperation::Generic) {
+        NSDragOperation::Generic
+    } else {
+        NSDragOperation::None
     }
 }
 
@@ -430,7 +483,11 @@ fn move_modifiers(flags: NSEventModifierFlags) -> bool {
 /// the keyboard: while another app's drag is under way, prev is not the
 /// active app and hears no key changes.
 pub fn control_held() -> bool {
-    NSEvent::modifierFlags_class().contains(NSEventModifierFlags::Control)
+    sidebar_modifiers(NSEvent::modifierFlags_class())
+}
+
+fn sidebar_modifiers(flags: NSEventModifierFlags) -> bool {
+    flags.contains(NSEventModifierFlags::Control) && !flags.contains(NSEventModifierFlags::Command)
 }
 
 /// What the drop would do: move with Shift or Command when the source
@@ -461,6 +518,7 @@ fn over_window(
     let surface = surface(window);
     match (phase, info) {
         (Phase::Entered, Some(info)) => {
+            set_surface_takes_drop(surface, false);
             let (x, y) = local(window, info);
             if is_surface_blocked(surface) {
                 CHOSEN.with(|slot| *slot.borrow_mut() = None);
@@ -485,7 +543,14 @@ fn over_window(
                 y,
                 accepted,
             });
-            if accepted { operation(info).0 } else { 0 }
+            shown_operation(
+                phase,
+                accepted,
+                surface_takes_drop(surface),
+                operation(info),
+                info.draggingSourceOperationMask(),
+            )
+            .0
         }
         (Phase::Updated, Some(info)) => {
             if is_surface_blocked(surface) {
@@ -518,15 +583,25 @@ fn over_window(
             }
             let (x, y) = local(window, info);
             emit(DragEvent::Moved { surface, x, y });
-            if has_chosen { operation(info).0 } else { 0 }
+            shown_operation(
+                phase,
+                has_chosen,
+                surface_takes_drop(surface),
+                operation(info),
+                info.draggingSourceOperationMask(),
+            )
+            .0
         }
         (Phase::Perform, Some(info)) => {
             // Keep per-surface drag metadata alive until `app::handle_drag`
             // consumes queued `Entered`/`Moved`/`Dropped` events in FIFO order,
             // so a `Moved` immediately before `Perform` never sees file_count == 0.
-            if is_surface_blocked(surface) {
+            let takes = surface_takes_drop(surface);
+            set_surface_takes_drop(surface, false);
+            if is_surface_blocked(surface) || !takes {
                 CHOSEN.with(|slot| *slot.borrow_mut() = None);
                 clear_surface_drag(surface);
+                emit(DragEvent::Left { surface });
                 return 0;
             }
             let pasteboard = info.draggingPasteboard();
@@ -553,6 +628,7 @@ fn over_window(
             1
         }
         (Phase::Exited, _) => {
+            set_surface_takes_drop(surface, false);
             clear_surface_drag(surface);
             CHOSEN.with(|slot| *slot.borrow_mut() = None);
             emit(DragEvent::Left { surface });
@@ -569,8 +645,12 @@ fn source_mask(
     allow_move: bool,
     move_held: impl FnOnce() -> bool,
 ) -> NSDragOperation {
-    if context == NSDraggingContext::WithinApplication && allow_move && move_held() {
-        NSDragOperation::Move
+    if context == NSDraggingContext::WithinApplication {
+        if allow_move && move_held() {
+            NSDragOperation::Move | NSDragOperation::Generic
+        } else {
+            NSDragOperation::Copy | NSDragOperation::Generic
+        }
     } else {
         NSDragOperation::Copy
     }
@@ -1083,6 +1163,17 @@ mod tests {
     use prev_pdf::mupdf_engine::MupdfEngine;
 
     #[test]
+    fn wish_279_screenshot_shortcuts_do_not_send_drops_to_pages() {
+        let control = NSEventModifierFlags::Control;
+        let command = NSEventModifierFlags::Command;
+        assert!(sidebar_modifiers(control));
+        assert!(sidebar_modifiers(control | NSEventModifierFlags::Shift));
+        assert!(!sidebar_modifiers(command));
+        assert!(!sidebar_modifiers(control | command));
+        assert!(!sidebar_modifiers(control | command | NSEventModifierFlags::Shift));
+    }
+
+    #[test]
     fn native_page_drag_has_a_retina_stack_and_the_front_card_hotspot() {
         let cove_dark =
             crate::ui::scheme::theme("Cove".into(), crate::ui::scheme::COVE_SEED, true, true);
@@ -1168,9 +1259,9 @@ mod tests {
                         move_modifiers(flags)
                     }),
                     if allow_move && !flags.is_empty() {
-                        NSDragOperation::Move
+                        NSDragOperation::Move | NSDragOperation::Generic
                     } else {
-                        NSDragOperation::Copy
+                        NSDragOperation::Copy | NSDragOperation::Generic
                     }
                 );
             }
@@ -1179,6 +1270,7 @@ mod tests {
 
     #[test]
     fn native_pasteboard_reads_the_dragged_pdf_as_a_file_url() {
+        let _turn = crate::paste::pasteboard_turn();
         let source = prev_pdf::image_page_document(
             &Bitmap {
                 width: 1,
@@ -1234,6 +1326,7 @@ mod tests {
 
     #[test]
     fn pasteboard_prefers_file_url_over_png_while_keeping_pages_first() {
+        let _turn = crate::paste::pasteboard_turn();
         crate::dnd::set_accepted_mimes(crate::drag::accepted_types());
         let dir = tempfile::tempdir().unwrap();
         let photo = dir.path().join("lab.png");
@@ -1302,6 +1395,7 @@ mod tests {
 
     #[test]
     fn legacy_filenames_raw_pdf_and_per_surface_drag_isolation_work() {
+        let _turn = crate::paste::pasteboard_turn();
         crate::dnd::set_accepted_mimes(crate::drag::accepted_types());
         let dir = tempfile::tempdir().unwrap();
         let pdf = dir.path().join("Essay #2.pdf");
@@ -1367,5 +1461,70 @@ mod tests {
         clear_surface_drag(1001);
         assert_eq!(dragging_info_for(1002).file_count, 2);
         clear_surface_drag(1002);
+    }
+
+    /// Wish 275: the green plus (the copy operation) shows only where the
+    /// app said a drop adds or opens; elsewhere the drag shows a plain
+    /// pointer, entering with the generic operation (no badge) so AppKit
+    /// keeps asking with every movement, then none, so a release there is
+    /// cancelled. A move still shows as a move where it is taken.
+    #[test]
+    fn green_plus_only_over_a_spot_that_takes_the_drop() {
+        let finder = NSDragOperation::Copy
+            | NSDragOperation::Link
+            | NSDragOperation::Generic
+            | NSDragOperation::Move
+            | NSDragOperation::Delete;
+        let copy = NSDragOperation::Copy;
+        for phase in [Phase::Entered, Phase::Updated] {
+            assert_eq!(
+                shown_operation(phase, true, true, copy, finder),
+                NSDragOperation::Copy,
+                "{phase:?}: a spot that takes it shows the plus"
+            );
+            assert_eq!(
+                shown_operation(phase, true, true, NSDragOperation::Move, finder),
+                NSDragOperation::Move,
+                "{phase:?}: a move stays a move"
+            );
+            assert_eq!(
+                shown_operation(phase, false, true, copy, finder),
+                NSDragOperation::None,
+                "{phase:?}: nothing the window reads"
+            );
+            let off = shown_operation(phase, true, false, copy, finder);
+            assert!(!off.contains(NSDragOperation::Copy), "{phase:?}: no plus off target");
+            assert!(!off.contains(NSDragOperation::Move), "{phase:?}: never a move off target");
+        }
+        assert_eq!(
+            shown_operation(Phase::Entered, true, false, copy, finder),
+            NSDragOperation::Generic,
+            "entering off target: a plain pointer that keeps the updates coming"
+        );
+        assert_eq!(
+            shown_operation(Phase::Updated, true, false, copy, finder),
+            NSDragOperation::Generic,
+            "moving off target: plain pointer with no plus, keeping stationary brief-hold drops alive"
+        );
+        let internal_title = source_mask(NSDraggingContext::WithinApplication, false, || false);
+        assert_eq!(
+            shown_operation(Phase::Entered, true, false, copy, internal_title),
+            NSDragOperation::Generic,
+            "entering with Cove's own title drag keeps updates flowing with no green plus"
+        );
+        // A source that offers no generic operation returns none off target.
+        assert_eq!(
+            shown_operation(Phase::Entered, true, false, copy, copy),
+            NSDragOperation::None
+        );
+
+        // The app's answer is per window, and a drag leaving or let go
+        // forgets it.
+        set_surface_takes_drop(2001, true);
+        set_surface_takes_drop(2002, false);
+        assert!(surface_takes_drop(2001));
+        assert!(!surface_takes_drop(2002));
+        set_surface_takes_drop(2001, false);
+        assert!(!surface_takes_drop(2001));
     }
 }

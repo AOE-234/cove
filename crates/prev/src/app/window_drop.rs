@@ -534,8 +534,10 @@ impl Prev {
         }
         let mut fallback = None;
         #[cfg(target_os = "macos")]
+        // Wish 276: any window splits, however many tabs it has: the
+        // document it shows takes the side and the rest come along as tabs.
         if self.settings.edge_split_delay.duration().is_some()
-            && target != drop.source && drop.docs.len() == 1
+            && target != drop.source
             && self.tab(drop.doc).is_some_and(Tab::can_share_pane)
             && let Some(area) = window.split_area(false)
         {
@@ -760,7 +762,7 @@ impl Prev {
                 };
                 #[cfg(target_os = "macos")]
                 let rail = (self.settings.edge_split_delay.duration().is_some()
-                    && drop.docs.len() == 1 && self.tab(drop.doc).is_some_and(Tab::can_share_pane))
+                    && self.tab(drop.doc).is_some_and(Tab::can_share_pane))
                     .then(|| self.windows[&target].split_targets(false))
                     .flatten().map(|edges| edges[0].bounds());
                 #[cfg(not(target_os = "macos"))]
@@ -1292,9 +1294,27 @@ impl Prev {
             Over::Rails(_) => (Task::none(), None),
             #[cfg(target_os = "macos")]
             Over::Edge(target, edge) => {
+                let kind = |id| self.windows.get(&id).map(|window| window.kind);
+                let same_kind = kind(drop.source) == kind(target);
                 let task = self.open_on_side(target, edge, paired::Choice::Tab(drop.doc));
                 let moved = self.locate(drop.doc).is_some_and(|(id, _)| id == target);
-                (task, moved.then_some(Dropped::Moved))
+                if !moved {
+                    return (task, None);
+                }
+                // Wish 276: the window's other tabs come along, in order,
+                // behind the split, as a window joining a tab bar's do; a
+                // window of another kind keeps them, shown where let go.
+                let rest = drop
+                    .docs
+                    .iter()
+                    .copied()
+                    .filter(|&d| same_kind && d != drop.doc)
+                    .map(|d| self.move_tab(d, tab_move::Destination::Companion(target)))
+                    .collect::<Vec<_>>();
+                (
+                    Task::batch(std::iter::once(task).chain(rest)),
+                    Some(Dropped::Moved),
+                )
             }
             #[cfg(target_os = "macos")]
             Over::Vacant(ticket) => {

@@ -389,8 +389,8 @@ fn insert(doc: DocId, c: char) -> Message {
 fn markdown_writer_follows_the_edit_and_the_next_tab_starts_from_the_saved_text() {
     use markdown::{LeaveChoice, Message as M};
     for strip in [true, false] {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().canonicalize().unwrap().join("feedback.md");
+        let dir = crate::app::test_folder();
+        let path = dir.path().join("feedback.md");
         std::fs::write(&path, "Good work").unwrap();
         let mut d = Driver::new();
         let (w, a) = open_text(&mut d, &path);
@@ -666,7 +666,7 @@ fn outside_photo_and_text_replacements_are_never_overwritten_by_either_view() {
     assert!(!d.exited);
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
 
-    let text = dir.path().canonicalize().unwrap().join("feedback.md");
+    let text = dir.path().join("feedback.md");
     std::fs::write(&text, "Original").unwrap();
     let mut d = Driver::new();
     let (w, _) = open_text(&mut d, &text);
@@ -708,4 +708,63 @@ fn concurrent_searches_in_independent_tabs_both_finish() {
     })));
     assert_eq!(viewer(&d, a).search.query, "feedback");
     assert_eq!(viewer(&d, b).search.query, "formula");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn property_switching_writers_in_duplicate_tabs_keeps_both_same_named_files_distinct() {
+    use crate::app::property_tests::random::Rng;
+    for seed in [0x255, 0x234] {
+        let mut rng = Rng::new(seed);
+        let (_a, first) = form_in_folder();
+        let (_b, second) = form_in_folder();
+        assert_eq!(first.file_name(), second.file_name());
+        assert_ne!(first.parent(), second.parent());
+        let mut d = Driver::timed(20);
+        let window = d.open(&first);
+        let a = d.prev.doc(window);
+        let b = drag(&mut d, window, &second, true);
+        assert!(d.run_until(LIMIT, |d| {
+            d.pdf(window).is_some_and(|p| p.viewer().is_some())
+        }));
+        let docs = [
+            [a, drag(&mut d, window, &first, true)],
+            [b, drag(&mut d, window, &second, true)],
+        ];
+        let mut grades = [Vec::new(), Vec::new()];
+        for round in 0..4 {
+            let order = rng.usize(2);
+            for which in [order, 1 - order] {
+                let doc = docs[which][round % 2];
+                d.send(Message::Strip(window, tabs::StripMessage::Select(doc)));
+                assert_eq!(d.prev.doc(window), doc);
+                let grade = format!("grade {which}-{round}-{}", rng.usize(101));
+                d.edit(window, note(&grade));
+                grades[which].push(grade);
+            }
+            assert!(
+                d.run_until(LIMIT, |d| docs.iter().enumerate().all(|(which, pair)| pair
+                    .iter()
+                    .all(|&doc| viewer(d, doc).markup.get(&0).is_some_and(|page| page
+                        .annotations
+                        .iter()
+                        .map(|a| &a.contents)
+                        .eq(&grades[which])))))
+            );
+        }
+        let close = rng.usize(2);
+        for pair in docs {
+            d.send(Message::Strip(
+                window,
+                tabs::StripMessage::Close(pair[close]),
+            ));
+        }
+        assert!(d.run_until(LIMIT, |d| {
+            docs.iter().all(|pair| d.prev.tab(pair[close]).is_none())
+        }));
+        d.quit(window);
+        assert!(d.run_until(LIMIT, |d| d.exited));
+        assert_eq!(notes_on_disk(&first), grades[0]);
+        assert_eq!(notes_on_disk(&second), grades[1]);
+    }
 }

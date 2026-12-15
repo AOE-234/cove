@@ -23,7 +23,7 @@ use super::{Content, Message, tabs};
 
 /// Fast, zero-dependency deterministic PRNG (SplitMix64).
 #[path = "../../../test_rng.rs"]
-mod random;
+pub(super) mod random;
 use random::Rng;
 
 impl Rng {
@@ -91,7 +91,7 @@ fn property_markup_undo_redo_circle_eraser_and_save_reload() {
     isolate_stores();
     for seed in [0xC07E_0001_u64, 0xC07E_0002, 0xC07E_0003] {
         let mut rng = Rng::new(seed);
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::app::test_folder();
         let path = dir.path().join("stress-markup.pdf");
         blank_packet(&path, 3);
 
@@ -286,9 +286,33 @@ fn property_markup_undo_redo_circle_eraser_and_save_reload() {
             3,
             "seed {seed:#x}: page count corrupted after markup stress"
         );
-        let _ = reopened
-            .annotations(0)
-            .unwrap_or_else(|e| panic!("seed {seed:#x}: annotations unreadable after save: {e}"));
+        // An openable blank PDF would also pass a readability check.
+        // Require real edits, including the same identities and text the
+        // viewer retained, with no annotations moved to a different page.
+        let viewer = driver.pdf(id).unwrap().viewer().unwrap();
+        assert!(viewer.edit.history.can_undo(), "seed {seed:#x}: no edits");
+        let contents = |marks: &[prev_pdf::annotation::Annotation]| {
+            let mut entries = marks
+                .iter()
+                .map(|a| (a.id.clone(), a.contents.clone()))
+                .collect::<Vec<_>>();
+            entries.sort();
+            entries
+        };
+        for page in 0..3 {
+            let visible = viewer
+                .markup
+                .get(&page)
+                .map_or(&[][..], |m| m.annotations.as_slice());
+            if page == 0 {
+                assert!(!visible.is_empty(), "seed {seed:#x}: blank first page");
+            }
+            assert_eq!(
+                contents(&reopened.annotations(page).unwrap()),
+                contents(visible),
+                "seed {seed:#x}: annotations differ on page {page}"
+            );
+        }
 
         // Drain Undo all the way back to clean state.
         let mut guard = 0;
@@ -314,15 +338,16 @@ fn property_markup_undo_redo_circle_eraser_and_save_reload() {
             );
         }
         assert!(
-            !driver
-                .pdf(id)
-                .unwrap()
-                .viewer()
-                .unwrap()
-                .edit
-                .history
-                .can_undo(),
-            "seed {seed:#x}: undo history must be fully drained"
+            guard > 0
+                && driver
+                    .pdf(id)
+                    .unwrap()
+                    .viewer()
+                    .unwrap()
+                    .edit
+                    .history
+                    .can_redo(),
+            "seed {seed:#x}: no edit was undone"
         );
         // Save after full undo and verify every single page has zero leftover annotations.
         let clean_path = dir.path().join("after-full-undo.pdf");
@@ -400,6 +425,12 @@ fn property_four_rotation_geometry_roundtrip_and_bounds() {
         );
 
         for page in 0..sizes.len() {
+            let expected = mode != ViewMode::SinglePage || page == current;
+            assert_eq!(
+                lay.page_area(page).is_some(),
+                expected,
+                "seed {seed:#x} trial {trial}: wrong page set in {mode:?}"
+            );
             let Some(area) = lay.page_area(page) else {
                 continue;
             };
@@ -431,7 +462,7 @@ fn property_four_rotation_geometry_roundtrip_and_bounds() {
 
     // Real 4-quarter-turn roundtrip through MuPDF + PdfViewer.
     isolate_stores();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let path = dir.path().join("rotate-roundtrip.pdf");
     blank_packet(&path, 2);
     let mut driver = Driver::new();
@@ -478,7 +509,7 @@ fn property_external_file_replacement_never_overwritten() {
     isolate_stores();
     for seed in [0xC07E_5A7E_u64, 0xC07E_5A7F, 0xC07E_5A80] {
         let mut rng = Rng::new(seed);
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::app::test_folder();
         let path = dir.path().join("student-work.pdf");
         blank_packet(&path, 2);
 
@@ -570,7 +601,7 @@ fn property_laser_markup_autohide_tabbar_state_machine() {
     let mut rng = Rng::new(seed);
     let _floating_guard = prev::ui::component::scoped_floating_bars(false);
 
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let first = dir.path().join("tab-a.pdf");
     let second = dir.path().join("tab-b.pdf");
     blank_packet(&first, 2);
@@ -748,7 +779,7 @@ fn property_p1_same_name_edits_rename_trash_export_and_close() {
         assert_eq!(std::fs::read(&other).unwrap(), expected);
     }
 
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let photo = dir.path().join("grade.png");
     let copy = dir.path().join("export.png");
     let original = ::image::RgbImage::from_pixel(160, 120, ::image::Rgb([255, 255, 255]));
@@ -795,7 +826,7 @@ fn property_p3_split_pair_reload_keeps_reading_place() {
     use super::Action;
     use prev::ui::reading::controls::{Pane, Rate};
     let mut rng = Rng::new(0xc06e_0003);
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let paths = ["left.pdf", "right.pdf"].map(|name| dir.path().join(name));
     for path in &paths {
         blank_packet(path, 5);
@@ -903,7 +934,7 @@ fn property_p5_markdown_history_stale_images_and_mid_save_edits() {
         panic!("missing Markdown response")
     }
     let mut rng = Rng::new(0xc06e_0005);
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let paths = ["one", "two"].map(|folder| {
         let base = dir.path().join(folder);
         std::fs::create_dir(&base).unwrap();

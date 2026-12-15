@@ -312,7 +312,7 @@ impl OrdinaryBar {
 
     /// As [`Self::fit_zoom`], with a search typed in the field (wish #188).
     #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "Compare search fit with the title and visible control widths")]
     fn fit_search(
         width: f32,
         fullscreen: bool,
@@ -339,7 +339,7 @@ impl OrdinaryBar {
         fit.even(ink, start)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "Keep search priority independent of the available width")]
     fn fit_with_priority(
         width: f32,
         fullscreen: bool,
@@ -387,7 +387,7 @@ impl OrdinaryBar {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "Fit one candidate without changing the live toolbar")]
     fn fit_sized(
         width: f32,
         fullscreen: bool,
@@ -717,6 +717,17 @@ impl OrdinaryBar {
     }
 }
 
+/// Space between the parts of the search field.
+const FIND_SPACING: f32 = 5.;
+/// The search field's height before the bar's scale.
+const FIND_HEIGHT: f32 = 28.;
+
+/// Find Previous, Find Next and Clear answer over the field's whole height
+/// and halfway to their neighbours, not only on their small symbols.
+fn find_reach<'a>(control: Element<'a, Message>, scale: BarScale) -> Element<'a, Message> {
+    ui::reach::reach(control, FIND_SPACING / 2., scale.points(FIND_HEIGHT)).into()
+}
+
 fn named(name: String, action: Option<Action>) -> String {
     match action.and_then(crate::shortcuts::label) {
         Some(key) => format!("{name}  {key}"),
@@ -972,7 +983,7 @@ impl PdfWindow {
 
     /// The ordinary bar as drawn: what fits, then equal spaces around the
     /// name and Search (wish #145).
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "Measure a proposed layout including tools that must remain visible")]
     fn ordinary_fit(
         &self,
         viewer: &PdfViewer,
@@ -1701,7 +1712,7 @@ impl PdfWindow {
         };
         let mut row = iced::widget::row![magnifier, input]
             .align_y(Center)
-            .spacing(5);
+            .spacing(FIND_SPACING);
         if search.query.is_empty() {
             if width >= SEARCH_BASIS
                 && let Some(keys) = crate::shortcuts::label(Action::Find)
@@ -1734,7 +1745,7 @@ impl PdfWindow {
                         (!inert && total > 0).then_some(Message::Viewer(msg)),
                         scale,
                     );
-                    row = row.push(if inert {
+                    let arrow = if inert {
                         arrow
                     } else {
                         bar::hover(
@@ -1748,7 +1759,8 @@ impl PdfWindow {
                                 Some(action),
                             ),
                         )
-                    });
+                    };
+                    row = row.push(find_reach(arrow, scale));
                 }
             }
             if clear {
@@ -1757,21 +1769,22 @@ impl PdfWindow {
                     (!inert).then_some(Message::ClearSearch),
                     scale,
                 );
-                row = row.push(if inert {
+                let control = if inert {
                     control
                 } else {
                     bar::hover(
                         ui::bound::Bound::new(Glyph::ClearSearch, control),
                         tip(Glyph::ClearSearch),
                     )
-                });
+                };
+                row = row.push(find_reach(control, scale));
             }
         }
         let focused = self.search_focused && !inert;
         let search = container(row)
             .width(width)
             .clip(true)
-            .height(scale.points(28.))
+            .height(scale.points(FIND_HEIGHT))
             .align_y(Center)
             .padding([0, 8])
             .style(move |t| {
@@ -2385,6 +2398,7 @@ impl PdfWindow {
                     margin(crate::fl!("settings-width-edge"), WidthMargins::Edge),
                     margin(crate::fl!("settings-width-small"), WidthMargins::Small),
                     margin(crate::fl!("settings-width-wide"), WidthMargins::Wide),
+                    margin(crate::fl!("settings-width-extra-wide"), WidthMargins::ExtraWide),
                     doc::divider(),
                     self.reading.speed_section(send),
                 ]

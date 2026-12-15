@@ -1444,7 +1444,7 @@ fn split_edge_background_tab_uses_the_visible_document_for_commands() {
     s.driver.prev.settings.edge_split_delay = settings::EdgeSplitDelay::Instant;
     let hover = s.driver.prev.carry_tab(id, other, Some(side), Vector::ZERO);
     s.driver.add(hover);
-    assert!(s.driver.prev.side_preview(id).is_some());
+    assert!(s.driver.prev.chosen_edge(id).is_some());
     let task = s
         .driver
         .prev
@@ -1478,10 +1478,10 @@ fn split_edge_takes_a_single_window_after_the_hint_and_keeps_the_receiver_active
     let before = std::fs::read(&s.source_path).unwrap();
     s.move_on(s.card(true));
     s.move_on(s.on_target(Point::new(s.canvas.width - 22., 340.)));
-    assert!(s.driver.prev.side_preview(target).is_none());
+    assert!(s.driver.prev.chosen_edge(target).is_none());
     assert!(s.driver.pdf(target).unwrap().has_canvas_drop_overlay());
     wait_for_choice(&mut s.driver, target);
-    assert!(s.driver.prev.side_preview(target).is_some());
+    assert!(s.driver.prev.chosen_edge(target).is_some());
     s.let_go();
     assert_eq!(s.driver.prev.active(target), Some(left));
     let win = &s.driver.prev.windows[&target];
@@ -1491,7 +1491,7 @@ fn split_edge_takes_a_single_window_after_the_hint_and_keeps_the_receiver_active
     assert_eq!(split.orientation, settings::SplitOrientation::Vertical);
     assert_eq!(split.ratio, 0.5);
     assert!(!split.linked);
-    assert!(s.driver.prev.side_preview(target).is_none());
+    assert!(s.driver.prev.chosen_edge(target).is_none());
     assert_eq!(s.pages(target), 1);
     assert_eq!(std::fs::read(&s.source_path).unwrap(), before);
 }
@@ -1539,30 +1539,30 @@ fn split_edge_finder_prefers_the_sidebar_and_interprets_the_confirmed_side_only(
     };
     let right = f64::from(s.canvas.width - 21.);
     send(&mut s.driver, enter(right), 2);
-    assert!(s.driver.prev.side_preview(target).is_none());
+    assert!(s.driver.prev.chosen_edge(target).is_none());
     send(&mut s.driver, DragEvent::Left { surface }, 2);
     let mut shifted = s.canvas;
     shifted.x = 220.;
     shifted.width -= shifted.x;
     s.driver.pdf(target).unwrap().lay_out_canvas(shifted);
     send(&mut s.driver, enter(238.), 1);
-    assert!(s.driver.prev.side_preview(target).is_some());
+    assert!(s.driver.prev.chosen_edge(target).is_some());
     send(&mut s.driver, DragEvent::Left { surface }, 1);
     s.driver.pdf(target).unwrap().lay_out_canvas(s.canvas);
     send(&mut s.driver, enter(right), 1);
-    assert!(s.driver.prev.side_preview(target).is_some());
+    assert!(s.driver.prev.chosen_edge(target).is_some());
     send(&mut s.driver, to(25.), 1);
-    assert!(s.driver.prev.side_preview(target).is_some());
+    assert!(s.driver.prev.chosen_edge(target).is_some());
     assert!(!s.driver.pdf(target).unwrap().drops_on_pages(25., y as f32));
     send(&mut s.driver, to(right), 1);
-    assert!(s.driver.prev.side_preview(target).is_some());
+    assert!(s.driver.prev.chosen_edge(target).is_some());
     assert!(s.driver.pdf(target).unwrap().sidebar_drop_gap().is_none());
     send(&mut s.driver, release(85.), 1);
     assert!(s.driver.prev.windows[&target].comparison_state.is_none());
-    assert!(s.driver.prev.side_preview(target).is_none());
+    assert!(s.driver.prev.chosen_edge(target).is_none());
     assert_eq!(s.pages(target), 1);
     send(&mut s.driver, enter(25.), 1);
-    assert!(s.driver.prev.side_preview(target).is_some());
+    assert!(s.driver.prev.chosen_edge(target).is_some());
     assert!(s.driver.pdf(target).unwrap().has_canvas_drop_overlay());
     send(&mut s.driver, release(25.), 1);
     assert!(s.driver.run_until(LIMIT, |d| {
@@ -1575,7 +1575,7 @@ fn split_edge_finder_prefers_the_sidebar_and_interprets_the_confirmed_side_only(
     assert_eq!(split.orientation, settings::SplitOrientation::Vertical);
     assert_eq!(split.ratio, 0.5);
     assert_eq!(s.pages(target), 1);
-    assert!(s.driver.prev.side_preview(target).is_none());
+    assert!(s.driver.prev.chosen_edge(target).is_none());
 }
 
 #[test]
@@ -1792,11 +1792,11 @@ fn ui_invariant_split_edge_every_source_obeys_the_same_deadline_and_slot() {
                         .expect("edge hold")
                         .generation;
                     s.driver.send(Message::EdgeWake(id, token.wrapping_sub(1)));
-                    assert_eq!(s.driver.prev.side_preview(id).is_some(), delay == Instant);
+                    assert_eq!(s.driver.prev.chosen_edge(id).is_some(), delay == Instant);
                     s.driver.send(Message::EdgeWake(id, token));
                 }
                 assert_eq!(
-                    s.driver.prev.side_preview(id).is_some(),
+                    s.driver.prev.chosen_edge(id).is_some(),
                     ready,
                     "{source} {at:?} {elapsed:?}"
                 );
@@ -1831,7 +1831,7 @@ fn ui_invariant_split_edge_every_source_obeys_the_same_deadline_and_slot() {
                     _ => s.let_go(),
                 }
                 paired::TEST_EDGE_TIME.set(None);
-                assert!(s.driver.prev.side_preview(id).is_none());
+                assert!(s.driver.prev.chosen_edge(id).is_none());
                 if delay == Off {
                     // Usual open/tear-off actions still work, only the
                     // edge target and split action are disabled.
@@ -1915,7 +1915,7 @@ fn split_edge_cancellation_invalidates_a_stationary_finder_wake_and_release() {
         }
         paired::TEST_EDGE_TIME.set(Some(std::time::Instant::now() + Duration::from_secs(1)));
         s.driver.send(Message::EdgeWake(id, token));
-        assert!(s.driver.prev.side_preview(id).is_none());
+        assert!(s.driver.prev.chosen_edge(id).is_none());
         let task = s.driver.prev.handle_surface_drag(
             DragEvent::Dropped {
                 surface,
@@ -1987,7 +1987,7 @@ fn ui_invariant_leaving_the_edge_cards_and_vacancy_clears_the_target() {
         },
     );
     let generation = s.driver.prev.windows[&id].file_split.unwrap().generation;
-    assert!(s.driver.prev.side_preview(id).is_some());
+    assert!(s.driver.prev.chosen_edge(id).is_some());
     let (add, open) = pdf_window::drop_card_bounds(s.canvas);
     for card in [add, open] {
         send(
@@ -1999,7 +1999,7 @@ fn ui_invariant_leaving_the_edge_cards_and_vacancy_clears_the_target() {
             },
         );
         s.driver.send(Message::EdgeWake(id, generation));
-        assert!(s.driver.prev.side_preview(id).is_none());
+        assert!(s.driver.prev.chosen_edge(id).is_none());
         assert!(s.cards_up());
         send(&mut s, DragEvent::Left { surface });
         let win = &s.driver.prev.windows[&id];
@@ -2056,12 +2056,12 @@ fn ui_invariant_a_quick_trip_off_the_edge_restarts_the_hold() {
     let serial = s.driver.prev.window_drop.as_ref().unwrap().serial;
     paired::TEST_EDGE_TIME.set(Some(now + Duration::from_millis(381)));
     s.driver.send(Message::WindowDropTick(serial));
-    assert!(s.driver.prev.side_preview(s.target).is_none());
+    assert!(s.driver.prev.chosen_edge(s.target).is_none());
     paired::TEST_EDGE_TIME.set(Some(now + Duration::from_millis(759)));
     s.driver.send(Message::WindowDropTick(serial));
-    assert!(s.driver.prev.side_preview(s.target).is_some());
+    assert!(s.driver.prev.chosen_edge(s.target).is_some());
     s.move_to(s.card(false));
-    assert!(s.driver.prev.side_preview(s.target).is_none());
+    assert!(s.driver.prev.chosen_edge(s.target).is_none());
     assert!(!s.driver.prev.window_drop.as_ref().unwrap().chosen);
     paired::TEST_EDGE_TIME.set(None);
     s.let_go();
@@ -2169,4 +2169,313 @@ fn ui_invariant_off_target_window_needs_a_fresh_pointer_on_release() {
         assert_eq!(s.driver.prev.windows[&s.target].tabs.len(), 1);
         assert!(!s.cards_up());
     }
+}
+
+/// The point of `area` (a window's document area) on its `orientation`
+/// split spot, the first (left or top) side or the second.
+#[cfg(target_os = "macos")]
+fn edge_point(area: Rectangle, orientation: settings::SplitOrientation, first: bool) -> Point {
+    use settings::SplitOrientation::{Horizontal, Vertical};
+    match (orientation, first) {
+        (Vertical, true) => Point::new(area.x + 74., area.center_y()),
+        (Vertical, false) => Point::new(area.x + area.width - 20., area.center_y()),
+        (Horizontal, true) => Point::new(area.center_x(), area.y + 18.),
+        (Horizontal, false) => Point::new(area.center_x(), area.y + area.height - 18.),
+    }
+}
+
+#[cfg(target_os = "macos")]
+const EVERY_EDGE: [(settings::SplitOrientation, bool); 4] = [
+    (settings::SplitOrientation::Vertical, true),
+    (settings::SplitOrientation::Vertical, false),
+    (settings::SplitOrientation::Horizontal, true),
+    (settings::SplitOrientation::Horizontal, false),
+];
+
+/// A document of `format` for the window dragged onto Student B's form.
+#[cfg(target_os = "macos")]
+fn sample(format: &str) -> (String, Option<Vec<u8>>) {
+    match format {
+        "pdf" => ("Student A.pdf".into(), None),
+        "md" => ("Notes.md".into(), Some(b"# Notes\n\nGraded in Cove.\n".to_vec())),
+        "png" => {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            ::image::RgbaImage::from_pixel(150, 100, ::image::Rgba([200, 30, 30, 255]))
+                .write_to(&mut bytes, ::image::ImageFormat::Png)
+                .unwrap();
+            ("Lab photo.png".into(), Some(bytes.into_inner()))
+        }
+        "svg" => (
+            "Diagram.svg".into(),
+            Some(
+                br##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="#c84"/></svg>"##
+                    .to_vec(),
+            ),
+        ),
+        _ => unreachable!(),
+    }
+}
+
+/// How many tabs across every window show `path`.
+fn tabs_showing(driver: &Driver, path: &Path) -> usize {
+    driver
+        .prev
+        .windows
+        .values()
+        .flat_map(|window| window.tabs.iter())
+        .filter(|tab| {
+            matches!(&tab.content, Content::Document(d) if d.shown_path() == path)
+        })
+        .count()
+}
+
+/// Wish 276: "all files and windows should be able to do this if they
+/// cant." A window holding two PDFs, dragged by its top bar onto any of
+/// another window's four split spots, opens the one it shows on that side;
+/// its other tab comes along behind the split, the emptied window goes, and
+/// no page is added to any file.
+#[cfg(target_os = "macos")]
+#[test]
+fn wish_276_a_window_of_several_tabs_splits_on_every_edge_keeping_every_tab() {
+    for (orientation, first) in EVERY_EDGE {
+        let mut s = setup("Student A.pdf", None);
+        let (second_path, second) = second_tab(&mut s);
+        let shown = s.driver.prev.active(s.source).unwrap();
+        let other = if shown == second { s.source_doc } else { second };
+        let before: Vec<_> = [&s.source_path, &second_path, &s.target_path]
+            .iter()
+            .map(|path| std::fs::read(path).unwrap())
+            .collect();
+        s.driver.prev.settings.edge_split_delay = settings::EdgeSplitDelay::Instant;
+        let start = std::time::Instant::now();
+        paired::TEST_EDGE_TIME.set(Some(start));
+        let at = edge_point(s.canvas, orientation, first);
+        s.move_on(s.on_target(at));
+        let over = s.driver.prev.window_drop.as_ref().and_then(|drop| drop.over);
+        assert!(
+            matches!(over, Some(window_drop::Over::Edge(id, _)) if id == s.target),
+            "{orientation:?} {first}: a two-tab window is over the split spot, got {over:?}"
+        );
+        assert!(s.driver.prev.split_rails(s.target).is_some(), "the spots show");
+        let serial = s.driver.prev.window_drop.as_ref().unwrap().serial;
+        s.driver.send(Message::WindowDropTick(serial));
+        assert!(s.driver.prev.chosen_edge(s.target).is_some(), "the spot is chosen");
+        s.let_go();
+        let target = s.target;
+        assert!(
+            s.driver
+                .run_until(LIMIT, |d| d.prev.windows[&target].comparison(target).is_some()),
+            "{orientation:?} {first}: Split View opens"
+        );
+        let orientation_now = s.driver.prev.windows[&target].comparison(target).unwrap().orientation;
+        assert_eq!(orientation_now, orientation);
+        assert_eq!(s.driver.prev.locate(shown).unwrap().0, target, "the shown tab splits");
+        assert_eq!(s.driver.prev.locate(other).unwrap().0, target, "the other tab comes along");
+        assert!(
+            s.driver.run_until(LIMIT, |d| !d.prev.windows.contains_key(&s.source)),
+            "the emptied window goes"
+        );
+        for path in [&s.source_path, &second_path, &s.target_path] {
+            assert_eq!(tabs_showing(&s.driver, path), 1, "{} open once", path.display());
+        }
+        let after: Vec<_> = [&s.source_path, &second_path, &s.target_path]
+            .iter()
+            .map(|path| std::fs::read(path).unwrap())
+            .collect();
+        assert_eq!(before, after, "no file is written");
+        paired::TEST_EDGE_TIME.set(None);
+        TEST_POINTER.set(None);
+        TEST_BUTTON.set(false);
+    }
+}
+
+/// Wish 276: "why cant i drag the title like the rest of files to open a
+/// side or top split view?" A PDF, Markdown, photo or drawing window's
+/// title dragged over another Cove window is Cove's own file drag; the four
+/// split spots come up for it as for a file from Finder. Let go on one, the
+/// tab itself moves beside (the file is never opened a second time), and
+/// wish 275's plus shows only once the spot has come up.
+#[cfg(target_os = "macos")]
+#[test]
+fn wish_276_a_title_dragged_onto_a_split_spot_moves_that_tab_beside() {
+    use prev::dnd::{DragEvent, DragPayloadInfo};
+    for format in ["pdf", "md", "png", "svg"] {
+        for (orientation, first) in EVERY_EDGE {
+            let (name, bytes) = sample(format);
+            let mut s = setup(&name, bytes);
+            let target = s.target;
+            let carried = s.source_doc;
+            if format == "pdf" {
+                // Wish 279: the same four targets beside the Pages sidebar.
+                s.driver.prev.windows.get_mut(&target).unwrap().size = Size::new(865., 660.);
+                s.driver.send(Message::Pdf(
+                    s.target_doc,
+                    pdf_window::Message::ShowSidebar(Some(pdf_window::Sidebar::Thumbnails)),
+                ));
+                s.canvas = Rectangle::new(Point::new(220., 92.), Size::new(645., 568.));
+                let pdf = s.driver.pdf(target).unwrap();
+                assert_eq!(pdf.sidebar(), Some(pdf_window::Sidebar::Thumbnails));
+                pdf.lay_out_canvas(s.canvas);
+            }
+            assert!(
+                s.driver.prev.tab(carried).is_some_and(Tab::can_share_pane),
+                "{format}: can share a side"
+            );
+            s.driver.prev.settings.edge_split_delay = settings::EdgeSplitDelay::BriefHold;
+            let start = std::time::Instant::now();
+            paired::TEST_EDGE_TIME.set(Some(start));
+            // The source's title drag is under way, as macOS starts it.
+            s.driver.prev.drag_origin = Some(carried);
+            s.driver.prev.drag_whole = true;
+            let surface = 27601;
+            s.driver.prev.windows.get_mut(&target).unwrap().surface = Some(surface);
+            let info = DragPayloadInfo {
+                file_count: 1,
+                is_single_image: false,
+            };
+            let at = edge_point(s.canvas, orientation, first);
+            let (x, y) = (f64::from(at.x), f64::from(at.y));
+            let task = s.driver.prev.handle_surface_drag(
+                DragEvent::Entered { accepted: true, surface, x, y },
+                surface,
+                info,
+            );
+            s.driver.add(task);
+            let case = format!("{format} {orientation:?} {first}");
+            assert!(
+                s.driver.prev.windows[&target].file_split.is_some(),
+                "{case}: the spot starts coming up for the title drag"
+            );
+            assert!(!prev::dnd::surface_takes_drop(surface), "{case}: no plus yet");
+            paired::TEST_EDGE_TIME.set(Some(start + Duration::from_millis(400)));
+            let token = s.driver.prev.windows[&target].file_split.unwrap().generation;
+            s.driver.send(Message::EdgeWake(target, token));
+            let task = s.driver.prev.handle_surface_drag(
+                DragEvent::Moved { surface, x, y },
+                surface,
+                info,
+            );
+            s.driver.add(task);
+            assert!(s.driver.prev.chosen_edge(target).is_some(), "{case}: chosen");
+            assert!(prev::dnd::surface_takes_drop(surface), "{case}: the plus shows");
+            let task = s.driver.prev.handle_surface_drag(
+                DragEvent::Dropped {
+                    surface,
+                    x,
+                    y,
+                    mime: prev::dnd::URI_LIST_MIME.into(),
+                    data: prev::drag::uri_list(&s.source_path),
+                    action: prev::drag::Action::Copy,
+                },
+                surface,
+                info,
+            );
+            s.driver.add(task);
+            assert!(!prev::dnd::surface_takes_drop(surface), "{case}: forgotten once let go");
+            assert!(
+                s.driver
+                    .run_until(LIMIT, |d| d.prev.windows[&target].comparison_state.is_some()
+                        && d.prev.locate(carried).is_some_and(|(id, _)| id == target)),
+                "{case}: the dragged tab itself moves beside"
+            );
+            assert_eq!(tabs_showing(&s.driver, &s.source_path), 1, "{case}: opened once");
+            assert!(
+                s.driver.run_until(LIMIT, |d| !d.prev.windows.contains_key(&s.source)),
+                "{case}: its emptied window goes"
+            );
+            s.driver.send(Message::External(External::Drag(DragEvent::SourceEnded {
+                action: Some(prev::drag::Action::Copy),
+            })));
+            assert!(!s.driver.prev.drag_whole && s.driver.prev.drag_origin.is_none());
+            paired::TEST_EDGE_TIME.set(None);
+        }
+    }
+}
+
+/// Wish 276: only a drag started from a document's title carries the whole
+/// tab. A page dragged from the same PDF, or a title drag whose start was
+/// refused, never does.
+#[cfg(target_os = "macos")]
+#[test]
+fn wish_276_only_a_title_drag_carries_the_whole_tab() {
+    let mut s = setup("Student A.pdf", None);
+    let doc = s.source_doc;
+    s.driver.send(Message::Pdf(doc, pdf_window::Message::DragDocumentTitle));
+    // No real drag starts headless: nothing is carried.
+    assert!(s.driver.prev.drag_origin.is_none() && !s.driver.prev.drag_whole);
+    // The next message of that document forgets the title press, so a
+    // drag it starts (pages, a picture, text) is not the whole document.
+    s.driver.send(Message::Pdf(doc, pdf_window::Message::CloseNamePopover));
+    assert_eq!(s.driver.prev.title_press, None);
+    // A page drag from another window never splits a window here.
+    s.driver.prev.drag_origin = Some(doc);
+    s.driver.prev.drag_whole = false;
+    assert_eq!(s.driver.prev.carried_by_title(s.target, false), None);
+    s.driver.prev.drag_whole = true;
+    assert_eq!(s.driver.prev.carried_by_title(s.target, false), Some(doc));
+    assert_eq!(s.driver.prev.carried_by_title(s.target, true), None, "pages are not the tab");
+    assert_eq!(s.driver.prev.carried_by_title(s.source, false), Some(doc), "This Document Again");
+    s.driver.prev.windows.get_mut(&s.source).unwrap().show_fullscreen(true);
+    assert_eq!(s.driver.prev.carried_by_title(s.source, false), Some(doc));
+    assert_eq!(s.driver.prev.carried_by_title(s.target, false), None);
+    s.driver.prev.drag_origin = None;
+    s.driver.prev.drag_whole = false;
+}
+
+/// Wish 275: "the green plus of a file preview that shows but
+/// shouldnt be so the user incorrectly assumes it is adding to
+/// something". A Finder file over a PDF window: no plus over the top bar,
+/// the page away from the cards or a split spot that has not come up; the
+/// plus over Add to This PDF and Open in New Tab, and gone once it leaves.
+#[cfg(target_os = "macos")]
+#[test]
+fn wish_275_finder_file_shows_the_plus_only_over_what_takes_it() {
+    use prev::dnd::{DragEvent, DragPayloadInfo};
+    let mut s = setup("Student A.pdf", None);
+    let target = s.target;
+    let surface = 27501;
+    s.driver.prev.windows.get_mut(&target).unwrap().surface = Some(surface);
+    s.driver.prev.settings.edge_split_delay = settings::EdgeSplitDelay::BriefHold;
+    paired::TEST_EDGE_TIME.set(Some(std::time::Instant::now()));
+    let info = DragPayloadInfo {
+        file_count: 1,
+        is_single_image: false,
+    };
+    let send = |s: &mut Setup, event: DragEvent| {
+        let task = s.driver.prev.handle_surface_drag(event, surface, info);
+        s.driver.add(task);
+        prev::dnd::surface_takes_drop(surface)
+    };
+    let to = |at: Point| DragEvent::Moved {
+        surface,
+        x: f64::from(at.x),
+        y: f64::from(at.y),
+    };
+    let bar = Point::new(s.canvas.center_x() + 140., 24.);
+    assert!(
+        !send(&mut s, DragEvent::Entered { accepted: true, surface, x: f64::from(bar.x), y: f64::from(bar.y) }),
+        "no plus entering over the top bar"
+    );
+    assert!(!send(&mut s, to(bar)), "no plus over the top bar");
+    let (add, open) = pdf_window::drop_card_bounds(s.canvas);
+    assert!(send(&mut s, to(add.center())), "the plus over Add to This PDF");
+    assert!(send(&mut s, to(open.center())), "the plus over Open in New Tab");
+    // A point of the page beside the cards, clear of every split spot.
+    let blank = [0.25f32, 0.35, 0.65, 0.75]
+        .into_iter()
+        .flat_map(|fx| [0.3f32, 0.7].map(|fy| (fx, fy)))
+        .map(|(fx, fy)| Point::new(s.canvas.x + s.canvas.width * fx, s.canvas.y + s.canvas.height * fy))
+        .find(|&p| {
+            !add.contains(p)
+                && !open.contains(p)
+                && s.driver.prev.windows[&target].split_edge(p, false).is_none()
+                && p.x > pdf_window::PAGES_REVEAL_WIDTH + 10.
+        })
+        .expect("a blank point of the page");
+    assert!(!send(&mut s, to(blank)), "no plus over the page away from the cards");
+    let edge = edge_point(s.canvas, settings::SplitOrientation::Vertical, false);
+    assert!(!send(&mut s, to(edge)), "no plus while the split spot is still coming up");
+    assert!(send(&mut s, to(open.center())), "the plus again over a card");
+    assert!(!send(&mut s, DragEvent::Left { surface }), "no plus once the drag leaves");
+    paired::TEST_EDGE_TIME.set(None);
 }

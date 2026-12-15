@@ -655,7 +655,7 @@ mod linux {
 
         #[zbus::interface(name = "org.freedesktop.portal.Print")]
         impl Dialog {
-            #[allow(clippy::too_many_arguments)]
+            #[allow(clippy::too_many_arguments, reason = "The portal fixes the print request signature")]
             async fn prepare_print(
                 &self,
                 #[zbus(header)] header: zbus::message::Header<'_>,

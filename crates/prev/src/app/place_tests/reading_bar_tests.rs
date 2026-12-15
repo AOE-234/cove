@@ -29,32 +29,39 @@ fn pdf_fixture_with(width: f32, name: &str, write: impl FnOnce(&Path)) -> App {
     app
 }
 
-fn finish(app: &mut App) {
+fn pump(app: &mut App) -> bool {
     use iced::advanced::Renderer as _;
+    let held = app.held.as_mut().unwrap();
+    held.pool.run_until_stalled();
+    while let Ok(action) = held.receiver.try_recv() {
+        match action {
+            iced_runtime::Action::Image(iced_runtime::image::Action::Allocate(
+                handle,
+                sender,
+            )) => {
+                app.renderer.allocate_image(&handle, move |allocation| {
+                    let _ = sender.send(allocation);
+                });
+            }
+            iced_runtime::Action::Widget(op) => app.pending.push(op),
+            iced_runtime::Action::Output(msg) => app.ready.push(msg),
+            _ => {}
+        }
+    }
+    if !app.ready.is_empty() || !app.pending.is_empty() {
+        let batch = std::mem::take(&mut app.ready);
+        app.deliver(batch);
+        app.settle(vec![]);
+        return true;
+    }
+    false
+}
+
+fn finish(app: &mut App) {
     let start = Instant::now();
     let mut quiet = start;
     loop {
-        let held = app.held.as_mut().unwrap();
-        held.pool.run_until_stalled();
-        while let Ok(action) = held.receiver.try_recv() {
-            match action {
-                iced_runtime::Action::Image(iced_runtime::image::Action::Allocate(
-                    handle,
-                    sender,
-                )) => {
-                    app.renderer.allocate_image(&handle, move |allocation| {
-                        let _ = sender.send(allocation);
-                    });
-                }
-                iced_runtime::Action::Widget(op) => app.pending.push(op),
-                iced_runtime::Action::Output(msg) => app.ready.push(msg),
-                _ => {}
-            }
-        }
-        if !app.ready.is_empty() || !app.pending.is_empty() {
-            let batch = std::mem::take(&mut app.ready);
-            app.deliver(batch);
-            app.settle(vec![]);
+        if pump(app) {
             quiet = Instant::now();
         }
         let ready = match &app.prev.windows[&app.id].active_tab().content {
@@ -2839,12 +2846,15 @@ fn check_filename_hover_tooltip(pictures: Option<&Path>) {
                 .save(pictures.join(format!("tooltip-{label}.png")))
                 .unwrap();
         }
-        // `bar::hover` renders a dark charcoal pill (#1c1e21) below the title at 2x Retina.
+        // `bar::hover` draws Cove's warm hover card below the title at 2x
+        // Retina (wish 278: no longer the dark charcoal pill).
+        let light = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, false, true);
+        let card = ui::style::tooltip_colors(&ui::Scheme::of(&light)).0.into_rgba8();
         let y0 = ((title.y + title.height) * 2.) as u32;
         let y1 = ((title.y + title.height + 40.) * 2.).min(image.height() as f32) as u32;
         let x0 = (title.x * 2.).max(0.) as u32;
         let x1 = ((title.x + title.width + 120.) * 2.).min(image.width() as f32) as u32;
-        (y0..y1).any(|y| (x0..x1).any(|x| image.get_pixel(x, y).0 == [0x1c, 0x1e, 0x21, 255]))
+        (y0..y1).any(|y| (x0..x1).any(|x| (0..3).all(|c| image.get_pixel(x, y).0[c].abs_diff(card[c]) <= 2)))
     };
 
     // 1. Long filename that truncates in the reading bar: tooltip appears on hover

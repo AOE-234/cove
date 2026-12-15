@@ -101,7 +101,7 @@ pub fn align_reading_buttons(handle: WindowHandle<'_>) {
 
     match window.toolbar() {
         Some(toolbar) => {
-            #[allow(deprecated)]
+            #[expect(deprecated, reason = "Hide the baseline of a toolbar already attached by AppKit")]
             if toolbar.showsBaselineSeparator() {
                 toolbar.setShowsBaselineSeparator(false);
             }
@@ -111,7 +111,7 @@ pub fn align_reading_buttons(handle: WindowHandle<'_>) {
         }
         None => {
             let toolbar = NSToolbar::init(mtm.alloc());
-            #[allow(deprecated)]
+            #[expect(deprecated, reason = "Hide the baseline before attaching the new native toolbar")]
             toolbar.setShowsBaselineSeparator(false);
             toolbar.setAllowsUserCustomization(false);
             if toolbar.respondsToSelector(objc2::sel!(setAllowsDisplayModeCustomization:)) {

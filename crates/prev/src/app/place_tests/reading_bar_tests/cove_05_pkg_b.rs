@@ -123,8 +123,8 @@ fn cove_05_pkg_b_thumbnail_secondary_press_is_routed_to_the_row() {
                 out.as_slice(),
                 [Message::Pdf(
                     _,
-                    Pdf::SidebarContext(ContextTarget::Thumbnail(1))
-                )]
+                    Pdf::SidebarContext(ContextTarget::Thumbnail(1), at)
+                )] if *at == second.center()
             ),
             "{out:?}"
         );

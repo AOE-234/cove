@@ -1,15 +1,23 @@
-//! Native menus opened by a secondary click in a PDF window.
+//! Cove's own right-click menus in a PDF window: what each one offers for
+//! the spot clicked, and how it is drawn.
+//!
+//! Every menu here is drawn on the same Warm Cream / Dark menu surface as
+//! the ⋯ menu and the Markdown, Photo and SVG right-click menus (wish #281),
+//! with a 15-point icon on every row, the live keyboard shortcut on the
+//! right, short related commands paired on one row, and only the commands
+//! that act on what was clicked: a selection or a word gets its own short
+//! menu instead of the whole page's.
 
-#![allow(unsafe_code)]
-
-use std::cell::Cell;
-
-use muda::{CheckMenuItem, ContextMenu, Menu, MenuItem, PredefinedMenuItem, Submenu};
-use objc2::{MainThreadMarker, rc::Retained};
-use objc2_app_kit::NSApplication;
+use iced::widget::{button, column, container, row, space, text};
+use iced::{Center, Element, Fill};
 
 use super::layout::{MAX_ZOOM, MIN_ZOOM};
 use super::viewer::PdfViewer;
+use crate::shortcuts::{self, Action};
+use crate::ui::Icon;
+use crate::ui::reading::{self as bar, document as doc};
+
+type Message = super::window::Message;
 
 /// The top layer over a PDF's page editors receives secondary presses before
 /// the text input interprets Control-click as a primary caret movement.
@@ -67,7 +75,7 @@ pub(super) fn secondary(button: iced::mouse::Button, modifiers: iced::keyboard::
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Command {
+pub enum Command {
     Ask,
     Image(ImageAction),
     Copy,
@@ -107,7 +115,7 @@ impl Command {
             Self::Image(action) => action.label().into(),
             Self::Copy | Self::CopyArea => crate::fl!("menu-copy"),
             Self::CropSelection => crate::fl!("pdf-context-crop-selection"),
-            Self::LookUp => crate::fl!("pdf-look-up", text = excerpt(text)),
+            Self::LookUp => crate::fl!("pdf-look-up", text = fit_excerpt(text)),
             Self::SearchWeb => crate::fl!("pdf-search-web"),
             Self::Highlight => crate::fl!("markup-tool-highlight"),
             Self::Underline => crate::fl!("markup-style-underline"),
@@ -134,6 +142,64 @@ impl Command {
             Self::Forward => crate::fl!("menu-forward"),
         }
     }
+
+    fn icon(self) -> Icon {
+        match self {
+            Self::Ask => Icon::SmartToy,
+            Self::Image(action) => action.icon(),
+            Self::Copy | Self::CopyArea => Icon::ContentCopy,
+            Self::CropSelection => Icon::Crop,
+            Self::LookUp => Icon::AutoStories,
+            Self::SearchWeb => Icon::Language,
+            Self::Highlight => Icon::InkHighlighter,
+            Self::Underline => Icon::FormatUnderlined,
+            Self::Strikethrough => Icon::FormatStrikethrough,
+            Self::OpenLink => Icon::OpenInNew,
+            Self::CopyLink => Icon::Link,
+            Self::AddNote => Icon::StickyNote,
+            Self::AddText => Icon::TextFields,
+            Self::Paste => Icon::ContentPaste,
+            Self::Bookmark => Icon::BookmarkAdd,
+            Self::RemoveBookmark => Icon::Bookmark,
+            Self::RotateLeft => Icon::RotateLeft,
+            Self::RotateRight => Icon::RotateRight,
+            Self::RecognizeText => Icon::TextFormat,
+            Self::RerecognizeText => Icon::Refresh,
+            Self::UseNativeText => Icon::Draft,
+            Self::ZoomIn => Icon::ZoomIn,
+            Self::ZoomOut => Icon::ZoomOut,
+            Self::ActualSize => Icon::OneToOne,
+            Self::ZoomFit => Icon::FitPage,
+            Self::Back => Icon::ArrowBack,
+            Self::Forward => Icon::ArrowForward,
+            Self::Share => Icon::Upload,
+            Self::Print => Icon::Print,
+        }
+    }
+
+    /// The live shortcut that does the same thing, when there is one.
+    fn shortcut(self) -> Option<String> {
+        let action = match self {
+            Self::Copy | Self::CopyArea => Action::Copy,
+            // Look Up is the system's own key, as the Markdown menu shows.
+            Self::LookUp => return Some("⌃⌘D".to_owned()),
+            Self::Paste => Action::Paste,
+            Self::Bookmark | Self::RemoveBookmark => Action::ToggleBookmark,
+            Self::RotateLeft => Action::RotateLeft,
+            Self::RotateRight => Action::RotateRight,
+            Self::RecognizeText => Action::RecognizeText,
+            Self::CropSelection => Action::Crop,
+            Self::ZoomIn => Action::ZoomIn,
+            Self::ZoomOut => Action::ZoomOut,
+            Self::ActualSize => Action::ActualSize,
+            Self::ZoomFit => Action::ZoomToFit,
+            Self::Back => Action::Back,
+            Self::Forward => Action::Forward,
+            Self::Print => Action::Print,
+            _ => return None,
+        };
+        shortcuts::label(action)
+    }
 }
 
 fn excerpt(text: &str) -> String {
@@ -148,9 +214,40 @@ fn excerpt(text: &str) -> String {
     preview
 }
 
+/// The most of the selection Look Up quotes: its row keeps its icon, the
+/// quoted words and ⌃⌘D on one line of the menu.
+const LOOK_UP_ROOM: f32 = 96.;
+
+/// The selection's opening words, shortened at a word or character with an
+/// ellipsis to fit [`LOOK_UP_ROOM`].
+fn fit_excerpt(text: &str) -> String {
+    let full = excerpt(text);
+    let font = crate::ui::font::TEXT;
+    if doc::measure(&full, 12., font) <= LOOK_UP_ROOM {
+        return full;
+    }
+    let chars: Vec<char> = full.trim_end_matches('…').chars().collect();
+    let mut keep = chars.len();
+    while keep > 1 {
+        keep -= 1;
+        let mut shown: String = chars[..keep].iter().collect();
+        shown.truncate(shown.trim_end().len());
+        shown.push('…');
+        if doc::measure(&shown, 12., font) <= LOOK_UP_ROOM {
+            return shown;
+        }
+    }
+    full
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Entry {
     Item(Command, bool),
+    /// Two short related commands side by side on one row, as Undo and
+    /// Redo share one in ⋯.
+    Pair((Command, bool), (Command, bool)),
+    /// Highlight, Underline and Strikethrough as three tiles on one strip.
+    Markup,
     Divider,
 }
 
@@ -161,6 +258,7 @@ enum SelectedText {
     Ready,
 }
 
+/// What the right-click is on, from the most focused menu to the page's.
 fn entries(
     text: SelectedText,
     link: bool,
@@ -175,51 +273,40 @@ fn entries(
     let mut entries = Vec::new();
     if area {
         entries.extend([Item(CopyArea, true), Item(CropSelection, true)]);
-    } else if text != SelectedText::Empty {
-        entries.push(Item(Copy, true));
-    }
-    if !area && text == SelectedText::Ready {
+    } else if text == SelectedText::Ready {
         entries.extend([
+            Item(Copy, true),
             Item(LookUp, true),
             Item(SearchWeb, true),
-            Item(Highlight, true),
-            Item(Underline, true),
-            Item(Strikethrough, true),
+            Divider,
+            Markup,
         ]);
+    } else if text == SelectedText::UnloadedPages {
+        entries.push(Item(Copy, true));
     }
     if link {
+        if !entries.is_empty() {
+            entries.push(Divider);
+        }
         entries.push(Item(OpenLink, true));
         if copy_link {
             entries.push(Item(CopyLink, true));
         }
     }
+    // A selection or an area is what the right-click is for: its menu
+    // stays short, and the page's commands wait for a click beside it.
+    if area || text != SelectedText::Empty {
+        return entries;
+    }
     if !entries.is_empty() {
         entries.push(Divider);
     }
     entries.extend([
-        Item(ZoomIn, zoom < MAX_ZOOM),
-        Item(ZoomOut, zoom > MIN_ZOOM),
-        Item(ActualSize, true),
-        Item(ZoomFit, true),
-        Item(Back, back),
-        Item(Forward, forward),
+        Pair((ZoomOut, zoom > MIN_ZOOM), (ZoomIn, zoom < MAX_ZOOM)),
+        Pair((ActualSize, true), (ZoomFit, true)),
+        Pair((Back, back), (Forward, forward)),
     ]);
     entries
-}
-
-const PREFIX: &str = "prev-pdf-context-";
-
-thread_local! {
-    /// muda delivers the selected item while the native popup is tracking.
-    static PICKED: Cell<Option<usize>> = const { Cell::new(None) };
-}
-
-pub(crate) fn handle_event(id: &str) -> bool {
-    let Some(index) = id.strip_prefix(PREFIX).and_then(|n| n.parse().ok()) else {
-        return false;
-    };
-    PICKED.set(Some(index));
-    true
 }
 
 fn page_entries(viewer: &PdfViewer, link: bool, copy_link: bool) -> (String, Vec<Entry>) {
@@ -262,33 +349,16 @@ fn page_entries(viewer: &PdfViewer, link: bool, copy_link: bool) -> (String, Vec
 /// Focused word-only context menu shown when right-clicking a single word on
 /// a PDF page: highlights that word and offers only actions for that word.
 fn word_entries(viewer: &PdfViewer, link: bool, copy_link: bool) -> (String, Vec<Entry>) {
-    use Command::*;
-    use Entry::*;
     let text = viewer.selected_text().unwrap_or_default();
     if text.trim().is_empty() {
         return page_entries(viewer, link, copy_link);
     }
-    let mut entries = vec![
-        Item(Copy, true),
-        Item(LookUp, true),
-        Item(SearchWeb, true),
-        Divider,
-        Item(Highlight, true),
-        Item(Underline, true),
-        Item(Strikethrough, true),
-    ];
-    if link {
-        entries.push(Divider);
-        entries.push(Item(OpenLink, true));
-        if copy_link {
-            entries.push(Item(CopyLink, true));
-        }
-    }
+    let entries = entries(SelectedText::Ready, link, copy_link, false, 1., false, false);
     (text, entries)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum MenuPick {
+pub enum MenuPick {
     Page(Command),
     GoToNote,
     EditNote,
@@ -311,7 +381,55 @@ pub(super) enum MenuPick {
     CustomizeToolbar,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+impl MenuPick {
+    fn icon(self) -> Icon {
+        match self {
+            Self::Page(command) => command.icon(),
+            Self::GoToNote => Icon::ArrowRightAlt,
+            Self::EditNote | Self::RenameFolder | Self::RenameBookmark => Icon::Edit,
+            Self::CopyNote | Self::CopyPages => Icon::ContentCopy,
+            Self::DeleteNote | Self::DeletePages | Self::DeleteBookmark | Self::DeleteFolder => {
+                Icon::Delete
+            }
+            Self::SetNoteColor(_) => Icon::Circle,
+            Self::CustomNoteColor => Icon::Add,
+            Self::ApplyRedactions => Icon::CheckCircle,
+            Self::PastePages => Icon::ContentPaste,
+            Self::InsertBlank => Icon::NoteAdd,
+            Self::InsertFile => Icon::FileOpen,
+            Self::ExportPages => Icon::FileExport,
+            Self::MoveNote(Some(_)) => Icon::FolderOpen,
+            Self::MoveNote(None) => Icon::Remove,
+            Self::CustomizeToolbar => Icon::Tune,
+        }
+    }
+
+    fn shortcut(self) -> String {
+        use super::window::PageAction;
+        let action = match self {
+            Self::Page(command) => return command.shortcut().unwrap_or_default(),
+            Self::CopyPages => Action::Copy,
+            Self::PastePages => Action::Paste,
+            Self::InsertBlank => Action::InsertBlankPage,
+            Self::InsertFile => Action::InsertPagesFromFile,
+            Self::ExportPages => Action::Export,
+            Self::DeletePages => Action::Page(PageAction::Delete),
+            Self::CustomizeToolbar => Action::CustomizeToolbar,
+            _ => return String::new(),
+        };
+        shortcuts::label(action).unwrap_or_default()
+    }
+}
+
+/// One command of a paired row or a tile strip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Choice {
+    pub id: MenuPick,
+    pub label: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum MenuEntry {
     Item {
         id: MenuPick,
@@ -323,9 +441,19 @@ pub(super) enum MenuEntry {
         label: String,
         checked: bool,
     },
+    /// A row that opens its choices in place of the menu, with a row back.
     Submenu {
         label: String,
         items: Vec<MenuEntry>,
+    },
+    /// Two short related commands on one row.
+    Pair(Choice, Choice),
+    /// Commands drawn as tiles, an icon above each name, on one strip.
+    Tiles(Vec<Choice>),
+    /// The six note colors as swatches, with Custom… after them; `current`
+    /// is the note's own.
+    Colors {
+        current: Option<usize>,
     },
     Divider,
 }
@@ -342,66 +470,29 @@ impl MenuEntry {
             enabled: true,
         }
     }
-}
 
-fn append(
-    entries: &[MenuEntry],
-    picks: &mut Vec<Option<MenuPick>>,
-    add: &mut dyn FnMut(&dyn muda::IsMenuItem) -> muda::Result<()>,
-) -> muda::Result<()> {
-    for entry in entries {
-        match entry {
-            MenuEntry::Divider => add(&PredefinedMenuItem::separator())?,
-            MenuEntry::Item { id, label, enabled } => {
-                let index = picks.len();
-                picks.push(enabled.then_some(*id));
-                add(&MenuItem::with_id(
-                    format!("{PREFIX}{index}"),
-                    label.replace('&', "&&"),
-                    *enabled,
-                    None,
-                ))?;
-            }
-            MenuEntry::Check { id, label, checked } => {
-                let index = picks.len();
-                picks.push(Some(*id));
-                add(&CheckMenuItem::with_id(
-                    format!("{PREFIX}{index}"),
-                    label.replace('&', "&&"),
-                    true,
-                    *checked,
-                    None,
-                ))?;
-            }
-            MenuEntry::Submenu { label, items } => {
-                let submenu = Submenu::new(label.replace('&', "&&"), true);
-                append(items, picks, &mut |item| submenu.append(item))?;
-                add(&submenu)?;
-            }
+    /// Every command the entry offers, its submenu's included.
+    pub(super) fn picks(&self) -> Vec<MenuPick> {
+        match self {
+            Self::Item { id, enabled: true, .. } | Self::Check { id, .. } => vec![*id],
+            Self::Item { .. } | Self::Divider => Vec::new(),
+            Self::Submenu { items, .. } => items.iter().flat_map(Self::picks).collect(),
+            Self::Pair(a, b) => [a, b]
+                .into_iter()
+                .filter(|c| c.enabled)
+                .map(|c| c.id)
+                .collect(),
+            Self::Tiles(tiles) => tiles.iter().filter(|c| c.enabled).map(|c| c.id).collect(),
+            Self::Colors { .. } => (0..super::window::markup_ui::palette::NOTES.len())
+                .map(MenuPick::SetNoteColor)
+                .chain([MenuPick::CustomNoteColor])
+                .collect(),
         }
     }
-    Ok(())
-}
-
-fn window_view(surface: usize) -> Option<Retained<objc2_app_kit::NSView>> {
-    let app = NSApplication::sharedApplication(MainThreadMarker::new()?);
-    let view = app.keyWindow()?.contentView()?;
-    (Retained::as_ptr(&view) as usize == surface).then_some(view)
-}
-
-pub(super) fn show(surface: usize, entries: &[MenuEntry]) -> Option<MenuPick> {
-    let view = window_view(surface)?;
-    let menu = Menu::new();
-    let mut picks = Vec::new();
-    append(entries, &mut picks, &mut |item| menu.append(item)).ok()?;
-    PICKED.set(None);
-    // SAFETY: the retained content view belongs to this window on the main thread.
-    unsafe { menu.show_context_menu_for_nsview(Retained::as_ptr(&view).cast(), None) };
-    picks.get(PICKED.take()?).copied().flatten()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ImageAction {
+pub enum ImageAction {
     CopyImage,
     Sharpen,
     More,
@@ -419,6 +510,16 @@ impl ImageAction {
             Self::Restore => "Restore Original Image",
             Self::Clear => "Clear All Sharpened Images",
             Self::Save => "Save Enhanced Copy…",
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            Self::CopyImage => Icon::ContentCopy,
+            Self::Sharpen | Self::More => Icon::Tune,
+            Self::Restore => Icon::History,
+            Self::Clear => Icon::ResetAll,
+            Self::Save => Icon::FileExport,
         }
     }
 }
@@ -453,11 +554,9 @@ impl ImageMenu {
             .collect()
     }
 
-    pub(super) fn choose_split(
-        image: Option<Self>,
-        surface: usize,
-        ask: Option<String>,
-    ) -> Option<Command> {
+    /// The menu over the second pane of a split: the figure's commands and
+    /// Ask, which are all that act there.
+    pub(super) fn split_entries(image: Option<Self>, ask: Option<String>) -> Vec<MenuEntry> {
         let mut entries = Vec::new();
         if let Some(image) = image {
             for entry in image.items() {
@@ -467,15 +566,12 @@ impl ImageMenu {
             }
         }
         if let Some(label) = ask {
+            if !entries.is_empty() {
+                entries.push(MenuEntry::Divider);
+            }
             entries.push(MenuEntry::item(MenuPick::Page(Command::Ask), label));
         }
-        if entries.is_empty() {
-            return None;
-        }
-        match show(surface, &entries)? {
-            MenuPick::Page(command) => Some(command),
-            _ => None,
-        }
+        entries
     }
 }
 
@@ -492,19 +588,25 @@ pub(super) struct PageMenuActions {
 }
 
 impl PageMenuActions {
+    /// The page's own commands, for a right-click on the page itself: what
+    /// to add there, then the page, then the view, then sending it on.
     fn insert(&self, entries: &mut Vec<Entry>) {
         use Command::*;
         use Entry::*;
         let at = entries
             .iter()
-            .position(|entry| matches!(entry, Item(ZoomIn, _)))
+            .position(|entry| matches!(entry, Pair((ZoomOut, _), _)))
             .unwrap_or(entries.len());
+        if at == entries.len() {
+            // A selection's menu has no page commands.
+            return;
+        }
         if !self.image_mode {
             let mut page_items = vec![
-                Item(AddNote, true),
-                Item(AddText, true),
+                Pair((AddNote, true), (AddText, true)),
                 Item(Paste, self.paste),
                 Divider,
+                Pair((RotateLeft, true), (RotateRight, true)),
                 Item(
                     if self.bookmarked {
                         RemoveBookmark
@@ -513,9 +615,6 @@ impl PageMenuActions {
                     },
                     true,
                 ),
-                Item(RotateLeft, true),
-                Item(RotateRight, true),
-                Divider,
             ];
             if self.ocr_active {
                 if self.has_native_text {
@@ -528,7 +627,7 @@ impl PageMenuActions {
             page_items.push(Divider);
             entries.splice(at..at, page_items);
         }
-        entries.extend([Divider, Item(Share, self.share), Item(Print, self.print)]);
+        entries.extend([Divider, Pair((Share, self.share), (Print, self.print))]);
     }
 }
 
@@ -539,28 +638,10 @@ pub(super) fn delete_entry(kind: &prev_pdf::annotation::Kind) -> MenuEntry {
     )
 }
 
-pub(super) fn note_color_submenu(current: Option<prev_pdf::annotation::Rgb>) -> MenuEntry {
-    let notes = super::window::markup_ui::palette::NOTES;
-    let active_idx = current.and_then(super::window::markup_ui::palette::note_index);
-    let mut items: Vec<MenuEntry> = notes
-        .iter()
-        .enumerate()
-        .map(|(index, &(_, name))| {
-            MenuEntry::check(
-                MenuPick::SetNoteColor(index),
-                name.to_owned(),
-                active_idx == Some(index),
-            )
-        })
-        .collect();
-    items.push(MenuEntry::Divider);
-    items.push(MenuEntry::item(
-        MenuPick::CustomNoteColor,
-        crate::fl!("color-picker-custom"),
-    ));
-    MenuEntry::Submenu {
-        label: crate::fl!("notes-change-color"),
-        items,
+/// The note's color, chosen from swatches in the menu itself.
+pub(super) fn note_color_entry(current: Option<prev_pdf::annotation::Rgb>) -> MenuEntry {
+    MenuEntry::Colors {
+        current: current.and_then(super::window::markup_ui::palette::note_index),
     }
 }
 
@@ -568,21 +649,19 @@ pub(super) fn page_note_entries(
     annotation: &prev_pdf::annotation::Annotation,
     can_copy: bool,
 ) -> Vec<MenuEntry> {
-    let mut entries = vec![
-        MenuEntry::item(MenuPick::EditNote, crate::fl!("notes-edit")),
-        note_color_submenu(annotation.style.color),
-    ];
+    let mut entries = vec![MenuEntry::item(MenuPick::EditNote, crate::fl!("notes-edit"))];
     if can_copy {
         entries.push(MenuEntry::item(
             MenuPick::CopyNote,
             crate::fl!("notes-copy"),
         ));
     }
-    entries.push(MenuEntry::Divider);
-    entries.push(MenuEntry::item(
-        MenuPick::DeleteNote,
-        crate::fl!("notes-delete-note"),
-    ));
+    entries.extend([
+        MenuEntry::Divider,
+        note_color_entry(annotation.style.color),
+        MenuEntry::Divider,
+        MenuEntry::item(MenuPick::DeleteNote, crate::fl!("notes-delete-note")),
+    ]);
     entries
 }
 
@@ -612,15 +691,13 @@ pub(super) fn thumbnail_entries(
     can_delete: bool,
     paste_pages: Option<usize>,
 ) -> Vec<MenuEntry> {
+    let rotate = |command: Command| Choice {
+        id: MenuPick::Page(command),
+        label: command.label(""),
+        enabled: true,
+    };
     let mut items = vec![
-        MenuEntry::item(
-            MenuPick::Page(Command::RotateLeft),
-            Command::RotateLeft.label(""),
-        ),
-        MenuEntry::item(
-            MenuPick::Page(Command::RotateRight),
-            Command::RotateRight.label(""),
-        ),
+        MenuEntry::Pair(rotate(Command::RotateLeft), rotate(Command::RotateRight)),
         MenuEntry::item(
             MenuPick::Page(Command::Bookmark),
             if bookmarked {
@@ -654,15 +731,45 @@ pub(super) fn thumbnail_entries(
 }
 
 fn context_items(mut entries: Vec<Entry>, text: &str, actions: &PageMenuActions) -> Vec<MenuEntry> {
+    let focused = !entries.iter().any(|e| matches!(e, Entry::Pair((Command::ZoomOut, _), _)));
     if actions.ask.is_some() {
-        let at = entries
-            .iter()
-            .position(|e| *e == Entry::Divider)
-            .unwrap_or(entries.len());
-        entries.insert(at, Entry::Item(Command::Ask, true));
+        // Ask closes a selection's short menu, in a group of its own, and
+        // follows the figure's commands over a figure.
+        if focused {
+            if !entries.is_empty() {
+                entries.push(Entry::Divider);
+            }
+            entries.push(Entry::Item(Command::Ask, true));
+        } else {
+            entries.splice(0..0, [Entry::Item(Command::Ask, true), Entry::Divider]);
+        }
     }
     if let Some(image) = actions.image {
-        entries.splice(0..0, image.items().into_iter().chain([Entry::Divider]));
+        let mut figure = image.items();
+        if !entries.is_empty() && !matches!(entries.first(), Some(Entry::Item(Command::Ask, _))) {
+            figure.push(Entry::Divider);
+        }
+        entries.splice(0..0, figure);
+    }
+    let label = |command: Command| {
+        if command == Command::Ask {
+            actions.ask.clone().unwrap_or_default()
+        } else {
+            command.label(text)
+        }
+    };
+    let choice = |(command, enabled): (Command, bool)| Choice {
+        id: MenuPick::Page(command),
+        label: label(command),
+        enabled,
+    };
+    // One divider between groups, never at an end or two together.
+    entries.dedup_by(|b, a| *a == Entry::Divider && *b == Entry::Divider);
+    while entries.first() == Some(&Entry::Divider) {
+        entries.remove(0);
+    }
+    while entries.last() == Some(&Entry::Divider) {
+        entries.pop();
     }
     entries
         .into_iter()
@@ -670,32 +777,28 @@ fn context_items(mut entries: Vec<Entry>, text: &str, actions: &PageMenuActions)
             Entry::Divider => MenuEntry::Divider,
             Entry::Item(command, enabled) => MenuEntry::Item {
                 id: MenuPick::Page(command),
-                label: if command == Command::Ask {
-                    actions.ask.clone().unwrap_or_default()
-                } else {
-                    command.label(text)
-                },
+                label: label(command),
                 enabled,
             },
+            Entry::Pair(a, b) => MenuEntry::Pair(choice(a), choice(b)),
+            Entry::Markup => MenuEntry::Tiles(
+                [Command::Highlight, Command::Underline, Command::Strikethrough]
+                    .map(|c| choice((c, true)))
+                    .into(),
+            ),
         })
         .collect()
 }
 
-/// Shows the page or focused-word context menu; Look Up anchors on `lookup_anchor`
-/// (the selected word's baseline in window coordinates) when available so the
-/// macOS Look Up popover stays directly on the word instead of drifting.
-pub(super) fn choose(
-    surface: usize,
+/// The page, selection or focused-word menu for a right-click, and the
+/// selected text Look Up would show.
+pub(super) fn page_menu(
     viewer: &PdfViewer,
     link: bool,
     copy_link: bool,
-    actions: PageMenuActions,
+    actions: &PageMenuActions,
     word_only: bool,
-    lookup_anchor: Option<((f64, f64), f64)>,
-) -> Option<Command> {
-    let view = window_view(surface)?;
-    let window = view.window()?;
-    let at = view.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
+) -> (String, Vec<MenuEntry>) {
     let (text, entries) = if word_only {
         word_entries(viewer, link, copy_link)
     } else {
@@ -703,15 +806,8 @@ pub(super) fn choose(
         actions.insert(&mut entries);
         (text, entries)
     };
-    let entries = context_items(entries, &text, &actions);
-    let MenuPick::Page(command) = show(surface, &entries)? else {
-        return None;
-    };
-    if command == Command::LookUp {
-        let (pos, size) = lookup_anchor.unwrap_or(((at.x, at.y), 14.0));
-        crate::lookup_macos::show(&text, pos, size);
-    }
-    Some(command)
+    let entries = context_items(entries, &text, actions);
+    (text, entries)
 }
 
 pub(super) fn note_entries(
@@ -754,6 +850,16 @@ pub(super) fn bookmark_entries() -> [MenuEntry; 2] {
     ]
 }
 
+pub(super) fn folder_entries() -> [MenuEntry; 2] {
+    [
+        MenuEntry::item(MenuPick::RenameFolder, crate::fl!("notes-folder-rename")),
+        MenuEntry::item(
+            MenuPick::DeleteFolder,
+            crate::fl!("notes-folder-delete-action"),
+        ),
+    ]
+}
+
 pub(super) fn toolbar_entries() -> [MenuEntry; 1] {
     [MenuEntry::item(
         MenuPick::CustomizeToolbar,
@@ -761,20 +867,340 @@ pub(super) fn toolbar_entries() -> [MenuEntry; 1] {
     )]
 }
 
+// ---------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------
+
+/// The narrowest and widest a right-click menu is drawn, in points.
+pub(super) const MIN_WIDTH: f32 = 200.;
+pub(super) const MAX_WIDTH: f32 = 272.;
+/// The menu surface's inset around its rows, as in ⋯.
+const INSET: f32 = 9.;
+/// A row's sides, icon and the gaps between icon, name and shortcut.
+const ROW_CHROME: f32 = 50.;
+/// The least room between a name and its shortcut.
+const HINT_GAP: f32 = 14.;
+const PAIR_GAP: f32 = 2.;
+const TILE_HEIGHT: f32 = 44.;
+const SWATCH: f32 = 18.;
+const SWATCH_CELL: f32 = 26.;
+
+fn measure(label: &str, size: f32) -> f32 {
+    doc::measure(label, size, crate::ui::font::TEXT)
+}
+
+/// Room a row needs for its name, and for its shortcut when it shows one.
+fn row_need(label: &str, hint: &str) -> f32 {
+    ROW_CHROME
+        + measure(label, 12.)
+        + if hint.is_empty() {
+            0.
+        } else {
+            HINT_GAP + measure(hint, bar::MENU_SHORTCUT_SIZE)
+        }
+}
+
+/// How a paired row fits the menu's inner width.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum PairFit {
+    /// Both names and shortcuts; the first cell is this wide.
+    Shortcuts(f32),
+    /// Both names without shortcuts; the first cell is this wide.
+    Names(f32),
+    /// One under the other, as two full rows.
+    Stacked,
+}
+
+fn pair_fit(a: &Choice, b: &Choice, inner: f32) -> PairFit {
+    let half = (inner - PAIR_GAP) / 2.;
+    let split = |left: f32, right: f32| half.max(left).min(inner - PAIR_GAP - right);
+    let (ha, hb) = (a.id.shortcut(), b.id.shortcut());
+    let (la, lb) = (row_need(&a.label, &ha), row_need(&b.label, &hb));
+    if la + lb + PAIR_GAP <= inner {
+        return PairFit::Shortcuts(split(la, lb));
+    }
+    let (na, nb) = (row_need(&a.label, ""), row_need(&b.label, ""));
+    if na + nb + PAIR_GAP <= inner {
+        PairFit::Names(split(na, nb))
+    } else {
+        PairFit::Stacked
+    }
+}
+
+/// Whether tiles fit their names in `inner` points, one beside another.
+fn tiles_fit(tiles: &[Choice], inner: f32) -> bool {
+    let n = tiles.len().max(1) as f32;
+    let tile = (inner - 4. - PAIR_GAP * (n - 1.)) / n;
+    tiles
+        .iter()
+        .all(|c| measure(&c.label, bar::MENU_SHORTCUT_SIZE) + 8. <= tile)
+}
+
+/// The menu's width: wide enough for its longest row, its paired rows'
+/// names and its tiles, within [`MIN_WIDTH`] and [`MAX_WIDTH`].
+pub(super) fn width(entries: &[MenuEntry]) -> f32 {
+    let need = entries
+        .iter()
+        .map(|entry| match entry {
+            MenuEntry::Item { id, label, .. } => row_need(label, &id.shortcut()),
+            MenuEntry::Check { label, .. } => row_need(label, "✓"),
+            MenuEntry::Submenu { label, .. } => row_need(label, "›"),
+            MenuEntry::Pair(a, b) => {
+                row_need(&a.label, "") + row_need(&b.label, "") + PAIR_GAP
+            }
+            MenuEntry::Tiles(tiles) => {
+                let widest = tiles
+                    .iter()
+                    .map(|c| measure(&c.label, bar::MENU_SHORTCUT_SIZE))
+                    .fold(0., f32::max);
+                (widest + 8.) * tiles.len() as f32
+                    + PAIR_GAP * (tiles.len().saturating_sub(1)) as f32
+                    + 4.
+            }
+            MenuEntry::Colors { .. } => {
+                SWATCH_CELL * (super::window::markup_ui::palette::NOTES.len() + 1) as f32 + 12.
+            }
+            MenuEntry::Divider => 0.,
+        })
+        .fold(0., f32::max);
+    (need + 2. * INSET).clamp(MIN_WIDTH, MAX_WIDTH)
+}
+
+/// A 15-point row icon, the Assistant's drawn as the bars draw it.
+fn row_icon<'a>(icon: Icon) -> Element<'a, Message> {
+    let glyph: Element<'a, Message> = if icon == Icon::SmartToy {
+        bar::sf_symbol(
+            doc::ASSISTANT_SYMBOL,
+            icon,
+            13.,
+            15,
+            false,
+            bar::SymbolTint::Ink,
+        )
+    } else {
+        crate::ui::icon(icon, 15.).into()
+    };
+    container(glyph).width(15).center_x(15).into()
+}
+
+fn row_button<'a>(
+    icon: Icon,
+    label: String,
+    trailing: Element<'a, Message>,
+    message: Option<Message>,
+) -> Element<'a, Message> {
+    button(
+        row![
+            row_icon(icon),
+            text(label).size(12).wrapping(text::Wrapping::None),
+            space().width(Fill),
+            trailing,
+        ]
+        .spacing(7)
+        .height(Fill)
+        .align_y(Center),
+    )
+    .height(26)
+    .width(Fill)
+    .padding([0, 7])
+    .on_press_maybe(message)
+    .style(|t, status| bar::menu_row_style(t, status, false))
+    .into()
+}
+
+fn hint<'a>(shortcut: String, enabled: bool) -> Element<'a, Message> {
+    text(shortcut)
+        .size(bar::MENU_SHORTCUT_SIZE)
+        .wrapping(text::Wrapping::None)
+        .style(move |t| text::Style {
+            color: Some(doc::row_hint(t, enabled)),
+        })
+        .into()
+}
+
+fn item<'a>(id: MenuPick, label: &str, enabled: bool, shortcut: bool) -> Element<'a, Message> {
+    let keys = if shortcut { id.shortcut() } else { String::new() };
+    row_button(
+        id.icon(),
+        label.to_owned(),
+        hint(keys, enabled),
+        enabled.then_some(Message::ContextPick(id)),
+    )
+}
+
+fn pair<'a>(a: &Choice, b: &Choice, inner: f32) -> Element<'a, Message> {
+    match pair_fit(a, b, inner) {
+        PairFit::Stacked => column![
+            item(a.id, &a.label, a.enabled, true),
+            item(b.id, &b.label, b.enabled, true),
+        ]
+        .into(),
+        PairFit::Shortcuts(first) | PairFit::Names(first) => {
+            let shortcuts = matches!(pair_fit(a, b, inner), PairFit::Shortcuts(_));
+            row![
+                container(item(a.id, &a.label, a.enabled, shortcuts)).width(first),
+                item(b.id, &b.label, b.enabled, shortcuts),
+            ]
+            .spacing(PAIR_GAP)
+            .into()
+        }
+    }
+}
+
+fn tiles<'a>(choices: &[Choice], inner: f32) -> Element<'a, Message> {
+    if !tiles_fit(choices, inner) {
+        return column(choices.iter().map(|c| item(c.id, &c.label, c.enabled, true))).into();
+    }
+    let strip = row(choices.iter().map(|c| {
+        let enabled = c.enabled;
+        button(
+            column![
+                row_icon(c.id.icon()),
+                text(c.label.clone())
+                    .size(bar::MENU_SHORTCUT_SIZE)
+                    .wrapping(text::Wrapping::None),
+            ]
+            .spacing(3)
+            .align_x(Center),
+        )
+        .width(Fill)
+        .height(TILE_HEIGHT)
+        .padding([6, 2])
+        .on_press_maybe(enabled.then_some(Message::ContextPick(c.id)))
+        .style(|t, status| bar::menu_row_style(t, status, false))
+        .into()
+    }))
+    .spacing(PAIR_GAP);
+    container(strip)
+        .padding(2)
+        .style(|t| {
+            iced::widget::container::Style::default()
+                .background(bar::field(t))
+                .border(iced::border::rounded(9))
+        })
+        .into()
+}
+
+fn colors<'a>(
+    current: Option<usize>,
+    swatch: &dyn Fn(usize) -> prev_pdf::annotation::Rgb,
+) -> Element<'a, Message> {
+    use super::window::markup_ui::palette;
+    let mut swatches = row![].spacing(2).align_y(Center);
+    for (index, &(_, name)) in palette::NOTES.iter().enumerate() {
+        swatches = swatches.push(palette::dot(
+            swatch(index),
+            current == Some(index),
+            SWATCH,
+            SWATCH_CELL,
+            1.5,
+            Message::ContextPick(MenuPick::SetNoteColor(index)),
+            name.to_owned(),
+        ));
+    }
+    let custom = button(container(crate::ui::icon(Icon::Add, 15.)).center(SWATCH_CELL))
+        .width(SWATCH_CELL)
+        .height(SWATCH_CELL)
+        .padding(0)
+        .on_press(Message::ContextPick(MenuPick::CustomNoteColor))
+        .style(|t, status| bar::choice_style(t, status, false));
+    let custom = bar::hover(custom, crate::fl!("color-picker-custom"));
+    column![
+        doc::menu_label(crate::fl!("notes-change-color")),
+        container(swatches.push(custom)).padding([1, 3]),
+    ]
+    .spacing(3)
+    .padding(iced::Padding::default().left(5).top(3).bottom(2))
+    .into()
+}
+
+fn check<'a>(id: MenuPick, label: &str, checked: bool) -> Element<'a, Message> {
+    let mark: Element<'a, Message> = if checked {
+        crate::ui::icon(Icon::Check, 15.)
+            .style(|t| text::Style {
+                color: Some(bar::accent(t)),
+            })
+            .into()
+    } else {
+        space().width(15).into()
+    };
+    row_button(id.icon(), label.to_owned(), mark, Some(Message::ContextPick(id)))
+}
+
+fn entry<'a>(
+    index: usize,
+    entry: &MenuEntry,
+    inner: f32,
+    swatch: &dyn Fn(usize) -> prev_pdf::annotation::Rgb,
+) -> Element<'a, Message> {
+    match entry {
+        MenuEntry::Item { id, label, enabled } => item(*id, label, *enabled, true),
+        MenuEntry::Check { id, label, checked } => check(*id, label, *checked),
+        MenuEntry::Submenu { label, .. } => row_button(
+            Icon::FolderOpen,
+            label.clone(),
+            crate::ui::icon(Icon::ChevronRight, 15.)
+                .style(|t| text::Style {
+                    color: Some(doc::menu_hint(t)),
+                })
+                .into(),
+            Some(Message::ContextDrill(Some(index))),
+        ),
+        MenuEntry::Pair(a, b) => pair(a, b, inner),
+        MenuEntry::Tiles(choices) => tiles(choices, inner),
+        MenuEntry::Colors { current } => colors(*current, swatch),
+        MenuEntry::Divider => doc::divider(),
+    }
+}
+
+/// The menu for `entries`, or for the submenu at `drill` with a row back
+/// to the rest. `swatch` gives each note color as the user has set it.
+pub(super) fn view<'a>(
+    entries: &[MenuEntry],
+    drill: Option<usize>,
+    swatch: &dyn Fn(usize) -> prev_pdf::annotation::Rgb,
+) -> Element<'a, Message> {
+    let width = width(entries);
+    let inner = width - 2. * INSET;
+    let mut rows = column![];
+    match drill.and_then(|index| entries.get(index)) {
+        Some(MenuEntry::Submenu { label, items }) => {
+            rows = rows
+                .push(row_button(
+                    Icon::ChevronLeft,
+                    label.clone(),
+                    space().into(),
+                    Some(Message::ContextDrill(None)),
+                ))
+                .push(doc::divider());
+            for (index, sub) in items.iter().enumerate() {
+                rows = rows.push(entry(index, sub, inner, swatch));
+            }
+        }
+        _ => {
+            for (index, top) in entries.iter().enumerate() {
+                rows = rows.push(entry(index, top, inner, swatch));
+            }
+        }
+    }
+    doc::menu_padded(rows, width, INSET)
+}
+
 /// A transparent layer receives Control-click even over a primary button
-/// or text field. Right and trackpad secondary clicks use iced's right press.
+/// or text field, and a right or trackpad secondary click, and opens the
+/// menu for `target` where the pointer is.
 pub(super) fn area<'a>(
     content: iced::Element<'a, super::window::Message>,
     modifiers: iced::keyboard::Modifiers,
-    message: super::window::Message,
+    target: super::window::ContextTarget,
 ) -> iced::Element<'a, super::window::Message> {
-    use super::window::Message;
-    use iced::widget::{canvas, mouse_area, stack};
+    use super::window::{ContextTarget, Message};
+    use iced::widget::{canvas, stack};
     use iced::{Event, Fill, keyboard, mouse};
 
     struct ControlClick {
         initial: keyboard::Modifiers,
-        message: Message,
+        target: ContextTarget,
     }
     impl canvas::Program<Message> for ControlClick {
         type State = Option<keyboard::Modifiers>;
@@ -788,12 +1214,14 @@ pub(super) fn area<'a>(
             if let Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) = event {
                 *state = Some(*modifiers);
             }
-            (matches!(
-                event,
-                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
-            ) && secondary(mouse::Button::Left, state.unwrap_or(self.initial))
-                && cursor.is_over(bounds))
-            .then(|| canvas::Action::publish(self.message.clone()).and_capture())
+            let Event::Mouse(mouse::Event::ButtonPressed(button)) = event else {
+                return None;
+            };
+            let at = cursor.position_over(bounds)?;
+            secondary(*button, state.unwrap_or(self.initial)).then(|| {
+                canvas::Action::publish(Message::SidebarContext(self.target.clone(), at))
+                    .and_capture()
+            })
         }
 
         fn draw(
@@ -809,11 +1237,11 @@ pub(super) fn area<'a>(
     }
     let control = canvas(ControlClick {
         initial: modifiers,
-        message: message.clone(),
+        target,
     })
     .width(Fill)
     .height(Fill);
-    stack![content, mouse_area(control).on_right_press(message)].into()
+    stack![content, control].into()
 }
 
 #[cfg(test)]
@@ -822,111 +1250,135 @@ mod tests {
     use super::Entry::*;
     use super::*;
 
-    #[test]
-    fn page_menu_follows_selection_link_zoom_and_history() {
-        use SelectedText::*;
-        let navigation = [
-            Item(ZoomIn, true),
-            Item(ZoomOut, true),
-            Item(ActualSize, true),
-            Item(ZoomFit, true),
-            Item(Back, false),
-            Item(Forward, false),
-        ];
-        for (text, link, copy_link, area, mut expected) in [
-            (Empty, false, false, false, vec![]),
-            (
-                UnloadedPages,
-                false,
-                false,
-                false,
-                vec![Item(Copy, true), Divider],
-            ),
-            (
-                Ready,
-                false,
-                false,
-                false,
-                vec![
-                    Item(Copy, true),
-                    Item(LookUp, true),
-                    Item(SearchWeb, true),
-                    Item(Highlight, true),
-                    Item(Underline, true),
-                    Item(Strikethrough, true),
-                    Divider,
-                ],
-            ),
-            (
-                Empty,
-                true,
-                false,
-                false,
-                vec![Item(OpenLink, true), Divider],
-            ),
-            (
-                Empty,
-                true,
-                true,
-                false,
-                vec![Item(OpenLink, true), Item(CopyLink, true), Divider],
-            ),
-            (
-                Empty,
-                false,
-                false,
-                true,
-                vec![Item(CopyArea, true), Item(CropSelection, true), Divider],
-            ),
-            (
-                Ready,
-                true,
-                false,
-                false,
-                vec![
-                    Item(Copy, true),
-                    Item(LookUp, true),
-                    Item(SearchWeb, true),
-                    Item(Highlight, true),
-                    Item(Underline, true),
-                    Item(Strikethrough, true),
-                    Item(OpenLink, true),
-                    Divider,
-                ],
-            ),
-        ] {
-            expected.extend(navigation);
-            assert_eq!(
-                entries(text, link, copy_link, area, 1.0, false, false),
-                expected
-            );
-        }
-        assert_eq!(
-            entries(Empty, false, false, false, MIN_ZOOM, true, false),
-            [
-                Item(ZoomIn, true),
-                Item(ZoomOut, false),
-                Item(ActualSize, true),
-                Item(ZoomFit, true),
-                Item(Back, true),
-                Item(Forward, false)
-            ]
-        );
-        assert_eq!(
-            entries(Empty, false, false, false, MAX_ZOOM, false, true),
-            [
-                Item(ZoomIn, false),
-                Item(ZoomOut, true),
-                Item(ActualSize, true),
-                Item(ZoomFit, true),
-                Item(Back, false),
-                Item(Forward, true)
-            ]
-        );
+    fn nav(zoom_out: bool, zoom_in: bool, back: bool, forward: bool) -> [Entry; 3] {
+        [
+            Pair((ZoomOut, zoom_out), (ZoomIn, zoom_in)),
+            Pair((ActualSize, true), (ZoomFit, true)),
+            Pair((Back, back), (Forward, forward)),
+        ]
     }
 
     #[test]
-    fn ask_menu_labels_reach_native_page_selection_word_and_image_entries() {
+    fn page_menu_follows_selection_link_zoom_and_history() {
+        use SelectedText::*;
+        let selection = || vec![Item(Copy, true), Item(LookUp, true), Item(SearchWeb, true), Divider, Markup];
+        for (text, link, copy_link, area, expected) in [
+            (Empty, false, false, false, nav(true, true, false, false).to_vec()),
+            (UnloadedPages, false, false, false, vec![Item(Copy, true)]),
+            (Ready, false, false, false, selection()),
+            (
+                Empty,
+                true,
+                false,
+                false,
+                [vec![Item(OpenLink, true), Divider], nav(true, true, false, false).to_vec()].concat(),
+            ),
+            (
+                Empty,
+                true,
+                true,
+                false,
+                [
+                    vec![Item(OpenLink, true), Item(CopyLink, true), Divider],
+                    nav(true, true, false, false).to_vec(),
+                ]
+                .concat(),
+            ),
+            (Empty, false, false, true, vec![Item(CopyArea, true), Item(CropSelection, true)]),
+            (
+                Ready,
+                true,
+                false,
+                false,
+                [selection(), vec![Divider, Item(OpenLink, true)]].concat(),
+            ),
+        ] {
+            assert_eq!(entries(text, link, copy_link, area, 1.0, false, false), expected);
+        }
+        assert_eq!(
+            entries(Empty, false, false, false, MIN_ZOOM, true, false),
+            nav(false, true, true, false)
+        );
+        assert_eq!(
+            entries(Empty, false, false, false, MAX_ZOOM, false, true),
+            nav(true, false, false, true)
+        );
+    }
+
+    /// Wish #281: a selection's menu is only what acts on the selection.
+    #[test]
+    fn a_selection_menu_leaves_the_page_commands_for_the_page() {
+        let actions = PageMenuActions {
+            ask: Some("Ask Gemini…".into()),
+            image: None,
+            paste: true,
+            bookmarked: false,
+            image_mode: false,
+            ocr_active: false,
+            has_native_text: false,
+            share: true,
+            print: true,
+        };
+        let mut raw = entries(SelectedText::Ready, false, false, false, 1., true, true);
+        actions.insert(&mut raw);
+        let menu = context_items(raw, "phrons, and both kidneys combined filter", &actions);
+        let picks: Vec<_> = menu.iter().flat_map(MenuEntry::picks).collect();
+        for page_only in [
+            ZoomIn, ZoomOut, ActualSize, ZoomFit, Back, Forward, RotateLeft, RotateRight, Print,
+            Share, AddNote, AddText, Paste, Bookmark, RecognizeText,
+        ] {
+            assert!(!picks.contains(&MenuPick::Page(page_only)), "{page_only:?} on a selection");
+        }
+        for wanted in [Copy, LookUp, SearchWeb, Highlight, Underline, Strikethrough, Ask] {
+            assert!(picks.contains(&MenuPick::Page(wanted)), "{wanted:?} missing");
+        }
+        // Copy, Look Up, Search, the markup strip and Ask: five rows.
+        assert_eq!(rows(&menu), 5, "{menu:#?}");
+        assert!(matches!(menu.last(), Some(MenuEntry::Item { id: MenuPick::Page(Ask), label, .. }) if label == "Ask Gemini…"));
+    }
+
+    /// The rows a menu draws: a pair or a strip is one row.
+    fn rows(menu: &[MenuEntry]) -> usize {
+        menu.iter().filter(|e| !matches!(e, MenuEntry::Divider)).count()
+    }
+
+    /// Wish #281: the page's own menu keeps every command in a dozen rows
+    /// or fewer, short related commands paired.
+    #[test]
+    fn the_page_menu_is_short_and_keeps_every_command() {
+        for ocr in [false, true] {
+            let actions = PageMenuActions {
+                ask: None,
+                image: None,
+                paste: true,
+                bookmarked: false,
+                image_mode: false,
+                ocr_active: ocr,
+                has_native_text: ocr,
+                share: true,
+                print: true,
+            };
+            let mut raw = entries(SelectedText::Empty, true, true, false, 1., true, true);
+            actions.insert(&mut raw);
+            let menu = context_items(raw, "", &actions);
+            let picks: Vec<_> = menu.iter().flat_map(MenuEntry::picks).collect();
+            let mut every = vec![
+                OpenLink, CopyLink, AddNote, AddText, Paste, RotateLeft, RotateRight, Bookmark,
+                ZoomIn, ZoomOut, ActualSize, ZoomFit, Back, Forward, Share, Print,
+            ];
+            every.extend(if ocr { vec![UseNativeText, RerecognizeText] } else { vec![RecognizeText] });
+            for command in every {
+                assert!(picks.contains(&MenuPick::Page(command)), "{command:?} missing (OCR {ocr})");
+            }
+            assert!(rows(&menu) <= if ocr { 12 } else { 11 }, "{} rows: {menu:#?}", rows(&menu));
+            assert!(!matches!(menu.first(), Some(MenuEntry::Divider)));
+            assert!(!matches!(menu.last(), Some(MenuEntry::Divider)));
+            assert!(!menu.windows(2).any(|w| matches!(w, [MenuEntry::Divider, MenuEntry::Divider])));
+        }
+    }
+
+    #[test]
+    fn ask_menu_labels_reach_page_selection_word_and_image_entries() {
         let menu = PageMenuActions {
             ask: Some("Ask Study Buddy…".into()),
             image: Some(ImageMenu {
@@ -974,6 +1426,8 @@ mod tests {
                     "Ask Study Buddy…"
                 ]
             );
+            assert!(!matches!(items.first(), Some(MenuEntry::Divider)));
+            assert!(!items.windows(2).any(|w| matches!(w, [MenuEntry::Divider, MenuEntry::Divider])));
         }
     }
 
@@ -996,8 +1450,8 @@ mod tests {
     }
 
     #[test]
-    fn cove_05_pkg_b_default_page_menu_groups_actions_with_live_availability() {
-        let mut menu = entries(SelectedText::Ready, true, true, false, 1., true, false);
+    fn the_page_menu_groups_actions_with_live_availability() {
+        let mut menu = entries(SelectedText::Empty, true, true, false, 1., true, false);
         PageMenuActions {
             ask: None,
             image: None,
@@ -1013,36 +1467,72 @@ mod tests {
         assert_eq!(
             menu,
             [
-                Item(Copy, true),
-                Item(LookUp, true),
-                Item(SearchWeb, true),
-                Item(Highlight, true),
-                Item(Underline, true),
-                Item(Strikethrough, true),
                 Item(OpenLink, true),
                 Item(CopyLink, true),
                 Divider,
-                Item(AddNote, true),
-                Item(AddText, true),
+                Pair((AddNote, true), (AddText, true)),
                 Item(Paste, false),
                 Divider,
+                Pair((RotateLeft, true), (RotateRight, true)),
                 Item(RemoveBookmark, true),
-                Item(RotateLeft, true),
-                Item(RotateRight, true),
-                Divider,
                 Item(RecognizeText, true),
                 Divider,
-                Item(ZoomIn, true),
-                Item(ZoomOut, true),
-                Item(ActualSize, true),
-                Item(ZoomFit, true),
-                Item(Back, true),
-                Item(Forward, false),
+                Pair((ZoomOut, true), (ZoomIn, true)),
+                Pair((ActualSize, true), (ZoomFit, true)),
+                Pair((Back, true), (Forward, false)),
                 Divider,
-                Item(Share, false),
-                Item(Print, false),
+                Pair((Share, false), (Print, false)),
             ]
         );
+        // A PDF shown as a picture keeps the view and sending it on.
+        let mut picture = entries(SelectedText::Empty, false, false, false, 1., false, false);
+        PageMenuActions {
+            ask: None,
+            image: None,
+            paste: true,
+            bookmarked: false,
+            image_mode: true,
+            ocr_active: false,
+            has_native_text: false,
+            share: true,
+            print: true,
+        }
+        .insert(&mut picture);
+        assert_eq!(
+            picture,
+            [nav(true, true, false, false).to_vec(), vec![Divider, Pair((Share, true), (Print, true))]].concat()
+        );
+    }
+
+    /// Rows show the same live shortcut the menu bar and ⋯ show.
+    #[test]
+    fn rows_show_their_live_shortcuts_and_icons() {
+        for (command, action) in [
+            (Copy, Action::Copy),
+            (Paste, Action::Paste),
+            (Bookmark, Action::ToggleBookmark),
+            (RotateLeft, Action::RotateLeft),
+            (ZoomIn, Action::ZoomIn),
+            (Back, Action::Back),
+            (Print, Action::Print),
+        ] {
+            assert_eq!(command.shortcut(), shortcuts::label(action), "{command:?}");
+        }
+        assert_eq!(LookUp.shortcut().as_deref(), Some("⌃⌘D"));
+        assert_eq!(Highlight.shortcut(), None);
+        assert_eq!(MenuPick::CustomizeToolbar.shortcut(), shortcuts::label(Action::CustomizeToolbar).unwrap_or_default());
+        assert_eq!(Ask.icon(), Icon::SmartToy);
+        assert_eq!(LookUp.icon(), Icon::AutoStories);
+        assert_eq!(SearchWeb.icon(), Icon::Language);
+    }
+
+    #[test]
+    fn menus_take_their_width_from_their_rows_within_limits() {
+        let short = toolbar_entries();
+        assert!((MIN_WIDTH..=MAX_WIDTH).contains(&width(&short)));
+        let long = [MenuEntry::item(MenuPick::GoToNote, "x".repeat(400))];
+        assert_eq!(width(&long), MAX_WIDTH);
+        assert_eq!(width(&[]), MIN_WIDTH);
     }
 
     #[test]
@@ -1118,8 +1608,8 @@ mod tests {
                     );
                 }
                 assert_eq!(entries.contains(&Item(OpenLink, true)), link, "{editor}");
-                assert!(entries.contains(&Item(ZoomIn, true)), "{editor}");
-                assert!(entries.contains(&Item(Back, false)), "{editor}");
+                assert!(entries.contains(&Pair((ZoomOut, true), (ZoomIn, true))), "{editor}");
+                assert!(entries.contains(&Pair((Back, false), (Forward, false))), "{editor}");
             }
         }
     }
@@ -1172,9 +1662,7 @@ mod tests {
                 Item(LookUp, true),
                 Item(SearchWeb, true),
                 Divider,
-                Item(Highlight, true),
-                Item(Underline, true),
-                Item(Strikethrough, true),
+                Markup,
             ]
         );
         let (_, link_items) = word_entries(&viewer, true, true);
@@ -1185,9 +1673,7 @@ mod tests {
                 Item(LookUp, true),
                 Item(SearchWeb, true),
                 Divider,
-                Item(Highlight, true),
-                Item(Underline, true),
-                Item(Strikethrough, true),
+                Markup,
                 Divider,
                 Item(OpenLink, true),
                 Item(CopyLink, true),

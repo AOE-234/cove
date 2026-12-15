@@ -36,7 +36,7 @@ mod macos {
         assert_eq!(names, expected, "{}", menu.text());
     }
 
-    #[allow(unsafe_code)]
+    #[expect(unsafe_code, reason = "Inspect native AppKit shortcut equivalents on the main thread")]
     fn equivalent(group: &Submenu, title: &str) -> (String, objc2_app_kit::NSEventModifierFlags) {
         use muda::ContextMenu;
         use objc2_app_kit::NSMenu;
@@ -186,8 +186,23 @@ mod macos {
                     );
                     children(
                         &group(layout.items(), "Page Margins"),
-                        &["Edge to Edge", "Small", "Wide"],
+                        &["Edge to Edge", "Small", "Wide", "Extra Wide"],
                     );
+                    let margins = group(layout.items(), "Page Margins");
+                    for (choice, label) in [
+                        (WidthMargins::Edge, "Edge to Edge"),
+                        (WidthMargins::Wide, "Wide"),
+                        (WidthMargins::ExtraWide, "Extra Wide"),
+                        (WidthMargins::Small, "Small"),
+                    ] {
+                        sync_menu_state(MenuState { margins: Some(choice), ..pdf });
+                        for item in margins.items() {
+                            let check = item.as_check_menuitem_unchecked();
+                            let selected = check.text() == label;
+                            assert_eq!(check.is_enabled(), !selected);
+                            assert_eq!(check.is_checked(), selected);
+                        }
+                    }
                     children(
                         &group(tools.items(), "Page Tools"),
                         &[

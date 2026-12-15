@@ -89,7 +89,6 @@ impl PdfWindow {
 
     pub fn resume_context(
         &mut self,
-        surface: usize,
         click: ContextPage,
         destination: crate::ask::Destination,
     ) -> Task<Message> {
@@ -129,7 +128,7 @@ impl PdfWindow {
             Task::none()
         };
         let text = if click.text.is_some() && !viewer.texts.contains_key(&page) {
-            viewer.update(PdfMessage::TextReady(page, display, click.text))
+            viewer.update(PdfMessage::TextReady(page, display, click.text, None))
         } else {
             Task::none()
         };
@@ -137,9 +136,9 @@ impl PdfWindow {
         // once, even when a malformed text layer only allows a figure menu.
         let hit = (page, click.point);
         let context = if click.split {
-            self.ready_split_context(surface, click.at, hit, destination)
+            self.ready_split_context(click.at, hit, destination)
         } else {
-            self.ready_context_menu(surface, click.at, hit, destination)
+            self.ready_context_menu(click.at, hit, destination)
         };
         Task::batch([
             context,
@@ -183,7 +182,6 @@ impl PdfWindow {
 
     pub fn split_image_context(
         &mut self,
-        surface: usize,
         x: f32,
         y: f32,
         destination: crate::ask::Destination,
@@ -205,35 +203,28 @@ impl PdfWindow {
         if let Some(load) = self.request_context_page(viewer, page, (x, y), point, true) {
             return load;
         }
-        self.ready_split_context(surface, (x, y), (page, point), destination)
+        self.ready_split_context((x, y), (page, point), destination)
     }
 
     fn ready_split_context(
         &mut self,
-        surface: usize,
         (x, y): (f32, f32),
         (page, point): (usize, Point),
         destination: crate::ask::Destination,
     ) -> Task<Message> {
-        use crate::pdf::context_macos::Command;
+        self.close_context_menu();
         let viewer = self.split_viewer.as_deref_mut().unwrap();
         ask::Capture::resolve_word(viewer, x, y);
-        let capture =
-            ask::Capture::new(viewer, page, point, true, destination).map(|c| c.bind_primary(self));
+        let capture = ask::Capture::new(viewer, page, point, true, destination)
+            .map(|c| Box::new(c.bind_primary(self)));
         let viewer = self.split_viewer.as_deref().unwrap();
         let image = capture
-            .as_ref()
+            .as_deref()
             .and_then(ask::Capture::figure)
             .map(|id| Self::menu_for_image(viewer, page, id))
             .or_else(|| Self::image_menu(viewer, page, point));
-        let label = capture.as_ref().map(|c| c.destination.label());
-        match ImageMenu::choose_split(image.map(|(_, menu)| menu), surface, label) {
-            Some(Command::Ask) => capture.map_or_else(Task::none, |c| c.prepare(self)),
-            Some(Command::Image(action)) => image.map_or_else(Task::none, |(id, _)| {
-                self.image_action(page, id, action, true)
-            }),
-            _ => Task::none(),
-        }
+        self.open_split_menu((x, y), page, capture, image);
+        Task::none()
     }
 
     pub(super) fn image_action(

@@ -271,7 +271,7 @@ fn main() -> iced::Result {
 /// Writes `--help` and `--version` output to the terminal prev was started
 /// from: an app without a console window has nowhere else to print.
 #[cfg(windows)]
-#[allow(unsafe_code)]
+#[allow(unsafe_code, reason = "Attach to the parent Windows console for command-line output")]
 fn attach_console() {
     use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
     // SAFETY: takes no pointers; fails harmlessly when there is no parent

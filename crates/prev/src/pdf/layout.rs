@@ -37,6 +37,7 @@ pub(super) enum Placement {
     Reading,
     Edge,
     Wide,
+    ExtraWide,
     Centered,
 }
 
@@ -47,20 +48,25 @@ impl Placement {
             WidthMargins::Small => Self::Reading,
             WidthMargins::Edge => Self::Edge,
             WidthMargins::Wide => Self::Wide,
+            WidthMargins::ExtraWide => Self::ExtraWide,
         }
     }
 
-    fn side_margin(self) -> f32 {
+    fn side_margin(self, viewport_width: f32) -> f32 {
+        // In a narrow pane, keep at least 70% of the space before the
+        // scroll bar for the paper. Fit, centring and pan limits must agree.
+        let available = (viewport_width - self.bar_reserve()).max(0.);
         match self {
             Self::Edge => 0.0,
-            Self::Wide => 20.0,
+            Self::Wide => 48.0_f32.min(available * 0.10),
+            Self::ExtraWide => 96.0_f32.min(available * 0.15),
             Self::Reading | Self::Centered => SIDE_MARGIN,
         }
     }
 
     pub(super) fn top_margin(self) -> f32 {
         match self {
-            Self::Reading | Self::Edge | Self::Wide => TOP_MARGIN,
+            Self::Reading | Self::Edge | Self::Wide | Self::ExtraWide => TOP_MARGIN,
             Self::Centered => MARGIN,
         }
     }
@@ -68,7 +74,7 @@ impl Placement {
     /// The width at the right that pages leave to the scroll bar's track.
     pub(super) fn bar_reserve(self) -> f32 {
         match self {
-            Self::Reading | Self::Wide => BAR_RESERVE,
+            Self::Reading | Self::Wide | Self::ExtraWide => BAR_RESERVE,
             Self::Edge | Self::Centered => 0.0,
         }
     }
@@ -77,7 +83,7 @@ impl Placement {
     /// scroll sideways: the view less the side margins and the scroll
     /// bar's track.
     pub(super) fn reading_width(self, viewport_width: f32) -> f32 {
-        viewport_width - 2.0 * self.side_margin() - self.bar_reserve()
+        (viewport_width - 2.0 * self.side_margin(viewport_width) - self.bar_reserve()).max(1.0)
     }
 }
 
@@ -314,7 +320,9 @@ pub(super) fn zoom_for(
                 width_zoom
             } else {
                 let spare = match placement {
-                    Placement::Reading | Placement::Edge | Placement::Wide => TOP_MARGIN + MARGIN + FIT_SLACK,
+                    Placement::Reading | Placement::Edge | Placement::Wide | Placement::ExtraWide => {
+                        TOP_MARGIN + MARGIN + FIT_SLACK
+                    }
                     Placement::Centered => 2.0 * MARGIN,
                 };
                 let height_zoom =
@@ -473,7 +481,7 @@ pub(super) fn layout_for(
         rows: layout_rows,
         reading_width: placement.reading_width(viewport.width),
         bar_reserve: placement.bar_reserve(),
-        side_margin: placement.side_margin(),
+        side_margin: placement.side_margin(viewport.width),
         column: f32::NAN,
         mixed: false,
         widest: 0.0,
@@ -952,6 +960,33 @@ mod tests {
             1056.0 + 2.0 * SIDE_MARGIN + BAR_RESERVE,
             "widest page plus margins and the scroll bar's track"
         );
+    }
+
+    #[test]
+    fn fit_width_reserves_room_for_paper_even_in_a_narrow_split() {
+        for (placement, normal, narrow) in [
+            (Placement::Edge, 0., 0.),
+            (Placement::Reading, 4., 4.),
+            (Placement::Wide, 48., 20.),
+            (Placement::ExtraWide, 96., 30.),
+        ] {
+            for (width, margin) in [(1000., normal), (208., narrow)] {
+                let viewport = Size::new(width, 720.);
+                let mode = ViewMode::Continuous;
+                let zoom = zoom_for(placement, Fit::Width, mode, &[LETTER], 0, None, viewport);
+                let layout = layout_for(placement, mode, &[LETTER], 0, zoom, viewport);
+                let page = layout.page_area(0).unwrap();
+                let slack = if margin == 0. { 0. } else { 0.25 };
+                let right = width - page.right() - placement.bar_reserve();
+                assert!((page.x - margin - slack).abs() < 0.01);
+                assert!((right - page.x).abs() < 0.01);
+                assert!((layout.content.width - width).abs() < 0.01);
+                assert!(page.width >= 139.);
+            }
+            for width in [0., 1., 8., 16., 64., 128.] {
+                assert!(placement.reading_width(width) > 0.);
+            }
+        }
     }
 
     #[test]

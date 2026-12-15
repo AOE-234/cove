@@ -89,7 +89,7 @@ fn memory_mb() -> (f64, f64) {
 /// The same figures from the Mac's own calls: `getrusage` for CPU time and
 /// the peak, and the task's basic information for what is resident now.
 #[cfg(target_os = "macos")]
-#[allow(unsafe_code)]
+#[expect(unsafe_code, reason = "Sample native macOS performance counters in the benchmark")]
 mod mac {
     use std::ffi::c_int;
 

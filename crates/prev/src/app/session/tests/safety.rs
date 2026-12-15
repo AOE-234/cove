@@ -36,7 +36,7 @@ fn sample(path: &Path) -> View {
 }
 
 fn sleeping(name: &str) -> (tempfile::TempDir, Driver, PathBuf, window::Id, DocId) {
-    let root = tempfile::tempdir().unwrap();
+    let root = crate::app::test_folder();
     let path = root.path().canonicalize().unwrap().join(name);
     let front = path.with_file_name(if name.ends_with(".pdf") {
         "front.pdf"
@@ -231,7 +231,7 @@ fn closing_before_verification_does_not_resurrect_a_tab_or_lose_its_saved_refere
 }
 
 fn reduced_group(asleep: bool) -> (tempfile::TempDir, Driver, PathBuf, PathBuf, PathBuf) {
-    let root = tempfile::tempdir().unwrap();
+    let root = crate::app::test_folder();
     let first = root.path().canonicalize().unwrap().join("one.svg");
     let second = first.with_file_name("two.svg");
     let files = [&first, &second]
@@ -370,8 +370,8 @@ fn reduced_group_stays_restricted_after_reopen_closed_tab() {
 
 #[test]
 fn ordinary_single_photo_still_browses_its_folder_after_relaunch() {
-    let dir = tempfile::tempdir().unwrap();
-    let first = dir.path().canonicalize().unwrap().join("one.svg");
+    let dir = crate::app::test_folder();
+    let first = dir.path().join("one.svg");
     let second = first.with_file_name("two.svg");
     sample(&first);
     let mut d = Driver::new();
@@ -399,7 +399,7 @@ fn ordinary_single_photo_still_browses_its_folder_after_relaunch() {
 // Each saved window names just one explicit file. An unrelated failed
 // restore must not permanently turn a normal folder into a one-photo group.
 fn partial_session(rejected: &str, can_browse: bool) {
-    let root = tempfile::tempdir().unwrap();
+    let root = crate::app::test_folder();
     let base = root.path().canonicalize().unwrap();
     let first = base.join("one.svg");
     let next = base.join("two.svg");

@@ -444,7 +444,7 @@ fn a_moved_pdf_keeps_its_page_zoom_and_place() {
 /// once that window has opened.
 #[test]
 fn a_moved_markdown_page_is_scrolled_back_once_its_window_knows_its_title_bar() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let root = std::fs::canonicalize(dir.path()).unwrap();
     let notes = root.join("Lab notes.md");
     let more = root.join("More notes.md");

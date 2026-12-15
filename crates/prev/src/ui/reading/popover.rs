@@ -8,6 +8,7 @@ use iced::advanced::{Clipboard, Shell};
 use iced::keyboard::{self, Key, key::Named};
 use iced::mouse::{self, Cursor};
 use iced::{Element, Event, Length, Point, Rectangle, Size, Theme, Vector};
+use scramble_ui::fade::{self, Look, Presence};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -45,6 +46,149 @@ pub(crate) enum Placement {
 pub(crate) const MORE_WIDTH: f32 = 254.;
 pub(crate) const PAGE_TOOLS_WIDTH: f32 = 224.;
 const OVERLAP: f32 = 4.;
+
+/// How long a pointer that stops on its way to a submenu keeps it open over
+/// the rows it is crossing: a pause mid-diagonal keeps it, a rest on another
+/// row hands that row the hover. macOS menus wait about as long.
+const AIM_GRACE: std::time::Duration = std::time::Duration::from_millis(300);
+/// How far beyond a submenu's top and bottom corners a pointer still counts
+/// as heading for it, so a path to its first or last row is not cut short.
+const AIM_SPREAD: f32 = 24.;
+
+/// Where a pointer heading for an open submenu has been: the "menu aim" of
+/// macOS menus. While the pointer moves from the row that opened the submenu
+/// toward it, the rows it crosses on the way neither take the hover nor
+/// close the submenu. Moving any other way, or stopping for `AIM_GRACE`,
+/// ends it. Hover only: a click or a scroll still reaches the row beneath.
+#[derive(Debug, Clone, Copy, Default)]
+struct Aim {
+    /// The pointer's last few places, oldest first. Single samples at 120 Hz
+    /// are a point or two apart and point every which way, so the heading is
+    /// measured from the oldest.
+    trail: [Option<Point>; 3],
+    /// While the pointer heads for the submenu: when that ends should it stop.
+    until: Option<iced::time::Instant>,
+}
+
+impl Aim {
+    fn last(&self) -> Option<Point> {
+        self.trail.iter().rev().flatten().next().copied()
+    }
+
+    /// Whether the pointer, now at `to`, is on its way from `anchor` to
+    /// `submenu`, outside both.
+    fn heading(&self, to: Point, anchor: Rectangle, submenu: Rectangle) -> bool {
+        if self.last() == Some(to) {
+            return self.until.is_some();
+        }
+        if anchor.contains(to) || submenu.contains(to) {
+            return false;
+        }
+        let Some(edge) = near_edge(anchor, submenu) else {
+            return false;
+        };
+        self.trail
+            .iter()
+            .flatten()
+            .next()
+            .is_some_and(|&from| heads_for(from, to, edge))
+    }
+
+    /// Takes the pointer's move to `to` at `now`. Returns when the heading
+    /// lapses should the pointer stop, if it is heading for the submenu.
+    fn step(
+        &mut self,
+        to: Point,
+        anchor: Rectangle,
+        submenu: Rectangle,
+        now: iced::time::Instant,
+    ) -> Option<iced::time::Instant> {
+        if self.last() == Some(to) {
+            return self.until;
+        }
+        self.until = self.heading(to, anchor, submenu).then_some(now + AIM_GRACE);
+        self.trail = [self.trail[1], self.trail[2], Some(to)];
+        self.until
+    }
+}
+
+/// The edge of `submenu` facing `anchor`, as its x and the top and bottom a
+/// pointer may aim for; none when the two overlap, as on a narrow window.
+fn near_edge(anchor: Rectangle, submenu: Rectangle) -> Option<(f32, f32, f32)> {
+    let x = if submenu.x + submenu.width <= anchor.x + OVERLAP {
+        submenu.x + submenu.width
+    } else if submenu.x >= anchor.x + anchor.width - OVERLAP {
+        submenu.x
+    } else {
+        return None;
+    };
+    Some((
+        x,
+        submenu.y - AIM_SPREAD,
+        submenu.y + submenu.height + AIM_SPREAD,
+    ))
+}
+
+/// Whether `to` lies in the triangle between `from` and the near `edge`:
+/// closer to the edge than `from`, and between the lines from `from` to the
+/// edge's two ends.
+fn heads_for(from: Point, to: Point, (x, top, bottom): (f32, f32, f32)) -> bool {
+    let span = x - from.x;
+    if span.abs() < 1. {
+        return false;
+    }
+    let t = (to.x - from.x) / span;
+    if !(t > 0. && t <= 1.) {
+        return false;
+    }
+    let low = from.y + (top - from.y) * t;
+    let high = from.y + (bottom - from.y) * t;
+    (low..=high).contains(&to.y)
+}
+
+/// The menus beneath the ones being built, and where to hand the pointer
+/// back to the nearest of them (`Covered::handback`).
+#[derive(Clone, Default)]
+struct Beneath {
+    surfaces: Vec<Rectangle>,
+    handback: Option<Rc<Cell<Option<Point>>>>,
+}
+
+thread_local! {
+    /// Set only while `Covered::overlay` builds the menus opened from its
+    /// own, so that a flyout knows the menus it covers (see `Aim`).
+    static BENEATH: std::cell::RefCell<Beneath> = std::cell::RefCell::default();
+}
+
+/// A popover's fade, and for a submenu where the pointer heading for it has
+/// been.
+struct PopoverState {
+    presence: Presence,
+    aim: Cell<Aim>,
+}
+
+/// How near a right-click menu comes to the window's edges.
+const CONTEXT_MARGIN: f32 = 4.;
+
+/// A right-click menu's corner: at the click, opening down and to the right
+/// as macOS menus do, or up or to the left of the click where the window
+/// has no room, and kept inside the window's edges.
+pub(crate) fn context_corner(click: Point, size: Size, bounds: Size) -> Point {
+    let axis = |at: f32, extent: f32, room: f32| {
+        let low = CONTEXT_MARGIN.min((room - extent).max(0.) / 2.);
+        let high = (room - extent - low).max(low);
+        let start = if at + extent + low <= room || at - extent < low {
+            at
+        } else {
+            at - extent
+        };
+        start.clamp(low, high)
+    };
+    Point::new(
+        axis(click.x, size.width, bounds.width),
+        axis(click.y, size.height, bounds.height),
+    )
+}
 
 pub(crate) struct NamePopover<'a, M> {
     anchor: Element<'a, M>,
@@ -92,7 +236,14 @@ pub(crate) fn anchored_popover_escape<'a, M: Clone + 'a>(
 
 impl<'a, M: Clone + 'a> Widget<M, Theme, iced::Renderer> for NamePopover<'a, M> {
     fn tag(&self) -> tree::Tag {
-        tree::Tag::stateless()
+        tree::Tag::of::<PopoverState>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(PopoverState {
+            presence: Presence::new(self.content.is_some(), true, &Look::MENU),
+            aim: Cell::default(),
+        })
     }
 
     fn children(&self) -> Vec<Tree> {
@@ -104,6 +255,11 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, iced::Renderer> for NamePopover<'a, M> 
     }
 
     fn diff(&self, tree: &mut Tree) {
+        let state = tree.state.downcast_mut::<PopoverState>();
+        state.presence.set(self.content.is_some(), &Look::MENU);
+        if self.content.is_none() {
+            state.aim.take();
+        }
         match &self.content {
             Some(content) => tree.diff_children(&[&self.anchor, content]),
             None => tree.diff_children(&[&self.anchor]),
@@ -152,6 +308,10 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, iced::Renderer> for NamePopover<'a, M> 
         shell: &mut Shell<'_, M>,
         viewport: &Rectangle,
     ) {
+        tree.state
+            .downcast_mut::<PopoverState>()
+            .presence
+            .update(event, shell);
         self.anchor.as_widget_mut().update(
             &mut tree.children[0],
             event,
@@ -213,26 +373,31 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, iced::Renderer> for NamePopover<'a, M> 
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, M, Theme, iced::Renderer>> {
+        let PopoverState { presence, aim } = tree.state.downcast_ref::<PopoverState>();
         let (anchor_tree, rest) = tree.children.split_first_mut()?;
         let Some(content) = self.content.as_mut() else {
-            return self.anchor.as_widget_mut().overlay(
+            let anchor = self.anchor.as_widget_mut().overlay(
                 anchor_tree,
                 layout,
                 renderer,
                 viewport,
                 translation,
             );
+            return fade::with_leaving(anchor, presence, Look::MENU);
         };
         let bounds = layout.bounds();
         Some(Covered::surface(overlay::Element::new(Box::new(
             NamePopoverOverlay {
                 content,
                 tree: &mut rest[0],
+                presence,
                 anchor: Rectangle {
                     x: bounds.x + translation.x,
                     y: bounds.y + translation.y,
                     ..bounds
                 },
+                aim,
+                beneath: BENEATH.with_borrow(Clone::clone),
                 placement: self.placement,
                 dismissible: self.dismissible,
                 on_dismiss: self.on_dismiss.clone(),
@@ -245,11 +410,25 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, iced::Renderer> for NamePopover<'a, M> 
 struct NamePopoverOverlay<'a, 'b, M> {
     content: &'a mut Element<'b, M>,
     tree: &'a mut Tree,
+    presence: &'a Presence,
+    aim: &'a Cell<Aim>,
+    /// The menus this one was opened from, and where to hand them the pointer.
+    beneath: Beneath,
     anchor: Rectangle,
     placement: Placement,
     dismissible: bool,
     on_dismiss: M,
     on_escape: Option<M>,
+}
+
+impl<M> NamePopoverOverlay<'_, '_, M> {
+    /// Whether this flyout answers for the pointer at `at` off its own
+    /// surface: the pointer heading for it, over a menu it was opened from.
+    fn aimed(&self, at: Point, bounds: Rectangle) -> bool {
+        matches!(self.placement, Placement::Submenu { .. })
+            && self.beneath.surfaces.iter().any(|menu| menu.contains(at))
+            && self.aim.get().heading(at, self.anchor, bounds)
+    }
 }
 
 impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay<'_, '_, M> {
@@ -261,7 +440,15 @@ impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay
                     (bounds.height - bar_bottom - POPOVER_BAR_GAP - WINDOW_INSET).max(0.0);
                 layout::Limits::new(Size::new(width, 0.0), Size::new(width, max_height))
             }
-            Placement::More | Placement::Context(_) => layout::Limits::new(Size::ZERO, bounds),
+            Placement::More => layout::Limits::new(Size::ZERO, bounds),
+            // A short window scrolls the menu inside its edges.
+            Placement::Context(_) => layout::Limits::new(
+                Size::ZERO,
+                Size::new(
+                    (bounds.width - 2. * CONTEXT_MARGIN).max(0.),
+                    (bounds.height - 2. * CONTEXT_MARGIN).max(0.),
+                ),
+            ),
             Placement::MarkupMore => {
                 let top = self.anchor.y + self.anchor.height + POPOVER_BAR_GAP;
                 layout::Limits::new(
@@ -341,9 +528,7 @@ impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay
                 (self.anchor.y + self.anchor.height + POPOVER_BAR_GAP).min(max_y),
             ),
             Placement::DocumentMore => Point::new((max_x - 8.).max(0.), 58.),
-            Placement::Context(point) => {
-                Point::new(point.x.clamp(0., max_x), point.y.clamp(0., max_y))
-            }
+            Placement::Context(point) => context_corner(point, size, bounds),
             Placement::Search { top } => Point::new(self.anchor.x.clamp(0., max_x), top),
             Placement::ToolCard => {
                 // A full palette can be wider than the free column. When
@@ -414,9 +599,12 @@ impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay
         cursor: Cursor,
     ) {
         let bounds = layout.bounds();
-        self.content
-            .as_widget()
-            .draw(self.tree, renderer, theme, style, layout, cursor, &bounds);
+        self.presence
+            .draw(renderer, &Look::MENU, bounds, bounds, |renderer| {
+                self.content
+                    .as_widget()
+                    .draw(self.tree, renderer, theme, style, layout, cursor, &bounds);
+            });
     }
 
     fn operate(
@@ -453,11 +641,61 @@ impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay
                 width: (other_x - bridge_x).abs(),
                 height: (bridge_bottom - bridge_top).max(self.anchor.height),
             };
+            // Aim takes only the hover: a click or a scroll on the way goes
+            // to the menu beneath, handed the real pointer as if this flyout
+            // had not answered there.
+            if let Event::Mouse(
+                mouse::Event::ButtonPressed(_)
+                | mouse::Event::ButtonReleased(_)
+                | mouse::Event::WheelScrolled { .. },
+            ) = event
+                && let Some(at) = cursor.position()
+                && self.aimed(at, bounds)
+                && let Some(handback) = &self.beneath.handback
+            {
+                handback.set(Some(at));
+            }
+            // A pointer cutting the corner toward the flyout keeps it, and
+            // the rows it crosses do not take the hover (see `Aim`).
+            let mut aim = self.aim.get();
+            let mut lapsed = false;
+            // A flyout opens a frame after the pointer reached its row: start
+            // the trail there, so a quick diagonal out of the row still counts.
+            if aim.last().is_none()
+                && let Some(at) = cursor.position()
+                && self.anchor.contains(at)
+            {
+                aim.trail[2] = Some(at);
+            }
+            match event {
+                Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+                    if let Some(to) = cursor.position()
+                        && let Some(until) =
+                            aim.step(to, self.anchor, bounds, iced::time::Instant::now())
+                    {
+                        shell.request_redraw_at(until);
+                    }
+                }
+                Event::Mouse(mouse::Event::CursorLeft) => aim = Aim::default(),
+                Event::Window(iced::window::Event::RedrawRequested(now))
+                    if aim.until.is_some_and(|until| *now >= until) =>
+                {
+                    // Stopped on the way: the row beneath gets the hover on
+                    // the next frame, and an unpinned flyout closes now.
+                    aim.until = None;
+                    lapsed = true;
+                    shell.request_redraw();
+                }
+                _ => {}
+            }
+            self.aim.set(aim);
             if !pinned
-                && matches!(
-                    event,
-                    Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft)
-                )
+                && (lapsed
+                    || matches!(
+                        event,
+                        Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft)
+                    ))
+                && aim.until.is_none()
                 && ![bounds, self.anchor, bridge].into_iter().any(|region| {
                     // Only hover has grace. A press still reaches the real button underneath.
                     let grace = region.y.clamp(0., 20.);
@@ -526,6 +764,28 @@ impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay
                 return;
             }
         }
+        if matches!(self.placement, Placement::Context(_)) {
+            // As with a macOS menu, the page beneath neither scrolls nor
+            // takes keys while a right-click menu is open, and the menu
+            // closes when the window is left.
+            match event {
+                Event::Window(iced::window::Event::Unfocused) => {
+                    shell.publish(self.on_dismiss.clone());
+                    return;
+                }
+                Event::Mouse(mouse::Event::WheelScrolled { .. }) if !cursor.is_over(bounds) => {
+                    shell.capture_event();
+                    return;
+                }
+                Event::Keyboard(keyboard::Event::KeyPressed { key, .. })
+                    if *key != Key::Named(Named::Escape) =>
+                {
+                    shell.capture_event();
+                    return;
+                }
+                _ => {}
+            }
+        }
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(_)) if !cursor.is_over(bounds) => {
                 if !self.dismissible {
@@ -582,6 +842,12 @@ impl<M: Clone> overlay::Overlay<M, Theme, iced::Renderer> for NamePopoverOverlay
             .content
             .as_widget()
             .mouse_interaction(self.tree, layout, cursor, &bounds, renderer);
+        // A flyout the pointer is heading for answers over the menus beneath
+        // along the way, so they neither highlight nor open the rows it
+        // crosses. Clicks and scrolls there still reach them (`update`).
+        if cursor.position().is_some_and(|at| self.aimed(at, bounds)) {
+            return interaction.max(mouse::Interaction::Idle);
+        }
         // Every popover takes the clicks over its surface (see `update`), so
         // it owns the pointer there too, headings, dividers and greyed-out
         // rows included: never what the page beneath asks for.
@@ -780,7 +1046,13 @@ impl<M> overlay::Overlay<M, Theme, iced::Renderer> for Covered<'_, M> {
             covered.push(layout.bounds());
         }
         let report = Some(self.handback.clone());
-        let inner = self.inner.as_overlay_mut().overlay(layout, renderer)?;
+        let mut beneath = BENEATH.with_borrow(Clone::clone);
+        beneath.surfaces.extend(covered.iter().copied());
+        beneath.handback = report.clone();
+        let outer = BENEATH.replace(beneath);
+        let inner = self.inner.as_overlay_mut().overlay(layout, renderer);
+        BENEATH.set(outer);
+        let inner = inner?;
         Some(overlay::Element::new(Box::new(Covered {
             inner,
             covered,
@@ -962,18 +1234,9 @@ pub(super) fn file_card<'a, M: 'a>(
     })
 }
 
+/// Delayed hover help is the same warm card as every tooltip (wish 278).
 fn explanation_style(theme: &Theme) -> iced::widget::container::Style {
-    let mut card = crate::ui::style::tooltip(theme);
-    let scheme = crate::ui::Scheme::of(theme);
-    if scheme.dark {
-        card.background = Some(scheme.surface_container_highest.into());
-        card.text_color = Some(scheme.on_surface);
-        card.border = card
-            .border
-            .width(1.)
-            .color(scheme.outline.scale_alpha(0.55));
-    }
-    card
+    crate::ui::style::tooltip(theme)
 }
 
 #[test]
@@ -988,18 +1251,15 @@ fn walkthrough_delayed_help_has_readable_theme_colors() {
             };
             let contrast = contrast_ratio(fill, card.text_color.unwrap());
             assert!(contrast >= 4.5, "{dark} {tone:?} {contrast}");
+            let scheme = crate::ui::Scheme::of(&theme);
+            assert_ne!(fill, scheme.inverse_surface, "{dark} {tone:?}: inverted card");
             if dark {
-                assert_eq!(
-                    fill,
-                    crate::ui::Scheme::of(&theme).surface_container_highest
-                );
-                assert!(card.border.width > 0.);
+                assert_eq!(fill, scheme.menu);
             } else {
-                assert_eq!(
-                    card.background,
-                    crate::ui::style::tooltip(&theme).background
-                );
+                assert_eq!(fill, scheme.surface_container_low);
             }
+            assert!(card.border.width > 0.);
+            assert_eq!(card.background, crate::ui::style::tooltip(&theme).background);
         }
     }
 }

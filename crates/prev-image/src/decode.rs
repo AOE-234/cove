@@ -148,6 +148,14 @@ fn still(bytes: &[u8], format: ImageFormat) -> Result<Decoded> {
     let mut reader = ImageReader::new(BufReader::new(Cursor::new(bytes)));
     reader.set_format(image_crate_format(format).ok_or(DecodeError::Unsupported(format))?);
     let mut decoder = reader.into_decoder()?;
+    // Reading orientation requires into_decoder(), which skips the allocation
+    // check in ImageReader::decode. Check both the native and RGBA buffers
+    // before DynamicImage allocates from untrusted header dimensions.
+    let (width, height) = decoder.dimensions();
+    let rgba = (u64::from(width) * u64::from(height)).saturating_mul(4);
+    image::Limits::default()
+        .reserve(decoder.total_bytes().max(rgba))
+        .map_err(|_| DecodeError::Invalid("image dimensions are too large".into()))?;
     let orientation = decoder.orientation()?;
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
@@ -238,6 +246,21 @@ mod tests {
             .write_to(&mut Cursor::new(&mut bytes), format)
             .unwrap();
         bytes
+    }
+
+    #[test]
+    fn oversized_png_is_refused_before_allocating_the_declared_frame() {
+        let mut png = encode(&gradient(2, 2), image::ImageFormat::Png);
+        // Keep the tiny compressed stream. A valid IHDR and its CRC claim a
+        // 16,384-square RGBA photo (1 GiB), well above the decoder budget.
+        png[16..24].copy_from_slice(&[0, 0, 64, 0, 0, 0, 64, 0]);
+        png[29..33].copy_from_slice(&[169, 200, 16, 132]);
+        assert_eq!(
+            PngDecoder::new(Cursor::new(&png)).unwrap().dimensions(),
+            (16384, 16384)
+        );
+        let error = decode(&png, ImageFormat::Png).unwrap_err();
+        assert!(error.to_string().contains("too large"), "{error}");
     }
 
     fn gradient(width: u32, height: u32) -> RgbaImage {

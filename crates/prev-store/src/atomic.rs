@@ -297,7 +297,7 @@ fn write_with(
 }
 
 #[cfg(target_os = "macos")]
-#[allow(unsafe_code)]
+#[expect(unsafe_code, reason = "Exchange two verified names atomically with macOS renamex_np")]
 fn exchange_pdf(
     staged: &Path,
     path: &Path,

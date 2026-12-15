@@ -9,7 +9,7 @@ use crate::graphics::{self, Gradient, Image, Text};
 
 use std::sync::Arc;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Geometry {
     Live {
         text: Vec<Text>,
@@ -26,6 +26,35 @@ pub struct Cache {
     pub images: Arc<[graphics::Image]>,
     pub primitives: Arc<[Primitive]>,
     pub clip_bounds: Rectangle,
+}
+
+impl Geometry {
+    /// The drawing at `alpha` of its strength.
+    pub(crate) fn faded(self, alpha: f32) -> Self {
+        if alpha >= 1.0 {
+            return self;
+        }
+        let (text, images, primitives, clip_bounds) = match self {
+            Self::Live {
+                text,
+                images,
+                primitives,
+                clip_bounds,
+            } => (text, images, primitives, clip_bounds),
+            Self::Cache(cache) => (
+                cache.text.to_vec(),
+                cache.images.to_vec(),
+                cache.primitives.to_vec(),
+                cache.clip_bounds,
+            ),
+        };
+        Self::Live {
+            text: text.into_iter().map(|t| t.faded(alpha)).collect(),
+            images: images.into_iter().map(|i| i.faded(alpha)).collect(),
+            primitives: primitives.into_iter().map(|p| p.faded(alpha)).collect(),
+            clip_bounds,
+        }
+    }
 }
 
 impl Cached for Geometry {

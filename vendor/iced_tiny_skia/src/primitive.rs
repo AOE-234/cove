@@ -23,6 +23,14 @@ pub enum Primitive {
 }
 
 impl Primitive {
+    /// The path at `alpha` of its strength.
+    pub(crate) fn faded(mut self, alpha: f32) -> Self {
+        let (Primitive::Fill { paint, .. } | Primitive::Stroke { paint, .. }) =
+            &mut self;
+        paint.shader.apply_opacity(alpha);
+        self
+    }
+
     /// Returns the visible bounds of the [`Primitive`].
     pub fn visible_bounds(&self) -> Rectangle {
         let bounds = match self {

@@ -68,12 +68,37 @@ pub fn scrim(theme: &Theme) -> container::Style {
     }
 }
 
+/// Hover help: a small raised card in the theme's own warm colours, never
+/// an inverted dark card. Light mode lays the title ink on the palest warm
+/// cream, lighter than the bars and warmer than the white page; dark mode
+/// lays the light title ink on the menus' raised tone, a step above the
+/// bars and apart from a hovered button's fill. A faint outline and a soft
+/// shadow lift it off both the page and the bars.
 pub fn tooltip(theme: &Theme) -> container::Style {
     let scheme = Scheme::of(theme);
+    let (fill, ink) = tooltip_colors(&scheme);
     container::Style {
-        border: border::rounded(shape::EXTRA_SMALL),
-        ..filled(scheme.inverse_surface, scheme.inverse_on_surface)
+        border: border::rounded(shape::EXTRA_SMALL)
+            .width(1.0)
+            .color(tooltip_border(&scheme)),
+        shadow: elevation::shadow(&scheme, 2),
+        ..filled(fill, ink)
     }
+}
+
+/// The hover-help card's fill and text colours.
+pub fn tooltip_colors(scheme: &Scheme) -> (Color, Color) {
+    let fill = if scheme.dark {
+        scheme.menu
+    } else {
+        scheme.surface_container_low
+    };
+    (fill, scheme.on_surface)
+}
+
+/// The hover-help card's outline: the theme's outline, softened.
+pub fn tooltip_border(scheme: &Scheme) -> Color {
+    faded(scheme.outline, 0.55)
 }
 
 /// A notice along the bottom of a window, in the theme's own colors, as
@@ -108,6 +133,47 @@ pub fn thumbnail(theme: &Theme, selected: bool) -> container::Style {
         },
         ..container::Style::default()
     }
+}
+
+/// The thin edge of the chosen row of a list on `page`, around its
+/// `tool_sel` fill: the accent, as soft as still keeps 3:1 or better against
+/// both colours it lies between, the page outside and the fill inside, and
+/// stronger where it would not.
+pub fn picked_outline(scheme: &Scheme, page: Color) -> Color {
+    let over = |top: Color, under: Color| {
+        let mix = |top: f32, under: f32, share: f32| top * share + under * (1.0 - share);
+        Color::from_rgb(
+            mix(top.r, under.r, top.a),
+            mix(top.g, under.g, top.a),
+            mix(top.b, under.b, top.a),
+        )
+    };
+    let fill = over(scheme.tool_sel, page);
+    // The edge lies over the page, not over the fill.
+    let stands_out = |outline: Color| {
+        let drawn = over(outline, page);
+        [page, fill]
+            .into_iter()
+            .all(|beside| super::scheme::contrast_ratio(drawn, beside) >= 3.0)
+    };
+    let mut alpha: f32 = if scheme.dark { 0.55 } else { 0.75 };
+    while alpha < 1.0 && !stands_out(scheme.primary.scale_alpha(alpha)) {
+        alpha = (alpha + 0.05).min(1.0);
+    }
+    let mut outline = scheme.primary.scale_alpha(alpha);
+    // An accent too close to the page at full strength leans toward the
+    // title ink until it stands out.
+    let mut toward: f32 = 0.0;
+    while toward < 1.0 && !stands_out(outline) {
+        toward = (toward + 0.1).min(1.0);
+        let lean = |accent: f32, ink: f32| accent + (ink - accent) * toward;
+        outline = Color::from_rgb(
+            lean(scheme.primary.r, scheme.on_surface.r),
+            lean(scheme.primary.g, scheme.on_surface.g),
+            lean(scheme.primary.b, scheme.on_surface.b),
+        );
+    }
+    outline
 }
 
 /// The drop target outline while files are dragged over a window.
@@ -393,5 +459,50 @@ pub fn divider(theme: &Theme) -> rule::Style {
     rule::Style {
         color: Scheme::of(theme).outline_variant,
         ..rule::default(theme)
+    }
+}
+
+#[cfg(test)]
+mod tooltip_tests {
+    use super::*;
+    use crate::scheme::{CoveTone, contrast_ratio, theme_with_tone};
+
+    /// Hover help is never the inverted near-black card with white text:
+    /// it is a raised warm card, readable (4.5:1 at least) and outlined, in
+    /// light and dark, in Cove's tones and the plain system neutrals.
+    #[test]
+    fn tooltip_is_a_warm_raised_card_with_readable_text() {
+        let seeds = [crate::scheme::DEFAULT_SEED, Color::from_rgb8(0xD9, 0x6A, 0x4F)];
+        for seed in seeds {
+            for dark in [false, true] {
+                for (cove, tone) in [
+                    (true, CoveTone::WarmCream),
+                    (true, CoveTone::SoftStone),
+                    (false, CoveTone::WarmCream),
+                ] {
+                    let theme = theme_with_tone("t".into(), seed, dark, cove, tone);
+                    let scheme = Scheme::of(&theme);
+                    let style = tooltip(&theme);
+                    let Some(Background::Color(fill)) = style.background else {
+                        panic!("tooltip has a plain fill");
+                    };
+                    let ink = style.text_color.expect("tooltip text colour");
+                    let case = format!("dark {dark} cove {cove} {tone:?}");
+                    assert_eq!((fill, ink), tooltip_colors(&scheme), "{case}");
+                    assert!(contrast_ratio(fill, ink) >= 4.5, "{case}");
+                    assert!(style.border.width >= 1.0, "{case}: outline");
+                    assert!(style.shadow.blur_radius > 0.0, "{case}: shadow");
+                    let lum = 0.2126 * fill.r + 0.7152 * fill.g + 0.0722 * fill.b;
+                    if dark {
+                        assert!(lum < 0.3, "{case}: a dark card in dark mode");
+                        assert!(ink.r > 0.8 && ink.g > 0.8 && ink.b > 0.8, "{case}: light ink");
+                    } else {
+                        assert_ne!(fill, scheme.inverse_surface, "{case}: inverted card");
+                        assert!(lum > 0.9, "{case}: a light card in light mode");
+                        assert!(ink.r < 0.2 && ink.g < 0.2 && ink.b < 0.2, "{case}: dark ink");
+                    }
+                }
+            }
+        }
     }
 }

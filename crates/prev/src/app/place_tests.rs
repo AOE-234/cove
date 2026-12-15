@@ -162,7 +162,7 @@ impl App {
     fn open_with(name: &str, write: impl FnOnce(&Path), load: fn(&mut App, Task<Message>)) -> Self {
         load_test_fonts();
         super::save_tests::isolate_stores();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::app::test_folder();
         let path = dir.path().join(name);
         write(&path);
         // Find would also read the pictures of sample pages that hold
@@ -173,6 +173,9 @@ impl App {
         // Text is off for every file they open.
         let settings = Settings {
             live_text_ocr: false,
+            // One frame shows where things end up; `motion` tests the way
+            // there.
+            animations: false,
             ..Settings::default()
         };
         let mut prev = Prev::with_settings(settings, None, None, None);

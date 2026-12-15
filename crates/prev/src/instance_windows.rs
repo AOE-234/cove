@@ -81,7 +81,7 @@ fn forward(name: &str, request: &[u8]) -> io::Result<()> {
 
 /// Lets the running prev bring the window it opens to the front. Windows
 /// only allows that to the program in front, which is this launch.
-#[allow(unsafe_code)]
+#[allow(unsafe_code, reason = "Permit Windows to focus the existing instance")]
 fn allow_foreground() {
     use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
     // SAFETY: takes no pointers; failing only leaves the window behind.

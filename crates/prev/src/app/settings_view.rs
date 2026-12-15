@@ -8,6 +8,7 @@ use iced::{Center, Element, Fill, Length};
 use prev::ui::button::Kind;
 use prev::ui::component::Backdrop;
 use prev::ui::dir::row;
+use prev::ui::reading::switch::{self, Choice, choice};
 use prev::ui::{self, Icon, Type, component, style};
 use prev::{column, row};
 #[cfg(target_os = "macos")]
@@ -35,6 +36,17 @@ pub(crate) enum SettingsTab {
 
 /// How tall the dialog is at most, so it keeps one height across tabs.
 const DIALOG_HEIGHT: f32 = 720.0;
+
+/// The choices of one setting, in the 40 points their row has always had.
+fn choice_row<'a>(choices: impl IntoIterator<Item = Choice<Message>>) -> Element<'a, Message> {
+    slot(switch::switch(choices))
+}
+
+fn slot(switch: Element<'_, Message>) -> Element<'_, Message> {
+    container(switch)
+        .padding([(40.0 - switch::HEIGHT) / 2.0, 0.0])
+        .into()
+}
 
 /// A setting with a title, a note under it and a switch.
 fn switch_row<'a>(
@@ -200,15 +212,18 @@ impl Prev {
                     self.assistant_settings(id)
                 };
                 column![
-                    row![
-                        ui::button(Kind::Tonal, "Setup")
-                            .selected(!agents)
-                            .on_press(Message::SettingsTab(SettingsTab::Assistant)),
-                        ui::button(Kind::Tonal, SettingsTab::AssistantAgents.label())
-                            .selected(agents)
-                            .on_press(Message::SettingsTab(SettingsTab::AssistantAgents)),
-                    ]
-                    .spacing(8),
+                    choice_row([
+                        choice(
+                            "Setup",
+                            !agents,
+                            Message::SettingsTab(SettingsTab::Assistant)
+                        ),
+                        choice(
+                            SettingsTab::AssistantAgents.label(),
+                            agents,
+                            Message::SettingsTab(SettingsTab::AssistantAgents)
+                        ),
+                    ]),
                     section,
                 ]
                 .spacing(12)
@@ -273,8 +288,8 @@ impl Prev {
         .height(Length::Fixed(height))
         .style(style::dialog);
         // A click on the dimmed window around the dialog closes it. The
-        // dialog shows at once, even with animations on: growing in did
-        // not look right for a card this large.
+        // dialog only fades in (see where it is shown): growing in did not
+        // look right for a card this large.
         mouse_area(
             container(opaque(card))
                 .padding([24., inset])
@@ -317,31 +332,27 @@ impl Prev {
                 Control::Link(mode) => mode == self.settings.linked_scroll_mode,
                 _ => false,
             };
-            (
-                ui::button(Kind::Tonal, control.label())
-                    .selected(selected)
-                    .on_press(Message::ReadingDefault(control)),
-                control.help(),
-            )
+            choice(control.label(), selected, Message::ReadingDefault(control)).help(control.help())
         };
-        let margin = |label, value| {
-            (
-                ui::button(Kind::Tonal, label)
-                    .selected(self.settings.width_margins == value)
-                    .on_press(Message::WidthMargins(value)),
-                controls::margin_help(value),
+        let margin = |label: String, value| {
+            choice(
+                label,
+                self.settings.width_margins == value,
+                Message::WidthMargins(value),
             )
+            .help(controls::margin_help(value))
         };
         let mut content = column![
             component::section("Default Scroll Speed"),
-            component::connected_with_help(SPEEDS.map(option).into()),
+            choice_row(SPEEDS.map(option)),
             component::section(LINK_HEADING),
-            component::connected_with_help(MODES.map(option).into()),
+            choice_row(MODES.map(option)),
             component::section("PDF Page Margins"),
-            component::connected_with_help(vec![
+            choice_row([
                 margin(prev::fl!("settings-width-edge"), WidthMargins::Edge),
                 margin(prev::fl!("settings-width-small"), WidthMargins::Small),
                 margin(prev::fl!("settings-width-wide"), WidthMargins::Wide),
+                margin(prev::fl!("settings-width-extra-wide"), WidthMargins::ExtraWide),
             ]),
             ui::styled(prev::fl!("settings-width-hint"), Type::BodySmall)
                 .style(style::on_surface_variant),
@@ -386,30 +397,33 @@ impl Prev {
     /// Languages and the default app.
     fn general_settings(&self, _id: window::Id) -> iced::widget::Column<'_, Message> {
         use prev_store::settings::EdgeSplitDelay;
-        let delay = |label, value| {
-            ui::button(Kind::Tonal, label)
-                .selected(self.settings.edge_split_delay == value)
-                .on_press(Message::EdgeSplitDelay(value))
+        let delay = |label: &str, value| {
+            choice(
+                label,
+                self.settings.edge_split_delay == value,
+                Message::EdgeSplitDelay(value),
+            )
         };
-        let choice = |label, tabs| {
-            ui::button(Kind::Tonal, label)
-                .selected(self.settings.open_in_tabs == tabs)
-                .on_press(Message::OpenInTabs(tabs))
+        let open_in = |label: String, tabs| {
+            choice(
+                label,
+                self.settings.open_in_tabs == tabs,
+                Message::OpenInTabs(tabs),
+            )
         };
         let content = column![
             component::section(prev::fl!("settings-open-files-in")),
-            row![
-                choice(prev::fl!("settings-open-files-tabs"), true),
-                choice(prev::fl!("settings-open-files-windows"), false),
-            ]
-            .spacing(8),
+            choice_row([
+                open_in(prev::fl!("settings-open-files-tabs"), true),
+                open_in(prev::fl!("settings-open-files-windows"), false),
+            ]),
             self.session_settings(),
             component::section("Edge-Drag Split"),
-            row![
+            choice_row([
                 delay("Brief hold", EdgeSplitDelay::BriefHold),
                 delay("Instant", EdgeSplitDelay::Instant),
                 delay("Off", EdgeSplitDelay::Off),
-            ].spacing(8),
+            ]),
             ui::styled("Drag a file, tab or window to an edge to split the view. Choose Off to use the Split View button only.", Type::BodySmall)
                 .style(style::on_surface_variant),
             component::section("Trash"),
@@ -790,16 +804,12 @@ impl Prev {
     fn appearance_settings(&self) -> iced::widget::Column<'_, Message> {
         let appearance = self.settings.appearance;
         let dark = self.theme.extended_palette().is_dark;
-        let choice = |glyph: Icon, label: String, value: Appearance| {
-            ui::with_icon(Kind::Tonal, glyph, label)
-                .selected(appearance == value)
-                .on_press(Message::AppearanceSelected(value))
+        let look = |glyph: Icon, label: String, value: Appearance| {
+            choice(label, appearance == value, Message::AppearanceSelected(value)).icon(glyph)
         };
         let colors = self.settings.color_choice();
-        let color_choice = |label, choice| {
-            ui::button(Kind::Tonal, label)
-                .selected(colors == choice)
-                .on_press(Message::ColorChoiceSelected(choice))
+        let color_choice = |label: String, value| {
+            choice(label, colors == value, Message::ColorChoiceSelected(value))
         };
         let accent_note = match (colors, &self.omarchy, self.system_accent) {
             (ColorChoice::Cove, _, _) => prev::fl!("settings-colors-cove-note"),
@@ -878,36 +888,28 @@ impl Prev {
                 // a note, but still changeable, to set it ahead of time.
                 return light_only_tones(tone);
             }
-            let tone_btn = |label: &str, value: prev_store::settings::CoveTone| {
-                ui::button(Kind::Tonal, label)
-                    .selected(tone == value)
-                    .on_press(Message::CoveToneSelected(value))
-            };
-            component::connected(vec![
-                tone_btn("Warm Cream", prev_store::settings::CoveTone::WarmCream),
-                tone_btn("Soft Stone", prev_store::settings::CoveTone::SoftStone),
-            ])
+            choice_row(tones(tone))
         });
         let content = column![
-            component::connected(vec![
-                choice(
+            choice_row([
+                look(
                     Icon::Settings,
                     prev::fl!("settings-appearance-system"),
                     Appearance::System
                 ),
-                choice(
+                look(
                     Icon::LightMode,
                     prev::fl!("settings-appearance-light"),
                     Appearance::Light
                 ),
-                choice(
+                look(
                     Icon::DarkMode,
                     prev::fl!("settings-appearance-dark"),
                     Appearance::Dark
                 ),
             ]),
             component::section(prev::fl!("settings-colors")),
-            component::connected(vec![
+            choice_row([
                 color_choice(prev::fl!("settings-colors-cove"), ColorChoice::Cove),
                 color_choice(prev::fl!("settings-colors-system"), ColorChoice::System),
                 color_choice(prev::fl!("settings-colors-custom"), ColorChoice::Custom),
@@ -1612,70 +1614,21 @@ pub(super) fn edged_popup<'a>(popup: impl Into<Element<'a, Message>>) -> Element
 }
 
 
+fn tones(tone: prev_store::settings::CoveTone) -> [Choice<Message>; 2] {
+    use prev_store::settings::CoveTone;
+    [
+        ("Warm Cream", CoveTone::WarmCream),
+        ("Soft Stone", CoveTone::SoftStone),
+    ]
+    .map(|(label, value)| choice(label, tone == value, Message::CoveToneSelected(value)))
+}
+
 /// The Cove paper tone choice in dark mode, where it does not show: the
 /// two choices dimmed, still changeable so the tone can be set ahead of
 /// time, with a note saying where it is used.
 fn light_only_tones<'a>(tone: prev_store::settings::CoveTone) -> Element<'a, Message> {
-    use iced::widget::button;
-    use prev_store::settings::CoveTone;
-    // Same shape as the light-mode connected pair (40 points tall, 16-point
-    // sides, 20-point outer and 8-point inner corners, fully round when
-    // chosen), in quieter colours.
-    let choice = |label: &'static str, value: CoveTone, first: bool| {
-        let chosen = tone == value;
-        let (outer, inner) = (20., if chosen { 20. } else { 8. });
-        let radius = if first {
-            iced::border::Radius::default()
-                .top_left(outer)
-                .bottom_left(outer)
-                .top_right(inner)
-                .bottom_right(inner)
-        } else {
-            iced::border::Radius::default()
-                .top_left(inner)
-                .bottom_left(inner)
-                .top_right(outer)
-                .bottom_right(outer)
-        };
-        button(
-            container(ui::styled(label, Type::LabelLarge))
-                .center_y(40)
-                .padding([0, 16]),
-        )
-        .height(40)
-        .padding(0)
-        .on_press(Message::CoveToneSelected(value))
-        .style(move |theme, status| {
-            let scheme = ui::Scheme::of(theme);
-            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            // Only the fill and edge are dimmed. The label keeps the
-            // secondary text colour at full strength, so it stays at least
-            // 4.5:1 on every fill below, chosen or not.
-            let (fill, edge) = if chosen {
-                (scheme.primary.scale_alpha(0.2), scheme.primary.scale_alpha(0.5))
-            } else if hovered {
-                (scheme.hover, iced::Color::TRANSPARENT)
-            } else {
-                (scheme.secondary_container.scale_alpha(0.45), iced::Color::TRANSPARENT)
-            };
-            button::Style {
-                background: Some(fill.into()),
-                text_color: scheme.on_surface_variant,
-                border: iced::Border {
-                    radius,
-                    width: if chosen { 1. } else { 0. },
-                    color: edge,
-                },
-                ..Default::default()
-            }
-        })
-    };
     column![
-        row![
-            choice("Warm Cream", CoveTone::WarmCream, true),
-            choice("Soft Stone", CoveTone::SoftStone, false),
-        ]
-        .spacing(2),
+        slot(switch::quiet(tones(tone))),
         ui::aligned(
             ui::styled(prev::fl!("settings-tone-light-only"), Type::BodySmall)
                 .style(style::on_surface_variant)

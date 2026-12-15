@@ -63,7 +63,7 @@ use iced::{Color, Element};
 
 use super::{Message, bar, to_color};
 
-pub(super) fn dot<'a>(
+pub(in crate::pdf) fn dot<'a>(
     color: Rgb,
     selected: bool,
     diameter: f32,
@@ -84,7 +84,7 @@ pub(super) fn dot<'a>(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "A colour cell binds the swatch, selection state and pointer actions")]
 pub(super) fn color_cell<'a>(
     paint: impl Fn(&iced::Theme) -> Color + 'static + Copy,
     selected: bool,

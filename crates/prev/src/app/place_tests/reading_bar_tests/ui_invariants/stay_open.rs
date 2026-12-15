@@ -4,8 +4,8 @@ use super::*;
 use prev::ui::reading::controls::{Pane, Rate};
 use prev_store::settings::SplitOrientation::{Horizontal, Vertical};
 
-fn readers() -> [App; 3] {
-    [fixture(1120.), markdown_app(1120.), photo_app(1120.)].map(|mut app| {
+fn readers() -> [App; 4] {
+    [fixture(1120.), markdown_app(1120.), photo_app(1120.), svg_app(1120.)].map(|mut app| {
         app.prev.settings_path = Some(app._dir.path().join("menu.toml"));
         app.frame(TITLE_BAR, Size::new(1120., 820.), false);
         app
@@ -49,6 +49,11 @@ fn choices(app: &mut App, panel: &str, labels: &[&str]) {
             .1
             .center();
         move_pointer(app, at);
+        let cursor = reading_cursor(app);
+        assert!(
+            matches!(cursor, mouse::Interaction::Idle | mouse::Interaction::Pointer),
+            "{panel} at {label} showed {cursor:?}"
+        );
         app.mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
         let messages = app.pass(&[Event::Mouse(mouse::Event::ButtonReleased(
             mouse::Button::Left,
@@ -58,7 +63,7 @@ fn choices(app: &mut App, panel: &str, labels: &[&str]) {
             // Check the synchronous menu effect without executing a system
             // clipboard write, recognition request, or native dialog.
             let task = app.prev.update(msg);
-            if !matches!(*label, "Copy Image" | "Copy Markdown" | "Recognize Text") {
+            if !matches!(*label, "Copy Image" | "Copy SVG Source" | "Copy Markdown" | "Recognize Text") {
                 app.absorb(task);
             }
         }
@@ -238,6 +243,7 @@ fn ui_invariant_more_keeps_every_non_modal_choice_open() {
                         "Actual Size",
                         "Fit Width",
                         "Wide",
+                        "Extra Wide",
                         "Small",
                         "Edge to Edge",
                     ],
@@ -293,6 +299,13 @@ fn ui_invariant_more_keeps_every_non_modal_choice_open() {
                     "Reading Locks",
                     &["Inspector", "Inspector", "Copy Markdown"],
                 );
+            }
+            3 => {
+                choices(&mut app, "Slow", &["Actual Size", "Zoom to Fit", "Details", "Details"]);
+                choices(&mut app, "Checkerboard", &[
+                    "Canvas Backdrop", "White", "Warm", "Dark", "Checkerboard"
+                ]);
+                choices(&mut app, "Reading Locks", &["Copy SVG Source"]);
             }
             _ => {
                 choices(
@@ -426,7 +439,7 @@ pub(super) fn pictures(out: &Path) {
 #[test]
 fn ui_invariant_chooser_link_rates_follow_documents_and_active_layout_closes() {
     use prev_store::settings::LinkedScrollMode;
-    for mut app in readers().into_iter().chain([svg_app(1120.)]) {
+    for mut app in readers() {
         app.prev.settings_path = Some(app._dir.path().join("split.toml"));
         app.frame(TITLE_BAR, Size::new(1120., 820.), false);
         more(&mut app);

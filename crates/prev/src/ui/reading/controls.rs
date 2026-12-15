@@ -406,7 +406,13 @@ impl Reading {
         }));
         column![
             document::menu_label(SPEED_HEADING.into()),
-            container(cells).padding(2).style(document::field)
+            container(bar::pill::track(
+                cells,
+                SPEEDS.len(),
+                SPEEDS.iter().position(|&c| self.selected(c)),
+            ))
+            .padding(2)
+            .style(document::field)
         ]
     }
 
@@ -757,8 +763,14 @@ impl Reading {
                     rows = rows
                         .push(document::menu_label(format!("{side} speed")))
                         .push(
-                            container(rates)
-                                .center_x(Fill)
+                            container(bar::pill::track(
+                                rates,
+                                Rate::ALL.len(),
+                                Rate::ALL
+                                    .iter()
+                                    .position(|&r| self.selected(PaneSpeed(pane, r))),
+                            ))
+                            .center_x(Fill)
                                 .padding(2)
                                 .style(document::field),
                         );
@@ -960,6 +972,7 @@ pub fn margin_help(value: prev_store::settings::WidthMargins) -> &'static str {
     match value {
         WidthMargins::Edge => "Fill the window from edge to edge when fitting a PDF to its width.",
         WidthMargins::Small => "Leave a narrow gap beside PDF pages when you fit their width.",
-        WidthMargins::Wide => "Leave extra space beside PDF pages when you fit their width.",
+        WidthMargins::Wide => "Leave up to 48 points on each side of the PDF page in Fit Width.",
+        WidthMargins::ExtraWide => "Leave up to 96 points on each side of the PDF page in Fit Width.",
     }
 }

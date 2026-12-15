@@ -249,6 +249,30 @@ impl Start {
         )
     }
 
+    /// The pointer came onto (`hovering`) or left the recent file `path`.
+    pub(super) fn hover(&mut self, path: PathBuf, hovering: bool) {
+        if hovering {
+            self.hovered = Some(path);
+        } else if self.hovered.as_ref() == Some(&path) {
+            self.hovered = None;
+        }
+    }
+
+    /// The pointer moved over the recent file `path`. Wish 277: the coral
+    /// ring, and with it the file Return opens, follows the pointer onto
+    /// each card or row, as the arrow keys move it, and stays on the last
+    /// one when the pointer leaves the files. Only a move of the pointer
+    /// itself counts, never a list scrolled or filtered under a resting
+    /// pointer, so the keys and the filter keep the ring where they put
+    /// it until the pointer moves. While files are picked with ⌘ or ⇧,
+    /// their rings show instead and the pointer moves nothing, keeping the
+    /// ⇧-click anchor where it was.
+    pub(super) fn pointed(&mut self, path: PathBuf) {
+        if self.picked.is_empty() {
+            self.selected = Some(path);
+        }
+    }
+
     pub(super) fn focus(&self) -> Task<Message> {
         operation::focus(self.search.clone())
     }
@@ -469,8 +493,10 @@ impl Layout {
             columns,
             width,
             tray,
-            height: tray + 62.0,
-            gap: 22.0,
+            height: tray + visuals::GRID_CAPTION,
+            // Rows keep the distance they have always had, 84 points and
+            // the picture.
+            gap: 84.0 - visuals::GRID_CAPTION,
         }
     }
 

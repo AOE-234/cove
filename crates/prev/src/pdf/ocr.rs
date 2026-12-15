@@ -105,7 +105,7 @@ pub fn unreadable_patch(native: &TextLayout, recognised: &TextLayout) -> TextLay
 }
 
 #[cfg(target_os = "macos")]
-#[allow(unsafe_code)]
+#[expect(unsafe_code, reason = "Submit images to the macOS Vision text recognizer")]
 mod macos {
     use std::ffi::c_void;
     use std::ptr::{self, NonNull};

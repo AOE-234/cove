@@ -7,6 +7,8 @@
 //! prev-speed reading DIR [ROUNDS]    the same for screens further into an open document
 //! prev-speed text DIR [ROUNDS]        the same, with text extraction before or after the tiles
 //! prev-speed scroll DIR              trackpad scrolling through a whole PDF window, frame by frame
+//! prev-speed deep-zoom DIR          400–600% pans, Command-wheel zooms and jumps at 120 Hz
+//! prev-speed eraser DIR             object and circle eraser pointer work at 120 Hz
 //! prev-speed viewer DIR [ROUNDS]     through the viewer: open to sharp, and each page further on
 //! prev-speed paging DIR               tiles drawn paging down ten pages and back, by tile budget
 //! prev-speed heic DIR [ROUNDS]        HEIC decode time, by libheif threads
@@ -22,6 +24,7 @@
 //! The screen is the reader's MacBook's: 3456 × 2234 pixels at 2× (1728 × 1117
 //! points), a full-screen window whose page area is about 1728 × 1070.
 
+mod eraser;
 mod fixtures;
 mod photos;
 mod pinch;
@@ -67,6 +70,8 @@ fn main() {
             &dir(),
             &PathBuf::from(args.get(2).expect("an output folder")),
         ),
+        Some("deep-zoom") => scroll::deep_zoom(&dir()),
+        Some("eraser") => eraser::run(&dir()),
         Some("photo-time") => photos::time(&dir().join("folders"), rounds(2, 3)),
         Some("photo-release") => photos::release(&dir().join("release")),
         // Apple's photo engine exists only on the Mac.

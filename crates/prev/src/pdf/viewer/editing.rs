@@ -44,6 +44,11 @@ const LOUPE_BORDER_WIDTH: f32 = 2.0;
 const SIGNATURE_WIDTH: f32 = 180.0;
 /// A drag shorter than this, in points, counts as a click.
 const CLICK_DISTANCE: f32 = 3.0;
+/// How far the pointer goes on screen, in points, before a press on a mark
+/// moves it: the wobble of a click (a trackpad press moves a point or two)
+/// opens or selects the mark instead of nudging it. As far as a tab or a
+/// toolbar item must go before it lifts.
+const MOVE_SLOP: f32 = 4.0;
 
 /// A FreeText box or note whose text is being typed.
 pub struct TextEdit {
@@ -600,11 +605,17 @@ impl PdfViewer {
     /// count as a move rather than a click.
     fn moving(&self) -> bool {
         match &self.edit.drag {
-            Some(Drag::Move { from, current, .. }) => {
-                (current.x - from.x).hypot(current.y - from.y) >= CLICK_DISTANCE / 2.0
-            }
+            Some(Drag::Move { from, current, .. }) => self.moved_from(*from, *current),
             _ => false,
         }
+    }
+
+    /// Whether a mark pressed at `from` and dragged to `current`, both in
+    /// points of the page, has gone far enough to move: `MOVE_SLOP` on
+    /// screen at any zoom, and never less of the page than before.
+    fn moved_from(&self, from: Point, current: Point) -> bool {
+        let reach = (CLICK_DISTANCE / 2.0).max(MOVE_SLOP * self.points_per_pixel());
+        (current.x - from.x).hypot(current.y - from.y) >= reach
     }
 
     pub(in crate::pdf) fn live_ink(&self) -> Option<(usize, &markup::LiveStroke, Style)> {
@@ -806,20 +817,9 @@ impl PdfViewer {
         let (page, point) = self.layout.hit(x, y)?;
         self.markup
             .get(&page)?
-            .annotations
-            .iter()
+            .erased_by(point, point, markup::HIT_SLOP * self.points_per_pixel())
             .rev()
-            .filter(|annotation| {
-                self.can_erase(annotation) && !self.pending_erase(page, &annotation.id)
-            })
-            .find(|annotation| {
-                markup::eraser_hits(
-                    annotation,
-                    point,
-                    point,
-                    markup::HIT_SLOP * self.points_per_pixel(),
-                )
-            })
+            .find(|annotation| self.can_erase(annotation) && !self.pending_erase(page, &annotation.id))
             .map(|annotation| (page, annotation))
     }
 
@@ -855,13 +855,8 @@ impl PdfViewer {
                 continue;
             };
             hits.extend(
-                data.annotations
-                    .iter()
-                    .filter(|note| {
-                        self.can_erase(note)
-                            && !self.pending_erase(page, &note.id)
-                            && markup::eraser_hits(note, a, b, slop)
-                    })
+                data.erased_by(a, b, slop)
+                    .filter(|note| self.can_erase(note) && !self.pending_erase(page, &note.id))
                     .map(|note| (page, note.id.clone())),
             );
         }
@@ -944,7 +939,7 @@ impl PdfViewer {
                 if let Some((page, point)) = hit {
                     let slop = markup::HIT_SLOP * self.points_per_pixel().max(1.0);
                     if let Some(existing) = self.markup.get(&page).and_then(|markup| {
-                        markup::hit_annotation(&markup.annotations, point, slop)
+                        markup.hit(point, slop)
                             .filter(|annotation| annotation.kind == Kind::Note)
                             .cloned()
                     }) {
@@ -1015,7 +1010,7 @@ impl PdfViewer {
         if let Some((page, point)) = hit {
             let slop = markup::HIT_SLOP * per_pixel.max(1.0);
             let found = self.markup.get(&page).and_then(|markup| {
-                markup::hit_annotation(&markup.annotations, point, slop).cloned()
+                markup.hit(point, slop).cloned()
             });
             if let Some(annotation) = found {
                 self.edit.selected = Some((page, annotation.id.clone()));
@@ -1325,7 +1320,7 @@ impl PdfViewer {
         }
         let (page, point) = self.layout.hit(x, y)?;
         let slop = markup::HIT_SLOP * per_pixel.max(1.0);
-        let mark = markup::hit_annotation(&self.markup.get(&page)?.annotations, point, slop)?;
+        let mark = self.markup.get(&page)?.hit(point, slop)?;
         (mark.kind == Kind::Redact).then_some((page, mark, Handle::Body, point))
     }
 
@@ -1704,7 +1699,7 @@ impl PdfViewer {
                 current,
             } => {
                 let moved = self.dragged(page, &original, handle, from, current);
-                let unmoved = (current.x - from.x).hypot(current.y - from.y) < CLICK_DISTANCE / 2.0;
+                let unmoved = !self.moved_from(from, current);
                 match self.edit.lift.as_mut() {
                     // Keep showing it where it went until the page is drawn
                     // anew.
@@ -2502,14 +2497,14 @@ impl PdfViewer {
         // The page's text is read again from the edited page, so a filled
         // field or a typed note is selected and copied as it now reads.
         self.texts.remove(&page);
-        self.texts_requested.remove(&page);
+        self.cancel_text(page);
         self.native_texts.remove(&page);
         self.ocr_pages.remove(&page);
         self.ocr_patches.remove(&page);
         self.ocr_attempted.remove(&page);
         self.ocr_in_flight.remove(&page);
         self.ocr_manual_waiting.remove(&page);
-        self.markup.insert(page, snapshot.markup);
+        self.markup.insert(page, snapshot.markup.into());
         if let Some(id) = sent.select {
             self.edit.selected = Some((page, id.clone()));
             if sent.open_text

@@ -15,6 +15,7 @@ workspace = true
 prev = { path = "../prev" }
 prev-image.workspace = true
 prev-pdf.workspace = true
+prev-store.workspace = true
 iced = { version = "0.14", features = ["advanced", "canvas", "highlighter", "image-without-codecs", "markdown"] }
 iced_runtime = "0.14"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }

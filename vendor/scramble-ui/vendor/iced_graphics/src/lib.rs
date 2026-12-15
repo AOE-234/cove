@@ -12,6 +12,7 @@ mod antialiasing;
 mod settings;
 mod viewport;
 
+pub mod afterimage;
 pub mod cache;
 pub mod color;
 pub mod compositor;

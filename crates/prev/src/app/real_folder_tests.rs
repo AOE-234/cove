@@ -78,7 +78,7 @@ fn keeping_a_version_in_a_test_never_reaches_the_real_versions_folder() {
         })
         .collect();
     let before: Vec<_> = real.iter().map(|folder| entries(folder)).collect();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let document = dir.path().join("leak check.png");
     std::fs::write(&document, b"before the save").unwrap();
     let store = VersionStore::new(Settings::default().locations().versions);

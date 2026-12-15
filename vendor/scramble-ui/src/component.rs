@@ -639,10 +639,8 @@ pub fn dialog<'a, Message: Clone + 'a>(
     stack![
         base.into(),
         opaque(
-            container(enter::grow(
-                container(card).width(Length::Fixed(DIALOG_WIDTH))
-            ))
-            .center(Fill)
+            container(container(card).width(Length::Fixed(DIALOG_WIDTH)))
+                .center(Fill)
             .style(style::scrim)
         )
     ]
@@ -996,7 +994,7 @@ pub fn outline_row<'a, Message: Clone + 'a>(
         .wrapping(text::Wrapping::None);
     let content = container(title).padding([0, 6]).width(Fill)
         .align_x(if rtl { iced::Right } else { iced::Left });
-    parts.push(button::custom(Kind::Row, content)
+    parts.push(button::custom(Kind::Place, content)
         .unpadded().selected(selected).width(Fill).height(height).on_press_maybe(on_press).into());
     if rtl {
         parts.reverse();

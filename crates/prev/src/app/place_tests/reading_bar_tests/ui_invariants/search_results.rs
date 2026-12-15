@@ -3,9 +3,14 @@ use super::*;
 use pdf_window::Sidebar;
 
 fn packet() -> App {
+    guide(1140.)
+}
+
+/// Twenty pages of a field guide.
+pub(super) fn guide(width: f32) -> App {
     load_ui_fonts();
     ui::motion::set_reduced(true);
-    pdf_fixture_with(1140., "Field Guide.pdf", |path| {
+    pdf_fixture_with(width, "Field Guide.pdf", |path| {
         let kids = (5..25)
             .map(|p| format!("{p} 0 R"))
             .collect::<Vec<_>>()
@@ -27,7 +32,7 @@ fn packet() -> App {
     })
 }
 
-fn find(app: &mut App) {
+pub(super) fn find(app: &mut App) {
     app.tell_pdf(PdfMessage::GoTo {
         page: 13,
         point: None,
@@ -40,11 +45,67 @@ fn find(app: &mut App) {
     assert_eq!(app.pdf().sidebar(), None);
 }
 
-fn results_list(app: &mut App) -> (Rectangle, Rectangle, Vector) {
+pub(super) fn results_list(app: &mut App) -> (Rectangle, Rectangle, Vector) {
     app.scrollers()
         .into_iter()
         .find(|(r, c, _)| r.x < 10. && r.width < 300. && c.height > r.height)
         .unwrap()
+}
+
+#[test]
+fn ui_invariant_find_274_enter_arrows_and_sidebar_use_growing_results() {
+    use prev_pdf::worker::SearchEvent;
+    use scramble_ui::icon::Icon;
+
+    let mut app = packet();
+    let doc = app.doc();
+    let _ = app.prev.pdf_mut(doc).unwrap().set_live_text_enabled(true);
+    app.shortcut(Action::Find);
+    // Hold the worker queue. Supply just the first few pages of the first query.
+    app.tell_pdf(PdfMessage::SearchChanged("tide".into()));
+    let send = |app: &mut App, event| app.tell_pdf(PdfMessage::SearchEvent(1, event));
+    for page in 0..4 {
+        if page % 2 == 0 {
+            send(&mut app, SearchEvent::NeedsReading { page });
+        } else {
+            let display =
+                iced::futures::executor::block_on(app.pdf().viewer().unwrap().handle.display(page))
+                    .unwrap()
+                    .unwrap();
+            let hits = vec![display.search("tide").unwrap().remove(0)];
+            send(&mut app, SearchEvent::Matches { page, hits });
+        }
+        send(
+            &mut app,
+            SearchEvent::Progress {
+                searched: page + 1,
+                total: 20,
+            },
+        );
+    }
+    assert!(label_bounds(&mut app, "1 of 2+").is_some());
+    app.settle(vec![named_key(keyboard::key::Named::Enter)]);
+    assert_eq!(app.pdf().viewer().unwrap().current, 3);
+    toolbar_click_label(&mut app, &Icon::KeyboardArrowUp.codepoint().to_string());
+    assert_eq!(app.pdf().viewer().unwrap().current, 1);
+    toolbar_click_label(&mut app, &Icon::KeyboardArrowDown.codepoint().to_string());
+    assert_eq!(app.pdf().viewer().unwrap().current, 3);
+    toolbar_click_label(&mut app, "2 of 2+");
+    assert_eq!(app.pdf().sidebar(), Some(Sidebar::Search));
+    let click_result = |app: &mut App, heading| {
+        let label = label_bounds(app, heading).unwrap();
+        toolbar_click(app, iced::Point::new(100., label.center_y() + 35.));
+    };
+    click_result(&mut app, "Page 2");
+    assert_eq!(app.pdf().viewer().unwrap().current, 1);
+    assert!(!app.pdf().viewer().unwrap().search.finished);
+    send(&mut app, SearchEvent::Finished);
+    assert!(app.pdf().viewer().unwrap().search.ocr_scanning.is_some());
+    click_result(&mut app, "Page 4");
+    assert_eq!(app.pdf().viewer().unwrap().current, 3);
+    assert!(label_bounds(&mut app, "2 of 2+").is_some());
+    app.tell_pdf(PdfMessage::SearchOcrFinished(1));
+    assert!(label_bounds(&mut app, "2 of 2").is_some());
 }
 
 #[test]

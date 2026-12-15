@@ -8,35 +8,272 @@ fn hit(page_y: f32) -> Hit {
     Hit::from(Rect::new(50., page_y, 90., page_y + 12.))
 }
 
-// Each page has a printed hit. One might have another word above it.
-pub(in crate::pdf) fn with_recognition_pending(viewer: &mut PdfViewer, origin: usize, unreadable: usize) -> u64 {
+#[test]
+fn find_274_native_results_are_usable_past_a_cover_before_the_next_page_is_searched() {
+    use iced::futures::{StreamExt, executor::block_on};
+    let (_dir, mut viewer) = glycogen_with_background(b"");
     let _ = viewer.set_live_text_enabled(true);
-    let _ = viewer.update(PdfMessage::GoTo { page: origin, point: None });
-    let _ = viewer.update(PdfMessage::SearchChanged("page".into()));
-    let generation = viewer.search.generation;
-    let mut send = |event| {
-        let _ = viewer.update(PdfMessage::SearchEvent(generation, event));
-    };
-    for (i, page) in (origin..3).chain((0..origin).rev()).enumerate() {
-        send(SearchEvent::Matches { page, hits: vec![hit(100.)] });
-        if page == unreadable {
-            send(SearchEvent::NeedsReading { page });
+    let task = viewer.update(PdfMessage::SearchChanged("glycogen".into()));
+    let mut stream = iced_runtime::task::into_stream(task).unwrap();
+    while viewer.search.matches.is_empty() {
+        if let iced_runtime::Action::Output(event) = block_on(stream.next()).unwrap() {
+            let _ = viewer.update(event);
         }
-        send(SearchEvent::Progress { searched: i + 1, total: 3 });
     }
-    send(SearchEvent::Finished);
-    assert!(viewer.search.ocr_scanning.is_some());
-    generation
+    assert!(viewer.search.to_read.contains(&0));
+    assert_eq!(
+        viewer.search.searched, 1,
+        "only the cover has reported progress"
+    );
+    assert!(!viewer.search.finished);
+    assert_eq!(viewer.search.matches.len(), 3);
+    assert_eq!(viewer.search.current, Some(0));
+    assert_eq!(viewer.current, 1);
+    let _ = viewer.update(PdfMessage::NextMatch);
+    assert_eq!(viewer.search.current, Some(1));
+    let _ = viewer.update(PdfMessage::PreviousMatch);
+    assert_eq!(viewer.search.current, Some(0));
 }
 
 #[test]
-fn previous_while_recognition_delays_the_initial_match_steps_from_that_match() {
+fn find_274_explicit_steps_use_known_hits_even_before_native_progress() {
+    for (step, expected) in [(PdfMessage::NextMatch, 0), (PdfMessage::PreviousMatch, 1)] {
+        let (_dir, mut viewer) = navigation_pdf();
+        let _ = viewer.update(PdfMessage::SearchChanged("page".into()));
+        let generation = viewer.search.generation;
+        let _ = viewer.search_event(generation, SearchEvent::NeedsReading { page: 0 });
+        let _ = viewer.search_event(
+            generation,
+            SearchEvent::Matches {
+                page: 1,
+                hits: vec![hit(100.), hit(300.)],
+            },
+        );
+        assert_eq!(viewer.search.current, None);
+        let _ = viewer.update(step);
+        assert_eq!(viewer.search.current, Some(expected));
+        assert_eq!(viewer.current, 1);
+        assert_eq!(viewer.search.pending_steps, 0);
+    }
+}
+
+#[test]
+fn find_274_step_across_pending_scan_and_keep_the_exact_word_when_it_arrives() {
+    let (_dir, mut viewer) = glycogen_pdf();
+    let _ = viewer.set_live_text_enabled(true);
+    let _ = viewer.update(PdfMessage::SearchChanged("page".into()));
+    let generation = viewer.search.generation;
+    for page in 0..3 {
+        let event = match page {
+            0 => SearchEvent::Matches {
+                page,
+                hits: vec![hit(100.)],
+            },
+            1 => SearchEvent::NeedsReading { page },
+            _ => SearchEvent::Matches {
+                page,
+                hits: vec![hit(100.), hit(400.)],
+            },
+        };
+        let _ = viewer.search_event(generation, event);
+        let _ = viewer.search_event(
+            generation,
+            SearchEvent::Progress {
+                searched: page + 1,
+                total: 3,
+            },
+        );
+    }
+    for native_finished in [false, true] {
+        if native_finished {
+            let _ = viewer.search_event(generation, SearchEvent::Finished);
+            assert_eq!(viewer.search.ocr_scanning, Some((0, 1)));
+        }
+        let _ = viewer.update(PdfMessage::NextMatch);
+        assert_eq!((viewer.current, viewer.search.current), (2, Some(1)));
+        let _ = viewer.update(PdfMessage::PreviousMatch);
+        assert_eq!((viewer.current, viewer.search.current), (0, Some(0)));
+    }
+    let _ = viewer.update(PdfMessage::ChooseMatch {
+        generation,
+        page: 2,
+        hit: Box::new(hit(400.)),
+    });
+    assert_eq!((viewer.current, viewer.search.current), (2, Some(2)));
+    let before = (viewer.view, viewer.search.focused_at, viewer.back.clone());
+    let display = iced::futures::executor::block_on(viewer.handle.display(1))
+        .unwrap()
+        .unwrap();
+    let _ = viewer.update(PdfMessage::SearchOcrPage {
+        generation,
+        page: 1,
+        read_from: SharedDisplay(display),
+        text: Arc::new(TextLayout::default()),
+        matches: vec![hit(200.), hit(350.)],
+        scanned: 1,
+        total: 1,
+    });
+    assert_eq!(
+        viewer
+            .search
+            .matches
+            .iter()
+            .map(|m| m.0)
+            .collect::<Vec<_>>(),
+        [0, 1, 1, 2, 2]
+    );
+    assert_eq!((viewer.current, viewer.search.current), (2, Some(4)));
+    assert_eq!(viewer.search.matches[4].1.quads, hit(400.).quads);
+    assert_eq!(
+        (viewer.view, viewer.search.focused_at, viewer.back.clone()),
+        before
+    );
+}
+
+#[test]
+fn find_274_ocr_worker_reports_skips_and_failures_before_finishing() {
+    use iced::futures::{StreamExt, executor::block_on};
+    let (_dir, mut viewer) = glycogen_pdf();
+    let _ = viewer.set_live_text_enabled(true);
+    let _ = viewer.update(PdfMessage::SearchChanged("missing".into()));
+    let generation = viewer.search.generation;
+    // Force a readable page, a failed display lookup and another readable page.
+    let candidates = [0, viewer.page_count(), 1];
+    for page in candidates {
+        let _ = viewer.search_event(generation, SearchEvent::NeedsReading { page });
+    }
+    let task = viewer.search_event(generation, SearchEvent::Finished);
+    let mut stream = iced_runtime::task::into_stream(task).unwrap();
+    let _ = viewer.update(PdfMessage::SearchOcrSkipped {
+        generation: generation - 1,
+        page: 2,
+    });
+    assert!(viewer.search.ocr_done.is_empty());
+    for (i, page) in candidates.into_iter().enumerate() {
+        let iced_runtime::Action::Output(message) = block_on(stream.next()).unwrap() else {
+            panic!("missing page outcome");
+        };
+        let _ = viewer.update(message);
+        assert!(viewer.search.ocr_done.contains(&page));
+        assert_eq!(viewer.search.ocr_scanning, Some((i + 1, candidates.len())));
+        assert!(!viewer.ocr_attempted.contains(&page));
+    }
+    let iced_runtime::Action::Output(done) = block_on(stream.next()).unwrap() else {
+        panic!("missing completion");
+    };
+    let _ = viewer.update(done);
+    assert_eq!(viewer.search.ocr_scanning, None);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn find_274_a_picture_only_pdf_selects_the_first_recognized_match_before_completion() {
+    use iced::futures::{StreamExt, executor::block_on};
+    use prev_pdf::worker::{Opened, flatten};
+
+    // Print the sample to pixels so the new document has no embedded words.
+    let (dir, printed) =
+        glycogen_with_background(b"BT /F1 36 Tf 50 690 Td (Photosynthesis Exam) Tj ET");
+    let page = flatten(block_on(printed.handle.display(0))).unwrap();
+    let pixels = page
+        .render(
+            2.,
+            PixelRect {
+                x: 0,
+                y: 0,
+                width: 1200,
+                height: 480,
+            },
+        )
+        .unwrap();
+    let path = dir.path().join("scan.pdf");
+    std::fs::write(
+        &path,
+        prev_pdf::image_page_document(&pixels, Size::new(600., 240.)).unwrap(),
+    )
+    .unwrap();
+    let (handle, opened) =
+        DocumentHandle::open(Arc::new(prev_pdf::mupdf_engine::MupdfEngine), path);
+    let Opened::Ready(info) = flatten(block_on(opened)).unwrap() else {
+        panic!("expected an unlocked scan");
+    };
+    let mut viewer = PdfViewer::new(handle, info, RenderPool::new(1));
+    let _ = viewer.set_live_text_enabled(true);
+    let task = viewer.update(PdfMessage::SearchChanged("photosynthesis".into()));
+    let mut native = iced_runtime::task::into_stream(task).unwrap();
+    let reading = loop {
+        if let iced_runtime::Action::Output(msg) = block_on(native.next()).unwrap() {
+            let task = viewer.update(msg);
+            if viewer.search.finished {
+                break task;
+            }
+        }
+    };
+    assert!(viewer.search.matches.is_empty());
+    let mut ocr = iced_runtime::task::into_stream(reading).unwrap();
+    let iced_runtime::Action::Output(result) = block_on(ocr.next()).unwrap() else {
+        panic!("missing recognized page");
+    };
+    let _ = viewer.update(result);
+    assert!(viewer.search.ocr_scanning.is_some());
+    assert_eq!(viewer.search.current, Some(0));
+    assert!(viewer.search.matches[0].1.from_ocr);
+}
+
+// Hold back native results so a requested jump really is pending. Once a
+// second word is known, #274 makes Next immediate even if OCR is unfinished.
+pub(in crate::pdf) fn pending_find(
+    viewer: &mut PdfViewer,
+    origin: usize,
+    ready: usize,
+) -> Vec<PdfMessage> {
+    let _ = viewer.set_live_text_enabled(true);
+    let _ = viewer.update(PdfMessage::GoTo {
+        page: origin,
+        point: None,
+    });
+    let _ = viewer.update(PdfMessage::SearchChanged("page".into()));
+    let generation = viewer.search.generation;
+    let mut remaining = Vec::new();
+    for (i, page) in (origin..3).chain((0..origin).rev()).enumerate() {
+        let mut send = |event| {
+            let msg = PdfMessage::SearchEvent(generation, event);
+            if i < ready {
+                let _ = viewer.update(msg);
+            } else {
+                remaining.push(msg);
+            }
+        };
+        send(SearchEvent::Matches {
+            page,
+            hits: vec![hit(100.)],
+        });
+        if page == origin {
+            send(SearchEvent::NeedsReading { page });
+        }
+        send(SearchEvent::Progress {
+            searched: i + 1,
+            total: 3,
+        });
+    }
+    remaining.push(PdfMessage::SearchEvent(generation, SearchEvent::Finished));
+    remaining.push(PdfMessage::SearchOcrFinished(generation));
+    remaining
+}
+
+#[test]
+fn previous_steps_from_the_origin_before_recognition_finishes() {
     let (_dir, mut viewer) = navigation_pdf();
-    let generation = with_recognition_pending(&mut viewer, 2, 2);
-    assert_eq!(viewer.search.current, None);
+    let mut remaining = pending_find(&mut viewer, 2, 3);
+    let done = remaining.pop().unwrap();
+    for msg in remaining {
+        let _ = viewer.update(msg);
+    }
+    assert!(viewer.search.ocr_scanning.is_some());
+    assert_eq!(viewer.search.current, Some(2));
     let _ = viewer.update(PdfMessage::PreviousMatch);
-    assert_eq!(viewer.current, 2, "do not jump to the first available result");
-    let _ = viewer.update(PdfMessage::SearchOcrFinished(generation));
+    assert_eq!((viewer.current, viewer.search.current), (1, Some(1)));
+    let _ = viewer.update(done);
     assert_eq!(viewer.search.current, Some(1));
     assert_eq!(viewer.current, 1);
 }
@@ -45,7 +282,7 @@ fn previous_while_recognition_delays_the_initial_match_steps_from_that_match() {
 fn later_page_choices_supersede_find_while_recognition_is_pending() {
     for choice in ["click", "extend", "go to", "select all", "initial"] {
         let (_dir, mut viewer) = navigation_pdf();
-        let generation = with_recognition_pending(&mut viewer, 0, usize::from(choice != "initial"));
+        let remaining = pending_find(&mut viewer, 0, usize::from(choice != "initial"));
         if choice != "initial" {
             assert_eq!(viewer.search.current, Some(0));
             let _ = viewer.update(PdfMessage::NextMatch);
@@ -63,7 +300,9 @@ fn later_page_choices_supersede_find_while_recognition_is_pending() {
         }
         let targets = viewer.target_pages();
         assert!(targets.contains(&2));
-        let _ = viewer.update(PdfMessage::SearchOcrFinished(generation));
+        for msg in remaining {
+            let _ = viewer.update(msg);
+        }
         assert_eq!(viewer.target_pages(), targets, "lost {choice} to late recognition");
         assert_eq!(viewer.search.matches.len(), 3);
         let _ = viewer.update(PdfMessage::NextMatch);
@@ -74,7 +313,7 @@ fn later_page_choices_supersede_find_while_recognition_is_pending() {
 #[test]
 fn a_pending_find_step_cannot_move_the_page_during_a_text_drag() {
     let (_dir, mut viewer) = glycogen_pdf();
-    let generation = with_recognition_pending(&mut viewer, 0, 1);
+    let remaining = pending_find(&mut viewer, 0, 1);
     let display = iced::futures::executor::block_on(viewer.handle.display(0))
         .unwrap()
         .unwrap();
@@ -92,7 +331,9 @@ fn a_pending_find_step_cannot_move_the_page_during_a_text_drag() {
     assert!(selected.contains("page"), "{selected}");
     let before = viewer.view;
 
-    let _ = viewer.update(PdfMessage::SearchOcrFinished(generation));
+    for msg in remaining {
+        let _ = viewer.update(msg);
+    }
     assert_eq!(viewer.current, 0, "the reader is still dragging on page one");
     assert_eq!(viewer.view, before);
     let _ = viewer.update(PdfMessage::Release { x: end, y });
@@ -105,7 +346,7 @@ fn a_pending_find_step_cannot_move_the_page_during_a_text_drag() {
 fn only_reader_scrolling_supersedes_an_early_next() {
     for from_input in [true, false] {
         let (_dir, mut viewer) = navigation_pdf();
-        let generation = with_recognition_pending(&mut viewer, 0, 1);
+        let remaining = pending_find(&mut viewer, 0, 1);
         let _ = viewer.update(PdfMessage::NextMatch);
         let view = Area { y: viewer.view.y + 10., ..viewer.view };
         let _ = viewer.update(if from_input {
@@ -113,7 +354,9 @@ fn only_reader_scrolling_supersedes_an_early_next() {
         } else {
             PdfMessage::ViewChanged(view)
         });
-        let _ = viewer.update(PdfMessage::SearchOcrFinished(generation));
+        for msg in remaining {
+            let _ = viewer.update(msg);
+        }
         assert_eq!(viewer.search.current, Some(if from_input { 0 } else { 1 }));
     }
 }
@@ -123,7 +366,7 @@ fn only_reader_scrolling_supersedes_an_early_next() {
 fn creating_text_from_the_page_menu_supersedes_an_unfinished_find_jump() {
     for note in [false, true] {
         let (_dir, mut viewer) = navigation_pdf();
-        let generation = with_recognition_pending(&mut viewer, 0, 1);
+        let remaining = pending_find(&mut viewer, 0, 1);
         let _ = viewer.update(PdfMessage::NextMatch);
         assert_eq!(viewer.search.pending_steps, 1);
         let before = viewer.view;
@@ -133,7 +376,9 @@ fn creating_text_from_the_page_menu_supersedes_an_unfinished_find_jump() {
             note,
         }));
         let id = viewer.edit.text.as_ref().unwrap().annotation.id.clone();
-        let _ = viewer.update(PdfMessage::SearchOcrFinished(generation));
+        for msg in remaining {
+            let _ = viewer.update(msg);
+        }
         assert_eq!(viewer.current, 0, "Find moved away from the new editor");
         assert_eq!(viewer.view, before);
         let edit = viewer.edit.text.as_ref().unwrap();
@@ -232,7 +477,7 @@ fn the_nearest_earlier_hit_can_settle_before_search_reaches_page_one() {
     let _ = viewer.search_event(generation, SearchEvent::Matches {
         page: 1, hits: vec![hit(100.), hit(200.)],
     });
-    assert_eq!(viewer.search.current, None, "this page might still need OCR");
+    assert_eq!(viewer.search.current, Some(0), "the native match is already usable");
     let _ = viewer.search_event(generation, SearchEvent::Progress { searched: 2, total: 3 });
     assert_eq!(viewer.search.current, Some(0));
     let _ = viewer.search_event(generation, SearchEvent::Matches {
@@ -243,7 +488,7 @@ fn the_nearest_earlier_hit_can_settle_before_search_reaches_page_one() {
 }
 
 #[test]
-fn a_native_hit_on_the_origin_waits_for_that_pages_ocr_decision() {
+fn a_native_hit_on_the_origin_stays_selected_when_ocr_adds_a_word_above_it() {
     let (_dir, mut viewer) = navigation_pdf();
     let _ = viewer.set_live_text_enabled(true);
     let _ = viewer.update(PdfMessage::SearchChanged("page".into()));
@@ -251,14 +496,16 @@ fn a_native_hit_on_the_origin_waits_for_that_pages_ocr_decision() {
     let _ = viewer.search_event(generation, SearchEvent::Matches {
         page: 0, hits: vec![hit(300.)],
     });
-    assert_eq!(viewer.search.current, None);
+    assert_eq!(viewer.search.current, Some(0));
     let _ = viewer.search_event(generation, SearchEvent::NeedsReading { page: 0 });
     let _ = viewer.search_event(generation, SearchEvent::Progress { searched: 1, total: 3 });
-    assert_eq!(viewer.search.current, None);
-    viewer.search.ocr_done.insert(0);
-    viewer.append_patch_matches(0, vec![hit(100.)]);
     assert_eq!(viewer.search.current, Some(0));
+    let before = viewer.view;
+    viewer.append_patch_matches(0, vec![hit(100.)]);
+    assert_eq!(viewer.search.current, Some(1));
     assert_eq!(viewer.search.matches[0].1.bounds().y0, 100.);
+    assert_eq!(viewer.search.matches[1].1.bounds().y0, 300.);
+    assert_eq!(viewer.view, before);
 }
 
 #[test]
@@ -1054,12 +1301,10 @@ fn a_new_search_starts_on_the_current_page_then_forward_and_wraps_last() {
     assert_eq!(viewer.search.matches[1].0, 2);
 }
 
-/// Wish #215: when nothing matches forward and OCR is still pending on both a
-/// forward page and a nearer backward page, Find must wait for the forward page
-/// first, then wait for the nearer backward page, and settle immediately once
-/// no closer page can still match (without waiting for a farther early scan).
+/// Wishes #215 and #274: use the nearest earlier native hit when nothing
+/// matches forward. A closer word found by OCR must not take over the view.
 #[test]
-fn backward_fallback_waits_for_forward_and_nearer_backward_ocr_before_selecting_earlier_native_hit() {
+fn backward_fallback_keeps_the_earlier_native_hit_during_forward_and_nearer_backward_ocr() {
     let (_dir, mut viewer) = glycogen_pdf();
     let _ = viewer.set_live_text_enabled(true);
     let display = iced::futures::executor::block_on(viewer.handle.display(1))
@@ -1095,11 +1340,8 @@ fn backward_fallback_waits_for_forward_and_nearer_backward_ocr_before_selecting_
         viewer.search.finished = true;
         viewer.search.ocr_scanning = Some((0, 2));
         viewer.select_first_when_settled();
-        assert_eq!(
-            viewer.search.current, None,
-            "must wait while current/forward page 3 still awaits OCR"
-        );
-        // Current page 3 finishes OCR with 0 matches: must still wait for nearer backward page 2.
+        assert_eq!((viewer.current, viewer.search.current), (0, Some(0)));
+        // Current page 3 finishes OCR with 0 matches.
         let _ = viewer.update(PdfMessage::SearchOcrPage {
             generation,
             page: 2,
@@ -1109,14 +1351,11 @@ fn backward_fallback_waits_for_forward_and_nearer_backward_ocr_before_selecting_
             scanned: 1,
             total: 2,
         });
-        assert_eq!(
-            viewer.search.current, None,
-            "after forward settles empty, must still wait for nearer backward page 2 OCR"
-        );
+        assert_eq!((viewer.current, viewer.search.current), (0, Some(0)));
         generation
     };
 
-    // Case 1: nearer backward page 2 yields a match -> immediately selects page 2.
+    // Case 1: a nearer backward match joins the list without moving the reader.
     let generation = setup(&mut viewer);
     let _ = viewer.update(PdfMessage::SearchOcrPage {
         generation,
@@ -1128,13 +1367,10 @@ fn backward_fallback_waits_for_forward_and_nearer_backward_ocr_before_selecting_
         total: 2,
     });
     assert_eq!(viewer.search.matches.len(), 2);
-    assert_eq!(viewer.search.current, Some(1));
-    assert_eq!(
-        viewer.search.matches[1].0, 1,
-        "nearer backward scanned page 2 wins over earlier native page 1"
-    );
+    assert_eq!((viewer.current, viewer.search.current), (0, Some(0)));
+    assert_eq!(viewer.search.matches[1].0, 1);
 
-    // Case 2: nearer backward page 2 yields 0 matches -> immediately selects native page 1.
+    // Case 2: nearer backward page 2 yields 0 matches.
     let generation = setup(&mut viewer);
     let _ = viewer.update(PdfMessage::SearchOcrPage {
         generation,
@@ -1149,20 +1385,16 @@ fn backward_fallback_waits_for_forward_and_nearer_backward_ocr_before_selecting_
     assert_eq!(viewer.search.current, Some(0));
     assert_eq!(
         viewer.search.matches[0].0, 0,
-        "empty OCR on page 2 unblocks earlier native page 1"
+        "empty OCR on page 2 keeps earlier native page 1"
     );
 
-    // Case 3: nearer backward page 2 is skipped -> SearchOcrFinished selects page 1 cleanly.
+    // Case 3: nearer backward page 2 is skipped.
     let generation = setup(&mut viewer);
     let _ = viewer.update(PdfMessage::SearchOcrFinished(generation));
     assert_eq!(viewer.search.current, Some(0));
     assert_eq!(viewer.search.matches[0].0, 0);
 
-    // Case 4 (Sol review Blocker 2): native hit at y = 300 on the chosen
-    // nearest earlier page (page 2, index 1) while page 2 ITSELF awaits an OCR
-    // patch for unreadable glyphs above it: Find must wait for page 2's OCR
-    // patch so an earlier hit at y = 100 becomes the initial selection instead
-    // of locking onto y = 300.
+    // Case 4: a hit on the chosen earlier page itself can have a patch above it.
     let setup_same_page_patch = |viewer: &mut PdfViewer| -> u64 {
         let _ = viewer.update(PdfMessage::GoTo { page: 2, point: None });
         viewer.ocr_pages.clear();
@@ -1185,14 +1417,11 @@ fn backward_fallback_waits_for_forward_and_nearer_backward_ocr_before_selecting_
         viewer.search.finished = true;
         viewer.search.ocr_scanning = Some((0, 1));
         viewer.select_first_when_settled();
-        assert_eq!(
-            viewer.search.current, None,
-            "chosen backward page 2 must wait for its own pending OCR patch"
-        );
+        assert_eq!((viewer.current, viewer.search.current), (1, Some(0)));
         generation
     };
 
-    // Subcase 4a: page 2's OCR patch supplies an earlier hit at y = 100 -> picks y = 100.
+    // Subcase 4a: a patch at y = 100 moves the index of y = 300.
     let generation = setup_same_page_patch(&mut viewer);
     let _ = viewer.update(PdfMessage::SearchOcrPatch {
         generation,
@@ -1204,14 +1433,11 @@ fn backward_fallback_waits_for_forward_and_nearer_backward_ocr_before_selecting_
         total: 1,
     });
     assert_eq!(viewer.search.matches.len(), 2);
-    assert_eq!(viewer.search.current, Some(0));
-    assert_eq!(
-        viewer.search.matches[0].1.bounds().y0,
-        100.0,
-        "must land on the earlier y = 100 OCR patch hit on page 2, not y = 300"
-    );
+    assert_eq!(viewer.search.current, Some(1));
+    assert_eq!(viewer.search.matches[0].1.bounds().y0, 100.0);
+    assert_eq!(viewer.search.matches[1].1.bounds().y0, 300.0);
 
-    // Subcase 4b: page 2's OCR patch yields 0 matches -> immediately selects y = 300.
+    // Subcase 4b: an empty patch keeps y = 300.
     let generation = setup_same_page_patch(&mut viewer);
     let _ = viewer.update(PdfMessage::SearchOcrPatch {
         generation,
@@ -1227,13 +1453,10 @@ fn backward_fallback_waits_for_forward_and_nearer_backward_ocr_before_selecting_
     assert_eq!(viewer.search.matches[0].1.bounds().y0, 300.0);
 }
 
-/// Wish #212 (review follow-up): when starting a search on a scanned page
-/// (page 2) while a later page (page 3) has a native-text match, Find must
-/// not prematurely select page 3 during native search before page 2's OCR
-/// completes; if page 2's OCR matches, page 2 is selected; if page 2 yields
-/// zero matches or is skipped, page 3 is selected once page 2 finishes.
+/// Wishes #212 and #274: select the first native hit forward while the
+/// origin page awaits recognition. A late origin hit goes before it.
 #[test]
-fn nearer_pending_scan_blocks_later_native_hit_until_resolved() {
+fn nearer_pending_scan_does_not_block_or_replace_a_later_native_hit() {
     let (_dir, mut viewer) = glycogen_pdf();
     let _ = viewer.set_live_text_enabled(true);
     let _ = viewer.update(PdfMessage::GoTo { page: 1, point: None });
@@ -1246,8 +1469,7 @@ fn nearer_pending_scan_blocks_later_native_hit_until_resolved() {
         viewer.ocr_attempted.clear();
         let _ = viewer.update(PdfMessage::SearchChanged("protein".into()));
         let generation = viewer.search.generation;
-        // Even if an unrelated background OCR request had already marked page 2
-        // as `ocr_attempted`, it has not finished yet and must not unblock page 3.
+        // Another background OCR request has started but has not completed.
         viewer.ocr_attempted.insert(1);
         let _ = viewer.update(PdfMessage::SearchEvent(
             generation,
@@ -1267,18 +1489,12 @@ fn nearer_pending_scan_blocks_later_native_hit_until_resolved() {
                 hits: vec![hit(300.0)],
             },
         ));
-        assert_eq!(
-            viewer.search.current, None,
-            "later native hit on page 3 must wait while nearer page 2 needs OCR"
-        );
+        assert_eq!((viewer.current, viewer.search.current), (2, Some(0)));
         // Native search finishes; OCR is still running (simulate ocr_scanning = Some).
         viewer.search.finished = true;
         viewer.search.ocr_scanning = Some((0, 1));
         viewer.select_first_when_settled();
-        assert_eq!(
-            viewer.search.current, None,
-            "page 3 still waits while page 2's OCR has not finished"
-        );
+        assert_eq!((viewer.current, viewer.search.current), (2, Some(0)));
         generation
     };
 
@@ -1287,7 +1503,7 @@ fn nearer_pending_scan_blocks_later_native_hit_until_resolved() {
         .unwrap()
         .unwrap();
 
-    // Case 1: nearer scanned page 2 yields a match -> page 2 wins over page 3.
+    // Case 1: nearer scanned page 2 yields a match before the selected word.
     let generation = setup_native_before_finished(&mut viewer);
     let _ = viewer.update(PdfMessage::SearchOcrPage {
         generation,
@@ -1299,13 +1515,11 @@ fn nearer_pending_scan_blocks_later_native_hit_until_resolved() {
         total: 1,
     });
     assert_eq!(viewer.search.matches.len(), 2);
-    assert_eq!(viewer.search.current, Some(0));
-    assert_eq!(
-        viewer.search.matches[0].0, 1,
-        "nearer scanned page 2 is selected first once its OCR arrives"
-    );
+    assert_eq!((viewer.current, viewer.search.current), (2, Some(1)));
+    assert_eq!(viewer.search.matches[0].0, 1);
+    assert_eq!(viewer.search.matches[1].0, 2);
 
-    // Case 2: nearer scanned page 2 yields zero matches -> immediately selects page 3.
+    // Case 2: nearer scanned page 2 yields zero matches.
     let generation = setup_native_before_finished(&mut viewer);
     let _ = viewer.update(PdfMessage::SearchOcrPage {
         generation,
@@ -1320,18 +1534,17 @@ fn nearer_pending_scan_blocks_later_native_hit_until_resolved() {
     assert_eq!(viewer.search.current, Some(0));
     assert_eq!(
         viewer.search.matches[0].0, 2,
-        "zero-match OCR on page 2 immediately unblocks page 3"
+        "zero-match OCR on page 2 keeps page 3"
     );
 
-    // Case 3: nearer scanned page 2 is skipped without a Page/Patch message ->
-    // SearchOcrFinished clears ocr_scanning and selects page 3 cleanly.
+    // Case 3: even with only a final completion, keep the current word.
     let generation = setup_native_before_finished(&mut viewer);
     let _ = viewer.update(PdfMessage::SearchOcrFinished(generation));
     assert_eq!(viewer.search.matches.len(), 1);
     assert_eq!(viewer.search.current, Some(0));
     assert_eq!(
         viewer.search.matches[0].0, 2,
-        "skipped OCR on page 2 still completes selection on page 3 at SearchOcrFinished"
+        "finishing recognition keeps page 3 selected"
     );
 }
 
@@ -1359,10 +1572,6 @@ fn search_result_tracks_the_same_word_across_ocr_insertions_and_rejects_stale_qu
     let _ = viewer.update(choose);
     assert_eq!(viewer.search.current, Some(0));
 }
-
-#[cfg(test)]
-#[path = "../../../../test_rng.rs"]
-mod random;
 
 #[test]
 fn property_p4_visible_find_tracks_late_ocr_and_page_turns() {

@@ -48,7 +48,7 @@ fn verify_external_readers(path: &Path) {
             String::from_utf8_lossy(&check.stderr)
         );
     }
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let prefix = dir.path().join("page");
     if let Ok(render) = Command::new("pdftoppm")
         .args(["-png", "-singlefile", "-r", "144"])

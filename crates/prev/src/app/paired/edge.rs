@@ -28,6 +28,11 @@ pub(in crate::app) struct Hold {
 }
 
 impl Hold {
+    /// Whether its spot has come up, filling its half (wish 275).
+    pub(in crate::app) fn shown(self) -> bool {
+        self.visible && edge_now() >= self.deadline
+    }
+
     pub(in crate::app) fn ready(
         self,
         edge: Option<Edge>,
@@ -167,7 +172,7 @@ impl Window {
         }
         self.split_targets(image)?
             .into_iter()
-            .find(|edge| edge.bounds().contains(at))
+            .find(|edge| edge.takes(at))
     }
 
     pub(in crate::app) fn file_edge(
@@ -238,9 +243,9 @@ impl Prev {
         Task::batch([open, swap, self.choose(ticket, item)])
     }
 
-    // The half-page preview is reserved for an armed drop. The four
-    // smaller targets remain visible throughout the drag, including dwell.
-    pub(in crate::app) fn side_preview(&self, id: window::Id) -> Option<Element<'static, Message>> {
+    /// The edge whose spot fills its half of window `id`, so that letting go
+    /// now opens the file there.
+    pub(in crate::app) fn chosen_edge(&self, id: window::Id) -> Option<Edge> {
         let win = &self.windows[&id];
         let edge = if let Some(hold) = win.file_split {
             hold.visible.then_some(hold.edge)?
@@ -252,23 +257,25 @@ impl Prev {
             (id == target && !drag.cancelled && drag.chosen).then_some(edge)?
         };
         (win.active_tab().id == edge.owner && !win.settings_open && win.comparison_state.is_none())
-            .then(|| edge_preview(edge))
+            .then_some(edge)
     }
 
+    /// The four spots at the edges of window `id`'s document, there from the
+    /// start of a drag they can take to its end. The one chosen grows to fill
+    /// its half and the others step aside.
     pub(in crate::app) fn split_rails(&self, id: window::Id) -> Option<Element<'static, Message>> {
+        use ui::edge_spots::{Held, edge_spots};
         let delay = self.settings.edge_split_delay.duration()?;
         let win = &self.windows[&id];
         let mut hovered = None;
-        let mut ready = false;
-        let mut deadline = None;
         if let Some(hold) = win.file_split {
             hovered = Some(hold.edge);
-            ready = hold.visible;
-            deadline = Some(hold.deadline);
         } else if let Some(drag) = self
             .window_drop
             .as_ref()
-            .filter(|d| !d.cancelled && d.docs.len() == 1)
+            // Wish 276: a window with several tabs splits too, its shown
+            // document taking the side.
+            .filter(|d| !d.cancelled)
         {
             let own = self.new_window_card == Some(id) && win.edge_companion(drag.doc).is_some();
             if !own
@@ -276,12 +283,10 @@ impl Prev {
             {
                 return None;
             }
-            if let Some((window_drop::Spot::Edge(target, edge), since)) = drag.spot
+            if let Some((window_drop::Spot::Edge(target, edge), _)) = drag.spot
                 && target == id
             {
                 hovered = Some(edge);
-                ready = drag.chosen;
-                deadline = Some(since + delay);
             }
         } else if !(win.drag_rails
             || self.new_window_card == Some(id)
@@ -293,61 +298,63 @@ impl Prev {
         {
             return None;
         }
-        let targets = win.split_targets(false)?;
-        let mut layers = iced::widget::Stack::new().width(Fill).height(Fill);
-        if let Some(half) = self.side_preview(id) {
-            layers = layers.push(half);
-        }
-        for edge in targets {
-            let selected = Some(edge) == hovered;
-            let until = if selected && !ready { deadline } else { None };
-            layers = layers.push(edge.view(selected && ready, until, delay));
-        }
-        Some(layers.into())
+        let edges = win.split_targets(false)?;
+        let index = |edge: Edge| edges.iter().position(|other| *other == edge);
+        let held = match (
+            self.chosen_edge(id).and_then(index),
+            hovered.and_then(index),
+        ) {
+            (Some(chosen), _) => Held::Chosen(chosen),
+            (None, Some(over)) => Held::Holding(over, delay),
+            (None, None) => Held::None,
+        };
+        Some(edge_spots(edges.map(Edge::spot), held).into())
     }
 }
 
 impl Edge {
+    /// The room left for a spot at each side and at the top and bottom, and
+    /// how far it rests from the edge.
+    fn room(self) -> (f32, f32, f32) {
+        let (space_x, space_y) = card_margins(self.area);
+        (space_x, space_y, 8_f32.min(space_x / 5.).min(space_y / 5.))
+    }
+
+    /// Where holding counts: around the spot at rest, and on to the edge of
+    /// the document, which is where a pointer thrown at the edge stops.
     pub(in crate::app) fn bounds(self) -> Rectangle {
         let area = self.area;
-        let (space_x, space_y) = card_margins(area);
-        let pad = 8_f32.min(space_x / 5.).min(space_y / 5.);
+        let (space_x, space_y, pad) = self.room();
         let first = self.side == Pane::First;
         if self.orientation == SplitOrientation::Vertical {
-            let width = (space_x - 2. * pad).min(104.);
+            let width = pad + (space_x - 2. * pad).min(104.);
             let height = (area.height * 0.5).clamp(80., 264.);
             Rectangle {
-                x: area.x + if first { pad } else { area.width - pad - width },
+                x: area.x + if first { 0. } else { area.width - width },
                 y: area.center_y() - height / 2.,
                 width,
                 height,
             }
         } else {
             let width = (area.width * 0.42).clamp(100., 296.);
-            let height = (space_y - 2. * pad).min(58.).min(area.height * 0.20);
+            let height = pad + (space_y - 2. * pad).min(58.).min(area.height * 0.20);
             Rectangle {
                 x: area.center_x() - width / 2.,
-                y: area.y
-                    + if first {
-                        pad
-                    } else {
-                        area.height - pad - height
-                    },
+                y: area.y + if first { 0. } else { area.height - height },
                 width,
                 height,
             }
         }
     }
 
-    fn view(
-        self,
-        ready: bool,
-        until: Option<Instant>,
-        delay: std::time::Duration,
-    ) -> Element<'static, Message> {
-        use iced::widget::{column, row, text};
-        use ui::reading as bar;
-        let rect = self.bounds();
+    /// Whether a pointer at `at` holds on this spot, the very edge of the
+    /// document included.
+    fn takes(self, at: Point) -> bool {
+        let hit = self.bounds();
+        (hit.x..=hit.x + hit.width).contains(&at.x) && (hit.y..=hit.y + hit.height).contains(&at.y)
+    }
+
+    fn spot(self) -> ui::edge_spots::Spot {
         let (symbol, name) = match (self.orientation, self.side) {
             (SplitOrientation::Vertical, Pane::First) => {
                 ("rectangle.lefthalf.filled", "Split Left")
@@ -362,178 +369,60 @@ impl Edge {
                 ("rectangle.bottomhalf.filled", "Split Bottom")
             }
         };
-        let tint = if ready {
-            bar::SymbolTint::Active
+        ui::edge_spots::Spot {
+            rest: self.rest(),
+            half: self.half(),
+            symbol,
+            name,
+        }
+    }
+
+    /// The spot at rest, within where holding on it counts.
+    pub(in crate::app) fn rest(self) -> Rectangle {
+        let (_, _, pad) = self.room();
+        let hit = self.bounds();
+        let first = self.side == Pane::First;
+        if self.orientation == SplitOrientation::Vertical {
+            let (width, height) = (hit.width - pad, hit.height.min(120.));
+            Rectangle {
+                x: hit.x + if first { pad } else { 0. },
+                y: hit.center_y() - height / 2.,
+                width,
+                height,
+            }
         } else {
-            bar::SymbolTint::Ink
-        };
-        let icon = bar::sf_symbol(symbol, Icon::TwoPager, 16., 18, true, tint);
-        let label = if ready {
-            "Release to split"
-        } else if until.is_some() {
-            "Hold to split"
-        } else {
-            name
-        };
-        let content: Element<'static, Message> = if rect.width >= 142. && rect.height >= 22. {
-            let caption = text(label)
-                .size(12)
-                .font(bar::name_font())
-                .wrapping(text::Wrapping::None);
-            row![icon, caption].spacing(7).align_y(Center).into()
-        } else if rect.width >= 98. && rect.height >= 52. {
-            let caption = text(label)
-                .size(12)
-                .font(bar::name_font())
-                .wrapping(text::Wrapping::Word)
-                .width(Fill)
-                .align_x(Center);
-            container(column![icon, caption].spacing(6).width(Fill).align_x(Center))
-                .width(Fill)
-                .padding([0, 8])
-                .into()
-        } else {
-            icon
-        };
-        let card = container(content)
-            .center_x(rect.width)
-            .center_y(rect.height)
-            .style(move |theme| {
-                let progress = if ready {
-                    1.
-                } else if let Some(end) = until {
-                    let left = end.saturating_duration_since(edge_now()).as_secs_f32();
-                    0.25 + 0.55 * (1. - left / delay.as_secs_f32()).clamp(0., 1.)
+            let (width, height) = (hit.width.min(200.), (hit.height - pad).min(46.));
+            Rectangle {
+                x: hit.center_x() - width / 2.,
+                y: if first {
+                    hit.y + pad
                 } else {
-                    0.
-                };
-                let accent = bar::accent(theme);
-                let blend = |base: Color, t: f32| {
-                    Color::from_rgba(
-                        base.r + (accent.r - base.r) * t,
-                        base.g + (accent.g - base.g) * t,
-                        base.b + (accent.b - base.b) * t,
-                        0.94,
-                    )
-                };
-                container::Style::default()
-                    .color(if ready {
-                        bar::active_ink(theme)
-                    } else {
-                        bar::title(theme)
-                    })
-                    .background(blend(bar::menu_fill(theme), progress * 0.14))
-                    .border(
-                        iced::border::rounded(12)
-                            .width(1. + 1.5 * progress)
-                            .color(blend(bar::hairline(theme), progress)),
-                    )
-            });
-        let layer = container(card)
-            .padding(iced::Padding::default().top(rect.y).left(rect.x))
-            .width(Fill)
-            .height(Fill);
-        if let Some(end) = until {
-            pdf_window::redraws(layer, end)
-        } else {
-            layer.into()
-        }
-    }
-}
-
-fn edge_preview(edge: Edge) -> Element<'static, Message> {
-    let mut slot = edge.area;
-    let gap = ui::resize::HANDLE_WIDTH;
-    match edge.orientation {
-        SplitOrientation::Vertical => {
-            slot.width = (slot.width - gap) / 2.;
-            if edge.side == Pane::Second {
-                slot.x += slot.width + gap;
-            }
-        }
-        SplitOrientation::Horizontal => {
-            slot.height = (slot.height - gap) / 2.;
-            if edge.side == Pane::Second {
-                slot.y += slot.height + gap;
+                    hit.y + hit.height - pad - height
+                },
+                width,
+                height,
             }
         }
     }
-    Element::new(HalfPreview {
-        slot: slot.shrink(8.),
-        canvas: edge.area,
-    })
-}
 
-/// Keep the outline and tint off the middle controls, even when the
-/// horizontal divider would pass directly through the card titles.
-struct HalfPreview {
-    slot: Rectangle,
-    canvas: Rectangle,
-}
-
-impl iced::advanced::Widget<Message, iced::Theme, iced::Renderer> for HalfPreview {
-    fn size(&self) -> iced::Size<iced::Length> {
-        iced::Size::new(Fill, Fill)
-    }
-
-    fn layout(
-        &mut self,
-        _: &mut iced::advanced::widget::Tree,
-        _: &iced::Renderer,
-        limits: &iced::advanced::layout::Limits,
-    ) -> iced::advanced::layout::Node {
-        iced::advanced::layout::Node::new(limits.max())
-    }
-
-    fn draw(
-        &self,
-        _: &iced::advanced::widget::Tree,
-        renderer: &mut iced::Renderer,
-        theme: &iced::Theme,
-        _: &iced::advanced::renderer::Style,
-        _: iced::advanced::Layout<'_>,
-        _: iced::mouse::Cursor,
-        viewport: &Rectangle,
-    ) {
-        use iced::advanced::{Renderer as _, renderer::Quad};
-        let area = self.canvas;
-        let (x, y) = card_margins(area);
-        let accent = ui::reading::accent(theme);
-        for clip in [
-            Rectangle { height: y, ..area },
-            Rectangle {
-                y: area.y + area.height - y,
-                height: y,
-                ..area
-            },
-            Rectangle {
-                y: area.y + y,
-                width: x,
-                height: area.height - 2. * y,
-                ..area
-            },
-            Rectangle {
-                x: area.x + area.width - x,
-                y: area.y + y,
-                width: x,
-                height: area.height - 2. * y,
-            },
-        ] {
-            if let Some(bounds) = clip.intersection(viewport)
-                && bounds.intersection(&self.slot).is_some()
-            {
-                renderer.with_layer(bounds, |r| {
-                    r.fill_quad(
-                        Quad {
-                            bounds: self.slot,
-                            border: iced::border::rounded(12).width(2.).color(accent),
-                            ..Default::default()
-                        },
-                        accent.scale_alpha(0.10),
-                    );
-                });
+    /// The spot once chosen: its half of the document, less a margin.
+    pub(in crate::app) fn half(self) -> Rectangle {
+        let mut half = self.area;
+        match self.orientation {
+            SplitOrientation::Vertical => {
+                half.width = (half.width - ui::resize::HANDLE_WIDTH) / 2.;
+                if self.side == Pane::Second {
+                    half.x += half.width + ui::resize::HANDLE_WIDTH;
+                }
+            }
+            SplitOrientation::Horizontal => {
+                half.height /= 2.;
+                if self.side == Pane::Second {
+                    half.y += half.height;
+                }
             }
         }
+        half.shrink(8.)
     }
 }
 

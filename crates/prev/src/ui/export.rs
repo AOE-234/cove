@@ -9,6 +9,7 @@ use iced::{Center, Element, Fill};
 
 use super::button::{Kind, Size as ButtonSize};
 use super::dropdown::{self, Entry};
+use super::reading::switch::{self, choice};
 use super::{Icon, Type, component, style};
 use crate::image::editor::{self, SvgBackground};
 
@@ -83,20 +84,13 @@ pub fn dialog<'a, Message: Clone + 'a>(
     page: Element<'a, Message>,
     dialog: Dialog<'a, Message>,
 ) -> Element<'a, Message> {
-    let options = |options: Vec<(&'static str, String)>,
+    let choices = |options: &[(&'static str, String)],
                    chosen: &str,
                    message: fn(&'static str) -> Message| {
-        component::connected(
-            options
-                .into_iter()
-                .map(|(id, label)| {
-                    super::button(Kind::Tonal, label)
-                        .size(ButtonSize::ExtraSmall)
-                        .selected(chosen == id)
-                        .on_press(message(id))
-                })
-                .collect(),
-        )
+        options
+            .iter()
+            .map(|(id, label)| choice(label, chosen == *id, message(id)))
+            .collect::<Vec<_>>()
     };
     let is_svg = dialog.svg.is_some();
     let mut body = column![
@@ -111,7 +105,11 @@ pub fn dialog<'a, Message: Clone + 'a>(
             .filter(|(id, ..)| matches!(*id, "png" | "jpeg" | "webp"))
             .map(|(id, name, _)| (*id, (*name).to_owned()))
             .collect();
-        body = body.push(options(svg_formats, dialog.format, dialog.on_format));
+        body = body.push(switch::switch(choices(
+            &svg_formats,
+            dialog.format,
+            dialog.on_format,
+        )));
     } else {
         // The formats in two rows, the common ones first.
         let formats: Vec<(&'static str, String)> = editor::EXPORT_FORMATS
@@ -119,20 +117,22 @@ pub fn dialog<'a, Message: Clone + 'a>(
             .map(|(id, name, _)| (*id, (*name).to_owned()))
             .collect();
         let (common, other) = formats.split_at(formats.len().min(5));
-        body = body
-            .push(options(common.to_vec(), dialog.format, dialog.on_format))
-            .push(options(other.to_vec(), dialog.format, dialog.on_format));
+        body = body.push(switch::rows(vec![
+            choices(common, dialog.format, dialog.on_format),
+            choices(other, dialog.format, dialog.on_format),
+        ]));
     }
     if dialog.format == "jpeg" {
         body = body.push(component::section(crate::fl!("export-quality")));
-        body = body.push(options(
-            editor::JPEG_QUALITIES
-                .iter()
-                .map(|(id, _)| (*id, editor::quality_label(id)))
-                .collect(),
+        let qualities: Vec<_> = editor::JPEG_QUALITIES
+            .iter()
+            .map(|(id, _)| (*id, editor::quality_label(id)))
+            .collect();
+        body = body.push(switch::switch(choices(
+            &qualities,
             dialog.quality,
             dialog.on_quality,
-        ));
+        )));
     }
     if let Some(sizes) = dialog.sizes {
         body = body.push(component::section(crate::fl!("export-size")));
@@ -151,7 +151,11 @@ pub fn dialog<'a, Message: Clone + 'a>(
         if is_svg {
             size_buttons.push(("custom", "Custom".to_owned()));
         }
-        body = body.push(options(size_buttons, sizes.chosen, dialog.on_size));
+        body = body.push(switch::switch(choices(
+            &size_buttons,
+            sizes.chosen,
+            dialog.on_size,
+        )));
         if let Some(svg) = &dialog.svg
             && sizes.chosen == "custom"
         {
@@ -204,23 +208,14 @@ pub fn dialog<'a, Message: Clone + 'a>(
         can_choose = svg.can_choose;
         let is_jpeg = dialog.format == "jpeg";
         body = body.push(component::section("Background"));
-        let bg_buttons = component::connected(
-            SvgBackground::ALL
-                .into_iter()
-                .map(|bg| {
-                    let disabled = is_jpeg && bg == SvgBackground::Transparent;
-                    let btn = super::button(Kind::Tonal, bg.label())
-                        .size(ButtonSize::ExtraSmall)
-                        .selected(svg.background == bg);
-                    if disabled {
-                        btn
-                    } else {
-                        btn.on_press((svg.on_background)(bg.id()))
-                    }
-                })
-                .collect(),
-        );
-        body = body.push(bg_buttons);
+        body = body.push(switch::switch(SvgBackground::ALL.map(|bg| {
+            choice(
+                bg.label(),
+                svg.background == bg,
+                (svg.on_background)(bg.id()),
+            )
+            .unavailable(is_jpeg && bg == SvgBackground::Transparent)
+        })));
         if is_jpeg && svg.auto_black_note {
             body = body.push(super::aligned(
                 super::styled(
@@ -250,7 +245,7 @@ pub fn dialog<'a, Message: Clone + 'a>(
     iced::widget::stack![
         page,
         iced::widget::opaque(
-            container(super::enter::grow(card))
+            container(card)
                 .center(Fill)
                 .style(style::scrim)
         )

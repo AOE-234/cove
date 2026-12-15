@@ -3,11 +3,14 @@ pub mod cascade;
 pub mod controls;
 pub mod split;
 pub(crate) mod document;
-pub use document::ASSISTANT_SYMBOL;
+pub use document::{ASSISTANT_SYMBOL, ContextRow, context_menu};
 pub mod open_menu;
 pub(crate) mod popover;
 #[cfg(target_os = "macos")]
 pub(crate) mod symbols_macos;
+pub mod pill;
+pub mod shade;
+pub mod switch;
 mod tile;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -249,6 +252,35 @@ pub fn name_font() -> iced::Font {
     }
 }
 
+/// A side panel's title row, the same for the Inspector and the Assistant:
+/// the title's size, its buttons' size, and the room above, after, below
+/// and before them.
+pub const PANEL_TITLE_SIZE: f32 = 15.0;
+pub const PANEL_BUTTON: f32 = 24.0;
+pub const PANEL_HEADER: [f32; 4] = [10.0, 12.0, 4.0, 24.0];
+
+pub fn panel_title<'a>(title: impl text::IntoFragment<'a>) -> iced::widget::Text<'a> {
+    text(title)
+        .size(PANEL_TITLE_SIZE)
+        .font(name_font())
+        .wrapping(text::Wrapping::None)
+}
+
+/// The reading bar's search box as it is in a window, for Start's to be the
+/// same one (wish 272): its height, its corners, the sizes of what is typed
+/// and of the shortcut beside it, and the room inside it.
+pub const SEARCH_HEIGHT: f32 = BarScale::Windowed.points(28.0);
+pub const SEARCH_RADIUS: f32 = BarScale::Windowed.points(8.0);
+pub const SEARCH_TEXT: f32 = BarScale::Windowed.points(11.5);
+pub const SEARCH_KEYS: f32 = BarScale::Windowed.points(10.5);
+pub const SEARCH_PADDING: f32 = 8.0;
+pub const SEARCH_SPACING: f32 = 5.0;
+
+/// The magnifying glass in that box.
+pub fn search_glass<'a, M: 'a>() -> Element<'a, M> {
+    Glyph::Search.image_at(BarScale::Windowed)
+}
+
 /// Only the filename receives hover feedback. The whole heading still
 /// determines the spacing of neighbouring toolbar controls.
 pub(crate) const PLATE_X: f32 = 5.;
@@ -472,7 +504,7 @@ pub(crate) enum BarScale {
 }
 
 impl BarScale {
-    pub(crate) fn points(self, base: f32) -> f32 {
+    pub(crate) const fn points(self, base: f32) -> f32 {
         match self {
             Self::Standard => base,
             Self::Windowed => base * 1.35,
@@ -1400,7 +1432,7 @@ pub fn glyph_button<'a, M: Clone + 'a>(
 }
 
 /// Extend the click area on the trailing side without disturbing ink spacing.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "A trailing hit area must be independent of visible glyph spacing")]
 pub(crate) fn glyph_button_with_tail<'a, M: Clone + 'a>(
     glyph: Glyph,
     label: String,
@@ -1548,7 +1580,7 @@ pub(crate) fn arranged_glyph<'a, M: Clone + 'a>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "Glyph layout separates tile width, hit area and visual state")]
 fn reading_glyph<'a, M: Clone + 'a>(
     glyph: Glyph,
     label: String,
@@ -1745,6 +1777,18 @@ pub(crate) fn sidebar_row_style(t: &Theme, status: button::Status, current: bool
     }
 }
 
+/// The fill and edge of the row a side list is at, in an outline or the
+/// search results: those of the chosen file on Start (wish 272).
+pub fn picked_row(t: &Theme) -> (Option<iced::Background>, iced::Border) {
+    let s = crate::ui::Scheme::of(t);
+    (
+        Some(s.tool_sel.into()),
+        iced::border::rounded(8)
+            .width(1)
+            .color(crate::ui::style::picked_outline(&s, s.chrome)),
+    )
+}
+
 pub(crate) fn search_drop_surface(t: &Theme, scale: BarScale) -> container::Style {
     let dark = t.extended_palette().is_dark;
     paper(t)
@@ -1838,7 +1882,7 @@ pub(crate) fn segment_style(t: &Theme, status: button::Status, chosen: bool) -> 
         (false, Hovered) => Some(s.hover),
         (false, _) => None,
     };
-    button::Style {
+    let style = button::Style {
         background: fill.map(Into::into),
         text_color: if chosen {
             s.primary
@@ -1862,7 +1906,8 @@ pub(crate) fn segment_style(t: &Theme, status: button::Status, chosen: bool) -> 
             Default::default()
         },
         ..Default::default()
-    }
+    };
+    pill::resting(style, chosen)
 }
 
 pub fn menu_fill(t: &Theme) -> Color {

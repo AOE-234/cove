@@ -157,7 +157,7 @@ fn cove_05_secondary_presses_stay_on_the_clicked_widget() {
             Event::Mouse(mouse::Event::ButtonReleased(button)),
         ]);
         assert!(
-            matches!(out.as_slice(), [Message::Pdf(_, Pdf::SidebarContext(ContextTarget::Note(0, id)))] if id == "note-a"),
+            matches!(out.as_slice(), [Message::Pdf(_, Pdf::SidebarContext(ContextTarget::Note(0, id), at))] if id == "note-a" && *at == card),
             "{out:?}"
         );
     }
@@ -174,7 +174,7 @@ fn cove_05_secondary_presses_stay_on_the_clicked_widget() {
     assert!(
         matches!(
             out.as_slice(),
-            [Message::Pdf(_, Pdf::SidebarContext(ContextTarget::Toolbar))]
+            [Message::Pdf(_, Pdf::SidebarContext(ContextTarget::Toolbar, at))] if *at == name
         ),
         "{out:?}"
     );

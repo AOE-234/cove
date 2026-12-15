@@ -279,8 +279,8 @@ pub(super) fn form_pdf() -> Vec<u8> {
 
 /// A folder with `form.pdf` in it.
 pub(super) fn form_in_folder() -> (tempfile::TempDir, PathBuf) {
-    let dir = tempfile::tempdir().unwrap();
-    let path = std::fs::canonicalize(dir.path()).unwrap().join("form.pdf");
+    let dir = crate::app::test_folder();
+    let path = dir.path().join("form.pdf");
     std::fs::write(&path, form_pdf()).unwrap();
     (dir, path)
 }
@@ -432,8 +432,8 @@ fn a_failed_save_at_quit_keeps_prev_running() {
 }
 
 fn png_in_folder(width: u32, height: u32) -> (tempfile::TempDir, PathBuf) {
-    let dir = tempfile::tempdir().unwrap();
-    let path = std::fs::canonicalize(dir.path()).unwrap().join("photo.png");
+    let dir = crate::app::test_folder();
+    let path = dir.path().join("photo.png");
     ::image::RgbaImage::from_pixel(width, height, ::image::Rgba([200, 30, 30, 255]))
         .save(&path)
         .unwrap();
@@ -1250,9 +1250,18 @@ fn walkthrough_photo_sharpen_undo_close_preserves_original_png() {
     let mut driver = Driver::new();
     let id = driver.open(&path);
     let doc = driver.prev.doc(id);
-    for edit in [image_window::Edit::Sharpen, image_window::Edit::Undo] {
-        driver.send(Message::Image(doc, image_window::Message::Edit(edit)));
-    }
+    assert!(!driver.images(id).unwrap().can_undo_current());
+    driver.send(Message::Image(
+        doc,
+        image_window::Message::Edit(image_window::Edit::Sharpen),
+    ));
+    assert!(driver.images(id).unwrap().can_undo_current());
+    assert_ne!(driver.prev.save_state(doc), SaveState::Saved);
+    driver.send(Message::Image(
+        doc,
+        image_window::Message::Edit(image_window::Edit::Undo),
+    ));
+    assert!(driver.images(id).unwrap().can_redo_current());
     let state = driver.prev.save_state(doc);
     driver.send(Message::CloseRequested(id));
     assert!(driver.run_until(Duration::from_secs(30), |d| d.closed.contains(&id)));
@@ -1265,8 +1274,8 @@ fn markdown_failed_save_allows_undo_close_or_explicit_discard_at_quit() {
     use iced::widget::text_editor;
     use markdown::{LeaveChoice, Message as M, edit::SaveOutcome};
     for discard in [false, true] {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().canonicalize().unwrap().join("notes.md");
+        let dir = crate::app::test_folder();
+        let path = dir.path().join("notes.md");
         std::fs::write(&path, "before").unwrap();
         let mut d = Driver::new();
         let opening = d.prev.open_document(path.clone());

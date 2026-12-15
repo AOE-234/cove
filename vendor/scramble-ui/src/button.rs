@@ -33,6 +33,11 @@ pub enum Kind {
     Row,
     /// A tab: the label turns primary when selected.
     Tab,
+    /// A place in a document's contents: the one the reader is in has a
+    /// quiet fill and a thin edge in the accent.
+    Place,
+    /// A choice in a switch. The switch draws the pill under the chosen one.
+    Segment,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,6 +114,12 @@ pub enum Position {
 
 /// Side padding of tab labels, kept small so fixed tabs fit narrow panels.
 const TAB_PADDING: f32 = 4.0;
+
+/// Corner radius of a place in the contents, and of a switch's choice.
+const PLACE_CORNER: f32 = 8.0;
+pub const SEGMENT_CORNER: f32 = 7.0;
+/// The least room on each side of a switch's labels.
+const SEGMENT_PADDING: f32 = 6.0;
 
 /// Inner corner radius of connected buttons.
 const INNER_CORNER: f32 = 8.0;
@@ -316,6 +327,11 @@ impl Look {
         if self.shape == Shape::Flat {
             return [0.0; 4];
         }
+        match self.kind {
+            Kind::Place => return [PLACE_CORNER; 4],
+            Kind::Segment => return [SEGMENT_CORNER; 4],
+            _ => {}
+        }
         let full = height / 2.0;
         let selected = self.selected == Some(true);
         let outer = if pressed {
@@ -414,6 +430,13 @@ fn colors(scheme: &Scheme, kind: Kind, selected: Option<bool>, enabled: bool) ->
             Some(scheme.secondary_container),
             scheme.on_secondary_container,
         ),
+        (Kind::Place, None | Some(false)) => plain(None, scheme.on_surface_variant),
+        (Kind::Place, Some(true)) => Colors {
+            outline: Some(super::style::picked_outline(scheme, scheme.chrome)),
+            ..plain(Some(scheme.tool_sel), scheme.on_surface)
+        },
+        (Kind::Segment, None | Some(false)) => plain(None, scheme.on_surface_variant),
+        (Kind::Segment, Some(true)) => plain(None, scheme.primary),
     }
 }
 
@@ -492,6 +515,8 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Built<'
             0.0
         } else if self.look.kind == Kind::Tab {
             TAB_PADDING
+        } else if self.look.kind == Kind::Segment {
+            SEGMENT_PADDING
         } else {
             self.look.size.padding()
         };
@@ -514,7 +539,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Built<'
             Length::Fixed(height),
             iced::Size::new(natural, height),
         );
-        let x = if self.look.kind == Kind::Row {
+        let x = if matches!(self.look.kind, Kind::Row | Kind::Place) {
             padding
         } else {
             ((size.width - content_size.width) / 2.0).max(0.0)
@@ -622,7 +647,8 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Built<'
             state_layer::PRESSED
         } else if state.focused && state.focus_visible {
             state_layer::FOCUSED
-        } else if hovered {
+        } else if hovered && !(self.look.kind == Kind::Segment && self.look.selected == Some(true)) {
+            // The chosen part of a switch is already where a click leads.
             state_layer::HOVERED
         } else {
             0.0
@@ -735,13 +761,19 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Built<'
             );
         }
         if state.focused && state.focus_visible {
+            // A switch's ring stays inside it, clear of the next choice.
+            let (out, width) = if self.look.kind == Kind::Segment {
+                (0.0, 2.0)
+            } else {
+                (2.0 + FOCUS_RING / 2.0, FOCUS_RING)
+            };
             renderer.fill_quad(
                 Quad {
-                    bounds: bounds.expand(2.0 + FOCUS_RING / 2.0),
+                    bounds: bounds.expand(out),
                     border: Border {
                         color: scheme.secondary,
-                        width: FOCUS_RING,
-                        radius: grow(radius, 2.0 + FOCUS_RING / 2.0),
+                        width,
+                        radius: grow(radius, out),
                     },
                     shadow: Shadow::default(),
                     snap: true,

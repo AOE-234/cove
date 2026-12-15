@@ -490,3 +490,32 @@ pub fn write_folders(fixtures: &Path, out: &Path) -> std::io::Result<()> {
     }
     Ok(())
 }
+
+/// A real page of ink for the eraser benchmark, 25 columns by 40 rows.
+pub fn ink_pdf() -> Vec<u8> {
+    let mut pdf = Pdf::default();
+    let pages = pdf.reserve();
+    let mut refs = String::new();
+    for i in 0..1000 {
+        let x = 8 + (i % 25) * 24;
+        let y = 10 + (i / 25) * 19;
+        let mut points = String::new();
+        for j in 0..50 {
+            let _ = write!(points, "{} {} ", x as f32 + j as f32 * 0.4, y + j % 5);
+        }
+        let id = pdf.add(format!(
+            "<< /Type /Annot /Subtype /Ink /NM (ink-{i}) /Rect [{} {} {} {}] /InkList [[{points}]] /C [1 0 0] /BS << /W 1 >> >>",
+            x - 1, y - 1, x + 21, y + 5
+        ));
+        let _ = write!(refs, "{id} 0 R ");
+    }
+    let page = pdf.add(format!(
+        "<< /Type /Page /Parent {pages} 0 R /MediaBox [0 0 612 792] /Resources << >> /Annots [{refs}] >>"
+    ));
+    pdf.set(
+        pages,
+        format!("<< /Type /Pages /Kids [{page} 0 R] /Count 1 >>"),
+    );
+    let root = pdf.add(format!("<< /Type /Catalog /Pages {pages} 0 R >>"));
+    pdf.finish(root)
+}

@@ -84,6 +84,25 @@ fn held(app: &mut App, opening: Task<Message>) {
     app.absorb(opening);
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn photo_menu_accepts_only_rotate_and_flip_before_the_pixels_arrive() {
+    let mut app = App::open_with("loading.png", write_photo, |app, opening| {
+        let menu = app.prev.menu_state();
+        for command in ["rotate-left", "rotate-right", "flip-horizontal", "flip-vertical"] {
+            assert!(menu.enabled_for(command), "{command}");
+        }
+        for command in ["adjust-color", "resize-image", "crop", "markup"] {
+            assert!(!menu.enabled_for(command), "{command}");
+        }
+        held(app, opening);
+    });
+    finish(&mut app);
+    let menu = app.prev.menu_state();
+    assert!(menu.enabled_for("adjust-color"));
+    assert!(menu.enabled_for("flip-vertical"));
+}
+
 fn write_photo(path: &Path) {
     let frame = prev_image::svg::Svg::parse(LAKE, None)
         .unwrap()
@@ -696,7 +715,7 @@ fn a_marked_photo_shares_the_same_pixels_as_export_and_never_its_neighbour() {
 
 #[test]
 fn opening_a_new_photo_after_rename_shows_the_new_photo() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let scan = dir.path().join("scan.png");
     let graded = dir.path().join("graded.png");
     let first = ::image::RgbaImage::from_pixel(140, 100, ::image::Rgba([20, 80, 200, 255]));
@@ -796,7 +815,7 @@ fn renaming_an_svg_refuses_an_external_replacement() {
 
 #[test]
 fn zooming_markdown_preserves_an_unreadable_settings_file() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::app::test_folder();
     let settings_path = dir.path().join("prev-dev.toml");
     let broken = b"open-in-tabs = false\n[broken\n[markup-tools]\neraser-mode = 'circle'\nnote-color = '#2F5FBF'\n";
     std::fs::write(&settings_path, broken).unwrap();

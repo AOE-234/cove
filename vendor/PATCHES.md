@@ -83,7 +83,7 @@ License: AGPL-3.0 (see `mupdf/LICENSE`).
 
 **Why:** Find works out which letters a reader can see by watching MuPDF
 draw each page through a Rust drawing device (`NativeDevice`,
-`crates/prev-pdf/src/mupdf_visibility.rs`). The wrapper's bridge
+`crates/prev-pdf/src/mupdf_visibility.rs`, wish 185). The wrapper's bridge
 functions for that device are called from C, where a Rust panic cannot
 unwind: it aborts the whole program. Several of them unwrapped values that
 come from the document, so a PDF with alternate text, a structure tag or a
@@ -253,7 +253,9 @@ Copied from crates.io and wired in with `[patch.crates-io]` in the root
   the many mice macOS reports the same way) are sent in points, as macOS
   gives them, not device pixels. iced takes pixel deltas as points, so
   on a Retina display the view scrolled twice as far as the fingers
-  moved; Preview's moves with them.
+  moved; Preview's moves with them. The per-view wheel ramp in
+  `src/platform/macos/pacing.rs` scales rapid phase-less wheel events
+  before dispatch, leaving trackpad gestures, momentum and zoom alone.
 - `src/platform_impl/macos/view.rs`: a trackpad pinch is also sent as
   a Command-scroll: Command alone down, a scroll by pixels, then the keys
   held before. iced has no pinch event and drops winit's `PinchGesture`,
@@ -332,6 +334,13 @@ for their own window. Unrelated commands retain ordinary dispatch.
 The recorder hooks in both crates measure CPU submission and actual PDF tile
 uploads. Its v2 columns add input totals and the display link's timestamps.
 The Metal surface keeps the existing FIFO present mode and buffer count.
+
+Both this crate and `iced_tiny_skia` draw everything at the strength set in
+`iced_graphics::afterimage` (in scramble-ui's copy) and, while it records,
+note what they draw there: `src/lib.rs` for quads, text and images, and
+`src/geometry.rs` for canvas drawings. At full strength and with nothing
+recording, they draw as before. `text::Cache::to_vec` in `iced_wgpu`
+gives cached canvas text to the recorder.
 
 ## iced_tiny_skia 0.14.1
 

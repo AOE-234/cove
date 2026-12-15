@@ -271,7 +271,7 @@ fn photo_and_svg_arrow_navigation_stays_under_keyboard_control_after_settings() 
     use crate::app::save_tests::Driver;
     use std::time::Duration;
 
-    let temp = tempfile::tempdir().unwrap();
+    let temp = crate::app::test_folder();
     let photo = temp.path().join("first.png");
     let svg = temp.path().join("second.svg");
     ::image::RgbaImage::new(4, 4).save(&photo).unwrap();

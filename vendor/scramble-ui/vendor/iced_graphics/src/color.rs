@@ -13,6 +13,12 @@ impl Packed {
     pub fn components(self) -> [f32; 4] {
         self.0
     }
+
+    /// The color at `alpha` of its strength.
+    pub fn scale_alpha(self, alpha: f32) -> Self {
+        let [r, g, b, a] = self.0;
+        Self([r, g, b, a * alpha])
+    }
 }
 
 /// A flag that indicates whether the renderer should perform gamma correction.

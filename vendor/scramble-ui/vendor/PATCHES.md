@@ -62,6 +62,17 @@ over a zoomable view scrolled instead of zooming.
   speed and give a new viewport its existing document offset before the
   first frame. Once the widget is mounted, its own scrolling takes over.
 
+- `iced_graphics/src/afterimage.rs` (new), with `scale_alpha` and `faded`
+  helpers in `color.rs`, `image.rs`, `mesh.rs` and `text.rs`: everything
+  drawn through it can be shown at less than full strength, and can be
+  recorded as it is drawn and replayed later. `src/fade.rs` uses both to
+  fade menus, panels and dialogs in, and to fade out the last look of one
+  that is already gone. The renderers that read it are prev's vendored
+  `iced_wgpu` and `iced_tiny_skia`; with others nothing fades.
+- `iced_widget/src/tooltip.rs`: once a tooltip has shown, the next one
+  within 400 ms opens without its delay, so the names along a toolbar can
+  be read by moving along it. A press ends this.
+
 The full diffs are `iced_graphics-rtl.patch`, `iced_widget-rtl.patch`,
 `iced_widget-button.patch`, `iced_widget-tooltip.patch` and
 `iced_widget-scrollable.patch` (`diff -ruN` of `src/` against the crates.io

@@ -43,7 +43,8 @@ const SLIDE: f32 = 0.035;
 pub enum StripMessage {
     Select(DocId),
     Close(DocId),
-    Context(DocId),
+    /// A right-click on a tab, at a window point.
+    Context(DocId, iced::Point),
     PlusHover(DocId),
     PlusTogglePin(DocId),
     PlusClose(DocId),
@@ -968,7 +969,7 @@ impl<'a> Row<'a> {
     /// at once, the others easing there (at once with Reduce Motion, or
     /// when the row itself was resized or scrolled). Whether any is still
     /// on its way.
-    fn tick(&self, at: Point, now: Instant) -> bool {
+    fn tick(&self, at: Point, now: Instant, shell: &mut Shell<'_, StripMessage>) -> bool {
         let targets = self.targets(at);
         let follows = |doc: DocId| {
             self.carried().is_some_and(|drag| drag.doc == doc)
@@ -1013,7 +1014,10 @@ impl<'a> Row<'a> {
                 _ => target,
             };
             moving |= next != target;
-            drawn.insert(doc, next);
+            if drawn.insert(doc, next).is_none() && follows(doc) {
+                // A raised tab joins the overlay group on its first frame.
+                shell.invalidate_layout();
+            }
         }
         drop(drawn);
         // Edges come up while a tab is carried along or into the row.
@@ -1452,6 +1456,13 @@ impl Widget<StripMessage, Theme, iced::Renderer> for Row<'_> {
             state.hover = hit;
         }
         let mut publish = None;
+        // A lifted tab changes the overlay group even when its slot stays
+        // None (a direct pull out of the row, or a lost release).
+        let drag_layout = || {
+            self.strip.drag.get().filter(|drag| drag.lifted)
+                .map(|drag| (drag.pulled, drag.slot))
+        };
+        let before = drag_layout();
         // The pointer moves with the button up. The Mac sends a move with
         // each release, just before it, when the button already reads up;
         // so this waits for the frame after. If no release came by then, it
@@ -1490,7 +1501,7 @@ impl Widget<StripMessage, Theme, iced::Renderer> for Row<'_> {
         }
         // Tabs sliding aside for one carried along the row, or home.
         if let Event::Window(iced::window::Event::RedrawRequested(now)) = event
-            && self.tick(bounds.position(), *now)
+            && self.tick(bounds.position(), *now, shell)
         {
             shell.request_redraw();
         }
@@ -1514,7 +1525,7 @@ impl Widget<StripMessage, Theme, iced::Renderer> for Row<'_> {
             {
                 if let Some(mut drag) = self.strip.drag.get() {
                     let at = *moved;
-                    let (was_pulled, was_slot) = (drag.pulled, drag.slot);
+                    let was_pulled = drag.pulled;
                     drag.at = at;
                     drag.lifted |= at.distance(drag.from) > LIFT;
                     // In full screen a tab can still fill its own window’s blank pane.
@@ -1532,9 +1543,6 @@ impl Widget<StripMessage, Theme, iced::Renderer> for Row<'_> {
                         })
                         .flatten();
                     self.strip.drag.set(Some(drag));
-                    if drag.slot != was_slot {
-                        shell.invalidate_layout();
-                    }
                     // Out of the row, the app follows it over its windows,
                     // whose rows open a gap for it (wish 164); back in, or
                     // let go, they close up.
@@ -1559,7 +1567,6 @@ impl Widget<StripMessage, Theme, iced::Renderer> for Row<'_> {
                         grab: drag.grab,
                     });
                 }
-                shell.invalidate_layout();
                 shell.capture_event();
                 shell.request_redraw();
             }
@@ -1599,8 +1606,8 @@ impl Widget<StripMessage, Theme, iced::Renderer> for Row<'_> {
                 let secondary = *button == mouse::Button::Right
                     || (cfg!(target_os = "macos") && state.modifiers.control());
                 if secondary {
-                    if let Some(Hit::Pill(index) | Hit::Close(index)) = hit {
-                        publish = Some(StripMessage::Context(self.pills[index].doc));
+                    if let (Some(Hit::Pill(index) | Hit::Close(index)), Some(at)) = (hit, position) {
+                        publish = Some(StripMessage::Context(self.pills[index].doc, at));
                     }
                 } else if *button == mouse::Button::Left {
                     match hit {
@@ -1680,7 +1687,6 @@ impl Widget<StripMessage, Theme, iced::Renderer> for Row<'_> {
                     shell.capture_event();
                 }
                 if dragged.is_some_and(|drag| drag.lifted) {
-                    shell.invalidate_layout();
                     shell.request_redraw();
                 }
                 // Let go away from the row: the app sees where, over which
@@ -1702,6 +1708,9 @@ impl Widget<StripMessage, Theme, iced::Renderer> for Row<'_> {
                 }
             }
             _ => {}
+        }
+        if drag_layout() != before {
+            shell.invalidate_layout();
         }
         if let Some(message) = publish {
             shell.publish(message);
@@ -2135,13 +2144,18 @@ mod tests {
                 space().height(Fill)
             ];
             let mut ui = UserInterface::build(view, WINDOW, cache, &mut renderer);
-            let _ = ui.update(
+            let ghost = || strip.dragging().is_some_and(|drag| drag.pulled);
+            let was_pulled = ghost();
+            let (state, _) = ui.update(
                 &[event],
                 cursor,
                 &mut renderer,
                 &mut iced::advanced::clipboard::Null,
                 &mut messages,
             );
+            if ghost() != was_pulled {
+                assert!(state.has_layout_changed(), "the floating tab changed");
+            }
             let theme = ui::scheme::theme("Cove".into(), ui::scheme::COVE_SEED, false, true);
             ui.draw(
                 &mut renderer,
@@ -2151,7 +2165,7 @@ mod tests {
                 },
                 cursor,
             );
-            ghosts.push(strip.dragging().is_some_and(|drag| drag.pulled));
+            ghosts.push(ghost());
             cache = ui.into_cache();
         }
         (messages, ghosts)

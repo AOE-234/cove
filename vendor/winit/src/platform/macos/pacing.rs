@@ -3,7 +3,83 @@
 //! intermediate clamps, scroll direction reversals or a change in zoom anchor.
 use std::time::{Duration, Instant};
 
-use crate::event::{MacScrollSample, WindowEvent};
+use crate::event::{MacScrollSample, MouseScrollDelta, WindowEvent};
+
+/// One wheel burst per window. Use AppKit timestamps, since a busy frame
+/// can deliver several otherwise well-spaced clicks together.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct WheelAcceleration {
+    last: Option<WheelTick>,
+    ramp: f64,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct WheelTick {
+    time: f64,
+    position: (f64, f64),
+    horizontal: bool,
+    positive: bool,
+    pixels: bool,
+}
+
+impl WheelAcceleration {
+    pub fn scroll(
+        &mut self,
+        delta: MouseScrollDelta,
+        time: f64,
+        position: (f64, f64),
+        touch_phase: usize,
+        momentum_phase: usize,
+        command: bool,
+    ) -> MouseScrollDelta {
+        // Finger tracking, momentum and Command-wheel zoom keep their
+        // original units and break any preceding mouse-wheel burst.
+        if touch_phase != 0 || momentum_phase != 0 || command {
+            *self = Self::default();
+            return delta;
+        }
+        let (x, y, pixels) = match delta {
+            MouseScrollDelta::LineDelta(x, y) => (x as f64, y as f64, false),
+            MouseScrollDelta::PixelDelta(p) => (p.x, p.y, true),
+        };
+        let horizontal = x.abs() > y.abs();
+        let distance = if horizontal { x } else { y };
+        if distance == 0.0 {
+            return delta;
+        }
+        let positive = distance > 0.0;
+        let tick = WheelTick { time, position, horizontal, positive, pixels };
+        let previous = self.last.replace(tick);
+        let Some(last) = previous.filter(|last| {
+            last.horizontal == horizontal
+                && last.positive == positive
+                && last.pixels == pixels
+                && (0.0..0.150).contains(&(time - last.time))
+                // A large pointer move may have changed the scroll target.
+                && (position.0 - last.position.0).abs() < 32.0
+                && (position.1 - last.position.1).abs() < 32.0
+        }) else {
+            self.ramp = 0.0;
+            return delta;
+        };
+        // Up to 5x after six quick ticks. Smooth wheels may split a tick
+        // into many sub-pixel reports, so count travel as well as events.
+        let cadence = ((0.150 - (time - last.time)) / 0.105).clamp(0.0, 1.0);
+        let step = (distance.abs() / if pixels { 40.0 } else { 1.0 }).min(1.0);
+        self.ramp = (self.ramp + step / 6.0).min(1.0) * cadence;
+        let gain = 1.0 + 4.0 * self.ramp * self.ramp * (3.0 - 2.0 * self.ramp);
+        match delta {
+            MouseScrollDelta::LineDelta(x, y) => {
+                MouseScrollDelta::LineDelta(x * gain as f32, y * gain as f32)
+            }
+            MouseScrollDelta::PixelDelta(mut p) => {
+                p.x *= gain;
+                p.y *= gain;
+                MouseScrollDelta::PixelDelta(p)
+            }
+        }
+    }
+}
 
 #[derive(Debug, Default)]
 pub struct ScrollQueue {

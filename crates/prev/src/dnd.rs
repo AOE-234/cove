@@ -9,6 +9,12 @@ pub use smithay_clipboard::dnd::*;
 #[cfg(not(target_os = "linux"))]
 pub use other::*;
 
+/// Control sends a drop to the sidebar. On Mac, Control with Command
+/// also forms the clipboard screenshot shortcuts.
+pub fn sidebar_shortcut(modifiers: iced::keyboard::Modifiers) -> bool {
+    modifiers.control() && !(cfg!(target_os = "macos") && modifiers.logo())
+}
+
 /// Whether Ctrl is held, which sends a drop to the sidebar, when the app
 /// cannot tell from its own key events. Wayland gives windows no way to
 /// ask; there the app's key events are all there is.
@@ -39,6 +45,10 @@ pub fn dragging_info_for(_surface: usize) -> DragPayloadInfo {
 
 #[cfg(not(target_os = "macos"))]
 pub fn clear_surface_drag(_surface: usize) {}
+
+/// Wish 275: only macOS draws a plus for the drop under the pointer.
+#[cfg(not(target_os = "macos"))]
+pub fn set_surface_takes_drop(_surface: usize, _takes: bool) {}
 
 /// Stops the clipboard worker, which outlives windows, while the Wayland
 /// connection is still open; call it just before the app exits.
@@ -131,7 +141,7 @@ mod other {
     pub use crate::dnd_macos::{
         clear_surface_drag, control_held, dragging_file_count, dragging_info_for,
         is_surface_blocked, register, set_accepted_mimes, set_drag_handler, set_prefer_move,
-        set_surface_blocked, start_drag,
+        set_surface_blocked, set_surface_takes_drop, start_drag, surface_takes_drop,
     };
 
     /// Parses a `text/uri-list` body: one URI per line, `#` lines are

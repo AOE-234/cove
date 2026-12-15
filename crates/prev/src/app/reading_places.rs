@@ -113,7 +113,7 @@ mod tests {
 
     #[test]
     fn reading_place_debounces_restores_and_untouched_close_preserves_it_and_the_pdf() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::app::test_folder();
         let file = dir.path().join("places.toml");
         let pdf = dir.path().join("packet.pdf");
         packet(&pdf);
@@ -186,7 +186,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn clear_recents_aborts_every_dirty_tab_and_only_new_input_writes_a_place() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::app::test_folder();
         let place_file = dir.path().join("places.toml");
         let a = dir.path().join("a.pdf");
         let b = dir.path().join("b.pdf");

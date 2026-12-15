@@ -5,7 +5,11 @@ use ui::resize::Drag;
 const TITLE: &str = "Understanding coastal erosion and the movement of sand";
 
 fn sample(width: f32) -> App {
-    let mut app = fixture(width);
+    outlined(fixture(width))
+}
+
+/// `app` with its outline open beside it.
+pub(super) fn outlined(mut app: App) -> App {
     let entry = |title: &str, index| OutlineItem {
         title: title.into(),
         target: Some(LinkTarget::Page { index, point: None }),

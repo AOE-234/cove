@@ -119,6 +119,7 @@ pub struct ViewState {
 
     force_click: Cell<crate::platform::force_click::Gesture>,
     scroll_zoom_gate: Cell<crate::platform::pinch::ScrollZoomGate>,
+    wheel: Cell<crate::platform::macos::pacing::WheelAcceleration>,
     pacing_enabled: Cell<bool>,
     link: RefCell<Option<Retained<CADisplayLink>>>,
     expiry: RefCell<Option<Retained<objc2_foundation::NSTimer>>>,
@@ -896,6 +897,7 @@ declare_class!(
         fn mouse_exited(&self, _event: &NSEvent) {
             trace_scope!("mouseExited:");
             self.cancel_force_click();
+            self.ivars().wheel.take();
 
             self.queue_event(WindowEvent::CursorLeft {
                 device_id: DEVICE_ID,
@@ -928,6 +930,19 @@ declare_class!(
                 allowed
             };
 
+            // Keep raw input in the timing recorder and device event. Only
+            // scale the window event, once, for both paced and immediate input.
+            let mut wheel = self.ivars().wheel.get();
+            let position = unsafe { event.locationInWindow() };
+            let travel = wheel.scroll(
+                delta,
+                unsafe { event.timestamp() },
+                (position.x, position.y),
+                touch_phase,
+                momentum_phase,
+                cmd_held,
+            );
+            self.ivars().wheel.set(wheel);
             self.begin_scroll(event, delta, None, allows_zoom);
             if self.ivars().captured.borrow().is_none() {
                 crate::platform::pinch::set_pinch_active(false);
@@ -955,7 +970,7 @@ declare_class!(
             self.ivars().app_delegate.maybe_queue_device_event(DeviceEvent::MouseWheel { delta });
             self.queue_gesture_event(WindowEvent::MouseWheel {
                 device_id: DEVICE_ID,
-                delta,
+                delta: travel,
                 phase,
             });
             self.finish_scroll();
@@ -964,6 +979,7 @@ declare_class!(
         #[method(magnifyWithEvent:)]
         fn magnify_with_event(&self, event: &NSEvent) {
             trace_scope!("magnifyWithEvent:");
+            self.ivars().wheel.take();
 
             #[allow(non_upper_case_globals)]
             let phase = match unsafe { event.phase() } {
@@ -1142,6 +1158,7 @@ impl WinitView {
             app_delegate: app_delegate.retain(),
             force_click: Cell::default(),
             scroll_zoom_gate: Cell::default(),
+            wheel: Cell::default(),
             pacing_enabled: Default::default(),
             link: Default::default(),
             expiry: Default::default(),

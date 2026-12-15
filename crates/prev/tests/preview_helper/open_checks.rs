@@ -128,7 +128,7 @@ fn ordinary_replacement_rewrite_link_and_directory_histories() {
                     CString::new(b.as_os_str().as_bytes()).unwrap(),
                 );
                 // SAFETY: both are live, NUL-terminated temporary fixture paths.
-                #[allow(unsafe_code)]
+                #[expect(unsafe_code, reason = "Exercise the real macOS atomic name exchange")]
                 let code =
                     unsafe { libc::renamex_np(left.as_ptr(), right.as_ptr(), libc::RENAME_SWAP) };
                 assert_eq!(code, 0);
@@ -191,12 +191,11 @@ fn ordinary_replacement_rewrite_link_and_directory_histories() {
 
 /// A temporary writable shared mapping. The file is owned by this test;
 /// no live reader or application is driven.
-#[allow(unsafe_code)]
 struct Mapping {
     ptr: *mut u8,
     len: usize,
 }
-#[allow(unsafe_code)]
+#[expect(unsafe_code, reason = "Modify a test-owned file through a writable shared mapping")]
 impl Mapping {
     fn new(path: &Path) -> Self {
         let f = fs::OpenOptions::new()
@@ -228,7 +227,7 @@ impl Mapping {
         unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), self.ptr.add(at), bytes.len()) }
     }
 }
-#[allow(unsafe_code)]
+#[expect(unsafe_code, reason = "Release the test mapping with munmap")]
 impl Drop for Mapping {
     fn drop(&mut self) {
         // SAFETY: this is the region returned by mmap, released exactly once.

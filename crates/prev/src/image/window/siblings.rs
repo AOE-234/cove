@@ -53,7 +53,7 @@ impl ImageWindow {
         self.item_is_marked(index)
             || self.saves_running.iter().any(|&(i, ..)| i == index)
             || self
-                .pending_filmstrip_edits
+                .pending_edits
                 .iter()
                 .any(|(i, ..)| *i == index)
             || self.restoring.is_some_and(|(i, _)| i == index)

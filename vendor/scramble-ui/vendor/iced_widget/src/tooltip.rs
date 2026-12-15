@@ -38,6 +38,24 @@ use crate::core::{
     Shell, Size, Vector,
 };
 
+/// How long after a tooltip was last seen the next one opens without its
+/// delay. Long enough to cross the gap between two buttons, too short for a
+/// pointer that left the bar and came back.
+const WARM: Duration = Duration::from_millis(400);
+
+thread_local! {
+    /// When a tooltip was last open under the pointer.
+    static LAST_SHOWN: std::cell::Cell<Option<Instant>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Whether the reader is going along a row of tooltips.
+fn warm(now: Instant) -> bool {
+    LAST_SHOWN.get().is_some_and(|last| {
+        now.saturating_duration_since(last) < WARM
+    })
+}
+
 /// An element to display a widget over another.
 ///
 /// # Example
@@ -233,6 +251,8 @@ where
                         shell.invalidate_layout();
                         shell.request_redraw();
                     }
+                    // A press ends the reading; names wait again.
+                    LAST_SHOWN.set(None);
                     *state = State::Suppressed;
                 }
                 (_, None) if matches!(event, Event::Mouse(mouse::Event::ButtonPressed(_))) => {
@@ -245,24 +265,35 @@ where
                 (State::Suppressed, Some(_)) => {}
                 (State::Suppressed, None) => *state = State::Idle,
                 (State::Idle, Some(cursor_position)) if is_mouse => {
-                    if self.delay == Duration::ZERO {
+                    // Another name showed a moment ago: the reader is
+                    // reading along the bar, so this one needs no wait.
+                    if self.delay == Duration::ZERO || warm(now) {
                         *state = State::Open { cursor_position };
                         shell.invalidate_layout();
                     } else {
                         *state = State::Hovered { at: now };
                     }
 
-                    shell.request_redraw_at(now + self.delay);
+                    if matches!(state, State::Open { .. }) {
+                        shell.request_redraw();
+                    } else {
+                        shell.request_redraw_at(now + self.delay);
+                    }
                 }
                 (State::Hovered { .. }, None) => {
                     *state = State::Idle;
                 }
-                (State::Hovered { at, .. }, _) if now < at + self.delay => {
+                (State::Hovered { at, .. }, _)
+                    if now < at + self.delay && !warm(now) =>
+                {
                     shell.request_redraw_at(at + self.delay);
                 }
                 (State::Hovered { .. }, Some(cursor_position)) => {
                     *state = State::Open { cursor_position };
                     shell.invalidate_layout();
+                    if is_mouse {
+                        shell.request_redraw();
+                    }
                 }
                 (
                     State::Open {
@@ -276,6 +307,7 @@ where
                     shell.request_redraw();
                 }
                 (State::Open { .. }, None) => {
+                    LAST_SHOWN.set(Some(now));
                     *state = State::Idle;
                     shell.invalidate_layout();
 
@@ -286,7 +318,8 @@ where
                         shell.request_redraw();
                     }
                 }
-                (State::Open { .. }, Some(_)) | (State::Idle, _) => (),
+                (State::Open { .. }, Some(_)) => LAST_SHOWN.set(Some(now)),
+                (State::Idle, _) => (),
             }
         }
 

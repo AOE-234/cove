@@ -157,10 +157,74 @@ fn distance_to_segment(point: Point, a: Point, b: Point) -> f32 {
     ((point.x - x).powi(2) + (point.y - y).powi(2)).sqrt()
 }
 
+/// Bounds belong to one page snapshot. Moving the page or sharing a view
+/// keeps them together. Even an optimistic in-place drag invalidates them
+/// before handing out a mutable reference.
+#[derive(Clone, Default, Debug)]
+pub struct CachedMarkup {
+    page: prev_pdf::worker::PageMarkup,
+    frames: std::cell::OnceCell<Vec<Rect>>,
+}
+
+impl From<prev_pdf::worker::PageMarkup> for CachedMarkup {
+    fn from(page: prev_pdf::worker::PageMarkup) -> Self {
+        Self {
+            page,
+            frames: Default::default(),
+        }
+    }
+}
+
+impl std::ops::Deref for CachedMarkup {
+    type Target = prev_pdf::worker::PageMarkup;
+
+    fn deref(&self) -> &Self::Target {
+        &self.page
+    }
+}
+
+impl std::ops::DerefMut for CachedMarkup {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.frames.take();
+        &mut self.page
+    }
+}
+
+impl CachedMarkup {
+    fn framed(&self) -> impl DoubleEndedIterator<Item = (&Annotation, Rect)> {
+        let frames = self
+            .frames
+            .get_or_init(|| self.annotations.iter().map(frame).collect());
+        self.annotations.iter().zip(frames.iter().copied())
+    }
+
+    pub(super) fn hit(&self, point: Point, slop: f32) -> Option<&Annotation> {
+        self.framed().rev().find_map(|(note, bounds)| {
+            (note.kind.is_editable() && !is_mask(note) && hits_in(note, bounds, point, slop))
+                .then_some(note)
+        })
+    }
+
+    pub(super) fn erased_by(
+        &self,
+        a: Point,
+        b: Point,
+        slop: f32,
+    ) -> impl DoubleEndedIterator<Item = &Annotation> {
+        self.framed().filter_map(move |(note, bounds)| {
+            eraser_hits_in(note, bounds, a, b, slop).then_some(note)
+        })
+    }
+}
+
 /// Whether `point` touches the annotation, with `slop` points of reach.
 pub fn hits(annotation: &Annotation, point: Point, slop: f32) -> bool {
+    hits_in(annotation, frame(annotation), point, slop)
+}
+
+fn hits_in(annotation: &Annotation, bounds: Rect, point: Point, slop: f32) -> bool {
     let reach = slop + annotation.style.line_width / 2.0;
-    if !expand(frame(annotation), reach).contains(point) {
+    if !expand(bounds, reach).contains(point) {
         return false;
     }
     match &annotation.kind {
@@ -205,10 +269,12 @@ pub fn clip_segment(rect: Rect, a: Point, b: Point) -> Option<(Point, Point)> {
 /// Tests the whole sweep, including strokes the pointer jumped across
 /// between events. Thin strokes use their path rather than their box.
 pub fn eraser_hits(annotation: &Annotation, a: Point, b: Point, slop: f32) -> bool {
+    eraser_hits_in(annotation, frame(annotation), a, b, slop)
+}
+
+fn eraser_hits_in(annotation: &Annotation, bounds: Rect, a: Point, b: Point, slop: f32) -> bool {
     let reach = slop + annotation.style.line_width / 2.0;
-    if !annotation.kind.is_editable()
-        || clip_segment(expand(frame(annotation), reach), a, b).is_none()
-    {
+    if !annotation.kind.is_editable() || clip_segment(expand(bounds, reach), a, b).is_none() {
         return false;
     }
     let near = |u: Point, v: Point| {
@@ -970,6 +1036,41 @@ mod tests {
             Point::new(60., 30.),
             0.
         ));
+    }
+
+    #[test]
+    fn cached_hits_follow_actual_ink_after_mutation_and_replacement() {
+        let point = Point::new(20., 20.);
+        let ink = Annotation::new(
+            "outlier",
+            Kind::Ink(vec![vec![Point::new(10., 10.), Point::new(30., 30.)]]),
+            Rect::new(150., 150., 200., 200.),
+        );
+        let mut page = CachedMarkup::default();
+        page.annotations.push(ink.clone());
+        for p in [point, Point::new(11., 28.), Point::new(155., 155.)] {
+            assert_eq!(page.hit(p, 1.), hit_annotation(&page.annotations, p, 1.));
+            assert_eq!(
+                page.erased_by(p, p, 1.).count(),
+                usize::from(eraser_hits(&ink, p, p, 1.))
+            );
+        }
+        assert_eq!(page.hit(point, 1.), Some(&ink));
+        assert!(page.frames.get().is_some());
+        page.annotations[0] = ink.translated(100., 0.);
+        assert!(page.frames.get().is_none());
+        assert!(page.hit(point, 1.).is_none());
+        assert_eq!(
+            page.erased_by(Point::new(110., 20.), Point::new(125., 20.), 1.)
+                .count(),
+            1
+        );
+        page = prev_pdf::worker::PageMarkup {
+            annotations: vec![ink],
+            fields: vec![],
+        }
+        .into();
+        assert_eq!(page.erased_by(point, point, 1.).count(), 1);
     }
 
     #[test]

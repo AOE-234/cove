@@ -188,10 +188,11 @@ fn paired_pdfs_use_the_saved_fit_width_action_across_sidebar_and_divider_changes
         app.deliver(vec![Message::Pair(app.id, b, a, act)]);
         app.settle(vec![]);
     };
-    for (choice, edge, reserve) in [
-        (WidthMargins::Edge, 0., 0.),
-        (WidthMargins::Small, 4.25, 8.),
-        (WidthMargins::Wide, 20.25, 8.),
+    for (choice, reserve) in [
+        (WidthMargins::Edge, 0.),
+        (WidthMargins::Small, 8.),
+        (WidthMargins::Wide, 8.),
+        (WidthMargins::ExtraWide, 8.),
     ] {
         app.deliver(vec![Message::WidthMargins(choice)]);
         app.shortcut(Action::ActualSize);
@@ -209,6 +210,13 @@ fn paired_pdfs_use_the_saved_fit_width_action_across_sidebar_and_divider_changes
             }
             let v = viewer(&app, b);
             let rect = v.layout.page_area(0).unwrap();
+            let available = v.view.width - reserve;
+            let edge = match choice {
+                WidthMargins::Edge => 0.,
+                WidthMargins::Small => 4.25,
+                WidthMargins::Wide => (available * 0.10).min(48.) + 0.25,
+                WidthMargins::ExtraWide => (available * 0.15).min(96.) + 0.25,
+            };
             assert_eq!(v.view.x, 0.);
             assert!(v.layout.content.width <= v.view.width + 0.001);
             assert!(
@@ -278,7 +286,7 @@ fn ui_invariant_margin_choices_match_the_manual_zoom_cutoff_and_the_fit_button()
     let doc = app.doc();
     let path = app._dir.path().join("width.toml");
     app.prev.settings_path = Some(path.clone());
-    for margin in [WidthMargins::Edge, WidthMargins::Small, WidthMargins::Wide] {
+    for margin in [WidthMargins::Edge, WidthMargins::Small, WidthMargins::Wide, WidthMargins::ExtraWide] {
         app.deliver(vec![Message::WidthMargins(margin)]);
         app.shortcut(Action::FitWidth);
         assert_eq!(Settings::load_from(&path).unwrap().width_margins, margin);
@@ -287,7 +295,8 @@ fn ui_invariant_margin_choices_match_the_manual_zoom_cutoff_and_the_fit_button()
         let expected = match margin {
             WidthMargins::Edge => 0.,
             WidthMargins::Small => 4.25,
-            WidthMargins::Wide => 20.25,
+            WidthMargins::Wide => 48.25,
+            WidthMargins::ExtraWide => 96.25,
         };
         assert!((page.x - expected).abs() < 0.01);
         for factor in [1.08, 0.998, 1.08, 0.95] {
@@ -393,7 +402,7 @@ fn paired_pdfs_use_each_panes_width_for_horizontal_input_at_ordinary_zooms() {
     let a = app.doc();
     let b = add(&mut app, "Grading.pdf", &[(540, 790); 5]);
     app.shortcut(Action::CompareTabs);
-    for choice in [WidthMargins::Edge, WidthMargins::Small, WidthMargins::Wide] {
+    for choice in [WidthMargins::Edge, WidthMargins::Small, WidthMargins::Wide, WidthMargins::ExtraWide] {
         app.deliver(vec![Message::WidthMargins(choice)]);
         for (id, other, x) in [(a, b, 250.), (b, a, 850.)] {
             app.deliver(vec![Message::Pdf(id, pdf_window::Message::Viewer(

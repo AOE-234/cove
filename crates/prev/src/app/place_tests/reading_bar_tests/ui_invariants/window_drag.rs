@@ -92,11 +92,22 @@ fn assert_top_bar_drag_parity(label: &str, app: &mut App, width: f32) {
         }
     }
 
-    // Outermost top resize edge (y=1) must stay free of iced's bar-press surface.
-    assert!(
-        !bar_press_at(app, width * 0.5, 1.0),
-        "{label}: outermost top resize edge y=1 must stay free for AppKit resize"
-    );
+    // Probe the resize edges and corners for a competing bar press. AppKit
+    // itself chooses the resize cursor and moves the window in a live trial.
+    let bottom = app.size.height - 1.;
+    for x in [1., width * 0.5, width - 1.] {
+        for y in [1., bottom] {
+            assert!(!bar_press_at(app, x, y), "{label}: bar press at edge ({x}, {y})");
+        }
+    }
+    for x in [1., width - 1.] {
+        for y in [bottom * 0.5, bottom] {
+            assert!(
+                !plan.point_drags_window(x, y) && !bar_press_at(app, x, y),
+                "{label}: drag at resize edge ({x}, {y})"
+            );
+        }
+    }
 
     let x_start = 92i32;
     let x_end = (width as i32 - 14).max(x_start + 8);
