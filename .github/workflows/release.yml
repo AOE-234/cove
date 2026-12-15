@@ -73,7 +73,7 @@ jobs:
           RUST_TEST_THREADS: '4'
         run: |
           mkdir -p /private/tmp/cove-ci-tmp
-          TMPDIR=/private/tmp/cove-ci-tmp cargo test --workspace --locked
+          TMPDIR=/private/tmp/cove-ci-tmp cargo test --workspace --locked --no-fail-fast
           cargo clean --profile dev
 
       - name: Package and check the ad-hoc signed disk image
@@ -87,8 +87,11 @@ jobs:
           image="Cove-${TAG#v}-arm64.dmg"
           test -s "$image"
           plist=Cove.app/Contents/Info.plist
+          read -r version build _ < "$GITHUB_WORKSPACE/crates/prev/COVE_VERSION"
+          test "$version" = "${TAG#v}"
+          test -n "$build"
           test "$(plutil -extract CFBundleShortVersionString raw -o - "$plist")" = "${TAG#v}"
-          test "$(plutil -extract CFBundleVersion raw -o - "$plist")" = "14.4"
+          test "$(plutil -extract CFBundleVersion raw -o - "$plist")" = "$build"
           codesign --verify --strict --deep Cove.app
           codesign --verify --strict "$image"
           hdiutil verify "$image"
