@@ -331,6 +331,16 @@ tick requests one presentation. Other windows retain their widget caches
 until they need them. Low-level tile completions can join the pending update
 for their own window. Unrelated commands retain ordinary dispatch.
 
+For wish 289, `iced_winit/src/lib.rs` keeps the pointer position when each
+event arrives. Previously a quick click on a photo thumbnail followed by
+Rotate could turn the previous photo twice. Iced uses one pointer position
+for a whole widget update, including its menus and overlays. Both the idle
+loop and the Mac display callback now use `src/input.rs` to start a new
+update if the pointer moves after a press, release or scroll. Messages and
+event results stay in order. Movement alone still takes one widget update.
+Run the `batched_clicks` library tests in `prev` for the saved photos and
+the `batched_input` integration tests for menus, button releases and scrolling.
+
 The recorder hooks in both crates measure CPU submission and actual PDF tile
 uploads. Its v2 columns add input totals and the display link's timestamps.
 The Metal surface keeps the existing FIFO present mode and buffer count.

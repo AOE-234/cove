@@ -383,6 +383,113 @@ mod tests {
         check_loading_edit(false);
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn batched_clicks_select_the_thumbnail_then_rotate_only_that_photo() {
+        check_batched_clicks(1, 232.0);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn batched_clicks_queue_one_turn_for_a_still_loading_thumbnail() {
+        check_batched_clicks(2, 320.0);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn check_batched_clicks(target: usize, thumbnail_y: f32) {
+        use super::super::{Edit, ImageWindow, Message};
+        use ::image::{Rgba, RgbaImage, imageops};
+        use iced::advanced::{clipboard, renderer::Headless};
+        use iced::{Event, Point, Size, mouse};
+        use iced_runtime::user_interface::{Cache, UserInterface};
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = ["00 Prior.png", "01 Next.png", "02 Last.png"].map(|n| dir.path().join(n));
+        let originals = [20, 80, 140]
+            .map(|blue| RgbaImage::from_fn(90, 60, |x, y| Rgba([x as u8, y as u8, blue, 255])));
+        for (image, path) in originals.iter().zip(&paths) {
+            image.save(path).unwrap();
+        }
+        let before = paths.each_ref().map(|path| std::fs::read(path).unwrap());
+        let (mut window, opened) =
+            ImageWindow::open(vec![(paths[0].clone(), Source::Raster(ImageFormat::Png))]);
+        let discover = window.discover_folder();
+        drain_window(&mut window, iced::Task::batch([opened, discover]));
+        let show = window.update(Message::ToggleSidebar);
+        drain_window(&mut window, show);
+        let index = window.index_of(&paths[target]).unwrap();
+        assert_eq!(window.item_decoded(index), target == 1);
+
+        // One idle cycle at the walkthrough's window size. AppKit reports the
+        // position again just before each mouse down and up.
+        let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
+            crate::ui::font::TEXT,
+            iced::Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .unwrap();
+        let mut ui = UserInterface::build(
+            window.view_with(None, None, 900.0),
+            Size::new(900.0, 700.0),
+            Cache::default(),
+            &mut renderer,
+        );
+        let mut batch = iced_winit::input::Batch::default();
+        let rotate = Point::new(742.0, 27.0);
+        for position in [Point::new(62.0, thumbnail_y), rotate] {
+            let cursor = mouse::Cursor::Available(position);
+            for event in [
+                mouse::Event::ButtonPressed(mouse::Button::Left),
+                mouse::Event::ButtonReleased(mouse::Button::Left),
+            ] {
+                batch.push(Event::Mouse(mouse::Event::CursorMoved { position }), cursor);
+                batch.push(Event::Mouse(event), cursor);
+            }
+        }
+        let mut messages = Vec::new();
+        let (_, statuses) = batch.update(
+            &mut ui,
+            mouse::Cursor::Available(rotate),
+            &mut renderer,
+            &mut clipboard::Null,
+            &mut messages,
+        );
+        drop(ui);
+        assert_eq!(statuses.len(), 8);
+        let commands: Vec<_> = messages
+            .iter()
+            .filter_map(|message| match message {
+                Message::SidebarPressed(i) => Some(format!("select {i}")),
+                Message::Edit(edit) => Some(format!("{edit:?}")),
+                _ => None,
+            })
+            .collect();
+        // Deliver both clicks before the next decode can finish.
+        let mut tasks: Vec<_> = messages.into_iter().map(|m| window.update(m)).collect();
+        let queued = window.pending_edits.len();
+        tasks.push(window.flush());
+        drain_window(&mut window, iced::Task::batch(tasks));
+        let selected = window.current_path().to_path_buf();
+        drop(window);
+
+        let saved = paths
+            .each_ref()
+            .map(|path| ::image::open(path).unwrap().to_rgba8());
+        let changed = (0..3)
+            .filter(|&i| std::fs::read(&paths[i]).unwrap() != before[i])
+            .collect::<Vec<_>>();
+        assert_eq!(
+            commands,
+            [format!("select {index}"), format!("{:?}", Edit::RotateLeft)],
+            "selected {selected:?}, changed {changed:?}, prior turned 180 degrees = {}",
+            saved[0] == imageops::rotate180(&originals[0])
+        );
+        assert_eq!(queued, usize::from(target == 2));
+        assert_eq!(selected, paths[target]);
+        assert_eq!(changed, [target]);
+        assert_eq!(saved[target], imageops::rotate270(&originals[target]));
+    }
+
     #[test]
     fn flip_during_selection_follows_the_photo_even_after_moving_away() {
         check_loading_edit(true);

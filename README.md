@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.10-arm64.dmg">Download Cove for Mac (.dmg)</a></strong><br />
-  <sub>v0.14.10 · Apple Silicon (M1 or newer) · macOS 15+</sub><br />
+  <strong><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.11-arm64.dmg">Download Cove for Mac (.dmg)</a></strong><br />
+  <sub>v0.14.11 · Apple Silicon (M1 or newer) · macOS 15+</sub><br />
   <sub>GitHub builds current releases automatically from the public code in this project.</sub>
 </p>
 
@@ -29,7 +29,7 @@
 
 Cove doesn’t yet have the Developer ID that comes with Apple’s $99 annual membership, so your Mac asks you to [approve it once](https://support.apple.com/en-us/102445).
 
-1. Open the downloaded **Cove-0.14.10-arm64.dmg** file, drag **Cove.app** into **Applications**, and open it. Click **Done** on the warning.
+1. Open the downloaded **Cove-0.14.11-arm64.dmg** file, drag **Cove.app** into **Applications**, and open it. Click **Done** on the warning.
 2. Open **System Settings → Privacy & Security**, scroll to **Security**, and click **Open Anyway** beside Cove.
 3. Click **Open** and enter your Mac login password if asked. After that, your Mac remembers Cove.
 
@@ -64,18 +64,18 @@ Your documents stay on your Mac as you read and edit. Cove has no accounts, no t
 <details>
 <summary>Check the download in Terminal (optional)</summary>
 
-Save the [SHA-256 checksum file](https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.10-arm64.dmg.sha256) in the same folder as the disk image (usually Downloads), open Terminal, and move to that folder (for example, `cd ~/Downloads`).
+Save the [SHA-256 checksum file](https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.11-arm64.dmg.sha256) in the same folder as the disk image (usually Downloads), open Terminal, and move to that folder (for example, `cd ~/Downloads`).
 
 1. Check that the file matches the published checksum using the tool built into macOS:
 
    ```bash
-   shasum -a 256 -c Cove-0.14.10-arm64.dmg.sha256
+   shasum -a 256 -c Cove-0.14.11-arm64.dmg.sha256
    ```
 
 2. Optional: if you have the [GitHub CLI](https://cli.github.com/) installed and signed in (`gh auth login`), check the [signed GitHub build record](https://cli.github.com/manual/gh_attestation_verify):
 
    ```bash
-   gh attestation verify Cove-0.14.10-arm64.dmg -R AOE-234/cove
+   gh attestation verify Cove-0.14.11-arm64.dmg -R AOE-234/cove
    ```
 
 Starting with `v0.12.1`, each release includes a signed build record from GitHub Actions and a checksum. The earlier `v0.11.0` download was built locally and does not exactly match its public tag.
@@ -112,13 +112,13 @@ Starting with `v0.12.1`, each release includes a signed build record from GitHub
 
 ---
 
-## What's new in 0.14.10
+## What's new in 0.14.11
 
 - **Find a passage while Cove reads scanned pages.** Step through matches as soon as they’re available. Your current match stays selected as new ones appear.
 - **Right-click what you want to change.** Select text to highlight it, or right-click a sticky note to move it to a folder. You can cut across a corner on the way to a submenu without closing it.
 - **Get around long PDFs.** Spin the mouse wheel quickly to cover more ground. Drag a page near the top or bottom of the Pages sidebar to scroll faster. For more space beside the page, try **Wide** or **Extra Wide** in Fit Width.
 - **Compare two places in one file.** Drag the title to an edge of its own window with edge splitting enabled. You can also drag a Cove window with several tabs onto another window.
-- **Browse photos sooner.** In tests with 40 photos, the filmstrip filled about 2× to 4× faster than in 0.14.9. Rotate and Flip now take effect even if you click before the photo finishes loading.
+- **Browse photos sooner.** In tests with 40 photos, the filmstrip filled about 2× to 4× faster than in 0.14.9. Rotate and Flip take effect even if you click before the photo finishes loading, and a quick click from a thumbnail to Rotate turns the photo you picked.
 - **Edit busy pages more easily.** A small wobble as you click leaves a note in place. On a test page with about 1,000 marks, Cove processed each Eraser movement 6× to 15× faster.
 
 See the [release notes](CHANGELOG.md) for the measurements, motion settings, and fixes for large photos and SVG drawings.
@@ -147,7 +147,7 @@ See the [release notes](CHANGELOG.md) for the measurements, motion settings, and
 
 ## Changelog
 
-See [`CHANGELOG.md`](CHANGELOG.md) for the full 0.14.10 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
+See [`CHANGELOG.md`](CHANGELOG.md) for the full 0.14.11 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
 
 ---
 

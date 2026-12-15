@@ -2,9 +2,9 @@
 
 All notable changes to **Cove** are listed here. Cove is built on [prev](https://github.com/scrambletoolsllc/prev) (v2.4.2) and [MuPDF](https://mupdf.com).
 
-## 0.14.10 (2026-12-15)
+## 0.14.11 (2026-12-15)
 
-This release includes the changes from 0.14.5 through 0.14.10.
+This release includes the changes from 0.14.5 through 0.14.11.
 
 ### Find text and move through long documents
 
@@ -25,6 +25,7 @@ This release includes the changes from 0.14.5 through 0.14.10.
 ### Photos and large files
 
 - **Rotate or flip a photo while it loads.** Cove applies the change once to the photo you chose, and Share waits for it. In a narrow window, the photo name stays centered when the details below it no longer fit.
+- **Keep rapid clicks on the target you clicked.** A quick click on another photo’s thumbnail followed by Rotate could turn the previous photo; each click now acts where the pointer was.
 - **Open large files more safely.** Cove declines to open a photo that would need more than 512 MB to decode, and says why, instead of running out of memory. At extreme zoom levels in a huge SVG, Cove suggests zooming out instead of crashing or repeatedly trying to draw the same area.
 - Closing, sharing, and quitting now release background helpers promptly.
 

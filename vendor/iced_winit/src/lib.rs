@@ -28,6 +28,8 @@ pub use winit;
 
 pub mod clipboard;
 pub mod conversion;
+#[doc(hidden)]
+pub mod input;
 
 mod error;
 mod proxy;
@@ -530,6 +532,7 @@ async fn run_instance<P>(
 
     let mut compositor = None;
     let mut events = Vec::new();
+    let mut window_events = input::Batch::default();
     let mut messages = Vec::new();
     let mut actions = 0;
 
@@ -729,6 +732,7 @@ async fn run_instance<P>(
                         position: window.position(),
                         size: window.logical_size(),
                     }),
+                    window.state.cursor(),
                 ));
 
                 if clipboard.window_id().is_none() {
@@ -803,7 +807,7 @@ async fn run_instance<P>(
                                 .first()
                                 .map_or(true, |input| input.allows_command_zoom);
                             let is_pinch = batch.iter().any(|input| input.is_pinch);
-                            let mut converted = Vec::with_capacity(batch.len());
+                            let mut converted = input::Batch::with_capacity(batch.len());
                             let mut broadcast = Vec::with_capacity(batch.len());
                             for input in batch {
                                 let native = input.event;
@@ -813,7 +817,7 @@ async fn run_instance<P>(
                                     window.state.scale_factor(),
                                     window.state.modifiers(),
                                 ) {
-                                    converted.push(event);
+                                    converted.push(event, window.state.cursor());
                                     broadcast.push(input.broadcast);
                                 }
                             }
@@ -1009,13 +1013,13 @@ async fn run_instance<P>(
                         let mut widgets_stale = false;
                         #[cfg(target_os = "macos")]
                         if pass != Pass::Ordinary {
-                            for (anchor, allows_zoom, is_pinch, inputs, broadcast) in
+                            for (anchor, allows_zoom, is_pinch, mut inputs, broadcast) in
                                 gesture_groups.drain(..)
                             {
                                 winit::platform::pinch::set_wheel_zoom_allowed(allows_zoom);
                                 winit::platform::pinch::set_pinch_active(is_pinch);
-                                let (input_state, statuses) = interface.update(
-                                    &inputs,
+                                let (input_state, statuses) = inputs.update(
+                                    interface,
                                     anchor,
                                     &mut window.renderer,
                                     &mut clipboard,
@@ -1029,7 +1033,7 @@ async fn run_instance<P>(
                                     widgets_stale = true;
                                 }
                                 for ((event, status), broadcast) in
-                                    inputs.into_iter().zip(statuses).zip(broadcast)
+                                    inputs.drain().zip(statuses).zip(broadcast)
                                 {
                                     if broadcast {
                                         runtime.broadcast(subscription::Event::Interaction {
@@ -1389,7 +1393,7 @@ async fn run_instance<P>(
                                 window.state.scale_factor(),
                                 window.state.modifiers(),
                             ) {
-                                events.push((id, event));
+                                events.push((id, event, window.state.cursor()));
                             }
                         }
                     }
@@ -1421,16 +1425,12 @@ async fn run_instance<P>(
 
                         for (id, window) in window_manager.iter_mut() {
                             let interact_span = debug::interact(id);
-                            let mut window_events = vec![];
 
-                            events.retain(|(window_id, event)| {
-                                if *window_id == id {
-                                    window_events.push(event.clone());
-                                    false
-                                } else {
-                                    true
-                                }
-                            });
+                            for (_, event, cursor) in
+                                events.extract_if(.., |(window_id, ..)| *window_id == id)
+                            {
+                                window_events.push(event, cursor);
+                            }
 
                             if window_events.is_empty() && messages.is_empty() {
                                 continue;
@@ -1441,16 +1441,13 @@ async fn run_instance<P>(
                                 let _ = user_interfaces
                                     .insert(id, rebuild_window(&program, id, window, cache));
                             }
-                            let (ui_state, statuses) = user_interfaces
-                                .get_mut(&id)
-                                .expect("Get user interface")
-                                .update(
-                                    &window_events,
-                                    window.state.cursor(),
-                                    &mut window.renderer,
-                                    &mut clipboard,
-                                    &mut messages,
-                                );
+                            let (ui_state, statuses) = window_events.update(
+                                user_interfaces.get_mut(&id).expect("Get user interface"),
+                                window.state.cursor(),
+                                &mut window.renderer,
+                                &mut clipboard,
+                                &mut messages,
+                            );
 
                             #[cfg(feature = "unconditional-rendering")]
                             window.request_redraw(
@@ -1478,10 +1475,7 @@ async fn run_instance<P>(
                                 }
                             }
 
-                            for (event, status) in window_events
-                                .into_iter()
-                                .zip(statuses.into_iter())
-                            {
+                            for (event, status) in window_events.drain().zip(statuses) {
                                 runtime.broadcast(
                                     subscription::Event::Interaction {
                                         window: id,
@@ -1494,7 +1488,7 @@ async fn run_instance<P>(
                             interact_span.finish();
                         }
 
-                        for (id, event) in events.drain(..) {
+                        for (id, event, _) in events.drain(..) {
                             runtime.broadcast(
                                 subscription::Event::Interaction {
                                     window: id,
@@ -1676,7 +1670,7 @@ fn run_action<'a, P, C>(
     program: &'a program::Instance<P>,
     runtime: &mut Runtime<P::Executor, Proxy<P::Message>, Action<P::Message>>,
     compositor: &mut Option<C>,
-    events: &mut Vec<(window::Id, core::Event)>,
+    events: &mut Vec<(window::Id, core::Event, mouse::Cursor)>,
     messages: &mut Vec<P::Message>,
     clipboard: &mut Clipboard,
     control_sender: &mut mpsc::UnboundedSender<Control>,
@@ -1742,6 +1736,7 @@ fn run_action<'a, P, C>(
                     events.push((
                         id,
                         core::Event::Window(core::window::Event::Closed),
+                        mouse::Cursor::Unavailable,
                     ));
                 }
 
