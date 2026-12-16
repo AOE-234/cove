@@ -40,7 +40,6 @@ settings-default-app-no-bundle = prevをデフォルトにするには、prev.ap
 settings-default-app-failed = prevをデフォルトにできませんでした: { $error }
 settings-storage = 保存場所
 settings-version = prev { $version }（{ $build }）
-settings-version-development = prev { $version }（開発版，{ $build }）
 
 ## Markup toolbar
 
@@ -109,7 +108,6 @@ markup-kind-stamp = スタンプ
 markup-kind-redaction = 墨消し
 markup-kind-shape = 図形
 # Tooltips on a note being edited.
-markup-note-delete = メモを削除
 markup-note-done = 完了
 markup-note-placeholder = メモを入力
 markup-notes-empty = ハイライトやメモはありません
@@ -237,7 +235,6 @@ pdf-settings = 設定
 
 # Search field.
 pdf-search = 検索
-pdf-search-not-found = 見つかりません
 pdf-searching = 検索中…
 # The match shown, of all matches found.
 pdf-search-match = { $current }/{ $total }
@@ -299,9 +296,6 @@ pages-copied = { $count }ページをコピーしました。
 pages-copy-failed = ページをコピーできませんでした：{ $error }
 # Shown after an error prefix when reading files was interrupted.
 pages-reading-stopped = 読み込みが中断されました
-# Shown after a file name when an image dropped among the pages could
-# not be read.
-pages-image-unreadable = prevで読み込める画像ではありません
 pages-read-failed = ファイルを読み込めませんでした：{ $error }
 pages-at-least-one = 書類には少なくとも1ページが必要です。
 pages-crop-needs-area = 先に長方形選択ツールで領域を選択してください。
@@ -357,9 +351,6 @@ pages-export-stopped = 書き出しが中断されました
 
 # Under the app name in a window with no file open.
 app-start-open = 開く…
-app-changed-while-opening = このファイルは開いている間に変更されたため、プレビューに表示されていたファイルではない可能性があります。
-# A window title in a development build; $title is the usual title.
-app-title-dev = { $title }（開発版）
 # $kind is one of the app-kind- names below.
 app-viewer-missing = { $kind }：このビューアはまだ作成されていません。
 app-cannot-open = prevではこの種類のファイルを開けません。
@@ -473,7 +464,6 @@ settings-input-language-note = 空のテキストフィールドで入力を始�
 settings-appearance-system = システム
 settings-appearance-light = ライト
 settings-appearance-dark = ダーク
-settings-system-accent = システムのアクセントカラーを使用
 # $theme is the Omarchy theme's name.
 settings-omarchy-note = 「{ $theme }」のアクセントからカラーを作成しています。
 settings-system-accent-note = システムのアクセントカラーからカラーを作成しています。
@@ -485,7 +475,7 @@ settings-animations = アニメーション
 settings-animations-note = バー、パネル、ページのスライドと、メニューやダイアログのやわらかなフェード。
 settings-animations-reduced = システムで動きを減らす設定がオンのあいだはオフになります。
 settings-recent-previews = 最近使ったファイルのプレビューを表示
-settings-recent-previews-note = スタートウインドウに、最近使った PDF や画像の小さな画像を表示します。別の制限付きヘルパーが作成します。オフのときは種類のタイルだけを表示し、最近使ったファイルは読み込みません。
+settings-recent-previews-note = スタートウインドウに、最近使った PDF や画像の小さな画像を表示します。オフのときは種類のタイルだけを表示し、最近使ったファイルは読み込みません。
 settings-tone-light-only = Used in light mode.
 settings-corner-radius = 角の半径
 settings-corner-radius-note = ダイアログとフローティングツールバーに適用されます。
@@ -589,29 +579,12 @@ image-save-as-is = このまま保存
 image-dimensions = { $width } × { $height }
 image-frame-position = フレーム { $current }/{ $total }
 image-position = { $current }/{ $total }
-image-edited = 編集済み
 # Toolbar tooltips.
-image-sidebar = サイドバー
-image-zoom-out = 縮小
-image-zoom-in = 拡大
-image-zoom = { $percent }%
 image-fit = ウインドウに合わせる
-image-actual-size = 実際のサイズ
 image-undo = 取り消す
 image-redo = やり直す
-image-rotate-left = 左に回転
-image-rotate-right = 右に回転
-image-flip-horizontal = 左右反転
-image-flip-vertical = 上下反転
-image-select = 長方形で選択
-image-crop = 選択範囲で切り取る
-image-adjust-size-tool = サイズを調整
-image-adjust-color-tool = カラーを調整
 # Tooltip and panel title.
 image-inspector = インスペクタ
-image-markup = マークアップ
-image-export = 書き出す
-image-settings = 設定
 # Panel titles.
 image-adjust-color = カラーを調整
 image-adjust-size = サイズを調整
@@ -671,20 +644,11 @@ markdown-draw-failed = 書類を描画できませんでした
 # Under the export's size choices.
 markdown-export-size = 書類全体、{ $width } × { $height }ピクセル
 # Search results.
-markdown-not-found = 見つかりません
 markdown-match = { $current }/{ $total }
 # Placeholder of the search field.
 markdown-search = 検索
-# Toolbar tooltips.
-markdown-smaller-text = 文字を小さく
-markdown-larger-text = 文字を大きく
-markdown-zoom = { $percent }%
-markdown-actual-size = 実際のサイズ
-markdown-limit-width = テキストの幅を制限
 # Tooltip and panel title.
 markdown-inspector = インスペクタ
-markdown-export = 書き出す
-markdown-settings = 設定
 # Inspector headings and labels.
 markdown-file = ファイル
 markdown-document = 書類
@@ -795,7 +759,6 @@ menu-show-all = すべてを表示
 menu-quit = prevを終了
 menu-file = ファイル
 menu-open = 開く…
-menu-open-recent = 最近使った項目を開く
 menu-clear-recent = メニューを消去
 menu-close = ウインドウを閉じる
 menu-export = 書き出す…
@@ -843,17 +806,16 @@ menu-bring-all-to-front = すべてを手前に移動
 
 ## Outside control
 
-settings-outside-control = 外部からの操作
 # Settings tabs; Appearance and Storage use settings-appearance and
 # settings-storage.
 settings-tab-general = 一般
 settings-tab-agents = エージェント
 settings-allow-outside-control = 外部からの操作を許可
-settings-allow-outside-control-note = Claude CodeなどのAIエージェントが、prev --mcpを通じてprevでファイルを読み取り、変更できるようになります。新しいエージェントごとにprevが確認します。
-# $agents is a list of agent names, such as claude-code.
+settings-allow-outside-control-note = AIエージェントが、prev --mcpを通じてprevでファイルを読み取り、変更できるようになります。新しいエージェントごとにprevが確認します。
+# $agents is a list of agent names.
 settings-allowed-agents = 許可済み：{ $agents }
 settings-forget-agents = 削除
-# $agent is the agent's name, such as Claude Code.
+# $agent is the agent's name.
 agent-prompt-title = { $agent }にprevの操作を許可しますか？
 agent-prompt-body = { $agent }が、開いているファイルの読み取りと変更のために、prevの外部からの操作を使おうとしています。外部からの操作は「設定」でオフにできます。
 agent-prompt-allow = 許可
@@ -867,8 +829,7 @@ settings-ask-signing = ファイルへの署名
 settings-ask-redacting = 墨消しの適用
 settings-ask-exporting = ファイルの書き出し
 settings-ask-printing = ファイルのプリント
-# The prompt before an agent's tool runs; $agent is the agent's name,
-# such as Claude Code.
+# The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = { $agent }にこのファイルの読み取りを許可しますか？
 agent-ask-view = { $agent }に表示の変更を許可しますか？
 agent-ask-markup = { $agent }にこのファイルへのマークアップを許可しますか？
@@ -891,7 +852,7 @@ settings-assistant-remove = 削除
 settings-assistant-add = モデルを追加
 # The menu entry for a server that speaks OpenAI's API.
 settings-assistant-compatible = OpenAI互換サーバ
-# $example is a model name, such as claude-sonnet-5-5.
+# $example is a model name.
 settings-assistant-model = モデル（例：{ $example }）
 settings-assistant-key = APIキー
 # $example is an address, such as http://localhost:11434.
@@ -947,7 +908,7 @@ assistant-shortened = チャットが{ $model }が一度に読める量を超え
 assistant-no-model = まず「設定」でモデルを追加してください。
 assistant-add-model = アシスタントにはモデルが必要です。APIキーを使うクラウドモデルか、ローカルモデルを追加してください。
 assistant-open-settings = モデルを追加
-# $model is the model's name, such as claude-sonnet-5.
+# $model is the model's name.
 assistant-switched = { $model }と会話しています。
 assistant-add-another = モデルを追加…
 # A heading in the model menu for models on this computer; $provider is
@@ -957,7 +918,7 @@ assistant-group-local = このコンピュータの{ $provider }
 # as 192.168.4.61.
 assistant-group-remote = { $host }の{ $provider }
 # Why the assistant's model did not answer. $model is the model's name,
-# such as qwen3.8; $provider is who serves it, such as Anthropic or Ollama.
+# such as local-model; $provider is who serves it, such as Anthropic or Ollama.
 assistant-problem-context = 会話が、{ $model }が一度に読める量を超えました。新規チャットを開始するか、より多く読めるモデルを選んでください。
 assistant-problem-key = { $provider }がAPIキーを拒否しました。「設定」で確認してください。
 assistant-problem-rate = { $provider }から、リクエストのペースを落とすよう求められています。しばらくしてからもう一度お試しください。
@@ -998,13 +959,9 @@ app-start-menu-reveal = Show in Finder
 app-start-menu-remove = Remove from Recents
 app-start-no-match = No recent files match “{ $query }”
 app-start-clear-filter = Clear Search
-app-start-modified = Modified { $date }
 app-start-welcome = Welcome to Cove
 app-start-subtitle = Read and mark up PDFs, photos and Markdown.
-app-start-open-file = Open File…
 app-start-drop-here = Drop to open
 app-start-drop-kinds = PDFs, photos and Markdown
-app-start-key-open = Open
-app-start-key-settings = Settings
 app-start-cleared = No recent files
 app-start-yesterday = Yesterday

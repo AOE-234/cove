@@ -37,7 +37,6 @@ settings-default-app-no-bundle = Avaa prev kohteesta prev.app, jotta voit asetta
 settings-default-app-failed = previn asettaminen oletukseksi epäonnistui: { $error }
 settings-storage = Tallennus
 settings-version = prev { $version } ({ $build })
-settings-version-development = prev { $version } (kehitysversio, { $build })
 
 ## Markup toolbar
 
@@ -94,7 +93,6 @@ markup-kind-text-box = Tekstiruutu
 markup-kind-stamp = Leima
 markup-kind-redaction = Mustaus
 markup-kind-shape = Muoto
-markup-note-delete = Poista muistiinpano
 markup-note-done = Valmis
 markup-note-placeholder = Kirjoita muistiinpano
 markup-notes-empty = Ei korostuksia tai muistiinpanoja
@@ -191,7 +189,6 @@ pdf-export = Vie
 pdf-settings = Asetukset
 
 pdf-search = Etsi
-pdf-search-not-found = Ei löytynyt
 pdf-searching = Etsitään…
 pdf-search-match = { $current }/{ $total }
 pdf-search-match-more = { $current }/{ $total }+
@@ -257,7 +254,6 @@ pages-copied = { $count ->
 }
 pages-copy-failed = Sivujen kopioiminen epäonnistui: { $error }
 pages-reading-stopped = lukeminen keskeytyi
-pages-image-unreadable = ei ole kuva, jota prev osaa lukea
 pages-read-failed = Tiedoston lukeminen epäonnistui: { $error }
 pages-at-least-one = Asiakirjassa on oltava vähintään yksi sivu.
 pages-crop-needs-area = Valitse ensin alue suorakulmaisen valinnan työkalulla.
@@ -313,8 +309,6 @@ pages-export-stopped = vieminen keskeytyi
 ## Start window
 
 app-start-open = Avaa…
-app-changed-while-opening = Tiedosto muuttui avaamisen aikana, joten se ei ehkä ole se tiedosto, jonka esikatselu näytti.
-app-title-dev = { $title } (kehitys)
 app-viewer-missing = { $kind }: tätä katseluohjelmaa ei ole vielä tehty.
 app-cannot-open = prev ei voi avata tämäntyyppistä tiedostoa.
 app-cannot-read = prev ei voi lukea tätä tiedostoa: { $error }
@@ -412,7 +406,6 @@ settings-input-language-note = Määrittää, kummasta reunasta tyhjä tekstiken
 settings-appearance-system = Järjestelmä
 settings-appearance-light = Vaalea
 settings-appearance-dark = Tumma
-settings-system-accent = Käytä järjestelmän korostusväriä
 settings-omarchy-note = Värit muodostetaan teeman ”{ $theme }” korostusväristä.
 settings-system-accent-note = Värit muodostetaan järjestelmän korostusväristä.
 settings-system-accent-none = Järjestelmässä ei ole korostusväriä, joten prev käyttää alla valittua.
@@ -423,7 +416,7 @@ settings-animations = Animaatiot
 settings-animations-note = Liukuvat palkit, paneelit ja sivut sekä pehmeästi häivytetyt valikot ja valintaikkunat.
 settings-animations-reduced = Pois käytöstä, kun järjestelmä pyytää vähentämään liikettä.
 settings-recent-previews = Näytä viimeaikaisten tiedostojen esikatselut
-settings-recent-previews-note = Pieni kuva jokaisesta viimeaikaisesta PDF:stä tai kuvasta aloitusikkunassa, erillisen, rajoitetun apuprosessin tekemänä. Pois päältä rivit näyttävät tyyppinsä ruudun, eikä mitään viimeaikaista tiedostoa lueta.
+settings-recent-previews-note = Pieni kuva jokaisesta viimeaikaisesta PDF:stä tai kuvasta aloitusikkunassa. Pois päältä rivit näyttävät tyyppinsä ruudun, eikä mitään viimeaikaista tiedostoa lueta.
 settings-tone-light-only = Used in light mode.
 settings-corner-radius = Kulmien pyöristys
 settings-corner-radius-note = Valintaikkunoille ja kelluvalle työkalupalkille.
@@ -504,27 +497,10 @@ image-save-as-is = Tallenna sellaisenaan
 image-dimensions = { $width } × { $height }
 image-frame-position = ruutu { $current }/{ $total }
 image-position = { $current }/{ $total }
-image-edited = muokattu
-image-sidebar = Sivupalkki
-image-zoom-out = Loitonna
-image-zoom-in = Lähennä
-image-zoom = { $percent } %
 image-fit = Sovita ikkunaan
-image-actual-size = Todellinen koko
 image-undo = Kumoa
 image-redo = Tee uudelleen
-image-rotate-left = Kierrä vasemmalle
-image-rotate-right = Kierrä oikealle
-image-flip-horizontal = Peilaa vaakasuunnassa
-image-flip-vertical = Peilaa pystysuunnassa
-image-select = Suorakulmainen valinta
-image-crop = Rajaa valintaan
-image-adjust-size-tool = Säädä kokoa
-image-adjust-color-tool = Säädä värejä
 image-inspector = Tiedot
-image-markup = Merkinnät
-image-export = Vie
-image-settings = Asetukset
 image-adjust-color = Säädä värejä
 image-adjust-size = Säädä kokoa
 image-exposure = Valotus
@@ -575,17 +551,9 @@ markdown-reading-stopped = lukeminen keskeytyi
 markdown-read-failed = prev ei voi lukea tätä tiedostoa
 markdown-draw-failed = Asiakirjan piirtäminen epäonnistui
 markdown-export-size = Koko asiakirja, { $width } × { $height } pikseliä
-markdown-not-found = Ei löytynyt
 markdown-match = { $current }/{ $total }
 markdown-search = Etsi
-markdown-smaller-text = Pienempi teksti
-markdown-larger-text = Suurempi teksti
-markdown-zoom = { $percent } %
-markdown-actual-size = Todellinen koko
-markdown-limit-width = Rajoita tekstin leveyttä
 markdown-inspector = Tiedot
-markdown-export = Vie
-markdown-settings = Asetukset
 markdown-file = Tiedosto
 markdown-document = Asiakirja
 markdown-words = Sanat
@@ -680,7 +648,6 @@ menu-show-all = Näytä kaikki
 menu-quit = Lopeta prev
 menu-file = Arkisto
 menu-open = Avaa…
-menu-open-recent = Avaa äskeinen
 menu-clear-recent = Tyhjennä valikko
 menu-close = Sulje ikkuna
 menu-export = Vie…
@@ -728,17 +695,16 @@ menu-bring-all-to-front = Tuo kaikki eteen
 
 ## Outside control
 
-settings-outside-control = Ulkoinen ohjaus
 # Settings tabs; Appearance and Storage use settings-appearance and
 # settings-storage.
 settings-tab-general = Yleiset
 settings-tab-agents = Agentit
 settings-allow-outside-control = Salli ulkoinen ohjaus
-settings-allow-outside-control-note = Tekoälyagentit, kuten Claude Code, voivat lukea ja muuttaa tiedostojasi previssä komennon prev --mcp kautta. prev kysyy ennen jokaista uutta agenttia.
-# $agents is a list of agent names, such as claude-code.
+settings-allow-outside-control-note = Tekoälyagentit,, voivat lukea ja muuttaa tiedostojasi previssä komennon prev --mcp kautta. prev kysyy ennen jokaista uutta agenttia.
+# $agents is a list of agent names.
 settings-allowed-agents = Sallitut: { $agents }
 settings-forget-agents = Unohda
-# $agent is the agent's name, such as Claude Code.
+# $agent is the agent's name.
 agent-prompt-title = Saako { $agent } ohjata previä?
 agent-prompt-body = { $agent } pyytää käyttää previn ulkoista ohjausta avoimien tiedostojesi lukemiseen ja muuttamiseen. Voit poistaa ulkoisen ohjauksen käytöstä Asetuksissa.
 agent-prompt-allow = Salli
@@ -752,8 +718,7 @@ settings-ask-signing = Allekirjoittaa tiedoston
 settings-ask-redacting = Toteuttaa mustaukset
 settings-ask-exporting = Vie tiedoston
 settings-ask-printing = Tulostaa tiedoston
-# The prompt before an agent's tool runs; $agent is the agent's name,
-# such as Claude Code.
+# The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = Saako { $agent } lukea tämän tiedoston?
 agent-ask-view = Saako { $agent } muuttaa näkymää?
 agent-ask-markup = Saako { $agent } lisätä tähän tiedostoon merkintöjä?
@@ -777,7 +742,7 @@ settings-assistant-remove = Poista
 settings-assistant-add = Lisää malli
 # The menu entry for a server that speaks OpenAI's API.
 settings-assistant-compatible = OpenAI-yhteensopiva palvelin
-# $example is a model name, such as claude-sonnet-5-5.
+# $example is a model name.
 settings-assistant-model = Malli, esimerkiksi { $example }
 settings-assistant-key = API-avain
 # $example is an address, such as http://localhost:11434.
@@ -833,7 +798,7 @@ assistant-shortened = Keskustelu oli liian pitkä, jotta { $model } voisi lukea 
 assistant-no-model = Lisää ensin malli Asetuksissa.
 assistant-add-model = Avustaja tarvitsee mallin: pilvimallin ja sen API-avaimen tai paikallisen mallin.
 assistant-open-settings = Lisää malli
-# $model is the model's name, such as claude-sonnet-5.
+# $model is the model's name.
 assistant-switched = Keskustelukumppanina on nyt { $model }.
 assistant-add-another = Lisää malli…
 # A heading in the model menu for models on this computer; $provider is
@@ -843,7 +808,7 @@ assistant-group-local = { $provider } tällä tietokoneella
 # as 192.168.4.61.
 assistant-group-remote = { $provider } osoitteessa { $host }
 # Why the assistant's model did not answer. $model is the model's name,
-# such as qwen3.8; $provider is who serves it, such as Anthropic or Ollama.
+# such as local-model; $provider is who serves it, such as Anthropic or Ollama.
 assistant-problem-context = Keskustelu ei enää mahdu siihen, mitä { $model } pystyy lukemaan kerralla. Aloita uusi keskustelu tai valitse malli, joka pystyy lukemaan enemmän.
 assistant-problem-key = { $provider } hylkäsi API-avaimen. Tarkista se Asetuksissa.
 assistant-problem-rate = { $provider } pyytää hidastamaan. Yritä hetken kuluttua uudelleen.
@@ -884,13 +849,9 @@ app-start-menu-reveal = Show in Finder
 app-start-menu-remove = Remove from Recents
 app-start-no-match = No recent files match “{ $query }”
 app-start-clear-filter = Clear Search
-app-start-modified = Modified { $date }
 app-start-welcome = Welcome to Cove
 app-start-subtitle = Read and mark up PDFs, photos and Markdown.
-app-start-open-file = Open File…
 app-start-drop-here = Drop to open
 app-start-drop-kinds = PDFs, photos and Markdown
-app-start-key-open = Open
-app-start-key-settings = Settings
 app-start-cleared = No recent files
 app-start-yesterday = Yesterday

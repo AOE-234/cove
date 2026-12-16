@@ -93,7 +93,10 @@ fn invalid(message: &'static str) -> io::Error {
 
 // Both names are single components relative to the already-open directory.
 // O_NONBLOCK lets us reject a FIFO without waiting for its other end.
-#[expect(unsafe_code, reason = "Open relative to a trusted directory handle with openat")]
+#[expect(
+    unsafe_code,
+    reason = "Open relative to a trusted directory handle with openat"
+)]
 fn open_at(dir: &File, name: &CStr, flags: libc::c_int) -> io::Result<File> {
     let flags = flags | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK | libc::O_RDWR;
     // SAFETY: dir and name are live across the call. A successful openat
@@ -108,7 +111,10 @@ fn open_at(dir: &File, name: &CStr, flags: libc::c_int) -> io::Result<File> {
     Ok(file)
 }
 
-#[expect(unsafe_code, reason = "Compare the file owner with the effective user ID")]
+#[expect(
+    unsafe_code,
+    reason = "Compare the file owner with the effective user ID"
+)]
 fn private_file(file: &File) -> io::Result<fs::Metadata> {
     let meta = file.metadata()?;
     // SAFETY: geteuid takes no arguments and cannot fail.
@@ -140,11 +146,7 @@ struct Log {
 
 impl Log {
     fn open(path: &Path) -> io::Result<Self> {
-        let flags = libc::O_DIRECTORY | libc::O_CLOEXEC;
-        #[cfg(not(target_os = "macos"))]
-        let flags = flags | libc::O_NOFOLLOW;
-        #[cfg(target_os = "macos")]
-        let flags = flags | libc::O_NOFOLLOW_ANY;
+        let flags = libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW_ANY;
         let dir = OpenOptions::new()
             .read(true)
             .custom_flags(flags)

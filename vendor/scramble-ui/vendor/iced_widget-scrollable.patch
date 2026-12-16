@@ -1,11 +1,12 @@
 --- a/src/scrollable.rs
 +++ b/src/scrollable.rs
-@@ -79,6 +79,12 @@ pub struct Scrollable<
+@@ -79,6 +79,13 @@ pub struct Scrollable<
      direction: Direction,
      auto_scroll: bool,
      content: Element<'a, Message, Theme, Renderer>,
 +    lock_horizontal: bool,
 +    lock_vertical: bool,
++    split_page: bool,
 +    lock_zoom: bool,
 +    wheel_speed: f32,
 +    initial_offset: AbsoluteOffset,
@@ -13,12 +14,13 @@
      on_scroll: Option<Box<dyn Fn(Viewport) -> Message + 'a>>,
      class: Theme::Class<'a>,
      last_status: Option<Status>,
-@@ -109,6 +115,12 @@ where
+@@ -109,6 +116,13 @@ where
              auto_scroll: false,
              content: content.into(),
              on_scroll: None,
 +            lock_horizontal: false,
 +            lock_vertical: false,
++            split_page: false,
 +            lock_zoom: false,
 +            wheel_speed: 1.0,
 +            initial_offset: AbsoluteOffset::default(),
@@ -26,10 +28,17 @@
              class: Theme::default(),
              last_status: None,
          }
-@@ -166,6 +178,43 @@ where
+@@ -166,6 +180,50 @@ where
          self
      }
 
++    /// Delegate the page rails to a surrounding split divider. Keep the
++    /// original viewport, clipping, wheel handling and programmatic scroll.
++    pub fn split_page(mut self, enabled: bool) -> Self {
++        self.split_page = enabled;
++        self
++    }
++
 +    /// Set the position of a newly created viewport, before it can report
 +    /// its first frame. Existing widget state and gestures are unaffected.
 +    pub fn initial_offset(mut self, offset: AbsoluteOffset) -> Self {
@@ -70,7 +79,7 @@
      /// Anchors the vertical [`Scrollable`] direction to the top.
      pub fn anchor_top(self) -> Self {
          self.anchor_y(Anchor::Start)
-@@ -311,6 +360,26 @@ impl Direction {
+@@ -311,6 +369,28 @@ impl Direction {
      }
  }
 
@@ -88,7 +97,9 @@
 +            } else {
 +                (x, y)
 +            };
-+            Vector::new(-x, -y) * (60.0 * speed)
++            // Match the point scale used by the macOS wheel accelerator.
++            let points = if cfg!(target_os = "macos") { 15.0 } else { 60.0 };
++            Vector::new(-x, -y) * (points * speed)
 +        }
 +        mouse::ScrollDelta::Pixels { x, y } => Vector::new(-x, -y) * speed,
 +    }
@@ -97,7 +108,7 @@
  impl Default for Direction {
      fn default() -> Self {
          Self::Vertical(Scrollbar::default())
-@@ -408,7 +477,9 @@ where
+@@ -408,7 +488,9 @@ where
      }
 
      fn state(&self) -> tree::State {
@@ -108,7 +119,57 @@
      }
 
      fn children(&self) -> Vec<Tree> {
-@@ -608,6 +679,9 @@ where
+@@ -551,6 +633,24 @@ where
+         let translation =
+             state.translation(self.direction, bounds, content_bounds);
+
++        if self.split_page {
++            let mut page = SplitPage {
++                height: bounds.height,
++                y: translation.y,
++                extent: (content_bounds.height - bounds.height).max(0.0),
++                locked: self.lock_vertical,
++                request: None,
++            };
++            operation.custom(self.id.as_ref(), bounds, &mut page);
++            if let Some((gesture, y)) = page.request
++                && !self.lock_vertical
++                && y.is_finite()
++            {
++                state.offset_y = Offset::Absolute(y.clamp(0.0, page.extent));
++                state.direct = Some(gesture);
++            }
++        }
++
+         operation.scrollable(
+             self.id.as_ref(),
+             bounds,
+@@ -590,12 +690,22 @@ where
+         let content = layout.children().next().unwrap();
+         let content_bounds = content.bounds();
+
+-        let scrollbars =
+-            Scrollbars::new(state, self.direction, bounds, content_bounds);
++        let scrollbars = if self.split_page {
++            Scrollbars { x: None, y: None }
++        } else {
++            Scrollbars::new(state, self.direction, bounds, content_bounds)
++        };
+
+         let (mouse_over_y_scrollbar, mouse_over_x_scrollbar) =
+             scrollbars.is_mouse_over(cursor);
+
++        // Report a direct move before interpreting a subsequent wheel event.
++        // The latter starts with a fresh baseline and no gesture tag.
++        if state.direct.is_some() {
++            let _ = notify_viewport(state, &self.on_scroll, bounds, content_bounds, shell);
++            state.direct = None;
++        }
++
+         let last_offsets = (state.offset_x, state.offset_y);
+
+         if let Some(last_scrolled) = state.last_scrolled {
+@@ -608,6 +718,9 @@ where
                  Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                      last_scrolled.elapsed() > Duration::from_millis(100)
                  }
@@ -118,7 +179,7 @@
                  _ => last_scrolled.elapsed() > Duration::from_millis(1500),
              };
 
-@@ -616,6 +690,27 @@ where
+@@ -616,6 +729,27 @@ where
              }
          }
 
@@ -146,7 +207,7 @@
          let mut update = || {
              if let Some(scroller_grabbed_at) = state.y_scroller_grabbed_at() {
                  match event {
-@@ -628,6 +723,10 @@ where
+@@ -628,6 +762,10 @@ where
                                  return;
                              };
 
@@ -157,7 +218,7 @@
                              state.scroll_y_to(
                                  scrollbar.scroll_percentage_y(
                                      scroller_grabbed_at,
-@@ -664,6 +763,10 @@ where
+@@ -664,6 +802,10 @@ where
                              scrollbars.grab_y_scroller(cursor_position),
                              scrollbars.y,
                          ) {
@@ -168,7 +229,7 @@
                              state.scroll_y_to(
                                  scrollbar.scroll_percentage_y(
                                      scroller_grabbed_at,
-@@ -702,6 +805,10 @@ where
+@@ -702,6 +844,10 @@ where
                          };
 
                          if let Some(scrollbar) = scrollbars.x {
@@ -179,7 +240,7 @@
                              state.scroll_x_to(
                                  scrollbar.scroll_percentage_x(
                                      scroller_grabbed_at,
-@@ -738,6 +845,10 @@ where
+@@ -738,6 +884,10 @@ where
                              scrollbars.grab_x_scroller(cursor_position),
                              scrollbars.x,
                          ) {
@@ -190,7 +251,7 @@
                              state.scroll_x_to(
                                  scrollbar.scroll_percentage_x(
                                      scroller_grabbed_at,
-@@ -849,36 +960,20 @@ where
+@@ -849,36 +999,20 @@ where
                          return;
                      }
 
@@ -239,7 +300,7 @@
                          bounds,
                          content_bounds,
                      );
-@@ -951,7 +1046,7 @@ where
+@@ -951,7 +1085,7 @@ where
                              );
 
                              state.scroll(
@@ -248,7 +309,7 @@
                                  bounds,
                                  content_bounds,
                              );
-@@ -1040,7 +1135,7 @@ where
+@@ -1040,7 +1174,7 @@ where
                              let scroll_factor = time_delta.as_secs_f32();
 
                              state.scroll(
@@ -257,7 +318,7 @@
                                      delta.x.signum()
                                          * delta
                                              .x
-@@ -1053,7 +1148,7 @@ where
+@@ -1053,7 +1187,7 @@ where
                                              .abs()
                                              .powf(AUTOSCROLL_SMOOTHNESS)
                                          * scroll_factor,
@@ -266,3 +327,113 @@
                                  bounds,
                                  content_bounds,
                              );
+@@ -1153,8 +1287,11 @@ where
+             return;
+         };
+
+-        let scrollbars =
+-            Scrollbars::new(state, self.direction, bounds, content_bounds);
++        let scrollbars = if self.split_page {
++            Scrollbars { x: None, y: None }
++        } else {
++            Scrollbars::new(state, self.direction, bounds, content_bounds)
++        };
+
+         let cursor_over_scrollable = cursor.position_over(bounds);
+         let (mouse_over_y_scrollbar, mouse_over_x_scrollbar) =
+@@ -1183,7 +1320,7 @@ where
+         container::draw_background(renderer, &style.container, layout.bounds());
+
+         // Draw inner content
+-        if scrollbars.active() {
++        if self.split_page || scrollbars.active() {
+             renderer.with_layer(visible_bounds, |renderer| {
+                 renderer.with_translation(
+                     Vector::new(-translation.x, -translation.y),
+@@ -1205,6 +1342,10 @@ where
+                 );
+             });
+
++            if self.split_page {
++                return;
++            }
++
+             let draw_scrollbar =
+                 |renderer: &mut Renderer,
+                  style: Rail,
+@@ -1323,8 +1464,11 @@ where
+         let content_layout = layout.children().next().unwrap();
+         let content_bounds = content_layout.bounds();
+
+-        let scrollbars =
+-            Scrollbars::new(state, self.direction, bounds, content_bounds);
++        let scrollbars = if self.split_page {
++            Scrollbars { x: None, y: None }
++        } else {
++            Scrollbars::new(state, self.direction, bounds, content_bounds)
++        };
+
+         let (mouse_over_y_scrollbar, mouse_over_x_scrollbar) =
+             scrollbars.is_mouse_over(cursor);
+@@ -1597,6 +1741,7 @@ fn notify_viewport<Message>(
+     }
+
+     let viewport = Viewport {
++        direct: state.direct,
+         offset_x: state.offset_x,
+         offset_y: state.offset_y,
+         bounds,
+@@ -1642,6 +1787,7 @@ struct State {
+     interaction: Interaction,
+     keyboard_modifiers: keyboard::Modifiers,
+     last_notified: Option<Viewport>,
++    direct: Option<u64>,
+     last_scrolled: Option<Instant>,
+     is_scrollbar_visible: bool,
+ }
+@@ -1667,6 +1813,7 @@ impl Default for State {
+             interaction: Interaction::None,
+             keyboard_modifiers: keyboard::Modifiers::default(),
+             last_notified: None,
++            direct: None,
+             last_scrolled: None,
+             is_scrollbar_visible: true,
+         }
+@@ -1725,9 +1872,25 @@ impl Offset {
+     }
+ }
+
++/// One document viewport exposed only to a split divider operation.
++#[derive(Debug, Clone, Copy)]
++pub struct SplitPage {
++    /// Visible viewport height.
++    pub height: f32,
++    /// Current vertical offset.
++    pub y: f32,
++    /// Maximum vertical offset.
++    pub extent: f32,
++    /// Whether vertical scrolling is locked.
++    pub locked: bool,
++    /// Optional gesture identifier and target offset.
++    pub request: Option<(u64, f32)>,
++}
++
+ /// The current [`Viewport`] of the [`Scrollable`].
+ #[derive(Debug, Clone, Copy)]
+ pub struct Viewport {
++    direct: Option<u64>,
+     offset_x: Offset,
+     offset_y: Offset,
+     bounds: Rectangle,
+@@ -1735,6 +1898,11 @@ pub struct Viewport {
+ }
+
+ impl Viewport {
++    /// The divider gesture that caused this acknowledgement, if any.
++    pub fn direct_gesture(&self) -> Option<u64> {
++        self.direct
++    }
++
+     /// Returns the [`AbsoluteOffset`] of the current [`Viewport`].
+     pub fn absolute_offset(&self) -> AbsoluteOffset {
+         let x = self

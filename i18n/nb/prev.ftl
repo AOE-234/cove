@@ -36,7 +36,6 @@ settings-default-app-no-bundle = Åpne prev fra prev.app for å gjøre den til s
 settings-default-app-failed = Kunne ikke gjøre prev til standard: { $error }
 settings-storage = Lagring
 settings-version = prev { $version } ({ $build })
-settings-version-development = prev { $version } (utviklerversjon, { $build })
 
 ## Markup toolbar
 
@@ -93,7 +92,6 @@ markup-kind-text-box = Tekstboks
 markup-kind-stamp = Stempel
 markup-kind-redaction = Sladding
 markup-kind-shape = Figur
-markup-note-delete = Slett notat
 markup-note-done = Ferdig
 markup-note-placeholder = Skriv et notat
 markup-notes-empty = Ingen uthevinger eller notater
@@ -190,7 +188,6 @@ pdf-export = Eksporter
 pdf-settings = Innstillinger
 
 pdf-search = Søk
-pdf-search-not-found = Ikke funnet
 pdf-searching = Søker…
 pdf-search-match = { $current } av { $total }
 pdf-search-match-more = { $current } av { $total }+
@@ -256,7 +253,6 @@ pages-copied = { $count ->
 }
 pages-copy-failed = Kunne ikke kopiere sidene: { $error }
 pages-reading-stopped = lesingen stoppet
-pages-image-unreadable = er ikke et bilde som prev kan lese
 pages-read-failed = Kunne ikke lese filen: { $error }
 pages-at-least-one = Et dokument må ha minst én side.
 pages-crop-needs-area = Velg først et område med verktøyet for rektangulært utvalg.
@@ -312,8 +308,6 @@ pages-export-stopped = eksporten stoppet
 ## Start window
 
 app-start-open = Åpne…
-app-changed-while-opening = Filen endret seg mens den ble åpnet, så den er kanskje ikke filen forhåndsvisningen viste.
-app-title-dev = { $title } (utvikling)
 app-viewer-missing = { $kind }: denne visningen er ikke laget ennå.
 app-cannot-open = prev kan ikke åpne denne filtypen.
 app-cannot-read = prev kan ikke lese denne filen: { $error }
@@ -411,7 +405,6 @@ settings-input-language-note = Bestemmer hvilken side et tomt tekstfelt starter 
 settings-appearance-system = Følg systemet
 settings-appearance-light = Lys
 settings-appearance-dark = Mørk
-settings-system-accent = Bruk aksentfargen fra systemet
 settings-omarchy-note = Fargene bygger på aksentfargen i «{ $theme }».
 settings-system-accent-note = Fargene bygger på systemets aksentfarge.
 settings-system-accent-none = Systemet har ingen aksentfarge, så prev bruker den som er valgt nedenfor.
@@ -422,7 +415,7 @@ settings-animations = Animasjoner
 settings-animations-note = Glidende linjer, paneler og sider, og menyer og dialogbokser som tones mykt inn og ut.
 settings-animations-reduced = Av så lenge systemet ber om redusert bevegelse.
 settings-recent-previews = Vis forhåndsvisninger av nylige filer
-settings-recent-previews-note = Et lite bilde av hver nylige PDF eller bilde i startvinduet, laget av en egen, låst hjelper. Av viser radene flisen for typen sin, og ingen nylig fil blir lest.
+settings-recent-previews-note = Et lite bilde av hver nylige PDF eller bilde i startvinduet. Av viser radene flisen for typen sin, og ingen nylig fil blir lest.
 settings-tone-light-only = Used in light mode.
 settings-corner-radius = Hjørneradius
 settings-corner-radius-note = For dialogbokser og den svevende verktøylinjen.
@@ -503,27 +496,10 @@ image-save-as-is = Lagre som den er
 image-dimensions = { $width } × { $height }
 image-frame-position = bilderute { $current } av { $total }
 image-position = { $current } av { $total }
-image-edited = redigert
-image-sidebar = Sidepanel
-image-zoom-out = Zoom ut
-image-zoom-in = Zoom inn
-image-zoom = { $percent } %
 image-fit = Tilpass til vinduet
-image-actual-size = Faktisk størrelse
 image-undo = Angre
 image-redo = Gjør om
-image-rotate-left = Roter mot venstre
-image-rotate-right = Roter mot høyre
-image-flip-horizontal = Speilvend vannrett
-image-flip-vertical = Speilvend loddrett
-image-select = Rektangulært utvalg
-image-crop = Beskjær til utvalg
-image-adjust-size-tool = Juster størrelse
-image-adjust-color-tool = Juster farge
 image-inspector = Inspektør
-image-markup = Markering
-image-export = Eksporter
-image-settings = Innstillinger
 image-adjust-color = Juster farge
 image-adjust-size = Juster størrelse
 image-exposure = Eksponering
@@ -574,17 +550,9 @@ markdown-reading-stopped = lesingen stoppet
 markdown-read-failed = prev kan ikke lese denne filen
 markdown-draw-failed = Kunne ikke tegne dokumentet
 markdown-export-size = Hele dokumentet, { $width } × { $height } piksler
-markdown-not-found = Ikke funnet
 markdown-match = { $current } av { $total }
 markdown-search = Søk
-markdown-smaller-text = Mindre tekst
-markdown-larger-text = Større tekst
-markdown-zoom = { $percent } %
-markdown-actual-size = Faktisk størrelse
-markdown-limit-width = Begrens tekstbredden
 markdown-inspector = Inspektør
-markdown-export = Eksporter
-markdown-settings = Innstillinger
 markdown-file = Fil
 markdown-document = Dokument
 markdown-words = Ord
@@ -679,7 +647,6 @@ menu-show-all = Vis alle
 menu-quit = Avslutt prev
 menu-file = Arkiv
 menu-open = Åpne…
-menu-open-recent = Åpne sist brukte
 menu-clear-recent = Tøm meny
 menu-close = Lukk vindu
 menu-export = Eksporter…
@@ -727,17 +694,16 @@ menu-bring-all-to-front = Legg alle fremst
 
 ## Outside control
 
-settings-outside-control = Ekstern styring
 # Settings tabs; Appearance and Storage use settings-appearance and
 # settings-storage.
 settings-tab-general = Generelt
 settings-tab-agents = Agenter
 settings-allow-outside-control = Tillat ekstern styring
-settings-allow-outside-control-note = KI-agenter som Claude Code kan lese og endre filene dine i prev via prev --mcp. prev spør før hver nye agent.
-# $agents is a list of agent names, such as claude-code.
+settings-allow-outside-control-note = KI-agenter kan lese og endre filene dine i prev via prev --mcp. prev spør før hver nye agent.
+# $agents is a list of agent names.
 settings-allowed-agents = Tillatt: { $agents }
 settings-forget-agents = Glem
-# $agent is the agent's name, such as Claude Code.
+# $agent is the agent's name.
 agent-prompt-title = Vil du la { $agent } styre prev?
 agent-prompt-body = { $agent } ber om å bruke prevs eksterne styring til å lese de åpne filene dine og endre dem. Du kan slå av ekstern styring i Innstillinger.
 agent-prompt-allow = Tillat
@@ -751,8 +717,7 @@ settings-ask-signing = Signerer en fil
 settings-ask-redacting = Bruker sladding
 settings-ask-exporting = Eksporterer en fil
 settings-ask-printing = Skriver ut en fil
-# The prompt before an agent's tool runs; $agent is the agent's name,
-# such as Claude Code.
+# The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = Vil du la { $agent } lese denne filen?
 agent-ask-view = Vil du la { $agent } endre visningen?
 agent-ask-markup = Vil du la { $agent } legge til markering i denne filen?
@@ -776,7 +741,7 @@ settings-assistant-remove = Fjern
 settings-assistant-add = Legg til en modell
 # The menu entry for a server that speaks OpenAI's API.
 settings-assistant-compatible = OpenAI-kompatibel server
-# $example is a model name, such as claude-sonnet-5-5.
+# $example is a model name.
 settings-assistant-model = Modell, for eksempel { $example }
 settings-assistant-key = API-nøkkel
 # $example is an address, such as http://localhost:11434.
@@ -832,7 +797,7 @@ assistant-shortened = Chatten var for lang til at { $model } kan lese den på é
 assistant-no-model = Legg til en modell i Innstillinger først.
 assistant-add-model = Assistenten trenger en modell: en skymodell med API-nøkkelen sin, eller en lokal modell.
 assistant-open-settings = Legg til en modell
-# $model is the model's name, such as claude-sonnet-5.
+# $model is the model's name.
 assistant-switched = Snakker nå med { $model }.
 assistant-add-another = Legg til en modell…
 # A heading in the model menu for models on this computer; $provider is
@@ -842,7 +807,7 @@ assistant-group-local = { $provider } på denne datamaskinen
 # as 192.168.4.61.
 assistant-group-remote = { $provider } på { $host }
 # Why the assistant's model did not answer. $model is the model's name,
-# such as qwen3.8; $provider is who serves it, such as Anthropic or Ollama.
+# such as local-model; $provider is who serves it, such as Anthropic or Ollama.
 assistant-problem-context = Samtalen får ikke lenger plass i det { $model } kan lese på én gang. Start en ny chat, eller velg en modell som kan lese mer.
 assistant-problem-key = { $provider } avviste API-nøkkelen. Sjekk den i Innstillinger.
 assistant-problem-rate = { $provider } ber deg om å ta det roligere. Prøv igjen om litt.
@@ -883,13 +848,9 @@ app-start-menu-reveal = Show in Finder
 app-start-menu-remove = Remove from Recents
 app-start-no-match = No recent files match “{ $query }”
 app-start-clear-filter = Clear Search
-app-start-modified = Modified { $date }
 app-start-welcome = Welcome to Cove
 app-start-subtitle = Read and mark up PDFs, photos and Markdown.
-app-start-open-file = Open File…
 app-start-drop-here = Drop to open
 app-start-drop-kinds = PDFs, photos and Markdown
-app-start-key-open = Open
-app-start-key-settings = Settings
 app-start-cleared = No recent files
 app-start-yesterday = Yesterday

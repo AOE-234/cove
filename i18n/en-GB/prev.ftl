@@ -36,8 +36,6 @@ print-dialog-failed = Could not show the print dialogue: { $error }
 
 ## Settings, continued
 
-settings-system-accent = Use the system accent colour
-
 settings-omarchy-note = Colours are built from the accent of “{ $theme }”.
 
 settings-system-accent-note = Colours are built from the system's accent colour.
@@ -54,8 +52,6 @@ settings-corner-radius-note = For dialogues and the floating toolbar.
 export-dialog-failed = Could not show the save dialogue: { $error }
 
 ## Image window
-
-image-adjust-color-tool = Adjust colour
 
 image-adjust-color = Adjust Colour
 
@@ -76,10 +72,9 @@ pdf-look-up = Look Up “{ $text }”
 pdf-open-link = Open Link
 
 settings-recent-previews = Show previews of recent files
-settings-recent-previews-note = A small picture of each recent PDF, image or drawing in the start window. Previews are made safely in a separate process. When off, files show their type icon and no recent file is read.
+settings-recent-previews-note = Start shows a small preview of each recent PDF, photo, drawing or Markdown file. Turn this off to show file icons without reading files for previews.
 settings-tone-light-only = Used in light mode.
 
-app-changed-while-opening = This file or its folder changed while it was opening, so it may not match the preview you clicked. Check that it is the file you meant.
 
 toolbar-customize = Customise Toolbar…
 toolbar-customize-title = Customise Toolbar
@@ -107,22 +102,16 @@ app-start-menu-reveal = Show in Finder
 app-start-menu-remove = Remove from Recents
 app-start-no-match = No recent files match “{ $query }”
 app-start-clear-filter = Clear Search
-app-start-modified = Modified { $date }
 app-start-welcome = Welcome to Cove
 app-start-subtitle = Read and mark up PDFs, photos and Markdown.
-app-start-open-file = Open File…
 app-start-drop-here = Drop to open
 app-start-drop-kinds = PDFs, photos and Markdown
-app-start-key-open = Open
-app-start-key-settings = Settings
 app-start-cleared = No recent files
 app-start-yesterday = Yesterday
 app-start-open = Open…
 
 color-picker-eyedropper = Pick a colour from the screen
-color-picker-hex = Hex colour
 color-picker-replace-hint = Click a swatch to put this colour in its place.
 color-picker-custom = Custom colour…
 settings-accent-tuned = Cove fine-tunes this colour slightly so text stays easy to read.
 notes-change-color = Change Colour
-notes-color-changed = Change Note Colour

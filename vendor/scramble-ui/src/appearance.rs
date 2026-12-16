@@ -1,10 +1,8 @@
-//! Light or dark, and the seed color, from the app's settings, the
-//! Omarchy theme and the system.
+//! Light or dark, and the seed color, from the app's settings and the
+//! system.
 
 use iced::Color;
 use serde::{Deserialize, Serialize};
-
-use crate::omarchy;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -17,11 +15,10 @@ pub enum Appearance {
 
 /// What the theme is chosen from.
 #[derive(Debug, Clone, Copy)]
-pub struct Inputs<'a> {
+pub struct Inputs {
     pub appearance: Appearance,
-    /// Follow the desktop's accent (Omarchy's, else the system's).
+    /// Follow the system's accent color.
     pub system_accent: bool,
-    pub omarchy: Option<&'a omarchy::Palette>,
     pub system_accent_color: Option<Color>,
     pub system_dark: bool,
     /// The app's own color, or the one picked in its settings.
@@ -29,27 +26,17 @@ pub struct Inputs<'a> {
 }
 
 /// The seed color and whether the scheme is dark. With the system accent
-/// on, the Omarchy theme's accent is the seed, else the system's own, else
-/// the chosen one; in "Follow system" the Omarchy theme's own mode wins
-/// over the system's.
-pub fn choose(inputs: Inputs<'_>) -> (Color, bool) {
-    let omarchy = inputs.omarchy.filter(|_| inputs.system_accent);
-    let dark = match (inputs.appearance, omarchy) {
-        (Appearance::System, Some(palette)) => palette.mode == omarchy::Mode::Dark,
-        (Appearance::System, None) => inputs.system_dark,
-        (Appearance::Light, _) => false,
-        (Appearance::Dark, _) => true,
+/// on, the system's accent is the seed, else the chosen one.
+pub fn choose(inputs: Inputs) -> (Color, bool) {
+    let dark = match inputs.appearance {
+        Appearance::System => inputs.system_dark,
+        Appearance::Light => false,
+        Appearance::Dark => true,
     };
-    let seed = match omarchy {
-        Some(palette) => {
-            let accent = palette.accent;
-            Color::from_rgb8(accent.red, accent.green, accent.blue)
-        }
-        None => inputs
-            .system_accent_color
-            .filter(|_| inputs.system_accent)
-            .unwrap_or(inputs.chosen_accent),
-    };
+    let seed = inputs
+        .system_accent_color
+        .filter(|_| inputs.system_accent)
+        .unwrap_or(inputs.chosen_accent);
     (seed, dark)
 }
 
@@ -88,7 +75,6 @@ mod tests {
         let inputs = Inputs {
             appearance: Appearance::Dark,
             system_accent: false,
-            omarchy: None,
             system_accent_color: Some(Color::WHITE),
             system_dark: false,
             chosen_accent: Color::BLACK,

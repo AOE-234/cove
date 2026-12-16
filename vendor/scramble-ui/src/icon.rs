@@ -25,8 +25,8 @@ macro_rules! icons {
         #[test]
         fn both_bundled_icon_fonts_contain_every_declared_icon() {
             for (label, bytes) in [
-                ("outlined", include_bytes!("../assets/fonts/MaterialSymbolsRounded.ttf").as_slice()),
-                ("filled", include_bytes!("../assets/fonts/MaterialSymbolsRoundedFilled.ttf").as_slice()),
+                ("outlined", font::ICONS_OUTLINED_BYTES),
+                ("filled", font::ICONS_FILLED_BYTES),
             ] {
                 let face = ttf_parser::Face::parse(bytes, 0).expect("bundled font must parse");
                 for icon in [$(Icon::$variant,)*] {

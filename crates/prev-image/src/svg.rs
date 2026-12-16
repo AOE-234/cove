@@ -14,6 +14,9 @@ pub use labels::{DiagramLine, DiagramText};
 const MAX_RENDER_PIXELS: f64 = 64.0 * 1024.0 * 1024.0;
 /// Viewport-cropped interactive SVG tiles stay bounded to 12 MP (48 MiB RGBA).
 pub const MAX_REGION_PIXELS: u64 = 12 * 1024 * 1024;
+/// One completed detail view, up to an 8K viewport. The working pixmap
+/// for each strip still has the smaller limit above.
+pub const MAX_VIEW_PIXELS: u64 = 36 * 1024 * 1024;
 /// Longest side allowed for explicit SVG export renders.
 pub const MAX_EXPORT_SIDE: u32 = 8192;
 
@@ -227,7 +230,7 @@ impl Svg {
         let pixel_width = (width * scale).ceil().max(1.0) as u32;
         let pixel_height = (height * scale).ceil().max(1.0) as u32;
         let mut pixmap = tiny_skia::Pixmap::new(pixel_width, pixel_height)
-            .ok_or_else(|| DecodeError::Invalid("drawing is too large".into()))?;
+            .ok_or_else(|| DecodeError::TooLarge(Some("this drawing is too large to render".into())))?;
         resvg::render(
             &self.tree,
             tiny_skia::Transform::from_scale(scale, scale),
@@ -264,16 +267,19 @@ impl Svg {
             i64::from(origin) >= -EXACT && i64::from(origin) + i64::from(length) <= EXACT
         };
         if !fits(origin_x, width) || !fits(origin_y, height) {
-            return Err(DecodeError::Invalid(
+            return Err(DecodeError::TooLarge(Some(
                 "This drawing is too large to show fine detail here. Zoom out to see more.".into(),
-            ));
+            )));
         }
         let total = u64::from(width) * u64::from(height);
         if total > MAX_REGION_PIXELS {
-            return Err(DecodeError::Invalid("region exceeds pixel budget".into()));
+            return Err(DecodeError::TooLarge(Some(
+                "this area is too large to render at this zoom".into(),
+            )));
         }
-        let mut pixmap = tiny_skia::Pixmap::new(width, height)
-            .ok_or_else(|| DecodeError::Invalid("region is too large".into()))?;
+        let mut pixmap = tiny_skia::Pixmap::new(width, height).ok_or_else(|| {
+            DecodeError::TooLarge(Some("this area is too large to render at this zoom".into()))
+        })?;
         let transform = tiny_skia::Transform::from_scale(scale, scale)
             .post_translate(-(origin_x as f32), -(origin_y as f32));
         resvg::render(&self.tree, transform, &mut pixmap.as_mut());
@@ -283,6 +289,45 @@ impl Svg {
             pixels: demultiply_pixmap(pixmap),
             delay: Duration::ZERO,
         })
+    }
+
+    /// Make one complete detail image for the canvas. Large displays are
+    /// rendered in bounded horizontal strips. Overlap protects filter edges;
+    /// copy each output pixel once, including alpha. Never expose a partial
+    /// set of strips to the compositor or blend it with the overview.
+    pub fn render_viewport(
+        &self,
+        scale: f32,
+        origin_x: i32,
+        origin_y: i32,
+        width: u32,
+        height: u32,
+    ) -> Result<Frame, DecodeError> {
+        let area = u64::from(width) * u64::from(height);
+        if area <= MAX_REGION_PIXELS {
+            return self.render_region(scale, origin_x, origin_y, width, height);
+        }
+        const BLEED: u32 = 64;
+        let too_large = || DecodeError::Invalid("viewport exceeds pixel budget".into());
+        if area > MAX_VIEW_PIXELS {
+            return Err(too_large());
+        }
+        let rows = (MAX_REGION_PIXELS / u64::from(width)) as u32;
+        let rows = rows.checked_sub(2 * BLEED).filter(|&n| n != 0).ok_or_else(too_large)?;
+        let stride = width as usize * 4;
+        let mut pixels = Vec::new();
+        pixels.try_reserve_exact(area as usize * 4).map_err(|_| too_large())?;
+        for first in (0..height).step_by(rows as usize) {
+            let top = first.saturating_sub(BLEED);
+            let end = (first + rows).min(height);
+            let bottom = (end + BLEED).min(height);
+            let y = origin_y.checked_add(top as i32).ok_or_else(too_large)?;
+            let strip = self.render_region(scale, origin_x, y, width, bottom - top)?;
+            pixels.extend_from_slice(
+                &strip.pixels[(first - top) as usize * stride..(end - top) as usize * stride],
+            );
+        }
+        Ok(Frame { width, height, pixels, delay: Duration::ZERO })
     }
 
     /// Renders the drawing uniformly fitted and centred inside an exact
@@ -300,16 +345,16 @@ impl Svg {
             || target_height > MAX_EXPORT_SIDE
             || (f64::from(target_width) * f64::from(target_height)) > MAX_RENDER_PIXELS
         {
-            return Err(DecodeError::Invalid(
-                "export dimensions exceed limit".into(),
-            ));
+            return Err(DecodeError::TooLarge(Some(
+                "the export size is too large".into(),
+            )));
         }
         let (src_w, src_h) = self.size();
         if src_w <= 0.0 || src_h <= 0.0 {
             return Err(DecodeError::Invalid("drawing has zero size".into()));
         }
         let mut pixmap = tiny_skia::Pixmap::new(target_width, target_height)
-            .ok_or_else(|| DecodeError::Invalid("export target is too large".into()))?;
+            .ok_or_else(|| DecodeError::TooLarge(Some("the export size is too large".into())))?;
         if let Some([r, g, b]) = background {
             pixmap.fill(tiny_skia::Color::from_rgba8(r, g, b, 255));
         }
@@ -460,7 +505,9 @@ mod tests {
         let error = svg
             .render_region(1., 2_147_483_072, 0, 575, 512)
             .unwrap_err();
+        assert!(matches!(error, DecodeError::TooLarge(Some(_))), "{error:?}");
         assert!(error.to_string().contains("Zoom out"));
+        assert!(!error.to_string().contains("damaged"));
         let overview = svg.render(2048. / svg.size().0).unwrap();
         assert_eq!((overview.width, overview.height), (2048, 1));
     }
@@ -506,6 +553,26 @@ mod tests {
         }
         assert_eq!(Svg::parse(&gzip, None).unwrap().size(), (40.0, 20.0));
         assert!(Svg::parse(b"<html>not svg</html>", None).is_err());
+    }
+
+    #[test]
+    fn large_retina_view_has_the_same_edges_and_transparency_across_strips() {
+        let svg = Svg::parse(
+            br#"<svg xmlns="http://www.w3.org/2000/svg" width="4000" height="3000">
+            <g fill="red" fill-opacity=".4">
+            <rect x="750" width="0.5" height="3000"/>
+            <rect x="801.5" width="1240" height="3000"/>
+            </g></svg>"#,
+            None,
+        ).unwrap();
+        let (width, height) = (5120, 2880);
+        let view = svg.render_viewport(2., 1000, 800, width, height).unwrap();
+        let reference = svg.render_region(2., 1000, 800, width, 1).unwrap();
+        assert_eq!(view.pixels.len(), width as usize * height as usize * 4);
+        assert_eq!(&reference.pixels[500 * 4..501 * 4], &[255, 0, 0, 102]);
+        assert_eq!(&reference.pixels[501 * 4..502 * 4], &[0, 0, 0, 0]);
+        assert!(view.pixels.chunks_exact(width as usize * 4).all(|row| row == reference.pixels));
+        assert!(svg.render_viewport(2., 0, 0, u32::MAX, u32::MAX).is_err());
     }
 
     #[test]

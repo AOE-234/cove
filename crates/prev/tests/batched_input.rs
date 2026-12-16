@@ -1,5 +1,4 @@
 //! Exercise the same widget dispatch used at idle and for display-paced input.
-#![cfg(target_os = "macos")]
 
 use iced::advanced::{clipboard, renderer::Headless};
 use iced::event::Status::{Captured, Ignored};

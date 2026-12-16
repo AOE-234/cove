@@ -40,7 +40,6 @@ settings-default-app-no-bundle = Abra o prev pelo prev.app para defini-lo como p
 settings-default-app-failed = Não foi possível definir o prev como padrão: { $error }
 settings-storage = Armazenamento
 settings-version = prev { $version } ({ $build })
-settings-version-development = prev { $version } (versão de desenvolvimento, { $build })
 
 ## Markup toolbar
 
@@ -109,7 +108,6 @@ markup-kind-stamp = Carimbo
 markup-kind-redaction = Tarja
 markup-kind-shape = Forma
 # Tooltips on a note being edited.
-markup-note-delete = Apagar nota
 markup-note-done = OK
 markup-note-placeholder = Digite uma nota
 markup-notes-empty = Nenhum realce ou nota
@@ -238,7 +236,6 @@ pdf-settings = Ajustes
 
 # Search field.
 pdf-search = Buscar
-pdf-search-not-found = Não encontrado
 pdf-searching = Buscando…
 # The match shown, of all matches found.
 pdf-search-match = { $current } de { $total }
@@ -315,9 +312,6 @@ pages-copied = { $count ->
 pages-copy-failed = Não foi possível copiar as páginas: { $error }
 # Shown after an error prefix when reading files was interrupted.
 pages-reading-stopped = a leitura foi interrompida
-# Shown after a file name when an image dropped among the pages could
-# not be read.
-pages-image-unreadable = não é uma imagem que o prev consiga ler
 pages-read-failed = Não foi possível ler o arquivo: { $error }
 pages-at-least-one = Um documento precisa de pelo menos uma página.
 pages-crop-needs-area = Primeiro escolha uma área com a ferramenta de seleção retangular.
@@ -382,9 +376,6 @@ pages-export-stopped = a exportação foi interrompida
 
 # Under the app name in a window with no file open.
 app-start-open = Abrir…
-app-changed-while-opening = Este arquivo mudou enquanto era aberto, então pode não ser o arquivo que a prévia mostrava.
-# A window title in a development build; $title is the usual title.
-app-title-dev = { $title } (desenvolvimento)
 # $kind is one of the app-kind- names below.
 app-viewer-missing = { $kind }: este visualizador ainda não foi feito.
 app-cannot-open = O prev não consegue abrir este tipo de arquivo.
@@ -498,7 +489,6 @@ settings-input-language-note = Define o lado em que um campo de texto vazio come
 settings-appearance-system = Sistema
 settings-appearance-light = Claro
 settings-appearance-dark = Escuro
-settings-system-accent = Usar a cor de destaque do sistema
 # $theme is the Omarchy theme's name.
 settings-omarchy-note = As cores são criadas a partir da cor de destaque de “{ $theme }”.
 settings-system-accent-note = As cores são criadas a partir da cor de destaque do sistema.
@@ -510,7 +500,7 @@ settings-animations = Animações
 settings-animations-note = Barras, painéis e páginas deslizantes, e menus e diálogos que aparecem e somem suavemente.
 settings-animations-reduced = Desativadas enquanto o sistema pedir movimento reduzido.
 settings-recent-previews = Mostrar prévias dos arquivos recentes
-settings-recent-previews-note = Uma pequena imagem de cada PDF ou imagem recente na janela inicial, feita por um auxiliar separado e restrito. Desligado, as linhas mostram o bloco do seu tipo e nenhum arquivo recente é lido.
+settings-recent-previews-note = Uma pequena imagem de cada PDF ou imagem recente na janela inicial. Desligado, as linhas mostram o bloco do seu tipo e nenhum arquivo recente é lido.
 settings-tone-light-only = Used in light mode.
 settings-corner-radius = Raio dos cantos
 settings-corner-radius-note = Para diálogos e a barra de ferramentas flutuante.
@@ -614,29 +604,12 @@ image-save-as-is = Salvar Assim Mesmo
 image-dimensions = { $width } × { $height }
 image-frame-position = quadro { $current } de { $total }
 image-position = { $current } de { $total }
-image-edited = editada
 # Toolbar tooltips.
-image-sidebar = Barra lateral
-image-zoom-out = Reduzir
-image-zoom-in = Ampliar
-image-zoom = { $percent }%
 image-fit = Ajustar à janela
-image-actual-size = Tamanho real
 image-undo = Desfazer
 image-redo = Refazer
-image-rotate-left = Girar para a esquerda
-image-rotate-right = Girar para a direita
-image-flip-horizontal = Inverter horizontalmente
-image-flip-vertical = Inverter verticalmente
-image-select = Seleção retangular
-image-crop = Recortar para a seleção
-image-adjust-size-tool = Ajustar tamanho
-image-adjust-color-tool = Ajustar cor
 # Tooltip and panel title.
 image-inspector = Inspetor
-image-markup = Marcação
-image-export = Exportar
-image-settings = Ajustes
 # Panel titles.
 image-adjust-color = Ajustar Cor
 image-adjust-size = Ajustar Tamanho
@@ -699,20 +672,11 @@ markdown-draw-failed = Não foi possível desenhar o documento
 # Under the export's size choices.
 markdown-export-size = O documento inteiro, { $width } × { $height } pixels
 # Search results.
-markdown-not-found = Não encontrado
 markdown-match = { $current } de { $total }
 # Placeholder of the search field.
 markdown-search = Buscar
-# Toolbar tooltips.
-markdown-smaller-text = Texto menor
-markdown-larger-text = Texto maior
-markdown-zoom = { $percent }%
-markdown-actual-size = Tamanho real
-markdown-limit-width = Limitar a largura do texto
 # Tooltip and panel title.
 markdown-inspector = Inspetor
-markdown-export = Exportar
-markdown-settings = Ajustes
 # Inspector headings and labels.
 markdown-file = Arquivo
 markdown-document = Documento
@@ -823,7 +787,6 @@ menu-show-all = Mostrar Tudo
 menu-quit = Encerrar prev
 menu-file = Arquivo
 menu-open = Abrir…
-menu-open-recent = Abrir Recente
 menu-clear-recent = Limpar Menu
 menu-close = Fechar Janela
 menu-export = Exportar…
@@ -871,17 +834,16 @@ menu-bring-all-to-front = Trazer Todas para a Frente
 
 ## Outside control
 
-settings-outside-control = Controle externo
 # Settings tabs; Appearance and Storage use settings-appearance and
 # settings-storage.
 settings-tab-general = Geral
 settings-tab-agents = Agentes
 settings-allow-outside-control = Permitir controle externo
-settings-allow-outside-control-note = Agentes de IA como o Claude Code podem ler e alterar seus arquivos no prev, por meio do prev --mcp. O prev pergunta antes de cada novo agente.
-# $agents is a list of agent names, such as claude-code.
+settings-allow-outside-control-note = Agentes de IA podem ler e alterar seus arquivos no prev, por meio do prev --mcp. O prev pergunta antes de cada novo agente.
+# $agents is a list of agent names.
 settings-allowed-agents = Permitidos: { $agents }
 settings-forget-agents = Esquecer
-# $agent is the agent's name, such as Claude Code.
+# $agent is the agent's name.
 agent-prompt-title = Permitir que { $agent } controle o prev?
 agent-prompt-body = { $agent } pede para usar o controle externo do prev, para ler seus arquivos abertos e alterá-los. Você pode desativar o controle externo em Ajustes.
 agent-prompt-allow = Permitir
@@ -895,8 +857,7 @@ settings-ask-signing = Assine um arquivo
 settings-ask-redacting = Aplique tarjas
 settings-ask-exporting = Exporte um arquivo
 settings-ask-printing = Imprima um arquivo
-# The prompt before an agent's tool runs; $agent is the agent's name,
-# such as Claude Code.
+# The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = Permitir que { $agent } leia este arquivo?
 agent-ask-view = Permitir que { $agent } mude a visualização?
 agent-ask-markup = Permitir que { $agent } faça marcações neste arquivo?
@@ -920,7 +881,7 @@ settings-assistant-remove = Remover
 settings-assistant-add = Adicionar um modelo
 # The menu entry for a server that speaks OpenAI's API.
 settings-assistant-compatible = Servidor compatível com OpenAI
-# $example is a model name, such as claude-sonnet-5-5.
+# $example is a model name.
 settings-assistant-model = Modelo, como { $example }
 settings-assistant-key = Chave de API
 # $example is an address, such as http://localhost:11434.
@@ -976,7 +937,7 @@ assistant-shortened = O chat estava longo demais para { $model } ler de uma vez,
 assistant-no-model = Primeiro, adicione um modelo em Ajustes.
 assistant-add-model = O assistente precisa de um modelo: um modelo na nuvem com sua chave de API, ou um modelo local.
 assistant-open-settings = Adicionar um modelo
-# $model is the model's name, such as claude-sonnet-5.
+# $model is the model's name.
 assistant-switched = Agora conversando com { $model }.
 assistant-add-another = Adicionar um modelo…
 # A heading in the model menu for models on this computer; $provider is
@@ -986,7 +947,7 @@ assistant-group-local = { $provider } neste computador
 # as 192.168.4.61.
 assistant-group-remote = { $provider } em { $host }
 # Why the assistant's model did not answer. $model is the model's name,
-# such as qwen3.8; $provider is who serves it, such as Anthropic or Ollama.
+# such as local-model; $provider is who serves it, such as Anthropic or Ollama.
 assistant-problem-context = A conversa não cabe mais no que { $model } consegue ler de uma vez. Comece uma nova conversa ou escolha um modelo que consiga ler mais.
 assistant-problem-key = { $provider } recusou a chave de API. Verifique-a em Ajustes.
 assistant-problem-rate = { $provider } pede para ir mais devagar. Tente novamente daqui a pouco.
@@ -1027,13 +988,9 @@ app-start-menu-reveal = Show in Finder
 app-start-menu-remove = Remove from Recents
 app-start-no-match = No recent files match “{ $query }”
 app-start-clear-filter = Clear Search
-app-start-modified = Modified { $date }
 app-start-welcome = Welcome to Cove
 app-start-subtitle = Read and mark up PDFs, photos and Markdown.
-app-start-open-file = Open File…
 app-start-drop-here = Drop to open
 app-start-drop-kinds = PDFs, photos and Markdown
-app-start-key-open = Open
-app-start-key-settings = Settings
 app-start-cleared = No recent files
 app-start-yesterday = Yesterday

@@ -256,7 +256,7 @@ impl State {
 
         let layer = &mut self.layers[self.prepare_layer];
 
-        let mut atlas: Option<Arc<wgpu::BindGroup>> = None;
+        let mut atlas: Option<Arc<atlas::Binding>> = None;
 
         for image in images {
             match &image {
@@ -273,7 +273,7 @@ impl State {
                             None => {
                                 atlas = Some(bind_group.clone());
                             }
-                            Some(atlas) if atlas != bind_group => {
+                            Some(atlas) if !Arc::ptr_eq(atlas, bind_group) => {
                                 layer.push(
                                     atlas,
                                     &self.nearest_instances,
@@ -328,7 +328,7 @@ impl State {
                             None => {
                                 atlas = Some(bind_group.clone());
                             }
-                            Some(atlas) if atlas != bind_group => {
+                            Some(atlas) if !Arc::ptr_eq(atlas, bind_group) => {
                                 layer.push(
                                     atlas,
                                     &self.nearest_instances,
@@ -420,7 +420,7 @@ struct Layer {
 
 #[derive(Debug)]
 struct Group {
-    atlas: Arc<wgpu::BindGroup>,
+    atlas: Arc<atlas::Binding>,
     instance_count: usize,
 }
 
@@ -549,7 +549,7 @@ impl Layer {
 
     fn push(
         &mut self,
-        atlas: &Arc<wgpu::BindGroup>,
+        atlas: &Arc<atlas::Binding>,
         nearest: &[Instance],
         linear: &[Instance],
     ) {
@@ -585,7 +585,7 @@ impl Layer {
             render_pass.set_bind_group(0, &self.nearest_layout, &[]);
 
             for group in &self.nearest {
-                render_pass.set_bind_group(1, group.atlas.as_ref(), &[]);
+                render_pass.set_bind_group(1, &group.atlas.raw, &[]);
                 render_pass
                     .draw(0..6, offset..offset + group.instance_count as u32);
 
@@ -597,7 +597,7 @@ impl Layer {
             render_pass.set_bind_group(0, &self.linear_layout, &[]);
 
             for group in &self.linear {
-                render_pass.set_bind_group(1, group.atlas.as_ref(), &[]);
+                render_pass.set_bind_group(1, &group.atlas.raw, &[]);
                 render_pass
                     .draw(0..6, offset..offset + group.instance_count as u32);
 
@@ -743,12 +743,12 @@ fn add_instance(
         _rotation: rotation,
         _opacity: opacity,
         _position_in_atlas: [
-            x as f32 / atlas_size as f32,
-            y as f32 / atlas_size as f32,
+            x as f32 / atlas_size.width as f32,
+            y as f32 / atlas_size.height as f32,
         ],
         _size_in_atlas: [
-            width as f32 / atlas_size as f32,
-            height as f32 / atlas_size as f32,
+            width as f32 / atlas_size.width as f32,
+            height as f32 / atlas_size.height as f32,
         ],
         _layer: layer as u32,
         _snap: snap as u32,

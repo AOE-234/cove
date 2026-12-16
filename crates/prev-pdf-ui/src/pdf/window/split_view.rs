@@ -1,0 +1,178 @@
+use super::*;
+
+impl PdfWindow {
+    pub fn split_view_active(&self) -> bool {
+        self.split_viewer.is_some()
+    }
+
+    pub fn set_width_margins(&mut self, margins: prev_store::settings::WidthMargins) -> Task<Message> {
+        if self.image_mode || self.width_margins == margins {
+            return Task::none();
+        }
+        self.width_margins = margins;
+        let change = |viewer: &mut PdfViewer| {
+            if viewer.placement == Placement::Centered {
+                return None;
+            }
+            viewer.placement = Placement::reading(margins);
+            Some(PdfMessage::Zoom(match viewer.fit {
+                Fit::Width => Zoom::FitWidth,
+                Fit::Page => Zoom::FitPage,
+                Fit::Zoom(z) => Zoom::To(z),
+            }))
+        };
+        let main = self.viewer_mut().and_then(change);
+        let split = self.split_viewer.as_deref_mut().and_then(change);
+        Task::batch([
+            main.map_or_else(Task::none, |msg| self.viewer_update(msg)),
+            split.map_or_else(Task::none, |msg| self.split_viewer_update(msg)),
+        ])
+    }
+
+    pub fn position_reference(&mut self, action: ui::reading::split::Reference) -> Task<Message> {
+        let Some(orientation) = self.shell.position_reference(action, self.split_viewer.is_some()) else {
+            return Task::none();
+        };
+        self.open_split_view(orientation)
+    }
+
+    pub(super) fn open_split_view(
+        &mut self,
+        orientation: prev_store::settings::SplitOrientation,
+    ) -> Task<Message> {
+        if self.image_mode || self.slideshow.is_some() {
+            return Task::none();
+        }
+        self.menu = None;
+        self.split_orientation = orientation;
+        self.carry_place();
+        if let Some(split) = self.split_viewer.as_mut() {
+            split.carry_place();
+            // The real panes report their measured size after layout.
+            // Adding their old heights or widths guesses the wrong zoom.
+            return Task::none();
+        }
+        let State::Ready(viewer) = &self.state else {
+            return Task::none();
+        };
+        if self.live_reload_pending.is_some() {
+            return Task::none();
+        }
+        let mut split = PdfViewer::new(
+            viewer.handle.clone(),
+            viewer.info.clone(),
+            viewer.render_pool(),
+        );
+        split.init_paper_mode(viewer.paper_mode());
+        split.enhancements = viewer.enhancements.clone();
+        split.placement = Placement::reading(self.width_margins);
+        split.read_only = true;
+        split.live_text_enabled = self.live_text_enabled;
+        split.set_tab_active(self.tab_active);
+        split.device_scale = self.device_scale;
+        let restore = split.start_reference(viewer);
+        split.set_locks(self.reading.locks);
+        self.split_viewer = Some(Box::new(split));
+        restore.map(Message::SplitViewer)
+    }
+
+    /// One paper choice per PDF, including its optional second view.
+    pub(super) fn set_paper(&mut self, mode: super::super::PaperMode) -> Task<Message> {
+        let Some(viewer) = self.viewer_mut() else { return Task::none() };
+        if viewer.paper_mode() == mode {
+            return Task::none();
+        }
+        let main = viewer.set_paper_mode(mode).map(Message::Viewer);
+        let split = self.split_viewer.as_mut().map_or_else(Task::none, |split| {
+            split.set_paper_mode(mode).map(Message::SplitViewer)
+        });
+        let (offset, height) = self.thumbnails_view;
+        Task::batch([main, split, self.thumbnails_for(offset, height)])
+    }
+
+    pub(super) fn toggle_split_view(&mut self) -> Task<Message> {
+        if self.image_mode || self.slideshow.is_some() {
+            return Task::none();
+        }
+        self.menu = None;
+        if self.split_viewer.is_some() {
+            self.carry_place();
+            self.split_viewer = None;
+            self.reading.linked = Default::default();
+            self.reading.pane = Default::default();
+            self.split_drag_start = None;
+            return Task::none();
+        }
+        self.open_split_view(self.split_orientation)
+    }
+
+    pub(super) fn split_viewer_update(&mut self, message: PdfMessage) -> Task<Message> {
+        self.route_input(message, Self::split_viewer_update_allowed)
+    }
+
+    fn split_viewer_update_allowed(&mut self, message: PdfMessage) -> Task<Message> {
+        let Some(split) = self.split_viewer.as_mut() else {
+            return Task::none();
+        };
+        if matches!(message, PdfMessage::Editing(_)) {
+            return Task::none();
+        }
+        let task = split.update(message).map(Message::SplitViewer);
+        let requests = split.take_requests();
+        let performed: Vec<Task<Message>> = requests
+            .into_iter()
+            .map(|req| self.perform_split_request(req))
+            .collect();
+        Task::batch(std::iter::once(task).chain(performed))
+    }
+
+    pub(super) fn perform_split_request(&mut self, request: Request) -> Task<Message> {
+        match request {
+            Request::ScrollTo { x, y } => operation::scroll_to(
+                self.split_canvas_id.clone(),
+                scrollable::AbsoluteOffset {
+                    x: Some(x),
+                    y: Some(y),
+                },
+            ),
+            Request::OpenUri(uri) => Task::perform(portal::open_uri(uri), Message::OpenUriFinished),
+            Request::Notice(notice) => {
+                self.notice = Some(notice);
+                Task::none()
+            }
+            Request::RedactionsApplied(count) if self.image_mode => {
+                self.notice = Some(crate::fl!("pages-redactions-applied", count = count));
+                Task::none()
+            }
+            Request::RedactionsApplied(count) => {
+                if self.save_failed || self.discarded || self.rename_in_progress() {
+                    return Task::none();
+                }
+                let generation = self.save_generation;
+                self.pending_redaction_notice =
+                    Some((generation, crate::fl!("pages-redactions-applied", count = count)));
+                self.write(generation, false)
+            }
+            // Belt-and-suspenders: split_viewer is read_only, but if any change
+            // notification ever surfaced, never discard autosave tracking.
+            Request::Changed => self.perform_request(Request::Changed),
+            _ => Task::none(),
+        }
+    }
+
+    pub(super) fn sync_split_viewer(&mut self) -> Task<Message> {
+        let State::Ready(viewer) = &self.state else {
+            return Task::none();
+        };
+        if self.live_reload_pending.is_some() {
+            return Task::none();
+        }
+        let info = viewer.info.clone();
+        if let Some(split) = self.split_viewer.as_mut() {
+            split.enhancements = viewer.enhancements.clone();
+            split.sync_external_mutation(info).map(Message::SplitViewer)
+        } else {
+            Task::none()
+        }
+    }
+}

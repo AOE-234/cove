@@ -39,7 +39,6 @@ settings-default-app-no-bundle = เปิด prev จาก prev.app เพื�
 settings-default-app-failed = ไม่สามารถตั้ง prev เป็นค่าเริ่มต้นได้: { $error }
 settings-storage = ที่จัดเก็บ
 settings-version = prev { $version } ({ $build })
-settings-version-development = prev { $version } (บิลด์สำหรับการพัฒนา, { $build })
 
 ## Markup toolbar
 
@@ -96,7 +95,6 @@ markup-kind-text-box = กล่องข้อความ
 markup-kind-stamp = ตราประทับ
 markup-kind-redaction = การปกปิดข้อมูล
 markup-kind-shape = รูปทรง
-markup-note-delete = ลบโน้ต
 markup-note-done = เสร็จสิ้น
 markup-note-placeholder = พิมพ์โน้ต
 markup-notes-empty = ไม่มีไฮไลท์หรือโน้ต
@@ -192,7 +190,6 @@ pdf-export = ส่งออก
 pdf-settings = การตั้งค่า
 
 pdf-search = ค้นหา
-pdf-search-not-found = ไม่พบ
 pdf-searching = กำลังค้นหา…
 pdf-search-match = { $current } จาก { $total }
 pdf-search-match-more = { $current } จาก { $total }+
@@ -253,7 +250,6 @@ pages-copied = { $count ->
 }
 pages-copy-failed = ไม่สามารถคัดลอกหน้าได้: { $error }
 pages-reading-stopped = การอ่านหยุดลง
-pages-image-unreadable = ไม่ใช่รูปภาพที่ prev อ่านได้
 pages-read-failed = ไม่สามารถอ่านไฟล์ได้: { $error }
 pages-at-least-one = เอกสารต้องมีอย่างน้อยหนึ่งหน้า
 pages-crop-needs-area = เลือกพื้นที่ด้วยเครื่องมือการเลือกแบบสี่เหลี่ยมก่อน
@@ -306,8 +302,6 @@ pages-export-stopped = การส่งออกหยุดลง
 ## Start window
 
 app-start-open = เปิด…
-app-changed-while-opening = ไฟล์นี้เปลี่ยนไประหว่างที่กำลังเปิด จึงอาจไม่ใช่ไฟล์ที่ภาพตัวอย่างแสดง
-app-title-dev = { $title } (รุ่นพัฒนา)
 app-viewer-missing = { $kind }: ยังไม่มีตัวแสดงผลนี้
 app-cannot-open = prev เปิดไฟล์ประเภทนี้ไม่ได้
 app-cannot-read = prev อ่านไฟล์นี้ไม่ได้: { $error }
@@ -405,7 +399,6 @@ settings-input-language-note = กำหนดว่าช่องข้อค�
 settings-appearance-system = ระบบ
 settings-appearance-light = สว่าง
 settings-appearance-dark = มืด
-settings-system-accent = ใช้สีเน้นของระบบ
 settings-omarchy-note = สีสร้างจากสีเน้นของ “{ $theme }”
 settings-system-accent-note = สีสร้างจากสีเน้นของระบบ
 settings-system-accent-none = ระบบไม่มีสีเน้น prev จึงใช้สีที่เลือกไว้ด้านล่าง
@@ -416,7 +409,7 @@ settings-animations = ภาพเคลื่อนไหว
 settings-animations-note = แถบ แผง และหน้าที่เลื่อนอย่างนุ่มนวล พร้อมเมนูและกล่องโต้ตอบที่ค่อยๆ ปรากฏและจางหาย
 settings-animations-reduced = ปิดอยู่ขณะที่ระบบขอให้ลดการเคลื่อนไหว
 settings-recent-previews = แสดงภาพตัวอย่างของไฟล์ล่าสุด
-settings-recent-previews-note = ภาพเล็กของ PDF หรือรูปภาพล่าสุดแต่ละรายการในหน้าต่างเริ่มต้น สร้างโดยตัวช่วยที่แยกต่างหากและถูกจำกัด เมื่อปิด แถวจะแสดงไทล์ตามชนิดไฟล์และจะไม่อ่านไฟล์ล่าสุดใดเลย
+settings-recent-previews-note = ภาพเล็กของ PDF หรือรูปภาพล่าสุดแต่ละรายการในหน้าต่างเริ่มต้น เมื่อปิด แถวจะแสดงไทล์ตามชนิดไฟล์และจะไม่อ่านไฟล์ล่าสุดใดเลย
 settings-tone-light-only = Used in light mode.
 settings-corner-radius = รัศมีมุม
 settings-corner-radius-note = สำหรับกล่องโต้ตอบและแถบเครื่องมือแบบลอย
@@ -497,27 +490,10 @@ image-save-as-is = บันทึกตามเดิม
 image-dimensions = { $width } × { $height }
 image-frame-position = เฟรม { $current } จาก { $total }
 image-position = { $current } จาก { $total }
-image-edited = แก้ไขแล้ว
-image-sidebar = แถบด้านข้าง
-image-zoom-out = ซูมออก
-image-zoom-in = ซูมเข้า
-image-zoom = { $percent }%
 image-fit = พอดีหน้าต่าง
-image-actual-size = ขนาดจริง
 image-undo = เลิกทำ
 image-redo = ทำซ้ำ
-image-rotate-left = หมุนซ้าย
-image-rotate-right = หมุนขวา
-image-flip-horizontal = พลิกแนวนอน
-image-flip-vertical = พลิกแนวตั้ง
-image-select = การเลือกแบบสี่เหลี่ยม
-image-crop = ครอบตัดตามส่วนที่เลือก
-image-adjust-size-tool = ปรับขนาด
-image-adjust-color-tool = ปรับสี
 image-inspector = ตัวตรวจสอบ
-image-markup = มาร์กอัป
-image-export = ส่งออก
-image-settings = การตั้งค่า
 image-adjust-color = ปรับสี
 image-adjust-size = ปรับขนาด
 image-exposure = การรับแสง
@@ -567,17 +543,9 @@ markdown-reading-stopped = การอ่านหยุดลง
 markdown-read-failed = prev อ่านไฟล์นี้ไม่ได้
 markdown-draw-failed = ไม่สามารถวาดเอกสารได้
 markdown-export-size = ทั้งเอกสาร { $width } × { $height } พิกเซล
-markdown-not-found = ไม่พบ
 markdown-match = { $current } จาก { $total }
 markdown-search = ค้นหา
-markdown-smaller-text = ข้อความเล็กลง
-markdown-larger-text = ข้อความใหญ่ขึ้น
-markdown-zoom = { $percent }%
-markdown-actual-size = ขนาดจริง
-markdown-limit-width = จำกัดความกว้างของข้อความ
 markdown-inspector = ตัวตรวจสอบ
-markdown-export = ส่งออก
-markdown-settings = การตั้งค่า
 markdown-file = ไฟล์
 markdown-document = เอกสาร
 markdown-words = คำ
@@ -672,7 +640,6 @@ menu-show-all = แสดงทั้งหมด
 menu-quit = ออกจาก prev
 menu-file = ไฟล์
 menu-open = เปิด…
-menu-open-recent = เปิดล่าสุด
 menu-clear-recent = ล้างเมนู
 menu-close = ปิดหน้าต่าง
 menu-export = ส่งออก…
@@ -720,17 +687,16 @@ menu-bring-all-to-front = นำทั้งหมดมาไว้ด้าน
 
 ## Outside control
 
-settings-outside-control = การควบคุมจากภายนอก
 # Settings tabs; Appearance and Storage use settings-appearance and
 # settings-storage.
 settings-tab-general = ทั่วไป
 settings-tab-agents = เอเจนต์
 settings-allow-outside-control = อนุญาตการควบคุมจากภายนอก
-settings-allow-outside-control-note = เอเจนต์ AI เช่น Claude Code สามารถอ่านและแก้ไขไฟล์ของคุณใน prev ได้ผ่าน prev --mcp โดย prev จะถามก่อนทุกครั้งที่มีเอเจนต์ใหม่
-# $agents is a list of agent names, such as claude-code.
+settings-allow-outside-control-note = เอเจนต์ AI สามารถอ่านและแก้ไขไฟล์ของคุณใน prev ได้ผ่าน prev --mcp โดย prev จะถามก่อนทุกครั้งที่มีเอเจนต์ใหม่
+# $agents is a list of agent names.
 settings-allowed-agents = อนุญาตแล้ว: { $agents }
 settings-forget-agents = ลืม
-# $agent is the agent's name, such as Claude Code.
+# $agent is the agent's name.
 agent-prompt-title = อนุญาตให้ { $agent } ควบคุม prev หรือไม่
 agent-prompt-body = { $agent } ขอใช้การควบคุมจากภายนอกของ prev เพื่ออ่านและแก้ไขไฟล์ที่คุณเปิดอยู่ คุณปิดการควบคุมจากภายนอกได้ในการตั้งค่า
 agent-prompt-allow = อนุญาต
@@ -744,8 +710,7 @@ settings-ask-signing = ลงชื่อในไฟล์
 settings-ask-redacting = ใช้การปกปิดข้อมูล
 settings-ask-exporting = ส่งออกไฟล์
 settings-ask-printing = พิมพ์ไฟล์
-# The prompt before an agent's tool runs; $agent is the agent's name,
-# such as Claude Code.
+# The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = อนุญาตให้ { $agent } อ่านไฟล์นี้หรือไม่
 agent-ask-view = อนุญาตให้ { $agent } เปลี่ยนมุมมองหรือไม่
 agent-ask-markup = อนุญาตให้ { $agent } ใส่มาร์กอัปในไฟล์นี้หรือไม่
@@ -768,7 +733,7 @@ settings-assistant-remove = เอาออก
 settings-assistant-add = เพิ่มโมเดล
 # The menu entry for a server that speaks OpenAI's API.
 settings-assistant-compatible = เซิร์ฟเวอร์ที่เข้ากันได้กับ OpenAI
-# $example is a model name, such as claude-sonnet-5-5.
+# $example is a model name.
 settings-assistant-model = โมเดล เช่น { $example }
 settings-assistant-key = คีย์ API
 # $example is an address, such as http://localhost:11434.
@@ -824,7 +789,7 @@ assistant-shortened = แชทยาวเกินกว่าที่ { $mod
 assistant-no-model = เพิ่มโมเดลในการตั้งค่าก่อน
 assistant-add-model = ผู้ช่วยต้องใช้โมเดล ได้แก่ โมเดลบนคลาวด์พร้อมคีย์ API หรือโมเดลภายในเครื่อง
 assistant-open-settings = เพิ่มโมเดล
-# $model is the model's name, such as claude-sonnet-5.
+# $model is the model's name.
 assistant-switched = กำลังคุยกับ { $model }
 assistant-add-another = เพิ่มโมเดล…
 # A heading in the model menu for models on this computer; $provider is
@@ -834,7 +799,7 @@ assistant-group-local = { $provider } บนคอมพิวเตอร์เ
 # as 192.168.4.61.
 assistant-group-remote = { $provider } ที่ { $host }
 # Why the assistant's model did not answer. $model is the model's name,
-# such as qwen3.8; $provider is who serves it, such as Anthropic or Ollama.
+# such as local-model; $provider is who serves it, such as Anthropic or Ollama.
 assistant-problem-context = บทสนทนายาวเกินกว่าที่ { $model } จะอ่านได้ในครั้งเดียว เริ่มแชทใหม่ หรือเลือกโมเดลที่อ่านได้มากกว่า
 assistant-problem-key = { $provider } ปฏิเสธคีย์ API ตรวจสอบคีย์ในการตั้งค่า
 assistant-problem-rate = { $provider } ขอให้ส่งคำขอช้าลง ลองอีกครั้งในอีกสักครู่
@@ -875,13 +840,9 @@ app-start-menu-reveal = Show in Finder
 app-start-menu-remove = Remove from Recents
 app-start-no-match = No recent files match “{ $query }”
 app-start-clear-filter = Clear Search
-app-start-modified = Modified { $date }
 app-start-welcome = Welcome to Cove
 app-start-subtitle = Read and mark up PDFs, photos and Markdown.
-app-start-open-file = Open File…
 app-start-drop-here = Drop to open
 app-start-drop-kinds = PDFs, photos and Markdown
-app-start-key-open = Open
-app-start-key-settings = Settings
 app-start-cleared = No recent files
 app-start-yesterday = Yesterday

@@ -11,6 +11,17 @@ pub enum Entry {
 }
 
 impl Entry {
+    pub(in crate::image) fn remap(&mut self, layers: &[usize]) {
+        match self {
+            Self::Contiguous(allocation) => allocation.remap(layers),
+            Self::Fragmented { fragments, .. } => {
+                for fragment in fragments {
+                    fragment.allocation.remap(layers);
+                }
+            }
+        }
+    }
+
     #[cfg(feature = "image")]
     pub fn size(&self) -> Size<u32> {
         match self {

@@ -40,7 +40,6 @@ settings-default-app-no-bundle = افتح prev من prev.app لجعله التط
 settings-default-app-failed = تعذّر جعل prev التطبيق الافتراضي: { $error }
 settings-storage = التخزين
 settings-version = prev { $version } ({ $build })
-settings-version-development = prev { $version } (إصدار تطويري، { $build })
 
 ## Markup toolbar
 
@@ -109,7 +108,6 @@ markup-kind-stamp = ختم
 markup-kind-redaction = تنقيح
 markup-kind-shape = شكل
 # Tooltips on a note being edited.
-markup-note-delete = حذف الملاحظة
 markup-note-done = تم
 markup-note-placeholder = اكتب ملاحظة
 markup-notes-empty = لا توجد تمييزات أو ملاحظات
@@ -238,7 +236,6 @@ pdf-settings = الإعدادات
 
 # Search field.
 pdf-search = بحث
-pdf-search-not-found = لم يُعثر على نتائج
 pdf-searching = جارٍ البحث…
 # The match shown, of all matches found.
 pdf-search-match = { $current } من { $total }
@@ -335,9 +332,6 @@ pages-copied = { $count ->
 pages-copy-failed = تعذّر نسخ الصفحات: { $error }
 # Shown after an error prefix when reading files was interrupted.
 pages-reading-stopped = توقفت القراءة
-# Shown after a file name when an image dropped among the pages could
-# not be read.
-pages-image-unreadable = ليس صورة يمكن لـ prev قراءتها
 pages-read-failed = تعذّرت قراءة الملف: { $error }
 pages-at-least-one = يجب أن يحتوي المستند على صفحة واحدة على الأقل.
 pages-crop-needs-area = اختر منطقة باستخدام أداة التحديد المستطيل أولًا.
@@ -414,9 +408,6 @@ pages-export-stopped = توقف التصدير
 
 # Under the app name in a window with no file open.
 app-start-open = فتح…
-app-changed-while-opening = تغيّر هذا الملف أثناء فتحه، لذا قد لا يكون الملف الذي عرضته معاينته.
-# A window title in a development build; $title is the usual title.
-app-title-dev = { $title } (إصدار التطوير)
 # $kind is one of the app-kind- names below.
 app-viewer-missing = { $kind }: لم يُنجَز هذا العارض بعد.
 app-cannot-open = لا يمكن لـ prev فتح هذا النوع من الملفات.
@@ -530,7 +521,6 @@ settings-input-language-note = يحدد الجانب الذي يبدأ منه ح
 settings-appearance-system = النظام
 settings-appearance-light = فاتح
 settings-appearance-dark = داكن
-settings-system-accent = استخدام لون التمييز في النظام
 # $theme is the Omarchy theme's name.
 settings-omarchy-note = الألوان مبنية على لون التمييز في سمة “{ $theme }”.
 settings-system-accent-note = الألوان مبنية على لون التمييز في النظام.
@@ -542,7 +532,7 @@ settings-animations = الحركات
 settings-animations-note = أشرطة ولوحات منزلقة، وصفحات تنساب، وقوائم ومربعات حوار تظهر وتختفي بسلاسة.
 settings-animations-reduced = متوقفة عندما يطلب النظام تقليل الحركة.
 settings-recent-previews = عرض معاينات الملفات الأخيرة
-settings-recent-previews-note = صورة صغيرة لكل ملف PDF أو صورة حديثة في نافذة البدء، يصنعها مساعد منفصل ومقيَّد. عند الإيقاف، تعرض الصفوف مربع نوعها ولا يُقرأ أي ملف حديث.
+settings-recent-previews-note = صورة صغيرة لكل ملف PDF أو صورة حديثة في نافذة البدء. عند الإيقاف، تعرض الصفوف مربع نوعها ولا يُقرأ أي ملف حديث.
 settings-tone-light-only = Used in light mode.
 settings-corner-radius = نصف قطر الزوايا
 settings-corner-radius-note = لمربعات الحوار وشريط الأدوات العائم.
@@ -646,29 +636,12 @@ image-save-as-is = الحفظ كما هو
 image-dimensions = { $width } × { $height }
 image-frame-position = الإطار { $current } من { $total }
 image-position = { $current } من { $total }
-image-edited = مُعدَّلة
 # Toolbar tooltips.
-image-sidebar = الشريط الجانبي
-image-zoom-out = تصغير
-image-zoom-in = تكبير
-image-zoom = { $percent }%
 image-fit = ملاءمة النافذة
-image-actual-size = الحجم الفعلي
 image-undo = تراجع
 image-redo = إعادة
-image-rotate-left = تدوير إلى اليسار
-image-rotate-right = تدوير إلى اليمين
-image-flip-horizontal = قلب أفقي
-image-flip-vertical = قلب عمودي
-image-select = تحديد مستطيل
-image-crop = اقتصاص إلى التحديد
-image-adjust-size-tool = ضبط الحجم
-image-adjust-color-tool = ضبط اللون
 # Tooltip and panel title.
 image-inspector = المراقب
-image-markup = التوصيف
-image-export = تصدير
-image-settings = الإعدادات
 # Panel titles.
 image-adjust-color = ضبط اللون
 image-adjust-size = ضبط الحجم
@@ -735,20 +708,11 @@ markdown-draw-failed = تعذّر رسم المستند
 # Under the export's size choices.
 markdown-export-size = المستند بأكمله، { $width } × { $height } بكسل
 # Search results.
-markdown-not-found = لم يُعثر على نتائج
 markdown-match = { $current } من { $total }
 # Placeholder of the search field.
 markdown-search = بحث
-# Toolbar tooltips.
-markdown-smaller-text = نص أصغر
-markdown-larger-text = نص أكبر
-markdown-zoom = { $percent }%
-markdown-actual-size = الحجم الفعلي
-markdown-limit-width = تحديد عرض النص
 # Tooltip and panel title.
 markdown-inspector = المراقب
-markdown-export = تصدير
-markdown-settings = الإعدادات
 # Inspector headings and labels.
 markdown-file = الملف
 markdown-document = المستند
@@ -859,7 +823,6 @@ menu-show-all = إظهار الكل
 menu-quit = إنهاء prev
 menu-file = ملف
 menu-open = فتح…
-menu-open-recent = فتح العناصر الأخيرة
 menu-clear-recent = مسح القائمة
 menu-close = إغلاق النافذة
 menu-export = تصدير…
@@ -907,17 +870,16 @@ menu-bring-all-to-front = إحضار الكل إلى الأمام
 
 ## Outside control
 
-settings-outside-control = التحكم الخارجي
 # Settings tabs; Appearance and Storage use settings-appearance and
 # settings-storage.
 settings-tab-general = عام
 settings-tab-agents = الوكلاء
 settings-allow-outside-control = السماح بالتحكم الخارجي
-settings-allow-outside-control-note = يمكن لوكلاء الذكاء الاصطناعي مثل Claude Code قراءة ملفاتك في prev وتغييرها، عبر prev --mcp. يسأل prev قبل كل وكيل جديد.
-# $agents is a list of agent names, such as claude-code.
+settings-allow-outside-control-note = يمكن لوكلاء الذكاء الاصطناعي قراءة ملفاتك في prev وتغييرها، عبر prev --mcp. يسأل prev قبل كل وكيل جديد.
+# $agents is a list of agent names.
 settings-allowed-agents = المسموح لهم: { $agents }
 settings-forget-agents = نسيان
-# $agent is the agent's name, such as Claude Code.
+# $agent is the agent's name.
 agent-prompt-title = هل تسمح لـ { $agent } بالتحكم في prev؟
 agent-prompt-body = يطلب { $agent } استخدام التحكم الخارجي في prev، لقراءة ملفاتك المفتوحة وتغييرها. يمكنك إيقاف التحكم الخارجي من الإعدادات.
 agent-prompt-allow = سماح
@@ -931,8 +893,7 @@ settings-ask-signing = توقيع ملف
 settings-ask-redacting = تطبيق التنقيحات
 settings-ask-exporting = تصدير ملف
 settings-ask-printing = طباعة ملف
-# The prompt before an agent's tool runs; $agent is the agent's name,
-# such as Claude Code.
+# The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = هل تسمح لـ { $agent } بقراءة هذا الملف؟
 agent-ask-view = هل تسمح لـ { $agent } بتغيير العرض؟
 agent-ask-markup = هل تسمح لـ { $agent } بإضافة توصيف إلى هذا الملف؟
@@ -955,7 +916,7 @@ settings-assistant-remove = إزالة
 settings-assistant-add = إضافة نموذج
 # The menu entry for a server that speaks OpenAI's API.
 settings-assistant-compatible = خادم متوافق مع OpenAI
-# $example is a model name, such as claude-sonnet-5-5.
+# $example is a model name.
 settings-assistant-model = النموذج، مثل { $example }
 settings-assistant-key = مفتاح API
 # $example is an address, such as http://localhost:11434.
@@ -1011,7 +972,7 @@ assistant-shortened = كانت المحادثة أطول من أن يقرأها 
 assistant-no-model = أضف نموذجًا في الإعدادات أولًا.
 assistant-add-model = يحتاج المساعد إلى نموذج: نموذج سحابي مع مفتاح API الخاص به، أو نموذج محلي.
 assistant-open-settings = إضافة نموذج
-# $model is the model's name, such as claude-sonnet-5.
+# $model is the model's name.
 assistant-switched = المحادثة الآن مع { $model }.
 assistant-add-another = إضافة نموذج…
 # A heading in the model menu for models on this computer; $provider is
@@ -1021,7 +982,7 @@ assistant-group-local = { $provider } على هذا الكمبيوتر
 # as 192.168.4.61.
 assistant-group-remote = { $provider } على { $host }
 # Why the assistant's model did not answer. $model is the model's name,
-# such as qwen3.8; $provider is who serves it, such as Anthropic or Ollama.
+# such as local-model; $provider is who serves it, such as Anthropic or Ollama.
 assistant-problem-context = أصبحت المحادثة أكبر مما يستطيع { $model } قراءته دفعة واحدة. ابدأ محادثة جديدة، أو اختر نموذجًا يستطيع قراءة المزيد.
 assistant-problem-key = رفض { $provider } مفتاح API. تحقّق منه في الإعدادات.
 assistant-problem-rate = يطلب { $provider } الإبطاء. حاول مرة أخرى بعد لحظة.
@@ -1062,13 +1023,9 @@ app-start-menu-reveal = Show in Finder
 app-start-menu-remove = Remove from Recents
 app-start-no-match = No recent files match “{ $query }”
 app-start-clear-filter = Clear Search
-app-start-modified = Modified { $date }
 app-start-welcome = Welcome to Cove
 app-start-subtitle = Read and mark up PDFs, photos and Markdown.
-app-start-open-file = Open File…
 app-start-drop-here = Drop to open
 app-start-drop-kinds = PDFs, photos and Markdown
-app-start-key-open = Open
-app-start-key-settings = Settings
 app-start-cleared = No recent files
 app-start-yesterday = Yesterday

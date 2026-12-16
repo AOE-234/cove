@@ -40,7 +40,6 @@ settings-default-app-no-bundle = Buka prev dari prev.app untuk menjadikannya apl
 settings-default-app-failed = Tidak dapat menjadikan prev sebagai aplikasi bawaan: { $error }
 settings-storage = Penyimpanan
 settings-version = prev { $version } ({ $build })
-settings-version-development = prev { $version } (versi pengembangan, { $build })
 
 ## Markup toolbar
 
@@ -97,7 +96,6 @@ markup-kind-text-box = Kotak teks
 markup-kind-stamp = Stempel
 markup-kind-redaction = Sensor
 markup-kind-shape = Bentuk
-markup-note-delete = Hapus catatan
 markup-note-done = Selesai
 markup-note-placeholder = Ketik catatan
 markup-notes-empty = Tidak ada sorotan atau catatan
@@ -193,7 +191,6 @@ pdf-export = Ekspor
 pdf-settings = Pengaturan
 
 pdf-search = Cari
-pdf-search-not-found = Tidak ditemukan
 pdf-searching = Mencari…
 pdf-search-match = { $current } dari { $total }
 pdf-search-match-more = { $current } dari { $total }+
@@ -254,7 +251,6 @@ pages-copied = { $count ->
 }
 pages-copy-failed = Tidak dapat menyalin halaman: { $error }
 pages-reading-stopped = pembacaan terhenti
-pages-image-unreadable = bukan gambar yang dapat dibaca prev
 pages-read-failed = Tidak dapat membaca berkas: { $error }
 pages-at-least-one = Dokumen memerlukan setidaknya satu halaman.
 pages-crop-needs-area = Pilih area dengan alat seleksi persegi panjang terlebih dahulu.
@@ -307,8 +303,6 @@ pages-export-stopped = ekspor terhenti
 ## Start window
 
 app-start-open = Buka…
-app-changed-while-opening = File ini berubah saat sedang dibuka, jadi mungkin bukan file yang ditampilkan pratinjaunya.
-app-title-dev = { $title } (pengembangan)
 app-viewer-missing = { $kind }: penampil ini belum dibuat.
 app-cannot-open = prev tidak dapat membuka jenis berkas ini.
 app-cannot-read = prev tidak dapat membaca berkas ini: { $error }
@@ -406,7 +400,6 @@ settings-input-language-note = Menentukan sisi awal kolom teks yang kosong. Teks
 settings-appearance-system = Sistem
 settings-appearance-light = Terang
 settings-appearance-dark = Gelap
-settings-system-accent = Gunakan warna aksen sistem
 settings-omarchy-note = Warna dibuat dari aksen “{ $theme }”.
 settings-system-accent-note = Warna dibuat dari warna aksen sistem.
 settings-system-accent-none = Sistem tidak memiliki warna aksen, sehingga prev memakai warna yang dipilih di bawah.
@@ -417,7 +410,7 @@ settings-animations = Animasi
 settings-animations-note = Bilah, panel, dan halaman yang bergeser, serta menu dan dialog yang memudar dengan lembut.
 settings-animations-reduced = Nonaktif selama sistem meminta gerakan dikurangi.
 settings-recent-previews = Tampilkan pratinjau file terbaru
-settings-recent-previews-note = Gambar kecil setiap PDF atau gambar terbaru di jendela mulai, dibuat oleh pembantu terpisah yang dikunci. Jika mati, baris menampilkan ubin jenisnya dan tidak ada file terbaru yang dibaca.
+settings-recent-previews-note = Gambar kecil setiap PDF atau gambar terbaru di jendela mulai. Jika mati, baris menampilkan ubin jenisnya dan tidak ada file terbaru yang dibaca.
 settings-tone-light-only = Used in light mode.
 settings-corner-radius = Radius sudut
 settings-corner-radius-note = Untuk dialog dan bilah alat melayang.
@@ -498,27 +491,10 @@ image-save-as-is = Simpan Apa Adanya
 image-dimensions = { $width } × { $height }
 image-frame-position = bingkai { $current } dari { $total }
 image-position = { $current } dari { $total }
-image-edited = diedit
-image-sidebar = Bilah samping
-image-zoom-out = Perkecil
-image-zoom-in = Perbesar
-image-zoom = { $percent }%
 image-fit = Paskan ke jendela
-image-actual-size = Ukuran sebenarnya
 image-undo = Urungkan
 image-redo = Ulangi
-image-rotate-left = Putar ke kiri
-image-rotate-right = Putar ke kanan
-image-flip-horizontal = Balik horizontal
-image-flip-vertical = Balik vertikal
-image-select = Seleksi persegi panjang
-image-crop = Pangkas ke seleksi
-image-adjust-size-tool = Sesuaikan ukuran
-image-adjust-color-tool = Sesuaikan warna
 image-inspector = Inspektur
-image-markup = Markah
-image-export = Ekspor
-image-settings = Pengaturan
 image-adjust-color = Sesuaikan Warna
 image-adjust-size = Sesuaikan Ukuran
 image-exposure = Eksposur
@@ -568,17 +544,9 @@ markdown-reading-stopped = pembacaan terhenti
 markdown-read-failed = prev tidak dapat membaca berkas ini
 markdown-draw-failed = Tidak dapat menggambar dokumen
 markdown-export-size = Seluruh dokumen, { $width } × { $height } piksel
-markdown-not-found = Tidak ditemukan
 markdown-match = { $current } dari { $total }
 markdown-search = Cari
-markdown-smaller-text = Teks lebih kecil
-markdown-larger-text = Teks lebih besar
-markdown-zoom = { $percent }%
-markdown-actual-size = Ukuran sebenarnya
-markdown-limit-width = Batasi lebar teks
 markdown-inspector = Inspektur
-markdown-export = Ekspor
-markdown-settings = Pengaturan
 markdown-file = Berkas
 markdown-document = Dokumen
 markdown-words = Kata
@@ -673,7 +641,6 @@ menu-show-all = Tampilkan Semua
 menu-quit = Keluar dari prev
 menu-file = Berkas
 menu-open = Buka…
-menu-open-recent = Buka Terbaru
 menu-clear-recent = Bersihkan Menu
 menu-close = Tutup Jendela
 menu-export = Ekspor…
@@ -721,17 +688,16 @@ menu-bring-all-to-front = Bawa Semua ke Depan
 
 ## Outside control
 
-settings-outside-control = Kendali luar
 # Settings tabs; Appearance and Storage use settings-appearance and
 # settings-storage.
 settings-tab-general = Umum
 settings-tab-agents = Agen
 settings-allow-outside-control = Izinkan kendali luar
-settings-allow-outside-control-note = Agen AI seperti Claude Code dapat membaca dan mengubah berkas Anda di prev melalui prev --mcp. prev akan bertanya sebelum setiap agen baru.
-# $agents is a list of agent names, such as claude-code.
+settings-allow-outside-control-note = Agen AI dapat membaca dan mengubah berkas Anda di prev melalui prev --mcp. prev akan bertanya sebelum setiap agen baru.
+# $agents is a list of agent names.
 settings-allowed-agents = Diizinkan: { $agents }
 settings-forget-agents = Lupakan
-# $agent is the agent's name, such as Claude Code.
+# $agent is the agent's name.
 agent-prompt-title = Izinkan { $agent } mengendalikan prev?
 agent-prompt-body = { $agent } meminta untuk memakai kendali luar prev, untuk membaca dan mengubah berkas Anda yang terbuka. Anda dapat menonaktifkan kendali luar di Pengaturan.
 agent-prompt-allow = Izinkan
@@ -745,8 +711,7 @@ settings-ask-signing = Menandatangani berkas
 settings-ask-redacting = Menerapkan sensor
 settings-ask-exporting = Mengekspor berkas
 settings-ask-printing = Mencetak berkas
-# The prompt before an agent's tool runs; $agent is the agent's name,
-# such as Claude Code.
+# The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = Izinkan { $agent } membaca berkas ini?
 agent-ask-view = Izinkan { $agent } mengubah tampilan?
 agent-ask-markup = Izinkan { $agent } memberi markah pada berkas ini?
@@ -769,7 +734,7 @@ settings-assistant-remove = Hapus
 settings-assistant-add = Tambahkan model
 # The menu entry for a server that speaks OpenAI's API.
 settings-assistant-compatible = Server yang kompatibel dengan OpenAI
-# $example is a model name, such as claude-sonnet-5-5.
+# $example is a model name.
 settings-assistant-model = Model, misalnya { $example }
 settings-assistant-key = Kunci API
 # $example is an address, such as http://localhost:11434.
@@ -825,7 +790,7 @@ assistant-shortened = Obrolan terlalu panjang untuk dibaca { $model } sekaligus,
 assistant-no-model = Tambahkan model di Pengaturan terlebih dahulu.
 assistant-add-model = Asisten memerlukan model: model cloud dengan kunci API-nya, atau model lokal.
 assistant-open-settings = Tambahkan model
-# $model is the model's name, such as claude-sonnet-5.
+# $model is the model's name.
 assistant-switched = Sekarang berbicara dengan { $model }.
 assistant-add-another = Tambahkan model…
 # A heading in the model menu for models on this computer; $provider is
@@ -835,7 +800,7 @@ assistant-group-local = { $provider } di komputer ini
 # as 192.168.4.61.
 assistant-group-remote = { $provider } di { $host }
 # Why the assistant's model did not answer. $model is the model's name,
-# such as qwen3.8; $provider is who serves it, such as Anthropic or Ollama.
+# such as local-model; $provider is who serves it, such as Anthropic or Ollama.
 assistant-problem-context = Percakapan ini tidak lagi muat dalam jumlah yang dapat dibaca { $model } sekaligus. Mulai obrolan baru, atau pilih model yang dapat membaca lebih banyak.
 assistant-problem-key = { $provider } menolak kunci API. Periksa di Pengaturan.
 assistant-problem-rate = { $provider } meminta Anda memperlambat. Coba lagi sebentar lagi.
@@ -876,13 +841,9 @@ app-start-menu-reveal = Show in Finder
 app-start-menu-remove = Remove from Recents
 app-start-no-match = No recent files match “{ $query }”
 app-start-clear-filter = Clear Search
-app-start-modified = Modified { $date }
 app-start-welcome = Welcome to Cove
 app-start-subtitle = Read and mark up PDFs, photos and Markdown.
-app-start-open-file = Open File…
 app-start-drop-here = Drop to open
 app-start-drop-kinds = PDFs, photos and Markdown
-app-start-key-open = Open
-app-start-key-settings = Settings
 app-start-cleared = No recent files
 app-start-yesterday = Yesterday

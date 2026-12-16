@@ -53,20 +53,9 @@ fn now() -> u64 {
 }
 
 /// The bytes of a path, for naming its version folder.
-#[cfg(unix)]
 fn path_bytes(path: &Path) -> Vec<u8> {
     use std::os::unix::ffi::OsStrExt;
     path.as_os_str().as_bytes().to_vec()
-}
-
-/// The UTF-16 units of a path, as little-endian bytes.
-#[cfg(windows)]
-fn path_bytes(path: &Path) -> Vec<u8> {
-    use std::os::windows::ffi::OsStrExt;
-    path.as_os_str()
-        .encode_wide()
-        .flat_map(u16::to_le_bytes)
-        .collect()
 }
 
 impl VersionStore {

@@ -1,12 +1,12 @@
 //! Springs an element into place when it first appears: side sheets
 //! slide in from their edge, dialogs grow from slightly smaller.
 
-use iced::advanced::layout::{self, Layout};
+use iced::advanced::layout::Layout;
 use iced::advanced::renderer;
-use iced::advanced::widget::{Operation, Tree, Widget, tree};
-use iced::advanced::{Clipboard, Shell, overlay};
-use iced::mouse::{self, Cursor};
-use iced::{Element, Event, Length, Rectangle, Size, Theme, Transformation, Vector, window};
+use iced::advanced::widget::{Tree, Widget, tree};
+use iced::advanced::{Clipboard, Shell};
+use iced::mouse::Cursor;
+use iced::{Element, Event, Rectangle, Theme, Transformation, window};
 
 use super::motion::{Motion, Spring};
 
@@ -33,20 +33,6 @@ pub fn enter<'a, Message: 'a>(
         from,
         motion: Motion::DEFAULT_SPATIAL,
     }
-}
-
-/// A side sheet sliding in from the right edge.
-pub fn from_right<'a, Message: 'a>(
-    content: impl Into<Element<'a, Message>>,
-) -> Element<'a, Message> {
-    enter(content, From::Offset(1.0, 0.0)).into()
-}
-
-/// A side sheet sliding in from the left edge.
-pub fn from_left<'a, Message: 'a>(
-    content: impl Into<Element<'a, Message>>,
-) -> Element<'a, Message> {
-    enter(content, From::Offset(-1.0, 0.0)).into()
 }
 
 /// A snackbar rising from below.
@@ -89,6 +75,11 @@ impl<Message> Enter<'_, Message> {
 }
 
 impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for Enter<'a, Message> {
+    crate::delegate_widget!(
+        self.content,
+        Message => children, diff, size, size_hint, layout, operate, mouse_interaction, overlay
+    );
+
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<State>()
     }
@@ -97,45 +88,6 @@ impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for Enter<'a, Messa
         let mut progress = Spring::new(0.0, self.motion).precision(0.002);
         progress.go_to(1.0);
         tree::State::new(State { progress })
-    }
-
-    fn children(&self) -> Vec<Tree> {
-        vec![Tree::new(&self.content)]
-    }
-
-    fn diff(&self, tree: &mut Tree) {
-        tree.diff_children(std::slice::from_ref(&self.content));
-    }
-
-    fn size(&self) -> Size<Length> {
-        self.content.as_widget().size()
-    }
-
-    fn size_hint(&self) -> Size<Length> {
-        self.content.as_widget().size_hint()
-    }
-
-    fn layout(
-        &mut self,
-        tree: &mut Tree,
-        renderer: &iced::Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        self.content
-            .as_widget_mut()
-            .layout(&mut tree.children[0], renderer, limits)
-    }
-
-    fn operate(
-        &mut self,
-        tree: &mut Tree,
-        layout: Layout<'_>,
-        renderer: &iced::Renderer,
-        operation: &mut dyn Operation,
-    ) {
-        self.content
-            .as_widget_mut()
-            .operate(&mut tree.children[0], layout, renderer, operation);
     }
 
     fn update(
@@ -209,40 +161,6 @@ impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for Enter<'a, Messa
         renderer.with_layer(clip, |renderer| {
             renderer.with_transformation(transformation, draw);
         });
-    }
-
-    fn mouse_interaction(
-        &self,
-        tree: &Tree,
-        layout: Layout<'_>,
-        cursor: Cursor,
-        viewport: &Rectangle,
-        renderer: &iced::Renderer,
-    ) -> mouse::Interaction {
-        self.content.as_widget().mouse_interaction(
-            &tree.children[0],
-            layout,
-            cursor,
-            viewport,
-            renderer,
-        )
-    }
-
-    fn overlay<'b>(
-        &'b mut self,
-        tree: &'b mut Tree,
-        layout: Layout<'b>,
-        renderer: &iced::Renderer,
-        viewport: &Rectangle,
-        translation: Vector,
-    ) -> Option<overlay::Element<'b, Message, Theme, iced::Renderer>> {
-        self.content.as_widget_mut().overlay(
-            &mut tree.children[0],
-            layout,
-            renderer,
-            viewport,
-            translation,
-        )
     }
 }
 

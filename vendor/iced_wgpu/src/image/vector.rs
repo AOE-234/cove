@@ -38,7 +38,6 @@ pub struct Cache {
     rasterized: FxHashMap<(u64, u32, u32, ColorFilter), atlas::Entry>,
     svg_hits: FxHashSet<u64>,
     rasterized_hits: FxHashSet<(u64, u32, u32, ColorFilter)>,
-    should_trim: bool,
     fontdb: Option<Arc<usvg::fontdb::Database>>,
 }
 
@@ -47,6 +46,7 @@ type ColorFilter = Option<[u8; 4]>;
 impl Cache {
     /// Load svg
     pub fn load(&mut self, handle: &svg::Handle) -> &Svg {
+        let _ = self.svg_hits.insert(handle.id());
         if self.svgs.contains_key(&handle.id()) {
             return self.svgs.get(&handle.id()).unwrap();
         }
@@ -83,8 +83,6 @@ impl Cache {
                 }
             }
         };
-
-        self.should_trim = true;
 
         let _ = self.svgs.insert(handle.id(), svg);
         self.svgs.get(&handle.id()).unwrap()
@@ -188,7 +186,6 @@ impl Cache {
                 let _ = self.svg_hits.insert(id);
                 let _ = self.rasterized_hits.insert(key);
                 let _ = self.rasterized.insert(key, allocation);
-                self.should_trim = true;
 
                 self.rasterized.get(&key)
             }
@@ -196,12 +193,13 @@ impl Cache {
         }
     }
 
-    /// Load svg and upload raster data
-    pub fn trim(&mut self, atlas: &mut Atlas) {
-        if !self.should_trim {
-            return;
+    pub fn remap(&mut self, layers: &[usize]) {
+        for entry in self.rasterized.values_mut() {
+            entry.remap(layers);
         }
+    }
 
+    pub fn trim(&mut self, atlas: &mut Atlas) {
         let svg_hits = &self.svg_hits;
         let rasterized_hits = &self.rasterized_hits;
 
@@ -217,7 +215,6 @@ impl Cache {
         });
         self.svg_hits.clear();
         self.rasterized_hits.clear();
-        self.should_trim = false;
     }
 }
 

@@ -40,7 +40,6 @@ settings-default-app-no-bundle = Open prev vanuit prev.app om het als standaard 
 settings-default-app-failed = Kan prev niet als standaard instellen: { $error }
 settings-storage = Opslag
 settings-version = prev { $version } ({ $build })
-settings-version-development = prev { $version } (ontwikkelversie, { $build })
 
 ## Markup toolbar
 
@@ -109,7 +108,6 @@ markup-kind-stamp = Stempel
 markup-kind-redaction = Zwartlakking
 markup-kind-shape = Vorm
 # Tooltips on a note being edited.
-markup-note-delete = Notitie verwijderen
 markup-note-done = Gereed
 markup-note-placeholder = Typ een notitie
 markup-notes-empty = Geen markeringen of notities
@@ -238,7 +236,6 @@ pdf-settings = Instellingen
 
 # Search field.
 pdf-search = Zoeken
-pdf-search-not-found = Niet gevonden
 pdf-searching = Zoeken…
 # The match shown, of all matches found.
 pdf-search-match = { $current } van { $total }
@@ -315,9 +312,6 @@ pages-copied = { $count ->
 pages-copy-failed = Kan de pagina's niet kopiëren: { $error }
 # Shown after an error prefix when reading files was interrupted.
 pages-reading-stopped = lezen is gestopt
-# Shown after a file name when an image dropped among the pages could
-# not be read.
-pages-image-unreadable = geen afbeelding die prev kan lezen
 pages-read-failed = Kan het bestand niet lezen: { $error }
 pages-at-least-one = Een document moet minstens één pagina hebben.
 pages-crop-needs-area = Kies eerst een gebied met het gereedschap voor rechthoekige selectie.
@@ -382,9 +376,6 @@ pages-export-stopped = exporteren is gestopt
 
 # Under the app name in a window with no file open.
 app-start-open = Openen…
-app-changed-while-opening = Dit bestand is tijdens het openen gewijzigd en is dus misschien niet het bestand dat de voorvertoning liet zien.
-# A window title in a development build; $title is the usual title.
-app-title-dev = { $title } (dev)
 # $kind is one of the app-kind- names below.
 app-viewer-missing = { $kind }: deze viewer bestaat nog niet.
 app-cannot-open = prev kan dit soort bestand niet openen.
@@ -501,7 +492,6 @@ settings-input-language-note = Bepaalt aan welke kant een leeg tekstveld begint.
 settings-appearance-system = Systeem
 settings-appearance-light = Licht
 settings-appearance-dark = Donker
-settings-system-accent = Accentkleur van het systeem gebruiken
 # $theme is the Omarchy theme's name.
 settings-omarchy-note = De kleuren zijn afgeleid van het accent van ‘{ $theme }’.
 settings-system-accent-note = De kleuren zijn afgeleid van de accentkleur van het systeem.
@@ -513,7 +503,7 @@ settings-animations = Animaties
 settings-animations-note = Schuivende balken, panelen en pagina’s, en menu’s en dialoogvensters die zacht in- en uitfaden.
 settings-animations-reduced = Uit zolang het systeem om minder beweging vraagt.
 settings-recent-previews = Voorvertoningen van recente bestanden tonen
-settings-recent-previews-note = Een klein plaatje van elke recente pdf of afbeelding in het startvenster, gemaakt door een aparte, afgeschermde helper. Uit tonen de rijen de tegel van hun soort en wordt geen recent bestand gelezen.
+settings-recent-previews-note = Een klein plaatje van elke recente pdf of afbeelding in het startvenster. Uit tonen de rijen de tegel van hun soort en wordt geen recent bestand gelezen.
 settings-tone-light-only = Used in light mode.
 settings-corner-radius = Hoekradius
 settings-corner-radius-note = Voor dialoogvensters en de zwevende knoppenbalk.
@@ -617,29 +607,12 @@ image-save-as-is = Toch opslaan
 image-dimensions = { $width } × { $height }
 image-frame-position = frame { $current } van { $total }
 image-position = { $current } van { $total }
-image-edited = gewijzigd
 # Toolbar tooltips.
-image-sidebar = Navigatiekolom
-image-zoom-out = Uitzoomen
-image-zoom-in = Inzoomen
-image-zoom = { $percent }%
 image-fit = Passend in venster
-image-actual-size = Ware grootte
 image-undo = Ongedaan maken
 image-redo = Opnieuw
-image-rotate-left = Linksom draaien
-image-rotate-right = Rechtsom draaien
-image-flip-horizontal = Horizontaal spiegelen
-image-flip-vertical = Verticaal spiegelen
-image-select = Rechthoekige selectie
-image-crop = Bijsnijden tot selectie
-image-adjust-size-tool = Grootte aanpassen
-image-adjust-color-tool = Kleur aanpassen
 # Tooltip and panel title.
 image-inspector = Infovenster
-image-markup = Annotaties
-image-export = Exporteren
-image-settings = Instellingen
 # Panel titles.
 image-adjust-color = Kleur aanpassen
 image-adjust-size = Grootte aanpassen
@@ -702,20 +675,11 @@ markdown-draw-failed = Kan het document niet weergeven
 # Under the export's size choices.
 markdown-export-size = Het hele document, { $width } × { $height } pixels
 # Search results.
-markdown-not-found = Niet gevonden
 markdown-match = { $current } van { $total }
 # Placeholder of the search field.
 markdown-search = Zoeken
-# Toolbar tooltips.
-markdown-smaller-text = Kleinere tekst
-markdown-larger-text = Grotere tekst
-markdown-zoom = { $percent }%
-markdown-actual-size = Ware grootte
-markdown-limit-width = Tekstbreedte beperken
 # Tooltip and panel title.
 markdown-inspector = Infovenster
-markdown-export = Exporteren
-markdown-settings = Instellingen
 # Inspector headings and labels.
 markdown-file = Bestand
 markdown-document = Document
@@ -826,7 +790,6 @@ menu-show-all = Toon alles
 menu-quit = Stop prev
 menu-file = Archief
 menu-open = Open…
-menu-open-recent = Open recente bestanden
 menu-clear-recent = Wis menu
 menu-close = Sluit venster
 menu-export = Exporteer…
@@ -874,17 +837,16 @@ menu-bring-all-to-front = Breng alles naar voren
 
 ## Outside control
 
-settings-outside-control = Besturing van buitenaf
 # Settings tabs; Appearance and Storage use settings-appearance and
 # settings-storage.
 settings-tab-general = Algemeen
 settings-tab-agents = Agents
 settings-allow-outside-control = Besturing van buitenaf toestaan
-settings-allow-outside-control-note = AI-agents zoals Claude Code kunnen via prev --mcp je bestanden in prev lezen en wijzigen. prev vraagt het eerst bij elke nieuwe agent.
-# $agents is a list of agent names, such as claude-code.
+settings-allow-outside-control-note = AI-agents kunnen via prev --mcp je bestanden in prev lezen en wijzigen. prev vraagt het eerst bij elke nieuwe agent.
+# $agents is a list of agent names.
 settings-allowed-agents = Toegestaan: { $agents }
 settings-forget-agents = Vergeten
-# $agent is the agent's name, such as Claude Code.
+# $agent is the agent's name.
 agent-prompt-title = { $agent } toestaan prev te besturen?
 agent-prompt-body = { $agent } vraagt om de besturing van buitenaf van prev te gebruiken, om je geopende bestanden te lezen en te wijzigen. Je kunt besturing van buitenaf uitzetten in Instellingen.
 agent-prompt-allow = Toestaan
@@ -898,8 +860,7 @@ settings-ask-signing = Bestand ondertekenen
 settings-ask-redacting = Zwartlakkingen toepassen
 settings-ask-exporting = Bestand exporteren
 settings-ask-printing = Bestand afdrukken
-# The prompt before an agent's tool runs; $agent is the agent's name,
-# such as Claude Code.
+# The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = { $agent } toestaan dit bestand te lezen?
 agent-ask-view = { $agent } toestaan de weergave te wijzigen?
 agent-ask-markup = { $agent } toestaan dit bestand te annoteren?
@@ -923,7 +884,7 @@ settings-assistant-remove = Verwijderen
 settings-assistant-add = Model toevoegen
 # The menu entry for a server that speaks OpenAI's API.
 settings-assistant-compatible = OpenAI-compatibele server
-# $example is a model name, such as claude-sonnet-5-5.
+# $example is a model name.
 settings-assistant-model = Model, bijvoorbeeld { $example }
 settings-assistant-key = API-sleutel
 # $example is an address, such as http://localhost:11434.
@@ -979,7 +940,7 @@ assistant-shortened = De chat was te lang voor { $model } om in één keer te le
 assistant-no-model = Voeg eerst een model toe in Instellingen.
 assistant-add-model = De assistent heeft een model nodig: een cloudmodel met de bijbehorende API-sleutel, of een lokaal model.
 assistant-open-settings = Model toevoegen
-# $model is the model's name, such as claude-sonnet-5.
+# $model is the model's name.
 assistant-switched = Je praat nu met { $model }.
 assistant-add-another = Model toevoegen…
 # A heading in the model menu for models on this computer; $provider is
@@ -989,7 +950,7 @@ assistant-group-local = { $provider } op deze computer
 # as 192.168.4.61.
 assistant-group-remote = { $provider } op { $host }
 # Why the assistant's model did not answer. $model is the model's name,
-# such as qwen3.8; $provider is who serves it, such as Anthropic or Ollama.
+# such as local-model; $provider is who serves it, such as Anthropic or Ollama.
 assistant-problem-context = Het gesprek past niet meer in wat { $model } in één keer kan lezen. Begin een nieuwe chat, of kies een model dat meer kan lezen.
 assistant-problem-key = { $provider } heeft de API-sleutel geweigerd. Controleer die in Instellingen.
 assistant-problem-rate = { $provider } vraagt om het rustiger aan te doen. Probeer het zo opnieuw.
@@ -1030,13 +991,9 @@ app-start-menu-reveal = Show in Finder
 app-start-menu-remove = Remove from Recents
 app-start-no-match = No recent files match “{ $query }”
 app-start-clear-filter = Clear Search
-app-start-modified = Modified { $date }
 app-start-welcome = Welcome to Cove
 app-start-subtitle = Read and mark up PDFs, photos and Markdown.
-app-start-open-file = Open File…
 app-start-drop-here = Drop to open
 app-start-drop-kinds = PDFs, photos and Markdown
-app-start-key-open = Open
-app-start-key-settings = Settings
 app-start-cleared = No recent files
 app-start-yesterday = Yesterday

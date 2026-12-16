@@ -5,41 +5,27 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-#[cfg(target_os = "macos")]
 mod macos_meta;
 
 /// The on-disk file and revision from which an edit was made.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileIdentity {
     pub len: u64,
-    #[cfg(unix)]
     pub dev: u64,
-    #[cfg(unix)]
     pub ino: u64,
-    #[cfg(unix)]
     pub mtime_sec: i64,
-    #[cfg(unix)]
     pub mtime_nsec: i64,
-    #[cfg(not(unix))]
-    pub modified: Option<std::time::SystemTime>,
 }
 
 impl FileIdentity {
     pub fn from_metadata(metadata: &fs::Metadata) -> Self {
-        #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
         Self {
             len: metadata.len(),
-            #[cfg(unix)]
             dev: metadata.dev(),
-            #[cfg(unix)]
             ino: metadata.ino(),
-            #[cfg(unix)]
             mtime_sec: metadata.mtime(),
-            #[cfg(unix)]
             mtime_nsec: metadata.mtime_nsec(),
-            #[cfg(not(unix))]
-            modified: metadata.modified().ok(),
         }
     }
 
@@ -151,7 +137,6 @@ fn create_new(
     // Only enter cleanup after we actually acquired this temporary name.
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
-    #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o644);
     let mut file = options.open(&temp_path)?;
     let result = (|| {
@@ -187,8 +172,7 @@ fn publish_new(
     let Err(error) = link else { return Ok(staged) };
     // Darwin distinguishes ENOTSUP (45) from EOPNOTSUPP (102).
     let unsupported = error.kind() == io::ErrorKind::Unsupported
-        || (cfg!(target_os = "macos") && matches!(error.raw_os_error(), Some(45 | 102)))
-        || (cfg!(target_os = "linux") && error.raw_os_error() == Some(95));
+        || matches!(error.raw_os_error(), Some(45 | 102));
     if !unsupported {
         return Err(error);
     }
@@ -258,15 +242,12 @@ fn write_with(
 
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
-    #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o644);
     let mut file = options.open(&temp_path)?;
-    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut cleanup = true;
     let result = (|| {
         file.write_all(contents)?;
         if let Some(permissions) = existing_mode {
-            #[cfg(target_os = "macos")]
             macos_meta::copy(path, &temp_path);
             file.set_permissions(permissions)?;
         }
@@ -278,7 +259,6 @@ fn write_with(
                 "the new file did not read back as it was written",
             ));
         }
-        #[cfg(target_os = "macos")]
         if _exchange && let Some(expected) = expected {
             expected.require_at(path)?;
             cleanup = false;
@@ -296,8 +276,10 @@ fn write_with(
     result
 }
 
-#[cfg(target_os = "macos")]
-#[expect(unsafe_code, reason = "Exchange two verified names atomically with macOS renamex_np")]
+#[expect(
+    unsafe_code,
+    reason = "Exchange two verified names atomically with macOS renamex_np"
+)]
 fn exchange_pdf(
     staged: &Path,
     path: &Path,
@@ -344,7 +326,6 @@ fn exchange_pdf(
     )))
 }
 
-#[cfg(not(windows))]
 fn replace(from: &Path, to: &Path, expected: Option<&FileIdentity>) -> io::Result<()> {
     if let Some(expected) = expected {
         expected.require_at(to)?;
@@ -354,37 +335,10 @@ fn replace(from: &Path, to: &Path, expected: Option<&FileIdentity>) -> io::Resul
     fs::rename(from, to)
 }
 
-/// Windows refuses to replace a file another program has open, often
-/// only for a moment (a virus scanner, a thumbnailer), so try a few times
-/// before saying so.
-#[cfg(windows)]
-fn replace(from: &Path, to: &Path, expected: Option<&FileIdentity>) -> io::Result<()> {
-    let mut tries = 0;
-    loop {
-        if let Some(expected) = expected {
-            expected.require_at(to)?;
-        }
-        match fs::rename(from, to) {
-            Err(error) if error.kind() == io::ErrorKind::PermissionDenied && tries < 10 => {
-                tries += 1;
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-                return Err(io::Error::new(
-                    error.kind(),
-                    format!("{} is open in another program", to.display()),
-                ));
-            }
-            result => return result,
-        }
-    }
-}
-
 /// The name has already been committed. A volume that cannot sync a
 /// directory must not make us report failure and retain the old identity.
-fn sync_folder(_folder: &Path) {
-    #[cfg(unix)]
-    let _ = fs::File::open(_folder).and_then(|folder| folder.sync_all());
+fn sync_folder(folder: &Path) {
+    let _ = fs::File::open(folder).and_then(|folder| folder.sync_all());
 }
 
 fn temp_sibling(path: &Path) -> PathBuf {
@@ -400,7 +354,6 @@ fn temp_sibling(path: &Path) -> PathBuf {
 mod tests {
     use super::*;
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn pdf_exchange_detects_a_replacement_after_the_last_check() {
         let dir = tempfile::tempdir().unwrap();
@@ -419,7 +372,6 @@ mod tests {
         assert!(!staged.exists());
     }
 
-    #[cfg(unix)]
     #[test]
     fn replacing_a_file_with_a_link_to_it_cannot_pass_a_guarded_write() {
         let dir = tempfile::tempdir().unwrap();
@@ -436,7 +388,6 @@ mod tests {
         written.require_at(&real).unwrap();
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_committed_write_counts_when_the_parent_cannot_be_opened_for_sync() {
         use std::os::unix::fs::PermissionsExt;
@@ -501,7 +452,6 @@ mod tests {
         write_checked(&path, b"first").unwrap();
         write_checked(&path, b"second").unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"second");
-        #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
@@ -524,7 +474,6 @@ mod tests {
         assert_eq!(leftovers.len(), 1, "no temp files left behind");
     }
 
-    #[cfg(unix)]
     #[test]
     fn keeps_existing_permissions() {
         use std::os::unix::fs::PermissionsExt;
@@ -563,7 +512,6 @@ mod tests {
 #[path = "../../test_rng.rs"]
 mod random;
 
-#[cfg(unix)]
 #[test]
 fn property_p6_guarded_writes_resist_external_changes() {
     use std::os::unix::fs::{PermissionsExt, symlink};

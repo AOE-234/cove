@@ -1,0 +1,72 @@
+[package]
+name = "prev-app"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["all-locales"]
+all-locales = ["prev-chrome/all-locales"]
+mcp = ["dep:rmcp", "dep:tokio", "dep:interprocess"]
+
+[dependencies]
+prev-pdf-ui.workspace = true
+prev-photo-ui.workspace = true
+prev-chrome.workspace = true
+prev-markdown.workspace = true
+prev-frame-timing = { path = "../prev-frame-timing" }
+bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+iced = { version = "0.14", features = ["advanced", "canvas", "image-without-codecs", "lazy", "markdown"] }
+iced_runtime = "0.14"
+scramble-ui.workspace = true
+# The interface's text, from i18n/<language>/prev.ftl (Project Fluent).
+i18n-embed = { version = "0.16", features = ["desktop-requester", "fluent-system"] }
+i18n-embed-fl = "0.10"
+flate2 = "1"
+image = { version = "0.25", default-features = false, features = ["bmp", "ico", "jpeg", "png", "tiff", "webp"] }
+raw-window-handle = "0.6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+interprocess = { optional = true, version = "2" }
+tempfile = "3"
+toml = "1"
+# Whole characters, for shortening file names to fit.
+unicode-segmentation = "1"
+# One form for accented letters, for searching recent files.
+unicode-normalization = "0.1"
+prev-image.workspace = true
+prev-pdf.workspace = true
+prev-store.workspace = true
+prev-assist.workspace = true
+rmcp = { optional = true, version = "3", default-features = false, features = ["server", "transport-io"] }
+tokio = { optional = true, version = "1", features = ["rt", "sync"] }
+base64 = "0.23"
+libc = "0.2"
+futures-timer = "3"
+# iced's own winit, for the files Finder opens (patched, see
+# vendor/PATCHES.md).
+winit = { version = "0.30", default-features = false }
+muda = { version = "0.20", default-features = false }
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSActionCell", "NSAlert", "NSAppearance", "NSApplication", "NSAttributedString", "NSBitmapImageRep", "NSButton", "NSButtonCell", "NSCell", "NSColor", "NSColorSpace", "NSControl", "NSDocumentController", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSFont", "NSFontDescriptor", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSMenu", "NSMenuItem", "NSPasteboard", "NSPasteboardItem", "NSPrintInfo", "NSPrintOperation", "NSPrintPanel", "NSPrinter", "NSResponder", "NSRunningApplication", "NSSharingService", "NSStringDrawing", "NSTextAttachment", "NSToolbar", "NSView", "NSWindow", "NSWorkspace", "block2", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSAttributedString", "NSBundle", "NSData", "NSError", "NSFileCoordinator", "NSFileManager", "NSURL", "NSDictionary", "NSGeometry", "NSObjCRuntime", "NSRange", "NSString", "NSUserDefaults", "NSValue", "block2"] }
+rfd = { version = "0.15", default-features = false }
+
+[dev-dependencies]
+prev-test-kit.workspace = true
+prev-chrome = { workspace = true, features = ["test-support"] }
+# Tests keep every file prev makes in a folder of their own, never in the
+# person's real Application Support folder.
+prev-store = { workspace = true, features = ["isolated-test-folders"] }
+sha2 = "0.11"
+# Reopen saved output independently in native verification tests only.
+mupdf = { version = "0.8", default-features = false }
+iced_winit = { version = "0.14", default-features = false }

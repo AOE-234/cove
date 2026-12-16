@@ -13,8 +13,8 @@ use super::icon::{self, Icon};
 use super::{Scheme, enter, shape, style};
 
 /// Height of the docked toolbar at desktop density.
-pub const TOOLBAR_HEIGHT: f32 = 56.0;
-pub const SIDE_SHEET_WIDTH: f32 = 320.0;
+const TOOLBAR_HEIGHT: f32 = 56.0;
+const SIDE_SHEET_WIDTH: f32 = 320.0;
 /// A resizable side sheet's width: the default, and the narrowest and
 /// widest its edge can be dragged to.
 pub const SIDE_SHEET_RESIZE: super::resize::Width =
@@ -36,10 +36,10 @@ pub fn secondary_toolbar<'a, Message: 'a>(
 }
 
 /// M3 floating toolbar: a pill in the container color at elevation 3.
-pub const FLOATING_TOOLBAR_HEIGHT: f32 = 64.0;
+const FLOATING_TOOLBAR_HEIGHT: f32 = 64.0;
 /// Floating bars' inset from the window edges, and the gap between them.
 pub const FLOATING_MARGIN: f32 = 16.0;
-pub const FLOATING_GAP: f32 = 8.0;
+const FLOATING_GAP: f32 = 8.0;
 
 fn bar<'a, Message: 'a>(
     content: impl Into<Element<'a, Message>>,
@@ -490,103 +490,6 @@ pub fn tabs<'a, Message: Clone + 'a>(tabs: Vec<Tab<'a, Message>>) -> Element<'a,
     column![tabs, rule::horizontal(1).style(style::divider)].into()
 }
 
-/// A docked side sheet with a title, a close button and content.
-pub fn side_sheet<'a, Message: Clone + 'a>(
-    title: impl text::IntoFragment<'a>,
-    on_close: Message,
-    content: impl Into<Element<'a, Message>>,
-) -> Element<'a, Message> {
-    side_sheet_sized(title, on_close, content, SIDE_SHEET_WIDTH)
-}
-
-/// A side sheet of the given width, such as the whole window's on a phone.
-pub fn side_sheet_sized<'a, Message: Clone + 'a>(
-    title: impl text::IntoFragment<'a>,
-    on_close: Message,
-    content: impl Into<Element<'a, Message>>,
-    width: impl Into<Length>,
-) -> Element<'a, Message> {
-    sheet(title, on_close, None, content.into(), width.into(), None)
-}
-
-/// A docked side sheet of `width` whose left edge drags to resize it,
-/// for a sheet on the window's right.
-pub fn side_sheet_resizable<'a, Message: Clone + 'a>(
-    title: impl text::IntoFragment<'a>,
-    on_close: Message,
-    content: impl Into<Element<'a, Message>>,
-    width: f32,
-    on_resize: impl Fn(super::resize::Drag) -> Message + 'a,
-) -> Element<'a, Message> {
-    sheet(
-        title,
-        on_close,
-        None,
-        content.into(),
-        width.into(),
-        Some(Box::new(on_resize)),
-    )
-}
-
-/// A docked side sheet with `tabs` under its title, which stay in place
-/// as the content scrolls.
-pub fn side_sheet_tabbed<'a, Message: Clone + 'a>(
-    title: impl text::IntoFragment<'a>,
-    on_close: Message,
-    tabs: impl Into<Element<'a, Message>>,
-    content: impl Into<Element<'a, Message>>,
-    width: impl Into<Length>,
-) -> Element<'a, Message> {
-    sheet(
-        title,
-        on_close,
-        Some(tabs.into()),
-        content.into(),
-        width.into(),
-        None,
-    )
-}
-
-fn sheet<'a, Message: Clone + 'a>(
-    title: impl text::IntoFragment<'a>,
-    on_close: Message,
-    tabs: Option<Element<'a, Message>>,
-    content: Element<'a, Message>,
-    width: Length,
-    on_resize: Option<Box<dyn Fn(super::resize::Drag) -> Message + 'a>>,
-) -> Element<'a, Message> {
-    let header = row![
-        font::styled(title, Type::TitleLarge),
-        space::horizontal(),
-        tip(
-            button::icon_button(Icon::Close).on_press(on_close),
-            crate::labels::get().close,
-        ),
-    ]
-    .align_y(Center)
-    .padding(super::dir::padding(12.0, 12.0, 8.0, 24.0));
-    let sheet = container(
-        column![header]
-            .push(tabs.map(|tabs| container(tabs).padding([0, 12])))
-            .push(
-                scroll(container(content).padding(Padding {
-                    top: 8.0,
-                    right: 24.0,
-                    bottom: 24.0,
-                    left: 24.0,
-                }))
-                .height(Fill),
-            ),
-    )
-    .width(width)
-    .height(Fill)
-    .style(style::chrome);
-    match on_resize {
-        Some(on_resize) => enter::from_right(super::resize::on_left_edge(sheet, on_resize)),
-        None => enter::from_right(sheet),
-    }
-}
-
 /// A heading for a group of controls in a sheet.
 pub fn section<'a, Message: 'a>(label: impl text::IntoFragment<'a>) -> Element<'a, Message> {
     container(font::styled(label, Type::TitleSmall).style(style::primary_text))
@@ -720,7 +623,7 @@ impl Backdrop {
 }
 
 /// The room a [`text_field`] keeps above its box for its raised label.
-pub const FIELD_LABEL_ROOM: f32 = 8.0;
+const FIELD_LABEL_ROOM: f32 = 8.0;
 
 /// `content` beside a [`text_field`] in a row centred across, such as the
 /// field's button: with the room above it the field keeps for its label,
@@ -791,35 +694,12 @@ pub fn text_field<'a, Message: Clone + 'a>(
     .into()
 }
 
-/// A compact search bar for toolbars: a pill with a search icon, the
-/// field, and trailing content such as a match count.
-pub fn search_bar<'a, Message: Clone + 'a>(
-    input: text_input::TextInput<'a, Message>,
-    trailing: Vec<Element<'a, Message>>,
-    width: impl Into<Length>,
-) -> Element<'a, Message> {
-    let glyph = icon::icon(Icon::Search, 20).style(style::on_surface_variant);
-    pill_field(glyph.into(), 12.0, input, trailing, width)
-}
-
 /// A prompt in a search bar's pill, with `action`, an extra-small icon
 /// button such as Send, where the search icon is; its glyph lines up
 /// with that icon.
 pub fn prompt_bar<'a, Message: Clone + 'a>(
     action: impl Into<Element<'a, Message>>,
     input: text_input::TextInput<'a, Message>,
-    width: impl Into<Length>,
-) -> Element<'a, Message> {
-    pill_field(action.into(), 6.0, input, Vec::new(), width)
-}
-
-/// A field in a pill: `leading`, `start` from the pill's start, then
-/// the field and `trailing`.
-fn pill_field<'a, Message: Clone + 'a>(
-    leading: Element<'a, Message>,
-    start: f32,
-    input: text_input::TextInput<'a, Message>,
-    trailing: Vec<Element<'a, Message>>,
     width: impl Into<Length>,
 ) -> Element<'a, Message> {
     // A text input reads in the interface's direction even inside a bar:
@@ -831,16 +711,10 @@ fn pill_field<'a, Message: Clone + 'a>(
         .size(Type::BodyLarge.size())
         .font(Type::BodyLarge.font(false))
         .placeholder_align(super::dir::horizontal_start());
-    // With nothing after the field, its end has the room its start does,
-    // as text typed in the other direction starts at that end.
-    let end = if trailing.is_empty() { 12.0 } else { 4.0 };
-    let mut content = crate::line![leading, input]
+    let content = crate::line![action.into(), input]
         .spacing(4)
         .align_y(Center)
-        .padding(super::dir::padding(0.0, end, 0.0, start));
-    for element in trailing {
-        content = content.push(element);
-    }
+        .padding(super::dir::padding(0.0, 12.0, 0.0, 6.0));
     container(content)
         .height(40)
         .width(width)
@@ -914,19 +788,8 @@ pub fn swatch<'a, Message: Clone + 'a>(
         .into()
 }
 
-/// A navigation style list row: a pill that fills when selected.
-pub fn list_row<'a, Message: Clone + 'a>(
-    leading: Option<Icon>,
-    label: impl text::IntoFragment<'a>,
-    indent: f32,
-    selected: bool,
-    on_press: Option<Message>,
-) -> Button<'a, Message> {
-    list_row_badged(leading, label, None, indent, selected, on_press)
-}
-
-/// A [`list_row`] with `badge`, a small icon in the accent color right
-/// after its label, marking what kind of item it is.
+/// A navigation style list row with `badge`, a small icon in the accent
+/// color right after its label, marking what kind of item it is.
 pub(crate) fn list_row_badged<'a, Message: Clone + 'a>(
     leading: Option<Icon>,
     label: impl text::IntoFragment<'a>,
@@ -938,29 +801,6 @@ pub(crate) fn list_row_badged<'a, Message: Clone + 'a>(
     let label = label.into_fragment();
     let children = list_row_children(leading, label, badge, indent);
     list_row_button(super::dir::row(children), selected, on_press)
-}
-
-/// A [`list_row`] for text from a document, such as an outline entry or a
-/// bookmark: laid out in the text's own direction, whatever the
-/// interface's, so a long title keeps its beginning in view.
-pub fn content_list_row<'a, Message: Clone + 'a>(
-    leading: Option<Icon>,
-    label: impl text::IntoFragment<'a>,
-    indent: f32,
-    selected: bool,
-    on_press: Option<Message>,
-) -> Button<'a, Message> {
-    let label = label.into_fragment();
-    let right_to_left = super::dir::text_is_rtl(&label);
-    let mut children = list_row_children(leading, label, None, indent);
-    if right_to_left {
-        children.reverse();
-    }
-    list_row_button(
-        iced::widget::Row::with_children(children),
-        selected,
-        on_press,
-    )
 }
 
 /// A compact Contents row. The caller fits explicit lines to the available

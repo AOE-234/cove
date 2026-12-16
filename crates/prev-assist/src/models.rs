@@ -85,29 +85,13 @@ pub fn find_server(provider: Provider, given: Option<&str>) -> Option<String> {
         (None, Provider::OpenAiCompatible) => COMPATIBLE_ADDRESSES.map(str::to_owned).to_vec(),
         (None, _) => return None,
     };
-    #[cfg(target_os = "macos")]
     let client = crate::macos::Client::new(provider, None).ok()?;
-    #[cfg(not(target_os = "macos"))]
-    let client = reqwest::blocking::Client::builder()
-        .timeout(LOCAL_WAIT)
-        .build()
-        .ok()?;
     addresses.into_iter().find(|address| {
         let probe = match provider {
             Provider::Ollama => format!("{address}/api/tags"),
             _ => format!("{address}/models"),
         };
-        #[cfg(target_os = "macos")]
-        {
-            client.probe(&probe, LOCAL_WAIT)
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            client
-                .get(probe)
-                .send()
-                .is_ok_and(|reply| reply.status().is_success())
-        }
+        client.probe(&probe, LOCAL_WAIT)
     })
 }
 
@@ -141,77 +125,7 @@ pub fn list(
     Ok(models)
 }
 
-#[cfg(target_os = "macos")]
 use crate::macos::listed_models;
-#[cfg(not(target_os = "macos"))]
-/// What rig lists for a cloud or compatible provider, kept to the models
-/// that chat.
-fn listed_models(
-    provider: Provider,
-    key: Option<&str>,
-    address: Option<&str>,
-) -> Result<Vec<ModelInfo>, Problem> {
-    use rig_core::providers::{anthropic, gemini, openai};
-    let key = key.unwrap_or_default().to_owned();
-    if provider.needs_key() && key.trim().is_empty() {
-        return Err(Problem::Key);
-    }
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|error| Problem::Other(error.to_string()))?;
-    let listed = runtime.block_on(async {
-        match (provider, address) {
-            (Provider::Anthropic, None) => anthropic::Anthropic::new(key).list_models().await,
-            (Provider::OpenAi, None) => openai::OpenAI::new(key).list_models().await,
-            (Provider::Gemini, None) => gemini::Gemini::new(key).list_models().await,
-            // Elsewhere, as the recorded tests' server.
-            (Provider::Anthropic, Some(address)) => {
-                let mut config = anthropic::AnthropicConfig::new(key);
-                config.base_url = address.to_owned();
-                config.client().list_models().await
-            }
-            (Provider::Gemini, Some(address)) => {
-                let mut config = gemini::GeminiConfig::new(key);
-                config.base_url = address.to_owned();
-                config.client().list_models().await
-            }
-            _ => {
-                let mut config = openai::OpenAIConfig::new(key);
-                if let Some(address) = address.or(provider.default_address()) {
-                    config.base_url = address.to_owned();
-                }
-                config.client().list_models().await
-            }
-        }
-    });
-    let mut models: Vec<rig_core::model::ModelInfo> =
-        listed.map_err(|error| Problem::of(&error))?.data;
-    // Newest first, where the provider dates them.
-    models.sort_by_key(|model| std::cmp::Reverse(model.created_at.unwrap_or(0)));
-    Ok(models
-        .into_iter()
-        .filter(|model| chats(provider, &model.id))
-        .map(|model| {
-            let id = model.id.trim_start_matches("models/").to_owned();
-            let name = model
-                .name
-                .clone()
-                .filter(|name| !name.trim().is_empty())
-                .unwrap_or_else(|| friendly_name(provider, &id));
-            ModelInfo {
-                // Every recent cloud model calls tools and sees; a
-                // compatible server does not say.
-                tools: provider.needs_key().then_some(true),
-                vision: provider.needs_key().then_some(true),
-                context: model.context_length,
-                recommended: false,
-                id,
-                name,
-            }
-        })
-        .collect())
-}
 
 /// Whether model `id` of `provider` is one to chat with, rather than one
 /// that draws, speaks, listens, embeds, or works a live session, a robot
@@ -256,40 +170,18 @@ fn ollama_models(address: Option<&str>) -> Result<Vec<ModelInfo>, Problem> {
     let address = address
         .unwrap_or("http://localhost:11434")
         .trim_end_matches('/');
-    #[cfg(not(target_os = "macos"))]
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|error| Problem::Other(error.to_string()))?;
-    #[cfg(target_os = "macos")]
     let client = crate::macos::Client::new(Provider::Ollama, None)?;
-    #[cfg(target_os = "macos")]
     let tags = client.json(&format!("{address}/api/tags"), None)?;
-    #[cfg(not(target_os = "macos"))]
-    let tags: Value = client
-        .get(format!("{address}/api/tags"))
-        .send()
-        .and_then(|reply| reply.error_for_status())
-        .and_then(|reply| reply.json())
-        .map_err(|_| Problem::Unreachable)?;
     let mut models = Vec::new();
     for model in tags["models"].as_array().into_iter().flatten() {
         let Some(id) = model["name"].as_str() else {
             continue;
         };
-        #[cfg(target_os = "macos")]
         let shown = client
             .json(
                 &format!("{address}/api/show"),
                 Some(&serde_json::json!({"model":id})),
             )
-            .unwrap_or(Value::Null);
-        #[cfg(not(target_os = "macos"))]
-        let shown: Value = client
-            .post(format!("{address}/api/show"))
-            .json(&serde_json::json!({ "model": id }))
-            .send()
-            .and_then(|reply| reply.json())
             .unwrap_or(Value::Null);
         let capabilities: Option<Vec<&str>> = shown["capabilities"]
             .as_array()

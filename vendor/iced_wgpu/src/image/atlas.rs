@@ -19,12 +19,32 @@ use crate::graphics::color;
 use std::sync::Arc;
 
 #[derive(Debug)]
+pub struct Binding {
+    pub raw: wgpu::BindGroup,
+    _bytes: prev_frame_timing::pictures::Texture,
+}
+
+impl Binding {
+    fn new(raw: wgpu::BindGroup, texture: &wgpu::Texture) -> Arc<Self> {
+        let size = texture.size();
+        Arc::new(Self {
+            raw,
+            _bytes: prev_frame_timing::pictures::Texture::new(
+                size.width,
+                size.height,
+                size.depth_or_array_layers,
+            ),
+        })
+    }
+}
+
+#[derive(Debug)]
 pub struct Atlas {
     size: u32,
     backend: wgpu::Backend,
     texture: wgpu::Texture,
     texture_view: wgpu::TextureView,
-    texture_bind_group: Arc<wgpu::BindGroup>,
+    texture_bind_group: Arc<Binding>,
     texture_layout: wgpu::BindGroupLayout,
     layers: Vec<Layer>,
 }
@@ -32,7 +52,10 @@ pub struct Atlas {
 impl Atlas {
     #[cfg(feature = "frame-memory-measurements")]
     pub(super) fn layer_counts(&self) -> (usize, usize) {
-        (self.layers.len(), self.layers.iter().filter(|layer| !layer.is_empty()).count())
+        (
+            self.layers.len(),
+            self.layers.iter().filter(|layer| !layer.is_empty()).count(),
+        )
     }
 
     pub fn new(
@@ -40,16 +63,31 @@ impl Atlas {
         backend: wgpu::Backend,
         texture_layout: wgpu::BindGroupLayout,
     ) -> Self {
-        Self::with_size(device, backend, texture_layout, DEFAULT_SIZE)
+        Self::with_size(
+            device,
+            backend,
+            texture_layout,
+            DEFAULT_SIZE,
+            DEFAULT_SIZE,
+        )
     }
 
     pub fn with_size(
         device: &wgpu::Device,
         backend: wgpu::Backend,
         texture_layout: wgpu::BindGroupLayout,
-        size: u32,
+        width: u32,
+        height: u32,
     ) -> Self {
-        let size = size.min(MAX_SIZE);
+        // Workers upload a single rectangle. Keep the existing fragmented
+        // path for artwork larger than the device supports in one texture.
+        let size = width.max(height);
+        let (width, height, size) =
+            if size > device.limits().max_texture_dimension_2d {
+                (MAX_SIZE, MAX_SIZE, MAX_SIZE)
+            } else {
+                (width, height, size)
+            };
 
         let layers = match backend {
             // On the GL backend we start with 2 layers, to help wgpu figure
@@ -60,8 +98,8 @@ impl Atlas {
         };
 
         let extent = wgpu::Extent3d {
-            width: size,
-            height: size,
+            width,
+            height,
             depth_or_array_layers: layers.len() as u32,
         };
 
@@ -97,18 +135,19 @@ impl Atlas {
                 }],
             });
 
+        let texture_bind_group = Binding::new(texture_bind_group, &texture);
         Atlas {
             size,
             backend,
             texture,
             texture_view,
-            texture_bind_group: Arc::new(texture_bind_group),
+            texture_bind_group,
             texture_layout,
             layers,
         }
     }
 
-    pub fn bind_group(&self) -> &Arc<wgpu::BindGroup> {
+    pub fn bind_group(&self) -> &Arc<Binding> {
         &self.texture_bind_group
     }
 
@@ -127,7 +166,9 @@ impl Atlas {
 
             // We grow the internal texture after allocating if necessary
             let new_layers = self.layers.len() - current_size;
-            self.grow(new_layers, device, encoder, self.backend);
+            if new_layers != 0 {
+                self.resize(device, encoder, 0..current_size);
+            }
 
             entry
         };
@@ -187,7 +228,7 @@ impl Atlas {
 
     fn allocate(&mut self, width: u32, height: u32) -> Option<Entry> {
         // Allocate one layer if texture fits perfectly
-        if width == self.size && height == self.size {
+        if width == self.texture.width() && height == self.texture.height() {
             let mut empty_layers = self
                 .layers
                 .iter_mut()
@@ -199,7 +240,7 @@ impl Atlas {
 
                 return Some(Entry::Contiguous(Allocation::Full {
                     layer: i,
-                    size: self.size,
+                    size: Size::new(width, height),
                 }));
             }
 
@@ -207,7 +248,7 @@ impl Atlas {
 
             return Some(Entry::Contiguous(Allocation::Full {
                 layer: self.layers.len() - 1,
-                size: self.size,
+                size: Size::new(width, height),
             }));
         }
 
@@ -443,23 +484,52 @@ impl Atlas {
         );
     }
 
-    fn grow(
+    // Called after rendering. Draws already encoded keep their own bindings.
+    // Copy occupied layers only, and return the new indices for every cache
+    // sharing this atlas. Keep one spare layer to avoid resize oscillations.
+    pub fn shrink(
         &mut self,
-        amount: usize,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        backend: wgpu::Backend,
-    ) {
-        if amount == 0 {
-            return;
+    ) -> Option<Vec<usize>> {
+        let minimum = if self.backend == wgpu::Backend::Gl {
+            2
+        } else {
+            1
+        };
+        let busy = self.layers.iter().filter(|layer| !layer.is_empty()).count();
+        if self.layers.len() <= minimum || self.layers.len() <= busy + 1 {
+            return None;
         }
 
+        let mut indices = vec![0; self.layers.len()];
+        let mut old = Vec::with_capacity(busy);
+        for (i, layer) in
+            std::mem::take(&mut self.layers).into_iter().enumerate()
+        {
+            if !layer.is_empty() {
+                indices[i] = self.layers.len();
+                self.layers.push(layer);
+                old.push(i);
+            }
+        }
+        self.layers.resize_with(busy.max(minimum), || Layer::Empty);
+        self.resize(device, encoder, old.into_iter());
+        Some(indices)
+    }
+
+    fn resize(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        old_layers: impl Iterator<Item = usize>,
+    ) {
         // On the GL backend if layers.len() is a multiple of 6 we need to help wgpu figure out that this texture
         // is still a `GL_TEXTURE_2D_ARRAY` rather than `GL_TEXTURE_CUBE_MAP` or `GL_TEXTURE_CUBE_ARRAY`.
         // This will over-allocate some unused memory on GL, but it's better than not being able to
         // grow the atlas past multiples of 6!
         // https://github.com/gfx-rs/wgpu/blob/004e3efe84a320d9331371ed31fa50baa2414911/wgpu-hal/src/gles/mod.rs#L371
-        let depth_or_array_layers = match backend {
+        let depth_or_array_layers = match self.backend {
             wgpu::Backend::Gl if self.layers.len().is_multiple_of(6) => {
                 self.layers.len() as u32 + 1
             }
@@ -487,12 +557,8 @@ impl Atlas {
             view_formats: &[],
         });
 
-        let amount_to_copy = self.layers.len() - amount;
-
-        for (i, layer) in
-            self.layers.iter_mut().take(amount_to_copy).enumerate()
-        {
-            if layer.is_empty() {
+        for (i, old) in old_layers.enumerate() {
+            if self.layers[i].is_empty() {
                 continue;
             }
 
@@ -503,7 +569,7 @@ impl Atlas {
                     origin: wgpu::Origin3d {
                         x: 0,
                         y: 0,
-                        z: i as u32,
+                        z: old as u32,
                     },
                     aspect: wgpu::TextureAspect::default(),
                 },
@@ -532,8 +598,8 @@ impl Atlas {
                 ..Default::default()
             });
 
-        self.texture_bind_group =
-            Arc::new(device.create_bind_group(&wgpu::BindGroupDescriptor {
+        self.texture_bind_group = Binding::new(
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("iced_wgpu::image texture atlas bind group"),
                 layout: &self.texture_layout,
                 entries: &[wgpu::BindGroupEntry {
@@ -542,6 +608,8 @@ impl Atlas {
                         &self.texture_view,
                     ),
                 }],
-            }));
+            }),
+            &self.texture,
+        );
     }
 }

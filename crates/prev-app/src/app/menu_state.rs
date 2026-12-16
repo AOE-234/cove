@@ -1,0 +1,308 @@
+use super::*;
+
+impl Prev {
+    pub fn menu_state(&self) -> prev::menu_macos::MenuState {
+        let mut state = self.window_menu_state();
+        if state.dialog_open {
+            return state;
+        }
+        state.reopen_closed = self.can_reopen_closed();
+        state.merge_windows = !state.settings_open && self.can_merge_windows();
+        state.trash = self
+            .focused
+            .and_then(|id| self.windows.get(&id))
+            .or_else(|| self.windows.values().next())
+            .is_some_and(|window| self.can_trash_front(window));
+        state
+    }
+
+    pub(super) fn window_menu_state(&self) -> prev::menu_macos::MenuState {
+        use prev::menu_macos::MenuState;
+        let Some((&id, window)) = self
+            .focused
+            .and_then(|id| self.windows.get_key_value(&id))
+            .or_else(|| self.windows.iter().next())
+        else {
+            return MenuState::default();
+        };
+        let multiple_tabs = window.tabs.len() > 1;
+        let layer = self.keyboard_layer(id, window);
+        if layer != KeyboardLayer::Reader {
+            return MenuState {
+                has_window: true,
+                multiple_tabs,
+                settings_open: layer == KeyboardLayer::Settings,
+                dialog_open: layer != KeyboardLayer::Settings,
+                ..Default::default()
+            };
+        }
+        match &window.active_tab().content {
+            Content::Start(_) => MenuState {
+                has_window: true,
+                multiple_tabs,
+                find: !self.recent().is_empty(),
+                ..Default::default()
+            },
+            Content::Document(document) => {
+                if let Some(pdf) = &document.pdf {
+                    let ready = pdf.has_document();
+                    let (undo, redo) = pdf.can_undo();
+                    MenuState {
+                        has_window: true,
+                        multiple_tabs,
+                        merge_windows: false,
+                        reopen_closed: false,
+                        settings_open: false,
+                        dialog_open: false,
+                        save: ready,
+                        rename: ready,
+                        reveal: true,
+                        // Set for every window by `menu_state`.
+                        trash: false,
+                        export: ready,
+                        print: pdf.can_print(),
+                        undo,
+                        redo,
+                        find: ready,
+                        find_steps: ready,
+                        show_all_results: ready && !pdf.is_image_mode() && !pdf.in_slideshow(),
+                        hide_sidebar: ready,
+                        thumbnails: ready,
+                        contents: ready,
+                        notes: ready,
+                        bookmarks: ready,
+                        zoom: ready,
+                        reading: pdf.reading,
+                        horizontal: true,
+                        inspector: ready,
+                        slideshow: ready,
+                        laser_pointer: ready,
+                        split_view: ready,
+                        paper: pdf
+                            .viewer()
+                            .filter(|_| ready && !pdf.is_image_mode())
+                            .map(|v| v.paper_mode()),
+                        two_pages: pdf
+                            .viewer()
+                            .filter(|_| ready && !pdf.is_image_mode())
+                            .map(|v| v.mode == prev::pdf::layout::ViewMode::TwoPages),
+                        margins: (ready && !pdf.is_image_mode())
+                            .then_some(self.settings.width_margins),
+                        backdrop: None,
+                        markdown_width: None,
+                        hand: false,
+                        markdown_linkable: false,
+                        split_active: pdf.active_split(),
+                        linked: pdf.active_split().is_some() && pdf.reading.linked.enabled,
+                        delete_pages: ready && pdf.can_delete_pages(),
+                        paste_pages: ready && pdf.can_paste_pages(),
+                        redact: ready && pdf.can_apply_redactions(),
+                        compare_tabs: ready && window.can_compare(),
+                        paired: window.pair().is_some(),
+                        customize_toolbar: pdf.can_customize_toolbar(),
+                        history: ready,
+                        pages: ready,
+                        go_to_page: ready,
+                        bookmark: ready,
+                        bookmarked: !pdf.is_image_mode()
+                            && pdf.viewer().is_some_and(|viewer| {
+                                pdf.bookmarks().iter().any(|b| b.page == viewer.current)
+                            }),
+                        markup: ready,
+                        rotate: ready,
+                        flip: false,
+                        crop: pdf.can_crop(),
+                        insert_pages: ready,
+                        recognize_text: ready,
+                        adjust_color: false,
+                        tips: ready,
+                    }
+                } else if let Some(md) = &document.markdown {
+                    let has_headings = md.has_headings();
+                    let has_content = md.has_content();
+                    MenuState {
+                        has_window: true,
+                        multiple_tabs,
+                        // Save writes typing that isn't saved yet, and
+                        // nothing otherwise.
+                        save: md.has_unsaved_edits() && !md.is_saving(),
+                        undo: md.can_undo(),
+                        redo: md.can_redo(),
+                        rename: true,
+                        reveal: true,
+                        export: has_content,
+                        print: has_content,
+                        find: true,
+                        find_steps: true,
+                        hide_sidebar: has_headings,
+                        contents: has_headings,
+                        zoom: true,
+                        reading: md.reading,
+                        markdown_width: Some(md.reading_preferences().1),
+                        hand: md.pan_mode(),
+                        split_view: true,
+                        split_active: md.active_split(),
+                        markdown_linkable: md.split_view_active() && !md.is_editing(),
+                        linked: md.reading.linked.enabled && !md.is_editing(),
+                        paper: (!md.is_editing()).then_some(md.paper),
+                        laser_pointer: !md.is_editing(),
+                        inspector: true,
+                        tips: true,
+                        ..Default::default()
+                    }
+                } else if let Some(images) = &document.images {
+                    let svg = images.is_current_svg();
+                    let ready = images.is_current_ready();
+                    let edit = images.can_edit_without_markup();
+                    let turn = images.can_rotate_or_flip();
+                    let multi = images.has_multiple();
+                    MenuState {
+                        has_window: true,
+                        multiple_tabs,
+                        save: images.can_save_current(),
+                        rename: images.current_file_available(),
+                        reveal: images.current_file_available(),
+                        export: ready,
+                        print: ready,
+                        undo: images.can_undo_current(),
+                        redo: images.can_redo_current(),
+                        hide_sidebar: multi,
+                        thumbnails: multi,
+                        zoom: ready,
+                        reading: images.reading,
+                        horizontal: true,
+                        inspector: images.current_file_available(),
+                        pages: multi,
+                        markup: !svg && images.can_edit_current(),
+                        rotate: turn,
+                        flip: turn,
+                        crop: !svg && edit,
+                        adjust_color: !svg && edit,
+                        backdrop: Some(images.backdrop()),
+                        split_view: ready && !images.is_marking_up(),
+                        split_active: images.active_split(),
+                        linked: images.reading.linked.enabled,
+                        laser_pointer: ready,
+                        tips: true,
+                        ..Default::default()
+                    }
+                } else {
+                    MenuState {
+                        has_window: true,
+                        multiple_tabs,
+                        ..Default::default()
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn refresh_share_customizer_entries(&mut self) {
+        self.share_customizer_entries = prev::share_macos::customizer_entries(
+            &self.settings.share_apps,
+            &self.settings.share_order,
+        );
+        for entry in &self.share_customizer_entries {
+            if entry.present
+                && let Some(path) = &entry.app_path
+            {
+                let _ = prev::share_macos::app_icon_handle(path);
+            }
+        }
+    }
+
+    pub fn recent_menu_entries(&self) -> Vec<(String, PathBuf)> {
+        {
+            self.recent_files
+                .iter()
+                .take(7)
+                .map(|file| {
+                    let name = file
+                        .path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| file.path.display().to_string());
+                    (name, file.path.clone())
+                })
+                .collect()
+        }
+    }
+
+    pub(super) fn broadcast_recent_files(&mut self) {
+        let entries = self.recent_menu_entries();
+        self.for_each_doc_mut(|doc| doc.set_recent_files(entries.clone()));
+    }
+
+    pub(super) fn handle_open_file_request(
+        &mut self,
+        id: DocId,
+        request: prev::ui::reading::open_menu::OpenRequest,
+    ) -> Task<Message> {
+        use prev::ui::reading::open_menu::{OpenRequest, OpenTarget};
+        if !self.document_keyboard_available(id) {
+            return Task::none();
+        }
+        let window_id = self.locate(id).map(|(wid, _)| wid);
+        match request {
+            OpenRequest::Recent(OpenTarget::NewTab, path) => {
+                let from = window_id.map_or(OpenFrom::External, OpenFrom::NewTab);
+                self.open_from(vec![path], from)
+            }
+            OpenRequest::Recent(OpenTarget::NewWindow, path) => {
+                self.open_from(vec![path], OpenFrom::NewWindow)
+            }
+            OpenRequest::Finder(OpenTarget::NewTab) => {
+                let from = window_id.map_or(OpenFrom::External, OpenFrom::NewTab);
+                Task::perform(dialog::open_files(), move |result| {
+                    Message::DialogFinished(from, id, result)
+                })
+            }
+            OpenRequest::Finder(OpenTarget::NewWindow) => {
+                Task::perform(dialog::open_files(), move |result| {
+                    Message::DialogFinished(OpenFrom::NewWindow, id, result)
+                })
+            }
+        }
+    }
+
+    pub(super) fn save_share_apps(&mut self, apps: Vec<PathBuf>) {
+        if apps != self.settings.share_apps {
+            let previous = std::mem::replace(&mut self.settings.share_apps, apps);
+            self.save_settings();
+            if self.settings_error.is_some() {
+                self.settings.share_apps = previous;
+            }
+        }
+    }
+
+    pub(super) fn non_pdf_bar_pressed(&self, doc: DocId) -> Task<Message> {
+        let Some((id, _)) = self.locate(doc) else {
+            return Task::none();
+        };
+        let window = &self.windows[&id];
+        if window.active_tab().id != doc || window.fullscreen || window.settings_open {
+            return Task::none();
+        }
+        with_live_title_bar(id, |handle| {
+            prev::title_bar_macos::reading_bar_pressed(handle);
+            Message::Nothing
+        })
+    }
+
+    pub(super) fn non_pdf_share_menu(&self, doc: DocId) -> Task<Message> {
+        if let Some((id, _)) = self.locate(doc) {
+            let window = &self.windows[&id];
+            if self.keyboard_layer(id, window) == KeyboardLayer::Reader
+                && window.active_tab().id == doc
+                && let Some(surface) = window.surface
+                && window.active_tab().content.share_path(false).is_some()
+            {
+                prev::menu_macos::present_share_menu(
+                    surface,
+                    Some(prev::title_bar_macos::PDF_BAR_HEIGHT),
+                );
+            }
+        }
+        Task::none()
+    }
+}

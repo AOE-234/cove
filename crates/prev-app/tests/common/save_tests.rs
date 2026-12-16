@@ -1,0 +1,748 @@
+//! Closing, quitting, exporting and sharing with edits not yet written,
+//! through the real app and real document threads, headless: what each
+//! leaves in the file is checked by opening the file again.
+
+mod system_quit;
+
+use super::*;
+use iced::futures::{FutureExt, StreamExt};
+use iced_runtime::Action as Run;
+use prev::pdf::viewer::editing::{AgentEdit, EditMessage};
+use prev_pdf::annotation::{Annotation, Kind, new_id};
+use prev_pdf::engine::Engine;
+use prev_pdf::geometry::Rect;
+use prev_pdf::mupdf_engine::MupdfEngine;
+pub(super) use prev_test_kit::save::*;
+use std::time::{Duration, Instant};
+
+const LIMIT: Duration = Duration::from_secs(30);
+
+/// Closing or quitting immediately after form, note, or page-turn edits writes
+/// every edit to disk before the window closes or app exits.
+#[test]
+fn closing_or_quitting_right_after_edits_writes_them_first() {
+    // Quit after form field + note.
+    let (_dir, path) = form_in_folder();
+    let (mut driver, id) = Driver::new().with_file(&path);
+    driver.edit(id, fill(&path, "Ada Lovelace"));
+    driver.edit(id, note("Grade B"));
+    driver.quit_and_wait(id, LIMIT);
+    assert_eq!(field_on_disk(&path, "name").value, "Ada Lovelace");
+    assert_eq!(notes_on_disk(&path), ["Grade B"]);
+
+    // Close after form field + page turn.
+    let (_dir, path) = form_in_folder();
+    let (mut driver, id) = Driver::new().with_file(&path);
+    driver.edit(id, fill(&path, "Grace Hopper"));
+    driver.page_action(driver.prev.doc(id), pdf_window::PageAction::RotateRight);
+    driver.close_and_wait(id, LIMIT);
+    assert_eq!(field_on_disk(&path, "name").value, "Grace Hopper");
+    let size = MupdfEngine.open(&path).unwrap().page_size(0).unwrap();
+    assert_eq!((size.width, size.height), (792.0, 612.0));
+    driver.run_for(Duration::from_millis(200));
+    assert_eq!(field_on_disk(&path, "name").value, "Grace Hopper");
+}
+
+/// A failed write at Close or Quit keeps the window open, shows "Could not save",
+/// leaves the original intact, and requires deliberate recovery (Cancel / Discard).
+#[test]
+fn a_failed_save_at_close_or_quit_keeps_window_open_and_requires_choice() {
+    for quit in [false, true] {
+        let (_dir, path) = form_in_folder();
+        let before = std::fs::read(&path).unwrap();
+        let (mut driver, id) = Driver::new().with_file(&path);
+        let guard = ReadOnlyFolder::lock_parent(&path);
+        driver.edit(id, fill(&path, "Alan Turing"));
+        if quit {
+            driver.quit(id);
+        } else {
+            driver.send(Message::CloseRequested(id));
+        }
+        let failed = driver.run_until(LIMIT, |d| {
+            d.closed.contains(&id)
+                || d.exited
+                || d.pdf(id)
+                    .and_then(|pdf| pdf.notice())
+                    .is_some_and(|n| n.starts_with("Could not save"))
+        });
+        drop(guard);
+        assert!(failed, "quit={quit}: neither closed nor said why");
+        driver.run_for(Duration::from_millis(250));
+        assert!(!driver.closed.contains(&id) && !driver.exited);
+        assert!(driver.prev.windows.contains_key(&id));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        if !quit {
+            // Closing again writes nothing and asks; Cancel keeps; Discard closes cleanly.
+            driver.send(Message::CloseRequested(id));
+            driver.run_for(Duration::from_millis(200));
+            assert!(!driver.closed.contains(&id));
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+            driver.unsaved_choice(driver.prev.doc(id), pdf_window::UnsavedChoice::Cancel);
+            driver.run_for(Duration::from_millis(100));
+            assert!(!driver.closed.contains(&id));
+            driver.unsaved_choice(driver.prev.doc(id), pdf_window::UnsavedChoice::Discard);
+            assert!(driver.run_until(Duration::from_secs(10), |d| d.closed.contains(&id)));
+            driver.run_for(Duration::from_millis(200));
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+            assert_eq!(field_on_disk(&path, "name").value, "");
+        }
+    }
+}
+
+#[test]
+fn closing_or_quitting_after_an_image_edit_writes_it_first() {
+    for (quit, edit) in [
+        (false, image_window::Edit::RotateRight),
+        (true, image_window::Edit::RotateLeft),
+    ] {
+        let (_dir, path) = png_in_folder(40, 20);
+        let (mut driver, id) = Driver::new().with_file(&path);
+        driver.edit_image(driver.prev.doc(id), edit);
+        if quit {
+            driver.quit_and_wait(id, LIMIT);
+        } else {
+            driver.close_and_wait(id, LIMIT);
+        }
+        assert_eq!(image_size(&path), (20, 40));
+    }
+}
+
+#[test]
+fn nothing_to_write_closes_and_quits_at_once() {
+    let (_dir, path) = form_in_folder();
+    let before = std::fs::read(&path).unwrap();
+    let (mut driver, id) = Driver::new().with_file(&path);
+    driver.close_and_wait(id, Duration::from_secs(5));
+    let id = driver.open(&path);
+    driver.quit_and_wait(id, Duration::from_secs(5));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+/// A grade pasted as a text box, accepted by the worker, with its UI reply held back.
+fn grade_not_yet_heard(driver: &mut Driver, id: window::Id) -> Message {
+    use prev::pdf::viewer::PdfMessage;
+    let grade = PdfMessage::Editing(EditMessage::PasteText("Excellent reasoning".into(), None));
+    let task = driver.prev.update(Message::Pdf(
+        driver.prev.doc(id),
+        pdf_window::Message::Viewer(grade),
+    ));
+    let mut stream = iced_runtime::task::into_stream(task).expect("the grade went nowhere");
+    iced::futures::executor::block_on(async {
+        while let Some(action) = stream.next().await {
+            if let Run::Output(message) = action
+                && let Message::Pdf(_, pdf_window::Message::Viewer(PdfMessage::Edited(_, Ok(_)))) =
+                    &message
+            {
+                return message;
+            }
+        }
+        panic!("the document never took the grade")
+    })
+}
+
+fn has_grade(path: &Path) -> bool {
+    notes_on_disk(path)
+        .iter()
+        .any(|note| note.contains("Excellent reasoning"))
+}
+
+/// Close, Quit, Export, Share or Print chosen after the worker accepted a grade
+/// but before the window heard back: the grade reaches the file, copy, or printout.
+#[test]
+fn a_grade_the_window_has_not_heard_about_yet_is_kept() {
+    let mut commands = vec!["close", "close, never heard", "quit", "export", "print"];
+    if cfg!(target_os = "macos") {
+        commands.push("share");
+    }
+    for command in commands {
+        let (dir, path) = form_in_folder();
+        let copy = dir.path().join("copy.pdf");
+        let (mut driver, id) = Driver::new().with_file(&path);
+        driver.send(Message::WindowFocused(id));
+        let reply = grade_not_yet_heard(&mut driver, id);
+        match command {
+            "close" | "close, never heard" => driver.send(Message::CloseRequested(id)),
+            "quit" => driver.quit(id),
+            "export" => driver.export(id, &[], &copy),
+            "print" => driver.send_pdf(driver.prev.doc(id), pdf_window::Message::Print),
+            "share" => driver.send(Message::External(External::SaveForShare)),
+            _ => unreachable!(),
+        }
+        if command != "close, never heard" {
+            driver.send(reply);
+        }
+        assert!(
+            driver.run_until(LIMIT, |d| match command {
+                "quit" => d.exited,
+                "export" => copy.is_file(),
+                "print" => !d.printed.is_empty(),
+                "share" => d.prev.share_wait.is_none(),
+                _ => d.closed.contains(&id),
+            }),
+            "{command}: never finished"
+        );
+        driver.run_for(Duration::from_millis(250));
+        match command {
+            "export" => {
+                assert!(has_grade(&copy), "{command}: copy lacks grade");
+                assert!(has_grade(&path), "{command}: original lacks grade");
+            }
+            "print" => {
+                std::fs::write(&copy, driver.printed.last().unwrap()).unwrap();
+                assert!(has_grade(&copy), "{command}: printout lacks grade");
+            }
+            _ => assert!(has_grade(&path), "{command}: file lacks grade"),
+        }
+    }
+}
+
+#[test]
+fn a_save_that_takes_too_long_leaves_the_window_open_and_says_so() {
+    let (_dir, path) = form_in_folder();
+    let (mut driver, id) = Driver::new().with_file(&path);
+    driver.edit(id, fill(&path, "Katherine Johnson"));
+    driver.send(Message::CloseRequested(id));
+    let wait = driver.prev.closing[&driver.prev.doc(id)].ticket;
+    driver.send(Message::CloseWaitOver(driver.prev.doc(id), wait));
+    assert!(driver.prev.closing.is_empty());
+    assert_eq!(
+        driver.prev.windows[&id].active_tab().notice.as_deref(),
+        Some(prev::fl!("app-still-saving").as_str())
+    );
+    driver.run_for(Duration::from_millis(400));
+    assert!(!driver.closed.contains(&id));
+    assert_eq!(field_on_disk(&path, "name").value, "Katherine Johnson");
+
+    driver.edit(id, note("Grade A"));
+    driver.quit(id);
+    let wait = driver.prev.closing[&driver.prev.doc(id)].ticket;
+    driver.send(Message::CloseWaitOver(driver.prev.doc(id), wait));
+    driver.run_for(Duration::from_millis(400));
+    assert!(!driver.exited);
+    assert_eq!(notes_on_disk(&path), ["Grade A"]);
+}
+
+#[test]
+fn a_whole_export_or_image_export_right_after_an_edit_writes_original_too() {
+    for (name, choices, password) in [
+        ("plain", vec![], None),
+        ("password", password_choices("copy"), Some("copy")),
+    ] {
+        let (dir, path) = form_in_folder();
+        let copy = dir.path().join("copy.pdf");
+        let (mut driver, id) = Driver::timed(25).with_file(&path);
+        driver.edit(id, note("Grade B"));
+        driver.export(id, &choices, &copy);
+        assert!(driver.run_until(LIMIT, |_| copy.is_file()));
+        driver.run_for(Duration::from_millis(100));
+        assert_eq!(
+            notes_unlocked(&copy, password),
+            Some(vec!["Grade B".into()]),
+            "{name}"
+        );
+        assert_eq!(notes_on_disk(&path), ["Grade B"], "{name}");
+        driver.edit(id, note("Grade B+"));
+        assert!(driver.run_until(Duration::from_secs(10), |_| {
+            notes_on_disk(&path) == ["Grade B", "Grade B+"]
+        }));
+    }
+
+    // Image export right after a form edit also saves the original.
+    let (dir, path) = form_in_folder();
+    let copy = dir.path().join("copy.png");
+    let (mut driver, id) = Driver::new().with_file(&path);
+    driver.edit(id, fill(&path, "Dorothy Vaughan"));
+    driver.export(
+        id,
+        &[pdf_window::ExportMessage::Format(
+            prev::pdf::export::Format::Png,
+        )],
+        &copy,
+    );
+    assert!(driver.run_until(LIMIT, |_| copy.is_file()));
+    driver.run_for(Duration::from_millis(100));
+    assert_eq!(field_on_disk(&path, "name").value, "Dorothy Vaughan");
+}
+
+/// Password-protected originals keep their password and notes whether exported
+/// clean, right after an edit, or edited after export, across all whole-PDF modes.
+#[test]
+fn protected_original_keeps_password_across_whole_exports() {
+    let modes = [
+        ("plain", vec![]),
+        ("password", password_choices("copy")),
+        ("flatten", vec![pdf_window::ExportMessage::Flatten(true)]),
+        ("reduce", vec![pdf_window::ExportMessage::Reduce(true)]),
+    ];
+    for phase in ["before", "clean", "after"] {
+        for (name, choices) in &modes {
+            if phase == "clean" && *name == "password" {
+                continue;
+            }
+            let (dir, path) = form_in_folder();
+            let locked = protect_pdf(&std::fs::read(&path).unwrap(), "secret");
+            std::fs::write(&path, &locked).unwrap();
+            let copy = dir.path().join("copy.pdf");
+            let mut driver = Driver::timed(25);
+            let id = driver.open_locked(&path, "secret");
+            if phase == "before" {
+                driver.edit(id, note("Grade B"));
+            }
+            driver.export(id, choices, &copy);
+            assert!(
+                driver.run_until(LIMIT, |_| copy.is_file()),
+                "{phase}/{name}"
+            );
+            driver.run_for(Duration::from_millis(80));
+            if phase == "after" {
+                driver.edit(id, note("after the export"));
+            }
+            driver.close_and_wait(id, LIMIT);
+            driver.run_for(Duration::from_millis(80));
+            if phase == "clean" {
+                assert_eq!(std::fs::read(&path).unwrap(), locked, "{phase}/{name}");
+            } else {
+                let expected = if phase == "before" {
+                    "Grade B"
+                } else {
+                    "after the export"
+                };
+                assert!(
+                    MupdfEngine.open(&path).unwrap().needs_password(),
+                    "{phase}/{name}"
+                );
+                assert_eq!(
+                    notes_unlocked(&path, Some("secret")),
+                    Some(vec![expected.into()]),
+                    "{phase}/{name}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn share_right_after_edits_writes_first_and_stops_on_replacement_or_stale() {
+    // PDF: form + note + rotation flushed before Share permits.
+    let (_dir, path) = form_in_folder();
+    let (mut driver, id) = Driver::new().with_file(&path);
+    driver.send(Message::WindowFocused(id));
+    driver.edit(id, fill(&path, "Ada Lovelace"));
+    driver.edit(id, note("Grade B"));
+    driver.page_action(driver.prev.doc(id), pdf_window::PageAction::RotateRight);
+    driver.send(Message::External(External::SaveForShare));
+    assert!(driver.prev.share_wait.is_some());
+    assert!(driver.run_until(LIMIT, |d| d.prev.share_wait.is_none()));
+    assert!(
+        driver
+            .pdf(id)
+            .unwrap()
+            .share_status()
+            .permits(path.is_file())
+    );
+    assert_eq!(field_on_disk(&path, "name").value, "Ada Lovelace");
+    assert_eq!(notes_on_disk(&path), ["Grade B"]);
+    let size = MupdfEngine.open(&path).unwrap().page_size(0).unwrap();
+    assert_eq!((size.width, size.height), (792.0, 612.0));
+
+    // Replacement during the save gate stops Share and leaves replacement untouched.
+    let (_dir, path) = form_in_folder();
+    let (mut driver, id) = Driver::new().with_file(&path);
+    driver.send(Message::WindowFocused(id));
+    let _ = prev::share_macos::take_settled();
+    driver.edit(id, note("Unsaved grade"));
+    let bytes = form_pdf();
+    replace_on_disk(&path, &bytes);
+    driver.send(Message::External(External::SaveForShare));
+    assert!(driver.run_until(LIMIT, |d| d.prev.share_wait.is_none()));
+    assert_eq!(prev::share_macos::take_settled(), Some(false));
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+
+    // After a whole export, Share stays latched off.
+    let (dir, path) = form_in_folder();
+    let (mut driver, id) = Driver::timed(25).with_file(&path);
+    driver.send(Message::WindowFocused(id));
+    driver.export(id, &[], &dir.path().join("copy.pdf"));
+    driver.edit(id, note("Grade B"));
+    driver.send(Message::External(External::SaveForShare));
+    driver.run_for(Duration::from_millis(250));
+    let status = driver.pdf(id).unwrap().share_status();
+    assert!(status.stale && !status.permits(true) && !status.waits_for_save(true));
+}
+
+#[test]
+fn image_share_writes_pending_edit_and_leaves_subsequent_autosave_delay_intact() {
+    for edit_before_share in [true, false] {
+        let (_dir, path) = png_in_folder(40, 20);
+        let (mut driver, id) = Driver::timed(350).with_file(&path);
+        driver.send(Message::WindowFocused(id));
+        if edit_before_share {
+            driver.edit_image(driver.prev.doc(id), image_window::Edit::RotateRight);
+            assert!(!driver.images(id).unwrap().share_status().permits(true));
+        }
+        driver.send(Message::External(External::SaveForShare));
+        assert!(driver.run_until(LIMIT, |d| d.prev.share_wait.is_none()));
+        assert!(driver.images(id).unwrap().share_status().permits(true));
+        let expected_after_share = if edit_before_share {
+            (20, 40)
+        } else {
+            (40, 20)
+        };
+        let expected_after_wait = if edit_before_share {
+            (40, 20)
+        } else {
+            (20, 40)
+        };
+        assert_eq!(image_size(&path), expected_after_share);
+        driver.edit_image(driver.prev.doc(id), image_window::Edit::RotateRight);
+        driver.run_for(Duration::from_millis(100));
+        assert_eq!(image_size(&path), expected_after_share);
+        driver.run_for(Duration::from_millis(600));
+        assert_eq!(image_size(&path), expected_after_wait);
+    }
+}
+
+fn edits_held(driver: &Driver, id: window::Id) -> bool {
+    let status = driver.pdf(id).unwrap().share_status();
+    status.edited > status.saved
+}
+
+#[test]
+fn moving_past_the_window_edge_prepares_the_thumbnail_drag() {
+    use iced::Point;
+
+    let (_dir, path) = round2::student_in_folder("Grade");
+    let (mut driver, id) = Driver::new().with_file(&path);
+    let doc = driver.prev.doc(id);
+    for msg in [
+        Message::Resized(id, Size::new(800., 600.)),
+        Message::Pdf(
+            doc,
+            pdf_window::Message::ThumbnailsViewportMoved(Point::new(50., 80.)),
+        ),
+        Message::Pdf(
+            doc,
+            pdf_window::Message::ThumbnailsMoved(Point::new(50., 80.)),
+        ),
+        Message::Pdf(doc, pdf_window::Message::ThumbnailPressed(0)),
+        Message::Pdf(
+            doc,
+            pdf_window::Message::ThumbnailsViewportMoved(Point::new(30., 80.)),
+        ),
+        Message::Pdf(
+            doc,
+            pdf_window::Message::ThumbnailsMoved(Point::new(30., 80.)),
+        ),
+        Message::PointerMoved(id, Point::new(30., 80.)),
+    ] {
+        let _ = driver.prev.update(msg);
+    }
+    assert!(driver.pdf(id).unwrap().wants_release());
+    let outside = driver
+        .prev
+        .update(Message::PointerMoved(id, Point::new(-1., 80.)));
+    assert!(!driver.pdf(id).unwrap().wants_release());
+    let actions = iced::futures::executor::block_on(
+        iced_runtime::task::into_stream(outside)
+            .unwrap()
+            .collect::<Vec<_>>(),
+    );
+    let result = actions.into_iter().find_map(|action| match action {
+        Run::Output(Message::Pdf(window, pdf_window::Message::PagesDragReady(pages, result))) => {
+            assert_eq!((window, pages), (doc, vec![0]));
+            Some(result)
+        }
+        _ => None,
+    });
+    result
+        .expect("outside the window prepares a PDF")
+        .expect("exported drag file");
+    prev::drag::clean_up();
+}
+
+#[path = "save_round2_tests.rs"]
+mod round2;
+
+fn pdfs_in_one_window(driver: &mut Driver, first: &Path, second: &Path) -> window::Id {
+    let window = driver.open(first);
+    let other = driver.open(second);
+    let mut other = driver.prev.windows.remove(&other).unwrap();
+    driver
+        .prev
+        .windows
+        .get_mut(&window)
+        .unwrap()
+        .tabs
+        .append(&mut other.tabs);
+    window
+}
+
+#[test]
+fn window_closed_and_begin_quit_both_flush_every_pdf_tab() {
+    for use_begin_quit in [false, true] {
+        let (_first, a) = form_in_folder();
+        let (_second, b) = form_in_folder();
+        let mut driver = Driver::new();
+        let window = pdfs_in_one_window(&mut driver, &a, &b);
+        let docs = driver.prev.all_docs();
+        for (doc, grade) in docs.iter().copied().zip(["Grade A", "Grade B"]) {
+            driver.send_edit(doc, EditMessage::Agent(Box::new(note(grade))));
+        }
+        if use_begin_quit {
+            let task = driver.prev.begin_quit();
+            assert_eq!(
+                driver.prev.closing.keys().copied().collect::<Vec<_>>(),
+                docs
+            );
+            assert!(!driver.exited);
+            driver.add(task);
+            assert!(driver.run_until(Duration::from_secs(5), |d| d.exited));
+            assert!(driver.closed.is_empty());
+            assert_eq!(driver.prev.windows[&window].tabs.len(), 2);
+        } else {
+            driver.send(Message::WindowClosed(window));
+            assert!(driver.prev.windows.is_empty());
+            assert_eq!(driver.prev.pending_saves, 2);
+            assert!(driver.run_until(Duration::from_secs(5), |d| d.exited));
+            assert_eq!(driver.prev.pending_saves, 0);
+        }
+        assert_eq!(notes_on_disk(&a), ["Grade A"]);
+        assert_eq!(notes_on_disk(&b), ["Grade B"]);
+    }
+}
+
+#[test]
+fn closing_a_photo_honors_the_confirmed_markup_discard() {
+    let (_dir, path) = png_in_folder(100, 100);
+    let original = std::fs::read(&path).unwrap();
+    let (mut driver, window) = Driver::new().with_file(&path);
+    let doc = driver.prev.doc(window);
+    driver.open_photo_markup(window, Some("Unsaved photo markup"), Duration::from_secs(5));
+    driver.send(Message::CloseRequested(window));
+    assert!(driver.prev.closing.is_empty());
+    driver.send_image(
+        doc,
+        image_window::Message::Close(image_window::CloseChoice::Discard),
+    );
+    assert!(driver.run_until(Duration::from_secs(5), |d| d.closed.contains(&window)));
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+}
+
+#[path = "tab_save_tests.rs"]
+mod tab_save_tests;
+
+mod duplicate_tabs;
+
+mod cove_07_markup;
+
+mod cove_markup_defaults;
+
+#[test]
+fn moved_note_survives_replacement_and_old_window_close() {
+    let (dir, original) = form_in_folder();
+    let sibling = original.with_file_name("Other student.pdf");
+    let sibling_bytes = form_pdf();
+    std::fs::write(&sibling, &sibling_bytes).unwrap();
+    let (mut driver, old) = Driver::new().with_file(&sibling);
+    driver.send(Message::WindowFocused(old));
+    driver.send(Message::External(External::OpenPaths(vec![
+        original.clone(),
+    ])));
+    let limit = Duration::from_secs(15);
+    assert!(driver.run_until(limit, |d| {
+        d.prev.open_batches.is_empty()
+            && d.prev.active(old) == d.prev.tab_showing(&original)
+            && d.pdf(old).and_then(PdfWindow::viewer).is_some()
+    }));
+    let doc = driver.prev.doc(old);
+    let replacement = [form_pdf(), b"\n% External revision\n".to_vec()].concat();
+    replace_on_disk(&original, &replacement);
+    driver.edit(old, note("B+ with partial credit"));
+    driver.send(Message::Strip(
+        old,
+        tabs::StripMessage::DragOut {
+            doc,
+            from: iced::Point::new(340., 70.),
+            to: iced::Point::new(340., 4000.),
+        },
+    ));
+    let (moved, _) = driver.prev.locate(doc).unwrap();
+    assert_ne!(moved, old);
+    driver.close_and_wait(old, limit);
+    driver.quit(moved);
+    assert!(driver.run_until(limit, |d| {
+        d.exited || d.prev.save_state(doc) == SaveState::Failed
+    }));
+    assert!(!driver.exited);
+    assert_eq!(driver.prev.active(moved), Some(doc));
+    assert_eq!(std::fs::read(&original).unwrap(), replacement);
+
+    driver.send(Message::CloseRequested(moved));
+    driver.unsaved_choice(doc, pdf_window::UnsavedChoice::Export);
+    let recovered = dir.path().join("Recovered grade.pdf");
+    driver.send_pdf(
+        doc,
+        pdf_window::Message::Export(pdf_window::ExportMessage::Target(Ok(Some(
+            recovered.clone(),
+        )))),
+    );
+    assert!(driver.run_until(limit, |_| recovered.is_file()));
+    assert_eq!(notes_on_disk(&recovered), ["B+ with partial credit"]);
+    assert_eq!(std::fs::read(&sibling).unwrap(), sibling_bytes);
+    assert_eq!(std::fs::read(&original).unwrap(), replacement);
+}
+
+#[test]
+fn walkthrough_photo_sharpen_undo_close_preserves_original_png() {
+    use sha2::{Digest, Sha256};
+    let (_dir, path) = png_in_folder(40, 20);
+    ::image::RgbImage::from_fn(40, 20, |x, _| {
+        ::image::Rgb([if x < 20 { 50 } else { 170 }, 90, 30])
+    })
+    .save(&path)
+    .unwrap();
+    let original = Sha256::digest(std::fs::read(&path).unwrap());
+    let (mut driver, id) = Driver::new().with_file(&path);
+    let doc = driver.prev.doc(id);
+    assert!(!driver.images(id).unwrap().can_undo_current());
+    driver.edit_image(doc, image_window::Edit::Sharpen);
+    assert!(driver.images(id).unwrap().can_undo_current());
+    assert_ne!(driver.prev.save_state(doc), SaveState::Saved);
+    driver.edit_image(doc, image_window::Edit::Undo);
+    assert!(driver.images(id).unwrap().can_redo_current());
+    let state = driver.prev.save_state(doc);
+    driver.close_and_wait(id, LIMIT);
+    assert_eq!(Sha256::digest(std::fs::read(&path).unwrap()), original);
+    assert_eq!(state, SaveState::Saved);
+}
+
+#[test]
+fn markdown_failed_save_allows_undo_close_or_explicit_discard_at_quit() {
+    use iced::widget::text_editor;
+    use markdown::{LeaveChoice, Message as M, edit::SaveOutcome};
+    for discard in [false, true] {
+        let dir = crate::app::test_folder();
+        let path = dir.path().join("notes.md");
+        std::fs::write(&path, "before").unwrap();
+        let mut d = Driver::new();
+        let (window, id) = d.open_markdown(&path, Duration::from_secs(5));
+        d.send(Message::Markdown(id, M::ToggleEdit));
+        d.send_markdown(
+            id,
+            M::EditAction(text_editor::Action::Edit(text_editor::Edit::Insert('!'))),
+        );
+        d.send_markdown(id, M::SaveFinished(SaveOutcome::Failed("locked".into())));
+        assert_eq!(d.prev.save_state(id), SaveState::Failed);
+        d.prev.ask_unsaved(id);
+        assert!(d.prev.markdown_mut(id).unwrap().edit_sheet_id().is_some());
+        d.send(Message::Markdown(id, M::LeaveDecision(LeaveChoice::Cancel)));
+        if discard {
+            prev_store::atomic::write(&path, b"replacement").unwrap();
+            d.send(Message::Markdown(id, M::FileChanged));
+            d.quit(window);
+            d.send_markdown(id, M::LeaveDecision(LeaveChoice::DontSave));
+            assert!(d.run_until(Duration::from_secs(5), |d| d.exited));
+            assert_eq!(std::fs::read(path).unwrap(), b"replacement");
+        } else {
+            let _ = d.prev.markdown_mut(id).unwrap().shortcut(Action::Undo);
+            assert_eq!(d.prev.save_state(id), SaveState::Saved);
+            d.close_and_wait(window, Duration::from_secs(5));
+            assert_eq!(std::fs::read(path).unwrap(), b"before");
+        }
+    }
+}
+
+#[test]
+fn combine_dropped_pdfs_are_private_unique_and_cleaned_up_with_the_dialog() {
+    use super::combine_ui::{CombineDialog, CombineMessage};
+    use std::os::unix::fs::PermissionsExt;
+    let mut d = Driver::new();
+    d.prev.combine_dialog = Some(CombineDialog::default());
+    let bytes = form_pdf();
+    for _ in 0..2 {
+        d.send(Message::Combine(CombineMessage::AddPdfBytes(
+            0,
+            bytes.clone(),
+        )));
+    }
+    let dialog = d.prev.combine_dialog.as_ref().unwrap();
+    let paths: Vec<_> = dialog.temp_files.iter().map(|f| f.to_path_buf()).collect();
+    assert_eq!(paths.len(), 2);
+    assert_ne!(paths[0], paths[1]);
+    for path in &paths {
+        assert_eq!(
+            std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+    }
+    d.send(Message::Combine(CombineMessage::Close));
+    assert!(paths.iter().all(|path| !path.exists()));
+}
+
+mod lifecycle_stress;
+
+#[test]
+fn pdfkit_renders_saved_ink_and_rectangle_in_color() {
+    use prev_pdf::annotation::Rgb;
+    use prev_pdf::geometry::Point;
+
+    let untouched = prev_test_kit::place::numbered_packet_bytes(&[(612, 792); 2]);
+    let (dir, path) = prev_test_kit::file_in_folder("Grade.pdf", &untouched);
+    let (_other_dir, other) = prev_test_kit::file_in_folder("Grade.pdf", &untouched);
+    let (mut driver, neighbor) = Driver::new().with_file(&other);
+    let id = driver.open(&path);
+    let mut ink = Annotation::new(
+        new_id(),
+        Kind::Ink(vec![vec![Point::new(270., 360.), Point::new(350., 400.)]]),
+        Rect::new(270., 360., 350., 400.),
+    );
+    ink.style.color = Some(Rgb::new(0., 122. / 255., 1.));
+    ink.style.line_width = 4.;
+    let mut square = Annotation::new(new_id(), Kind::Square, Rect::new(390., 210., 550., 300.));
+    square.style.color = Some(Rgb::new(0.93, 0.16, 0.14));
+    square.style.line_width = 2.;
+    for annotation in [ink, square] {
+        driver.edit(
+            id,
+            AgentEdit::Add {
+                page: 0,
+                annotation,
+            },
+        );
+    }
+    let copy = dir.path().join("export.pdf");
+    driver.export(id, &[], &copy);
+    assert!(driver.run_until(LIMIT, |_| copy.is_file()));
+    driver.close_and_wait(id, LIMIT);
+    assert!(driver.pdf(neighbor).is_some());
+    assert_eq!(std::fs::read(&other).unwrap(), untouched);
+    assert!(notes_on_disk(&other).is_empty());
+
+    // PDFKit reports the correct colors even when the drawing is blank or black.
+    for file in [&path, &copy] {
+        let png = file.with_extension("png");
+        assert!(
+            std::process::Command::new("swift")
+                .arg("../../tools/pdfkit-render.swift")
+                .arg(file)
+                .arg("1")
+                .arg(&png)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let page = ::image::open(png).unwrap().into_rgb8();
+        let blue = page.get_pixel(620, 760).0;
+        let red = page.get_pixel(780, 500).0;
+        assert!(
+            blue[0] < 30
+                && (100..=150).contains(&blue[1])
+                && blue[2] > 230
+                && red[0] > 200
+                && red[1] < 80
+                && red[2] < 80,
+            "{file:?} PDFKit pen {blue:?}, rectangle {red:?}"
+        );
+    }
+}

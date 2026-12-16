@@ -1,6 +1,11 @@
 #include "internal.h"
 
 /* Buffer */
+fz_buffer *mupdf_new_buffer(fz_context *ctx, size_t capacity, mupdf_error_t **errptr)
+{
+    TRY_CATCH(fz_buffer*, NULL, fz_new_buffer(ctx, capacity));
+}
+
 size_t mupdf_buffer_read_bytes(fz_context *ctx, fz_buffer *buf, size_t at, unsigned char *output, size_t buf_len, mupdf_error_t **errptr)
 {
     size_t remaining_input = 0;

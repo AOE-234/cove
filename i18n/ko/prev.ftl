@@ -49,7 +49,6 @@ settings-default-app-no-bundle = prev를 기본으로 설정하려면 prev.app�
 settings-default-app-failed = prev를 기본으로 설정할 수 없습니다: { $error }
 settings-storage = 저장 위치
 settings-version = prev { $version } ({ $build })
-settings-version-development = prev { $version } (개발 빌드, { $build })
 
 ## Markup toolbar
 
@@ -118,7 +117,6 @@ markup-kind-stamp = 스탬프
 markup-kind-redaction = 가림 표시
 markup-kind-shape = 모양
 # Tooltips on a note being edited.
-markup-note-delete = 메모 삭제
 markup-note-done = 완료
 markup-note-placeholder = 메모 입력
 markup-notes-empty = 하이라이트 또는 메모 없음
@@ -246,7 +244,6 @@ pdf-settings = 설정
 
 # Search field.
 pdf-search = 검색
-pdf-search-not-found = 찾을 수 없음
 pdf-searching = 검색 중…
 # The match shown, of all matches found.
 pdf-search-match = { $current }/{ $total }
@@ -312,9 +309,6 @@ pages-copied = { $count ->
 pages-copy-failed = 페이지를 복사할 수 없습니다: { $error }
 # Shown after an error prefix when reading files was interrupted.
 pages-reading-stopped = 읽기가 중단됨
-# Shown after a file name when an image dropped among the pages could
-# not be read.
-pages-image-unreadable = prev에서 읽을 수 있는 이미지가 아님
 pages-read-failed = 파일을 읽을 수 없습니다: { $error }
 pages-at-least-one = 문서에는 페이지가 한 개 이상 있어야 합니다.
 pages-crop-needs-area = 먼저 사각형 선택 도구로 영역을 선택하세요.
@@ -376,9 +370,6 @@ pages-export-stopped = 내보내기가 중단됨
 
 # Under the app name in a window with no file open.
 app-start-open = 열기…
-app-changed-while-opening = 이 파일은 여는 동안 바뀌었으므로 미리보기에 보이던 파일이 아닐 수 있습니다.
-# A window title in a development build; $title is the usual title.
-app-title-dev = { $title } (개발)
 # $kind is one of the app-kind- names below.
 app-viewer-missing = { $kind }: 이 뷰어는 아직 만들어지지 않았습니다.
 app-cannot-open = prev에서 이 종류의 파일을 열 수 없습니다.
@@ -492,7 +483,6 @@ settings-input-language-note = 빈 텍스트 필드에서 입력이 시작되는
 settings-appearance-system = 시스템
 settings-appearance-light = 라이트
 settings-appearance-dark = 다크
-settings-system-accent = 시스템 강조 색상 사용
 # $theme is the Omarchy theme's name.
 settings-omarchy-note = “{ $theme }”의 강조 색상으로 색상을 만듭니다.
 settings-system-accent-note = 시스템 강조 색상으로 색상을 만듭니다.
@@ -504,7 +494,7 @@ settings-animations = 애니메이션
 settings-animations-note = 미끄러지는 막대, 패널, 페이지와 부드럽게 나타나고 사라지는 메뉴와 대화상자.
 settings-animations-reduced = 시스템에서 동작 줄이기를 요청하는 동안에는 꺼집니다.
 settings-recent-previews = 최근 파일 미리보기 표시
-settings-recent-previews-note = 시작 창에 최근 PDF나 이미지마다 작은 그림을 보여 줍니다. 별도의 제한된 도우미가 만듭니다. 끄면 행에 종류별 타일만 표시되고 최근 파일을 읽지 않습니다.
+settings-recent-previews-note = 시작 창에 최근 PDF나 이미지마다 작은 그림을 보여 줍니다. 끄면 행에 종류별 타일만 표시되고 최근 파일을 읽지 않습니다.
 settings-tone-light-only = Used in light mode.
 settings-corner-radius = 모서리 반경
 settings-corner-radius-note = 대화상자와 떠 있는 도구 막대에 적용됩니다.
@@ -608,29 +598,12 @@ image-save-as-is = 그대로 저장
 image-dimensions = { $width } × { $height }
 image-frame-position = 프레임 { $current }/{ $total }
 image-position = { $current }/{ $total }
-image-edited = 편집됨
 # Toolbar tooltips.
-image-sidebar = 사이드바
-image-zoom-out = 축소
-image-zoom-in = 확대
-image-zoom = { $percent }%
 image-fit = 창에 맞추기
-image-actual-size = 실제 크기
 image-undo = 실행 취소
 image-redo = 다시 실행
-image-rotate-left = 왼쪽으로 회전
-image-rotate-right = 오른쪽으로 회전
-image-flip-horizontal = 수평으로 뒤집기
-image-flip-vertical = 수직으로 뒤집기
-image-select = 사각형 선택
-image-crop = 선택 영역으로 자르기
-image-adjust-size-tool = 크기 조절
-image-adjust-color-tool = 색상 조절
 # Tooltip and panel title.
 image-inspector = 속성
-image-markup = 마크업
-image-export = 내보내기
-image-settings = 설정
 # Panel titles.
 image-adjust-color = 색상 조절
 image-adjust-size = 크기 조절
@@ -692,20 +665,11 @@ markdown-draw-failed = 문서를 그릴 수 없습니다
 # Under the export's size choices.
 markdown-export-size = 문서 전체, { $width } × { $height }픽셀
 # Search results.
-markdown-not-found = 찾을 수 없음
 markdown-match = { $current }/{ $total }
 # Placeholder of the search field.
 markdown-search = 검색
-# Toolbar tooltips.
-markdown-smaller-text = 텍스트 작게
-markdown-larger-text = 텍스트 크게
-markdown-zoom = { $percent }%
-markdown-actual-size = 실제 크기
-markdown-limit-width = 텍스트 너비 제한
 # Tooltip and panel title.
 markdown-inspector = 속성
-markdown-export = 내보내기
-markdown-settings = 설정
 # Inspector headings and labels.
 markdown-file = 파일
 markdown-document = 문서
@@ -816,7 +780,6 @@ menu-show-all = 모두 보기
 menu-quit = prev 종료
 menu-file = 파일
 menu-open = 열기…
-menu-open-recent = 최근 사용 열기
 menu-clear-recent = 메뉴 지우기
 menu-close = 윈도우 닫기
 menu-export = 내보내기…
@@ -864,17 +827,16 @@ menu-bring-all-to-front = 모두 앞으로 가져오기
 
 ## Outside control
 
-settings-outside-control = 외부 제어
 # Settings tabs; Appearance and Storage use settings-appearance and
 # settings-storage.
 settings-tab-general = 일반
 settings-tab-agents = 에이전트
 settings-allow-outside-control = 외부 제어 허용
-settings-allow-outside-control-note = Claude Code 같은 AI 에이전트가 prev --mcp를 통해 prev에서 파일을 읽고 변경할 수 있습니다. 새 에이전트마다 prev가 먼저 묻습니다.
-# $agents is a list of agent names, such as claude-code.
+settings-allow-outside-control-note = AI 에이전트가 prev --mcp를 통해 prev에서 파일을 읽고 변경할 수 있습니다. 새 에이전트마다 prev가 먼저 묻습니다.
+# $agents is a list of agent names.
 settings-allowed-agents = 허용됨: { $agents }
 settings-forget-agents = 지우기
-# $agent is the agent's name, such as Claude Code.
+# $agent is the agent's name.
 agent-prompt-title = { $agent }이(가) prev를 제어하도록 허용하시겠습니까?
 agent-prompt-body = { $agent }이(가) 열려 있는 파일을 읽고 변경하기 위해 prev의 외부 제어를 사용하려고 합니다. 외부 제어는 설정에서 끌 수 있습니다.
 agent-prompt-allow = 허용
@@ -888,8 +850,7 @@ settings-ask-signing = 파일에 서명
 settings-ask-redacting = 가림 표시 적용
 settings-ask-exporting = 파일 내보내기
 settings-ask-printing = 파일 인쇄
-# The prompt before an agent's tool runs; $agent is the agent's name,
-# such as Claude Code.
+# The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = { $agent }이(가) 이 파일을 읽도록 허용하시겠습니까?
 agent-ask-view = { $agent }이(가) 보기를 변경하도록 허용하시겠습니까?
 agent-ask-markup = { $agent }이(가) 이 파일에 마크업하도록 허용하시겠습니까?
@@ -912,7 +873,7 @@ settings-assistant-remove = 제거
 settings-assistant-add = 모델 추가
 # The menu entry for a server that speaks OpenAI's API.
 settings-assistant-compatible = OpenAI 호환 서버
-# $example is a model name, such as claude-sonnet-5-5.
+# $example is a model name.
 settings-assistant-model = 모델(예: { $example })
 settings-assistant-key = API 키
 # $example is an address, such as http://localhost:11434.
@@ -968,7 +929,7 @@ assistant-shortened = 대화가 { $model }이(가) 한 번에 읽기에는 너�
 assistant-no-model = 먼저 설정에서 모델을 추가하세요.
 assistant-add-model = 어시스턴트에는 모델이 필요합니다. API 키가 있는 클라우드 모델이나 로컬 모델을 추가하세요.
 assistant-open-settings = 모델 추가
-# $model is the model's name, such as claude-sonnet-5.
+# $model is the model's name.
 assistant-switched = 이제 { $model }과(와) 대화합니다.
 assistant-add-another = 모델 추가…
 # A heading in the model menu for models on this computer; $provider is
@@ -978,7 +939,7 @@ assistant-group-local = 이 컴퓨터의 { $provider }
 # as 192.168.4.61.
 assistant-group-remote = { $host }의 { $provider }
 # Why the assistant's model did not answer. $model is the model's name,
-# such as qwen3.8; $provider is who serves it, such as Anthropic or Ollama.
+# such as local-model; $provider is who serves it, such as Anthropic or Ollama.
 assistant-problem-context = 대화가 { $model }이(가) 한 번에 읽을 수 있는 양을 넘었습니다. 새 채팅을 시작하거나 더 많이 읽을 수 있는 모델을 선택하세요.
 assistant-problem-key = { $provider }에서 API 키를 거부했습니다. 설정에서 키를 확인하세요.
 assistant-problem-rate = { $provider }에서 요청 속도를 낮춰 달라고 합니다. 잠시 후 다시 시도하세요.
@@ -1019,13 +980,9 @@ app-start-menu-reveal = Show in Finder
 app-start-menu-remove = Remove from Recents
 app-start-no-match = No recent files match “{ $query }”
 app-start-clear-filter = Clear Search
-app-start-modified = Modified { $date }
 app-start-welcome = Welcome to Cove
 app-start-subtitle = Read and mark up PDFs, photos and Markdown.
-app-start-open-file = Open File…
 app-start-drop-here = Drop to open
 app-start-drop-kinds = PDFs, photos and Markdown
-app-start-key-open = Open
-app-start-key-settings = Settings
 app-start-cleared = No recent files
 app-start-yesterday = Yesterday

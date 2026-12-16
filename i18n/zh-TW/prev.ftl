@@ -40,7 +40,6 @@ settings-default-app-no-bundle = 請從 prev.app 開啟 prev，才能將其設�
 settings-default-app-failed = 無法將 prev 設為預設：{ $error }
 settings-storage = 儲存位置
 settings-version = prev { $version }（{ $build }）
-settings-version-development = prev { $version }（開發版，{ $build }）
 
 ## Markup toolbar
 
@@ -109,7 +108,6 @@ markup-kind-stamp = 圖章
 markup-kind-redaction = 塗黑
 markup-kind-shape = 形狀
 # Tooltips on a note being edited.
-markup-note-delete = 刪除附註
 markup-note-done = 完成
 markup-note-placeholder = 輸入附註
 markup-notes-empty = 沒有重點標示或附註
@@ -237,7 +235,6 @@ pdf-settings = 設定
 
 # Search field.
 pdf-search = 搜尋
-pdf-search-not-found = 找不到
 pdf-searching = 正在搜尋…
 # The match shown, of all matches found.
 pdf-search-match = { $current } / { $total }
@@ -299,9 +296,6 @@ pages-copied = 已複製 { $count } 個頁面。
 pages-copy-failed = 無法複製頁面：{ $error }
 # Shown after an error prefix when reading files was interrupted.
 pages-reading-stopped = 讀取已中斷
-# Shown after a file name when an image dropped among the pages could
-# not be read.
-pages-image-unreadable = 不是 prev 可讀取的影像
 pages-read-failed = 無法讀取檔案：{ $error }
 pages-at-least-one = 文件至少需要一個頁面。
 pages-crop-needs-area = 請先使用矩形選取工具選取一個區域。
@@ -357,9 +351,6 @@ pages-export-stopped = 輸出已中斷
 
 # Under the app name in a window with no file open.
 app-start-open = 開啟…
-app-changed-while-opening = 此檔案在開啟過程中有所變更，因此可能不是其預覽所顯示的檔案。
-# A window title in a development build; $title is the usual title.
-app-title-dev = { $title }（開發版）
 # $kind is one of the app-kind- names below.
 app-viewer-missing = { $kind }：此檢視器尚未完成。
 app-cannot-open = prev 無法開啟此類檔案。
@@ -473,7 +464,6 @@ settings-input-language-note = 決定空白文字欄位從哪一側開始。你�
 settings-appearance-system = 系統
 settings-appearance-light = 淺色
 settings-appearance-dark = 深色
-settings-system-accent = 使用系統強調色
 # $theme is the Omarchy theme's name.
 settings-omarchy-note = 顏色是根據「{ $theme }」的強調色產生。
 settings-system-accent-note = 顏色是根據系統的強調色產生。
@@ -485,7 +475,7 @@ settings-animations = 動畫
 settings-animations-note = 滑動的列、面板和頁面，以及柔和淡入淡出的選單和對話框。
 settings-animations-reduced = 系統要求減少動態效果時會關閉。
 settings-recent-previews = 顯示最近檔案的預覽
-settings-recent-previews-note = 在開始視窗中為每個最近的 PDF 或影像顯示一張小圖，由獨立的受限輔助程序製作。關閉時，各列只顯示其類型的圖塊，不讀取任何最近檔案。
+settings-recent-previews-note = 在開始視窗中為每個最近的 PDF 或影像顯示一張小圖。關閉時，各列只顯示其類型的圖塊，不讀取任何最近檔案。
 settings-tone-light-only = Used in light mode.
 settings-corner-radius = 圓角半徑
 settings-corner-radius-note = 用於對話框和浮動工具列。
@@ -589,29 +579,12 @@ image-save-as-is = 照原樣儲存
 image-dimensions = { $width } × { $height }
 image-frame-position = 影格 { $current } / { $total }
 image-position = { $current } / { $total }
-image-edited = 已編輯
 # Toolbar tooltips.
-image-sidebar = 側邊欄
-image-zoom-out = 縮小
-image-zoom-in = 放大
-image-zoom = { $percent }%
 image-fit = 符合視窗
-image-actual-size = 實際大小
 image-undo = 還原
 image-redo = 重做
-image-rotate-left = 向左旋轉
-image-rotate-right = 向右旋轉
-image-flip-horizontal = 水平翻轉
-image-flip-vertical = 垂直翻轉
-image-select = 矩形選取
-image-crop = 裁切為選取範圍
-image-adjust-size-tool = 調整大小
-image-adjust-color-tool = 調整顏色
 # Tooltip and panel title.
 image-inspector = 檢閱器
-image-markup = 標示
-image-export = 輸出
-image-settings = 設定
 # Panel titles.
 image-adjust-color = 調整顏色
 image-adjust-size = 調整大小
@@ -671,20 +644,11 @@ markdown-draw-failed = 無法繪製文件
 # Under the export's size choices.
 markdown-export-size = 整份文件，{ $width } × { $height } 像素
 # Search results.
-markdown-not-found = 找不到
 markdown-match = { $current } / { $total }
 # Placeholder of the search field.
 markdown-search = 搜尋
-# Toolbar tooltips.
-markdown-smaller-text = 縮小文字
-markdown-larger-text = 放大文字
-markdown-zoom = { $percent }%
-markdown-actual-size = 實際大小
-markdown-limit-width = 限制文字寬度
 # Tooltip and panel title.
 markdown-inspector = 檢閱器
-markdown-export = 輸出
-markdown-settings = 設定
 # Inspector headings and labels.
 markdown-file = 檔案
 markdown-document = 文件
@@ -795,7 +759,6 @@ menu-show-all = 顯示全部
 menu-quit = 結束 prev
 menu-file = 檔案
 menu-open = 打開…
-menu-open-recent = 打開最近使用過的檔案
 menu-clear-recent = 清除選單
 menu-close = 關閉視窗
 menu-export = 輸出…
@@ -843,17 +806,16 @@ menu-bring-all-to-front = 將此程式所有視窗移至最前
 
 ## Outside control
 
-settings-outside-control = 外部控制
 # Settings tabs; Appearance and Storage use settings-appearance and
 # settings-storage.
 settings-tab-general = 一般
 settings-tab-agents = 代理程式
 settings-allow-outside-control = 允許外部控制
-settings-allow-outside-control-note = Claude Code 等 AI 代理程式可以透過 prev --mcp 讀取和變更你在 prev 中的檔案。每個新的代理程式接入前，prev 都會先詢問。
-# $agents is a list of agent names, such as claude-code.
+settings-allow-outside-control-note = AI 代理程式可以透過 prev --mcp 讀取和變更你在 prev 中的檔案。每個新的代理程式接入前，prev 都會先詢問。
+# $agents is a list of agent names.
 settings-allowed-agents = 已允許：{ $agents }
 settings-forget-agents = 忘記
-# $agent is the agent's name, such as Claude Code.
+# $agent is the agent's name.
 agent-prompt-title = 要允許 { $agent } 控制 prev 嗎？
 agent-prompt-body = { $agent } 要求使用 prev 的外部控制，以讀取和變更你開啟的檔案。你可以在「設定」中關閉外部控制。
 agent-prompt-allow = 允許
@@ -867,8 +829,7 @@ settings-ask-signing = 為檔案簽名
 settings-ask-redacting = 套用塗黑
 settings-ask-exporting = 輸出檔案
 settings-ask-printing = 列印檔案
-# The prompt before an agent's tool runs; $agent is the agent's name,
-# such as Claude Code.
+# The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = 要允許 { $agent } 讀取這個檔案嗎？
 agent-ask-view = 要允許 { $agent } 變更顯示方式嗎？
 agent-ask-markup = 要允許 { $agent } 為這個檔案加上標示嗎？
@@ -891,7 +852,7 @@ settings-assistant-remove = 移除
 settings-assistant-add = 加入模型
 # The menu entry for a server that speaks OpenAI's API.
 settings-assistant-compatible = 與 OpenAI 相容的伺服器
-# $example is a model name, such as claude-sonnet-5-5.
+# $example is a model name.
 settings-assistant-model = 模型，例如 { $example }
 settings-assistant-key = API 金鑰
 # $example is an address, such as http://localhost:11434.
@@ -947,7 +908,7 @@ assistant-shortened = 對話太長，{ $model } 無法一次讀完，因此省�
 assistant-no-model = 請先在「設定」中加入模型。
 assistant-add-model = 助理需要一個模型：附有 API 金鑰的雲端模型，或本機模型。
 assistant-open-settings = 加入模型
-# $model is the model's name, such as claude-sonnet-5.
+# $model is the model's name.
 assistant-switched = 現在使用 { $model } 對話。
 assistant-add-another = 加入模型…
 # A heading in the model menu for models on this computer; $provider is
@@ -957,7 +918,7 @@ assistant-group-local = 這部電腦上的 { $provider }
 # as 192.168.4.61.
 assistant-group-remote = { $host } 上的 { $provider }
 # Why the assistant's model did not answer. $model is the model's name,
-# such as qwen3.8; $provider is who serves it, such as Anthropic or Ollama.
+# such as local-model; $provider is who serves it, such as Anthropic or Ollama.
 assistant-problem-context = 對話內容已超出 { $model } 一次能讀取的範圍。請開始新對話，或選擇能讀取更多內容的模型。
 assistant-problem-key = { $provider } 拒絕了 API 金鑰。請在「設定」中檢查。
 assistant-problem-rate = { $provider } 要求降低請求頻率。請稍後再試。
@@ -998,13 +959,9 @@ app-start-menu-reveal = Show in Finder
 app-start-menu-remove = Remove from Recents
 app-start-no-match = No recent files match “{ $query }”
 app-start-clear-filter = Clear Search
-app-start-modified = Modified { $date }
 app-start-welcome = Welcome to Cove
 app-start-subtitle = Read and mark up PDFs, photos and Markdown.
-app-start-open-file = Open File…
 app-start-drop-here = Drop to open
 app-start-drop-kinds = PDFs, photos and Markdown
-app-start-key-open = Open
-app-start-key-settings = Settings
 app-start-cleared = No recent files
 app-start-yesterday = Yesterday

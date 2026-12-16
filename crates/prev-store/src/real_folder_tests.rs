@@ -1,4 +1,4 @@
-//! Problem 51, second round: when a test build refuses a store call aimed
+//! When a test build refuses a store call aimed
 //! at one of the person's real prev folders, the call must leave nothing
 //! behind there, not even a folder or a lock file made before the write
 //! that was refused.

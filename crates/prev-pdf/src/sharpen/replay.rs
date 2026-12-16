@@ -47,6 +47,7 @@ struct Inventory {
     auxiliary: usize,
     collect: bool,
     sources: Vec<Source>,
+    drawing: Option<super::diagram::Drawing>,
     clips: Vec<Rect>,
     image_clips: Vec<(usize, Image)>,
     clip_count: usize,
@@ -106,9 +107,49 @@ impl Inventory {
         let bounds = bounds.intersect(self.clips.last().unwrap_or(&Rect::INF));
         self.clips.push(bounds);
     }
+
+    fn path(&mut self, path: &Path, matrix: Matrix, alpha: f32, stroke: Option<f32>) {
+        if !self.annotations
+            && self.tiles == 0
+            && self.masks == 0
+            && alpha > 0.02
+            && let Some(drawing) = &mut self.drawing
+        {
+            drawing.path(
+                path,
+                matrix,
+                self.clips.last().copied().unwrap_or(Rect::INF),
+                stroke,
+            );
+        }
+    }
 }
 
 impl NativeDevice for Inventory {
+    fn fill_path(
+        &mut self,
+        path: &Path,
+        _: bool,
+        m: Matrix,
+        _: &Colorspace,
+        _: &[f32],
+        a: f32,
+        _: ColorParams,
+    ) {
+        self.path(path, m, a, None);
+    }
+    fn stroke_path(
+        &mut self,
+        path: &Path,
+        stroke: &StrokeState,
+        m: Matrix,
+        _: &Colorspace,
+        _: &[f32],
+        a: f32,
+        _: ColorParams,
+    ) {
+        self.path(path, m, a, Some(stroke.line_width()));
+    }
     fn begin_layer(&mut self, name: &str) {
         if name == ANNOTATIONS {
             self.annotations = true;
@@ -209,7 +250,46 @@ pub(super) fn images(list: &DisplayList) -> Result<Vec<ImageId>> {
     Ok(run(list, Inventory::default(), &Matrix::IDENTITY)?.images)
 }
 
+pub(crate) struct FigureIndex {
+    has_images: bool,
+    diagrams: Vec<crate::geometry::Rect>,
+}
+
+/// Gather paths on the same pass as the existing image search. For a
+/// vector-only page, subsequent clicks need no display-list traversal.
+pub(crate) fn figure_at(
+    list: &DisplayList,
+    bounds: Rect,
+    point: Point,
+    cache: &std::sync::OnceLock<FigureIndex>,
+    text: Option<&crate::text::TextLayout>,
+) -> Option<crate::engine::Figure> {
+    use crate::engine::Figure;
+    if cache.get().is_none_or(|i| i.has_images)
+        && let Some(id) = find_image(list, bounds, point, Some(cache), text)
+    {
+        return Some(Figure::Image(id));
+    }
+    cache
+        .get()?
+        .diagrams
+        .iter()
+        .find(|r| r.contains(point))
+        .copied()
+        .map(Figure::Diagram)
+}
+
 pub(crate) fn hit(list: &DisplayList, bounds: Rect, point: Point) -> Option<ImageId> {
+    find_image(list, bounds, point, None, None)
+}
+
+fn find_image(
+    list: &DisplayList,
+    bounds: Rect,
+    point: Point,
+    figures: Option<&std::sync::OnceLock<FigureIndex>>,
+    text: Option<&crate::text::TextLayout>,
+) -> Option<ImageId> {
     if !(0.0..bounds.width()).contains(&point.x) || !(0.0..bounds.height()).contains(&point.y) {
         return None;
     }
@@ -219,11 +299,20 @@ pub(crate) fn hit(list: &DisplayList, bounds: Rect, point: Point) -> Option<Imag
         list,
         Inventory {
             collect: true,
+            drawing: figures
+                .filter(|cache| cache.get().is_none())
+                .map(|_| Default::default()),
             ..Default::default()
         },
         &Matrix::IDENTITY,
     )
     .ok()?;
+    if let (Some(cache), Some(drawing)) = (figures, inventory.drawing) {
+        let _ = cache.set(FigureIndex {
+            has_images: !inventory.sources.is_empty(),
+            diagrams: drawing.regions(bounds, text),
+        });
+    }
     let mut gap = None;
     for source in inventory.sources.into_iter().rev() {
         let id = source.id;
@@ -277,7 +366,7 @@ pub(crate) fn enhanced(
     list: &DisplayList,
     bounds: Rect,
     edits: &[Enhancement],
-) -> Result<DisplayList> {
+) -> Result<(DisplayList, usize)> {
     // Locate the matching clip before recording. Replacing a neighbouring
     // stencil or another use of a shared mask changes unrelated artwork.
     let inventory = run(
@@ -289,6 +378,7 @@ pub(crate) fn enhanced(
         &Matrix::IDENTITY,
     )?;
     let mut replacements = Vec::with_capacity(edits.len());
+    let mut bytes = 0;
     for edit in edits {
         let index = edit.image.ordinal;
         let id = *inventory
@@ -306,6 +396,11 @@ pub(crate) fn enhanced(
             return Err(mismatch());
         }
         let image = detail::restore(image, id, edit.strength).map_err(engine)?;
+        // Image::from_samples copies packed RGB and optional 8-bit coverage.
+        bytes += image.width() as usize * image.height() as usize * 3;
+        if let Some(mask) = image.mask() {
+            bytes += mask.width() as usize * mask.height() as usize;
+        }
         replacements.push(Replacement {
             id,
             image,
@@ -314,7 +409,7 @@ pub(crate) fn enhanced(
     }
     let replay = Replay::new(Device::recording(bounds).map_err(engine)?, replacements);
     let device = run(list, replay, &Matrix::IDENTITY)?.finish()?;
-    device.finish_recording().map_err(engine)
+    Ok((device.finish_recording().map_err(engine)?, bytes))
 }
 
 struct Replacement {
@@ -340,6 +435,7 @@ struct Replay {
     /// When copying, preserve all graphics state, but paint only this draw
     /// (and the fill using its soft mask, when the draw defines a mask).
     isolate: Option<ImageId>,
+    contents_only: bool,
     selected_mask: bool,
     mask_clip_depth: Option<usize>,
     clip_depth: usize,
@@ -356,6 +452,7 @@ impl Replay {
             inventory: Inventory::default(),
             probe: None,
             isolate: None,
+            contents_only: false,
             selected_mask: false,
             mask_clip_depth: None,
             clip_depth: 0,
@@ -366,6 +463,9 @@ impl Replay {
         }
     }
     fn paints(&self) -> bool {
+        if self.contents_only && self.inventory.annotations {
+            return false;
+        }
         self.isolate.is_none() || self.inventory.masks > 0 || self.mask_clip_depth.is_some()
     }
 
@@ -680,6 +780,50 @@ impl NativeDevice for Replay {
     fn end_metatext(&mut self) {
         self.check(self.target.end_metatext());
     }
+}
+
+/// Render the original page ink on white paper, without annotations,
+/// form fields, viewer tints or a full-page intermediate bitmap.
+pub(crate) fn diagram_pixels(
+    list: &DisplayList,
+    page: Rect,
+    area: crate::geometry::Rect,
+) -> Result<crate::engine::Bitmap> {
+    let (w, h) = (area.width(), area.height());
+    if !(area.x0 >= 0.
+        && area.y0 >= 0.
+        && area.x1 <= page.width()
+        && area.y1 <= page.height()
+        && w > 0.
+        && h > 0.
+        && w.is_finite()
+        && h.is_finite())
+    {
+        return Err(mismatch());
+    }
+    let scale = (4096. / w.max(h)).min(3.);
+    let width = (w * scale).ceil() as u32;
+    let height = (h * scale).ceil() as u32;
+    let transform = Matrix::new(
+        scale,
+        0.,
+        0.,
+        scale,
+        -(page.x0 + area.x0) * scale,
+        -(page.y0 + area.y0) * scale,
+    );
+    let mut dst = Pixmap::new_with_w_h(
+        &Colorspace::device_rgb(),
+        width as i32,
+        height as i32,
+        false,
+    )
+    .map_err(engine)?;
+    dst.clear_with(255).map_err(engine)?;
+    let mut replay = Replay::new(Device::from_pixmap(&dst).map_err(engine)?, Vec::new());
+    replay.contents_only = true;
+    drop(run(list, replay, &transform)?.finish()?);
+    Ok(crate::mupdf_engine::rgb_to_rgba(&dst, width, height))
 }
 
 /// Replay only the selected draw, retaining its true clipping paths,

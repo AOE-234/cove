@@ -1,0 +1,944 @@
+//! One PDF document window: opening and unlocking, the toolbar, sidebar,
+//! slideshow and printing around the page canvas.
+
+mod context;
+mod lifecycle;
+mod rename;
+mod saving;
+mod shortcuts;
+mod sidebar;
+mod split_view;
+mod state;
+mod update_commands;
+mod update_viewer;
+mod view;
+
+use context::note_copy_text;
+#[cfg(test)]
+use saving::save_failed_notice;
+use sidebar::thumbnail_height;
+use update_commands::unfocus_widget;
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+
+use crate::ui::dir::column;
+use crate::{column, row};
+use iced::keyboard::{Key, Modifiers, key::Named};
+use iced::widget::scrollable::{Direction, Scrollbar, Viewport};
+use iced::widget::{
+    Id, container, image, mouse_area, operation, scrollable, space, text, text_input,
+};
+use iced::{Center, Color, Element, Fill, Length, Task};
+use prev_pdf::engine::{Engine, LinkTarget, OutlineItem};
+use prev_pdf::mupdf_engine::MupdfEngine;
+use prev_pdf::worker::{DocumentHandle, DocumentInfo, FileStamp, Opened, RenderPool, flatten};
+use prev_store::atomic::{self, FileIdentity};
+use prev_store::bookmarks::{self, Bookmark, BookmarkStore};
+
+use super::bench::{self, Bench, Step};
+use super::canvas::PageCanvas;
+use super::layout::{Area, Fit, Placement, ViewMode};
+use super::viewer::editing::EditMessage;
+use super::viewer::{PdfMessage, PdfViewer, Request, Zoom};
+
+mod bookmarks_ui;
+mod contents;
+mod context_menu;
+mod linked;
+mod paired;
+pub use paired::{Comparison, PaneAction};
+mod drag_ui;
+pub use drag_ui::{
+    CardLook, DropTarget, Fade, JOIN_HINT, JOIN_LINE, JOIN_LINES, JOIN_TITLE, JOIN_TITLES,
+    NEW_WINDOW_HINT, NEW_WINDOW_LINE, NEW_WINDOW_TITLE, PAGES_REVEAL_WIDTH, WindowCards,
+    drop_card_bounds, join_card, join_card_bounds, join_overlay, new_window_overlay,
+};
+mod laser_ui;
+pub use crate::ui::reading::laser;
+use crate::ui::reading::reading_scroll;
+pub(super) mod markup_ui;
+pub use markup_ui::arranging::Change as MarkupArrange;
+pub use markup_ui::{ColorPalette, ColorPrefs, IMAGE_MARKUP_BAR_HEIGHT};
+pub mod ask;
+#[cfg(test)]
+mod highlight_replay_tests;
+mod note_folders_ui;
+mod page_editor;
+mod pages_ui;
+#[cfg(test)]
+mod place_tests;
+mod reading_bar;
+mod results;
+mod sharpen;
+pub use markup_ui::favorites::FavoriteEvent;
+pub use reading_bar::arranging::ToolbarSettings;
+mod siblings;
+mod sidebar_cards;
+mod sidebar_clear;
+pub use siblings::TabChanges;
+mod thumbnail_ghost;
+use reading_bar::customize::Customizing;
+pub use reading_bar::customize::{
+    Customize, FullLayout as FullScreenBarLayout, Layout as ReadingBarLayout,
+};
+#[cfg(test)]
+mod save_tests;
+mod tips;
+use crate::bg::spawn;
+use crate::i18n::Describe;
+use crate::portal;
+use crate::shortcuts::Action;
+use crate::ui::button::Kind;
+use crate::ui::component::{self, Backdrop};
+pub use crate::ui::reading::actions::PageAction;
+use crate::ui::resize::{self, Drag, Width};
+use crate::ui::{self, Icon, Type, icon, style};
+pub use markup_ui::{LoadedSignature, Menu, SignatureTab};
+pub use pages_ui::ExportMessage;
+
+const SIDEBAR_WIDTH: Width = Width::new(232.0, 216.0, 480.0);
+/// The hairline between the sidebar and the page.
+const SIDEBAR_DIVIDER: f32 = 1.0;
+/// Space each side of the thumbnail list.
+const THUMBNAIL_MARGIN: f32 = 16.0;
+/// Sidebar width not taken by a thumbnail: the divider, the list's margins
+/// and the selection ring's frame. The scroll bar floats over the list and
+/// takes none. Any less, and each thumbnail is squeezed narrower than the
+/// height it was given, leaving bands above and below the page inside it.
+const THUMBNAIL_INSET: f32 = SIDEBAR_DIVIDER + 2.0 * THUMBNAIL_MARGIN + 2.0 * style::THUMBNAIL_RING;
+const THUMBNAIL_SPACING: f32 = 41.0;
+/// Space before the actual paper in each thumbnail row.
+const THUMBNAIL_LEAD: f32 = 7.0;
+const LINE_SCROLL: f32 = 48.0;
+/// Quiet time after an edit before the document is written.
+const AUTOSAVE_DELAY: std::time::Duration = std::time::Duration::from_millis(1500);
+/// How long Return in the name popover waits for saves/exports to settle before
+/// reporting "Still saving. Try again in a moment.".
+const RENAME_SETTLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Decrements a PDF window's running-export counter when dropped.
+pub struct ExportGuard(Arc<std::sync::atomic::AtomicUsize>);
+
+impl Drop for ExportGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+fn engine() -> Arc<dyn Engine> {
+    static ENGINE: OnceLock<Arc<dyn Engine>> = OnceLock::new();
+    Arc::clone(ENGINE.get_or_init(|| Arc::new(MupdfEngine)))
+}
+
+fn render_pool() -> Arc<RenderPool> {
+    static POOL: OnceLock<Arc<RenderPool>> = OnceLock::new();
+    Arc::clone(POOL.get_or_init(|| RenderPool::new(render_threads())))
+}
+
+/// Threads that draw PDF pages. On a Mac, all of its cores but
+/// [`RENDER_CORES_LEFT`], up to [`RENDER_THREADS_MAX`]: Apple Silicon's
+/// second core group is fast too, and a full-screen page on a Retina
+/// display is 35 to 60 tiles. Elsewhere, the engine's own choice.
+fn render_threads() -> usize {
+    std::thread::available_parallelism()
+        .map_or(2, |count| count.get().saturating_sub(RENDER_CORES_LEFT))
+        .clamp(1, RENDER_THREADS_MAX)
+}
+
+/// Cores left for the interface, the document threads and the system.
+const RENDER_CORES_LEFT: usize = 4;
+/// Chosen by measuring on a recent Apple Silicon Mac; see `crates/prev-speed`.
+const RENDER_THREADS_MAX: usize = 14;
+
+/// The smallest a document window gets: room for the PDF toolbar's
+/// "More" button whole, with floating bars too, which keep a margin and a
+/// padding on each side.
+pub const MIN_WINDOW: iced::Size = iced::Size::new(420.0, 320.0);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bar {
+    Main,
+    Markup,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sidebar {
+    Thumbnails,
+    Contents,
+    Notes,
+    Bookmarks,
+    Search,
+}
+
+enum State {
+    Opening(DocumentHandle),
+    Locked {
+        handle: DocumentHandle,
+        password: String,
+        wrong: bool,
+    },
+    Ready(Box<PdfViewer>),
+    Failed(String),
+}
+
+#[derive(Debug, Clone)]
+pub enum ContextTarget {
+    Bookmark(usize),
+    Note(usize, String),
+    Thumbnail(usize),
+    Folder(u64),
+    Toolbar,
+    MarkupToolbar,
+}
+
+/// Filter category for the Highlights & Notes sidebar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum NoteFilter {
+    #[default]
+    All,
+    Highlights,
+    NotesAndText,
+    DrawingsAndShapes,
+}
+
+impl NoteFilter {
+    pub const ALL: [Self; 4] = [
+        Self::All,
+        Self::Highlights,
+        Self::NotesAndText,
+        Self::DrawingsAndShapes,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "All Markup",
+            Self::Highlights => "Highlights",
+            Self::NotesAndText => "Notes & Text",
+            Self::DrawingsAndShapes => "Drawings & Shapes",
+        }
+    }
+
+    pub fn matches(self, kind: &prev_pdf::annotation::Kind) -> bool {
+        use prev_pdf::annotation::Kind;
+        match self {
+            Self::All => true,
+            Self::Highlights => matches!(kind, Kind::Markup { .. }),
+            Self::NotesAndText => matches!(kind, Kind::Note | Kind::FreeText),
+            Self::DrawingsAndShapes => matches!(
+                kind,
+                Kind::Ink(_)
+                    | Kind::Line { .. }
+                    | Kind::Square
+                    | Kind::Circle
+                    | Kind::PolyLine(_)
+                    | Kind::Polygon(_)
+                    | Kind::Stamp
+                    | Kind::Redact
+            ),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    Reading(crate::ui::reading::controls::Control),
+    Opened(Result<Opened, String>),
+    PasswordChanged(String),
+    SubmitPassword,
+    Unlocked(Result<Option<DocumentInfo>, String>),
+    Viewer(PdfMessage),
+    PillHighlight,
+    PillCopy,
+    PillCopiedDone(u64),
+    PillNote {
+        page: usize,
+        point: prev_pdf::geometry::Point,
+    },
+    PillLookUp,
+    ContextMenu {
+        x: f32,
+        y: f32,
+    },
+    SplitImageContext {
+        x: f32,
+        y: f32,
+    },
+    ContextPageReady(Box<sharpen::ContextPage>),
+    FigureCopied(
+        prev_pdf::worker::Ticket,
+        u64,
+        usize,
+        Vec<prev_pdf::sharpen::Enhancement>,
+        Result<crate::paste::FigureData, String>,
+    ),
+    Sharpened(
+        prev_pdf::worker::Ticket,
+        u64,
+        prev_pdf::sharpen::Enhancements,
+        Result<(), String>,
+    ),
+    EnhancedTarget(
+        prev_pdf::worker::Ticket,
+        u64,
+        Result<Option<PathBuf>, String>,
+    ),
+    AskReady(Box<ask::Capture>, Result<crate::ask::Draft, String>),
+    /// A command chosen from the open right-click menu.
+    ContextPick(super::context_macos::MenuPick),
+    /// The right-click menu closes without a command.
+    ContextClose,
+    /// A flyout's departure can close only the row that opened it.
+    ContextDrill {
+        index: usize,
+        open: bool,
+    },
+    CopyNoteText(String),
+    RevealInFinder,
+    ShowShareMenu,
+    PastedOnPage(
+        usize,
+        prev_pdf::geometry::Point,
+        u64,
+        Result<crate::paste::Clip, String>,
+    ),
+    OpenReadingAssistant,
+    ReadingBarPressed,
+    /// A right-click on a sidebar row, a bookmark, a folder or a toolbar,
+    /// at a window point.
+    SidebarContext(ContextTarget, iced::Point),
+    Customize(Customize),
+    ToolbarChanged(Box<ToolbarSettings>),
+    Favorite(FavoriteEvent),
+    MainMarkupOption(prev_store::settings::MarkupItem, Menu, bool),
+    ToolbarMenu(Bar, Option<Menu>, bool),
+    ReadingBarChanged(ReadingBarLayout),
+    FullScreenBarChanged(FullScreenBarLayout),
+    ColorPrefsChanged(ColorPrefs),
+    OpenColorPicker(ColorPalette, prev_pdf::annotation::Rgb),
+    ColorPickerAction(crate::ui::color_picker::Action),
+    ColorEyedropperPicked(Option<[u8; 3]>),
+    MarkupSwatchClicked(ColorPalette, usize, prev_pdf::annotation::Rgb),
+    MarkupBarChanged(prev_store::settings::MarkupBar),
+    ArrangeMarkup(markup_ui::arranging::Change),
+    MarkupOption(prev_store::settings::MarkupItem, Menu, bool),
+    MarkupExtras(crate::ui::reading::cascade::Event<Menu>),
+    StripLaser,
+    Laser(laser::Event),
+    LaserPrefsChanged(
+        [u8; 3],
+        bool,
+        bool,
+        prev_store::settings::LaserTrailDuration,
+        prev_store::settings::LaserSize,
+    ),
+    ToggleNoteFilter,
+    SetNoteFilter(NoteFilter),
+    /// Opens or closes the Notes sidebar's Markup Actions menu.
+    NoteActions(bool),
+    /// Opens or closes the Bookmarks sidebar's Bookmark Actions menu.
+    BookmarkActions(bool),
+    /// Bookmark Actions' first row: bookmarks (or un-bookmarks) the page on
+    /// screen, exactly as the Bookmark shortcut does.
+    BookmarkThisPage,
+    ReadingShortcut(Action),
+    ChooseReadingHand,
+    /// The reading toolbar's Add Note button: turns the Note tool on without
+    /// opening Markup, or turns it off when it is already on.
+    ReadingAddNoteButton,
+    /// Turns Add Note off and returns to the previous reading pointer.
+    StopReadingNote,
+    /// Escape pressed while editing a note card (commits or closes inline color
+    /// strip, keeps Add Note on, and suppresses the paired
+    /// `Message::EscapeCaptured` so the same keypress does nothing more).
+    EscapeNoteEdit,
+    ToggleNamePopover,
+    CloseNamePopover,
+    NamePopoverAction(iced::widget::text_editor::Action),
+    RenameSubmitted,
+    RenameWaitOver(u64),
+    Renamed(Result<prev_pdf::worker::RenameMove, prev_pdf::engine::Error>),
+    ShowSidebar(Option<Sidebar>),
+    CloseResults,
+    ResultsScrolled(Viewport),
+    RailScrolled(Sidebar, f32),
+    ThumbnailsScrolled(Viewport),
+    PageInputFocused,
+    PageInputChanged(String),
+    PageInputSubmitted,
+    /// The page field lost focus without Return: cancel the edit.
+    PageInputLeft,
+    /// The search field gained or lost keyboard focus.
+    SearchFocusChanged(bool),
+    DismissSearchInput,
+    SearchReturn {
+        previous: bool,
+    },
+    SearchDropdown(bool),
+    FoldFindField,
+    ClearSearch,
+    Tips(bool),
+    ModeSelected(ModeChoice),
+    ToggleBookmark(usize),
+    ClearBookmarks,
+    RenameBookmark(usize),
+    BookmarkTitleChanged(String),
+    SaveBookmarkTitle,
+    BookmarkTitleLoaded(usize, prev_pdf::worker::Ticket, String),
+    OutlineLoaded(u64, u64, Vec<OutlineItem>),
+    ToggleOutline(Vec<usize>),
+    BenchIdleDone,
+    Print,
+    /// A copy of the document as shown, edits included, written to a
+    /// private file for printing; the file goes when the message does.
+    PrintReady(Result<Arc<tempfile::TempPath>, String>),
+    PrintFinished(Result<(), String>),
+    OpenUriFinished(Result<(), String>),
+    DismissNotice,
+    SidebarResized(Drag),
+    InspectorResized(Drag),
+    AutosaveDue(u64),
+    Saved(u64, u64, Result<(), String>),
+    /// A save found nothing the file lacked, by the engine's account,
+    /// and wrote nothing.
+    SavedNothing(u64, u64),
+    /// The answer to closing with edits prev could not write.
+    Unsaved(UnsavedChoice),
+    ToggleMarkupBar,
+    Overflow(Option<Bar>),
+    Menu(Option<Menu>),
+    PinPageTools,
+    LeavePageTools,
+    Edit(EditMessage),
+    NotesLoaded(u64, u64, prev_pdf::worker::DocumentAnnotations),
+    NotesLoadFailed(u64, String),
+    ShowAnnotation(usize, String),
+    ToggleNoteExpanded(usize, String),
+    ToggleNoteColorStrip(usize, String),
+    CloseNoteColorStrip,
+    SetNoteColor(usize, String, prev_pdf::annotation::Rgb),
+    NoteColorReady {
+        page: usize,
+        id: String,
+        color: prev_pdf::annotation::Rgb,
+        ticket: u64,
+        annotation: Option<Box<prev_pdf::annotation::Annotation>>,
+    },
+    OpenNoteCustomColor(usize, String, prev_pdf::annotation::Rgb),
+    NoteCustomColorAction(crate::ui::color_picker::Action),
+    DeleteNote(usize, String),
+    ClearNotes,
+    ConfirmClearNotes(u64, Result<prev_pdf::worker::DocumentAnnotations, String>),
+    NewNoteFolder,
+    ToggleNoteFolder(u64),
+    RenameNoteFolder(u64),
+    NoteFolderName(String),
+    SaveNoteFolderName,
+    DeleteNoteFolder(u64),
+    MoveNote(usize, String, Option<u64>),
+    NoteCardPressed(usize, String, iced::Point),
+    NoteCardReleased(usize, String),
+    NoteDragMoved(iced::Point),
+    NoteFolderHovered(Option<u64>, bool),
+    NoteDragReleased,
+    FocusNoteTitle,
+    FocusNoteBody,
+    SubmitNoteTitle,
+    EditSidebarNote(usize, String),
+    SidebarNoteReady {
+        page: usize,
+        id: String,
+        edit_count: u64,
+        annotation: Option<Box<prev_pdf::annotation::Annotation>>,
+    },
+    SignaturesLoaded(Vec<LoadedSignature>),
+    PlaceSignature(usize),
+    RemoveSignature(usize),
+    NewSignature,
+    SignatureTab(SignatureTab),
+    SignatureStroke(Vec<(f32, f32)>),
+    ClearSignature,
+    SignatureText(String),
+    SignaturePenWidth(f32),
+    SignatureInk([u8; 3]),
+    SignatureDescription(String),
+    ChooseSignatureImage,
+    SignatureImageChosen(Result<Vec<PathBuf>, String>),
+    SignatureImageMade(Result<Vec<u8>, String>),
+    SaveSignature,
+    SignatureSaved(Result<(), String>),
+    CancelSignature,
+    PageAction(PageAction),
+    PagesCopied(usize, Result<Vec<u8>, String>),
+    InsertChosen(Result<Vec<PathBuf>, String>),
+    InsertRead(u64, Result<Vec<Vec<u8>>, String>),
+    ThumbnailPressed(usize),
+    ThumbnailsMoved(iced::Point),
+    ThumbnailsViewportMoved(iced::Point),
+    ThumbnailsLeft,
+    /// The mouse button was let go anywhere in the window.
+    ThumbnailsReleased,
+    Export(ExportMessage),
+    ConfirmRedactions(bool),
+    RedactCountLoaded(
+        u64,
+        u64,
+        u64,
+        Result<prev_pdf::worker::DocumentAnnotations, String>,
+    ),
+    /// An image annotation let go over the sidebar, rendered: where among
+    /// the pages it goes, its page and id, and whether it moves there.
+    AnnotationRendered(
+        Result<prev_pdf::engine::Bitmap, String>,
+        usize,
+        usize,
+        String,
+        bool,
+    ),
+    ApplyRedactions,
+    ApplyConfirmedRedactions(u64),
+    /// Turns floating, auto-hiding toolbars on or off; the app handles it.
+    ToggleFloatingBars,
+    /// Opens the settings window; the app handles it.
+    OpenSettings,
+    /// The More menu's Start Screen row; the app shows Start.
+    StartScreen,
+    /// The toolbar's open button; the app shows the file dialog.
+    Open,
+    /// The toolbar's full screen and close buttons, where the window
+    /// manager draws no title bar; the app handles them.
+    ToggleFullscreen,
+    CloseWindow,
+    /// Open or close the assistant panel, which the app keeps.
+    ToggleAssistant,
+    /// A message from the app's panel in this window's side, which the
+    /// app takes back.
+    Side(crate::ui::Outside),
+    ToggleInspector,
+    MetadataLoaded(prev_pdf::engine::Metadata),
+    /// What the clipboard held when Paste was pressed.
+    Pasted(Result<crate::paste::Clip, String>),
+    ImageStamp(usize, u64, Result<crate::paste::Clip, String>),
+    /// Clipboard text, read without wl-clipboard.
+    PastedText(Option<String>),
+    /// An area dragged out of the document, rendered.
+    AreaDragReady(Result<prev_pdf::engine::Bitmap, String>),
+    /// Pages dragged out of the window, as a PDF.
+    PagesDragReady(Vec<usize>, Result<drag_ui::PagesDragFile, String>),
+    /// An image file dropped on a page, decoded, and where it goes.
+    DroppedImage(Option<prev_pdf::engine::Bitmap>, Option<(f32, f32)>),
+    /// Dragging the document title in the reading bar starts a native file drag.
+    DragDocumentTitle,
+    /// On-disk PDF watcher saw the file identity change.
+    FileChangedOnDisk,
+    /// Background reopen for automatic live reload finished.
+    LiveReloadOpened(u64, Result<Opened, String>),
+    /// Toggles same-document Split View in the current orientation.
+    ToggleSplitView,
+    LinkScrolling,
+    /// Opens Split View in the chosen orientation, or closes it if already
+    /// open in that exact orientation.
+    ToggleSplitOrientation(prev_store::settings::SplitOrientation),
+    /// Flips Split View between Side by Side (vertical) and Top & Bottom (horizontal).
+    SetSplitOrientation(prev_store::settings::SplitOrientation),
+    /// Messages belonging to the secondary Split View pane.
+    SplitViewer(PdfMessage),
+    /// Dragging the divider between primary and split panes.
+    SplitResized(Drag),
+    /// Edge-scroll tick while dragging a file over the sidebar.
+    ThumbDragScrollTick,
+    /// Cascading `Open File` submenu events inside the `…` (More) menu.
+    OpenMenu(crate::ui::reading::open_menu::OpenMenuEvent),
+    /// Emitted when the user picks a recent file or Finder from `…` -> `Open File`.
+    OpenFileRequest(crate::ui::reading::open_menu::OpenRequest),
+    /// A `…` ▸ Split View choice the app performs for the whole window:
+    /// comparing two tabs side by side, or linking their scrolling.
+    WindowAction(Action),
+    /// `…` ▸ Page Layout ▸ Page Margins: the app saves it for every PDF.
+    WidthMarginsChosen(prev_store::settings::WidthMargins),
+}
+
+/// Whether this tab can be shown beside another and is currently paired.
+/// The app owns the pair; the `…` menu only shows it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Pairing {
+    pub available: bool,
+    pub paired: bool,
+}
+
+/// Changes the app applies to the window itself, files it opens, or, for
+/// an image's markup, a picture for the image window's sidebar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Effect {
+    EnterFullscreen,
+    LeaveFullscreen,
+    Quit,
+    Open(Vec<PathBuf>),
+    ToSidebar(prev_pdf::engine::Bitmap),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModeChoice(pub ViewMode);
+
+/// What to do on closing a window whose edits prev could not write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnsavedChoice {
+    Cancel,
+    Discard,
+    Export,
+}
+
+use crate::ui::reading::rename::RenameController;
+pub use crate::ui::reading::rename::RenamePhase;
+
+pub(super) fn search_status(search: &crate::pdf::viewer::SearchState) -> String {
+    // Running Find again after a page edit: keep showing the match that
+    // was current until it is back.
+    if let Some((current, total)) = search.held_count() {
+        return crate::fl!("pdf-search-match", current = current, total = total);
+    }
+    let total = search.matches.len();
+    let current = search.current.map_or(0, |i| i + 1);
+    if let Some((done, pages)) = search.ocr_scanning {
+        if total == 0 {
+            if done == 0 {
+                // Still waiting for the first page's picture to be read.
+                return crate::fl!("pdf-searching");
+            }
+            // "Searching page 3 of 12…": says which scanned page is being
+            // read, so it is never taken for a match count like "3 of 12".
+            return crate::fl!("pdf-searching-page", page = done, pages = pages);
+        }
+        return crate::fl!("pdf-search-match-more", current = current, total = total);
+    }
+    match (total, search.finished) {
+        (0, true) => crate::fl!("reading-no-matches"),
+        (0, false) => crate::fl!("pdf-searching"),
+        (_, true) => crate::fl!("pdf-search-match", current = current, total = total),
+        (_, false) => crate::fl!("pdf-search-match-more", current = current, total = total),
+    }
+}
+
+fn sidebar_to_saved(sidebar: Option<Sidebar>) -> Option<prev_store::places::SavedSidebar> {
+    use prev_store::places::SavedSidebar;
+    Some(match sidebar? {
+        Sidebar::Search => return None,
+        Sidebar::Thumbnails => SavedSidebar::Thumbnails,
+        Sidebar::Contents => SavedSidebar::Contents,
+        Sidebar::Bookmarks => SavedSidebar::Bookmarks,
+        Sidebar::Notes => SavedSidebar::Notes,
+    })
+}
+
+fn saved_to_sidebar(saved: Option<prev_store::places::SavedSidebar>) -> Option<Sidebar> {
+    use prev_store::places::SavedSidebar;
+    match saved? {
+        SavedSidebar::Thumbnails => Some(Sidebar::Thumbnails),
+        SavedSidebar::Contents => Some(Sidebar::Contents),
+        SavedSidebar::Bookmarks => Some(Sidebar::Bookmarks),
+        SavedSidebar::Notes => Some(Sidebar::Notes),
+        SavedSidebar::Outline => None,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum SidebarPlace {
+    #[default]
+    Clean,
+    /// Opening or closing the sidebar changes the canvas width on the next
+    /// layout pass; wait for that resize so Fit Width / Fit Page zoom is saved
+    /// from the resized view rather than the stale pre-resize width.
+    AwaitingResize,
+    Dirty,
+}
+
+pub struct PdfWindow {
+    shell: crate::ui::reading::shell::ReaderShell<Option<Bar>>,
+    restore_place: Option<prev_store::places::Place>,
+    sidebar_place: SidebarPlace,
+    pub path: PathBuf,
+    state: State,
+    sidebar: Option<Sidebar>,
+    sidebar_width: Width,
+    results: results::Results,
+    canvas_id: Id,
+    search_id: Id,
+    search_focused: bool,
+    search_compact: std::cell::Cell<bool>,
+    search_open: std::cell::Cell<bool>,
+    tips_body_height: std::cell::Cell<f32>,
+    reading_bar: ReadingBarLayout,
+    full_screen_bar: FullScreenBarLayout,
+    customizing: Option<Customizing>,
+    markup_layout: prev_store::settings::MarkupBar,
+    /// The favorite editor is a subview of Customize Toolbar.
+    markup_customizing: Option<markup_ui::favorites::Draft>,
+    toolbar_favorites: Vec<prev_store::settings::Favorite>,
+    feedback_favorite: Option<u32>,
+    strip_laser_options: bool,
+    main_markup_anchor: bool,
+    markup_option_anchor: Option<prev_store::settings::MarkupItem>,
+    markup_option_in_more: bool,
+    markup_extras: crate::ui::reading::cascade::Cascade<Menu>,
+    /// Set when an Escape keypress is handled directly by a widget binding
+    /// (such as committing a note edit), so the paired `Message::EscapeCaptured`
+    /// from the same physical keypress does not fire a second Escape action.
+    escape_handled: bool,
+    /// The Hand that the Note tool replaced, to bring back when it is turned
+    /// off. `None` while any other tool is in use.
+    note_return_pointer: Option<super::viewer::ReadingPointer>,
+    /// Most recently chosen shape for the `S` tool letter (defaults to Rectangle).
+    last_shape: super::markup::Shape,
+    thumbnails_id: Id,
+    /// Scroll offset and height of the thumbnail list.
+    thumbnails_view: (f32, f32),
+    page_input_id: Id,
+    page_input: Option<String>,
+    /// The page and view when the current page-number edit began. Moving
+    /// away from them by any route abandons the edit.
+    page_input_from: Option<(usize, super::layout::Area)>,
+    /// View mode and fit to restore after a slideshow.
+    slideshow: Option<(ViewMode, Fit)>,
+    device_scale: f32,
+    tab_active: bool,
+    bookmarks: std::rc::Rc<std::cell::RefCell<bookmarks_ui::Bookmarks>>,
+    editing_bookmark: Option<(usize, String)>,
+    expanded_notes: std::collections::HashSet<(usize, String)>,
+    note_filter: NoteFilter,
+    note_filter_open: bool,
+    /// The Notes sidebar's Markup Actions menu (New Folder…, Delete All…).
+    note_actions_open: bool,
+    /// The Bookmarks sidebar's Bookmark Actions menu.
+    bookmark_actions_open: bool,
+    note_color_strip: Option<(usize, String)>,
+    note_custom_picker: Option<(usize, String, crate::ui::color_picker::State)>,
+    notes_current_at: Option<u64>,
+    redaction_marks: usize,
+    note_folders: Vec<prev_store::note_folders::NoteFolder>,
+    editing_note_folder: Option<(u64, String)>,
+    note_folder_input_id: Id,
+    note_drag: Option<note_folders_ui::NoteDrag>,
+    bookmark_input_id: Id,
+    viewer_generation: u64,
+    outline_loaded: bool,
+    outline_revision: u64,
+    collapsed_outline: std::collections::HashSet<Vec<usize>>,
+    bench: Option<Bench>,
+    effects: Vec<Effect>,
+    save_generation: u64,
+    saved_generation: u64,
+    /// Latest `viewer.edits_sent()` count already covered by a completed save
+    /// queued behind those edits on the document thread.
+    edits_covered_by_save: u64,
+    /// A whole-document PDF export (no page selection; plain, password,
+    /// flattened or reduced) has been asked for in this window, after
+    /// which the file may never receive later edits intact. Set once and
+    /// never cleared; only File > Share reads it.
+    exported_unwritten: bool,
+    original_kept: bool,
+    /// Previous file paths whose version history could not be relocated on
+    /// rename, kept so redaction still forgets them once storage recovers.
+    unrelocated_version_paths: Vec<PathBuf>,
+    /// Honest warning from a failed version cleanup during redaction, kept so
+    /// the redaction-applied notice does not hide it.
+    redaction_version_warning: Option<String>,
+    /// Notice held until the validated redacted PDF is actually written on disk.
+    pending_redaction_notice: Option<(u64, String)>,
+    /// On-disk identity recorded when the document opened and refreshed after
+    /// each successful save or rename.
+    last_known_stamp: Option<prev_pdf::worker::FileStamp>,
+    /// Saves asked of the document thread whose answer has not come.
+    saves_running: usize,
+    /// Whole-document or image exports currently in flight for this window.
+    exports_running: Arc<std::sync::atomic::AtomicUsize>,
+    /// The last save failed and none has written the file since, so the
+    /// document may hold edits the file lacks even when the engine finds
+    /// nothing more to write.
+    save_failed: bool,
+    /// Set when an accepted page/file insertion failed to read so a pending
+    /// Close asks the reader instead of silently closing over the error.
+    insert_failed: bool,
+    /// Asking whether to close without the edits prev could not write.
+    unsaved_prompt: bool,
+    /// The reader chose to close without them.
+    discarded: bool,
+    /// A notice that stays until dismissed: a save failed, so nothing
+    /// more is written to the file.
+    lasting_notice: Option<String>,
+    markup_bar: bool,
+    /// Whether the window's tab row shows under the reading bar
+    /// as drawn last, so Search keeps its match count off that row.
+    tab_row: std::cell::Cell<bool>,
+    menu: Option<Menu>,
+    page_tools_pinned: bool,
+    /// Set by the app after each change; read by `…` ▸ Split View.
+    pub pairing: Pairing,
+    name_popover_id: Id,
+    name_popover: Option<RenameController<iced::widget::text_editor::Content>>,
+    expanded_bar_shown: std::cell::Cell<bool>,
+    more_tools: reading_bar::MoreTools,
+    rename_waits: u64,
+    signatures: Vec<LoadedSignature>,
+    signature_dialog: Option<markup_ui::SignatureDialog>,
+    notes: Vec<(usize, Vec<prev_pdf::annotation::Annotation>)>,
+    /// Unloaded-page sidebar note color changes accepted by Cove and waiting
+    /// for their annotation fetch before the worker mutation queues.
+    pending_note_colors: usize,
+    /// Monotonic ticket for sidebar note color selections so rapid re-picks
+    /// coalesce and the final chosen color always wins.
+    note_color_ticket: u64,
+    /// Latest accepted color ticket per `(page, annotation_id)`.
+    latest_note_color: std::collections::HashMap<(usize, String), (u64, prev_pdf::annotation::Rgb)>,
+    /// Flush save requested while unloaded-page note color changes were pending.
+    pending_save_after_note_colors: bool,
+    /// Print requested while unloaded-page note color changes were pending.
+    pending_print_after_note_colors: bool,
+    /// Exports requested while unloaded-page note color changes were pending.
+    pending_exports_after_note_colors: Vec<(pages_ui::ExportDialog, PathBuf)>,
+    text_editor_id: Id,
+    note_title_id: Id,
+    field_input_id: Id,
+    modifiers: Modifiers,
+    thumbnail_drag: Option<pages_ui::ThumbnailDrag>,
+    thumbnail_pointer: Option<iced::Point>,
+    thumbnail_viewport_pointer: Option<iced::Point>,
+    /// Whether the page thumbnails were clicked last, so Delete, Ctrl+C
+    /// and Ctrl+A act on pages.
+    pages_focus: bool,
+    export_dialog: Option<pages_ui::ExportDialog>,
+    redact_confirm: Option<(u64, usize, u64)>,
+    redact_confirm_pending: Option<u64>,
+    redact_confirm_ticket: u64,
+    /// PDFs dropped on the page, waiting for the answer to whether they
+    /// join this document or open on their own.
+    /// Where among the pages the pointer is over the thumbnails, while it
+    /// is; or, for an image's markup, `Some` while it is over the image
+    /// window's sidebar.
+    pointer_over_sidebar: Option<usize>,
+    /// Whether the pointer is over the window, for floating toolbars.
+    pointer_inside: bool,
+    /// The inspector panel, with the document information once loaded.
+    inspector: Option<Option<prev_pdf::engine::Metadata>>,
+    inspector_width: Width,
+    /// Marking up an image: the document is a page made from the image,
+    /// never saved, shown inside the image window with the markup bar.
+    image_mode: bool,
+    markup_tools: prev_store::settings::MarkupTools,
+    color_prefs: ColorPrefs,
+    color_picker: Option<(ColorPalette, crate::ui::color_picker::State)>,
+    /// For image markup: the zoom and point to show first, handed to the
+    /// viewer once the document is open.
+    start_view: Option<(f32, (f32, f32))>,
+    /// Where the page canvas and the page thumbnails were drawn, for
+    /// placing drops.
+    canvas_bounds: std::cell::Cell<iced::Rectangle>,
+    thumbnails_bounds: std::cell::Cell<iced::Rectangle>,
+    /// Pages being dragged out of the window.
+    outgoing_pages: Option<drag_ui::OutgoingPages>,
+    /// A drag started since the app last asked.
+    drag_started: bool,
+    /// Where the next inserted pages go, instead of after the selection.
+    insert_at: Option<usize>,
+    /// Monotonic id for accepted file/image page-insertion requests.
+    next_insert_id: u64,
+    /// Accepted file/image drops waiting to finish reading or waiting their turn.
+    pending_inserts: Vec<pages_ui::PendingInsert>,
+    /// Currently executing worker insertion dispatched from `pending_inserts`.
+    active_insert: Option<pages_ui::ActiveInsert>,
+    /// Where among the thumbnails something dragged over them would go.
+    drop_hover: Option<usize>,
+    thumb_rows: Option<pages_ui::ThumbnailRows>,
+    /// Last pointer y over the thumbnails during a drag, so edge scrolling and
+    /// release always agree with the displayed insertion marker.
+    thumb_drag_y: Option<f32>,
+    /// Queued edge-scroll target offset while waiting for `ThumbnailsScrolled`
+    /// to confirm the rendered scroll position.
+    thumb_scroll_target: Option<f32>,
+    /// One continuous hold at the same edge of the Pages sidebar.
+    thumb_scroll_hold: Option<drag_ui::EdgeHold>,
+    /// Sidebar state before a drag over the left edge temporarily opened
+    /// `Sidebar::Thumbnails`, restored if the drag leaves or cancels.
+    drag_prev_sidebar: Option<Option<Sidebar>>,
+    /// Active file drag hovering over the PDF canvas (Two-Card Drop Overlay).
+    canvas_drop_hover: Option<drag_ui::CanvasDropHover>,
+    /// Measured rectangle of the rendered left ("Add to This PDF") drop card.
+    add_drop_card_bounds: std::cell::Cell<iced::Rectangle>,
+    /// Measured rectangle of the Open in New Tab card when it shows alone
+    /// (a window of several PDFs).
+    open_drop_card_bounds: std::cell::Cell<iced::Rectangle>,
+    /// The cards a Cove window over the pages brings up;
+    /// `None` for files from Finder, which bring both.
+    drop_cards: Option<drag_ui::WindowCards>,
+    /// Where that window's pointer is over this one.
+    drop_pointer: Option<(f32, f32)>,
+    /// Cards a Cove window brought up, the pointer yet to settle on one
+    ///: none is chosen, and letting go only moves it.
+    drop_unchosen: bool,
+    /// How far the pointer has come to rest on the card under it, 0 to 1
+    ///: the card comes up in the accent as it does.
+    drop_settle: f32,
+    /// How the cards a Cove window brought up came in, and how the last
+    /// ones go.
+    drop_fade_in: Option<drag_ui::Fade>,
+    drop_leaving: Option<(
+        drag_ui::CanvasDropHover,
+        Option<drag_ui::WindowCards>,
+        drag_ui::Fade,
+    )>,
+    /// Whether they step aside for a split spot.
+    drop_cards_aside: std::cell::Cell<bool>,
+    live_text_enabled: bool,
+    selection_pill_enabled: bool,
+    pill_dismissed: bool,
+    menu_request: u64,
+    /// The open right-click menu.
+    context: Option<Box<context_menu::OpenMenu>>,
+    pill_copied: bool,
+    pill_copy_ticket: u64,
+    /// Monotonic id guarding in-flight live reloads against stale replies.
+    live_reload_generation: u64,
+    /// Pending background reload handle and saved reading position.
+    live_reload_pending: Option<(u64, DocumentHandle, LiveReloadPlace)>,
+    /// Another tab is editing, saving, reloading, or waiting on an operation
+    /// that must still refer to this version of the file.
+    peer_blocks_reload: bool,
+    peer_saving: bool,
+    reloaded_from: Option<DocumentHandle>,
+    /// Optional secondary pane showing the same PDF at an independent page/zoom.
+    split_viewer: Option<Box<PdfViewer>>,
+    split_canvas_id: Id,
+    split_canvas_bounds: std::cell::Cell<iced::Rectangle>,
+    width_margins: prev_store::settings::WidthMargins,
+}
+
+crate::ui::reading::shell::reader_shell!(PdfWindow, Option<Bar>, split_view_active);
+
+#[derive(Debug, Clone, Copy)]
+struct LiveReloadPlace {
+    mode: ViewMode,
+    fit: Fit,
+    page: usize,
+    view: Area,
+}
+
+fn file_stamp_on_disk(path: &Path) -> Option<FileStamp> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() {
+        return None;
+    }
+    Some(FileStamp::from_metadata(&meta))
+}
+
+/// What an image window shows of a PDF window marking up its image.
+pub struct MarkupParts<'a> {
+    pub canvas: Element<'a, Message>,
+    pub bar: Option<Element<'a, Message>>,
+    /// Dialogs and notices, over the whole window.
+    pub overlay: Element<'a, Message>,
+}
+
+type CombineSnapshot =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<u8>, String>> + Send>>;
+
+#[cfg(test)]
+pub(super) mod tests;

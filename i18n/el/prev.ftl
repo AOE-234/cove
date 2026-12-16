@@ -39,7 +39,6 @@ settings-default-app-no-bundle = Ανοίξτε το prev από το prev.app �
 settings-default-app-failed = Δεν ήταν δυνατός ο ορισμός του prev ως προεπιλογής: { $error }
 settings-storage = Χώρος αποθήκευσης
 settings-version = prev { $version } ({ $build })
-settings-version-development = prev { $version } (έκδοση ανάπτυξης, { $build })
 
 ## Markup toolbar
 
@@ -96,7 +95,6 @@ markup-kind-text-box = Πλαίσιο κειμένου
 markup-kind-stamp = Σφραγίδα
 markup-kind-redaction = Απόκρυψη
 markup-kind-shape = Σχήμα
-markup-note-delete = Διαγραφή σημείωσης
 markup-note-done = Τέλος
 markup-note-placeholder = Πληκτρολογήστε μια σημείωση
 markup-notes-empty = Δεν υπάρχουν επισημάνσεις ή σημειώσεις
@@ -193,7 +191,6 @@ pdf-export = Εξαγωγή
 pdf-settings = Ρυθμίσεις
 
 pdf-search = Αναζήτηση
-pdf-search-not-found = Δεν βρέθηκε
 pdf-searching = Αναζήτηση…
 pdf-search-match = { $current } από { $total }
 pdf-search-match-more = { $current } από { $total }+
@@ -259,7 +256,6 @@ pages-copied = { $count ->
 }
 pages-copy-failed = Δεν ήταν δυνατή η αντιγραφή των σελίδων: { $error }
 pages-reading-stopped = η ανάγνωση διακόπηκε
-pages-image-unreadable = δεν είναι εικόνα που μπορεί να διαβάσει το prev
 pages-read-failed = Δεν ήταν δυνατή η ανάγνωση του αρχείου: { $error }
 pages-at-least-one = Ένα έγγραφο πρέπει να έχει τουλάχιστον μία σελίδα.
 pages-crop-needs-area = Επιλέξτε πρώτα μια περιοχή με το εργαλείο ορθογώνιας επιλογής.
@@ -315,8 +311,6 @@ pages-export-stopped = η εξαγωγή διακόπηκε
 ## Start window
 
 app-start-open = Άνοιγμα…
-app-changed-while-opening = Αυτό το αρχείο άλλαξε ενώ άνοιγε, οπότε ίσως δεν είναι το αρχείο που έδειχνε η προεπισκόπησή του.
-app-title-dev = { $title } (ανάπτυξη)
 app-viewer-missing = { $kind }: αυτό το πρόγραμμα προβολής δεν έχει υλοποιηθεί ακόμη.
 app-cannot-open = Το prev δεν μπορεί να ανοίξει αυτό το είδος αρχείου.
 app-cannot-read = Το prev δεν μπορεί να διαβάσει αυτό το αρχείο: { $error }
@@ -414,7 +408,6 @@ settings-input-language-note = Ορίζει από ποια πλευρά ξεκ�
 settings-appearance-system = Σύστημα
 settings-appearance-light = Φωτεινή
 settings-appearance-dark = Σκούρα
-settings-system-accent = Χρήση του χρώματος έμφασης του συστήματος
 settings-omarchy-note = Τα χρώματα προκύπτουν από το χρώμα έμφασης του θέματος «{ $theme }».
 settings-system-accent-note = Τα χρώματα προκύπτουν από το χρώμα έμφασης του συστήματος.
 settings-system-accent-none = Το σύστημα δεν έχει χρώμα έμφασης, οπότε το prev χρησιμοποιεί αυτό που έχει επιλεγεί παρακάτω.
@@ -425,7 +418,7 @@ settings-animations = Κινούμενα εφέ
 settings-animations-note = Γραμμές και πλαίσια που γλιστρούν, σελίδες που κινούνται ομαλά και μενού και παράθυρα διαλόγου που εμφανίζονται απαλά.
 settings-animations-reduced = Ανενεργά όσο το σύστημα ζητά μειωμένη κίνηση.
 settings-recent-previews = Εμφάνιση προεπισκοπήσεων πρόσφατων αρχείων
-settings-recent-previews-note = Μια μικρή εικόνα κάθε πρόσφατου PDF ή εικόνας στο παράθυρο έναρξης, από ξεχωριστή, περιορισμένη βοηθητική διεργασία. Όταν είναι ανενεργό, οι γραμμές δείχνουν το πλακίδιο του τύπου τους και κανένα πρόσφατο αρχείο δεν διαβάζεται.
+settings-recent-previews-note = Μια μικρή εικόνα κάθε πρόσφατου PDF ή εικόνας στο παράθυρο έναρξης. Όταν είναι ανενεργό, οι γραμμές δείχνουν το πλακίδιο του τύπου τους και κανένα πρόσφατο αρχείο δεν διαβάζεται.
 settings-tone-light-only = Used in light mode.
 settings-corner-radius = Ακτίνα γωνιών
 settings-corner-radius-note = Για τα παράθυρα διαλόγου και την αιωρούμενη γραμμή εργαλείων.
@@ -506,27 +499,10 @@ image-save-as-is = Αποθήκευση ως έχει
 image-dimensions = { $width } × { $height }
 image-frame-position = καρέ { $current } από { $total }
 image-position = { $current } από { $total }
-image-edited = επεξεργασμένη
-image-sidebar = Πλαϊνή στήλη
-image-zoom-out = Σμίκρυνση
-image-zoom-in = Μεγέθυνση
-image-zoom = { $percent }%
 image-fit = Προσαρμογή στο παράθυρο
-image-actual-size = Πραγματικό μέγεθος
 image-undo = Αναίρεση
 image-redo = Επανάληψη
-image-rotate-left = Περιστροφή αριστερά
-image-rotate-right = Περιστροφή δεξιά
-image-flip-horizontal = Οριζόντια αναστροφή
-image-flip-vertical = Κατακόρυφη αναστροφή
-image-select = Ορθογώνια επιλογή
-image-crop = Περικοπή στην επιλογή
-image-adjust-size-tool = Προσαρμογή μεγέθους
-image-adjust-color-tool = Προσαρμογή χρώματος
 image-inspector = Επιθεωρητής
-image-markup = Σήμανση
-image-export = Εξαγωγή
-image-settings = Ρυθμίσεις
 image-adjust-color = Προσαρμογή χρώματος
 image-adjust-size = Προσαρμογή μεγέθους
 image-exposure = Έκθεση
@@ -577,17 +553,9 @@ markdown-reading-stopped = η ανάγνωση διακόπηκε
 markdown-read-failed = Το prev δεν μπορεί να διαβάσει αυτό το αρχείο
 markdown-draw-failed = Δεν ήταν δυνατή η σχεδίαση του εγγράφου
 markdown-export-size = Ολόκληρο το έγγραφο, { $width } × { $height } εικονοστοιχεία
-markdown-not-found = Δεν βρέθηκε
 markdown-match = { $current } από { $total }
 markdown-search = Αναζήτηση
-markdown-smaller-text = Μικρότερο κείμενο
-markdown-larger-text = Μεγαλύτερο κείμενο
-markdown-zoom = { $percent }%
-markdown-actual-size = Πραγματικό μέγεθος
-markdown-limit-width = Περιορισμός πλάτους κειμένου
 markdown-inspector = Επιθεωρητής
-markdown-export = Εξαγωγή
-markdown-settings = Ρυθμίσεις
 markdown-file = Αρχείο
 markdown-document = Έγγραφο
 markdown-words = Λέξεις
@@ -682,7 +650,6 @@ menu-show-all = Εμφάνιση όλων
 menu-quit = Τερματισμός prev
 menu-file = Αρχείο
 menu-open = Άνοιγμα…
-menu-open-recent = Άνοιγμα πρόσφατου
 menu-clear-recent = Εκκαθάριση μενού
 menu-close = Κλείσιμο παραθύρου
 menu-export = Εξαγωγή…
@@ -730,17 +697,16 @@ menu-bring-all-to-front = Μεταφορά όλων μπροστά
 
 ## Outside control
 
-settings-outside-control = Εξωτερικός έλεγχος
 # Settings tabs; Appearance and Storage use settings-appearance and
 # settings-storage.
 settings-tab-general = Γενικά
 settings-tab-agents = Πράκτορες
 settings-allow-outside-control = Να επιτρέπεται ο εξωτερικός έλεγχος
-settings-allow-outside-control-note = Πράκτορες AI όπως το Claude Code μπορούν να διαβάζουν και να αλλάζουν τα αρχεία σας στο prev, μέσω του prev --mcp. Το prev ρωτά πριν από κάθε νέο πράκτορα.
-# $agents is a list of agent names, such as claude-code.
+settings-allow-outside-control-note = Πράκτορες AI μπορούν να διαβάζουν και να αλλάζουν τα αρχεία σας στο prev, μέσω του prev --mcp. Το prev ρωτά πριν από κάθε νέο πράκτορα.
+# $agents is a list of agent names.
 settings-allowed-agents = Επιτρέπονται: { $agents }
 settings-forget-agents = Διαγραφή
-# $agent is the agent's name, such as Claude Code.
+# $agent is the agent's name.
 agent-prompt-title = Να επιτραπεί στο { $agent } να ελέγχει το prev;
 agent-prompt-body = Το { $agent } ζητά να χρησιμοποιήσει τον εξωτερικό έλεγχο του prev, για να διαβάζει τα ανοιχτά αρχεία σας και να τα αλλάζει. Μπορείτε να απενεργοποιήσετε τον εξωτερικό έλεγχο στις Ρυθμίσεις.
 agent-prompt-allow = Να επιτραπεί
@@ -754,8 +720,7 @@ settings-ask-signing = Υπογραφή αρχείου
 settings-ask-redacting = Εφαρμογή αποκρύψεων
 settings-ask-exporting = Εξαγωγή αρχείου
 settings-ask-printing = Εκτύπωση αρχείου
-# The prompt before an agent's tool runs; $agent is the agent's name,
-# such as Claude Code.
+# The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = Να επιτραπεί στο { $agent } να διαβάσει αυτό το αρχείο;
 agent-ask-view = Να επιτραπεί στο { $agent } να αλλάξει την προβολή;
 agent-ask-markup = Να επιτραπεί στο { $agent } να προσθέσει σήμανση σε αυτό το αρχείο;
@@ -778,7 +743,7 @@ settings-assistant-remove = Αφαίρεση
 settings-assistant-add = Προσθήκη μοντέλου
 # The menu entry for a server that speaks OpenAI's API.
 settings-assistant-compatible = Διακομιστής συμβατός με OpenAI
-# $example is a model name, such as claude-sonnet-5-5.
+# $example is a model name.
 settings-assistant-model = Μοντέλο, π.χ. { $example }
 settings-assistant-key = Κλειδί API
 # $example is an address, such as http://localhost:11434.
@@ -834,7 +799,7 @@ assistant-shortened = Η συζήτηση ήταν πολύ μεγάλη για 
 assistant-no-model = Προσθέστε πρώτα ένα μοντέλο στις Ρυθμίσεις.
 assistant-add-model = Ο βοηθός χρειάζεται ένα μοντέλο: ένα μοντέλο cloud με το κλειδί API του ή ένα τοπικό μοντέλο.
 assistant-open-settings = Προσθήκη μοντέλου
-# $model is the model's name, such as claude-sonnet-5.
+# $model is the model's name.
 assistant-switched = Τώρα μιλάτε με το μοντέλο { $model }.
 assistant-add-another = Προσθήκη μοντέλου…
 # A heading in the model menu for models on this computer; $provider is
@@ -844,7 +809,7 @@ assistant-group-local = { $provider } σε αυτόν τον υπολογιστ�
 # as 192.168.4.61.
 assistant-group-remote = { $provider } στη διεύθυνση { $host }
 # Why the assistant's model did not answer. $model is the model's name,
-# such as qwen3.8; $provider is who serves it, such as Anthropic or Ollama.
+# such as local-model; $provider is who serves it, such as Anthropic or Ollama.
 assistant-problem-context = Η συνομιλία δεν χωρά πλέον σε όσα μπορεί να διαβάσει μονομιάς το μοντέλο { $model }. Ξεκινήστε νέα συνομιλία ή επιλέξτε ένα μοντέλο που διαβάζει περισσότερα.
 assistant-problem-key = Ο πάροχος { $provider } απέρριψε το κλειδί API. Ελέγξτε το στις Ρυθμίσεις.
 assistant-problem-rate = Ο πάροχος { $provider } ζητά να μειωθεί ο ρυθμός των αιτημάτων. Δοκιμάστε ξανά σε λίγο.
@@ -885,13 +850,9 @@ app-start-menu-reveal = Show in Finder
 app-start-menu-remove = Remove from Recents
 app-start-no-match = No recent files match “{ $query }”
 app-start-clear-filter = Clear Search
-app-start-modified = Modified { $date }
 app-start-welcome = Welcome to Cove
 app-start-subtitle = Read and mark up PDFs, photos and Markdown.
-app-start-open-file = Open File…
 app-start-drop-here = Drop to open
 app-start-drop-kinds = PDFs, photos and Markdown
-app-start-key-open = Open
-app-start-key-settings = Settings
 app-start-cleared = No recent files
 app-start-yesterday = Yesterday

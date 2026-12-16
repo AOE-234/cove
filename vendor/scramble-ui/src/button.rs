@@ -139,8 +139,6 @@ pub struct Button<'a, Message> {
     position: Position,
     icon_only: bool,
     selected: Option<bool>,
-    /// Draws the icon filled whether selected or not.
-    always_filled: bool,
     width: Length,
     height: Option<f32>,
     on_press: Option<Message>,
@@ -187,7 +185,6 @@ impl<'a, Message: Clone + 'a> Button<'a, Message> {
             position: Position::Alone,
             icon_only,
             selected: None,
-            always_filled: false,
             width: Length::Shrink,
             height: None,
             on_press: None,
@@ -198,7 +195,7 @@ impl<'a, Message: Clone + 'a> Button<'a, Message> {
         let icon_size = self.size.icon();
         let content = match self.content {
             Content::Icon(glyph) => {
-                if self.selected == Some(true) || self.always_filled {
+                if self.selected == Some(true) {
                     icon::filled(glyph, icon_size).into()
                 } else {
                     icon::icon(glyph, icon_size).into()
@@ -249,13 +246,6 @@ impl<'a, Message: Clone + 'a> Button<'a, Message> {
 
     pub fn position(mut self, position: Position) -> Self {
         self.position = position;
-        self
-    }
-
-    /// Draws the icon filled in every state, for icons whose outline
-    /// reads as something else.
-    pub fn always_filled(mut self) -> Self {
-        self.always_filled = true;
         self
     }
 
@@ -484,20 +474,14 @@ impl Focusable for State {
 }
 
 impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Built<'a, Message> {
+    crate::delegate_widget!(self.content, Message => children, diff);
+
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<State>()
     }
 
     fn state(&self) -> tree::State {
         tree::State::new(State::new())
-    }
-
-    fn children(&self) -> Vec<Tree> {
-        vec![Tree::new(&self.content)]
-    }
-
-    fn diff(&self, tree: &mut Tree) {
-        tree.diff_children(std::slice::from_ref(&self.content));
     }
 
     fn size(&self) -> iced::Size<Length> {

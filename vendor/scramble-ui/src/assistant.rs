@@ -3,11 +3,9 @@
 //! others while they run. Each model's API key is in the system keychain
 //! under [`keychain_service`], the same for every app.
 //!
-//! The file is `scramble/assistant.toml` in the config folder: under
-//! `$XDG_CONFIG_HOME` (`~/.config`) on Linux, `%APPDATA%` on Windows and
-//! `~/Library/Application Support` on macOS. Development builds use
-//! `assistant-dev.toml` beside it, so they never disturb installed apps.
-//! Which model an app uses is the app's own setting.
+//! The file is `scramble/assistant.toml` in `~/Library/Application Support`.
+//! Development builds use `assistant-dev.toml` beside it, so they never
+//! disturb installed apps. Which model an app uses is the app's own setting.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -90,22 +88,6 @@ pub fn keychain_service(production: bool) -> &'static str {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
-fn config_dir() -> Option<PathBuf> {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
-}
-
-#[cfg(windows)]
-fn config_dir() -> Option<PathBuf> {
-    std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-}
-
-#[cfg(target_os = "macos")]
 fn config_dir() -> Option<PathBuf> {
     std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"))
 }
@@ -133,9 +115,11 @@ pub fn change<T>(
 ) -> Result<(Vec<Model>, T), String> {
     let folder = path.parent().ok_or("The file has no folder.")?;
     std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
-    let lock = std::fs::File::create(path.with_extension("lock"))
-        .and_then(|lock| lock.lock().map(|()| lock))
-        .map_err(|error| error.to_string())?;
+    // Settings calls this on the window thread. Another application may
+    // own the lock indefinitely. Return the error before reading or editing.
+    let lock =
+        std::fs::File::create(path.with_extension("lock")).map_err(|error| error.to_string())?;
+    lock.try_lock().map_err(|error| error.to_string())?;
     let mut shared = read(path)?;
     let given = edit(&mut shared.models);
     let text = toml::to_string(&shared).map_err(|error| error.to_string())?;
@@ -244,6 +228,26 @@ mod tests {
     fn no_file_is_no_models() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(load(&dir.path().join("assistant.toml")).unwrap(), []);
+    }
+
+    #[test]
+    fn a_busy_model_file_cannot_hold_the_window_thread() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("assistant.toml");
+        let owner = std::fs::File::create(path.with_extension("lock")).unwrap();
+        owner.try_lock().unwrap();
+        let (release, waiting) = std::sync::mpsc::channel();
+        let guard = std::thread::spawn(move || {
+            let _ = waiting.recv_timeout(std::time::Duration::from_secs(2));
+            drop(owner);
+        });
+        let result = change(&path, |models| models.push(model("ollama-a", "a")));
+        let _ = release.send(());
+        guard.join().unwrap();
+        assert!(result.is_err());
+        assert!(!path.exists());
+        change(&path, |models| models.push(model("ollama-b", "b"))).unwrap();
+        assert_eq!(load(&path).unwrap(), [model("ollama-b", "b")]);
     }
 
     #[test]

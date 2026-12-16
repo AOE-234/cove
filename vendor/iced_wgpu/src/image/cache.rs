@@ -185,6 +185,11 @@ impl Cache {
         &mut self,
         handle: &core::image::Handle,
     ) -> Option<Size<u32>> {
+        // Layout can visit every item in a long filmstrip. Known dimensions
+        // need neither a cache reference nor a GPU cache hit.
+        if let core::image::Handle::Rgba { width, height, .. } = handle {
+            return Some(Size::new(*width, *height));
+        }
         self.receive();
 
         let image = load_image(
@@ -212,7 +217,7 @@ impl Cache {
         encoder: &mut wgpu::CommandEncoder,
         belt: &mut wgpu::util::StagingBelt,
         handle: &core::image::Handle,
-    ) -> Option<(&atlas::Entry, &Arc<wgpu::BindGroup>)> {
+    ) -> Option<(&atlas::Entry, &Arc<atlas::Binding>)> {
         use crate::image::raster::Memory;
 
         self.receive();
@@ -283,7 +288,7 @@ impl Cache {
         color: Option<core::Color>,
         size: Size,
         scale: f32,
-    ) -> Option<(&atlas::Entry, &Arc<wgpu::BindGroup>)> {
+    ) -> Option<(&atlas::Entry, &Arc<atlas::Binding>)> {
         // TODO: Concurrency
         self.vector
             .upload(
@@ -299,7 +304,11 @@ impl Cache {
             .map(|entry| (entry, self.atlas.bind_group()))
     }
 
-    pub fn trim(&mut self) {
+    pub fn trim(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+    ) {
         #[cfg(feature = "image")]
         {
             self.receive();
@@ -310,7 +319,14 @@ impl Cache {
         }
 
         #[cfg(feature = "svg")]
-        self.vector.trim(&mut self.atlas); // TODO: Concurrency
+        self.vector.trim(&mut self.atlas);
+
+        if let Some(layers) = self.atlas.shrink(device, encoder) {
+            #[cfg(feature = "image")]
+            self.raster.cache.remap(&layers);
+            #[cfg(feature = "svg")]
+            self.vector.remap(&layers);
+        }
     }
 
     #[cfg(feature = "image")]
@@ -481,7 +497,7 @@ mod worker {
             });
         }
 
-        pub fn drop(&self, bind_group: Arc<wgpu::BindGroup>) {
+        pub fn drop(&self, bind_group: Arc<atlas::Binding>) {
             let _ = self.jobs.send(Job::Drop(bind_group));
         }
 
@@ -517,7 +533,7 @@ mod worker {
             width: u32,
             height: u32,
         },
-        Drop(Arc<wgpu::BindGroup>),
+        Drop(Arc<atlas::Binding>),
         Quit,
     }
 
@@ -525,7 +541,7 @@ mod worker {
         Upload {
             handle: image::Handle,
             entry: atlas::Entry,
-            bind_group: Arc<wgpu::BindGroup>,
+            bind_group: Arc<atlas::Binding>,
         },
         Error {
             handle: image::Handle,
@@ -601,7 +617,8 @@ mod worker {
                 &self.device,
                 self.backend,
                 self.texture_layout.clone(),
-                width.max(height),
+                width,
+                height,
             );
 
             let Some(entry) = atlas.upload(
@@ -620,7 +637,13 @@ mod worker {
 
             self.belt.finish();
             let submission = self.queue.submit([encoder.finish()]);
-            self.belt.recall();
+            // Once submitted the queue owns the upload. A camera-sized
+            // staging belt otherwise pins its high-water mark indefinitely.
+            if rgba.len() > 4 * 1024 * 1024 {
+                self.belt = wgpu::util::StagingBelt::new(4 * 1024 * 1024);
+            } else {
+                self.belt.recall();
+            }
 
             let bind_group = atlas.bind_group().clone();
 

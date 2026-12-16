@@ -35,10 +35,16 @@ pub fn default_path() -> Option<PathBuf> {
 impl BookmarkStore {
     /// A missing or unreadable file yields an empty store.
     pub fn load_from(path: &Path) -> Self {
-        std::fs::read_to_string(path)
-            .ok()
-            .and_then(|text| toml::from_str(&text).ok())
-            .unwrap_or_default()
+        Self::read_for_update(path).unwrap_or_default()
+    }
+
+    /// A page edit must never replace an unreadable catalog with an empty one.
+    pub fn read_for_update(path: &Path) -> io::Result<Self> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => toml::from_str(&text).map_err(io::Error::other),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(error),
+        }
     }
 
     pub fn save_to(&self, path: &Path) -> io::Result<()> {
@@ -57,6 +63,17 @@ impl BookmarkStore {
             .iter()
             .find(|entry| entry.path == document)
             .map_or(&[], |entry| entry.bookmarks.as_slice())
+    }
+
+    /// Replace just one document's rows after changing page order.
+    pub fn replace(&mut self, document: &Path, bookmarks: &[Bookmark]) {
+        self.clear(document);
+        if !bookmarks.is_empty() {
+            self.documents.push(DocumentBookmarks {
+                path: document.to_owned(),
+                bookmarks: bookmarks.to_vec(),
+            });
+        }
     }
 
     /// Drops only this document's bookmarks.

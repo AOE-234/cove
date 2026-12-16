@@ -39,7 +39,6 @@ settings-default-app-no-bundle = Ahhoz, hogy a prev alapértelmezett legyen, a p
 settings-default-app-failed = Nem sikerült a prevet alapértelmezetté tenni: { $error }
 settings-storage = Tárolás
 settings-version = prev { $version } ({ $build })
-settings-version-development = prev { $version } (fejlesztői változat, { $build })
 
 ## Markup toolbar
 
@@ -96,7 +95,6 @@ markup-kind-text-box = Szövegdoboz
 markup-kind-stamp = Bélyegző
 markup-kind-redaction = Kitakarás
 markup-kind-shape = Alakzat
-markup-note-delete = Jegyzet törlése
 markup-note-done = Kész
 markup-note-placeholder = Írjon jegyzetet
 markup-notes-empty = Nincsenek kiemelések vagy jegyzetek
@@ -193,7 +191,6 @@ pdf-export = Exportálás
 pdf-settings = Beállítások
 
 pdf-search = Keresés
-pdf-search-not-found = Nincs találat
 pdf-searching = Keresés…
 pdf-search-match = { $current } / { $total }
 pdf-search-match-more = { $current } / { $total }+
@@ -259,7 +256,6 @@ pages-copied = { $count ->
 }
 pages-copy-failed = Nem sikerült másolni az oldalakat: { $error }
 pages-reading-stopped = az olvasás leállt
-pages-image-unreadable = nem olyan kép, amelyet a prev be tud olvasni
 pages-read-failed = Nem sikerült beolvasni a fájlt: { $error }
 pages-at-least-one = A dokumentumnak legalább egy oldalt tartalmaznia kell.
 pages-crop-needs-area = Előbb jelöljön ki egy területet a téglalap alakú kijelölés eszközzel.
@@ -315,8 +311,6 @@ pages-export-stopped = az exportálás leállt
 ## Start window
 
 app-start-open = Megnyitás…
-app-changed-while-opening = Ez a fájl megnyitás közben megváltozott, ezért lehet, hogy nem az a fájl, amelyet az előnézete mutatott.
-app-title-dev = { $title } (fejlesztői)
 app-viewer-missing = { $kind }: ez a megjelenítő még nem készült el.
 app-cannot-open = A prev nem tudja megnyitni ezt a fájltípust.
 app-cannot-read = A prev nem tudja beolvasni ezt a fájlt: { $error }
@@ -414,7 +408,6 @@ settings-input-language-note = Meghatározza, melyik oldalon kezdődik egy üres
 settings-appearance-system = Rendszer
 settings-appearance-light = Világos
 settings-appearance-dark = Sötét
-settings-system-accent = A rendszer kiemelőszínének használata
 settings-omarchy-note = A színek az Omarchy-téma („{ $theme }”) kiemelőszínéből készülnek.
 settings-system-accent-note = A színek a rendszer kiemelőszínéből készülnek.
 settings-system-accent-none = A rendszernek nincs kiemelőszíne, ezért a prev az alább kiválasztott színt használja.
@@ -425,7 +418,7 @@ settings-animations = Animációk
 settings-animations-note = Becsúszó sávok és panelek, sikló oldalak, valamint lágyan áttűnő menük és párbeszédpanelek.
 settings-animations-reduced = Kikapcsolva, amíg a rendszer csökkentett mozgást kér.
 settings-recent-previews = Előnézet mutatása a legutóbbi fájlokról
-settings-recent-previews-note = Kis kép minden legutóbbi PDF-ről vagy képről a kezdőablakban, egy külön, lezárt segédfolyamat készíti. Kikapcsolva a sorok a típusuk csempéjét mutatják, és egyetlen legutóbbi fájl sem kerül beolvasásra.
+settings-recent-previews-note = Kis kép minden legutóbbi PDF-ről vagy képről a kezdőablakban. Kikapcsolva a sorok a típusuk csempéjét mutatják, és egyetlen legutóbbi fájl sem kerül beolvasásra.
 settings-tone-light-only = Used in light mode.
 settings-corner-radius = Sarkok lekerekítése
 settings-corner-radius-note = A párbeszédpanelekhez és a lebegő eszköztárhoz.
@@ -506,27 +499,10 @@ image-save-as-is = Mentés így
 image-dimensions = { $width } × { $height }
 image-frame-position = képkocka: { $current } / { $total }
 image-position = { $current } / { $total }
-image-edited = szerkesztve
-image-sidebar = Oldalsáv
-image-zoom-out = Kicsinyítés
-image-zoom-in = Nagyítás
-image-zoom = { $percent }%
 image-fit = Ablakhoz igazítás
-image-actual-size = Tényleges méret
 image-undo = Visszavonás
 image-redo = Ismétlés
-image-rotate-left = Forgatás balra
-image-rotate-right = Forgatás jobbra
-image-flip-horizontal = Vízszintes tükrözés
-image-flip-vertical = Függőleges tükrözés
-image-select = Téglalap alakú kijelölés
-image-crop = Körülvágás a kijelölésre
-image-adjust-size-tool = Méret módosítása
-image-adjust-color-tool = Színek módosítása
 image-inspector = Felügyelő
-image-markup = Jelölés
-image-export = Exportálás
-image-settings = Beállítások
 image-adjust-color = Színek módosítása
 image-adjust-size = Méret módosítása
 image-exposure = Expozíció
@@ -577,17 +553,9 @@ markdown-reading-stopped = az olvasás leállt
 markdown-read-failed = A prev nem tudja beolvasni ezt a fájlt
 markdown-draw-failed = Nem sikerült megjeleníteni a dokumentumot
 markdown-export-size = A teljes dokumentum, { $width } × { $height } képpont
-markdown-not-found = Nincs találat
 markdown-match = { $current } / { $total }
 markdown-search = Keresés
-markdown-smaller-text = Kisebb szöveg
-markdown-larger-text = Nagyobb szöveg
-markdown-zoom = { $percent }%
-markdown-actual-size = Tényleges méret
-markdown-limit-width = Szövegszélesség korlátozása
 markdown-inspector = Felügyelő
-markdown-export = Exportálás
-markdown-settings = Beállítások
 markdown-file = Fájl
 markdown-document = Dokumentum
 markdown-words = Szavak
@@ -682,7 +650,6 @@ menu-show-all = Az összes megjelenítése
 menu-quit = Kilépés a prevből
 menu-file = Fájl
 menu-open = Megnyitás…
-menu-open-recent = Legutóbbi megnyitása
 menu-clear-recent = Menü törlése
 menu-close = Ablak bezárása
 menu-export = Exportálás…
@@ -730,17 +697,16 @@ menu-bring-all-to-front = Az összes előtérbe hozása
 
 ## Outside control
 
-settings-outside-control = Külső vezérlés
 # Settings tabs; Appearance and Storage use settings-appearance and
 # settings-storage.
 settings-tab-general = Általános
 settings-tab-agents = Ügynökök
 settings-allow-outside-control = Külső vezérlés engedélyezése
-settings-allow-outside-control-note = Az MI-ügynökök, például a Claude Code, a prev --mcp segítségével olvashatják és módosíthatják a prevben lévő fájljait. A prev minden új ügynök előtt rákérdez.
-# $agents is a list of agent names, such as claude-code.
+settings-allow-outside-control-note = Az MI-ügynökök a prev --mcp segítségével olvashatják és módosíthatják a prevben lévő fájljait. A prev minden új ügynök előtt rákérdez.
+# $agents is a list of agent names.
 settings-allowed-agents = Engedélyezve: { $agents }
 settings-forget-agents = Elfelejtés
-# $agent is the agent's name, such as Claude Code.
+# $agent is the agent's name.
 agent-prompt-title = Engedélyezi, hogy { $agent } vezérelje a prevet?
 agent-prompt-body = { $agent } szeretné használni a prev külső vezérlését, hogy olvassa és módosítsa a megnyitott fájljait. A külső vezérlést a Beállításokban kapcsolhatja ki.
 agent-prompt-allow = Engedélyezés
@@ -754,8 +720,7 @@ settings-ask-signing = Fájl aláírása
 settings-ask-redacting = Kitakarások alkalmazása
 settings-ask-exporting = Fájl exportálása
 settings-ask-printing = Fájl nyomtatása
-# The prompt before an agent's tool runs; $agent is the agent's name,
-# such as Claude Code.
+# The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = Engedélyezi, hogy { $agent } beolvassa ezt a fájlt?
 agent-ask-view = Engedélyezi, hogy { $agent } módosítsa a nézetet?
 agent-ask-markup = Engedélyezi, hogy { $agent } jelöléseket tegyen erre a fájlra?
@@ -778,7 +743,7 @@ settings-assistant-remove = Eltávolítás
 settings-assistant-add = Modell hozzáadása
 # The menu entry for a server that speaks OpenAI's API.
 settings-assistant-compatible = OpenAI-kompatibilis kiszolgáló
-# $example is a model name, such as claude-sonnet-5-5.
+# $example is a model name.
 settings-assistant-model = Modell, például { $example }
 settings-assistant-key = API-kulcs
 # $example is an address, such as http://localhost:11434.
@@ -834,7 +799,7 @@ assistant-shortened = A beszélgetés túl hosszú volt ahhoz, hogy a(z) { $mode
 assistant-no-model = Előbb adjon hozzá egy modellt a Beállításokban.
 assistant-add-model = Az asszisztensnek modell kell: felhőalapú modell az API-kulcsával, vagy helyi modell.
 assistant-open-settings = Modell hozzáadása
-# $model is the model's name, such as claude-sonnet-5.
+# $model is the model's name.
 assistant-switched = Most ezzel a modellel beszélget: { $model }.
 assistant-add-another = Modell hozzáadása…
 # A heading in the model menu for models on this computer; $provider is
@@ -844,7 +809,7 @@ assistant-group-local = { $provider } ezen a számítógépen
 # as 192.168.4.61.
 assistant-group-remote = { $provider } itt: { $host }
 # Why the assistant's model did not answer. $model is the model's name,
-# such as qwen3.8; $provider is who serves it, such as Anthropic or Ollama.
+# such as local-model; $provider is who serves it, such as Anthropic or Ollama.
 assistant-problem-context = A beszélgetés már nem fér bele abba, amit { $model } egyszerre el tud olvasni. Kezdjen új csevegést, vagy válasszon olyan modellt, amely többet tud olvasni.
 assistant-problem-key = { $provider } elutasította az API-kulcsot. Ellenőrizze a Beállításokban.
 assistant-problem-rate = { $provider } lassítást kér. Próbálja újra egy kis idő múlva.
@@ -885,13 +850,9 @@ app-start-menu-reveal = Show in Finder
 app-start-menu-remove = Remove from Recents
 app-start-no-match = No recent files match “{ $query }”
 app-start-clear-filter = Clear Search
-app-start-modified = Modified { $date }
 app-start-welcome = Welcome to Cove
 app-start-subtitle = Read and mark up PDFs, photos and Markdown.
-app-start-open-file = Open File…
 app-start-drop-here = Drop to open
 app-start-drop-kinds = PDFs, photos and Markdown
-app-start-key-open = Open
-app-start-key-settings = Settings
 app-start-cleared = No recent files
 app-start-yesterday = Yesterday

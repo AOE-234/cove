@@ -41,7 +41,6 @@ settings-default-app-no-bundle = Fungua prev kutoka prev.app ili uifanye kuwa ch
 settings-default-app-failed = Imeshindwa kufanya prev kuwa chaguomsingi: { $error }
 settings-storage = Hifadhi ya faili
 settings-version = prev { $version } ({ $build })
-settings-version-development = prev { $version } (toleo la usanidi, { $build })
 
 ## Markup toolbar
 
@@ -98,7 +97,6 @@ markup-kind-text-box = Kisanduku cha maandishi
 markup-kind-stamp = Muhuri
 markup-kind-redaction = Ufichaji
 markup-kind-shape = Umbo
-markup-note-delete = Futa dokezo
 markup-note-done = Nimemaliza
 markup-note-placeholder = Andika dokezo
 markup-notes-empty = Hakuna viangazio wala madokezo
@@ -195,7 +193,6 @@ pdf-export = Hamisha
 pdf-settings = Mipangilio
 
 pdf-search = Tafuta
-pdf-search-not-found = Haikupatikana
 pdf-searching = Inatafuta…
 pdf-search-match = { $current } kati ya { $total }
 pdf-search-match-more = { $current } kati ya { $total }+
@@ -261,7 +258,6 @@ pages-copied = { $count ->
 }
 pages-copy-failed = Imeshindwa kunakili kurasa: { $error }
 pages-reading-stopped = kusoma kumesimama
-pages-image-unreadable = si picha ambayo prev inaweza kusoma
 pages-read-failed = Imeshindwa kusoma faili: { $error }
 pages-at-least-one = Hati inahitaji angalau ukurasa mmoja.
 pages-crop-needs-area = Kwanza chagua eneo kwa zana ya uteuzi wa mstatili.
@@ -320,8 +316,6 @@ pages-export-stopped = kuhamisha kumesimama
 ## Start window
 
 app-start-open = Fungua…
-app-changed-while-opening = Faili hii ilibadilika ilipokuwa ikifunguliwa, kwa hiyo huenda isiwe faili iliyoonyeshwa na onyesho lake la awali.
-app-title-dev = { $title } (usanidi)
 app-viewer-missing = { $kind }: kitazamaji hiki bado hakijatengenezwa.
 app-cannot-open = prev haiwezi kufungua aina hii ya faili.
 app-cannot-read = prev haiwezi kusoma faili hii: { $error }
@@ -419,7 +413,6 @@ settings-input-language-note = Huweka upande ambao sehemu tupu ya maandishi inaa
 settings-appearance-system = Mfumo
 settings-appearance-light = Angavu
 settings-appearance-dark = Giza
-settings-system-accent = Tumia rangi ya msisitizo ya mfumo
 settings-omarchy-note = Rangi zinatokana na rangi ya msisitizo ya “{ $theme }”.
 settings-system-accent-note = Rangi zinatokana na rangi ya msisitizo ya mfumo.
 settings-system-accent-none = Mfumo hauna rangi ya msisitizo, kwa hivyo prev inatumia rangi iliyochaguliwa hapa chini.
@@ -430,7 +423,7 @@ settings-animations = Uhuishaji
 settings-animations-note = Pau, paneli na kurasa zinazoteleza, na menyu na vidirisha vinavyofifia taratibu.
 settings-animations-reduced = Umezimwa wakati mfumo unaomba mwendo uliopunguzwa.
 settings-recent-previews = Onyesha onyesho la awali la faili za hivi karibuni
-settings-recent-previews-note = Picha ndogo ya kila PDF au picha ya hivi karibuni katika dirisha la kuanza, inayotengenezwa na msaidizi tofauti uliofungwa. Ikizimwa, safu zinaonyesha kigae cha aina yake na hakuna faili ya hivi karibuni inayosomwa.
+settings-recent-previews-note = Picha ndogo ya kila PDF au picha ya hivi karibuni katika dirisha la kuanza. Ikizimwa, safu zinaonyesha kigae cha aina yake na hakuna faili ya hivi karibuni inayosomwa.
 settings-tone-light-only = Used in light mode.
 settings-corner-radius = Mviringo wa pembe
 settings-corner-radius-note = Kwa vidirisha na upau wa zana unaoelea.
@@ -511,27 +504,10 @@ image-save-as-is = Hifadhi Ilivyo
 image-dimensions = { $width } × { $height }
 image-frame-position = fremu { $current } kati ya { $total }
 image-position = { $current } kati ya { $total }
-image-edited = imehaririwa
-image-sidebar = Upau wa pembeni
-image-zoom-out = Sogeza mbali
-image-zoom-in = Vuta karibu
-image-zoom = { $percent }%
 image-fit = Tosheleza dirisha
-image-actual-size = Ukubwa halisi
 image-undo = Tendua
 image-redo = Rudia
-image-rotate-left = Zungusha kushoto
-image-rotate-right = Zungusha kulia
-image-flip-horizontal = Geuza mlalo
-image-flip-vertical = Geuza wima
-image-select = Uteuzi wa mstatili
-image-crop = Punguza hadi uteuzi
-image-adjust-size-tool = Rekebisha ukubwa
-image-adjust-color-tool = Rekebisha rangi
 image-inspector = Kikaguzi
-image-markup = Alama
-image-export = Hamisha
-image-settings = Mipangilio
 image-adjust-color = Rekebisha Rangi
 image-adjust-size = Rekebisha Ukubwa
 image-exposure = Mwangaza
@@ -582,17 +558,9 @@ markdown-reading-stopped = kusoma kumesimama
 markdown-read-failed = prev haiwezi kusoma faili hii
 markdown-draw-failed = Imeshindwa kuchora hati
 markdown-export-size = Hati nzima, pikseli { $width } × { $height }
-markdown-not-found = Haikupatikana
 markdown-match = { $current } kati ya { $total }
 markdown-search = Tafuta
-markdown-smaller-text = Maandishi madogo zaidi
-markdown-larger-text = Maandishi makubwa zaidi
-markdown-zoom = { $percent }%
-markdown-actual-size = Ukubwa halisi
-markdown-limit-width = Weka kikomo cha upana wa maandishi
 markdown-inspector = Kikaguzi
-markdown-export = Hamisha
-markdown-settings = Mipangilio
 markdown-file = Faili
 markdown-document = Hati
 markdown-words = Maneno
@@ -733,17 +701,16 @@ menu-bring-all-to-front = Leta Zote Mbele
 
 ## Outside control
 
-settings-outside-control = Udhibiti wa nje
 # Settings tabs; Appearance and Storage use settings-appearance and
 # settings-storage.
 settings-tab-general = Jumla
 settings-tab-agents = Mawakala
 settings-allow-outside-control = Ruhusu udhibiti wa nje
-settings-allow-outside-control-note = Mawakala wa AI kama Claude Code wanaweza kusoma na kubadilisha faili zako katika prev, kupitia prev --mcp. prev huuliza kabla ya kila wakala mpya.
-# $agents is a list of agent names, such as claude-code.
+settings-allow-outside-control-note = Mawakala wa AI wanaweza kusoma na kubadilisha faili zako katika prev, kupitia prev --mcp. prev huuliza kabla ya kila wakala mpya.
+# $agents is a list of agent names.
 settings-allowed-agents = Wanaoruhusiwa: { $agents }
 settings-forget-agents = Sahau
-# $agent is the agent's name, such as Claude Code.
+# $agent is the agent's name.
 agent-prompt-title = Ruhusu { $agent } kudhibiti prev?
 agent-prompt-body = { $agent } anaomba kutumia udhibiti wa nje wa prev, ili kusoma faili zako zilizofunguliwa na kuzibadilisha. Unaweza kuzima udhibiti wa nje katika Mipangilio.
 agent-prompt-allow = Ruhusu
@@ -757,8 +724,7 @@ settings-ask-signing = Kuweka sahihi kwenye faili
 settings-ask-redacting = Kutekeleza ufichaji
 settings-ask-exporting = Kuhamisha faili
 settings-ask-printing = Kuchapisha faili
-# The prompt before an agent's tool runs; $agent is the agent's name,
-# such as Claude Code.
+# The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = Ruhusu { $agent } kusoma faili hii?
 agent-ask-view = Ruhusu { $agent } kubadilisha mwonekano?
 agent-ask-markup = Ruhusu { $agent } kuweka alama kwenye faili hii?
@@ -781,7 +747,7 @@ settings-assistant-remove = Ondoa
 settings-assistant-add = Ongeza modeli
 # The menu entry for a server that speaks OpenAI's API.
 settings-assistant-compatible = Seva inayooana na OpenAI
-# $example is a model name, such as claude-sonnet-5-5.
+# $example is a model name.
 settings-assistant-model = Modeli, kwa mfano { $example }
 settings-assistant-key = Ufunguo wa API
 # $example is an address, such as http://localhost:11434.
@@ -837,7 +803,7 @@ assistant-shortened = Gumzo lilikuwa refu mno kwa { $model } kulisoma kwa mara m
 assistant-no-model = Ongeza modeli katika Mipangilio kwanza.
 assistant-add-model = Msaidizi anahitaji modeli: modeli ya wingu pamoja na ufunguo wake wa API, au modeli ya ndani.
 assistant-open-settings = Ongeza modeli
-# $model is the model's name, such as claude-sonnet-5.
+# $model is the model's name.
 assistant-switched = Sasa unazungumza na { $model }.
 assistant-add-another = Ongeza modeli…
 # A heading in the model menu for models on this computer; $provider is
@@ -847,7 +813,7 @@ assistant-group-local = { $provider } kwenye kompyuta hii
 # as 192.168.4.61.
 assistant-group-remote = { $provider } kwenye { $host }
 # Why the assistant's model did not answer. $model is the model's name,
-# such as qwen3.8; $provider is who serves it, such as Anthropic or Ollama.
+# such as local-model; $provider is who serves it, such as Anthropic or Ollama.
 assistant-problem-context = Mazungumzo hayatoshi tena katika kiasi ambacho { $model } inaweza kusoma kwa wakati mmoja. Anzisha gumzo jipya, au chagua modeli inayoweza kusoma zaidi.
 assistant-problem-key = { $provider } imekataa ufunguo wa API. Uangalie katika Mipangilio.
 assistant-problem-rate = { $provider } inaomba upunguze kasi. Jaribu tena baada ya muda mfupi.
@@ -888,13 +854,9 @@ app-start-menu-reveal = Show in Finder
 app-start-menu-remove = Remove from Recents
 app-start-no-match = No recent files match “{ $query }”
 app-start-clear-filter = Clear Search
-app-start-modified = Modified { $date }
 app-start-welcome = Welcome to Cove
 app-start-subtitle = Read and mark up PDFs, photos and Markdown.
-app-start-open-file = Open File…
 app-start-drop-here = Drop to open
 app-start-drop-kinds = PDFs, photos and Markdown
-app-start-key-open = Open
-app-start-key-settings = Settings
 app-start-cleared = No recent files
 app-start-yesterday = Yesterday

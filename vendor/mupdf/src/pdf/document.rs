@@ -586,6 +586,28 @@ impl PdfDocument {
         let len = bytes.len();
         let mut buf = Buffer::with_capacity(len);
         buf.write_all(bytes)?;
+        Self::from_buffer(buf)
+    }
+
+    /// Read exactly one snapshot. Keep the buffer private so nobody can append
+    /// to it and invalidate the stream's pointers while the PDF is open.
+    pub fn from_reader(reader: impl Read, size: u64) -> Result<Self, Error> {
+        let capacity = usize::try_from(size)?;
+        // SAFETY: the wrapper catches allocation errors. This is the sole
+        // owner of the new buffer until fz_open_buffer retains it.
+        let inner = unsafe { ffi_try!(mupdf_new_buffer(context(), capacity)) }?;
+        let mut buf = unsafe { Buffer::from_raw(inner) };
+        let mut source =
+            io::BufReader::with_capacity(capacity.clamp(8192, 1024 * 1024), reader.take(size));
+        if io::copy(&mut source, &mut buf)? != size {
+            return Err(
+                io::Error::new(io::ErrorKind::UnexpectedEof, "PDF shortened while opening").into(),
+            );
+        }
+        Self::from_buffer(buf)
+    }
+
+    fn from_buffer(buf: Buffer) -> Result<Self, Error> {
         unsafe { ffi_try!(mupdf_pdf_open_document_from_bytes(context(), buf.inner)) }
             .map(|inner| unsafe { Self::from_raw(inner) })
     }

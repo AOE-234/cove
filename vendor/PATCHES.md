@@ -83,11 +83,12 @@ License: AGPL-3.0 (see `mupdf/LICENSE`).
 
 **Why:** Find works out which letters a reader can see by watching MuPDF
 draw each page through a Rust drawing device (`NativeDevice`,
-`crates/prev-pdf/src/mupdf_visibility.rs`, wish 185). The wrapper's bridge
+`crates/prev-pdf/src/mupdf_visibility.rs`). The wrapper's bridge
 functions for that device are called from C, where a Rust panic cannot
 unwind: it aborts the whole program. Several of them unwrapped values that
 come from the document, so a PDF with alternate text, a structure tag or a
-layer name that is not valid UTF-8 closed Cove during testing.
+layer name that is not valid UTF-8 closed Cove (a real-world PDF triggered this
+during testing).
 
 **Change:** all in `src/device/native.rs`. `with_rust_device` stops any panic
 with `catch_unwind` (the call then does nothing, and returns its default).
@@ -106,6 +107,14 @@ The image, pixmap and PDF filter bindings also support independent soft
 masks on per-occurrence replacements. The callback returns an owned image
 so it cannot silently reuse the old mask. Run the `prev-pdf` sharpening
 tests on upgrades, including the shared-mask and reduced-zoom comparisons.
+
+`mupdf/src/pdf/document.rs` adds `PdfDocument::from_reader`.
+A bounded reader fills one private MuPDF buffer. The stream retains it after
+opening, so an incremental save reads the original signed bytes even if
+another app truncates the file. The allocator in `mupdf-sys/wrapper/buffer.c`
+catches MuPDF allocation exceptions before returning to Rust. On upgrades,
+check that `fz_open_buffer` still retains the buffer and rerun the signed
+PDF test in `crates/prev-pdf/tests/pdf_editing/pages.rs` (opening_snapshot).
 
 ## smithay-clipboard 0.7.3
 
@@ -254,8 +263,19 @@ Copied from crates.io and wired in with `[patch.crates-io]` in the root
   gives them, not device pixels. iced takes pixel deltas as points, so
   on a Retina display the view scrolled twice as far as the fingers
   moved; Preview's moves with them. The per-view wheel ramp in
-  `src/platform/macos/pacing.rs` scales rapid phase-less wheel events
-  before dispatch, leaving trackpad gestures, momentum and zoom alone.
+  `src/platform/macos/pacing.rs` measures phase-less mouse travel before
+  dispatch. Match iced_widget's 15 points per Mac wheel line and count
+  precise deltas directly. Leave the first 550 ms and the first 500 points
+  at normal speed. After both, ease up to 3× over 1.2 seconds, then to
+  12× by five seconds of fast spinning (later if distance delays the ramp).
+  Recent speed (180 ms time constant) fades the boost from full at 550
+  points/s to none at 350 points/s. Reading time cannot prime a short flick.
+  A single 150–350 ms re-grip holds the gain and its time still advances the
+  ramp, but only when the stroke before it, lift included, moved faster than
+  350 points/s. Small reading nudges with a lift start over at normal speed.
+  Two such gaps in a row, a longer pause, a change of direction, axis or
+  units, or a pointer move of at least 32 points starts over. Touch gestures,
+  momentum and Command-wheel zoom pass through unchanged and reset the ramp.
 - `src/platform_impl/macos/view.rs`: a trackpad pinch is also sent as
   a Command-scroll: Command alone down, a scroll by pixels, then the keys
   held before. iced has no pinch event and drops winit's `PinchGesture`,
@@ -313,8 +333,9 @@ Copied from crates.io and wired in with `[patch.crates-io]` in the root
   in `iced_winit`) so returning from another window while Laser Pointer is
   active never leaves a stuck system arrow cursor visible.
 
-The full diff is `winit.patch` (`diff -ruN` of `src/` and `Cargo.toml`
-against the crates.io release).
+The historical diff in `winit.patch` predates the wheel handling. When
+updating winit, also carry over the current `WheelAcceleration` and its
+per-view dispatch and resets from `src/platform_impl/macos/view.rs`.
 
 **Updating:** when iced moves to a newer winit, re-apply the patch to that
 version, or drop the copy if winit comes to expose both.
@@ -331,7 +352,7 @@ tick requests one presentation. Other windows retain their widget caches
 until they need them. Low-level tile completions can join the pending update
 for their own window. Unrelated commands retain ordinary dispatch.
 
-For wish 289, `iced_winit/src/lib.rs` keeps the pointer position when each
+`iced_winit/src/lib.rs` keeps the pointer position when each
 event arrives. Previously a quick click on a photo thumbnail followed by
 Rotate could turn the previous photo twice. Iced uses one pointer position
 for a whole widget update, including its menus and overlays. Both the idle
@@ -363,3 +384,25 @@ check. `src/layer.rs`, `src/lib.rs`, and `src/engine.rs` also rasterize
 linear-to-sRGB premultiplied BGRA blending) so mesh-rendered overlays like
 the Laser Pointer wake and trail match the GPU path in software rendering.
 Compare these files with the crates.io release when updating iced.
+
+### Display memory in iced_wgpu
+
+The image cache retires unused entries on every frame, including frames
+with no new images. Layout reads the dimensions of raw pixels directly.
+After drawing, the renderer can copy occupied atlas layers into a smaller
+texture and remap both raster and vector entries. Keep the GL layer rules.
+Single-image worker textures use the image's width and height when the
+device permits, with the previous fragmented path for oversized images.
+The worker releases large staging buffers after submission. The binding
+counts RGBA texture storage once across all of its users for the reader's
+shared display budget. See src/lib.rs and src/image in iced_wgpu.
+
+### Binary size in mupdf-sys (W1-A)
+
+In `vendor/mupdf-sys/build.rs`, `Build::run` sets `FZ_ENABLE_HYPHEN=0` (dropping
+embedded EPUB hyphenation data `hyph-all.zip`, which Cove never loads) and
+`build_wrapper` passes `-fvisibility=hidden` when compiling the C wrapper on
+non-Windows, non-Emscripten targets. In `vendor/mupdf-sys/make.rs`, `Make::run`
+also passes `-fvisibility=hidden` for MuPDF C/C++ objects on non-Windows,
+non-Emscripten targets so internal MuPDF symbols are not exported from the
+linked binary.

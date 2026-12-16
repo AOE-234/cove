@@ -39,7 +39,6 @@ settings-default-app-no-bundle = Obre el prev des de prev.app per establir-lo pe
 settings-default-app-failed = No s'ha pogut establir el prev per defecte: { $error }
 settings-storage = Emmagatzematge
 settings-version = prev { $version } ({ $build })
-settings-version-development = prev { $version } (versió de desenvolupament, { $build })
 
 ## Markup toolbar
 
@@ -96,7 +95,6 @@ markup-kind-text-box = Quadre de text
 markup-kind-stamp = Segell
 markup-kind-redaction = Censura
 markup-kind-shape = Forma
-markup-note-delete = Suprimeix la nota
 markup-note-done = Fet
 markup-note-placeholder = Escriu una nota
 markup-notes-empty = No hi ha ressaltats ni notes
@@ -193,7 +191,6 @@ pdf-export = Exporta
 pdf-settings = Configuració
 
 pdf-search = Cerca
-pdf-search-not-found = No s'ha trobat
 pdf-searching = S'està cercant…
 pdf-search-match = { $current } de { $total }
 pdf-search-match-more = { $current } de { $total }+
@@ -259,7 +256,6 @@ pages-copied = { $count ->
 }
 pages-copy-failed = No s'han pogut copiar les pàgines: { $error }
 pages-reading-stopped = la lectura s'ha aturat
-pages-image-unreadable = no és una imatge que el prev pugui llegir
 pages-read-failed = No s'ha pogut llegir el fitxer: { $error }
 pages-at-least-one = Un document ha de tenir com a mínim una pàgina.
 pages-crop-needs-area = Primer tria una àrea amb l'eina de selecció rectangular.
@@ -318,8 +314,6 @@ pages-export-stopped = l'exportació s'ha aturat
 ## Start window
 
 app-start-open = Obre…
-app-changed-while-opening = Aquest fitxer ha canviat mentre s’obria, així que potser no és el fitxer que mostrava la previsualització.
-app-title-dev = { $title } (desenvolupament)
 app-viewer-missing = { $kind }: aquest visualitzador encara no està fet.
 app-cannot-open = El prev no pot obrir aquest tipus de fitxer.
 app-cannot-read = El prev no pot llegir aquest fitxer: { $error }
@@ -420,7 +414,6 @@ settings-input-language-note = Defineix el costat on comença un camp de text bu
 settings-appearance-system = Sistema
 settings-appearance-light = Clar
 settings-appearance-dark = Fosc
-settings-system-accent = Utilitza el color d'accent del sistema
 settings-omarchy-note = Els colors es creen a partir de l'accent de «{ $theme }».
 settings-system-accent-note = Els colors es creen a partir del color d'accent del sistema.
 settings-system-accent-none = El sistema no té cap color d'accent, de manera que el prev utilitza el que s'ha triat a continuació.
@@ -431,7 +424,7 @@ settings-animations = Animacions
 settings-animations-note = Barres i panells que llisquen, pàgines que es desplacen suaument i menús i diàlegs que apareixen amb un fos suau.
 settings-animations-reduced = Desactivades mentre el sistema demani moviment reduït.
 settings-recent-previews = Mostra previsualitzacions dels fitxers recents
-settings-recent-previews-note = Una imatge petita de cada PDF o imatge recent a la finestra d’inici, feta per un ajudant separat i restringit. Desactivat, les files mostren la icona del seu tipus i no es llegeix cap fitxer recent.
+settings-recent-previews-note = Una imatge petita de cada PDF o imatge recent a la finestra d’inici. Desactivat, les files mostren la icona del seu tipus i no es llegeix cap fitxer recent.
 settings-tone-light-only = Used in light mode.
 settings-corner-radius = Radi de les cantonades
 settings-corner-radius-note = Per als diàlegs i la barra d'eines flotant.
@@ -512,27 +505,10 @@ image-save-as-is = Desa-ho igualment
 image-dimensions = { $width } × { $height }
 image-frame-position = fotograma { $current } de { $total }
 image-position = { $current } de { $total }
-image-edited = editada
-image-sidebar = Barra lateral
-image-zoom-out = Redueix
-image-zoom-in = Amplia
-image-zoom = { $percent } %
 image-fit = Ajusta a la finestra
-image-actual-size = Mida real
 image-undo = Desfés
 image-redo = Refés
-image-rotate-left = Gira a l'esquerra
-image-rotate-right = Gira a la dreta
-image-flip-horizontal = Inverteix horitzontalment
-image-flip-vertical = Inverteix verticalment
-image-select = Selecció rectangular
-image-crop = Retalla a la selecció
-image-adjust-size-tool = Ajusta la mida
-image-adjust-color-tool = Ajusta el color
 image-inspector = Inspector
-image-markup = Marques
-image-export = Exporta
-image-settings = Configuració
 image-adjust-color = Ajusta el color
 image-adjust-size = Ajusta la mida
 image-exposure = Exposició
@@ -583,17 +559,9 @@ markdown-reading-stopped = la lectura s'ha aturat
 markdown-read-failed = El prev no pot llegir aquest fitxer
 markdown-draw-failed = No s'ha pogut dibuixar el document
 markdown-export-size = Tot el document, { $width } × { $height } píxels
-markdown-not-found = No s'ha trobat
 markdown-match = { $current } de { $total }
 markdown-search = Cerca
-markdown-smaller-text = Text més petit
-markdown-larger-text = Text més gran
-markdown-zoom = { $percent } %
-markdown-actual-size = Mida real
-markdown-limit-width = Limita l'amplada del text
 markdown-inspector = Inspector
-markdown-export = Exporta
-markdown-settings = Configuració
 markdown-file = Fitxer
 markdown-document = Document
 markdown-words = Paraules
@@ -688,7 +656,6 @@ menu-show-all = Mostra-ho tot
 menu-quit = Surt del prev
 menu-file = Fitxer
 menu-open = Obre…
-menu-open-recent = Obre els recents
 menu-clear-recent = Buida el menú
 menu-close = Tanca la finestra
 menu-export = Exporta…
@@ -736,17 +703,16 @@ menu-bring-all-to-front = Porta-ho tot al davant
 
 ## Outside control
 
-settings-outside-control = Control extern
 # Settings tabs; Appearance and Storage use settings-appearance and
 # settings-storage.
 settings-tab-general = General
 settings-tab-agents = Agents
 settings-allow-outside-control = Permet el control extern
-settings-allow-outside-control-note = Els agents d'IA com ara Claude Code poden llegir i canviar els teus fitxers al prev mitjançant prev --mcp. El prev pregunta abans de cada agent nou.
-# $agents is a list of agent names, such as claude-code.
+settings-allow-outside-control-note = Els agents d'IA poden llegir i canviar els teus fitxers al prev mitjançant prev --mcp. El prev pregunta abans de cada agent nou.
+# $agents is a list of agent names.
 settings-allowed-agents = Permesos: { $agents }
 settings-forget-agents = Oblida
-# $agent is the agent's name, such as Claude Code.
+# $agent is the agent's name.
 agent-prompt-title = Vols permetre que { $agent } controli el prev?
 agent-prompt-body = { $agent } demana fer servir el control extern del prev per llegir els fitxers oberts i canviar-los. Pots desactivar el control extern a Configuració.
 agent-prompt-allow = Permet
@@ -760,8 +726,7 @@ settings-ask-signing = Signi un fitxer
 settings-ask-redacting = Apliqui censures
 settings-ask-exporting = Exporti un fitxer
 settings-ask-printing = Imprimeixi un fitxer
-# The prompt before an agent's tool runs; $agent is the agent's name,
-# such as Claude Code.
+# The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = Vols permetre que { $agent } llegeixi aquest fitxer?
 agent-ask-view = Vols permetre que { $agent } canviï la visualització?
 agent-ask-markup = Vols permetre que { $agent } afegeixi marques a aquest fitxer?
@@ -785,7 +750,7 @@ settings-assistant-remove = Elimina
 settings-assistant-add = Afegeix un model
 # The menu entry for a server that speaks OpenAI's API.
 settings-assistant-compatible = Servidor compatible amb OpenAI
-# $example is a model name, such as claude-sonnet-5-5.
+# $example is a model name.
 settings-assistant-model = Model, com ara { $example }
 settings-assistant-key = Clau d'API
 # $example is an address, such as http://localhost:11434.
@@ -841,7 +806,7 @@ assistant-shortened = El xat era massa llarg perquè { $model } el llegís d'una
 assistant-no-model = Primer afegeix un model a Configuració.
 assistant-add-model = L'assistent necessita un model: un model al núvol amb la seva clau d'API, o un model local.
 assistant-open-settings = Afegeix un model
-# $model is the model's name, such as claude-sonnet-5.
+# $model is the model's name.
 assistant-switched = Ara parles amb { $model }.
 assistant-add-another = Afegeix un model…
 # A heading in the model menu for models on this computer; $provider is
@@ -851,7 +816,7 @@ assistant-group-local = { $provider } en aquest ordinador
 # as 192.168.4.61.
 assistant-group-remote = { $provider } a { $host }
 # Why the assistant's model did not answer. $model is the model's name,
-# such as qwen3.8; $provider is who serves it, such as Anthropic or Ollama.
+# such as local-model; $provider is who serves it, such as Anthropic or Ollama.
 assistant-problem-context = La conversa ja no cap en el que { $model } pot llegir alhora. Comença un xat nou o tria un model que pugui llegir més.
 assistant-problem-key = { $provider } ha rebutjat la clau d'API. Revisa-la a Configuració.
 assistant-problem-rate = { $provider } demana anar més a poc a poc. Torna-ho a provar d'aquí a un moment.
@@ -892,13 +857,9 @@ app-start-menu-reveal = Show in Finder
 app-start-menu-remove = Remove from Recents
 app-start-no-match = No recent files match “{ $query }”
 app-start-clear-filter = Clear Search
-app-start-modified = Modified { $date }
 app-start-welcome = Welcome to Cove
 app-start-subtitle = Read and mark up PDFs, photos and Markdown.
-app-start-open-file = Open File…
 app-start-drop-here = Drop to open
 app-start-drop-kinds = PDFs, photos and Markdown
-app-start-key-open = Open
-app-start-key-settings = Settings
 app-start-cleared = No recent files
 app-start-yesterday = Yesterday

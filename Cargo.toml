@@ -11,6 +11,12 @@ license = "AGPL-3.0-or-later"
 repository = "https://github.com/AOE-234/cove"
 
 [workspace.dependencies]
+prev-test-kit = { path = "crates/prev-test-kit" }
+prev-app = { path = "crates/prev-app", default-features = false }
+prev-pdf-ui = { path = "crates/prev-pdf-ui" }
+prev-photo-ui = { path = "crates/prev-photo-ui" }
+prev-chrome = { path = "crates/prev-chrome", default-features = false }
+prev-markdown = { path = "crates/prev-markdown" }
 prev-image = { path = "crates/prev-image", version = "2.2.2" }
 prev-pdf = { path = "crates/prev-pdf", version = "2.2.2" }
 prev-store = { path = "crates/prev-store", version = "2.2.2" }
@@ -28,14 +34,122 @@ all = { level = "warn", priority = -1 }
 opt-level = 2
 debug = false
 
+# The headless tests lay out and draw hundreds of windows. Optimize prev at
+# level 1 (dependencies stay at level 2 above) so test runs stay fast while
+# cutting incremental rebuild time by ~28%.
+[profile.test.package.prev-test-kit]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.test.package.prev-app]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.test.package.prev-pdf-ui]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.test.package.prev-photo-ui]
+opt-level = 1
+debug = "line-tables-only"
+
 [profile.test.package.prev]
-opt-level = 2
+opt-level = 1
 debug = "line-tables-only"
 
 [profile.release]
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# Favor size in interface and support libraries. Keep PDF, image
+# and GPU rendering paths at the release default.
+[profile.release.package.prev-app]
+opt-level = "z"
+
+[profile.release.package.prev-chrome]
+opt-level = "z"
+
+[profile.release.package.prev-markdown]
+opt-level = "z"
+
+[profile.release.package.prev-store]
+opt-level = "z"
+
+[profile.release.package.prev-assist]
+opt-level = "z"
+
+[profile.release.package.scramble-ui]
+opt-level = "z"
+
+[profile.release.package.naga]
+opt-level = "z"
+
+[profile.release.package.mermaid-rs-renderer]
+opt-level = "z"
+
+[profile.release.package.latex-rust]
+opt-level = "z"
+
+[profile.release.package.rmcp]
+opt-level = "z"
+
+[profile.release.package.tokio]
+opt-level = "z"
+
+[profile.release.package.winit]
+opt-level = "z"
+
+[profile.release.package.muda]
+opt-level = "z"
+
+[profile.release.package.iced_widget]
+opt-level = "z"
+
+[profile.release.package.regex-automata]
+opt-level = "z"
+
+[profile.release.package.regex-syntax]
+opt-level = "z"
+
+[profile.release.package.pulldown-cmark]
+opt-level = "z"
+
+[profile.release.package.toml]
+opt-level = "z"
+
+[profile.release.package.toml_edit]
+opt-level = "z"
+
+[profile.release.package.prev-frame-timing]
+opt-level = "z"
+
+[profile.release.package.usvg]
+opt-level = "z"
+
+[profile.release.package.aho-corasick]
+opt-level = "z"
+
+[profile.release.package.i18n-embed]
+opt-level = "z"
+
+[profile.release.package.fluent-bundle]
+opt-level = "z"
+
+[profile.release.package.iced_winit]
+opt-level = "z"
+
+[profile.release.package.iced_core]
+opt-level = "z"
+
+[profile.release.package.iced_runtime]
+opt-level = "z"
+
+[profile.release.package.iced_program]
+opt-level = "z"
+
+[profile.release.package.serde_json]
+opt-level = "z"
 
 # Adds file drag and drop to the clipboard's data device; see vendor/PATCHES.md.
 [patch.crates-io]

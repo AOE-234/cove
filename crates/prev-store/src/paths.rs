@@ -1,9 +1,39 @@
-//! Where prev keeps its own files: the XDG base directories, on Windows
-//! `%APPDATA%` and `%LOCALAPPDATA%`, and on macOS `~/Library`.
+//! Where prev keeps its own files, under `~/Library` on macOS.
 
 use std::env;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{OnceLock, RwLock};
+
+/// Read-only input for Start and its legacy preference. Refuse links, pipes,
+/// oversized files and a file replaced between listing and opening.
+pub fn read_regular(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
+    use crate::atomic::FileIdentity;
+    use std::io::{Error, Read};
+    let seen = path.symlink_metadata()?;
+    if !seen.is_file() || seen.len() > limit {
+        return Err(Error::other("Not a small regular file"));
+    }
+    let mut options = std::fs::OpenOptions::new();
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // O_NONBLOCK | O_NOFOLLOW on macOS.
+        options.custom_flags(0x0004 | 0x0100);
+    }
+    let file = options.read(true).open(path)?;
+    let opened = file.metadata()?;
+    if !opened.is_file()
+        || FileIdentity::from_metadata(&opened) != FileIdentity::from_metadata(&seen)
+    {
+        return Err(Error::other("File changed before reading"));
+    }
+    let mut bytes = Vec::new();
+    file.take(seen.len().saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != seen.len() {
+        return Err(Error::other("File changed while reading"));
+    }
+    Ok(bytes)
+}
 
 /// Set when built by `scripts/install.sh`. Every other build is a
 /// development build, which keeps its own settings, data and instance
@@ -61,7 +91,6 @@ fn remove_ended_test_roots(temp: &Path) {
 
 /// Whether process `process` still runs. When that cannot be told, it is
 /// taken to be running, so its folder is kept.
-#[cfg(unix)]
 fn process_is_running(process: u32) -> bool {
     std::process::Command::new("/bin/kill")
         .args(["-0", &process.to_string()])
@@ -71,11 +100,6 @@ fn process_is_running(process: u32) -> bool {
         .status()
         .ok()
         .is_none_or(|status| status.success())
-}
-
-#[cfg(not(unix))]
-fn process_is_running(_process: u32) -> bool {
-    true
 }
 
 /// `path` for this build: unchanged in the app; in a test build, moved from
@@ -125,90 +149,14 @@ pub fn refuse_real_folder_in_tests(path: &Path) {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
-fn real_xdg_dir(variable: &str, fallback_under_home: &str) -> Option<PathBuf> {
-    env::var_os(variable)
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| home().map(|home| home.join(fallback_under_home)))
-}
-
-#[cfg(not(any(windows, target_os = "macos")))]
-fn xdg_dir(variable: &str, fallback_under_home: &str) -> Option<PathBuf> {
-    real_xdg_dir(variable, fallback_under_home).map(for_this_build)
-}
-
-#[cfg(not(any(windows, target_os = "macos")))]
-fn real_folders_of(app: &str) -> Vec<PathBuf> {
-    [
-        ("XDG_CONFIG_HOME", ".config"),
-        ("XDG_DATA_HOME", ".local/share"),
-        ("XDG_STATE_HOME", ".local/state"),
-        ("XDG_CACHE_HOME", ".cache"),
-    ]
-    .into_iter()
-    .filter_map(|(variable, fallback)| real_xdg_dir(variable, fallback))
-    .flat_map(|dir| [dir.join(app), dir.join(format!("{app}.toml"))])
-    .collect()
-}
-
 /// Window layouts stay local, even when the settings folder roams.
 pub fn session_file() -> Option<PathBuf> {
     state_dir().map(|dir| dir.join("session.toml"))
 }
 
-/// A folder named by a Windows environment variable, such as `APPDATA`.
-#[cfg(windows)]
-fn real_known_dir(variable: &str) -> Option<PathBuf> {
-    env::var_os(variable)
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-}
-
-#[cfg(windows)]
-fn known_dir(variable: &str) -> Option<PathBuf> {
-    real_known_dir(variable).map(for_this_build)
-}
-
-#[cfg(windows)]
-fn real_folders_of(app: &str) -> Vec<PathBuf> {
-    ["APPDATA", "LOCALAPPDATA"]
-        .into_iter()
-        .filter_map(real_known_dir)
-        .map(|dir| dir.join(app))
-        .collect()
-}
-
-/// The home folder: `$HOME`, or `%USERPROFILE%` on Windows.
+/// The home folder (`$HOME`).
 pub fn home() -> Option<PathBuf> {
-    let variable = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    env::var_os(variable).map(PathBuf::from)
-}
-
-/// `$XDG_CONFIG_HOME/prev`, where settings were kept before they moved
-/// to `config_file`.
-#[cfg(not(any(windows, target_os = "macos")))]
-pub fn config_dir() -> Option<PathBuf> {
-    xdg_dir("XDG_CONFIG_HOME", ".config").map(|dir| dir.join(APP_DIR))
-}
-
-/// `%APPDATA%\prev`, which also holds the settings file.
-#[cfg(windows)]
-pub fn config_dir() -> Option<PathBuf> {
-    known_dir("APPDATA").map(|dir| dir.join(APP_DIR))
-}
-
-/// `$XDG_CONFIG_HOME/prev.toml`, the settings file (`prev-dev.toml` for
-/// development builds).
-#[cfg(not(any(windows, target_os = "macos")))]
-pub fn config_file() -> Option<PathBuf> {
-    xdg_dir("XDG_CONFIG_HOME", ".config").map(|dir| dir.join(format!("{APP_DIR}.toml")))
-}
-
-/// `%APPDATA%\prev\prev.toml` (`prev-dev` for development builds).
-#[cfg(windows)]
-pub fn config_file() -> Option<PathBuf> {
-    config_dir().map(|dir| dir.join(format!("{APP_DIR}.toml")))
+    env::var_os("HOME").map(PathBuf::from)
 }
 
 /// Where prev keeps the user's data, as chosen in the settings.
@@ -279,54 +227,11 @@ pub fn abbreviate_home(path: &Path) -> PathBuf {
     }
 }
 
-/// `$XDG_DATA_HOME/prev`, for version history and signatures.
-#[cfg(not(any(windows, target_os = "macos")))]
-pub fn data_dir() -> Option<PathBuf> {
-    xdg_dir("XDG_DATA_HOME", ".local/share").map(|dir| dir.join(APP_DIR))
-}
-
-/// `$XDG_STATE_HOME/prev`, for recent files and window state.
-#[cfg(not(any(windows, target_os = "macos")))]
-pub fn state_dir() -> Option<PathBuf> {
-    xdg_dir("XDG_STATE_HOME", ".local/state").map(|dir| dir.join(APP_DIR))
-}
-
-/// `$XDG_CACHE_HOME/prev`, for files made for other apps, such as pages
-/// dragged out as a PDF.
-#[cfg(not(any(windows, target_os = "macos")))]
-pub fn cache_dir() -> Option<PathBuf> {
-    xdg_dir("XDG_CACHE_HOME", ".cache").map(|dir| dir.join(APP_DIR))
-}
-
-/// `%APPDATA%\prev`, roaming with the user, for version history and
-/// signatures.
-#[cfg(windows)]
-pub fn data_dir() -> Option<PathBuf> {
-    config_dir()
-}
-
-/// `%LOCALAPPDATA%\prev`, kept on this computer.
-#[cfg(windows)]
-pub fn state_dir() -> Option<PathBuf> {
-    known_dir("LOCALAPPDATA").map(|dir| dir.join(APP_DIR))
-}
-
-/// `%LOCALAPPDATA%\prev\cache`.
-#[cfg(windows)]
-pub fn cache_dir() -> Option<PathBuf> {
-    state_dir().map(|dir| dir.join("cache"))
-}
-
-/// `$XDG_RUNTIME_DIR/prev`, for the single instance socket. macOS has
-/// no runtime folder; there it is under `$TMPDIR`, which macOS gives each
-/// user.
+/// For the single instance socket, under `$XDG_RUNTIME_DIR` if set or
+/// macOS's per-user `$TMPDIR`.
 pub fn runtime_dir() -> Option<PathBuf> {
     env::var_os("XDG_RUNTIME_DIR")
-        .or_else(|| {
-            cfg!(target_os = "macos")
-                .then(|| env::var_os("TMPDIR"))
-                .flatten()
-        })
+        .or_else(|| env::var_os("TMPDIR"))
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .map(|dir| dir.join(APP_DIR))
@@ -334,12 +239,10 @@ pub fn runtime_dir() -> Option<PathBuf> {
 
 /// `~/Library/Application Support/prev`, which holds the settings file,
 /// data and state, as Mac apps keep theirs.
-#[cfg(target_os = "macos")]
 fn application_support() -> Option<PathBuf> {
     home().map(|home| for_this_build(home.join("Library/Application Support").join(APP_DIR)))
 }
 
-#[cfg(target_os = "macos")]
 fn real_folders_of(app: &str) -> Vec<PathBuf> {
     home()
         .map(|home| {
@@ -351,88 +254,43 @@ fn real_folders_of(app: &str) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-/// The folder the settings file sits in; on macOS it never moved.
-#[cfg(target_os = "macos")]
+/// The folder the settings file sits in.
 pub fn config_dir() -> Option<PathBuf> {
     application_support()
 }
 
 /// `~/Library/Application Support/prev/prev.toml`.
-#[cfg(target_os = "macos")]
 pub fn config_file() -> Option<PathBuf> {
     application_support().map(|dir| dir.join(format!("{APP_DIR}.toml")))
 }
 
 /// `~/Library/Application Support/prev`, for version history and
 /// signatures.
-#[cfg(target_os = "macos")]
 pub fn data_dir() -> Option<PathBuf> {
     application_support()
 }
 
 /// `~/Library/Application Support/prev`, for recent files and window
 /// state.
-#[cfg(target_os = "macos")]
 pub fn state_dir() -> Option<PathBuf> {
     application_support()
 }
 
 /// `~/Library/Caches/prev`.
-#[cfg(target_os = "macos")]
 pub fn cache_dir() -> Option<PathBuf> {
     home().map(|home| for_this_build(home.join("Library/Caches").join(APP_DIR)))
 }
 
 /// `path` made absolute with links resolved, as `std::fs::canonicalize`
-/// does, but in the form people know: on Windows without the `\\?\`
-/// prefix it adds. `path` itself when it cannot be resolved.
+/// does, or `path` itself when it cannot be resolved.
 pub fn canonical(path: &Path) -> PathBuf {
-    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    simplify(resolved)
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-#[cfg(windows)]
-fn simplify(path: PathBuf) -> PathBuf {
-    let text = path.to_string_lossy();
-    if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
-        PathBuf::from(format!(r"\\{share}"))
-    } else if let Some(local) = text.strip_prefix(r"\\?\") {
-        PathBuf::from(local)
-    } else {
-        path
-    }
-}
-
-#[cfg(not(windows))]
-fn simplify(path: PathBuf) -> PathBuf {
-    path
-}
-
-#[cfg(all(test, windows))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn canonical_paths_drop_the_verbatim_prefix() {
-        assert_eq!(
-            simplify(PathBuf::from(r"\\?\UNC\server\share\a.pdf")),
-            PathBuf::from(r"\\server\share\a.pdf")
-        );
-        assert_eq!(
-            simplify(PathBuf::from(r"\\?\C:\Users\me\a.pdf")),
-            PathBuf::from(r"C:\Users\me\a.pdf")
-        );
-        assert_eq!(
-            simplify(PathBuf::from(r"C:\a.pdf")),
-            PathBuf::from(r"C:\a.pdf")
-        );
-    }
-}
-
-/// Problem 51: test runs kept saved versions in the person's real
+/// Test runs kept saved versions in the person's real
 /// `~/Library/Application Support/prev-dev/versions`. Every folder a test
 /// build would use by default must be somewhere else.
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod real_folder_tests {
     use super::*;
 

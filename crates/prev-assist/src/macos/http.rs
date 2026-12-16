@@ -14,17 +14,21 @@ use objc2_foundation::{
     NSURLSessionResponseDisposition, NSURLSessionTask, NSURLSessionTaskDelegate,
 };
 use std::collections::HashMap;
-use std::sync::{Mutex, mpsc};
+use std::sync::{Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
 enum Packet {
-    Response(u16, Vec<(String, String)>),
+    Response(u16),
     Bytes(Vec<u8>),
     End(Option<(String, isize)>),
     Cancelled,
 }
 
 type Tasks = Mutex<HashMap<usize, mpsc::Sender<Packet>>>;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 define_class!(
     // SAFETY: NSObject has no thread affinity. All state is synchronized,
@@ -42,12 +46,7 @@ define_class!(
     unsafe impl NSURLSessionTaskDelegate for Delegate {
         #[unsafe(method(URLSession:task:didCompleteWithError:))]
         fn complete(&self, _: &NSURLSession, task: &NSURLSessionTask, error: Option<&NSError>) {
-            if let Some(tx) = self
-                .ivars()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&task.taskIdentifier())
-            {
+            if let Some(tx) = lock(self.ivars()).remove(&task.taskIdentifier()) {
                 let _ = tx.send(Packet::End(
                     error.map(|e| (e.domain().to_string(), e.code())),
                 ));
@@ -94,22 +93,12 @@ define_class!(
             finish: &DynBlock<dyn Fn(NSURLSessionResponseDisposition)>,
         ) {
             if let Some(http) = response.downcast_ref::<NSHTTPURLResponse>() {
-                let (keys, values) = http.allHeaderFields().to_vecs();
-                let fields = keys
-                    .iter()
-                    .zip(&values)
-                    .filter_map(|(k, v)| {
-                        Some((
-                            k.downcast_ref::<NSString>()?.to_string(),
-                            v.downcast_ref::<NSString>()?.to_string(),
-                        ))
-                    })
-                    .collect();
                 let status = u16::try_from(http.statusCode()).unwrap_or(0);
-                self.send(task, Packet::Response(status, fields));
+                self.send(task, Packet::Response(status));
             }
             finish.call((NSURLSessionResponseDisposition::Allow,));
         }
+
         #[unsafe(method(URLSession:dataTask:didReceiveData:))]
         fn data(&self, _: &NSURLSession, task: &NSURLSessionDataTask, data: &NSData) {
             self.send(task, Packet::Bytes(data.to_vec()));
@@ -119,12 +108,7 @@ define_class!(
 
 impl Delegate {
     fn send(&self, task: &NSURLSessionTask, packet: Packet) {
-        if let Some(tx) = self
-            .ivars()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&task.taskIdentifier())
-        {
+        if let Some(tx) = lock(self.ivars()).get(&task.taskIdentifier()) {
             let _ = tx.send(packet);
         }
     }
@@ -143,6 +127,7 @@ impl Drop for Session {
 
 #[derive(Default)]
 pub(super) struct Control(Mutex<State>);
+
 #[derive(Default)]
 struct State {
     generation: u64,
@@ -151,11 +136,12 @@ struct State {
 
 impl Control {
     pub fn generation(&self) -> u64 {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).generation
+        lock(&self.0).generation
     }
+
     pub fn cancel(&self) {
         let active = {
-            let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            let mut state = lock(&self.0);
             state.generation = state.generation.wrapping_add(1);
             state.active.take()
         };
@@ -166,12 +152,11 @@ impl Control {
     }
 }
 
-/// One worker issues at most one request at a time. Check the same generation
-/// before resuming the native task, on each chunk, and before emitting events.
 pub(super) struct Turn<'a> {
     pub control: &'a Control,
     pub generation: u64,
 }
+
 impl Turn<'_> {
     pub fn current(&self) -> bool {
         self.control.generation() == self.generation
@@ -250,26 +235,17 @@ impl Session {
         let task = autoreleasepool(|_| self.task(&req))?;
         let (tx, rx) = mpsc::channel();
         {
-            let mut state = turn.control.0.lock().unwrap_or_else(|e| e.into_inner());
+            let mut state = lock(&turn.control.0);
             if state.generation != turn.generation {
                 task.cancel();
                 return Err(cancelled());
             }
-            self.delegate
-                .ivars()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(task.taskIdentifier(), tx.clone());
+            lock(self.delegate.ivars()).insert(task.taskIdentifier(), tx.clone());
             state.active = Some((task.clone(), tx));
             task.resume();
         }
         let result = receive(rx, turn, req.timeout, &mut chunk);
-        turn.control
-            .0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .active
-            .take();
+        lock(&turn.control.0).active.take();
         if result.is_err() {
             task.cancel();
         }
@@ -288,11 +264,8 @@ fn receive(
     chunk: &mut impl FnMut(&[u8]) -> Result<(), Problem>,
 ) -> Result<(), Problem> {
     let started = Instant::now();
-    let mut status = 0;
-    let mut error = Vec::new();
+    let (mut status, mut error) = (0, Vec::new());
     loop {
-        // Discovery/listing use a wall-clock deadline, even with a trickling
-        // body. Generation uses an idle timeout between deliveries.
         let wait = if timeout <= Duration::from_secs(10) {
             timeout
                 .checked_sub(started.elapsed())
@@ -305,13 +278,15 @@ fn receive(
             return Err(cancelled());
         }
         match packet {
-            Packet::Response(code, _headers) => status = code,
+            Packet::Response(code) => status = code,
             Packet::Bytes(bytes) if (200..300).contains(&status) => chunk(&bytes)?,
-            Packet::Bytes(bytes) => error.extend(
-                bytes
-                    .into_iter()
-                    .take(65536usize.saturating_sub(error.len())),
-            ),
+            Packet::Bytes(bytes) => {
+                error.extend(
+                    bytes
+                        .into_iter()
+                        .take(65536usize.saturating_sub(error.len())),
+                );
+            }
             Packet::Cancelled => return Err(cancelled()),
             Packet::End(Some((domain, -999))) if domain == "NSURLErrorDomain" => {
                 return Err(cancelled());

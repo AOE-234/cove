@@ -39,7 +39,6 @@ settings-default-app-no-bundle = Chcete-li prev nastavit jako výchozí, spusťt
 settings-default-app-failed = prev se nepodařilo nastavit jako výchozí: { $error }
 settings-storage = Úložiště
 settings-version = prev { $version } ({ $build })
-settings-version-development = prev { $version } (vývojové sestavení, { $build })
 
 ## Markup toolbar
 
@@ -96,7 +95,6 @@ markup-kind-text-box = Textové pole
 markup-kind-stamp = Razítko
 markup-kind-redaction = Začernění
 markup-kind-shape = Tvar
-markup-note-delete = Smazat poznámku
 markup-note-done = Hotovo
 markup-note-placeholder = Napište poznámku
 markup-notes-empty = Žádná zvýraznění ani poznámky
@@ -193,7 +191,6 @@ pdf-export = Exportovat
 pdf-settings = Nastavení
 
 pdf-search = Hledat
-pdf-search-not-found = Nenalezeno
 pdf-searching = Hledání…
 pdf-search-match = { $current } z { $total }
 pdf-search-match-more = { $current } z { $total }+
@@ -269,7 +266,6 @@ pages-copied = { $count ->
 }
 pages-copy-failed = Stránky se nepodařilo zkopírovat: { $error }
 pages-reading-stopped = čtení bylo přerušeno
-pages-image-unreadable = není obrázek, který prev umí přečíst
 pages-read-failed = Soubor se nepodařilo přečíst: { $error }
 pages-at-least-one = Dokument musí mít alespoň jednu stránku.
 pages-crop-needs-area = Nejprve vyberte oblast nástrojem Obdélníkový výběr.
@@ -331,8 +327,6 @@ pages-export-stopped = export byl přerušen
 ## Start window
 
 app-start-open = Otevřít…
-app-changed-while-opening = Tento soubor se změnil během otevírání, takže to nemusí být soubor, který ukazoval jeho náhled.
-app-title-dev = { $title } (vývoj)
 app-viewer-missing = { $kind }: tento prohlížeč zatím není hotový.
 app-cannot-open = prev tento typ souboru neumí otevřít.
 app-cannot-read = prev tento soubor neumí přečíst: { $error }
@@ -435,7 +429,6 @@ settings-input-language-note = Určuje, na které straně začíná prázdné te
 settings-appearance-system = Podle systému
 settings-appearance-light = Světlý
 settings-appearance-dark = Tmavý
-settings-system-accent = Použít zvýrazňující barvu systému
 settings-omarchy-note = Barvy vycházejí ze zvýrazňující barvy motivu „{ $theme }“.
 settings-system-accent-note = Barvy vycházejí ze zvýrazňující barvy systému.
 settings-system-accent-none = Systém nemá žádnou zvýrazňující barvu, proto prev používá barvu vybranou níže.
@@ -446,7 +439,7 @@ settings-animations = Animace
 settings-animations-note = Vysouvací lišty a panely, plynulý pohyb stránek a jemně prolínané nabídky a dialogy.
 settings-animations-reduced = Vypnuto, dokud systém požaduje omezení pohybu.
 settings-recent-previews = Zobrazovat náhledy nedávných souborů
-settings-recent-previews-note = Malý obrázek každého nedávného PDF nebo obrázku v úvodním okně, vytvořený samostatným, uzamčeným pomocníkem. Když je vypnuto, řádky ukazují dlaždici svého typu a žádný nedávný soubor se nečte.
+settings-recent-previews-note = Malý obrázek každého nedávného PDF nebo obrázku v úvodním okně. Když je vypnuto, řádky ukazují dlaždici svého typu a žádný nedávný soubor se nečte.
 settings-tone-light-only = Used in light mode.
 settings-corner-radius = Zaoblení rohů
 settings-corner-radius-note = Pro dialogy a plovoucí panel nástrojů.
@@ -527,27 +520,10 @@ image-save-as-is = Uložit takto
 image-dimensions = { $width } × { $height }
 image-frame-position = snímek { $current } z { $total }
 image-position = { $current } z { $total }
-image-edited = upraveno
-image-sidebar = Postranní panel
-image-zoom-out = Oddálit
-image-zoom-in = Přiblížit
-image-zoom = { $percent } %
 image-fit = Přizpůsobit oknu
-image-actual-size = Skutečná velikost
 image-undo = Zpět
 image-redo = Znovu
-image-rotate-left = Otočit doleva
-image-rotate-right = Otočit doprava
-image-flip-horizontal = Převrátit vodorovně
-image-flip-vertical = Převrátit svisle
-image-select = Obdélníkový výběr
-image-crop = Oříznout podle výběru
-image-adjust-size-tool = Upravit velikost
-image-adjust-color-tool = Upravit barvy
 image-inspector = Inspektor
-image-markup = Anotace
-image-export = Exportovat
-image-settings = Nastavení
 image-adjust-color = Upravit barvy
 image-adjust-size = Upravit velikost
 image-exposure = Expozice
@@ -600,17 +576,9 @@ markdown-reading-stopped = čtení bylo přerušeno
 markdown-read-failed = prev tento soubor neumí přečíst
 markdown-draw-failed = Dokument se nepodařilo vykreslit
 markdown-export-size = Celý dokument, { $width } × { $height } pixelů
-markdown-not-found = Nenalezeno
 markdown-match = { $current } z { $total }
 markdown-search = Hledat
-markdown-smaller-text = Menší text
-markdown-larger-text = Větší text
-markdown-zoom = { $percent } %
-markdown-actual-size = Skutečná velikost
-markdown-limit-width = Omezit šířku textu
 markdown-inspector = Inspektor
-markdown-export = Exportovat
-markdown-settings = Nastavení
 markdown-file = Soubor
 markdown-document = Dokument
 markdown-words = Slova
@@ -705,7 +673,6 @@ menu-show-all = Zobrazit vše
 menu-quit = Ukončit prev
 menu-file = Soubor
 menu-open = Otevřít…
-menu-open-recent = Poslední položky
 menu-clear-recent = Vyprázdnit nabídku
 menu-close = Zavřít okno
 menu-export = Exportovat…
@@ -753,17 +720,16 @@ menu-bring-all-to-front = Přenést vše do popředí
 
 ## Outside control
 
-settings-outside-control = Vnější ovládání
 # Settings tabs; Appearance and Storage use settings-appearance and
 # settings-storage.
 settings-tab-general = Obecné
 settings-tab-agents = Agenti
 settings-allow-outside-control = Povolit vnější ovládání
-settings-allow-outside-control-note = Agenti AI, například Claude Code, mohou přes prev --mcp číst a měnit vaše soubory v prev. Před každým novým agentem se prev zeptá.
-# $agents is a list of agent names, such as claude-code.
+settings-allow-outside-control-note = Agenti AI mohou přes prev --mcp číst a měnit vaše soubory v prev. Před každým novým agentem se prev zeptá.
+# $agents is a list of agent names.
 settings-allowed-agents = Povoleno: { $agents }
 settings-forget-agents = Zapomenout
-# $agent is the agent's name, such as Claude Code.
+# $agent is the agent's name.
 agent-prompt-title = Povolit agentovi { $agent } ovládat prev?
 agent-prompt-body = { $agent } žádá o použití vnějšího ovládání prev, aby mohl číst a měnit vaše otevřené soubory. Vnější ovládání můžete vypnout v Nastavení.
 agent-prompt-allow = Povolit
@@ -777,8 +743,7 @@ settings-ask-signing = Podepíše soubor
 settings-ask-redacting = Použije začernění
 settings-ask-exporting = Exportuje soubor
 settings-ask-printing = Vytiskne soubor
-# The prompt before an agent's tool runs; $agent is the agent's name,
-# such as Claude Code.
+# The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = Povolit agentovi { $agent } přečíst tento soubor?
 agent-ask-view = Povolit agentovi { $agent } změnit zobrazení?
 agent-ask-markup = Povolit agentovi { $agent } přidat do tohoto souboru anotace?
@@ -801,7 +766,7 @@ settings-assistant-remove = Odebrat
 settings-assistant-add = Přidat model
 # The menu entry for a server that speaks OpenAI's API.
 settings-assistant-compatible = Server kompatibilní s OpenAI
-# $example is a model name, such as claude-sonnet-5-5.
+# $example is a model name.
 settings-assistant-model = Model, například { $example }
 settings-assistant-key = Klíč API
 # $example is an address, such as http://localhost:11434.
@@ -857,7 +822,7 @@ assistant-shortened = Chat byl příliš dlouhý, aby ho { $model } přečetl na
 assistant-no-model = Nejprve přidejte model v Nastavení.
 assistant-add-model = Asistent potřebuje model: cloudový model s klíčem API, nebo místní model.
 assistant-open-settings = Přidat model
-# $model is the model's name, such as claude-sonnet-5.
+# $model is the model's name.
 assistant-switched = Nyní mluvíte s modelem { $model }.
 assistant-add-another = Přidat model…
 # A heading in the model menu for models on this computer; $provider is
@@ -867,7 +832,7 @@ assistant-group-local = { $provider } na tomto počítači
 # as 192.168.4.61.
 assistant-group-remote = { $provider } na adrese { $host }
 # Why the assistant's model did not answer. $model is the model's name,
-# such as qwen3.8; $provider is who serves it, such as Anthropic or Ollama.
+# such as local-model; $provider is who serves it, such as Anthropic or Ollama.
 assistant-problem-context = Konverzace se už nevejde do toho, co model { $model } dokáže přečíst najednou. Začněte novou konverzaci, nebo zvolte model, který přečte více.
 assistant-problem-key = Poskytovatel { $provider } odmítl klíč API. Zkontrolujte ho v Nastavení.
 assistant-problem-rate = Poskytovatel { $provider } žádá o zpomalení. Zkuste to za chvíli znovu.
@@ -908,13 +873,9 @@ app-start-menu-reveal = Show in Finder
 app-start-menu-remove = Remove from Recents
 app-start-no-match = No recent files match “{ $query }”
 app-start-clear-filter = Clear Search
-app-start-modified = Modified { $date }
 app-start-welcome = Welcome to Cove
 app-start-subtitle = Read and mark up PDFs, photos and Markdown.
-app-start-open-file = Open File…
 app-start-drop-here = Drop to open
 app-start-drop-kinds = PDFs, photos and Markdown
-app-start-key-open = Open
-app-start-key-settings = Settings
 app-start-cleared = No recent files
 app-start-yesterday = Yesterday

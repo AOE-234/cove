@@ -1,0 +1,44 @@
+[package]
+name = "prev-pdf-ui"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+prev-chrome.workspace = true
+prev-frame-timing = { path = "../prev-frame-timing" }
+iced = { version = "0.14", features = ["advanced", "canvas", "image-without-codecs", "lazy", "markdown"] }
+iced_runtime = "0.14"
+scramble-ui.workspace = true
+i18n-embed = { version = "0.16", features = ["desktop-requester", "fluent-system"] }
+i18n-embed-fl = "0.10"
+image = { version = "0.25", default-features = false, features = ["bmp", "ico", "jpeg", "png", "tiff", "webp"] }
+prev-image.workspace = true
+prev-pdf.workspace = true
+prev-store.workspace = true
+tempfile = "3"
+tiff = { version = "0.11", default-features = false, features = ["lzw"] }
+tiny-skia = "0.11"
+usvg = "0.46"
+resvg = "0.46"
+unicode-segmentation = "1"
+rfd = { version = "0.15", default-features = false }
+libc = "0.2"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSActionCell", "NSAlert", "NSAppearance", "NSApplication", "NSAttributedString", "NSBitmapImageRep", "NSButton", "NSButtonCell", "NSCell", "NSColor", "NSColorSpace", "NSControl", "NSDocumentController", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSFont", "NSFontDescriptor", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSMenu", "NSMenuItem", "NSPasteboard", "NSPasteboardItem", "NSPrintInfo", "NSPrintOperation", "NSPrintPanel", "NSPrinter", "NSResponder", "NSRunningApplication", "NSSharingService", "NSStringDrawing", "NSTextAttachment", "NSToolbar", "NSView", "NSWindow", "NSWorkspace", "block2", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSAttributedString", "NSBundle", "NSData", "NSError", "NSFileCoordinator", "NSFileManager", "NSURL", "NSDictionary", "NSGeometry", "NSObjCRuntime", "NSRange", "NSString", "NSUserDefaults", "NSValue", "block2"] }
+winit = { version = "0.30", default-features = false }
+
+[dev-dependencies]
+prev-chrome = { workspace = true, features = ["test-support"] }
+# Tests keep every file prev makes in a folder of their own, never in the
+# person's real Application Support folder.
+prev-store = { workspace = true, features = ["isolated-test-folders"] }
+sha2 = "0.11"
+mupdf = { version = "0.8", default-features = false }

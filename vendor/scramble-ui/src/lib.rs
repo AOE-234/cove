@@ -17,15 +17,14 @@ pub mod icon;
 pub mod input;
 pub mod labels;
 pub mod motion;
-#[cfg(target_os = "macos")]
 mod notifications;
-pub mod omarchy;
 pub mod popover;
 pub mod probe;
 pub mod resize;
 pub mod scheme;
 pub mod smooth;
 pub mod style;
+mod widget;
 
 pub use button::{button, icon_button, with_icon};
 pub use font::{Type, aligned, aligned_to, styled};

@@ -1,0 +1,319 @@
+use super::*;
+
+impl DocumentThread {
+    pub(super) fn save(&mut self, write: GuardedWriter, explicit: bool) -> Result<()> {
+        let explicit = explicit && !self.figures.superseded();
+        let images = if explicit {
+            &self.figures.active
+        } else {
+            &self.figures.baseline
+        };
+        let changed = *images != self.figures.baseline;
+        if let Some(stop) = self.stopped {
+            // With nothing since the file was read or last written, there
+            // is nothing to lose; otherwise the edits are only here.
+            return match self.edited || changed {
+                true => Err(Error::WritesStopped(stop)),
+                false => Ok(()),
+            };
+        }
+        if !changed && !self.document.has_changes() {
+            self.edited = false;
+            return Ok(());
+        }
+        let result = self.save_checked(write, images.clone(), changed);
+        if explicit && matches!(result, Ok(true)) {
+            self.figures.acknowledge();
+        }
+        if result.is_err() {
+            // MuPDF counts the save as made once it has produced the
+            // bytes: its record of the file's last cross-reference table
+            // now points into bytes the file may never have got, and a
+            // later save would write a file that refers to itself in a
+            // loop and opens with no pages. So no later save writes.
+            self.stopped = Some(WriteStop::Failed);
+        }
+        result.map(|_| ())
+    }
+
+    fn save_checked(
+        &mut self,
+        write: GuardedWriter,
+        images: Enhancements,
+        changed: bool,
+    ) -> Result<bool> {
+        let markup = self.document.has_changes();
+        let with_images = !images.is_empty() || !self.figures.baseline.is_empty();
+        if with_images && (self.expected_stamp.is_none() || !self.document.figure_access().1) {
+            return Err(Error::Engine(
+                "Cannot safely replace images in this file. Export a copy instead.".into(),
+            ));
+        }
+        let pages = self.document.page_count()?;
+        let notes = notes_of(self.document.as_ref(), pages);
+        let fields = field_values(self.document.as_ref(), pages)?;
+        let bytes = self.document.save()?;
+        let mut checked = self.check(&bytes, pages)?;
+        // Every note the open document has must be in what would replace
+        // the file. A save that lost one is refused, and the
+        // open document, which still has it, stays for an export.
+        if !notes_kept(&notes, &notes_of(checked.as_ref(), pages)) {
+            return Err(Error::SavedLostNotes);
+        }
+        if field_values(checked.as_ref(), pages)? != fields {
+            return Err(Error::Engine(
+                "The saved PDF did not keep every form field value.".into(),
+            ));
+        }
+        // The worker always edits the current grade-bearing PDF with its
+        // original resources intact. Never adopt the filtered PDF as that
+        // base or a later edit would apply the filter twice.
+        let materialize = |map: &Enhancements| -> Result<_> {
+            let filtered = if map.is_empty() {
+                None
+            } else {
+                Some(crate::sharpen::apply(&bytes, map, None)?)
+            };
+            let candidate =
+                crate::sharpen::validate(filtered.as_deref().unwrap_or(&bytes), pages, None)?;
+            figures::compare(self.document.as_ref(), candidate.as_ref(), pages)?;
+            Ok(filtered)
+        };
+        let mut filtered = if with_images {
+            materialize(&images)?
+        } else {
+            None
+        };
+        // An Undo may arrive while validating a textbook. Do not publish
+        // the superseded filter. Still honor a grade due in the same save.
+        let superseded = changed && self.figures.superseded();
+        if superseded {
+            if !markup {
+                return Ok(false);
+            }
+            filtered = materialize(&self.figures.baseline)?;
+        }
+        let bytes = filtered.unwrap_or(bytes);
+        // What the save left out of the file stays in memory, so an undo
+        // after the save can still put it back. If it cannot be
+        // kept, the file is still right: an undo that needed it says it
+        // cannot come back, so the save goes on.
+        if let Some(kept) = self.document.left_out()
+            && let Err(error) = checked.carry(kept)
+        {
+            eprintln!("prev: what the save left out is not kept for undo: {error}");
+        }
+        // Keep the validated revision for later edits or recovery, even if
+        // the writer refused it. Reading the path again could pick up a
+        // different file and lose this window's edits.
+        self.document = checked;
+        let new_stamp = write(&bytes, self.expected_stamp.as_ref()).map_err(|error| {
+            self.displays.clear();
+            self.recent.clear();
+            Error::Write(error)
+        })?;
+        self.set_expected_stamp(new_stamp);
+        self.edited = false;
+        Ok(!superseded)
+    }
+
+    fn set_expected_stamp(&mut self, stamp: Option<FileStamp>) {
+        self.expected_stamp = stamp;
+        *self
+            .shared_stamp
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = stamp;
+    }
+
+    pub(super) fn rename(&mut self, move_file: Renamer) -> Result<RenameMove> {
+        if let Some(stop) = self.stopped {
+            return Err(Error::WritesStopped(stop));
+        }
+        let outcome = move_file(&self.path, self.expected_stamp);
+        match &outcome {
+            RenameMove::Moved { path, identity } => {
+                self.path = path.clone();
+                self.set_expected_stamp(*identity);
+            }
+            RenameMove::Stopped(_) => {
+                self.stopped = Some(WriteStop::Failed);
+            }
+            RenameMove::Refused(_) => {}
+        }
+        Ok(outcome)
+    }
+
+    /// The document `bytes` hold, if it opens without repair, asks for the
+    /// password this one was unlocked with (or for none, as this one), and
+    /// has `pages` pages.
+    fn check(&self, bytes: &[u8], pages: usize) -> Result<Box<dyn Document>> {
+        let mut copy = self
+            .engine
+            .open_bytes(bytes)
+            .map_err(|_| Error::SavedUnreadable)?;
+        let unlocked = match &self.password {
+            Some(password) => copy.needs_password() && copy.authenticate(password),
+            None => !copy.needs_password(),
+        };
+        if !unlocked || copy.page_count().ok() != Some(pages) || copy.was_repaired() {
+            return Err(Error::SavedUnreadable);
+        }
+        Ok(copy)
+    }
+
+    pub(super) fn enhanced_copy(
+        &self,
+        edits: crate::sharpen::Enhancements,
+        write: EnhancedWriter,
+    ) -> Result<()> {
+        if edits.values().all(Vec::is_empty) {
+            return Err(Error::Engine("No images are sharpened.".into()));
+        }
+        if !self.document.figure_access().1 {
+            return Err(Error::PasswordProtected);
+        }
+        let password = self.password.as_deref();
+        let bytes = crate::sharpen::apply(&self.document.copy_whole()?, &edits, password)?;
+        let pages = self.document.page_count()?;
+        let validate = |staged: &[u8]| {
+            let copy = crate::sharpen::validate(staged, pages, password)?;
+            figures::compare(self.document.as_ref(), copy.as_ref(), pages)?;
+            if !notes_kept(
+                &notes_of(self.document.as_ref(), pages),
+                &notes_of(copy.as_ref(), pages),
+            ) {
+                return Err(Error::SavedLostNotes);
+            }
+            Ok(())
+        };
+        write(&bytes, &validate).map_err(Error::Write)
+    }
+
+    pub(super) fn export(&mut self, options: &ExportOptions, write: Writer) -> Result<()> {
+        let pages = match &options.pages {
+            Some(pages) => pages.len(),
+            None => self.document.page_count()?,
+        };
+        // Chosen pages are copied into a new document; the open one is
+        // only read. A whole-document export rewrites the document it is
+        // given, changing its structure and encryption, after which a save
+        // of it would damage its file and could give it the copy's
+        // password; so it is given a copy of the open one, never the open
+        // one itself.
+        let bytes = if !self.figures.active.is_empty() {
+            self.figure_copy()?.export(options)?
+        } else if options.pages.is_some() {
+            self.document.export(options)?
+        } else {
+            self.copy_whole()?.1.export(options)?
+        };
+        self.check_export(&bytes, options, pages)?;
+        write(&bytes).map_err(Error::Engine)
+    }
+
+    /// Whether an export's `bytes` open as a document of their own,
+    /// without repair, asking for the password chosen for it (or for
+    /// none), with `pages` pages.
+    fn check_export(&self, bytes: &[u8], options: &ExportOptions, pages: usize) -> Result<()> {
+        let failed = || Error::Engine("the copy did not come out as it should".into());
+        let mut copy = self.engine.open_bytes(bytes).map_err(|_| failed())?;
+        let unlocked = match options.password.as_deref().filter(|p| !p.is_empty()) {
+            Some(password) => copy.needs_password() && copy.authenticate(password),
+            None => !copy.needs_password(),
+        };
+        if !unlocked || copy.page_count().ok() != Some(pages) || copy.was_repaired() {
+            return Err(failed());
+        }
+        Ok(())
+    }
+
+    /// The open document copied whole into a new one, every edit
+    /// included, unprotected, and that copy read back: it must open
+    /// without a password and have every page. The open document is only
+    /// read.
+    fn copy_whole(&self) -> Result<(Vec<u8>, Box<dyn Document>)> {
+        let pages = self.document.page_count()?;
+        let bytes = self.document.copy_whole()?;
+        let copy = self.engine.open_bytes(&bytes)?;
+        if copy.needs_password() || copy.page_count()? != pages {
+            return Err(Error::Engine(
+                "the copy of the document did not come out whole".into(),
+            ));
+        }
+        Ok((bytes, copy))
+    }
+
+    /// Every page of the open document, as they are now, copied page by
+    /// page into a new unprotected document, for printing: what the
+    /// document's catalog points to beyond its pages (bookmarks to pages
+    /// taken out, say) is left behind.
+    pub(super) fn print_copy(&self) -> Result<Vec<u8>> {
+        let pages: Vec<usize> = (0..self.document.page_count()?).collect();
+        let bytes = self.extract_visible(&pages)?;
+        let copy = self.engine.open_bytes(&bytes)?;
+        if copy.needs_password() || copy.page_count()? != pages.len() {
+            return Err(Error::Engine(
+                "the copy for printing did not come out whole".into(),
+            ));
+        }
+        Ok(bytes)
+    }
+}
+
+/// Whole saves preserve widget numbers. Compare the actual values, including
+/// empty fields, without depending on the order of widgets on a page.
+fn field_values(document: &dyn Document, pages: usize) -> Result<Vec<(usize, i32, String)>> {
+    let mut values = Vec::new();
+    for page in 0..pages {
+        for field in document.fields(page)? {
+            values.push((page, field.id, field.value));
+        }
+    }
+    values.sort_unstable();
+    Ok(values)
+}
+
+/// Each page's notes, to tell whether a saved copy kept them: a note with
+/// a name by its name, others by their kind, as their object numbers can
+/// change when a whole file is rewritten. `None` for a page whose notes
+/// could not be read.
+fn notes_of(document: &dyn Document, pages: usize) -> Vec<Option<Vec<String>>> {
+    (0..pages)
+        .map(|page| {
+            document.annotations(page).ok().map(|notes| {
+                let mut marks: Vec<String> = notes.iter().map(note_mark).collect();
+                marks.sort();
+                marks
+            })
+        })
+        .collect()
+}
+
+fn note_mark(note: &crate::annotation::Annotation) -> String {
+    if note.named {
+        format!("named {}", note.id)
+    } else {
+        let kind = format!("{:?}", note.kind);
+        kind.split(['(', '{', ' '])
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    }
+}
+
+/// Whether every note of `open` is in `saved`, page by page. A page the
+/// open document could not read is not compared; notes the saved copy
+/// gained (a pop-up MuPDF adds) are not a loss.
+fn notes_kept(open: &[Option<Vec<String>>], saved: &[Option<Vec<String>>]) -> bool {
+    open.iter().zip(saved).all(|(open, saved)| {
+        let Some(open) = open else {
+            return true;
+        };
+        let Some(saved) = saved else {
+            return open.is_empty();
+        };
+        // Both are sorted: each of `open` must be matched in `saved`.
+        let mut rest = saved.iter();
+        open.iter().all(|mark| rest.any(|kept| kept == mark))
+    })
+}

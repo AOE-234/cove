@@ -16,7 +16,7 @@ pub enum Memory {
     /// Storage entry
     Device {
         entry: atlas::Entry,
-        bind_group: Option<Arc<wgpu::BindGroup>>,
+        bind_group: Option<Arc<atlas::Binding>>,
         allocation: Option<Weak<image::Memory>>,
     },
     Error(image::Error),
@@ -54,12 +54,13 @@ impl Memory {
 pub struct Cache {
     map: FxHashMap<image::Id, Memory>,
     hits: FxHashSet<image::Id>,
-    should_trim: bool,
 }
 
 impl Cache {
     #[cfg(feature = "frame-memory-measurements")]
-    pub(super) fn entry_count(&self) -> usize { self.map.len() }
+    pub(super) fn entry_count(&self) -> usize {
+        self.map.len()
+    }
 
     pub fn get_mut(&mut self, handle: &image::Handle) -> Option<&mut Memory> {
         let _ = self.hits.insert(handle.id());
@@ -70,24 +71,30 @@ impl Cache {
     pub fn insert(&mut self, handle: &image::Handle, memory: Memory) {
         let _ = self.map.insert(handle.id(), memory);
         let _ = self.hits.insert(handle.id());
-
-        self.should_trim = true;
     }
 
     pub fn contains(&self, handle: &image::Handle) -> bool {
         self.map.contains_key(&handle.id())
     }
 
+    pub fn remap(&mut self, layers: &[usize]) {
+        for memory in self.map.values_mut() {
+            if let Memory::Device {
+                entry,
+                bind_group: None,
+                ..
+            } = memory
+            {
+                entry.remap(layers);
+            }
+        }
+    }
+
     pub fn trim(
         &mut self,
         atlas: &mut Atlas,
-        on_drop: impl Fn(Arc<wgpu::BindGroup>),
+        on_drop: impl Fn(Arc<atlas::Binding>),
     ) {
-        // Only trim if new entries have landed in the `Cache`
-        if !self.should_trim {
-            return;
-        }
-
         let hits = &self.hits;
 
         self.map.retain(|id, memory| {
@@ -121,6 +128,5 @@ impl Cache {
         });
 
         self.hits.clear();
-        self.should_trim = false;
     }
 }

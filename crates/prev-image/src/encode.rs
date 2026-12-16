@@ -23,10 +23,6 @@ pub enum SaveFormat {
     WebP,
     Tiff,
     Bmp,
-    Tga,
-    Qoi,
-    Pnm,
-    OpenExr,
 }
 
 impl SaveFormat {
@@ -37,16 +33,12 @@ impl SaveFormat {
             Self::WebP => "webp",
             Self::Tiff => "tiff",
             Self::Bmp => "bmp",
-            Self::Tga => "tga",
-            Self::Qoi => "qoi",
-            Self::Pnm => "ppm",
-            Self::OpenExr => "exr",
         }
     }
 
     /// The format an edited file is written back in, or `None` when it can
     /// only be exported: formats prev cannot encode, would lose range in
-    /// (HDR, RAW), or animations.
+    /// (RAW), or animations.
     pub fn for_saving(format: ImageFormat, animated: bool) -> Option<Self> {
         if animated {
             return None;
@@ -59,15 +51,10 @@ impl SaveFormat {
             ImageFormat::WebP => Self::WebP,
             ImageFormat::Tiff => Self::Tiff,
             ImageFormat::Bmp => Self::Bmp,
-            ImageFormat::Tga => Self::Tga,
-            ImageFormat::Qoi => Self::Qoi,
-            ImageFormat::Pnm => Self::Pnm,
-            ImageFormat::OpenExr => Self::OpenExr,
             ImageFormat::Gif
             | ImageFormat::Avif
             | ImageFormat::Heif
             | ImageFormat::Ico
-            | ImageFormat::Hdr
             | ImageFormat::Jpeg2000
             | ImageFormat::Raw => return None,
         })
@@ -109,15 +96,6 @@ fn flatten_onto(image: &RgbaImage, matte: [u8; 3]) -> image::RgbImage {
     })
 }
 
-fn srgb_to_linear(value: u8) -> f32 {
-    let value = f32::from(value) / 255.0;
-    if value <= 0.04045 {
-        value / 12.92
-    } else {
-        ((value + 0.055) / 1.055).powf(2.4)
-    }
-}
-
 pub fn encode(frame: &Frame, format: SaveFormat) -> Result<Vec<u8>, EncodeError> {
     encode_with_matte(frame, format, [255, 255, 255])
 }
@@ -146,33 +124,11 @@ pub fn encode_with_matte(
             image.height(),
             ExtendedColorType::Rgba8,
         )?,
-        SaveFormat::Pnm => DynamicImage::ImageRgb8(flatten_onto(&image, matte))
-            .write_to(&mut Cursor::new(&mut out), image::ImageFormat::Pnm)?,
-        SaveFormat::OpenExr => {
-            // EXR holds linear light.
-            let linear = image::Rgba32FImage::from_fn(image.width(), image.height(), |x, y| {
-                let [red, green, blue, alpha] = image.get_pixel(x, y).0;
-                image::Rgba([
-                    srgb_to_linear(red),
-                    srgb_to_linear(green),
-                    srgb_to_linear(blue),
-                    f32::from(alpha) / 255.0,
-                ])
-            });
-            DynamicImage::ImageRgba32F(linear)
-                .write_to(&mut Cursor::new(&mut out), image::ImageFormat::OpenExr)?;
-        }
-        SaveFormat::Png
-        | SaveFormat::Tiff
-        | SaveFormat::Bmp
-        | SaveFormat::Tga
-        | SaveFormat::Qoi => {
+        SaveFormat::Png | SaveFormat::Tiff | SaveFormat::Bmp => {
             let target = match format {
                 SaveFormat::Png => image::ImageFormat::Png,
                 SaveFormat::Tiff => image::ImageFormat::Tiff,
-                SaveFormat::Bmp => image::ImageFormat::Bmp,
-                SaveFormat::Tga => image::ImageFormat::Tga,
-                _ => image::ImageFormat::Qoi,
+                _ => image::ImageFormat::Bmp,
             };
             DynamicImage::ImageRgba8(image).write_to(&mut Cursor::new(&mut out), target)?;
         }
@@ -184,6 +140,22 @@ pub fn encode_with_matte(
 /// `encoded`, and resets the EXIF orientation because edits apply to the
 /// upright image. JPEG, PNG, WebP and TIFF; other formats keep none.
 pub fn carry_metadata(original: &[u8], encoded: Vec<u8>) -> Vec<u8> {
+    // img-parts does not read HEIF, AVIF or camera RAW. Export the
+    // developed RGB profile, never a sensor IFD or a second orientation.
+    if !original.starts_with(b"\xff\xd8")
+        && !original.starts_with(b"\x89PNG")
+        && !original.starts_with(b"RIFF")
+        && let Some(profile) = crate::apple::profile(original)
+    {
+        if crate::tiff_meta::is_tiff(&encoded) {
+            return crate::tiff_meta::with_profile(&encoded, profile).unwrap_or(encoded);
+        }
+        if let Ok(Some(mut target)) = DynImage::from_bytes(Bytes::copy_from_slice(&encoded)) {
+            target.set_icc_profile(Some(Bytes::from(profile)));
+            return target.encoder().bytes().to_vec();
+        }
+        return encoded;
+    }
     if crate::tiff_meta::is_tiff(original) && crate::tiff_meta::is_tiff(&encoded) {
         return crate::tiff_meta::carry(original, &encoded).unwrap_or(encoded);
     }
@@ -234,10 +206,6 @@ mod tests {
             (SaveFormat::WebP, ImageFormat::WebP),
             (SaveFormat::Tiff, ImageFormat::Tiff),
             (SaveFormat::Bmp, ImageFormat::Bmp),
-            (SaveFormat::Tga, ImageFormat::Tga),
-            (SaveFormat::Qoi, ImageFormat::Qoi),
-            (SaveFormat::Pnm, ImageFormat::Pnm),
-            (SaveFormat::OpenExr, ImageFormat::OpenExr),
         ] {
             let bytes =
                 encode(&frame(), format).unwrap_or_else(|error| panic!("{format:?}: {error}"));

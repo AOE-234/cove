@@ -1,0 +1,83 @@
+use super::*;
+use prev_store::places::Place;
+use std::time::Duration;
+
+const DEBOUNCE: Duration = Duration::from_secs(2);
+
+pub struct PendingPlace {
+    pub ticket: u64,
+    timer: iced::task::Handle,
+    place: Place,
+}
+
+impl Prev {
+    pub(super) fn schedule_place(&mut self, doc: DocId, place: Place) -> Task<Message> {
+        if !self.places.enabled() {
+            return Task::none();
+        }
+        self.place_ticket += 1;
+        let ticket = self.place_ticket;
+        let (task, timer) = Task::perform(futures_timer::Delay::new(DEBOUNCE), move |()| {
+            Message::ReadingPlaceDue(doc, ticket)
+        })
+        .abortable();
+        self.dirty_places.insert(
+            doc,
+            PendingPlace {
+                ticket,
+                timer: timer.abort_on_drop(),
+                place,
+            },
+        );
+        task
+    }
+
+    pub(super) fn place_due(&mut self, doc: DocId, ticket: u64) {
+        if self
+            .dirty_places
+            .get(&doc)
+            .is_some_and(|pending| pending.ticket == ticket)
+            && let Some(path) = self
+                .pdf_mut(doc)
+                .map(|pdf| pdf.path().to_path_buf())
+                .or_else(|| self.markdown_mut(doc).map(|md| md.path().to_path_buf()))
+        {
+            self.flush_place(doc, &path);
+        }
+    }
+
+    pub fn flush_place(&mut self, doc: DocId, path: &Path) {
+        let pending_sidebar = self
+            .pdf_mut(doc)
+            .and_then(PdfWindow::take_pending_sidebar_place);
+        let queued = self.dirty_places.remove(&doc).map(|pending| pending.place);
+        if let Some(place) = pending_sidebar.or(queued)
+            && let Err(error) = self.places.remember(path, place)
+        {
+            eprintln!("Could not save PDF reading place: {error}");
+        }
+    }
+
+    pub(super) fn forget_reading_places(&mut self) {
+        for pending in std::mem::take(&mut self.dirty_places).into_values() {
+            pending.timer.abort();
+        }
+        for tab in self
+            .windows
+            .values_mut()
+            .flat_map(|window| &mut window.tabs)
+        {
+            if let Content::Document(Document { pdf: Some(pdf), .. }) = &mut tab.content {
+                pdf.forget_reading_place();
+            } else if let Content::Document(Document {
+                markdown: Some(md), ..
+            }) = &mut tab.content
+            {
+                md.forget_reading_place();
+            }
+        }
+        if let Err(error) = self.places.clear() {
+            eprintln!("Could not clear PDF reading places: {error}");
+        }
+    }
+}

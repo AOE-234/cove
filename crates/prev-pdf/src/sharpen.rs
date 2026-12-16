@@ -1,7 +1,11 @@
 //! Per-occurrence image edits. Keep the original resources in the worker's
 //! editing document. Only materialize replacements on a private output.
 mod detail;
+mod cache;
 mod replay;
+mod diagram;
+pub use cache::{cached_bytes, release_idle};
+pub(crate) use cache::Cache;
 
 use crate::engine::{Error, Result};
 use mupdf::{Image, Matrix};
@@ -82,7 +86,7 @@ fn mismatch() -> Error {
     Error::Engine("Could not safely identify the same image in the copy.".into())
 }
 
-pub(crate) use replay::{enhanced, hit, page_list, pixels};
+pub(crate) use replay::{FigureIndex, diagram_pixels, enhanced, figure_at, hit, page_list, pixels};
 
 /// Called only on a private, whole-document copy. MuPDF assigns a fresh
 /// resource name to each invocation and recursively instances shared forms.

@@ -65,3 +65,26 @@ fn first_report_preserves_fractional_offsets_and_later_frames_respect_input() {
     assert_eq!(moved.last().unwrap().y, 9744.375);
     assert!(redraw(0., false).is_empty());
 }
+
+#[test]
+fn wheel_distance_scales_platform_lines_and_preserves_point_units() {
+    let line = if cfg!(target_os = "macos") { 15. } else { 60. };
+    for speed in [0.65, 1., 1.5] {
+        let lines = ScrollDelta::Lines { x: 0., y: -1. };
+        let pixels = ScrollDelta::Pixels { x: 2., y: -15. };
+        let down = iced::Vector::new(0., line * speed);
+        assert_eq!(scrollable::wheel_distance(lines, false, speed), down);
+        let shifted = if cfg!(target_os = "macos") {
+            down
+        } else {
+            iced::Vector::new(down.y, 0.)
+        };
+        assert_eq!(scrollable::wheel_distance(lines, true, speed), shifted);
+        for shift in [false, true] {
+            assert_eq!(
+                scrollable::wheel_distance(pixels, shift, speed),
+                iced::Vector::new(-2., 15.) * speed
+            );
+        }
+    }
+}

@@ -41,7 +41,6 @@ settings-default-app-no-bundle = prev-ஐ இயல்புநிலையா�
 settings-default-app-failed = prev-ஐ இயல்புநிலையாக்க முடியவில்லை: { $error }
 settings-storage = சேமிப்பிடம்
 settings-version = prev { $version } ({ $build })
-settings-version-development = prev { $version } (மேம்பாட்டுப் பதிப்பு, { $build })
 
 ## Markup toolbar
 
@@ -98,7 +97,6 @@ markup-kind-text-box = உரைப் பெட்டி
 markup-kind-stamp = முத்திரை
 markup-kind-redaction = மறைப்பு
 markup-kind-shape = வடிவம்
-markup-note-delete = குறிப்பை நீக்கு
 markup-note-done = முடிந்தது
 markup-note-placeholder = குறிப்பைத் தட்டச்சிடவும்
 markup-notes-empty = தனிப்படுத்தல்களோ குறிப்புகளோ இல்லை
@@ -195,7 +193,6 @@ pdf-export = ஏற்றுமதி செய்
 pdf-settings = அமைப்புகள்
 
 pdf-search = தேடு
-pdf-search-not-found = கிடைக்கவில்லை
 pdf-searching = தேடுகிறது…
 pdf-search-match = { $total } இல் { $current }
 pdf-search-match-more = { $total }+ இல் { $current }
@@ -261,7 +258,6 @@ pages-copied = { $count ->
 }
 pages-copy-failed = பக்கங்களை நகலெடுக்க முடியவில்லை: { $error }
 pages-reading-stopped = படித்தல் நின்றுவிட்டது
-pages-image-unreadable = prev படிக்கக்கூடிய படம் அல்ல
 pages-read-failed = கோப்பைப் படிக்க முடியவில்லை: { $error }
 pages-at-least-one = ஓர் ஆவணத்தில் குறைந்தது ஒரு பக்கமாவது இருக்க வேண்டும்.
 pages-crop-needs-area = முதலில் செவ்வகத் தேர்வுக் கருவி மூலம் ஒரு பகுதியைத் தேர்ந்தெடுக்கவும்.
@@ -317,8 +313,6 @@ pages-export-stopped = ஏற்றுமதி நின்றுவிட்�
 ## Start window
 
 app-start-open = திற…
-app-changed-while-opening = இந்தக் கோப்பு திறக்கப்படும்போது மாறியது, எனவே இது அதன் முன்னோட்டம் காட்டிய கோப்பாக இல்லாமல் இருக்கலாம்.
-app-title-dev = { $title } (மேம்பாடு)
 app-viewer-missing = { $kind }: இந்தக் காட்டி இன்னும் உருவாக்கப்படவில்லை.
 app-cannot-open = prev-ஆல் இந்த வகைக் கோப்பைத் திறக்க முடியாது.
 app-cannot-read = prev-ஆல் இந்தக் கோப்பைப் படிக்க முடியாது: { $error }
@@ -416,7 +410,6 @@ settings-input-language-note = வெற்று உரைப் புலம�
 settings-appearance-system = கணினி
 settings-appearance-light = வெளிர்
 settings-appearance-dark = அடர்
-settings-system-accent = கணினியின் அக்சென்ட் வண்ணத்தைப் பயன்படுத்து
 settings-omarchy-note = வண்ணங்கள் “{ $theme }” இன் அக்சென்ட்டிலிருந்து உருவாக்கப்படுகின்றன.
 settings-system-accent-note = வண்ணங்கள் கணினியின் அக்சென்ட் வண்ணத்திலிருந்து உருவாக்கப்படுகின்றன.
 settings-system-accent-none = கணினியில் அக்சென்ட் வண்ணம் இல்லை, எனவே prev கீழே தேர்ந்தெடுக்கப்பட்ட வண்ணத்தைப் பயன்படுத்துகிறது.
@@ -427,7 +420,7 @@ settings-animations = அனிமேஷன்கள்
 settings-animations-note = நகரும் பட்டிகள், பலகங்கள், பக்கங்கள், மென்மையாகத் தோன்றி மறையும் மெனுக்கள், உரையாடல்கள்.
 settings-animations-reduced = கணினி குறைந்த இயக்கத்தைக் கோரும்போது முடக்கப்படும்.
 settings-recent-previews = சமீபத்திய கோப்புகளின் முன்னோட்டங்களைக் காட்டு
-settings-recent-previews-note = தொடக்கச் சாளரத்தில் ஒவ்வொரு சமீபத்திய PDF அல்லது படத்தின் சிறிய படம், தனியான, கட்டுப்படுத்தப்பட்ட உதவியாளரால் உருவாக்கப்படுகிறது. அணைத்தால், வரிசைகள் அவற்றின் வகையின் ஓடுகளைக் காட்டும், எந்தச் சமீபத்திய கோப்பும் படிக்கப்படாது.
+settings-recent-previews-note = தொடக்கச் சாளரத்தில் ஒவ்வொரு சமீபத்திய PDF அல்லது படத்தின் சிறிய படம். அணைத்தால், வரிசைகள் அவற்றின் வகையின் ஓடுகளைக் காட்டும், எந்தச் சமீபத்திய கோப்பும் படிக்கப்படாது.
 settings-tone-light-only = Used in light mode.
 settings-corner-radius = மூலை ஆரம்
 settings-corner-radius-note = உரையாடல்களுக்கும் மிதக்கும் கருவிப்பட்டிக்கும்.
@@ -508,27 +501,10 @@ image-save-as-is = உள்ளபடியே சேமி
 image-dimensions = { $width } × { $height }
 image-frame-position = சட்டகம் { $total } இல் { $current }
 image-position = { $total } இல் { $current }
-image-edited = திருத்தப்பட்டது
-image-sidebar = பக்கப்பட்டி
-image-zoom-out = சிறிதாக்கு
-image-zoom-in = பெரிதாக்கு
-image-zoom = { $percent }%
 image-fit = சாளரத்திற்குப் பொருத்து
-image-actual-size = உண்மையான அளவு
 image-undo = செயல்தவிர்
 image-redo = மீண்டும் செய்
-image-rotate-left = இடப்புறம் சுழற்று
-image-rotate-right = வலப்புறம் சுழற்று
-image-flip-horizontal = கிடைமட்டமாகப் புரட்டு
-image-flip-vertical = செங்குத்தாகப் புரட்டு
-image-select = செவ்வகத் தேர்வு
-image-crop = தேர்வுக்கேற்பச் செதுக்கு
-image-adjust-size-tool = அளவைச் சரிசெய்
-image-adjust-color-tool = வண்ணத்தைச் சரிசெய்
 image-inspector = ஆய்வி
-image-markup = மார்க்அப்
-image-export = ஏற்றுமதி செய்
-image-settings = அமைப்புகள்
 image-adjust-color = வண்ணத்தைச் சரிசெய்
 image-adjust-size = அளவைச் சரிசெய்
 image-exposure = வெளிப்பாடு
@@ -579,17 +555,9 @@ markdown-reading-stopped = படித்தல் நின்றுவிட�
 markdown-read-failed = prev-ஆல் இந்தக் கோப்பைப் படிக்க முடியாது
 markdown-draw-failed = ஆவணத்தை வரைய முடியவில்லை
 markdown-export-size = முழு ஆவணம், { $width } × { $height } பிக்சல்கள்
-markdown-not-found = கிடைக்கவில்லை
 markdown-match = { $total } இல் { $current }
 markdown-search = தேடு
-markdown-smaller-text = சிறிய உரை
-markdown-larger-text = பெரிய உரை
-markdown-zoom = { $percent }%
-markdown-actual-size = உண்மையான அளவு
-markdown-limit-width = உரையின் அகலத்தைக் கட்டுப்படுத்து
 markdown-inspector = ஆய்வி
-markdown-export = ஏற்றுமதி செய்
-markdown-settings = அமைப்புகள்
 markdown-file = கோப்பு
 markdown-document = ஆவணம்
 markdown-words = சொற்கள்
@@ -730,17 +698,16 @@ menu-bring-all-to-front = அனைத்தையும் முன்னா�
 
 ## Outside control
 
-settings-outside-control = வெளிக் கட்டுப்பாடு
 # Settings tabs; Appearance and Storage use settings-appearance and
 # settings-storage.
 settings-tab-general = பொது
 settings-tab-agents = முகவர்கள்
 settings-allow-outside-control = வெளிக் கட்டுப்பாட்டை அனுமதி
-settings-allow-outside-control-note = Claude Code போன்ற AI முகவர்கள் prev --mcp மூலம் prev-இல் உங்கள் கோப்புகளைப் படிக்கவும் மாற்றவும் முடியும். ஒவ்வொரு புதிய முகவருக்கும் முன் prev கேட்கும்.
-# $agents is a list of agent names, such as claude-code.
+settings-allow-outside-control-note = AI முகவர்கள் prev --mcp மூலம் prev-இல் உங்கள் கோப்புகளைப் படிக்கவும் மாற்றவும் முடியும். ஒவ்வொரு புதிய முகவருக்கும் முன் prev கேட்கும்.
+# $agents is a list of agent names.
 settings-allowed-agents = அனுமதிக்கப்பட்டவை: { $agents }
 settings-forget-agents = மறந்துவிடு
-# $agent is the agent's name, such as Claude Code.
+# $agent is the agent's name.
 agent-prompt-title = prev-ஐக் கட்டுப்படுத்த { $agent } முகவரை அனுமதிக்கவா?
 agent-prompt-body = உங்கள் திறந்த கோப்புகளைப் படிக்கவும் மாற்றவும் prev-இன் வெளிக் கட்டுப்பாட்டைப் பயன்படுத்த { $agent } கேட்கிறது. அமைப்புகளில் வெளிக் கட்டுப்பாட்டை முடக்கலாம்.
 agent-prompt-allow = அனுமதி
@@ -754,8 +721,7 @@ settings-ask-signing = கோப்பில் கையொப்பமிட�
 settings-ask-redacting = மறைப்புகளைப் பயன்படுத்துதல்
 settings-ask-exporting = கோப்பை ஏற்றுமதி செய்தல்
 settings-ask-printing = கோப்பை அச்சிடுதல்
-# The prompt before an agent's tool runs; $agent is the agent's name,
-# such as Claude Code.
+# The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = இந்தக் கோப்பைப் படிக்க { $agent } முகவரை அனுமதிக்கவா?
 agent-ask-view = காட்சியை மாற்ற { $agent } முகவரை அனுமதிக்கவா?
 agent-ask-markup = இந்தக் கோப்பில் மார்க்அப் செய்ய { $agent } முகவரை அனுமதிக்கவா?
@@ -778,7 +744,7 @@ settings-assistant-remove = அகற்று
 settings-assistant-add = மாடலைச் சேர்
 # The menu entry for a server that speaks OpenAI's API.
 settings-assistant-compatible = OpenAI உடன் இணக்கமான சேவையகம்
-# $example is a model name, such as claude-sonnet-5-5.
+# $example is a model name.
 settings-assistant-model = மாடல், எ.கா. { $example }
 settings-assistant-key = API விசை
 # $example is an address, such as http://localhost:11434.
@@ -834,7 +800,7 @@ assistant-shortened = அரட்டை { $model } ஒரே முறையி
 assistant-no-model = முதலில் அமைப்புகளில் ஒரு மாடலைச் சேர்க்கவும்.
 assistant-add-model = உதவியாளருக்கு ஒரு மாடல் தேவை: API விசையுடன் கூடிய மேகக்கணி மாடல், அல்லது உள்ளூர் மாடல்.
 assistant-open-settings = மாடலைச் சேர்
-# $model is the model's name, such as claude-sonnet-5.
+# $model is the model's name.
 assistant-switched = இப்போது { $model } உடன் பேசுகிறது.
 assistant-add-another = மாடலைச் சேர்…
 # A heading in the model menu for models on this computer; $provider is
@@ -844,7 +810,7 @@ assistant-group-local = இந்தக் கணினியில் { $provid
 # as 192.168.4.61.
 assistant-group-remote = { $host } இல் { $provider }
 # Why the assistant's model did not answer. $model is the model's name,
-# such as qwen3.8; $provider is who serves it, such as Anthropic or Ollama.
+# such as local-model; $provider is who serves it, such as Anthropic or Ollama.
 assistant-problem-context = { $model } ஒரே நேரத்தில் படிக்கக்கூடிய அளவை இந்த உரையாடல் தாண்டிவிட்டது. புதிய அரட்டையைத் தொடங்கவும், அல்லது அதிகம் படிக்கக்கூடிய மாடலைத் தேர்ந்தெடுக்கவும்.
 assistant-problem-key = { $provider } API விசையை ஏற்கவில்லை. அமைப்புகளில் அதைச் சரிபார்க்கவும்.
 assistant-problem-rate = { $provider } வேகத்தைக் குறைக்கச் சொல்கிறது. சிறிது நேரத்தில் மீண்டும் முயலவும்.
@@ -885,13 +851,9 @@ app-start-menu-reveal = Show in Finder
 app-start-menu-remove = Remove from Recents
 app-start-no-match = No recent files match “{ $query }”
 app-start-clear-filter = Clear Search
-app-start-modified = Modified { $date }
 app-start-welcome = Welcome to Cove
 app-start-subtitle = Read and mark up PDFs, photos and Markdown.
-app-start-open-file = Open File…
 app-start-drop-here = Drop to open
 app-start-drop-kinds = PDFs, photos and Markdown
-app-start-key-open = Open
-app-start-key-settings = Settings
 app-start-cleared = No recent files
 app-start-yesterday = Yesterday

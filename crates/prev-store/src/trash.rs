@@ -55,7 +55,6 @@ pub fn move_to_trash(
     system_trash(path)
 }
 
-#[cfg(target_os = "macos")]
 fn system_trash(path: &Path) -> Result<Option<PathBuf>, Refusal> {
     use objc2::rc::Retained;
     use objc2_foundation::{NSFileManager, NSString, NSURL};
@@ -69,14 +68,7 @@ fn system_trash(path: &Path) -> Result<Option<PathBuf>, Refusal> {
         .map(|path| PathBuf::from(path.to_string())))
 }
 
-#[cfg(not(target_os = "macos"))]
-fn system_trash(_path: &Path) -> Result<Option<PathBuf>, Refusal> {
-    Err(Refusal::Failed(
-        "Move to Trash is not available on this system".into(),
-    ))
-}
-
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

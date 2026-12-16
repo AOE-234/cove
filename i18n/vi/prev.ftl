@@ -40,7 +40,6 @@ settings-default-app-no-bundle = Mở prev từ prev.app để đặt làm mặc
 settings-default-app-failed = Không thể đặt prev làm mặc định: { $error }
 settings-storage = Lưu trữ
 settings-version = prev { $version } ({ $build })
-settings-version-development = prev { $version } (bản phát triển, { $build })
 
 ## Markup toolbar
 
@@ -97,7 +96,6 @@ markup-kind-text-box = Hộp văn bản
 markup-kind-stamp = Con dấu
 markup-kind-redaction = Vùng che
 markup-kind-shape = Hình dạng
-markup-note-delete = Xóa ghi chú
 markup-note-done = Xong
 markup-note-placeholder = Nhập ghi chú
 markup-notes-empty = Không có nội dung tô sáng hoặc ghi chú
@@ -193,7 +191,6 @@ pdf-export = Xuất
 pdf-settings = Cài đặt
 
 pdf-search = Tìm kiếm
-pdf-search-not-found = Không tìm thấy
 pdf-searching = Đang tìm kiếm…
 pdf-search-match = { $current } trên { $total }
 pdf-search-match-more = { $current } trên { $total }+
@@ -254,7 +251,6 @@ pages-copied = { $count ->
 }
 pages-copy-failed = Không thể sao chép các trang: { $error }
 pages-reading-stopped = việc đọc đã dừng
-pages-image-unreadable = không phải là hình ảnh mà prev có thể đọc
 pages-read-failed = Không thể đọc tệp: { $error }
 pages-at-least-one = Tài liệu cần có ít nhất một trang.
 pages-crop-needs-area = Trước tiên, hãy chọn một vùng bằng công cụ vùng chọn chữ nhật.
@@ -307,8 +303,6 @@ pages-export-stopped = việc xuất đã dừng
 ## Start window
 
 app-start-open = Mở…
-app-changed-while-opening = Tệp này đã thay đổi trong lúc đang mở, nên có thể không phải là tệp mà bản xem trước đã hiện.
-app-title-dev = { $title } (phát triển)
 app-viewer-missing = { $kind }: trình xem này chưa được xây dựng.
 app-cannot-open = prev không thể mở loại tệp này.
 app-cannot-read = prev không thể đọc tệp này: { $error }
@@ -406,7 +400,6 @@ settings-input-language-note = Đặt phía bắt đầu của trường văn b�
 settings-appearance-system = Hệ thống
 settings-appearance-light = Sáng
 settings-appearance-dark = Tối
-settings-system-accent = Dùng màu nhấn của hệ thống
 settings-omarchy-note = Màu sắc được tạo từ màu nhấn của “{ $theme }”.
 settings-system-accent-note = Màu sắc được tạo từ màu nhấn của hệ thống.
 settings-system-accent-none = Hệ thống không có màu nhấn nên prev dùng màu được chọn bên dưới.
@@ -417,7 +410,7 @@ settings-animations = Hiệu ứng động
 settings-animations-note = Thanh, bảng và trang trượt êm, cùng menu và hộp thoại hiện ra mờ dần nhẹ nhàng.
 settings-animations-reduced = Tắt khi hệ thống yêu cầu giảm chuyển động.
 settings-recent-previews = Hiện bản xem trước của tệp gần đây
-settings-recent-previews-note = Một hình nhỏ của mỗi PDF hoặc ảnh gần đây trong cửa sổ bắt đầu, do một trình trợ giúp riêng, bị khóa chặt tạo ra. Khi tắt, các hàng hiện ô theo loại tệp và không tệp gần đây nào được đọc.
+settings-recent-previews-note = Một hình nhỏ của mỗi PDF hoặc ảnh gần đây trong cửa sổ bắt đầu. Khi tắt, các hàng hiện ô theo loại tệp và không tệp gần đây nào được đọc.
 settings-tone-light-only = Used in light mode.
 settings-corner-radius = Bán kính góc
 settings-corner-radius-note = Cho hộp thoại và thanh công cụ nổi.
@@ -498,27 +491,10 @@ image-save-as-is = Vẫn lưu
 image-dimensions = { $width } × { $height }
 image-frame-position = khung hình { $current } trên { $total }
 image-position = { $current } trên { $total }
-image-edited = đã sửa
-image-sidebar = Thanh bên
-image-zoom-out = Thu nhỏ
-image-zoom-in = Phóng to
-image-zoom = { $percent }%
 image-fit = Vừa cửa sổ
-image-actual-size = Kích thước thực
 image-undo = Hoàn tác
 image-redo = Làm lại
-image-rotate-left = Xoay trái
-image-rotate-right = Xoay phải
-image-flip-horizontal = Lật ngang
-image-flip-vertical = Lật dọc
-image-select = Vùng chọn chữ nhật
-image-crop = Cắt theo vùng chọn
-image-adjust-size-tool = Điều chỉnh kích thước
-image-adjust-color-tool = Điều chỉnh màu
 image-inspector = Bộ kiểm tra
-image-markup = Đánh dấu
-image-export = Xuất
-image-settings = Cài đặt
 image-adjust-color = Điều chỉnh màu
 image-adjust-size = Điều chỉnh kích thước
 image-exposure = Phơi sáng
@@ -568,17 +544,9 @@ markdown-reading-stopped = việc đọc đã dừng
 markdown-read-failed = prev không thể đọc tệp này
 markdown-draw-failed = Không thể vẽ tài liệu
 markdown-export-size = Toàn bộ tài liệu, { $width } × { $height } pixel
-markdown-not-found = Không tìm thấy
 markdown-match = { $current } trên { $total }
 markdown-search = Tìm kiếm
-markdown-smaller-text = Chữ nhỏ hơn
-markdown-larger-text = Chữ lớn hơn
-markdown-zoom = { $percent }%
-markdown-actual-size = Kích thước thực
-markdown-limit-width = Giới hạn độ rộng văn bản
 markdown-inspector = Bộ kiểm tra
-markdown-export = Xuất
-markdown-settings = Cài đặt
 markdown-file = Tệp
 markdown-document = Tài liệu
 markdown-words = Số từ
@@ -673,7 +641,6 @@ menu-show-all = Hiển thị tất cả
 menu-quit = Thoát prev
 menu-file = Tệp
 menu-open = Mở…
-menu-open-recent = Mở mục gần đây
 menu-clear-recent = Xóa menu
 menu-close = Đóng cửa sổ
 menu-export = Xuất…
@@ -721,17 +688,16 @@ menu-bring-all-to-front = Đưa tất cả ra trước
 
 ## Outside control
 
-settings-outside-control = Điều khiển từ bên ngoài
 # Settings tabs; Appearance and Storage use settings-appearance and
 # settings-storage.
 settings-tab-general = Chung
 settings-tab-agents = Tác nhân
 settings-allow-outside-control = Cho phép điều khiển từ bên ngoài
-settings-allow-outside-control-note = Các tác nhân AI như Claude Code có thể đọc và thay đổi tệp của bạn trong prev, thông qua prev --mcp. prev sẽ hỏi trước mỗi tác nhân mới.
-# $agents is a list of agent names, such as claude-code.
+settings-allow-outside-control-note = Các tác nhân AI có thể đọc và thay đổi tệp của bạn trong prev, thông qua prev --mcp. prev sẽ hỏi trước mỗi tác nhân mới.
+# $agents is a list of agent names.
 settings-allowed-agents = Đã cho phép: { $agents }
 settings-forget-agents = Quên
-# $agent is the agent's name, such as Claude Code.
+# $agent is the agent's name.
 agent-prompt-title = Cho phép { $agent } điều khiển prev?
 agent-prompt-body = { $agent } yêu cầu dùng tính năng điều khiển từ bên ngoài của prev để đọc và thay đổi các tệp bạn đang mở. Bạn có thể tắt điều khiển từ bên ngoài trong Cài đặt.
 agent-prompt-allow = Cho phép
@@ -745,8 +711,7 @@ settings-ask-signing = Ký tệp
 settings-ask-redacting = Áp dụng vùng che
 settings-ask-exporting = Xuất tệp
 settings-ask-printing = In tệp
-# The prompt before an agent's tool runs; $agent is the agent's name,
-# such as Claude Code.
+# The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = Cho phép { $agent } đọc tệp này?
 agent-ask-view = Cho phép { $agent } thay đổi chế độ xem?
 agent-ask-markup = Cho phép { $agent } đánh dấu tệp này?
@@ -769,7 +734,7 @@ settings-assistant-remove = Xóa
 settings-assistant-add = Thêm mô hình
 # The menu entry for a server that speaks OpenAI's API.
 settings-assistant-compatible = Máy chủ tương thích với OpenAI
-# $example is a model name, such as claude-sonnet-5-5.
+# $example is a model name.
 settings-assistant-model = Mô hình, ví dụ { $example }
 settings-assistant-key = Khóa API
 # $example is an address, such as http://localhost:11434.
@@ -825,7 +790,7 @@ assistant-shortened = Cuộc trò chuyện quá dài để { $model } đọc m�
 assistant-no-model = Hãy thêm một mô hình trong Cài đặt trước.
 assistant-add-model = Trợ lý cần một mô hình: mô hình đám mây kèm khóa API của nó, hoặc mô hình cục bộ.
 assistant-open-settings = Thêm mô hình
-# $model is the model's name, such as claude-sonnet-5.
+# $model is the model's name.
 assistant-switched = Đang trò chuyện với { $model }.
 assistant-add-another = Thêm mô hình…
 # A heading in the model menu for models on this computer; $provider is
@@ -835,7 +800,7 @@ assistant-group-local = { $provider } trên máy tính này
 # as 192.168.4.61.
 assistant-group-remote = { $provider } tại { $host }
 # Why the assistant's model did not answer. $model is the model's name,
-# such as qwen3.8; $provider is who serves it, such as Anthropic or Ollama.
+# such as local-model; $provider is who serves it, such as Anthropic or Ollama.
 assistant-problem-context = Cuộc trò chuyện đã vượt quá lượng nội dung mà { $model } có thể đọc cùng lúc. Hãy bắt đầu cuộc trò chuyện mới, hoặc chọn mô hình có thể đọc nhiều hơn.
 assistant-problem-key = { $provider } đã từ chối khóa API. Hãy kiểm tra trong Cài đặt.
 assistant-problem-rate = { $provider } yêu cầu giảm tốc độ. Hãy thử lại sau giây lát.
@@ -876,13 +841,9 @@ app-start-menu-reveal = Show in Finder
 app-start-menu-remove = Remove from Recents
 app-start-no-match = No recent files match “{ $query }”
 app-start-clear-filter = Clear Search
-app-start-modified = Modified { $date }
 app-start-welcome = Welcome to Cove
 app-start-subtitle = Read and mark up PDFs, photos and Markdown.
-app-start-open-file = Open File…
 app-start-drop-here = Drop to open
 app-start-drop-kinds = PDFs, photos and Markdown
-app-start-key-open = Open
-app-start-key-settings = Settings
 app-start-cleared = No recent files
 app-start-yesterday = Yesterday

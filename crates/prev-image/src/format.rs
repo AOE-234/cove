@@ -11,11 +11,6 @@ pub enum ImageFormat {
     Bmp,
     Ico,
     Tiff,
-    Tga,
-    Pnm,
-    Qoi,
-    Hdr,
-    OpenExr,
     Jpeg2000,
     Raw,
 }
@@ -33,11 +28,6 @@ impl ImageFormat {
             ImageFormat::Bmp => "BMP",
             ImageFormat::Ico => "ICO",
             ImageFormat::Tiff => "TIFF",
-            ImageFormat::Tga => "TGA",
-            ImageFormat::Pnm => "PNM",
-            ImageFormat::Qoi => "QOI",
-            ImageFormat::Hdr => "Radiance HDR",
-            ImageFormat::OpenExr => "OpenEXR",
             ImageFormat::Jpeg2000 => "JPEG 2000",
             ImageFormat::Raw => "Camera RAW",
         }

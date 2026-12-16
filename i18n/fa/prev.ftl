@@ -40,7 +40,6 @@ settings-default-app-no-bundle = برای پیش‌فرض کردن prev، آن �
 settings-default-app-failed = نمی‌توان prev را پیش‌فرض کرد: { $error }
 settings-storage = ذخیره‌سازی
 settings-version = prev { $version } ({ $build })
-settings-version-development = prev { $version } (نسخهٔ توسعه، { $build })
 
 ## Markup toolbar
 
@@ -109,7 +108,6 @@ markup-kind-stamp = مُهر
 markup-kind-redaction = پوشش
 markup-kind-shape = شکل
 # Tooltips on a note being edited.
-markup-note-delete = حذف یادداشت
 markup-note-done = انجام شد
 markup-note-placeholder = یادداشتی بنویسید
 markup-notes-empty = هیچ برجسته‌سازی یا یادداشتی وجود ندارد
@@ -238,7 +236,6 @@ pdf-settings = تنظیمات
 
 # Search field.
 pdf-search = جستجو
-pdf-search-not-found = پیدا نشد
 pdf-searching = در حال جستجو…
 # The match shown, of all matches found.
 pdf-search-match = { $current } از { $total }
@@ -315,9 +312,6 @@ pages-copied = { $count ->
 pages-copy-failed = کپی صفحه‌ها ممکن نشد: { $error }
 # Shown after an error prefix when reading files was interrupted.
 pages-reading-stopped = خواندن متوقف شد
-# Shown after a file name when an image dropped among the pages could
-# not be read.
-pages-image-unreadable = تصویری نیست که prev بتواند بخواند
 pages-read-failed = خواندن پرونده ممکن نشد: { $error }
 pages-at-least-one = هر سند باید دست‌کم یک صفحه داشته باشد.
 pages-crop-needs-area = ابتدا با ابزار انتخاب مستطیلی یک ناحیه انتخاب کنید.
@@ -382,9 +376,6 @@ pages-export-stopped = صادر کردن متوقف شد
 
 # Under the app name in a window with no file open.
 app-start-open = باز کردن…
-app-changed-while-opening = این فایل هنگام باز شدن تغییر کرد، پس شاید همان فایلی نباشد که پیش‌نمایشش نشان می‌داد.
-# A window title in a development build; $title is the usual title.
-app-title-dev = { $title } (نسخهٔ توسعه)
 # $kind is one of the app-kind- names below.
 app-viewer-missing = { $kind }: این نمایشگر هنوز ساخته نشده است.
 app-cannot-open = prev نمی‌تواند این نوع پرونده را باز کند.
@@ -498,7 +489,6 @@ settings-input-language-note = تعیین می‌کند کادر متن خالی
 settings-appearance-system = سیستم
 settings-appearance-light = روشن
 settings-appearance-dark = تیره
-settings-system-accent = استفاده از رنگ تأکیدی سیستم
 # $theme is the Omarchy theme's name.
 settings-omarchy-note = رنگ‌ها از رنگ تأکیدی پوستهٔ «{ $theme }» ساخته می‌شوند.
 settings-system-accent-note = رنگ‌ها از رنگ تأکیدی سیستم ساخته می‌شوند.
@@ -510,7 +500,7 @@ settings-animations = پویانمایی‌ها
 settings-animations-note = نوارها و پنل‌های لغزان، صفحه‌های روان، و منوها و پنجره‌های گفتگویی که به‌نرمی پدیدار و محو می‌شوند.
 settings-animations-reduced = وقتی سیستم کاهش حرکت را درخواست کند، خاموش است.
 settings-recent-previews = نمایش پیش‌نمایش فایل‌های اخیر
-settings-recent-previews-note = تصویری کوچک از هر PDF یا تصویر اخیر در پنجرهٔ شروع، ساخته‌شده توسط یک کمک‌کنندهٔ جدا و محدود. در حالت خاموش، ردیف‌ها کاشی نوع خود را نشان می‌دهند و هیچ فایل اخیری خوانده نمی‌شود.
+settings-recent-previews-note = تصویری کوچک از هر PDF یا تصویر اخیر در پنجرهٔ شروع. در حالت خاموش، ردیف‌ها کاشی نوع خود را نشان می‌دهند و هیچ فایل اخیری خوانده نمی‌شود.
 settings-tone-light-only = Used in light mode.
 settings-corner-radius = شعاع گوشه‌ها
 settings-corner-radius-note = برای پنجره‌های گفتگو و نوار ابزار شناور.
@@ -614,29 +604,12 @@ image-save-as-is = ذخیره به همین شکل
 image-dimensions = { $width } × { $height }
 image-frame-position = فریم { $current } از { $total }
 image-position = { $current } از { $total }
-image-edited = ویرایش‌شده
 # Toolbar tooltips.
-image-sidebar = نوار کناری
-image-zoom-out = کوچک‌نمایی
-image-zoom-in = بزرگ‌نمایی
-image-zoom = { $percent }%
 image-fit = متناسب با پنجره
-image-actual-size = اندازهٔ واقعی
 image-undo = واگرد
 image-redo = ازنو
-image-rotate-left = چرخش به چپ
-image-rotate-right = چرخش به راست
-image-flip-horizontal = قرینهٔ افقی
-image-flip-vertical = قرینهٔ عمودی
-image-select = انتخاب مستطیلی
-image-crop = برش به ناحیهٔ انتخاب‌شده
-image-adjust-size-tool = تنظیم اندازه
-image-adjust-color-tool = تنظیم رنگ
 # Tooltip and panel title.
 image-inspector = بازرس
-image-markup = حاشیه‌نویسی
-image-export = صادر کردن
-image-settings = تنظیمات
 # Panel titles.
 image-adjust-color = تنظیم رنگ
 image-adjust-size = تنظیم اندازه
@@ -699,20 +672,11 @@ markdown-draw-failed = ترسیم سند ممکن نشد
 # Under the export's size choices.
 markdown-export-size = کل سند، { $width } × { $height } پیکسل
 # Search results.
-markdown-not-found = پیدا نشد
 markdown-match = { $current } از { $total }
 # Placeholder of the search field.
 markdown-search = جستجو
-# Toolbar tooltips.
-markdown-smaller-text = متن کوچک‌تر
-markdown-larger-text = متن بزرگ‌تر
-markdown-zoom = { $percent }%
-markdown-actual-size = اندازهٔ واقعی
-markdown-limit-width = محدود کردن عرض متن
 # Tooltip and panel title.
 markdown-inspector = بازرس
-markdown-export = صادر کردن
-markdown-settings = تنظیمات
 # Inspector headings and labels.
 markdown-file = پرونده
 markdown-document = سند
@@ -869,17 +833,16 @@ menu-bring-all-to-front = آوردن همه به جلو
 
 ## Outside control
 
-settings-outside-control = کنترل از بیرون
 # Settings tabs; Appearance and Storage use settings-appearance and
 # settings-storage.
 settings-tab-general = عمومی
 settings-tab-agents = عامل‌ها
 settings-allow-outside-control = اجازهٔ کنترل از بیرون
-settings-allow-outside-control-note = عامل‌های هوش مصنوعی مانند Claude Code می‌توانند از راه prev --mcp فایل‌های شما را در prev بخوانند و تغییر دهند. prev پیش از هر عامل تازه می‌پرسد.
-# $agents is a list of agent names, such as claude-code.
+settings-allow-outside-control-note = عامل‌های هوش مصنوعی می‌توانند از راه prev --mcp فایل‌های شما را در prev بخوانند و تغییر دهند. prev پیش از هر عامل تازه می‌پرسد.
+# $agents is a list of agent names.
 settings-allowed-agents = مجاز: { $agents }
 settings-forget-agents = فراموش کردن
-# $agent is the agent's name, such as Claude Code.
+# $agent is the agent's name.
 agent-prompt-title = به { $agent } اجازهٔ کنترل prev داده شود؟
 agent-prompt-body = { $agent } می‌خواهد از کنترل از بیرون prev استفاده کند تا فایل‌های باز شما را بخواند و تغییر دهد. می‌توانید کنترل از بیرون را در تنظیمات خاموش کنید.
 agent-prompt-allow = اجازه دادن
@@ -893,8 +856,7 @@ settings-ask-signing = امضای فایل
 settings-ask-redacting = اعمال پوشش‌ها
 settings-ask-exporting = صادر کردن فایل
 settings-ask-printing = چاپ کردن فایل
-# The prompt before an agent's tool runs; $agent is the agent's name,
-# such as Claude Code.
+# The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = به { $agent } اجازهٔ خواندن این فایل داده شود؟
 agent-ask-view = به { $agent } اجازهٔ تغییر نما داده شود؟
 agent-ask-markup = به { $agent } اجازهٔ حاشیه‌نویسی این فایل داده شود؟
@@ -917,7 +879,7 @@ settings-assistant-remove = حذف
 settings-assistant-add = افزودن مدل
 # The menu entry for a server that speaks OpenAI's API.
 settings-assistant-compatible = سرور سازگار با OpenAI
-# $example is a model name, such as claude-sonnet-5-5.
+# $example is a model name.
 settings-assistant-model = مدل، مانند { $example }
 settings-assistant-key = کلید API
 # $example is an address, such as http://localhost:11434.
@@ -973,7 +935,7 @@ assistant-shortened = گفتگو برای اینکه { $model } یک‌جا بخ
 assistant-no-model = اول در تنظیمات یک مدل اضافه کنید.
 assistant-add-model = دستیار به یک مدل نیاز دارد: مدلی ابری با کلید API آن، یا مدلی محلی.
 assistant-open-settings = افزودن مدل
-# $model is the model's name, such as claude-sonnet-5.
+# $model is the model's name.
 assistant-switched = اکنون در گفتگو با { $model }.
 assistant-add-another = افزودن مدل…
 # A heading in the model menu for models on this computer; $provider is
@@ -983,7 +945,7 @@ assistant-group-local = { $provider } روی این رایانه
 # as 192.168.4.61.
 assistant-group-remote = { $provider } در { $host }
 # Why the assistant's model did not answer. $model is the model's name,
-# such as qwen3.8; $provider is who serves it, such as Anthropic or Ollama.
+# such as local-model; $provider is who serves it, such as Anthropic or Ollama.
 assistant-problem-context = گفتگو از آنچه { $model } می‌تواند یک‌جا بخواند بزرگ‌تر شده است. گفتگوی تازه‌ای شروع کنید، یا مدلی را انتخاب کنید که بیشتر می‌خواند.
 assistant-problem-key = { $provider } کلید API را نپذیرفت. آن را در تنظیمات بررسی کنید.
 assistant-problem-rate = { $provider } می‌خواهد درخواست‌ها آهسته‌تر باشند. کمی بعد دوباره امتحان کنید.
@@ -1024,13 +986,9 @@ app-start-menu-reveal = Show in Finder
 app-start-menu-remove = Remove from Recents
 app-start-no-match = No recent files match “{ $query }”
 app-start-clear-filter = Clear Search
-app-start-modified = Modified { $date }
 app-start-welcome = Welcome to Cove
 app-start-subtitle = Read and mark up PDFs, photos and Markdown.
-app-start-open-file = Open File…
 app-start-drop-here = Drop to open
 app-start-drop-kinds = PDFs, photos and Markdown
-app-start-key-open = Open
-app-start-key-settings = Settings
 app-start-cleared = No recent files
 app-start-yesterday = Yesterday

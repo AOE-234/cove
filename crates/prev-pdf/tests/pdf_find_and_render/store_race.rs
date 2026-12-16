@@ -2,6 +2,7 @@
 //! and the long edit-and-save case can be run with
 //! `cargo test -p prev-pdf --test pdf_find_and_render store_race -- --ignored --nocapture`.
 
+use crate::common::{assemble_pdf, stream_object};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -12,62 +13,41 @@ use prev_pdf::engine::{Document, Engine};
 use prev_pdf::geometry::{PixelRect, Rect};
 use prev_pdf::mupdf_engine::MupdfEngine;
 
-fn assemble(objects: &[String]) -> Vec<u8> {
-    let mut out = b"%PDF-1.4\n".to_vec();
-    let mut offsets = Vec::new();
-    for (index, body) in objects.iter().enumerate() {
-        offsets.push(out.len());
-        out.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", index + 1).as_bytes());
-    }
-    let xref = out.len();
-    out.extend_from_slice(
-        format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).as_bytes(),
-    );
-    for offset in offsets {
-        out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
-    }
-    out.extend_from_slice(
-        format!(
-            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
-            objects.len() + 1
-        )
-        .as_bytes(),
-    );
-    out
-}
+const CONTENT: &[u8] =
+    b"BT /Helv 12 Tf 72 700 Td (Inline font) Tj /Tim 12 Tf 0 -20 Td (Second) Tj /Cou 12 Tf 0 -20 Td (Third) Tj ET";
 
-const CONTENT: &str = "BT /Helv 12 Tf 72 700 Td (Inline font) Tj /Tim 12 Tf 0 -20 Td (Second) Tj /Cou 12 Tf 0 -20 Td (Third) Tj ET";
-
-/// One page whose text uses inline font dictionaries.
 fn inline_font_pdf() -> Vec<u8> {
-    let content = CONTENT;
-    assemble(&[
-        "<< /Type /Catalog /Pages 2 0 R >>".into(),
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << \
+    assemble_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << \
          /Helv << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> \
          /Tim << /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >> \
          /Cou << /Type /Font /Subtype /Type1 /BaseFont /Courier >> >> >> >>"
-            .into(),
-        format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+            .to_vec(),
+        stream_object("", CONTENT),
     ])
 }
 
-/// The same page with each font as its own numbered object, as nearly every
-/// real PDF writes them (and as MuPDF writes the fonts of typed grades).
 fn numbered_font_pdf() -> Vec<u8> {
-    let content = CONTENT;
-    assemble(&[
-        "<< /Type /Catalog /Pages 2 0 R >>".into(),
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << \
+    assemble_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << \
          /Helv 5 0 R /Tim 6 0 R /Cou 7 0 R >> >> >>"
-            .into(),
-        format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>".into(),
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>".into(),
+            .to_vec(),
+        stream_object("", CONTENT),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>".to_vec(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>".to_vec(),
     ])
+}
+
+fn env_or<T: std::str::FromStr>(name: &str, default: T) -> T {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
 }
 
 #[test]
@@ -83,15 +63,11 @@ fn closing_one_document_while_another_draws_numbered_fonts() {
 }
 
 fn open_draw_close_on_many_threads(bytes: Vec<u8>) {
-    let seconds = std::env::var("STORE_RACE_SECONDS")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(60);
-    let threads = std::env::var("STORE_RACE_THREADS")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(8);
-    run_open_draw_close(bytes, Some(seconds), threads);
+    run_open_draw_close(
+        bytes,
+        Some(env_or("STORE_RACE_SECONDS", 60)),
+        env_or("STORE_RACE_THREADS", 8),
+    );
 }
 
 #[test]
@@ -147,21 +123,16 @@ fn damaged_inline_font_pdf() -> Vec<u8> {
     format!("{}9{}", &text[..at], &text[end..]).into_bytes()
 }
 
-/// Wish 160: one document is edited and saved, as Cove does for a typed
+/// One document is edited and saved, as Cove does for a typed
 /// grade, while other threads open, draw and close identical copies that
 /// share its inline fonts in MuPDF's cache.
 #[test]
 #[ignore = "long edit-and-save regression; run by hand"]
 fn editing_and_saving_one_copy_while_others_draw_inline_fonts() {
-    let seconds = std::env::var("STORE_RACE_SECONDS")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(60);
-    let threads = std::env::var("STORE_RACE_THREADS")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(6);
-    run_edit_save_while_drawing(Some(seconds), threads);
+    run_edit_save_while_drawing(
+        Some(env_or("STORE_RACE_SECONDS", 60)),
+        env_or("STORE_RACE_THREADS", 6),
+    );
 }
 
 #[test]

@@ -163,7 +163,7 @@ impl Renderer {
         #[cfg(any(feature = "svg", feature = "image"))]
         {
             self.image.trim();
-            self.image_cache.borrow_mut().trim();
+            self.image_cache.borrow_mut().trim(&self.engine.device, &mut encoder);
         }
 
         encoder

@@ -40,7 +40,6 @@ settings-default-app-no-bundle = prev-কে ডিফল্ট করতে এ
 settings-default-app-failed = prev-কে ডিফল্ট করা যায়নি: { $error }
 settings-storage = স্টোরেজ
 settings-version = prev { $version } ({ $build })
-settings-version-development = prev { $version } (ডেভেলপমেন্ট বিল্ড, { $build })
 
 ## Markup toolbar
 
@@ -97,7 +96,6 @@ markup-kind-text-box = টেক্সট বক্স
 markup-kind-stamp = স্ট্যাম্প
 markup-kind-redaction = গোপন-চিহ্ন
 markup-kind-shape = আকৃতি
-markup-note-delete = নোট মুছুন
 markup-note-done = সম্পন্ন
 markup-note-placeholder = একটি নোট লিখুন
 markup-notes-empty = কোনো হাইলাইট বা নোট নেই
@@ -194,7 +192,6 @@ pdf-export = রপ্তানি করুন
 pdf-settings = সেটিংস
 
 pdf-search = অনুসন্ধান
-pdf-search-not-found = পাওয়া যায়নি
 pdf-searching = অনুসন্ধান করা হচ্ছে…
 pdf-search-match = { $total }টির মধ্যে { $current }
 pdf-search-match-more = { $total }+টির মধ্যে { $current }
@@ -260,7 +257,6 @@ pages-copied = { $count ->
 }
 pages-copy-failed = পৃষ্ঠাগুলো কপি করা যায়নি: { $error }
 pages-reading-stopped = পড়া থেমে গেছে
-pages-image-unreadable = এমন কোনো ছবি নয় যা prev পড়তে পারে
 pages-read-failed = ফাইলটি পড়া যায়নি: { $error }
 pages-at-least-one = একটি নথিতে অন্তত একটি পৃষ্ঠা থাকতে হবে।
 pages-crop-needs-area = আগে আয়তাকার নির্বাচন টুল দিয়ে একটি এলাকা বেছে নিন।
@@ -316,8 +312,6 @@ pages-export-stopped = রপ্তানি থেমে গেছে
 ## Start window
 
 app-start-open = খুলুন…
-app-changed-while-opening = খোলার সময় এই ফাইলটি বদলে গেছে, তাই এটি হয়তো সেই ফাইল নয় যা এর প্রিভিউতে দেখা গিয়েছিল।
-app-title-dev = { $title } (ডেভেলপমেন্ট)
 app-viewer-missing = { $kind }: এই ভিউয়ার এখনও তৈরি হয়নি।
 app-cannot-open = prev এই ধরনের ফাইল খুলতে পারে না।
 app-cannot-read = prev এই ফাইলটি পড়তে পারে না: { $error }
@@ -415,7 +409,6 @@ settings-input-language-note = খালি টেক্সট ফিল্ড �
 settings-appearance-system = সিস্টেম
 settings-appearance-light = হালকা
 settings-appearance-dark = গাঢ়
-settings-system-accent = সিস্টেমের অ্যাকসেন্ট রং ব্যবহার করুন
 settings-omarchy-note = রংগুলো “{ $theme }”-এর অ্যাকসেন্ট থেকে তৈরি।
 settings-system-accent-note = রংগুলো সিস্টেমের অ্যাকসেন্ট রং থেকে তৈরি।
 settings-system-accent-none = সিস্টেমে কোনো অ্যাকসেন্ট রং নেই, তাই prev নিচে বেছে নেওয়া রং ব্যবহার করে।
@@ -426,7 +419,7 @@ settings-animations = অ্যানিমেশন
 settings-animations-note = সরে যাওয়া বার ও প্যানেল, মসৃণভাবে সরা পৃষ্ঠা এবং আলতো করে ফুটে ওঠা মেনু ও ডায়ালগ।
 settings-animations-reduced = সিস্টেম কম গতি চাইলে বন্ধ থাকে।
 settings-recent-previews = সাম্প্রতিক ফাইলের প্রিভিউ দেখান
-settings-recent-previews-note = শুরুর উইন্ডোতে প্রতিটি সাম্প্রতিক PDF বা ছবির একটি ছোট ছবি, যা একটি আলাদা, সীমাবদ্ধ সহায়ক তৈরি করে। বন্ধ থাকলে সারিগুলো তাদের ধরনের টাইল দেখায় এবং কোনো সাম্প্রতিক ফাইল পড়া হয় না।
+settings-recent-previews-note = শুরুর উইন্ডোতে প্রতিটি সাম্প্রতিক PDF বা ছবির একটি ছোট ছবি। বন্ধ থাকলে সারিগুলো তাদের ধরনের টাইল দেখায় এবং কোনো সাম্প্রতিক ফাইল পড়া হয় না।
 settings-tone-light-only = Used in light mode.
 settings-corner-radius = কোণের ব্যাসার্ধ
 settings-corner-radius-note = ডায়ালগ ও ভাসমান টুলবারের জন্য।
@@ -507,27 +500,10 @@ image-save-as-is = যেমন আছে তেমন সংরক্ষণ ক
 image-dimensions = { $width } × { $height }
 image-frame-position = ফ্রেম { $total }টির মধ্যে { $current }
 image-position = { $total }টির মধ্যে { $current }
-image-edited = সম্পাদিত
-image-sidebar = সাইডবার
-image-zoom-out = জুম কমান
-image-zoom-in = জুম বাড়ান
-image-zoom = { $percent }%
 image-fit = উইন্ডোতে মানানসই
-image-actual-size = প্রকৃত আকার
 image-undo = পূর্বাবস্থায় ফেরান
 image-redo = পুনরায় করুন
-image-rotate-left = বাঁয়ে ঘোরান
-image-rotate-right = ডানে ঘোরান
-image-flip-horizontal = অনুভূমিকভাবে উল্টান
-image-flip-vertical = উল্লম্বভাবে উল্টান
-image-select = আয়তাকার নির্বাচন
-image-crop = নির্বাচন অনুযায়ী ক্রপ করুন
-image-adjust-size-tool = আকার সামঞ্জস্য করুন
-image-adjust-color-tool = রং সামঞ্জস্য করুন
 image-inspector = পরিদর্শক
-image-markup = মার্কআপ
-image-export = রপ্তানি করুন
-image-settings = সেটিংস
 image-adjust-color = রং সামঞ্জস্য করুন
 image-adjust-size = আকার সামঞ্জস্য করুন
 image-exposure = এক্সপোজার
@@ -578,17 +554,9 @@ markdown-reading-stopped = পড়া থেমে গেছে
 markdown-read-failed = prev এই ফাইলটি পড়তে পারে না
 markdown-draw-failed = নথিটি আঁকা যায়নি
 markdown-export-size = পুরো নথি, { $width } × { $height } পিক্সেল
-markdown-not-found = পাওয়া যায়নি
 markdown-match = { $total }টির মধ্যে { $current }
 markdown-search = অনুসন্ধান
-markdown-smaller-text = ছোট লেখা
-markdown-larger-text = বড় লেখা
-markdown-zoom = { $percent }%
-markdown-actual-size = প্রকৃত আকার
-markdown-limit-width = লেখার প্রস্থ সীমিত করুন
 markdown-inspector = পরিদর্শক
-markdown-export = রপ্তানি করুন
-markdown-settings = সেটিংস
 markdown-file = ফাইল
 markdown-document = নথি
 markdown-words = শব্দ
@@ -729,17 +697,16 @@ menu-bring-all-to-front = সব সামনে আনুন
 
 ## Outside control
 
-settings-outside-control = বাইরের নিয়ন্ত্রণ
 # Settings tabs; Appearance and Storage use settings-appearance and
 # settings-storage.
 settings-tab-general = সাধারণ
 settings-tab-agents = এজেন্ট
 settings-allow-outside-control = বাইরের নিয়ন্ত্রণের অনুমতি দিন
-settings-allow-outside-control-note = Claude Code-এর মতো AI এজেন্ট prev --mcp ব্যবহার করে prev-এ আপনার ফাইল পড়তে ও পরিবর্তন করতে পারে। প্রতিটি নতুন এজেন্টের আগে prev জিজ্ঞাসা করে।
-# $agents is a list of agent names, such as claude-code.
+settings-allow-outside-control-note = AI এজেন্ট prev --mcp ব্যবহার করে prev-এ আপনার ফাইল পড়তে ও পরিবর্তন করতে পারে। প্রতিটি নতুন এজেন্টের আগে prev জিজ্ঞাসা করে।
+# $agents is a list of agent names.
 settings-allowed-agents = অনুমোদিত: { $agents }
 settings-forget-agents = ভুলে যান
-# $agent is the agent's name, such as Claude Code.
+# $agent is the agent's name.
 agent-prompt-title = { $agent }-কে prev নিয়ন্ত্রণ করার অনুমতি দেবেন?
 agent-prompt-body = { $agent } prev-এর বাইরের নিয়ন্ত্রণ ব্যবহার করে আপনার খোলা ফাইল পড়তে ও পরিবর্তন করতে চায়। সেটিংসে গিয়ে বাইরের নিয়ন্ত্রণ বন্ধ করতে পারেন।
 agent-prompt-allow = অনুমতি দিন
@@ -753,8 +720,7 @@ settings-ask-signing = ফাইলে স্বাক্ষর করা
 settings-ask-redacting = গোপন-চিহ্ন প্রয়োগ করা
 settings-ask-exporting = ফাইল রপ্তানি করা
 settings-ask-printing = ফাইল প্রিন্ট করা
-# The prompt before an agent's tool runs; $agent is the agent's name,
-# such as Claude Code.
+# The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = { $agent }-কে এই ফাইলটি পড়তে দেবেন?
 agent-ask-view = { $agent }-কে দৃশ্য পরিবর্তন করতে দেবেন?
 agent-ask-markup = { $agent }-কে এই ফাইলে মার্কআপ করতে দেবেন?
@@ -777,7 +743,7 @@ settings-assistant-remove = সরান
 settings-assistant-add = মডেল যোগ করুন
 # The menu entry for a server that speaks OpenAI's API.
 settings-assistant-compatible = OpenAI-এর সঙ্গে সামঞ্জস্যপূর্ণ সার্ভার
-# $example is a model name, such as claude-sonnet-5-5.
+# $example is a model name.
 settings-assistant-model = মডেল, যেমন { $example }
 settings-assistant-key = API কী
 # $example is an address, such as http://localhost:11434.
@@ -833,7 +799,7 @@ assistant-shortened = চ্যাটটি { $model }-এর একবারে
 assistant-no-model = আগে সেটিংসে একটি মডেল যোগ করুন।
 assistant-add-model = সহকারীর একটি মডেল দরকার: API কী-সহ একটি ক্লাউড মডেল, অথবা একটি স্থানীয় মডেল।
 assistant-open-settings = মডেল যোগ করুন
-# $model is the model's name, such as claude-sonnet-5.
+# $model is the model's name.
 assistant-switched = এখন { $model }-এর সঙ্গে কথা হচ্ছে।
 assistant-add-another = মডেল যোগ করুন…
 # A heading in the model menu for models on this computer; $provider is
@@ -843,7 +809,7 @@ assistant-group-local = এই কম্পিউটারে { $provider }
 # as 192.168.4.61.
 assistant-group-remote = { $host }-এ { $provider }
 # Why the assistant's model did not answer. $model is the model's name,
-# such as qwen3.8; $provider is who serves it, such as Anthropic or Ollama.
+# such as local-model; $provider is who serves it, such as Anthropic or Ollama.
 assistant-problem-context = কথোপকথনটি এখন { $model } একবারে যতটা পড়তে পারে তার চেয়ে বড় হয়ে গেছে। নতুন চ্যাট শুরু করুন, অথবা এমন মডেল বেছে নিন যা বেশি পড়তে পারে।
 assistant-problem-key = { $provider } API কী গ্রহণ করেনি। সেটিংসে এটি দেখুন।
 assistant-problem-rate = { $provider } ধীরে চলতে বলছে। একটু পরে আবার চেষ্টা করুন।
@@ -884,13 +850,9 @@ app-start-menu-reveal = Show in Finder
 app-start-menu-remove = Remove from Recents
 app-start-no-match = No recent files match “{ $query }”
 app-start-clear-filter = Clear Search
-app-start-modified = Modified { $date }
 app-start-welcome = Welcome to Cove
 app-start-subtitle = Read and mark up PDFs, photos and Markdown.
-app-start-open-file = Open File…
 app-start-drop-here = Drop to open
 app-start-drop-kinds = PDFs, photos and Markdown
-app-start-key-open = Open
-app-start-key-settings = Settings
 app-start-cleared = No recent files
 app-start-yesterday = Yesterday

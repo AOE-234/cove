@@ -26,44 +26,40 @@ fn close(actual: f32, expected: f32) -> bool {
 }
 
 #[test]
-fn page_geometry_labels_and_title() {
-    let (_dir, document) = open_navigation();
-    assert!(!document.needs_password());
-    assert_eq!(document.page_count().unwrap(), 3);
-    assert_eq!(document.page_size(0).unwrap(), Size::new(612.0, 792.0));
-    assert_eq!(document.page_size(1).unwrap(), Size::new(842.0, 595.0));
-    assert_eq!(
-        document.page_size(2).unwrap(),
+fn geometry_outline_links_and_fast_page_sizes() {
+    let (_dir, doc) = open_navigation();
+    assert!(!doc.needs_password() && doc.page_count().unwrap() == 3);
+    let expected_sizes = vec![
+        Size::new(612.0, 792.0),
+        Size::new(842.0, 595.0),
         Size::new(792.0, 612.0),
-        "rotation applied"
+    ];
+    let slow: Vec<Size> = (0..3).map(|i| doc.page_size(i).unwrap()).collect();
+    assert_eq!(
+        (&slow, doc.page_sizes().unwrap()),
+        (&expected_sizes, expected_sizes.clone())
     );
-    let labels: Vec<_> = (0..3).map(|index| document.page_label(index)).collect();
+    assert_eq!(doc.page_size(3), Err(Error::PageOutOfRange(3)));
+    let labels: Vec<_> = (0..3).map(|i| doc.page_label(i)).collect();
     assert_eq!(
         labels,
         [Some("i".into()), Some("ii".into()), Some("1".into())]
     );
-    assert_eq!(document.title().as_deref(), Some("Engine Fixture"));
-    assert_eq!(document.page_size(3), Err(Error::PageOutOfRange(3)));
-    let metadata = document.metadata();
-    assert_eq!(metadata.title, "Engine Fixture");
-    assert!(metadata.format.starts_with("PDF"), "{metadata:?}");
-    assert!(metadata.author.is_empty());
-}
+    assert_eq!(doc.title().as_deref(), Some("Engine Fixture"));
+    let meta = doc.metadata();
+    assert!(
+        meta.title == "Engine Fixture" && meta.format.starts_with("PDF") && meta.author.is_empty()
+    );
 
-#[test]
-fn outline_with_targets() {
-    let (_dir, document) = open_navigation();
-    let outline = document.outline().unwrap();
-    let titles: Vec<_> = outline.iter().map(|item| item.title.as_str()).collect();
-    assert_eq!(titles, ["Chapter One", "Chapter Two"]);
-    assert_eq!(outline[0].children[0].title, "Section 1.1");
-    match &outline[0].target {
-        Some(LinkTarget::Page {
-            index: 0,
-            point: Some(point),
-        }) => assert!(close(point.y, 0.0), "{point:?}"),
-        other => panic!("unexpected target {other:?}"),
-    }
+    let outline = doc.outline().unwrap();
+    let titles: Vec<_> = outline.iter().map(|i| i.title.as_str()).collect();
+    assert_eq!(
+        (titles, outline[0].children[0].title.as_str()),
+        (vec!["Chapter One", "Chapter Two"], "Section 1.1")
+    );
+    assert!(
+        matches!(&outline[0].target, Some(LinkTarget::Page { index: 0, point: Some(p) }) if close(p.y, 0.0))
+    );
     assert!(matches!(
         outline[1].target,
         Some(LinkTarget::Page {
@@ -75,46 +71,46 @@ fn outline_with_targets() {
         outline[0].children[0].target,
         Some(LinkTarget::Page { index: 2, .. })
     ));
-}
 
-#[test]
-fn links_in_top_left_page_space() {
-    let (_dir, document) = open_navigation();
-    let links = document.links(0).unwrap();
+    let links = doc.links(0).unwrap();
     assert_eq!(links.len(), 2);
     let internal = links
         .iter()
-        .find(|link| matches!(link.target, LinkTarget::Page { .. }))
+        .find(|l| matches!(l.target, LinkTarget::Page { .. }))
         .unwrap();
+    assert!(close(internal.bounds.y0, 72.0) && close(internal.bounds.y1, 102.0));
     assert!(
-        close(internal.bounds.y0, 72.0) && close(internal.bounds.y1, 102.0),
-        "{:?}",
-        internal.bounds
+        matches!(internal.target, LinkTarget::Page { index: 1, point: Some(Point { y, .. }) } if close(y, 195.0))
     );
-    match internal.target {
-        // XYZ top 400 on a 595 point tall page is 195 points from its top.
-        LinkTarget::Page {
-            index: 1,
-            point: Some(Point { y, .. }),
-        } => assert!(close(y, 195.0), "y = {y}"),
-        ref other => panic!("unexpected target {other:?}"),
-    }
     assert!(
         links
             .iter()
-            .any(|link| link.target == LinkTarget::Uri("https://example.org/".into()))
+            .any(|l| l.target == LinkTarget::Uri("https://example.org/".into()))
     );
-    assert!(document.links(1).unwrap().is_empty());
+    assert!(doc.links(1).unwrap().is_empty());
+
+    if let Some(corpus) = std::env::var_os("PREV_CORPUS").map(PathBuf::from) {
+        for entry in std::fs::read_dir(corpus).unwrap() {
+            let path = entry.unwrap().path();
+            let doc = MupdfEngine.open(&path).unwrap();
+            for (index, size) in doc.page_sizes().unwrap().iter().enumerate() {
+                let loaded = doc.page_size(index).unwrap();
+                assert!(
+                    (size.width - loaded.width).abs() < 0.5
+                        && (size.height - loaded.height).abs() < 0.5
+                );
+            }
+        }
+    }
 }
 
 #[test]
-fn tiles_match_the_full_page_render() {
-    let (_dir, document) = open_navigation();
-    let page = document.display(0).unwrap();
-    let scale = 2.0;
+fn tiles_text_rotation_encryption_and_open_errors() {
+    let (_dir, doc) = open_navigation();
+    let page = doc.display(0).unwrap();
     let full = page
         .render(
-            scale,
+            2.0,
             PixelRect {
                 x: 0,
                 y: 0,
@@ -124,144 +120,89 @@ fn tiles_match_the_full_page_render() {
         )
         .unwrap();
     assert_eq!((full.width, full.height), (1224, 1584));
-    assert_eq!(&full.pixels[..4], &[255, 255, 255, 255], "white background");
-    let dark = full
-        .pixels
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .filter(|pixel| pixel[0] < 100)
-        .count();
-    assert!(dark > 1000, "text is drawn ({dark} dark pixels)");
-
+    assert_eq!(&full.pixels[..4], &[255, 255, 255, 255]);
+    assert!(
+        full.pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[0] < 100)
+            .count()
+            > 1000
+    );
     let tile_area = PixelRect {
         x: 128,
         y: 160,
         width: 256,
         height: 128,
     };
-    let tile = page.render(scale, tile_area).unwrap();
+    let tile = page.render(2.0, tile_area).unwrap();
     for row in 0..tile.height as usize {
-        let tile_row = &tile.pixels[row * 256 * 4..(row + 1) * 256 * 4];
-        let full_start = ((tile_area.y as usize + row) * 1224 + tile_area.x as usize) * 4;
+        let start = ((tile_area.y as usize + row) * 1224 + tile_area.x as usize) * 4;
         assert_eq!(
-            tile_row,
-            &full.pixels[full_start..full_start + 256 * 4],
-            "row {row}"
+            &tile.pixels[row * 256 * 4..(row + 1) * 256 * 4],
+            &full.pixels[start..start + 256 * 4]
         );
     }
-}
 
-#[test]
-fn text_layout_selection_and_search() {
-    let (_dir, document) = open_navigation();
-    let page = document.display(0).unwrap();
     let text = page.text().unwrap();
     assert_eq!(text.lines.len(), 2);
-    let all = text.select_all().unwrap();
-    assert_eq!(text.text(all), "Hello world\nSecond line here");
-
-    let first_line = text.lines[0].bounds;
-    let second_line = text.lines[1].bounds;
-    let selection = text
+    assert_eq!(
+        text.text(text.select_all().unwrap()),
+        "Hello world\nSecond line here"
+    );
+    let (l0, l1) = (text.lines[0].bounds, text.lines[1].bounds);
+    let sel = text
         .select(
-            Point::new(first_line.x1 - 10.0, first_line.center().y),
-            Point::new(second_line.x0 + 1.0, second_line.center().y),
+            Point::new(l0.x1 - 10.0, l0.center().y),
+            Point::new(l1.x0 + 1.0, l1.center().y),
         )
         .unwrap();
-    assert_eq!(text.text(selection), "d\n");
-
+    assert_eq!(text.text(sel), "d\n");
     let hits = page.search("WORLD").unwrap();
-    assert_eq!(hits.len(), 1);
-    let hit = hits[0].bounds();
-    assert!(
-        first_line.contains(hit.center()),
-        "hit {hit:?} inside {first_line:?}"
-    );
-    assert!(page.search("missing").unwrap().is_empty());
-    assert!(page.search("  ").unwrap().is_empty());
-}
+    assert!(hits.len() == 1 && l0.contains(hits[0].bounds().center()));
+    assert!(page.search("missing").unwrap().is_empty() && page.search("  ").unwrap().is_empty());
 
-#[test]
-fn rotated_page_text_is_in_rotated_space() {
-    let (_dir, document) = open_navigation();
-    let page = document.display(2).unwrap();
-    assert_eq!(page.size(), Size::new(792.0, 612.0));
-    let text = page.text().unwrap();
-    let bounds = text.lines[0].bounds;
-    assert!(
-        bounds.x0 >= 0.0 && bounds.x1 <= 792.0 && bounds.y0 >= 0.0 && bounds.y1 <= 612.0,
-        "{bounds:?}"
-    );
-}
+    let rot = doc.display(2).unwrap();
+    assert_eq!(rot.size(), Size::new(792.0, 612.0));
+    let b = rot.text().unwrap().lines[0].bounds;
+    assert!(b.x0 >= 0.0 && b.x1 <= 792.0 && b.y0 >= 0.0 && b.y1 <= 612.0);
 
-#[test]
-fn encrypted_documents_need_a_password() {
+    // Encrypted & unreadable documents.
     use mupdf::pdf::{PdfDocument, PdfWriteOptions, document::Encryption};
     let source = PdfDocument::from_bytes(&common::navigation_fixture()).unwrap();
-    let mut options = PdfWriteOptions::default();
-    options
-        .set_encryption(Encryption::Aes256)
+    let mut opts = PdfWriteOptions::default();
+    opts.set_encryption(Encryption::Aes256)
         .set_user_password("secret")
         .set_owner_password("owner");
-    let mut bytes = Vec::new();
-    source.write_to_with_options(&mut bytes, options).unwrap();
-
+    let mut enc_bytes = Vec::new();
+    source.write_to_with_options(&mut enc_bytes, opts).unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let path = write_fixture(&dir, "locked.pdf", &bytes);
-    let mut document = MupdfEngine.open(&path).unwrap();
-    assert!(document.needs_password());
-    assert!(!document.authenticate("wrong"));
-    assert!(document.authenticate("secret"));
-    assert_eq!(document.page_count().unwrap(), 3);
-}
-
-#[test]
-fn unreadable_files_fail_to_open() {
-    let dir = tempfile::tempdir().unwrap();
+    let mut locked = MupdfEngine
+        .open(&write_fixture(&dir, "locked.pdf", &enc_bytes))
+        .unwrap();
+    assert!(
+        locked.needs_password() && !locked.authenticate("wrong") && locked.authenticate("secret")
+    );
+    assert_eq!(locked.page_count().unwrap(), 3);
     assert!(matches!(
         MupdfEngine.open(&dir.path().join("missing.pdf")),
         Err(Error::Open(_))
     ));
-    let garbage = write_fixture(&dir, "garbage.pdf", b"this is not a pdf");
-    assert!(MupdfEngine.open(&garbage).is_err());
-}
-
-#[test]
-fn fast_page_sizes_match_loaded_pages() {
-    let (_dir, document) = open_navigation();
-    let slow: Vec<Size> = (0..3)
-        .map(|index| document.page_size(index).unwrap())
-        .collect();
-    assert_eq!(document.page_sizes().unwrap(), slow);
-
-    // With the render corpus present, check every page of every file too.
-    let Some(corpus) = std::env::var_os("PREV_CORPUS").map(PathBuf::from) else {
-        return;
-    };
-    for entry in std::fs::read_dir(corpus).unwrap() {
-        let path = entry.unwrap().path();
-        let document = MupdfEngine.open(&path).unwrap();
-        let fast = document.page_sizes().unwrap();
-        for (index, size) in fast.iter().enumerate() {
-            let loaded = document.page_size(index).unwrap();
-            assert!(
-                (size.width - loaded.width).abs() < 0.5
-                    && (size.height - loaded.height).abs() < 0.5,
-                "{} page {index}: {size:?} vs {loaded:?}",
-                path.display()
-            );
-        }
-    }
+    assert!(
+        MupdfEngine
+            .open(&write_fixture(&dir, "garbage.pdf", b"this is not a pdf"))
+            .is_err()
+    );
 }
 
 fn contents_fixture(cue: bool, link_count: usize, embedded: bool) -> Vec<u8> {
     use std::fmt::Write as _;
-    let mut catalog = String::from("<< /Type /Catalog /Pages 2 0 R");
-    if embedded {
-        catalog.push_str(" /Outlines 14 0 R /Dests << /chapter [6 0 R /FitV 70] >>");
-    }
-    catalog.push_str(" >>");
+    let extra = if embedded {
+        " /Outlines 14 0 R /Dests << /chapter [6 0 R /FitV 70] >>"
+    } else {
+        ""
+    };
     let annotations = (10..10 + link_count)
         .map(|id| format!("{id} 0 R"))
         .collect::<Vec<_>>()
@@ -297,7 +238,7 @@ fn contents_fixture(cue: bool, link_count: usize, embedded: bool) -> Vec<u8> {
         );
     }
     let mut objects = vec![
-        catalog.into_bytes(),
+        format!("<< /Type /Catalog /Pages 2 0 R{extra} >>").into_bytes(),
         b"<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R 6 0 R 7 0 R] /Count 5 >>".to_vec(),
         format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 8 0 R /Resources << /Font << /F1 9 0 R >> >> /Annots [{annotations}] >>").into_bytes(),
     ];
@@ -313,20 +254,25 @@ fn contents_fixture(cue: bool, link_count: usize, embedded: bool) -> Vec<u8> {
 }
 
 #[test]
-fn linked_contents_uses_labels_beside_number_only_links() {
+fn linked_contents_labels_and_embedded_named_destination_precedence() {
     let dir = tempfile::tempdir().unwrap();
+    let titles = [
+        "1. Islands",
+        "2. Estuaries",
+        "3. Tide pools",
+        "4. Open coast",
+    ];
     for (cue, links, expected) in [(true, 3, 3), (false, 3, 0), (false, 4, 4)] {
-        let path = write_fixture(&dir, "contents.pdf", &contents_fixture(cue, links, false));
-        let document = MupdfEngine.open(&path).unwrap();
-        assert_eq!(document.links(0).unwrap().len(), links);
-        let outline = document.outline().unwrap();
+        let doc = MupdfEngine
+            .open(&write_fixture(
+                &dir,
+                "contents.pdf",
+                &contents_fixture(cue, links, false),
+            ))
+            .unwrap();
+        assert_eq!(doc.links(0).unwrap().len(), links);
+        let outline = doc.outline().unwrap();
         assert_eq!(outline.len(), expected);
-        let titles = [
-            "1. Islands",
-            "2. Estuaries",
-            "3. Tide pools",
-            "4. Open coast",
-        ];
         for (row, item) in outline.iter().enumerate() {
             assert_eq!(item.title, titles[row]);
             assert_eq!(
@@ -338,18 +284,19 @@ fn linked_contents_uses_labels_beside_number_only_links() {
             );
         }
     }
-}
-
-#[test]
-fn an_embedded_named_fit_destination_beats_linked_contents() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = write_fixture(&dir, "named.pdf", &contents_fixture(true, 4, true));
-    let document = MupdfEngine.open(&path).unwrap();
-    let outline = document.outline().unwrap();
-    assert_eq!(outline.len(), 1);
-    assert_eq!(outline[0].title, "Embedded chapter");
+    let named = MupdfEngine
+        .open(&write_fixture(
+            &dir,
+            "named.pdf",
+            &contents_fixture(true, 4, true),
+        ))
+        .unwrap()
+        .outline()
+        .unwrap();
+    assert_eq!(named.len(), 1);
+    assert_eq!(named[0].title, "Embedded chapter");
     assert_eq!(
-        outline[0].target,
+        named[0].target,
         Some(LinkTarget::Page {
             index: 3,
             point: None

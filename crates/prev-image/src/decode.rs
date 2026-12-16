@@ -1,6 +1,6 @@
 //! Decodes image files into 8-bit RGBA frames, applying EXIF orientation.
 
-use std::io::{BufReader, Cursor};
+use std::io::Cursor;
 use std::path::Path;
 use std::time::Duration;
 
@@ -60,6 +60,8 @@ pub enum DecodeError {
     Io(String),
     /// The file is damaged or not what its format claims.
     Invalid(String),
+    /// The image or requested render exceeds Cove's decode or pixel budget.
+    TooLarge(Option<String>),
     /// Decoding needs a system library that is not installed.
     MissingLibrary(String),
     Unsupported(ImageFormat),
@@ -72,6 +74,10 @@ impl std::fmt::Display for DecodeError {
             Self::Invalid(message) => {
                 write!(formatter, "the image is damaged or invalid: {message}")
             }
+            Self::TooLarge(None) => formatter.write_str(
+                "this image is too large to open in Cove (over the 512 MB memory limit)",
+            ),
+            Self::TooLarge(Some(message)) => formatter.write_str(message),
             Self::MissingLibrary(library) => write!(
                 formatter,
                 "opening this format needs {library}, which is not installed"
@@ -89,6 +95,7 @@ impl From<image::ImageError> for DecodeError {
     fn from(error: image::ImageError) -> Self {
         match error {
             image::ImageError::IoError(error) => Self::Io(error.to_string()),
+            image::ImageError::Limits(_) => Self::TooLarge(None),
             other => Self::Invalid(other.to_string()),
         }
     }
@@ -98,7 +105,39 @@ pub type Result<T> = std::result::Result<T, DecodeError>;
 
 pub fn decode_file(path: &Path, format: ImageFormat) -> Result<Decoded> {
     let bytes = std::fs::read(path).map_err(|error| DecodeError::Io(error.to_string()))?;
-    decode(&bytes, format)
+    decode_owned(bytes, format)
+}
+
+/// Move the file buffer into decoders that need shared ownership, avoiding
+/// a second copy of the original when the caller is finished reading.
+pub fn decode_owned(bytes: Vec<u8>, format: ImageFormat) -> Result<Decoded> {
+    decode_shared(&std::sync::Arc::new(bytes), format)
+}
+
+/// Keep the same file buffer alive while a phone photo's full image and
+/// its thumbnail are decoded concurrently.
+pub fn decode_shared(bytes: &std::sync::Arc<Vec<u8>>, format: ImageFormat) -> Result<Decoded> {
+    match format {
+        ImageFormat::Heif | ImageFormat::Avif | ImageFormat::Raw => {
+            crate::apple::decode(bytes, format)
+        }
+        _ => decode(bytes, format),
+    }
+}
+
+/// A Start thumbnail needs only the first frame, even for a long animation.
+/// Use the still decoder's allocation checks before expanding those pixels.
+pub fn first_frame(bytes: &[u8], format: ImageFormat) -> Result<Frame> {
+    let decoded = if image_crate_format(format).is_some() {
+        still(bytes, format)?
+    } else {
+        decode(bytes, format)?
+    };
+    decoded
+        .frames
+        .into_iter()
+        .next()
+        .ok_or_else(|| DecodeError::Invalid("image has no frames".into()))
 }
 
 pub fn decode(bytes: &[u8], format: ImageFormat) -> Result<Decoded> {
@@ -109,15 +148,9 @@ pub fn decode(bytes: &[u8], format: ImageFormat) -> Result<Decoded> {
         WebP if WebPDecoder::new(Cursor::new(bytes))?.has_animation() => {
             animation(WebPDecoder::new(Cursor::new(bytes))?)
         }
-        Png | Jpeg | WebP | Bmp | Ico | Tiff | Tga | Pnm | Qoi | Hdr | OpenExr => {
-            still(bytes, format)
-        }
+        Png | Jpeg | WebP | Bmp | Ico | Tiff => still(bytes, format),
         Jpeg2000 => crate::mupdf_image::decode(bytes),
-        Avif | Heif => crate::heif::decode(bytes),
-        #[cfg(feature = "raw")]
-        Raw => crate::raw::decode(bytes),
-        #[cfg(not(feature = "raw"))]
-        Raw => Err(DecodeError::Unsupported(format)),
+        Avif | Heif | Raw => crate::apple::decode(&std::sync::Arc::new(bytes.to_vec()), format),
     }
 }
 
@@ -135,17 +168,12 @@ fn image_crate_format(format: ImageFormat) -> Option<image::ImageFormat> {
         Bmp => image::ImageFormat::Bmp,
         Ico => image::ImageFormat::Ico,
         Tiff => image::ImageFormat::Tiff,
-        Tga => image::ImageFormat::Tga,
-        Pnm => image::ImageFormat::Pnm,
-        Qoi => image::ImageFormat::Qoi,
-        Hdr => image::ImageFormat::Hdr,
-        OpenExr => image::ImageFormat::OpenExr,
         Avif | Heif | Jpeg2000 | Raw => return None,
     })
 }
 
 fn still(bytes: &[u8], format: ImageFormat) -> Result<Decoded> {
-    let mut reader = ImageReader::new(BufReader::new(Cursor::new(bytes)));
+    let mut reader = ImageReader::new(Cursor::new(bytes));
     reader.set_format(image_crate_format(format).ok_or(DecodeError::Unsupported(format))?);
     let mut decoder = reader.into_decoder()?;
     // Reading orientation requires into_decoder(), which skips the allocation
@@ -155,7 +183,7 @@ fn still(bytes: &[u8], format: ImageFormat) -> Result<Decoded> {
     let rgba = (u64::from(width) * u64::from(height)).saturating_mul(4);
     image::Limits::default()
         .reserve(decoder.total_bytes().max(rgba))
-        .map_err(|_| DecodeError::Invalid("image dimensions are too large".into()))?;
+        .map_err(|_| DecodeError::TooLarge(None))?;
     let orientation = decoder.orientation()?;
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
@@ -260,7 +288,11 @@ mod tests {
             (16384, 16384)
         );
         let error = decode(&png, ImageFormat::Png).unwrap_err();
-        assert!(error.to_string().contains("too large"), "{error}");
+        assert_eq!(error, DecodeError::TooLarge(None));
+        let message = error.to_string();
+        assert!(message.contains("too large"), "{message}");
+        assert!(!message.contains("damaged"), "{message}");
+        assert!(!message.contains("invalid"), "{message}");
     }
 
     fn gradient(width: u32, height: u32) -> RgbaImage {
@@ -272,13 +304,7 @@ mod tests {
     #[test]
     fn decodes_lossless_formats_exactly() {
         let source = gradient(5, 3);
-        for format in [
-            ImageFormat::Png,
-            ImageFormat::Bmp,
-            ImageFormat::Tiff,
-            ImageFormat::Qoi,
-            ImageFormat::Tga,
-        ] {
+        for format in [ImageFormat::Png, ImageFormat::Bmp, ImageFormat::Tiff] {
             let bytes = encode(&source, image_crate_format(format).unwrap());
             let decoded =
                 decode(&bytes, format).unwrap_or_else(|error| panic!("{format:?}: {error}"));
@@ -328,6 +354,8 @@ mod tests {
         }
         let decoded = decode(&bytes, ImageFormat::Gif).unwrap();
         assert!(decoded.is_animated());
+        let thumbnail = first_frame(&bytes, ImageFormat::Gif).unwrap();
+        assert_eq!(thumbnail.pixels, decoded.frames[0].pixels);
         assert_eq!(decoded.frames[0].delay, Duration::from_millis(300));
         assert_eq!(
             decoded.frames[1].delay,

@@ -103,10 +103,6 @@ impl Spring {
         self
     }
 
-    pub fn set_motion(&mut self, motion: Motion) {
-        self.motion = motion;
-    }
-
     pub fn go_to(&mut self, target: f32) {
         if target != self.target {
             self.target = target;

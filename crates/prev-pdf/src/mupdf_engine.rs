@@ -1,7 +1,6 @@
 //! `Engine` implementation backed by MuPDF.
 
 use std::fs::File;
-use std::io::Read;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
@@ -26,35 +25,10 @@ fn engine_error(error: mupdf::Error) -> Error {
     Error::Engine(error.to_string())
 }
 
+mod photo;
+pub use photo::PhotoEngine;
+
 pub struct MupdfEngine;
-
-/// The read-only result needed by the disposable preview helper.
-pub enum PreviewPage {
-    Password,
-    Empty,
-    Page(Arc<dyn PageDisplay>, usize),
-}
-
-impl MupdfEngine {
-    /// Renders from a descriptor already opened by the helper. Large scans
-    /// must stay lazy there, and sniffing may have advanced the descriptor.
-    /// The helper only gets a page display. Editable documents use a
-    /// stable byte snapshot through `Engine::open_with_stamp`.
-    pub fn preview_first_page(path: &Path) -> Result<PreviewPage> {
-        let document =
-            PdfDocument::open(path.as_os_str()).map_err(|error| Error::Open(error.to_string()))?;
-        let document = MupdfDocument::new(document);
-        if document.needs_password() {
-            return Ok(PreviewPage::Password);
-        }
-        let pages = document.page_count()?;
-        if pages == 0 {
-            Ok(PreviewPage::Empty)
-        } else {
-            Ok(PreviewPage::Page(document.display(0)?, pages))
-        }
-    }
-}
 
 impl Engine for MupdfEngine {
     fn open(&self, path: &Path) -> Result<Box<dyn Document>> {
@@ -62,14 +36,8 @@ impl Engine for MupdfEngine {
     }
 
     fn open_with_stamp(&self, path: &Path) -> Result<(Box<dyn Document>, Option<FileStamp>)> {
-        let open_error = |error: std::io::Error| Error::Open(error.to_string());
-        let mut file = File::open(path).map_err(open_error)?;
-        let stamp = FileStamp::from_metadata(&file.metadata().map_err(open_error)?);
-        // MuPDF must keep its own bytes. An in-place rewrite of this file
-        // would otherwise change what it reads for an incremental save.
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes).map_err(open_error)?;
-        Ok((self.open_bytes(&bytes)?, Some(stamp)))
+        let (document, stamp) = MupdfDocument::read(path)?;
+        Ok((Box::new(document), Some(stamp)))
     }
 
     fn open_bytes(&self, bytes: &[u8]) -> Result<Box<dyn Document>> {
@@ -80,6 +48,7 @@ impl Engine for MupdfEngine {
 }
 
 struct MupdfDocument {
+    photo: Option<Arc<photo::Background>>,
     document: PdfDocument,
     /// Set by redaction and by removing a page: the next save must
     /// rewrite the whole file, so the removed content does not survive in
@@ -88,7 +57,7 @@ struct MupdfDocument {
     /// The password the document was opened with, if it needed one.
     password: Option<String>,
     /// What the last save left out of the file, for the document read
-    /// back from it to carry (wish 181).
+    /// back from it to carry.
     left_out: Option<KeptObjects>,
     /// What an earlier save left out, carried over from the document this
     /// was read back from: put back before an undo that may need it.
@@ -99,9 +68,24 @@ struct MupdfDocument {
 }
 
 impl MupdfDocument {
+    fn read(path: &Path) -> Result<(Self, FileStamp)> {
+        let open_error = |error: std::io::Error| Error::Open(error.to_string());
+        let file = File::open(path).map_err(open_error)?;
+        let stamp = FileStamp::from_metadata(&file.metadata().map_err(open_error)?);
+        // MuPDF must keep its own bytes. An in-place rewrite of this file
+        // would otherwise change what it reads for an incremental save.
+        let document = PdfDocument::from_reader(&file, stamp.len)
+            .map_err(|error| Error::Open(error.to_string()))?;
+        if FileStamp::from_metadata(&file.metadata().map_err(open_error)?) != stamp {
+            return Err(Error::Open("PDF changed while opening".into()));
+        }
+        Ok((Self::new(document), stamp))
+    }
+
     fn new(document: PdfDocument) -> Self {
         Self {
             document,
+            photo: None,
             rewrite: false,
             password: None,
             left_out: None,
@@ -110,9 +94,9 @@ impl MupdfDocument {
         }
     }
 
-    /// Puts back, of what an earlier save left out (wish 181), what the
+    /// Puts back, of what an earlier save left out, what the
     /// objects `roots` lead to, before an undo that brings them back; the
-    /// rest stays left out (wish 182).
+    /// rest stays left out.
     fn bring_back(&mut self, roots: &[i32]) -> Result<()> {
         if let Some(kept) = self.carried.take() {
             let rest = mupdf_pages::bring_back(&mut self.document, &kept, roots);
@@ -409,7 +393,18 @@ impl Document for MupdfDocument {
         }
         let bounds = page.bounds().map_err(engine_error)?;
         let list = crate::sharpen::page_list(&page, bounds)?;
-        Ok(Arc::new(MupdfPage::new(list, bounds, false)))
+        let mut display = MupdfPage::new(list, bounds, false);
+        display.page_transparency = Some(page.has_transparency());
+        if let Some(photo) = &self.photo {
+            let marks = Device::recording(bounds).map_err(engine_error)?;
+            page.run_annotations(&marks, &Matrix::IDENTITY)
+                .map_err(engine_error)?;
+            display.photo = Some((
+                Arc::clone(photo),
+                marks.finish_recording().map_err(engine_error)?,
+            ));
+        }
+        Ok(Arc::new(display))
     }
 
     fn annotations(&self, page: usize) -> Result<Vec<Annotation>> {
@@ -502,14 +497,14 @@ impl Document for MupdfDocument {
         let mut options = mupdf::pdf::PdfWriteOptions::default();
         // A signature covers the file's bytes as signed, so a signed
         // document is appended to, as long as nothing was taken out of it
-        // (wish 179) and it can be.
+        // and it can be.
         let append = !self.rewrite
             && self.document.can_be_saved_incrementally()
             && mupdf_pages::is_signed(&self.document)?;
         if append {
             // Nothing is left out of an appended save, but what an earlier
             // whole save left out is still not in the document: it goes on
-            // to the document read back, for undo (wish 182).
+            // to the document read back, for undo.
             self.left_out = self.carried.clone();
             options.set_incremental(true);
             let mut bytes = Vec::new();
@@ -520,8 +515,7 @@ impl Document for MupdfDocument {
         }
         // Whole, from a copy, with only what the document still uses: no
         // earlier revision with a grade typed over or a note deleted
-        // (wish 181), and pages no longer in the document cut loose (wish
-        // 179). Objects keep their numbers (no renumbering above level
+        //, and pages no longer in the document cut loose. Objects keep their numbers (no renumbering above level
         // 1), so the edits that can be undone still name the right ones
         // once Cove carries on from the file written; what is left out
         // stays in memory for undo.
@@ -543,7 +537,7 @@ impl Document for MupdfDocument {
     fn carry(&mut self, kept: KeptObjects) -> Result<()> {
         // Only with their numbers held: otherwise a new note could take
         // one, and an undo put back the wrong thing. Without them, an
-        // undo that needs them says it cannot (wish 182).
+        // undo that needs them says it cannot.
         mupdf_pages::reserve(&mut self.document, &kept)?;
         self.carried = Some(kept);
         Ok(())
@@ -557,7 +551,7 @@ impl Document for MupdfDocument {
         let removed = mupdf_pages::remove_page(&mut self.document, page)?;
         // Like redaction: what the page held, its form fields and grades
         // among it, must not survive in an earlier revision of the file
-        // or as objects nothing leads to (wish 179).
+        // or as objects nothing leads to.
         self.rewrite = true;
         Ok(removed)
     }
@@ -662,11 +656,12 @@ fn page_display(document: &PdfDocument, transparent: bool) -> Result<Arc<dyn Pag
     Ok(Arc::new(MupdfPage::new(list, bounds, transparent)))
 }
 
-type EnhancedDisplay = (Vec<crate::sharpen::Enhancement>, Arc<dyn PageDisplay>);
-
 struct MupdfPage {
+    page_transparency: Option<bool>,
+    photo: Option<(Arc<photo::Background>, DisplayList)>,
     /// One cached variant per source display, shared across tiles and panes.
-    enhanced: std::sync::Mutex<Option<EnhancedDisplay>>,
+    enhanced: crate::sharpen::Cache,
+    figures: OnceLock<crate::sharpen::FigureIndex>,
     list: DisplayList,
     bounds: mupdf::Rect,
     /// Renders on a transparent background instead of white paper.
@@ -679,7 +674,10 @@ struct MupdfPage {
 impl MupdfPage {
     fn new(list: DisplayList, bounds: mupdf::Rect, transparent: bool) -> Self {
         MupdfPage {
+            page_transparency: None,
+            photo: None,
             enhanced: Default::default(),
+            figures: OnceLock::new(),
             list,
             bounds,
             transparent,
@@ -730,6 +728,16 @@ fn offset_quad(quad: mupdf::Quad, origin: &mupdf::Rect) -> Quad {
 }
 
 impl PageDisplay for MupdfPage {
+    fn page_transparency(&self) -> Option<bool> {
+        self.page_transparency
+    }
+
+    fn figure_at(&self, point: Point, text: Option<&TextLayout>) -> Option<crate::engine::Figure> {
+        crate::sharpen::figure_at(&self.list, self.bounds, point, &self.figures, text)
+    }
+    fn diagram_pixels(&self, area: Rect) -> Result<Bitmap> {
+        crate::sharpen::diagram_pixels(&self.list, self.bounds, area)
+    }
     fn figure_pixels(
         &self,
         image: crate::sharpen::ImageId,
@@ -742,17 +750,10 @@ impl PageDisplay for MupdfPage {
     }
 
     fn sharpened(&self, edits: &[crate::sharpen::Enhancement]) -> Result<Arc<dyn PageDisplay>> {
-        let mut cached = self.enhanced.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((current, page)) = &*cached
-            && current == edits
-        {
-            return Ok(page.clone());
-        }
-        let list = crate::sharpen::enhanced(&self.list, self.bounds, edits)?;
-        let variant: Arc<dyn PageDisplay> =
-            Arc::new(Self::new(list, self.bounds, self.transparent));
-        *cached = Some((edits.to_vec(), variant.clone()));
-        Ok(variant)
+        self.enhanced.get(edits, || {
+            let (list, bytes) = crate::sharpen::enhanced(&self.list, self.bounds, edits)?;
+            Ok((Arc::new(Self::new(list, self.bounds, self.transparent)), bytes))
+        })
     }
     fn size(&self) -> Size {
         Size::new(self.bounds.width(), self.bounds.height())
@@ -769,20 +770,26 @@ impl PageDisplay for MupdfPage {
         };
         let mut pixmap = Pixmap::new_with_rect(&Colorspace::device_rgb(), rect, self.transparent)
             .map_err(engine_error)?;
-        if self.transparent {
-            pixmap.clear().map_err(engine_error)?;
+        let clip = mupdf::Rect::new(
+            rect.x0 as f32,
+            rect.y0 as f32,
+            rect.x1 as f32,
+            rect.y1 as f32,
+        );
+        let drawing = if let Some((photo, marks)) = &self.photo {
+            photo.draw(&mut pixmap, scale, area, &ctm, clip)?;
+            marks
         } else {
-            pixmap.clear_with(0xff).map_err(engine_error)?;
-        }
+            if self.transparent {
+                pixmap.clear().map_err(engine_error)?;
+            } else {
+                pixmap.clear_with(0xff).map_err(engine_error)?;
+            }
+            &self.list
+        };
         {
             let device = Device::from_pixmap(&pixmap).map_err(engine_error)?;
-            let clip = mupdf::Rect::new(
-                rect.x0 as f32,
-                rect.y0 as f32,
-                rect.x1 as f32,
-                rect.y1 as f32,
-            );
-            self.list.run(&device, &ctm, clip).map_err(engine_error)?;
+            drawing.run(&device, &ctm, clip).map_err(engine_error)?;
         }
         if self.transparent {
             return Ok(premultiplied_to_rgba(&pixmap, area.width, area.height));
@@ -1008,15 +1015,23 @@ fn premultiplied_to_rgba(pixmap: &Pixmap, width: u32, height: u32) -> Bitmap {
     }
 }
 
-fn rgb_to_rgba(pixmap: &Pixmap, width: u32, height: u32) -> Bitmap {
+pub(crate) fn rgb_to_rgba(pixmap: &Pixmap, width: u32, height: u32) -> Bitmap {
     let stride = pixmap.stride() as usize;
     let samples = pixmap.samples();
-    let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
-    for row in 0..height as usize {
+    let mut pixels = vec![0; width as usize * height as usize * 4];
+    for (row, target) in pixels
+        .chunks_exact_mut(width.max(1) as usize * 4)
+        .enumerate()
+    {
         let start = row * stride;
-        let (row_pixels, _) = samples[start..start + width as usize * 3].as_chunks::<3>();
-        for [red, green, blue] in row_pixels {
-            pixels.extend_from_slice(&[*red, *green, *blue, 0xff]);
+        let source = &samples[start..start + width as usize * 3];
+        for (to, &[red, green, blue]) in target
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(source.as_chunks::<3>().0)
+        {
+            *to = [red, green, blue, 0xff];
         }
     }
     Bitmap {

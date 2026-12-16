@@ -1,14 +1,8 @@
-//! Photos through the Mac's own photo engine (ImageIO), for showing only.
-//! iPhone photos (HEIC) decode on the chip's media engine, and a JPEG can
-//! be decoded straight at a reduced size, so a screen-sized or thumbnail
-//! copy comes far sooner than the full decode that editing and exporting
-//! start from. That full decode stays with prev's own decoders.
-//!
-//! The copy keeps the photo's own colour numbers, as prev's own decoders
-//! do: it is drawn into a bitmap in the photo's own colour space, so no
-//! colour conversion happens, and a Display P3 photo shows exactly as it
-//! did before. Photos ImageIO cannot read, or whose colours are not RGB
-//! (greyscale, CMYK), give `None`, and the caller uses its own decoders.
+//! ImageIO supplies full-resolution HEIC, AVIF and camera RAW images, and
+//! quick previews of phone photos. Both paths draw in the image's own RGB
+//! colour space so a Display P3 photo keeps its colour numbers.
+//! The thumbnail transform turns previews upright. Full images are turned
+//! once here, before any edit, in the same way as other still photos.
 
 #![allow(unsafe_code)]
 
@@ -17,7 +11,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::ImageFormat;
-use crate::decode::Frame;
+use crate::decode::{DecodeError, Decoded, Frame};
+use image::metadata::Orientation;
 
 type CFTypeRef = *const c_void;
 type CFIndex = c_long;
@@ -70,6 +65,8 @@ unsafe extern "C" {
         length: CFIndex,
         bytes_deallocator: CFTypeRef,
     ) -> CFTypeRef;
+    fn CFDataGetLength(data: CFTypeRef) -> CFIndex;
+    fn CFDataGetBytePtr(data: CFTypeRef) -> *const u8;
     fn CFNumberCreate(allocator: CFTypeRef, kind: CFIndex, value: *const c_void) -> CFTypeRef;
     fn CFNumberGetValue(number: CFTypeRef, kind: CFIndex, value: *mut c_void) -> bool;
     fn CFDictionaryCreate(
@@ -83,6 +80,12 @@ unsafe extern "C" {
     fn CFDictionaryGetValue(dictionary: CFTypeRef, key: CFTypeRef) -> CFTypeRef;
 }
 
+#[link(name = "CoreServices", kind = "framework")]
+unsafe extern "C" {
+    static kUTTypeRawImage: CFTypeRef;
+    fn UTTypeConformsTo(kind: CFTypeRef, parent: CFTypeRef) -> u8;
+}
+
 #[link(name = "ImageIO", kind = "framework")]
 unsafe extern "C" {
     static kCGImageSourceCreateThumbnailFromImageAlways: CFTypeRef;
@@ -94,6 +97,13 @@ unsafe extern "C" {
     static kCGImagePropertyPixelHeight: CFTypeRef;
     static kCGImagePropertyOrientation: CFTypeRef;
     fn CGImageSourceCreateWithData(data: CFTypeRef, options: CFTypeRef) -> CFTypeRef;
+    fn CGImageSourceGetType(source: CFTypeRef) -> CFTypeRef;
+    fn CGImageSourceGetStatusAtIndex(source: CFTypeRef, index: usize) -> c_int;
+    fn CGImageSourceCreateImageAtIndex(
+        source: CFTypeRef,
+        index: usize,
+        options: CFTypeRef,
+    ) -> CFTypeRef;
     fn CGImageSourceGetStatus(source: CFTypeRef) -> c_int;
     fn CGImageSourceGetCount(source: CFTypeRef) -> usize;
     fn CGImageSourceGetPrimaryImageIndex(source: CFTypeRef) -> usize;
@@ -115,9 +125,11 @@ unsafe extern "C" {
     fn CGDisplayCopyDisplayMode(display: u32) -> CFTypeRef;
     fn CGDisplayModeGetPixelWidth(mode: CFTypeRef) -> usize;
     fn CGDisplayModeGetPixelHeight(mode: CFTypeRef) -> usize;
+    fn CGImageRetain(image: CFTypeRef) -> CFTypeRef;
     fn CGImageGetWidth(image: CFTypeRef) -> usize;
     fn CGImageGetHeight(image: CFTypeRef) -> usize;
     fn CGImageGetColorSpace(image: CFTypeRef) -> CFTypeRef;
+    fn CGColorSpaceCopyICCData(space: CFTypeRef) -> CFTypeRef;
     fn CGColorSpaceGetModel(space: CFTypeRef) -> c_int;
     fn CGBitmapContextCreate(
         data: *mut c_void,
@@ -153,8 +165,7 @@ impl Drop for Owned {
     }
 }
 
-/// The formats whose copies come from ImageIO: phone photos. Others use
-/// prev's own decoders throughout.
+/// The formats that also get a quick preview while the full photo loads.
 pub fn handles(format: ImageFormat) -> bool {
     matches!(
         format,
@@ -273,8 +284,8 @@ fn number(dictionary: CFTypeRef, key: CFTypeRef) -> Option<i64> {
     unsafe { CFNumberGetValue(value, CF_NUMBER_SINT64, (&raw mut out).cast()) }.then_some(out)
 }
 
-/// The primary image's size, turned upright by its orientation.
-fn upright_size(source: &Source) -> Option<(u32, u32)> {
+/// Stored dimensions, followed by the orientation of the primary image.
+fn properties(source: &Source) -> Option<(u32, u32, u8)> {
     // SAFETY: `source` is valid and `index` one of its images.
     let properties = Owned::new(unsafe {
         CGImageSourceCopyPropertiesAtIndex(source.source.0, source.index, std::ptr::null())
@@ -291,11 +302,108 @@ fn upright_size(source: &Source) -> Option<(u32, u32)> {
     if width == 0 || height == 0 {
         return None;
     }
-    Some(if (5..=8).contains(&orientation) {
-        (height, width)
-    } else {
-        (width, height)
+    let orientation = u8::try_from(orientation)
+        .ok()
+        .filter(|n| (1..=8).contains(n))
+        .unwrap_or(1);
+    Some((width, height, orientation))
+}
+
+fn check_size(width: u32, height: u32) -> crate::decode::Result<()> {
+    let rgba = (u64::from(width) * u64::from(height)).saturating_mul(4);
+    image::Limits::default()
+        .reserve(rgba)
+        .map_err(|_| DecodeError::TooLarge(None))
+}
+
+fn is_raw(source: &Source) -> bool {
+    // SAFETY: ImageIO borrows the type identifier from the live source.
+    unsafe {
+        let kind = CGImageSourceGetType(source.source.0);
+        !kind.is_null() && UTTypeConformsTo(kind, kUTTypeRawImage) != 0
+    }
+}
+
+/// Ask for the primary image itself, never its embedded JPEG or a scaled
+/// thumbnail. A collection is a single still, just as with libheif.
+fn primary(source: &Source) -> Option<Owned> {
+    // SAFETY: open checked the index and the source outlives this call.
+    Owned::new(unsafe {
+        CGImageSourceCreateImageAtIndex(source.source.0, source.index, std::ptr::null())
     })
+}
+
+/// Share one file buffer with the preview running on a different thread.
+pub(crate) fn decode(bytes: &Arc<Vec<u8>>, format: ImageFormat) -> crate::decode::Result<Decoded> {
+    let invalid = || {
+        DecodeError::Invalid(format!(
+            "ImageIO could not read the full {} image",
+            format.name()
+        ))
+    };
+    // ImageIO also recognizes unrelated formats. A renamed file in the
+    // folder browser must not bypass the supported photo formats.
+    if format != ImageFormat::Raw && bytes.get(4..8) != Some(b"ftyp") {
+        return Err(invalid());
+    }
+    let source = open(bytes).ok_or_else(invalid)?;
+    // RAW extensions can also name ordinary TIFFs or unsupported cameras
+    // whose only readable image is the small preview.
+    if format == ImageFormat::Raw && !is_raw(&source) {
+        return Err(DecodeError::Unsupported(format));
+    }
+    let (width, height, orientation) = properties(&source).ok_or_else(invalid)?;
+    check_size(width, height)?;
+    let image = primary(&source).ok_or_else(invalid)?;
+    // SAFETY: the image is retained and has not been transformed.
+    if unsafe { (CGImageGetWidth(image.0), CGImageGetHeight(image.0)) }
+        != (width as usize, height as usize)
+    {
+        return Err(invalid());
+    }
+    let mut frame = draw(&image).ok_or_else(invalid)?;
+    // SAFETY: check the requested image after drawing triggers lazy decoding.
+    if unsafe { CGImageSourceGetStatusAtIndex(source.source.0, source.index) }
+        != CG_IMAGE_STATUS_COMPLETE
+    {
+        return Err(invalid());
+    }
+    if orientation != 1 {
+        let pixels = image::RgbaImage::from_raw(width, height, frame.pixels).ok_or_else(invalid)?;
+        let mut photo = image::DynamicImage::ImageRgba8(pixels);
+        photo.apply_orientation(Orientation::from_exif(orientation).ok_or_else(invalid)?);
+        frame = crate::decode::to_frame(photo);
+    }
+    Ok(Decoded {
+        frames: vec![frame],
+    })
+}
+
+/// The RGB space of the full image, including profiles derived from HEIF
+/// colour properties. Reading the space does not require drawing it again.
+pub(crate) fn profile(bytes: &[u8]) -> Option<Vec<u8>> {
+    let source = open(&Arc::new(bytes.to_vec()))?;
+    if bytes.get(4..8) != Some(b"ftyp") && !is_raw(&source) {
+        return None;
+    }
+    let (width, height, _) = properties(&source)?;
+    check_size(width, height).ok()?;
+    let image = primary(&source)?;
+    // SAFETY: the image owns the borrowed space, and the copied CFData
+    // owns its byte range until it has been copied into the result.
+    unsafe {
+        let space = CGImageGetColorSpace(image.0);
+        if space.is_null() || CGColorSpaceGetModel(space) != CG_COLOR_SPACE_MODEL_RGB {
+            return None;
+        }
+        let profile = Owned::new(CGColorSpaceCopyICCData(space))?;
+        let len = usize::try_from(CFDataGetLength(profile.0)).ok()?;
+        let data = CFDataGetBytePtr(profile.0);
+        if data.is_null() || len == 0 {
+            return None;
+        }
+        Some(std::slice::from_raw_parts(data, len).to_vec())
+    }
 }
 
 /// A copy of the photo in `bytes` (a file's contents, read once by the
@@ -305,7 +413,12 @@ fn upright_size(source: &Source) -> Option<(u32, u32)> {
 /// make one.
 pub fn copy(bytes: &Arc<Vec<u8>>, longest: impl FnOnce((u32, u32)) -> u32) -> Option<Copy> {
     let source = open(bytes)?;
-    let size = upright_size(&source)?;
+    let (width, height, orientation) = properties(&source)?;
+    let size = if orientation >= 5 {
+        (height, width)
+    } else {
+        (width, height)
+    };
     let longest = longest(size).clamp(1, size.0.max(size.1));
     let side = c_int::try_from(longest).ok()?;
     // SAFETY: a CFNumber from an int on the stack, copied by the call.
@@ -355,6 +468,23 @@ pub fn main_display_pixels() -> Option<(u32, u32)> {
         .filter(|(w, h)| *w > 0 && *h > 0)
 }
 
+/// Copy a borrowed Quick Look thumbnail while its representation is alive.
+///
+/// # Safety
+/// The caller must supply a valid CGImageRef or null.
+pub unsafe fn copy_thumbnail(image: *const c_void, bounds: (u32, u32)) -> Option<Frame> {
+    if image.is_null() {
+        return None;
+    }
+    // SAFETY: the caller keeps the image alive. Balance the retain with Owned's release.
+    let image = Owned::new(unsafe { CGImageRetain(image) })?;
+    let size = unsafe { (CGImageGetWidth(image.0), CGImageGetHeight(image.0)) };
+    if size.0 > bounds.0 as usize || size.1 > bounds.1 as usize {
+        return None;
+    }
+    draw(&image)
+}
+
 /// The image's pixels as RGBA in its own colour space: no colour matching.
 fn draw(image: &Owned) -> Option<Frame> {
     // SAFETY: `image` is a valid CGImage; the colour space is borrowed.
@@ -373,6 +503,7 @@ fn draw(image: &Owned) -> Option<Frame> {
     {
         return None;
     }
+    check_size(u32::try_from(width).ok()?, u32::try_from(height).ok()?).ok()?;
     let row = width.checked_mul(4)?;
     let mut pixels = vec![0u8; row.checked_mul(height)?];
     // SAFETY: `pixels` holds `height` rows of `row` bytes and outlives the
@@ -482,6 +613,210 @@ fn grid_difference(a: &[[f32; 3]], b: &[[f32; 3]]) -> f32 {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn native_photo_budget_and_mislabeled_files_are_checked() {
+        assert_eq!(check_size(16_384, 16_384), Err(DecodeError::TooLarge(None)));
+        for format in [ImageFormat::Raw, ImageFormat::Heif, ImageFormat::Avif] {
+            assert!(crate::decode::decode(b"broken", format).is_err());
+        }
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        photo(80, 40, false)
+            .write_to(&mut bytes, image::ImageFormat::Tiff)
+            .unwrap();
+        for format in [ImageFormat::Raw, ImageFormat::Heif, ImageFormat::Avif] {
+            assert!(crate::decode::decode(bytes.get_ref(), format).is_err());
+        }
+    }
+
+    #[test]
+    fn heic_container_rotation_is_applied_once_before_editing() {
+        // The same asymmetric fixture used by the app's two-scale reader tests.
+        let bytes = include_bytes!(
+            "../../prev-app/tests/common/place_tests/reading_bar_tests/ui_invariants/documents/west.heic"
+        );
+        let decoded = crate::decode::decode(bytes, ImageFormat::Heif).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (96, 144));
+        // An external system conversion, then the regular PNG reader. The
+        // thumbnail path uses different chroma interpolation at sharp edges.
+        let dir = folder("orientation");
+        let input = dir.0.join("west.heic");
+        let output = dir.0.join("west.png");
+        std::fs::write(&input, bytes).unwrap();
+        assert!(run(
+            "/usr/bin/sips",
+            &[
+                "-s".as_ref(),
+                "format".as_ref(),
+                "png".as_ref(),
+                input.as_os_str(),
+                "--out".as_ref(),
+                output.as_os_str(),
+            ]
+        ));
+        let expected = crate::decode::decode_file(&output, ImageFormat::Png).unwrap();
+        assert_eq!(decoded, expected);
+        let full = &decoded.frames[0];
+        let preview = copy(&Arc::new(bytes.to_vec()), |_| 144).unwrap();
+        let cells = |f: &Frame| grid(&f.pixels, f.width, f.height, 8, 1);
+        assert!(grid_difference(&cells(full), &cells(&preview.frame)) < 2.0);
+    }
+
+    #[test]
+    fn full_size_display_p3_photos_keep_pixels_and_profiles_after_edits() {
+        use crate::edit::{EditStack, Operation};
+        use crate::encode::{SaveFormat, carry_metadata, encode};
+        use image::ImageDecoder;
+        let dir = folder("full-p3");
+        let expected = std::fs::read("/System/Library/ColorSync/Profiles/Display P3.icc").unwrap();
+        for (name, kind) in [("heic", ImageFormat::Heif), ("avif", ImageFormat::Avif)] {
+            let png = dir.0.join(format!("{name}.png"));
+            let path = dir.0.join(format!("wide.{name}"));
+            let colors = [[230, 96, 65], [39, 144, 182]];
+            image::RgbImage::from_fn(2048, 1024, |x, _| {
+                image::Rgb(colors[usize::from(x >= 1024)])
+            })
+            .save(&png)
+            .unwrap();
+            assert!(sips(&png, name, &path), "encode {name}");
+            let original = std::fs::read(&path).unwrap();
+            let decoded = crate::decode::decode_file(&path, kind).unwrap();
+            assert_eq!((decoded.width(), decoded.height()), (2048, 1024));
+            assert!(!decoded.is_animated());
+            let original_frame = &decoded.frames[0];
+            for (x, color) in [512, 1536].into_iter().zip(colors) {
+                let offset = (512 * 2048 + x) * 4;
+                let pixel = &original_frame.pixels[offset..offset + 4];
+                assert_eq!(pixel[3], 255);
+                for (value, want) in pixel.iter().zip(color) {
+                    assert!(
+                        value.abs_diff(want) < 6,
+                        "{name} {pixel:?} expected {color:?}"
+                    );
+                }
+            }
+            let mut edits = EditStack::default();
+            edits.push(Operation::Rotate(1));
+            let edited = edits.apply(original_frame);
+            assert_eq!((edited.width, edited.height), (1024, 2048));
+            for format in [
+                SaveFormat::Png,
+                SaveFormat::WebP,
+                SaveFormat::Tiff,
+                SaveFormat::Jpeg { quality: 98 },
+            ] {
+                let target = dir.0.join(format!("edited-{name}.{}", format.extension()));
+                let bytes = carry_metadata(&original, encode(&edited, format).unwrap());
+                std::fs::write(&target, bytes).unwrap();
+                let mut decoder = image::ImageReader::open(&target)
+                    .unwrap()
+                    .into_decoder()
+                    .unwrap();
+                assert_eq!(decoder.dimensions(), (1024, 2048));
+                assert_eq!(decoder.orientation().unwrap(), Orientation::NoTransforms);
+                assert_eq!(
+                    decoder.icc_profile().unwrap().as_deref(),
+                    Some(expected.as_slice()),
+                    "{name} to {format:?}"
+                );
+                let reopened = image::DynamicImage::from_decoder(decoder)
+                    .unwrap()
+                    .into_rgba8();
+                if matches!(format, SaveFormat::Jpeg { .. }) {
+                    for y in [512, 1536] {
+                        let i = (y * 1024 + 512) * 4;
+                        assert!(
+                            reopened.as_raw()[i..i + 4]
+                                .iter()
+                                .zip(&edited.pixels[i..i + 4])
+                                .all(|(a, b)| a.abs_diff(*b) < 6)
+                        );
+                    }
+                } else {
+                    assert!(reopened.as_raw() == &edited.pixels, "{name} to {format:?}");
+                }
+            }
+            assert_eq!(original, std::fs::read(path).unwrap());
+        }
+    }
+
+    #[test]
+    fn develops_full_size_bayer_dng_without_a_preview() {
+        use exif::{Context, Field, In, Tag, Value, experimental::Writer};
+        // A tiny uncompressed camera negative. There is no JPEG or thumbnail
+        // to substitute for the sensor data. The right half is brighter.
+        let (w, h) = (512u32, 384u32);
+        let samples: Vec<u8> = (0..w * h)
+            .flat_map(|i| (if i % w < w / 2 { 4000u16 } else { 32000u16 }).to_le_bytes())
+            .collect();
+        let fields = [
+            (254, Value::Long(vec![0])),
+            (256, Value::Long(vec![w])),
+            (257, Value::Long(vec![h])),
+            (258, Value::Short(vec![16])),
+            (259, Value::Short(vec![1])),
+            (262, Value::Short(vec![32803])),
+            (271, Value::Ascii(vec![b"Cove".to_vec()])),
+            (272, Value::Ascii(vec![b"Test camera".to_vec()])),
+            (274, Value::Short(vec![6])),
+            (277, Value::Short(vec![1])),
+            (278, Value::Long(vec![h])),
+            (284, Value::Short(vec![1])),
+            (33421, Value::Short(vec![2, 2])),
+            (33422, Value::Byte(vec![0, 1, 1, 2])),
+            (50706, Value::Byte(vec![1, 4, 0, 0])),
+            (50707, Value::Byte(vec![1, 1, 0, 0])),
+            (50708, Value::Ascii(vec![b"Cove Test camera".to_vec()])),
+            (50717, Value::Long(vec![65535])),
+            (
+                50721,
+                Value::SRational([1, 0, 0, 0, 1, 0, 0, 0, 1].map(|n| (n, 1).into()).to_vec()),
+            ),
+            (50728, Value::Rational(vec![(1, 1).into(); 3])),
+            (50778, Value::Short(vec![21])),
+        ]
+        .map(|(tag, value)| Field {
+            tag: Tag(Context::Tiff, tag),
+            ifd_num: In::PRIMARY,
+            value,
+        });
+        let strips = [samples.as_slice()];
+        let mut writer = Writer::new();
+        for field in &fields {
+            writer.push_field(field);
+        }
+        writer.set_strips(&strips, In::PRIMARY);
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        writer.write(&mut bytes, true).unwrap();
+        let bytes = bytes.into_inner();
+        let decoded = crate::decode::decode_owned(bytes.clone(), ImageFormat::Raw).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (h, w));
+        let pixels = &decoded.frames[0].pixels;
+        let green = |y: u32| pixels[((y * h + h / 2) * 4 + 1) as usize];
+        assert!(green(3 * w / 4) > green(w / 4).saturating_add(30));
+
+        // A TIFF-based RAW must not copy its sensor tags into an RGB export.
+        use crate::encode::{SaveFormat, carry_metadata, encode};
+        use image::ImageDecoder;
+        let tiff = carry_metadata(
+            &bytes,
+            encode(&decoded.frames[0], SaveFormat::Tiff).unwrap(),
+        );
+        let mut reader =
+            image::codecs::tiff::TiffDecoder::new(std::io::Cursor::new(&tiff)).unwrap();
+        assert_eq!(reader.orientation().unwrap(), Orientation::NoTransforms);
+        assert!(reader.icc_profile().unwrap().is_some());
+        let fields = exif::Reader::new().read_raw(tiff.clone()).unwrap();
+        assert!(
+            fields
+                .get_field(Tag(Context::Tiff, 50706), In::PRIMARY)
+                .is_none()
+        );
+        assert_eq!(
+            crate::decode::decode(&tiff, ImageFormat::Tiff).unwrap(),
+            decoded
+        );
+    }
 
     #[test]
     fn unpremultiplies_with_rounding() {
@@ -631,10 +966,6 @@ mod tests {
                 eprintln!("sips could not make a {format}; skipped");
                 continue;
             }
-            if kind == ImageFormat::Heif && !crate::heif::is_available() {
-                eprintln!("libheif is not installed; skipped");
-                continue;
-            }
             let (mean, largest) = compare(&out, kind);
             eprintln!("{format}: mean difference {mean:.2}, largest {largest}");
             assert!(mean < 1.5, "{format}: mean difference {mean}");
@@ -727,8 +1058,8 @@ mod tests {
     #[test]
     fn transparent_and_multi_image_heics_match() {
         let encoder = Path::new("/opt/homebrew/bin/heif-enc");
-        if !encoder.exists() || !crate::heif::is_available() {
-            eprintln!("heif-enc or libheif is not installed; skipped");
+        if !encoder.exists() {
+            eprintln!("heif-enc is not installed; skipped");
             return;
         }
         let dir = folder("heics");

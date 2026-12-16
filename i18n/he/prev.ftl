@@ -37,7 +37,6 @@ settings-default-app-no-bundle = כדי להגדיר את prev כברירת מח
 settings-default-app-failed = לא ניתן להגדיר את prev כברירת מחדל: { $error }
 settings-storage = אחסון
 settings-version = prev { $version } ({ $build })
-settings-version-development = prev { $version } (גרסת פיתוח, { $build })
 
 ## Markup toolbar
 
@@ -94,7 +93,6 @@ markup-kind-text-box = תיבת טקסט
 markup-kind-stamp = חותמת
 markup-kind-redaction = השחרה
 markup-kind-shape = צורה
-markup-note-delete = מחיקת הפתק
 markup-note-done = סיום
 markup-note-placeholder = כאן כותבים פתק
 markup-notes-empty = אין הדגשות או פתקים
@@ -191,7 +189,6 @@ pdf-export = ייצוא
 pdf-settings = הגדרות
 
 pdf-search = חיפוש
-pdf-search-not-found = לא נמצא
 pdf-searching = בחיפוש…
 pdf-search-match = { $current } מתוך { $total }
 pdf-search-match-more = { $current } מתוך { $total }+
@@ -260,7 +257,6 @@ pages-copied = { $count ->
 }
 pages-copy-failed = לא ניתן להעתיק את העמודים: { $error }
 pages-reading-stopped = הקריאה הופסקה
-pages-image-unreadable = אינו תמונה ש-prev יכול לקרוא
 pages-read-failed = לא ניתן לקרוא את הקובץ: { $error }
 pages-at-least-one = במסמך חייב להיות לפחות עמוד אחד.
 pages-crop-needs-area = קודם צריך לבחור אזור בכלי הבחירה המלבנית.
@@ -318,8 +314,6 @@ pages-export-stopped = הייצוא הופסק
 ## Start window
 
 app-start-open = פתיחה…
-app-changed-while-opening = הקובץ הזה השתנה בזמן שנפתח, ולכן ייתכן שאינו הקובץ שהתצוגה המקדימה שלו הראתה.
-app-title-dev = { $title } (פיתוח)
 app-viewer-missing = { $kind }: המציג הזה עדיין לא קיים.
 app-cannot-open = prev לא יכול לפתוח קבצים מהסוג הזה.
 app-cannot-read = prev לא יכול לקרוא את הקובץ: { $error }
@@ -417,7 +411,6 @@ settings-input-language-note = קובעת מאיזה צד מתחיל שדה טק
 settings-appearance-system = מערכת
 settings-appearance-light = בהיר
 settings-appearance-dark = כהה
-settings-system-accent = שימוש בצבע ההדגשה של המערכת
 settings-omarchy-note = הצבעים נבנים מצבע ההדגשה של "{ $theme }".
 settings-system-accent-note = הצבעים נבנים מצבע ההדגשה של המערכת.
 settings-system-accent-none = למערכת אין צבע הדגשה, ולכן prev משתמש בצבע שנבחר למטה.
@@ -428,7 +421,7 @@ settings-animations = אנימציות
 settings-animations-note = סרגלים, חלוניות ודפים שמחליקים, ותפריטים וחלונות דו-שיח שמופיעים ונעלמים בעדינות.
 settings-animations-reduced = כבויות כשהמערכת מבקשת להפחית תנועה.
 settings-recent-previews = הצגת תצוגות מקדימות של קבצים אחרונים
-settings-recent-previews-note = תמונה קטנה של כל PDF או תמונה אחרונים בחלון הפתיחה, שנוצרת על ידי תהליך עזר נפרד ונעול. כשהאפשרות כבויה, השורות מציגות את אריח הסוג שלהן ואף קובץ אחרון אינו נקרא.
+settings-recent-previews-note = תמונה קטנה של כל PDF או תמונה אחרונים בחלון הפתיחה. כשהאפשרות כבויה, השורות מציגות את אריח הסוג שלהן ואף קובץ אחרון אינו נקרא.
 settings-tone-light-only = Used in light mode.
 settings-corner-radius = רדיוס פינות
 settings-corner-radius-note = לחלונות דו-שיח ולסרגל הכלים הצף.
@@ -509,27 +502,10 @@ image-save-as-is = שמירה כמו שהוא
 image-dimensions = { $width } × { $height }
 image-frame-position = פריים { $current } מתוך { $total }
 image-position = { $current } מתוך { $total }
-image-edited = נערך
-image-sidebar = סרגל צד
-image-zoom-out = הקטנה
-image-zoom-in = הגדלה
-image-zoom = { $percent }%
 image-fit = התאמה לחלון
-image-actual-size = גודל אמיתי
 image-undo = ביטול פעולה
 image-redo = ביצוע חוזר
-image-rotate-left = סיבוב שמאלה
-image-rotate-right = סיבוב ימינה
-image-flip-horizontal = היפוך אופקי
-image-flip-vertical = היפוך אנכי
-image-select = בחירה מלבנית
-image-crop = חיתוך לפי הבחירה
-image-adjust-size-tool = שינוי גודל
-image-adjust-color-tool = כוונון צבע
 image-inspector = פרטים
-image-markup = סימון
-image-export = ייצוא
-image-settings = הגדרות
 image-adjust-color = כוונון צבע
 image-adjust-size = שינוי גודל
 image-exposure = חשיפה
@@ -580,17 +556,9 @@ markdown-reading-stopped = הקריאה הופסקה
 markdown-read-failed = prev לא יכול לקרוא את הקובץ הזה
 markdown-draw-failed = לא ניתן לצייר את המסמך
 markdown-export-size = המסמך כולו, { $width } × { $height } פיקסלים
-markdown-not-found = לא נמצא
 markdown-match = { $current } מתוך { $total }
 markdown-search = חיפוש
-markdown-smaller-text = טקסט קטן יותר
-markdown-larger-text = טקסט גדול יותר
-markdown-zoom = { $percent }%
-markdown-actual-size = גודל אמיתי
-markdown-limit-width = הגבלת רוחב הטקסט
 markdown-inspector = פרטים
-markdown-export = ייצוא
-markdown-settings = הגדרות
 markdown-file = קובץ
 markdown-document = מסמך
 markdown-words = מילים
@@ -685,7 +653,6 @@ menu-show-all = הצגת הכול
 menu-quit = יציאה מ-prev
 menu-file = קובץ
 menu-open = פתיחה…
-menu-open-recent = פתיחת האחרונים
 menu-clear-recent = ניקוי התפריט
 menu-close = סגירת החלון
 menu-export = ייצוא…
@@ -733,17 +700,16 @@ menu-bring-all-to-front = הבאת הכול לחזית
 
 ## Outside control
 
-settings-outside-control = שליטה מבחוץ
 # Settings tabs; Appearance and Storage use settings-appearance and
 # settings-storage.
 settings-tab-general = כללי
 settings-tab-agents = סוכנים
 settings-allow-outside-control = התרת שליטה מבחוץ
-settings-allow-outside-control-note = סוכני AI כמו Claude Code יכולים לקרוא ולשנות קבצים ב-prev, דרך prev --mcp. prev שואל לפני כל סוכן חדש.
-# $agents is a list of agent names, such as claude-code.
+settings-allow-outside-control-note = סוכני AI יכולים לקרוא ולשנות קבצים ב-prev, דרך prev --mcp. prev שואל לפני כל סוכן חדש.
+# $agents is a list of agent names.
 settings-allowed-agents = מורשים: { $agents }
 settings-forget-agents = הסרה
-# $agent is the agent's name, such as Claude Code.
+# $agent is the agent's name.
 agent-prompt-title = לאפשר ל-{ $agent } לשלוט ב-prev?
 agent-prompt-body = { $agent } מבקש להשתמש בשליטה מבחוץ של prev, כדי לקרוא את הקבצים הפתוחים ולשנות אותם. אפשר לכבות את השליטה מבחוץ בהגדרות.
 agent-prompt-allow = אישור
@@ -757,8 +723,7 @@ settings-ask-signing = חתימה על קובץ
 settings-ask-redacting = החלת השחרות
 settings-ask-exporting = ייצוא קובץ
 settings-ask-printing = הדפסת קובץ
-# The prompt before an agent's tool runs; $agent is the agent's name,
-# such as Claude Code.
+# The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = לאפשר ל-{ $agent } לקרוא את הקובץ הזה?
 agent-ask-view = לאפשר ל-{ $agent } לשנות את התצוגה?
 agent-ask-markup = לאפשר ל-{ $agent } להוסיף סימונים לקובץ הזה?
@@ -781,7 +746,7 @@ settings-assistant-remove = הסרה
 settings-assistant-add = הוספת מודל
 # The menu entry for a server that speaks OpenAI's API.
 settings-assistant-compatible = שרת תואם OpenAI
-# $example is a model name, such as claude-sonnet-5-5.
+# $example is a model name.
 settings-assistant-model = מודל, למשל { $example }
 settings-assistant-key = מפתח API
 # $example is an address, such as http://localhost:11434.
@@ -837,7 +802,7 @@ assistant-shortened = השיחה הייתה ארוכה ממה ש-{ $model } יכ
 assistant-no-model = קודם צריך להוסיף מודל בהגדרות.
 assistant-add-model = העוזר צריך מודל: מודל בענן עם מפתח ה-API שלו, או מודל מקומי.
 assistant-open-settings = הוספת מודל
-# $model is the model's name, such as claude-sonnet-5.
+# $model is the model's name.
 assistant-switched = השיחה עכשיו עם { $model }.
 assistant-add-another = הוספת מודל…
 # A heading in the model menu for models on this computer; $provider is
@@ -847,7 +812,7 @@ assistant-group-local = { $provider } במחשב הזה
 # as 192.168.4.61.
 assistant-group-remote = { $provider } בכתובת { $host }
 # Why the assistant's model did not answer. $model is the model's name,
-# such as qwen3.8; $provider is who serves it, such as Anthropic or Ollama.
+# such as local-model; $provider is who serves it, such as Anthropic or Ollama.
 assistant-problem-context = השיחה כבר גדולה ממה ש-{ $model } יכול לקרוא בבת אחת. אפשר להתחיל שיחה חדשה, או לבחור מודל שיכול לקרוא יותר.
 assistant-problem-key = { $provider } דחה את מפתח ה-API. אפשר לבדוק אותו בהגדרות.
 assistant-problem-rate = { $provider } מבקש להאט. אפשר לנסות שוב בעוד רגע.
@@ -888,13 +853,9 @@ app-start-menu-reveal = Show in Finder
 app-start-menu-remove = Remove from Recents
 app-start-no-match = No recent files match “{ $query }”
 app-start-clear-filter = Clear Search
-app-start-modified = Modified { $date }
 app-start-welcome = Welcome to Cove
 app-start-subtitle = Read and mark up PDFs, photos and Markdown.
-app-start-open-file = Open File…
 app-start-drop-here = Drop to open
 app-start-drop-kinds = PDFs, photos and Markdown
-app-start-key-open = Open
-app-start-key-settings = Settings
 app-start-cleared = No recent files
 app-start-yesterday = Yesterday

@@ -1,6 +1,7 @@
 //! Frame bytes before decoding UTF-8. A network callback can split anywhere,
 //! including between CR and LF or inside a four-byte character.
 use super::*;
+use std::collections::BTreeMap;
 
 pub(super) fn invalid() -> Problem {
     Problem::Other("The model sent an invalid or incomplete reply.".into())
@@ -14,12 +15,52 @@ pub(super) struct Usage {
     pub output: Option<u64>,
 }
 
+impl Usage {
+    pub fn merge(
+        &mut self,
+        input: Option<u64>,
+        cached: Option<u64>,
+        written: Option<u64>,
+        output: Option<u64>,
+    ) {
+        self.input = input.or(self.input);
+        self.cached = cached.or(self.cached);
+        self.written = written.or(self.written);
+        self.output = output.or(self.output);
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Pending {
+    pub id: String,
+    pub name: String,
+    pub args: String,
+}
+
+pub(super) fn finish_pending(calls: BTreeMap<u64, Pending>, r: &mut Reply) -> Result<(), Problem> {
+    for c in calls.into_values() {
+        let args = if c.args.trim().is_empty() {
+            json!({})
+        } else {
+            serde_json::from_str(&c.args).map_err(|_| invalid())?
+        };
+        r.parts.push(Part::Call(Call {
+            gemini_part: None,
+            id: c.id,
+            name: c.name,
+            args,
+        }));
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 pub(super) struct Reply {
     pub usage: Usage,
     pub parts: Vec<Part>,
     pub done: bool,
 }
+
 impl Reply {
     pub fn text(&self) -> String {
         self.parts
@@ -31,6 +72,7 @@ impl Reply {
             })
             .collect()
     }
+
     pub fn push(&mut self, text: &Value, reasoning: bool, emit: &dyn Fn(Event)) {
         let Some(s) = text.as_str().filter(|s| !s.is_empty()) else {
             return;
@@ -87,11 +129,12 @@ impl<'a> Decoder<'a> {
                 self.line.extend_from_slice(rest);
                 self.line_end()?;
             } else {
-                self.line.extend_from_slice(part)
+                self.line.extend_from_slice(part);
             }
         }
         Ok(())
     }
+
     fn line_end(&mut self) -> Result<(), Problem> {
         if self.line.last() == Some(&b'\r') {
             self.line.pop();
@@ -103,7 +146,7 @@ impl<'a> Decoder<'a> {
             self.dispatch()?;
         } else if let Some(value) = self.line.strip_prefix(b"data:") {
             if !self.data.is_empty() {
-                self.data.push(b'\n')
+                self.data.push(b'\n');
             }
             self.data
                 .extend_from_slice(value.strip_prefix(b" ").unwrap_or(value));
@@ -116,21 +159,20 @@ impl<'a> Decoder<'a> {
         self.line.clear();
         Ok(())
     }
+
     fn dispatch(&mut self) -> Result<(), Problem> {
         let event = std::mem::take(&mut self.event);
         if self.data.is_empty() {
             return Ok(());
         }
-        if self.data.trim_ascii() == b"[DONE]" {
+        if self.data.trim_ascii() == b"[DONE]"
+            && matches!(self.provider, Provider::OpenAiCompatible | Provider::OpenAi)
+        {
             if self.provider == Provider::OpenAiCompatible {
                 self.reply.done = true;
-                self.data.clear();
-                return Ok(());
             }
-            if self.provider == Provider::OpenAi {
-                self.data.clear();
-                return Ok(());
-            }
+            self.data.clear();
+            return Ok(());
         }
         let mut v: Value = serde_json::from_slice(&self.data).map_err(|_| invalid())?;
         self.data.clear();
@@ -138,7 +180,7 @@ impl<'a> Decoder<'a> {
             return Err(invalid());
         }
         if !event.is_empty() && v["type"].is_null() {
-            v["type"] = Value::String(event)
+            v["type"] = Value::String(event);
         }
         if !v["error"].is_null() || v["type"] == "error" || v["type"] == "response.failed" {
             let error = if v["response"]["error"].is_null() {
@@ -169,6 +211,7 @@ impl<'a> Decoder<'a> {
             Provider::Ollama => local::ollama(&v, r, self.emit),
         }
     }
+
     pub fn finish(mut self) -> Result<Reply, Problem> {
         if !self.line.is_empty() {
             self.line_end()?;
@@ -188,11 +231,8 @@ impl<'a> Decoder<'a> {
         }
         let mut ids = std::collections::HashSet::new();
         for call in self.reply.parts.iter().filter_map(Part::call) {
-            // Never dispatch a repeated provider call twice.
-            if !call.id.is_empty() && !ids.insert(&call.id) {
-                return Err(invalid());
-            }
-            if call.name.is_empty()
+            if (!call.id.is_empty() && !ids.insert(&call.id))
+                || call.name.is_empty()
                 || !call.args.is_object()
                 || (matches!(self.provider, Provider::Anthropic | Provider::OpenAi)
                     && call.id.is_empty())

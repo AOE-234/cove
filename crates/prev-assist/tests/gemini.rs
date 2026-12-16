@@ -1,44 +1,10 @@
-//! Google Gemini with a real key: listing its models, the check Add
-//! makes, and a chat that has to call a tool. Ignored by default, as it
-//! needs a key and the network:
-//!
-//!     PREV_ASSIST_GEMINI_KEY=... cargo test -p prev-assist --test gemini -- --ignored
-//!
-//! PREV_ASSIST_MODEL picks the model; the recommended one otherwise.
-
-use std::sync::mpsc;
-use std::time::Duration;
+//! Live Google Gemini smoke tests (ignored by default; run with `PREV_ASSIST_GEMINI_KEY=...`).
 
 use prev_assist::{Chat, Content, Event, ModelChoice, Provider, ToolResult, ToolSpec};
 use serde_json::json;
+use std::sync::mpsc;
+use std::time::Duration;
 
-fn key() -> String {
-    std::env::var("PREV_ASSIST_GEMINI_KEY").expect("PREV_ASSIST_GEMINI_KEY is set")
-}
-
-/// The model to use: PREV_ASSIST_MODEL, or the one the list recommends.
-fn model() -> String {
-    std::env::var("PREV_ASSIST_MODEL").unwrap_or_else(|_| {
-        prev_assist::list(Provider::Gemini, Some(&key()), None)
-            .unwrap()
-            .into_iter()
-            .find(|model| model.recommended)
-            .expect("a recommended model")
-            .id
-    })
-}
-
-fn choice() -> ModelChoice {
-    ModelChoice {
-        provider: Provider::Gemini,
-        model: model(),
-        address: None,
-        context: None,
-        vision: None,
-    }
-}
-
-/// A one-pixel white PNG.
 const PIXEL: [u8; 69] = [
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
     0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
@@ -47,27 +13,44 @@ const PIXEL: [u8; 69] = [
     0x44, 0xae, 0x42, 0x60, 0x82,
 ];
 
+fn key() -> String {
+    std::env::var("PREV_ASSIST_GEMINI_KEY").expect("PREV_ASSIST_GEMINI_KEY is set")
+}
+
+fn choice() -> ModelChoice {
+    let model = std::env::var("PREV_ASSIST_MODEL").unwrap_or_else(|_| {
+        prev_assist::list(Provider::Gemini, Some(&key()), None)
+            .unwrap()
+            .into_iter()
+            .find(|m| m.recommended)
+            .expect("a recommended model")
+            .id
+    });
+    ModelChoice {
+        provider: Provider::Gemini,
+        model,
+        address: None,
+        context: None,
+        vision: None,
+    }
+}
+
 #[test]
 #[ignore = "needs a Gemini key"]
 fn gemini_models_are_listed_with_one_recommended() {
     let models = prev_assist::list(Provider::Gemini, Some(&key()), None).unwrap();
-    for model in &models {
+    for m in &models {
         eprintln!(
             "{} ({}): tools {:?}, vision {:?}, context {:?}{}",
-            model.name,
-            model.id,
-            model.tools,
-            model.vision,
-            model.context,
-            if model.recommended {
-                ", recommended"
-            } else {
-                ""
-            }
+            m.name,
+            m.id,
+            m.tools,
+            m.vision,
+            m.context,
+            if m.recommended { ", recommended" } else { "" }
         );
     }
-    assert!(!models.is_empty());
-    assert!(models[0].recommended);
+    assert!(!models.is_empty() && models[0].recommended);
 }
 
 #[test]
@@ -79,58 +62,47 @@ fn a_gemini_model_answers_the_check_add_makes() {
 #[test]
 #[ignore = "needs a Gemini key"]
 fn a_gemini_model_calls_a_tool_and_answers() {
-    let (events, received) = mpsc::channel();
+    let (tx, rx) = mpsc::channel();
     let chat = Chat::start(
         choice(),
         Some(key()),
-        "You help with documents in prev. Use the tools to answer.".to_owned(),
+        "You help with documents in prev. Use the tools to answer.".into(),
         vec![ToolSpec {
-            name: "page_count".to_owned(),
-            description: "Gives the number of pages of the open document.".to_owned(),
+            name: "page_count".into(),
+            description: "Gives the number of pages of the open document.".into(),
             schema: json!({ "type": "object", "properties": {} }),
         }],
-        move |event| {
-            let _ = events.send(event);
+        move |e| {
+            let _ = tx.send(e);
         },
     )
     .unwrap();
     chat.say("How many pages does the open document have? Answer with the number.");
-    let mut called = false;
-    let mut reply = String::new();
+    let (mut called, mut reply) = (false, String::new());
     loop {
-        match received.recv_timeout(Duration::from_secs(120)).unwrap() {
-            Event::Text(text) => reply.push_str(&text),
+        match rx.recv_timeout(Duration::from_secs(120)).unwrap() {
+            Event::Text(t) => reply.push_str(&t),
             Event::Reasoning(_) => {}
             Event::ToolCalls(calls) => {
-                assert!(
-                    calls.iter().all(|call| call.name == "page_count"),
-                    "{calls:?}"
-                );
+                assert!(calls.iter().all(|c| c.name == "page_count"), "{calls:?}");
                 called = true;
                 chat.results(
                     calls
                         .into_iter()
-                        .map(|call| ToolResult {
-                            id: call.id,
-                            // With a picture, as render tools give.
-                            content: vec![
-                                Content::Text("12".to_owned()),
-                                Content::Png(PIXEL.to_vec()),
-                            ],
+                        .map(|c| ToolResult {
+                            id: c.id,
+                            content: vec![Content::Text("12".into()), Content::Png(PIXEL.to_vec())],
                             failed: false,
                         })
                         .collect(),
                 );
             }
             Event::Done => break,
-            Event::Failed(problem) => panic!("{problem:?}"),
-            Event::Stopped => panic!("nothing stopped the chat"),
-            // A chat this short is never near the end of the context.
-            event @ (Event::Compacting | Event::Compacted | Event::Shortened) => {
-                panic!("{event:?}")
-            }
+            other => panic!("{other:?}"),
         }
     }
-    assert!(called, "the model answered without the tool: {reply}");
-    assert!(reply.contains("12"), "{reply}");
+    assert!(
+        called && reply.contains("12"),
+        "called={called} reply={reply}"
+    );
 }

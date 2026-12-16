@@ -40,7 +40,6 @@ settings-default-app-no-bundle = Åbn prev fra prev.app for at gøre den til sta
 settings-default-app-failed = prev kunne ikke gøres til standard: { $error }
 settings-storage = Lagring
 settings-version = prev { $version } ({ $build })
-settings-version-development = prev { $version } (udviklingsversion, { $build })
 
 ## Markup toolbar
 
@@ -109,7 +108,6 @@ markup-kind-stamp = Stempel
 markup-kind-redaction = Sværtning
 markup-kind-shape = Figur
 # Tooltips on a note being edited.
-markup-note-delete = Slet note
 markup-note-done = Færdig
 markup-note-placeholder = Skriv en note
 markup-notes-empty = Ingen fremhævninger eller noter
@@ -238,7 +236,6 @@ pdf-settings = Indstillinger
 
 # Search field.
 pdf-search = Søg
-pdf-search-not-found = Ikke fundet
 pdf-searching = Søger…
 # The match shown, of all matches found.
 pdf-search-match = { $current } af { $total }
@@ -315,9 +312,6 @@ pages-copied = { $count ->
 pages-copy-failed = Siderne kunne ikke kopieres: { $error }
 # Shown after an error prefix when reading files was interrupted.
 pages-reading-stopped = læsningen stoppede
-# Shown after a file name when an image dropped among the pages could
-# not be read.
-pages-image-unreadable = er ikke et billede, som prev kan læse
 pages-read-failed = Filen kunne ikke læses: { $error }
 pages-at-least-one = Et dokument skal have mindst én side.
 pages-crop-needs-area = Vælg først et område med værktøjet til rektangulær markering.
@@ -382,9 +376,6 @@ pages-export-stopped = eksporten stoppede
 
 # Under the app name in a window with no file open.
 app-start-open = Åbn…
-app-changed-while-opening = Filen ændrede sig, mens den blev åbnet, så det er måske ikke den fil, forhåndsvisningen viste.
-# A window title in a development build; $title is the usual title.
-app-title-dev = { $title } (udvikling)
 # $kind is one of the app-kind- names below.
 app-viewer-missing = { $kind }: denne fremviser findes ikke endnu.
 app-cannot-open = prev kan ikke åbne denne filtype.
@@ -498,7 +489,6 @@ settings-input-language-note = Bestemmer, hvilken side et tomt tekstfelt starter
 settings-appearance-system = System
 settings-appearance-light = Lys
 settings-appearance-dark = Mørk
-settings-system-accent = Brug systemets accentfarve
 # $theme is the Omarchy theme's name.
 settings-omarchy-note = Farverne er dannet ud fra accentfarven i “{ $theme }”.
 settings-system-accent-note = Farverne er dannet ud fra systemets accentfarve.
@@ -510,7 +500,7 @@ settings-animations = Animationer
 settings-animations-note = Glidende linjer og paneler, glidende sider og menuer og dialoger, der toner blødt frem.
 settings-animations-reduced = Slået fra, mens systemet beder om reduceret bevægelse.
 settings-recent-previews = Vis forhåndsvisninger af seneste filer
-settings-recent-previews-note = Et lille billede af hver seneste PDF eller billede i startvinduet, lavet af en separat, låst hjælper. Slået fra viser rækkerne deres types felt, og ingen seneste fil bliver læst.
+settings-recent-previews-note = Et lille billede af hver seneste PDF eller billede i startvinduet. Slået fra viser rækkerne deres types felt, og ingen seneste fil bliver læst.
 settings-tone-light-only = Used in light mode.
 settings-corner-radius = Hjørneradius
 settings-corner-radius-note = Til dialoger og den svævende værktøjslinje.
@@ -614,29 +604,12 @@ image-save-as-is = Gem som den er
 image-dimensions = { $width } × { $height }
 image-frame-position = enkeltbillede { $current } af { $total }
 image-position = { $current } af { $total }
-image-edited = redigeret
 # Toolbar tooltips.
-image-sidebar = Sidepanel
-image-zoom-out = Zoom ud
-image-zoom-in = Zoom ind
-image-zoom = { $percent }%
 image-fit = Tilpas til vindue
-image-actual-size = Faktisk størrelse
 image-undo = Fortryd
 image-redo = Gentag
-image-rotate-left = Roter mod venstre
-image-rotate-right = Roter mod højre
-image-flip-horizontal = Spejlvend vandret
-image-flip-vertical = Spejlvend lodret
-image-select = Rektangulær markering
-image-crop = Beskær til markering
-image-adjust-size-tool = Juster størrelse
-image-adjust-color-tool = Juster farve
 # Tooltip and panel title.
 image-inspector = Inspektør
-image-markup = Markering
-image-export = Eksporter
-image-settings = Indstillinger
 # Panel titles.
 image-adjust-color = Juster farve
 image-adjust-size = Juster størrelse
@@ -699,20 +672,11 @@ markdown-draw-failed = Dokumentet kunne ikke tegnes
 # Under the export's size choices.
 markdown-export-size = Hele dokumentet, { $width } × { $height } pixels
 # Search results.
-markdown-not-found = Ikke fundet
 markdown-match = { $current } af { $total }
 # Placeholder of the search field.
 markdown-search = Søg
-# Toolbar tooltips.
-markdown-smaller-text = Mindre tekst
-markdown-larger-text = Større tekst
-markdown-zoom = { $percent }%
-markdown-actual-size = Faktisk størrelse
-markdown-limit-width = Begræns tekstbredden
 # Tooltip and panel title.
 markdown-inspector = Inspektør
-markdown-export = Eksporter
-markdown-settings = Indstillinger
 # Inspector headings and labels.
 markdown-file = Fil
 markdown-document = Dokument
@@ -823,7 +787,6 @@ menu-show-all = Vis alle
 menu-quit = Slut prev
 menu-file = Arkiv
 menu-open = Åbn…
-menu-open-recent = Åbn seneste
 menu-clear-recent = Ryd menu
 menu-close = Luk vindue
 menu-export = Eksporter…
@@ -871,17 +834,16 @@ menu-bring-all-to-front = Anbring alle forrest
 
 ## Outside control
 
-settings-outside-control = Ekstern styring
 # Settings tabs; Appearance and Storage use settings-appearance and
 # settings-storage.
 settings-tab-general = Generelt
 settings-tab-agents = Agenter
 settings-allow-outside-control = Tillad ekstern styring
-settings-allow-outside-control-note = AI-agenter som Claude Code kan læse og ændre dine filer i prev via prev --mcp. prev spørger før hver ny agent.
-# $agents is a list of agent names, such as claude-code.
+settings-allow-outside-control-note = AI-agenter kan læse og ændre dine filer i prev via prev --mcp. prev spørger før hver ny agent.
+# $agents is a list of agent names.
 settings-allowed-agents = Tilladt: { $agents }
 settings-forget-agents = Glem
-# $agent is the agent's name, such as Claude Code.
+# $agent is the agent's name.
 agent-prompt-title = Vil du give { $agent } lov til at styre prev?
 agent-prompt-body = { $agent } beder om at bruge prevs eksterne styring til at læse dine åbne filer og ændre dem. Du kan slå ekstern styring fra i Indstillinger.
 agent-prompt-allow = Tillad
@@ -895,8 +857,7 @@ settings-ask-signing = Underskriver en fil
 settings-ask-redacting = Anvender sværtninger
 settings-ask-exporting = Eksporterer en fil
 settings-ask-printing = Udskriver en fil
-# The prompt before an agent's tool runs; $agent is the agent's name,
-# such as Claude Code.
+# The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = Vil du lade { $agent } læse denne fil?
 agent-ask-view = Vil du lade { $agent } ændre visningen?
 agent-ask-markup = Vil du lade { $agent } tilføje markeringer til denne fil?
@@ -920,7 +881,7 @@ settings-assistant-remove = Fjern
 settings-assistant-add = Tilføj en model
 # The menu entry for a server that speaks OpenAI's API.
 settings-assistant-compatible = OpenAI-kompatibel server
-# $example is a model name, such as claude-sonnet-5-5.
+# $example is a model name.
 settings-assistant-model = Model, f.eks. { $example }
 settings-assistant-key = API-nøgle
 # $example is an address, such as http://localhost:11434.
@@ -976,7 +937,7 @@ assistant-shortened = Chatten var for lang til, at { $model } kan læse den på 
 assistant-no-model = Tilføj først en model i Indstillinger.
 assistant-add-model = Assistenten skal bruge en model: en cloudmodel med dens API-nøgle eller en lokal model.
 assistant-open-settings = Tilføj en model
-# $model is the model's name, such as claude-sonnet-5.
+# $model is the model's name.
 assistant-switched = Taler nu med { $model }.
 assistant-add-another = Tilføj en model…
 # A heading in the model menu for models on this computer; $provider is
@@ -986,7 +947,7 @@ assistant-group-local = { $provider } på denne computer
 # as 192.168.4.61.
 assistant-group-remote = { $provider } på { $host }
 # Why the assistant's model did not answer. $model is the model's name,
-# such as qwen3.8; $provider is who serves it, such as Anthropic or Ollama.
+# such as local-model; $provider is who serves it, such as Anthropic or Ollama.
 assistant-problem-context = Samtalen kan ikke længere være i det, { $model } kan læse på én gang. Start en ny chat, eller vælg en model, der kan læse mere.
 assistant-problem-key = { $provider } afviste API-nøglen. Tjek den i Indstillinger.
 assistant-problem-rate = { $provider } beder dig sætte tempoet ned. Prøv igen om lidt.
@@ -1027,13 +988,9 @@ app-start-menu-reveal = Show in Finder
 app-start-menu-remove = Remove from Recents
 app-start-no-match = No recent files match “{ $query }”
 app-start-clear-filter = Clear Search
-app-start-modified = Modified { $date }
 app-start-welcome = Welcome to Cove
 app-start-subtitle = Read and mark up PDFs, photos and Markdown.
-app-start-open-file = Open File…
 app-start-drop-here = Drop to open
 app-start-drop-kinds = PDFs, photos and Markdown
-app-start-key-open = Open
-app-start-key-settings = Settings
 app-start-cleared = No recent files
 app-start-yesterday = Yesterday

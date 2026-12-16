@@ -184,6 +184,8 @@ pub fn run(dir: &Path, steps: usize, documents: usize) {
     heap_sample("initial");
     let overlap = std::env::var_os("PREV_BENCH_OVERLAP").is_some();
     let mut held: Vec<Window> = Vec::new();
+    let mut budget = prev::memory_budget::Budget::default();
+    let mut peak_pictures = 0;
     if overlap {
         assert_eq!(documents, 3, "overlap uses three distinct fixture PDFs");
     }
@@ -260,6 +262,12 @@ pub fn run(dir: &Path, steps: usize, documents: usize) {
                 }
                 pump(&mut w, cursor);
                 g.present(&mut w);
+                let mut caches: Vec<(&mut dyn prev::memory_budget::Cache, bool)> = held.iter_mut()
+                    .chain(std::iter::once(&mut w))
+                    .map(|p| (&mut p.window as &mut dyn prev::memory_budget::Cache, true))
+                    .collect();
+                let usage = budget.sample(&mut caches);
+                peak_pictures = peak_pictures.max(usage.bytes());
                 travel += f64::from(
                     (w.window.viewer().unwrap().view.y - previous.y).abs() / previous.height,
                 );
@@ -292,6 +300,7 @@ pub fn run(dir: &Path, steps: usize, documents: usize) {
         g.sample("closed", d + 1, steps, travel, sharp, frames);
         heap_sample("closed");
     }
+    println!("# peak-kept-pictures-bytes,{peak_pictures}");
     while let Some(w) = held.pop() {
         drop(w);
         std::thread::sleep(Duration::from_millis(120));

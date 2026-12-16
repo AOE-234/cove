@@ -1,5 +1,4 @@
 fn main() {
-    #[cfg(target_os = "macos")]
     {
         let main = objc2::MainThreadMarker::new().expect("test runs on the process main thread");
         objc2_app_kit::NSWindow::setAllowsAutomaticWindowTabbing(true, main);

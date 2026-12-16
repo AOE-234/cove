@@ -17,6 +17,14 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 use stream::Reply;
 
+pub(super) fn png_b64(bytes: &[u8]) -> String {
+    STANDARD.encode(bytes)
+}
+
+pub(super) fn png_url(bytes: &[u8]) -> String {
+    format!("data:image/png;base64,{}", png_b64(bytes))
+}
+
 /// A conversation with a model on its own worker thread.
 pub struct Chat {
     commands: mpsc::Sender<(u64, Command)>,
@@ -40,7 +48,6 @@ fn validate(choice: &ModelChoice, key: Option<&str>) -> Result<(), String> {
 }
 
 impl Chat {
-    /// Start a chat. The callback runs on the worker, never the delegate queue.
     pub fn start(
         choice: ModelChoice,
         key: Option<String>,
@@ -63,14 +70,12 @@ impl Chat {
                     };
                     let emit = |event| {
                         if turn.current() {
-                            on_event(event)
+                            on_event(event);
                         }
                     };
                     match command {
                         Command::Stop => {
                             chat.answer_waiting();
-                            // Each Stop is an ordered barrier for queued panel
-                            // events, including two Stops in quick succession.
                             on_event(Event::Stopped);
                             continue;
                         }
@@ -111,30 +116,33 @@ impl Chat {
             .map_err(|e| e.to_string())?;
         Ok(Self { commands, control })
     }
+
     fn send(&self, command: Command) {
         let _ = self.commands.send((self.control.generation(), command));
     }
-    /// Switch providers on the next turn while keeping the conversation.
+
     pub fn set_model(&self, choice: ModelChoice, key: Option<String>) {
-        self.send(Command::Model(choice, key))
+        self.send(Command::Model(choice, key));
     }
-    /// Cancel the active task immediately, including any summary request.
+
     pub fn stop(&self) {
         self.control.cancel();
-        self.send(Command::Stop)
+        self.send(Command::Stop);
     }
+
     pub fn say(&self, text: impl Into<String>) {
-        self.say_with_images(text.into(), Vec::new())
+        self.say_with_images(text.into(), Vec::new());
     }
+
     pub fn say_with_images(&self, text: String, images: Vec<std::sync::Arc<[u8]>>) {
-        self.send(Command::Say(text, images))
+        self.send(Command::Say(text, images));
     }
+
     pub fn results(&self, results: Vec<ToolResult>) {
-        self.send(Command::Results(results))
+        self.send(Command::Results(results));
     }
 }
 
-/// Check the configured model with a short non-streaming request.
 pub fn test(choice: &ModelChoice, key: Option<&str>) -> Result<(), Problem> {
     trial(choice, key, RATE_WAIT)
 }
@@ -142,36 +150,27 @@ pub fn test(choice: &ModelChoice, key: Option<&str>) -> Result<(), Problem> {
 fn trial(choice: &ModelChoice, key: Option<&str>, wait: Duration) -> Result<(), Problem> {
     validate(choice, key).map_err(Problem::Other)?;
     let chat = Conversation::new(choice.clone(), key, String::new(), vec![]);
+    let control = Control::default();
     let turn = Turn {
-        control: &Control::default(),
+        control: &control,
         generation: 0,
     };
-    let request = || {
-        chat.request(
-            &[Message::User("Reply with OK.".into(), vec![])],
-            false,
-            &turn,
-            &|_| {},
-        )
-        .map(|_| ())
-    };
-    match request() {
+    let msg = [Message::User("Reply with OK.".into(), vec![])];
+    let run = || chat.request(&msg, false, &turn, &|_| {}).map(|_| ());
+    match run() {
         Err(Problem::RateLimited(_)) => {
             std::thread::sleep(wait);
-            request()
+            run()
         }
         result => result,
     }
 }
 
-/// A provider call ID is replayed over the wire only. Panel IDs are unique
-/// for the life of the chat, including after history has been compacted.
 #[derive(Clone, Default)]
 struct Call {
     id: String,
     name: String,
     args: Value,
-    // Keep the signed part untouched, including the absence of a provider ID.
     gemini_part: Option<Value>,
 }
 
@@ -185,15 +184,14 @@ enum Part {
     Text(String),
     Reasoning(String),
     Call(Call),
-    // Signed blocks must retain their original boundaries and signatures.
     Signed(Value),
 }
+
 impl Part {
     fn call(&self) -> Option<&Call> {
-        if let Self::Call(call) = self {
-            Some(call)
-        } else {
-            None
+        match self {
+            Self::Call(call) => Some(call),
+            _ => None,
         }
     }
 }
@@ -203,6 +201,7 @@ struct ResultBlock {
     content: Vec<Content>,
     failed: bool,
 }
+
 impl ResultBlock {
     fn text(&self) -> String {
         self.content
@@ -221,6 +220,7 @@ enum Message {
     Assistant(Vec<Part>),
     Results(Vec<ResultBlock>),
 }
+
 struct Conversation {
     choice: ModelChoice,
     client: Client,
@@ -265,8 +265,6 @@ impl Conversation {
         self.accept(stopped);
     }
 
-    // Results may arrive out of order. Keep the provider's order and wait
-    // for every call before making another request.
     fn accept(&mut self, results: Vec<ToolResult>) -> bool {
         for result in results {
             if let Some((_, _, slot)) = self.waiting.iter_mut().find(|(id, _, _)| *id == result.id)
@@ -277,24 +275,31 @@ impl Conversation {
         if self.waiting.is_empty() || self.waiting.iter().any(|(_, _, r)| r.is_none()) {
             return false;
         }
-        let blocks = self.waiting.drain(..).map(|(_, call, result)| {
-            let ToolResult {mut content, failed, ..} = result.expect("all calls answered");
-            if content.is_empty() {
-                let text = if failed { "The tool failed." } else { "Done." };
-                content.push(Content::Text(text.into()));
-            }
-            if self.choice.vision == Some(false) {
-                for part in &mut content {
-                    if matches!(part, Content::Png(_)) {
-                        *part = Content::Text(
-                            "(A picture, left out: this model cannot see pictures. Read the text with \
-                             page_text or search instead.)".into()
-                        );
+        let no_vision = self.choice.vision == Some(false);
+        let blocks = self
+            .waiting
+            .drain(..)
+            .map(|(_, call, result)| {
+                let ToolResult { mut content, failed, .. } = result.expect("all calls answered");
+                if content.is_empty() {
+                    content.push(Content::Text(
+                        if failed { "The tool failed." } else { "Done." }.into(),
+                    ));
+                }
+                if no_vision {
+                    for part in &mut content {
+                        if matches!(part, Content::Png(_)) {
+                            *part = Content::Text(
+                                "(A picture, left out: this model cannot see pictures. Read the text with \
+                                 page_text or search instead.)"
+                                    .into(),
+                            );
+                        }
                     }
                 }
-            }
-            ResultBlock {call, content, failed}
-        }).collect();
+                ResultBlock { call, content, failed }
+            })
+            .collect();
         self.history.push(Message::Results(blocks));
         true
     }
@@ -305,9 +310,7 @@ impl Conversation {
         }
         self.history.retain_mut(|m| {
             if let Message::Results(blocks) = m {
-                for block in blocks {
-                    block.call.gemini_part = None;
-                }
+                blocks.iter_mut().for_each(|b| b.call.gemini_part = None);
             }
             let Message::Assistant(parts) = m else {
                 return true;
@@ -318,17 +321,16 @@ impl Conversation {
                     c.gemini_part = None;
                     true
                 }
-                Part::Signed(v) => {
-                    if v["thought"] != true
-                        && let Some(text) = v["text"].as_str()
-                    {
+                Part::Signed(v) if v["thought"] != true => {
+                    if let Some(text) = v["text"].as_str() {
                         *p = Part::Text(text.into());
                         true
                     } else {
                         false
                     }
                 }
-                _ => true,
+                Part::Signed(_) => false,
+                Part::Text(_) => true,
             });
             !parts.is_empty()
         });
@@ -358,13 +360,16 @@ impl Conversation {
         if stream || !self.history.is_empty() {
             log_request(|| {
                 json!({
-                    "instructions":self.instructions.len(),
-                    "tools":self.tools.iter().map(ToolSpec::function).collect::<Value>().to_string().len(),
-                    "messages":self.history.len(),
-                    "input_tokens":reply.usage.input,"cached_tokens":reply.usage.cached,
-                    "cache_written_tokens":reply.usage.written,"output_tokens":reply.usage.output,
-                    "seconds":(started.elapsed().as_secs_f64()*10.).round()/10.,
-                    "calls":reply.parts.iter().filter_map(Part::call).map(|c|&c.name).collect::<Vec<_>>(),"summary":!stream
+                    "instructions": self.instructions.len(),
+                    "tools": self.tools.iter().map(ToolSpec::function).collect::<Value>().to_string().len(),
+                    "messages": self.history.len(),
+                    "input_tokens": reply.usage.input,
+                    "cached_tokens": reply.usage.cached,
+                    "cache_written_tokens": reply.usage.written,
+                    "output_tokens": reply.usage.output,
+                    "seconds": (started.elapsed().as_secs_f64() * 10.).round() / 10.,
+                    "calls": reply.parts.iter().filter_map(Part::call).map(|c| &c.name).collect::<Vec<_>>(),
+                    "summary": !stream,
                 })
             });
         }
@@ -393,8 +398,6 @@ impl Conversation {
             let Part::Call(call) = part else { continue };
             self.next_id += 1;
             let id = format!("call-{}", self.next_id);
-            // Some local servers and Gemini omit IDs. Keep a stable pair
-            // if a later model needs IDs to replay this history.
             if call.id.is_empty() {
                 call.id = id.clone();
             }
@@ -456,7 +459,7 @@ impl Conversation {
         if !turn.current() || summary.trim().is_empty() {
             self.history.append(&mut kept);
             if turn.current() && self.shorten_old_results() {
-                emit(Event::Shortened)
+                emit(Event::Shortened);
             }
             return;
         }

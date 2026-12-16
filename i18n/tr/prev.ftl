@@ -40,7 +40,6 @@ settings-default-app-no-bundle = prev'i varsayılan yapmak için prev.app'ten a�
 settings-default-app-failed = prev varsayılan yapılamadı: { $error }
 settings-storage = Depolama
 settings-version = prev { $version } ({ $build })
-settings-version-development = prev { $version } (geliştirme sürümü, { $build })
 
 ## Markup toolbar
 
@@ -109,7 +108,6 @@ markup-kind-stamp = Damga
 markup-kind-redaction = Karartma
 markup-kind-shape = Şekil
 # Tooltips on a note being edited.
-markup-note-delete = Notu sil
 markup-note-done = Bitti
 markup-note-placeholder = Not yazın
 markup-notes-empty = Vurgu veya not yok
@@ -238,7 +236,6 @@ pdf-settings = Ayarlar
 
 # Search field.
 pdf-search = Ara
-pdf-search-not-found = Bulunamadı
 pdf-searching = Aranıyor…
 # The match shown, of all matches found.
 pdf-search-match = { $current } / { $total }
@@ -315,9 +312,6 @@ pages-copied = { $count ->
 pages-copy-failed = Sayfalar kopyalanamadı: { $error }
 # Shown after an error prefix when reading files was interrupted.
 pages-reading-stopped = okuma durdu
-# Shown after a file name when an image dropped among the pages could
-# not be read.
-pages-image-unreadable = prev'in okuyabileceği bir resim değil
 pages-read-failed = Dosya okunamadı: { $error }
 pages-at-least-one = Bir belgede en az bir sayfa olmalıdır.
 pages-crop-needs-area = Önce dikdörtgen seçim aracıyla bir alan seçin.
@@ -382,9 +376,6 @@ pages-export-stopped = dışa aktarma durdu
 
 # Under the app name in a window with no file open.
 app-start-open = Aç…
-app-changed-while-opening = Bu dosya açılırken değişti, bu yüzden önizlemesinin gösterdiği dosya olmayabilir.
-# A window title in a development build; $title is the usual title.
-app-title-dev = { $title } (geliştirme)
 # $kind is one of the app-kind- names below.
 app-viewer-missing = { $kind }: bu görüntüleyici henüz hazır değil.
 app-cannot-open = prev bu tür dosyaları açamıyor.
@@ -498,7 +489,6 @@ settings-input-language-note = Boş bir metin alanının hangi taraftan başlaya
 settings-appearance-system = Sistem
 settings-appearance-light = Açık
 settings-appearance-dark = Koyu
-settings-system-accent = Sistem vurgu rengini kullan
 # $theme is the Omarchy theme's name.
 settings-omarchy-note = Renkler “{ $theme }” temasının vurgu renginden oluşturulur.
 settings-system-accent-note = Renkler sistemin vurgu renginden oluşturulur.
@@ -510,7 +500,7 @@ settings-animations = Animasyonlar
 settings-animations-note = Kayan çubuklar, paneller ve sayfalar ile yumuşakça belirip kaybolan menüler ve iletişim kutuları.
 settings-animations-reduced = Sistem hareketin azaltılmasını istediğinde kapalıdır.
 settings-recent-previews = Son dosyaların önizlemelerini göster
-settings-recent-previews-note = Başlangıç penceresinde her son PDF veya görüntünün küçük bir resmi; ayrı, kısıtlanmış bir yardımcı tarafından yapılır. Kapalıyken satırlar türlerinin kutucuğunu gösterir ve hiçbir son dosya okunmaz.
+settings-recent-previews-note = Başlangıç penceresinde her son PDF veya görüntünün küçük bir resmi. Kapalıyken satırlar türlerinin kutucuğunu gösterir ve hiçbir son dosya okunmaz.
 settings-tone-light-only = Used in light mode.
 settings-corner-radius = Köşe yarıçapı
 settings-corner-radius-note = İletişim kutuları ve yüzen araç çubuğu için.
@@ -614,29 +604,12 @@ image-save-as-is = Olduğu Gibi Kaydet
 image-dimensions = { $width } × { $height }
 image-frame-position = kare { $current } / { $total }
 image-position = { $current } / { $total }
-image-edited = düzenlendi
 # Toolbar tooltips.
-image-sidebar = Kenar çubuğu
-image-zoom-out = Uzaklaştır
-image-zoom-in = Yakınlaştır
-image-zoom = %{ $percent }
 image-fit = Pencereye sığdır
-image-actual-size = Gerçek boyut
 image-undo = Geri al
 image-redo = Yinele
-image-rotate-left = Sola döndür
-image-rotate-right = Sağa döndür
-image-flip-horizontal = Yatay çevir
-image-flip-vertical = Dikey çevir
-image-select = Dikdörtgen seçim
-image-crop = Seçime göre kırp
-image-adjust-size-tool = Boyutu ayarla
-image-adjust-color-tool = Rengi ayarla
 # Tooltip and panel title.
 image-inspector = Denetçi
-image-markup = İşaretleme
-image-export = Dışa aktar
-image-settings = Ayarlar
 # Panel titles.
 image-adjust-color = Rengi Ayarla
 image-adjust-size = Boyutu Ayarla
@@ -699,20 +672,11 @@ markdown-draw-failed = Belge çizilemedi
 # Under the export's size choices.
 markdown-export-size = Belgenin tamamı, { $width } × { $height } piksel
 # Search results.
-markdown-not-found = Bulunamadı
 markdown-match = { $current } / { $total }
 # Placeholder of the search field.
 markdown-search = Ara
-# Toolbar tooltips.
-markdown-smaller-text = Daha küçük metin
-markdown-larger-text = Daha büyük metin
-markdown-zoom = %{ $percent }
-markdown-actual-size = Gerçek boyut
-markdown-limit-width = Metin genişliğini sınırla
 # Tooltip and panel title.
 markdown-inspector = Denetçi
-markdown-export = Dışa aktar
-markdown-settings = Ayarlar
 # Inspector headings and labels.
 markdown-file = Dosya
 markdown-document = Belge
@@ -823,7 +787,6 @@ menu-show-all = Tümünü Göster
 menu-quit = prev'den Çık
 menu-file = Dosya
 menu-open = Aç…
-menu-open-recent = Son Kullanılanı Aç
 menu-clear-recent = Menüyü Boşalt
 menu-close = Pencereyi Kapat
 menu-export = Dışa Aktar…
@@ -871,17 +834,16 @@ menu-bring-all-to-front = Tümünü Öne Getir
 
 ## Outside control
 
-settings-outside-control = Dışarıdan denetim
 # Settings tabs; Appearance and Storage use settings-appearance and
 # settings-storage.
 settings-tab-general = Genel
 settings-tab-agents = Ajanlar
 settings-allow-outside-control = Dışarıdan denetime izin ver
-settings-allow-outside-control-note = Claude Code gibi yapay zekâ ajanları, prev --mcp aracılığıyla prev'deki dosyalarınızı okuyup değiştirebilir. prev her yeni ajandan önce sorar.
-# $agents is a list of agent names, such as claude-code.
+settings-allow-outside-control-note = yapay zekâ ajanları, prev --mcp aracılığıyla prev'deki dosyalarınızı okuyup değiştirebilir. prev her yeni ajandan önce sorar.
+# $agents is a list of agent names.
 settings-allowed-agents = İzin verilenler: { $agents }
 settings-forget-agents = Unut
-# $agent is the agent's name, such as Claude Code.
+# $agent is the agent's name.
 agent-prompt-title = { $agent } prev'i denetleyebilsin mi?
 agent-prompt-body = { $agent }, açık dosyalarınızı okuyup değiştirmek için prev'in dışarıdan denetimini kullanmak istiyor. Dışarıdan denetimi Ayarlar'dan kapatabilirsiniz.
 agent-prompt-allow = İzin ver
@@ -895,8 +857,7 @@ settings-ask-signing = Dosya imzalama
 settings-ask-redacting = Karartmaları uygulama
 settings-ask-exporting = Dosyayı dışa aktarma
 settings-ask-printing = Dosyayı yazdırma
-# The prompt before an agent's tool runs; $agent is the agent's name,
-# such as Claude Code.
+# The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = { $agent } bu dosyayı okuyabilsin mi?
 agent-ask-view = { $agent } görünümü değiştirebilsin mi?
 agent-ask-markup = { $agent } bu dosyaya işaretleme ekleyebilsin mi?
@@ -919,7 +880,7 @@ settings-assistant-remove = Kaldır
 settings-assistant-add = Model ekle
 # The menu entry for a server that speaks OpenAI's API.
 settings-assistant-compatible = OpenAI uyumlu sunucu
-# $example is a model name, such as claude-sonnet-5-5.
+# $example is a model name.
 settings-assistant-model = Model, örneğin { $example }
 settings-assistant-key = API anahtarı
 # $example is an address, such as http://localhost:11434.
@@ -975,7 +936,7 @@ assistant-shortened = Sohbet, { $model } tarafından tek seferde okunamayacak ka
 assistant-no-model = Önce Ayarlar'dan bir model ekleyin.
 assistant-add-model = Asistanın bir modele ihtiyacı var: API anahtarıyla bir bulut modeli ya da yerel bir model.
 assistant-open-settings = Model ekle
-# $model is the model's name, such as claude-sonnet-5.
+# $model is the model's name.
 assistant-switched = Artık { $model } ile konuşuyorsunuz.
 assistant-add-another = Model ekle…
 # A heading in the model menu for models on this computer; $provider is
@@ -985,7 +946,7 @@ assistant-group-local = Bu bilgisayarda { $provider }
 # as 192.168.4.61.
 assistant-group-remote = { $host } adresinde { $provider }
 # Why the assistant's model did not answer. $model is the model's name,
-# such as qwen3.8; $provider is who serves it, such as Anthropic or Ollama.
+# such as local-model; $provider is who serves it, such as Anthropic or Ollama.
 assistant-problem-context = Sohbet artık { $model } modelinin tek seferde okuyabileceği miktara sığmıyor. Yeni bir sohbet başlatın ya da daha fazlasını okuyabilen bir model seçin.
 assistant-problem-key = { $provider } API anahtarını reddetti. Ayarlar'dan kontrol edin.
 assistant-problem-rate = { $provider } yavaşlamanızı istiyor. Birazdan yeniden deneyin.
@@ -1026,13 +987,9 @@ app-start-menu-reveal = Show in Finder
 app-start-menu-remove = Remove from Recents
 app-start-no-match = No recent files match “{ $query }”
 app-start-clear-filter = Clear Search
-app-start-modified = Modified { $date }
 app-start-welcome = Welcome to Cove
 app-start-subtitle = Read and mark up PDFs, photos and Markdown.
-app-start-open-file = Open File…
 app-start-drop-here = Drop to open
 app-start-drop-kinds = PDFs, photos and Markdown
-app-start-key-open = Open
-app-start-key-settings = Settings
 app-start-cleared = No recent files
 app-start-yesterday = Yesterday

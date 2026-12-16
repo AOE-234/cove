@@ -12,7 +12,7 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use iced::alignment::Vertical;
-use iced::widget::{Column, Row, text};
+use iced::widget::{Column, Row};
 use iced::{Alignment, Element, Length, Padding, Pixels};
 
 static RIGHT_TO_LEFT: AtomicBool = AtomicBool::new(false);
@@ -90,16 +90,6 @@ pub fn end() -> Alignment {
         Alignment::Start
     } else {
         Alignment::End
-    }
-}
-
-/// Text alignment for interface text: its start side, right in right to
-/// left languages. Left to right keeps iced's default.
-pub fn text_start() -> text::Alignment {
-    if rtl() {
-        text::Alignment::Right
-    } else {
-        text::Alignment::Default
     }
 }
 

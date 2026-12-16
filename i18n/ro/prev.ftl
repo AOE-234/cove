@@ -39,7 +39,6 @@ settings-default-app-no-bundle = Deschide prev din prev.app pentru a-l face impl
 settings-default-app-failed = prev nu a putut fi setat ca implicit: { $error }
 settings-storage = Stocare
 settings-version = prev { $version } ({ $build })
-settings-version-development = prev { $version } (versiune de dezvoltare, { $build })
 
 ## Markup toolbar
 
@@ -96,7 +95,6 @@ markup-kind-text-box = Casetă de text
 markup-kind-stamp = Ștampilă
 markup-kind-redaction = Înnegrire
 markup-kind-shape = Formă
-markup-note-delete = Șterge nota
 markup-note-done = Gata
 markup-note-placeholder = Scrie o notă
 markup-notes-empty = Nicio evidențiere sau notă
@@ -193,7 +191,6 @@ pdf-export = Exportă
 pdf-settings = Configurări
 
 pdf-search = Caută
-pdf-search-not-found = Nu s-a găsit
 pdf-searching = Se caută…
 pdf-search-match = { $current } din { $total }
 pdf-search-match-more = { $current } din { $total }+
@@ -262,7 +259,6 @@ pages-copied = { $count ->
 }
 pages-copy-failed = Paginile nu au putut fi copiate: { $error }
 pages-reading-stopped = citirea s-a oprit
-pages-image-unreadable = nu este o imagine pe care prev o poate citi
 pages-read-failed = Fișierul nu a putut fi citit: { $error }
 pages-at-least-one = Un document trebuie să aibă cel puțin o pagină.
 pages-crop-needs-area = Alege mai întâi o zonă cu instrumentul de selecție dreptunghiulară.
@@ -325,8 +321,6 @@ pages-export-stopped = exportul s-a oprit
 ## Start window
 
 app-start-open = Deschide…
-app-changed-while-opening = Acest fișier s-a schimbat în timp ce se deschidea, deci s-ar putea să nu fie fișierul arătat de previzualizare.
-app-title-dev = { $title } (dezvoltare)
 app-viewer-missing = { $kind }: acest vizualizator nu este încă gata.
 app-cannot-open = prev nu poate deschide acest tip de fișier.
 app-cannot-read = prev nu poate citi acest fișier: { $error }
@@ -428,7 +422,6 @@ settings-input-language-note = Stabilește partea din care pornește un câmp de
 settings-appearance-system = Sistem
 settings-appearance-light = Luminos
 settings-appearance-dark = Întunecat
-settings-system-accent = Folosește culoarea de accent a sistemului
 settings-omarchy-note = Culorile sunt create din culoarea de accent a temei „{ $theme }”.
 settings-system-accent-note = Culorile sunt create din culoarea de accent a sistemului.
 settings-system-accent-none = Sistemul nu are o culoare de accent, așa că prev o folosește pe cea aleasă mai jos.
@@ -439,7 +432,7 @@ settings-animations = Animații
 settings-animations-note = Bare, panouri și pagini care glisează, meniuri și dialoguri care apar și dispar treptat.
 settings-animations-reduced = Dezactivate cât timp sistemul cere mișcare redusă.
 settings-recent-previews = Arată previzualizări ale fișierelor recente
-settings-recent-previews-note = O imagine mică a fiecărui PDF sau imagini recente în fereastra de start, făcută de un ajutor separat și restricționat. Dezactivat, rândurile arată dala tipului lor și niciun fișier recent nu este citit.
+settings-recent-previews-note = O imagine mică a fiecărui PDF sau imagini recente în fereastra de start. Dezactivat, rândurile arată dala tipului lor și niciun fișier recent nu este citit.
 settings-tone-light-only = Used in light mode.
 settings-corner-radius = Raza colțurilor
 settings-corner-radius-note = Pentru dialoguri și bara de instrumente plutitoare.
@@ -520,27 +513,10 @@ image-save-as-is = Salvează așa
 image-dimensions = { $width } × { $height }
 image-frame-position = cadrul { $current } din { $total }
 image-position = { $current } din { $total }
-image-edited = editată
-image-sidebar = Bară laterală
-image-zoom-out = Micșorează
-image-zoom-in = Mărește
-image-zoom = { $percent }%
 image-fit = Potrivește în fereastră
-image-actual-size = Dimensiune reală
 image-undo = Anulează
 image-redo = Refă
-image-rotate-left = Rotește la stânga
-image-rotate-right = Rotește la dreapta
-image-flip-horizontal = Oglindește orizontal
-image-flip-vertical = Oglindește vertical
-image-select = Selecție dreptunghiulară
-image-crop = Decupează la selecție
-image-adjust-size-tool = Ajustează dimensiunea
-image-adjust-color-tool = Ajustează culoarea
 image-inspector = Inspector
-image-markup = Marcaje
-image-export = Exportă
-image-settings = Configurări
 image-adjust-color = Ajustare culoare
 image-adjust-size = Ajustare dimensiune
 image-exposure = Expunere
@@ -591,17 +567,9 @@ markdown-reading-stopped = citirea s-a oprit
 markdown-read-failed = prev nu poate citi acest fișier
 markdown-draw-failed = Documentul nu a putut fi desenat
 markdown-export-size = Întregul document, { $width } × { $height } pixeli
-markdown-not-found = Nu s-a găsit
 markdown-match = { $current } din { $total }
 markdown-search = Caută
-markdown-smaller-text = Text mai mic
-markdown-larger-text = Text mai mare
-markdown-zoom = { $percent }%
-markdown-actual-size = Dimensiune reală
-markdown-limit-width = Limitează lățimea textului
 markdown-inspector = Inspector
-markdown-export = Exportă
-markdown-settings = Configurări
 markdown-file = Fișier
 markdown-document = Document
 markdown-words = Cuvinte
@@ -696,7 +664,6 @@ menu-show-all = Afișează-le pe toate
 menu-quit = Ieși din prev
 menu-file = Fișier
 menu-open = Deschide…
-menu-open-recent = Deschideți recente
 menu-clear-recent = Degajați meniul
 menu-close = Închide fereastra
 menu-export = Exportă…
@@ -744,17 +711,16 @@ menu-bring-all-to-front = Adu-le pe toate în față
 
 ## Outside control
 
-settings-outside-control = Control extern
 # Settings tabs; Appearance and Storage use settings-appearance and
 # settings-storage.
 settings-tab-general = General
 settings-tab-agents = Agenți
 settings-allow-outside-control = Permite controlul extern
-settings-allow-outside-control-note = Agenții AI precum Claude Code pot citi și modifica fișierele tale din prev, prin prev --mcp. prev întreabă înaintea fiecărui agent nou.
-# $agents is a list of agent names, such as claude-code.
+settings-allow-outside-control-note = Agenții AI pot citi și modifica fișierele tale din prev, prin prev --mcp. prev întreabă înaintea fiecărui agent nou.
+# $agents is a list of agent names.
 settings-allowed-agents = Permiși: { $agents }
 settings-forget-agents = Uită
-# $agent is the agent's name, such as Claude Code.
+# $agent is the agent's name.
 agent-prompt-title = Permiți ca { $agent } să controleze prev?
 agent-prompt-body = { $agent } cere să folosească controlul extern al prev, pentru a citi fișierele tale deschise și a le modifica. Poți dezactiva controlul extern în Configurări.
 agent-prompt-allow = Permite
@@ -768,8 +734,7 @@ settings-ask-signing = Semneze un fișier
 settings-ask-redacting = Aplice înnegriri
 settings-ask-exporting = Exporte un fișier
 settings-ask-printing = Tipărească un fișier
-# The prompt before an agent's tool runs; $agent is the agent's name,
-# such as Claude Code.
+# The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = Permiți ca { $agent } să citească acest fișier?
 agent-ask-view = Permiți ca { $agent } să schimbe vizualizarea?
 agent-ask-markup = Permiți ca { $agent } să adauge marcaje în acest fișier?
@@ -792,7 +757,7 @@ settings-assistant-remove = Elimină
 settings-assistant-add = Adaugă un model
 # The menu entry for a server that speaks OpenAI's API.
 settings-assistant-compatible = Server compatibil cu OpenAI
-# $example is a model name, such as claude-sonnet-5-5.
+# $example is a model name.
 settings-assistant-model = Model, de exemplu { $example }
 settings-assistant-key = Cheie API
 # $example is an address, such as http://localhost:11434.
@@ -848,7 +813,7 @@ assistant-shortened = Conversația era prea lungă pentru ca { $model } s-o cite
 assistant-no-model = Adaugă mai întâi un model în Configurări.
 assistant-add-model = Asistentul are nevoie de un model: un model în cloud, cu cheia sa API, sau un model local.
 assistant-open-settings = Adaugă un model
-# $model is the model's name, such as claude-sonnet-5.
+# $model is the model's name.
 assistant-switched = Acum vorbești cu { $model }.
 assistant-add-another = Adaugă un model…
 # A heading in the model menu for models on this computer; $provider is
@@ -858,7 +823,7 @@ assistant-group-local = { $provider } pe acest computer
 # as 192.168.4.61.
 assistant-group-remote = { $provider } la { $host }
 # Why the assistant's model did not answer. $model is the model's name,
-# such as qwen3.8; $provider is who serves it, such as Anthropic or Ollama.
+# such as local-model; $provider is who serves it, such as Anthropic or Ollama.
 assistant-problem-context = Conversația nu mai încape în cât poate citi { $model } deodată. Începe o conversație nouă sau alege un model care poate citi mai mult.
 assistant-problem-key = { $provider } a respins cheia API. Verific-o în Configurări.
 assistant-problem-rate = { $provider } cere să încetinești. Încearcă din nou peste câteva momente.
@@ -899,13 +864,9 @@ app-start-menu-reveal = Show in Finder
 app-start-menu-remove = Remove from Recents
 app-start-no-match = No recent files match “{ $query }”
 app-start-clear-filter = Clear Search
-app-start-modified = Modified { $date }
 app-start-welcome = Welcome to Cove
 app-start-subtitle = Read and mark up PDFs, photos and Markdown.
-app-start-open-file = Open File…
 app-start-drop-here = Drop to open
 app-start-drop-kinds = PDFs, photos and Markdown
-app-start-key-open = Open
-app-start-key-settings = Settings
 app-start-cleared = No recent files
 app-start-yesterday = Yesterday

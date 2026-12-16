@@ -1,0 +1,350 @@
+use super::*;
+
+impl PdfWindow {
+    pub fn sync_locks(&mut self) {
+        let locks = self.reading.locks;
+        if let Some(viewer) = self.viewer_mut() {
+            viewer.set_locks(locks);
+        }
+        if let Some(split) = self.split_viewer.as_mut() {
+            split.set_locks(locks);
+        }
+    }
+
+    pub(super) fn route_input(
+        &mut self,
+        mut message: PdfMessage,
+        deliver: fn(&mut Self, PdfMessage) -> Task<Message>,
+    ) -> Task<Message> {
+        let locks = self.reading.locks;
+        let mut partial = false;
+        match &mut message {
+            PdfMessage::Zoom(_) if locks.zoom => {}
+            PdfMessage::Pan { dx, dy } | PdfMessage::ScrollBy { dx, dy } => {
+                let delta = locks.filter(*dx, *dy);
+                if delta == (*dx, *dy) {
+                    return deliver(self, message);
+                }
+                (*dx, *dy) = delta;
+                partial = delta != (0., 0.);
+            }
+            _ => return deliver(self, message),
+        }
+        let notice = self
+            .reading
+            .update(crate::ui::reading::controls::Control::Blocked)
+            .map(Message::Reading);
+        if partial {
+            Task::batch([notice, deliver(self, message)])
+        } else {
+            notice
+        }
+    }
+
+    pub(super) fn viewer_update(&mut self, message: PdfMessage) -> Task<Message> {
+        self.route_input(message, Self::viewer_update_allowed)
+    }
+
+    fn viewer_update_allowed(&mut self, message: PdfMessage) -> Task<Message> {
+        if let Some(task) = self.image_to_panel(&message) {
+            return task;
+        }
+        if self.image_mode
+            && let PdfMessage::Pan { dx, dy } = message
+        {
+            return operation::scroll_by(
+                self.canvas_id.clone(),
+                scrollable::AbsoluteOffset { x: dx, y: dy },
+            );
+        }
+        // The page canvas does not see the pointer over the image window's
+        // sidebar, so while an image annotation moves on an image's markup
+        // the app reports where the pointer is.
+        if self.image_mode
+            && matches!(
+                message,
+                PdfMessage::Drag { .. } | PdfMessage::Release { .. }
+            )
+        {
+            crate::drag::watch_pointer(
+                matches!(message, PdfMessage::Drag { .. }) && self.moving_image(),
+            );
+        }
+        let State::Ready(viewer) = &mut self.state else {
+            return Task::none();
+        };
+        if matches!(message, PdfMessage::Press { .. }) {
+            if viewer.page_change_pending() {
+                return Task::none();
+            }
+            self.pages_focus = false;
+            self.search_focused = false;
+        }
+        let is_redacted = matches!(
+            &message,
+            PdfMessage::Restructured(
+                _,
+                Ok(prev_pdf::worker::Restructured {
+                    outcome: prev_pdf::worker::PageOutcome::Redacted(_),
+                    ..
+                })
+            )
+        );
+        let page_before = viewer.current;
+        let view_before = viewer.view;
+        let text_before = viewer.edit.text.is_some();
+        let field_before = viewer.edit.field.as_ref().map(|field| field.field.id);
+        let (tool_before, pointer_before) = (viewer.edit.tool, viewer.reading_pointer.get());
+        let open_results = self.sidebar.is_some_and(|s| s != Sidebar::Search)
+            && !self.image_mode && self.slideshow.is_none()
+            && viewer.search.query.trim().is_empty()
+            && matches!(&message, PdfMessage::SearchChanged(q) if !q.trim().is_empty());
+        let before_edit = viewer.edits_sent();
+        let before_figures = viewer.figure_edits();
+        let was_searching = self.sidebar == Some(Sidebar::Search) && !viewer.search.query.trim().is_empty();
+        let patch = match &message {
+            PdfMessage::Edited(_, Ok(edit))
+                if before_edit.checked_sub(1).is_some_and(|n| self.notes_current_at == Some(n))
+                    && viewer.pending_edit_count() == 1
+                    && !viewer.page_change_pending()
+                    && !viewer.edit.history.shared() =>
+            {
+                Some((edit.page, viewer.generation(edit.page)))
+            }
+            _ => None,
+        };
+        let task = viewer.update(message).map(Message::Viewer);
+        // The viewer advances the generation only for an accepted snapshot.
+        let changed_page = patch
+            .and_then(|(page, previous)| (viewer.generation(page) == previous + 1).then_some(page));
+        let figures_changed = viewer.figure_edits() != before_figures;
+        let task = if let Some(split) = self.split_viewer.as_mut()
+            && before_edit != viewer.edits_sent() && split.enhancements != viewer.enhancements
+        {
+            Task::batch([task, split.set_enhancements(viewer.enhancements.clone()).map(Message::SplitViewer)])
+        } else { task };
+        if figures_changed
+            && matches!(
+                self.shell.notice.as_deref(),
+                Some(sharpen::SHARPENED_NOTICE | sharpen::RESTORED_NOTICE)
+            )
+        {
+            self.shell.notice = None;
+        }
+        let cleared = was_searching && viewer.search.query.trim().is_empty();
+        // Every tool change passes here, so the Hand that Add Note replaces is
+        // remembered once and forgotten as soon as another tool is in use.
+        if viewer.edit.tool != super::super::markup::Tool::Note {
+            self.note_return_pointer = None;
+        } else if tool_before != super::super::markup::Tool::Note {
+            use super::super::viewer::ReadingPointer;
+            self.note_return_pointer = matches!(
+                pointer_before,
+                ReadingPointer::Hand | ReadingPointer::KeyHand
+            )
+            .then_some(pointer_before);
+        }
+        if self.sidebar_place == SidebarPlace::AwaitingResize
+            && viewer.view.width != view_before.width
+        {
+            self.sidebar_place = SidebarPlace::Dirty;
+        }
+        let mut focus = Vec::new();
+        if !text_before && viewer.edit.text.is_some() {
+            focus.push(operation::focus(self.text_editor_id.clone()));
+        }
+        let field_after = viewer.edit.field.as_ref().map(|field| field.field.id);
+        if field_after.is_some() && field_after != field_before {
+            focus.push(operation::focus(self.field_input_id.clone()));
+            focus.push(operation::select_all(self.field_input_id.clone()));
+        }
+        if !focus.is_empty() {
+            self.search_focused = false;
+        }
+        let task = Task::batch(std::iter::once(task).chain(focus));
+        let had_selection = !viewer.selected_pages.is_empty();
+        // Moving elsewhere in the document leaves the chosen pages behind.
+        if viewer.current != page_before && !viewer.selected_pages.contains(&viewer.current) {
+            viewer.clear_page_selection();
+        }
+        if had_selection && viewer.selected_pages.is_empty() {
+            viewer.selection_cleared();
+        }
+        let requests = viewer.take_requests();
+        // Page edits decide separately whether to follow their landing page.
+        let follow = if viewer.current == page_before
+            || requests
+                .iter()
+                .any(|request| matches!(request, Request::PagesChanged { .. }))
+        {
+            Task::none()
+        } else {
+            self.follow_thumbnail()
+        };
+        let performed: Vec<Task<Message>> = requests
+            .into_iter()
+            .map(|request| self.perform_request_with_page(request, changed_page))
+            .collect();
+        if is_redacted {
+            let warning = self
+                .forget_versions()
+                .or_else(|| self.redaction_version_warning.take());
+            if let Some(warning) = warning {
+                self.pending_redaction_notice = None;
+                self.notice = Some(warning);
+            }
+        }
+        let next_insert = self.after_viewer_update();
+        let results = if open_results && self.viewer().is_some_and(|v| !v.search.query.trim().is_empty()) {
+            self.handle(Message::ShowSidebar(Some(Sidebar::Search)))
+        } else if cleared {
+            self.close_results()
+        } else {
+            self.follow_results(false)
+        };
+        Task::batch(
+            std::iter::once(task)
+                .chain(performed)
+                .chain([follow, next_insert, results]),
+        )
+    }
+
+    pub(super) fn thumbnail_width(&self) -> f32 {
+        (self.sidebar_width.value - THUMBNAIL_INSET).max(1.0)
+    }
+
+    /// Scrolls the thumbnail list so the current page's thumbnail is in view.
+    pub(super) fn follow_thumbnail(&mut self) -> Task<Message> {
+        let State::Ready(viewer) = &self.state else {
+            return Task::none();
+        };
+        if self.live_reload_pending.is_some()
+            || self.thumb_drag_y.is_some()
+            || self.thumbnail_drag.is_some()
+        {
+            return Task::none();
+        }
+        if self.sidebar != Some(Sidebar::Thumbnails) {
+            return Task::none();
+        }
+        let heights = viewer
+            .info
+            .page_sizes
+            .iter()
+            .map(|size| thumbnail_height(size, self.thumbnail_width()) + THUMBNAIL_SPACING);
+        let top: f32 = heights.clone().take(viewer.current).sum();
+        let height = heights.clone().nth(viewer.current).unwrap_or(0.0);
+        let (offset, visible) = self.thumbnails_view;
+        if visible <= 0.0 || (top >= offset && top + height <= offset + visible) {
+            return Task::none();
+        }
+        let target = (top - (visible - height) / 2.0).max(0.0);
+        self.thumbnails_view.0 = target;
+        operation::scroll_to(
+            self.thumbnails_id.clone(),
+            scrollable::AbsoluteOffset {
+                x: None,
+                y: Some(target),
+            },
+        )
+    }
+
+    pub(super) fn perform_request(&mut self, request: Request) -> Task<Message> {
+        self.perform_request_with_page(request, None)
+    }
+
+    fn perform_request_with_page(
+        &mut self,
+        request: Request,
+        changed_page: Option<usize>,
+    ) -> Task<Message> {
+        match request {
+            Request::ScrollTo { x, y } => operation::scroll_to(
+                self.canvas_id.clone(),
+                scrollable::AbsoluteOffset {
+                    x: Some(x),
+                    y: Some(y),
+                },
+            ),
+            Request::MarkupSettingChanged(setting) => {
+                // Close can arrive before a queued task, so adopt it now.
+                setting.apply(&mut self.markup_tools);
+                Task::none()
+            }
+            Request::OpenUri(uri) => Task::perform(portal::open_uri(uri), Message::OpenUriFinished),
+            Request::Changed => {
+                self.clear_redact_confirm();
+                let notes = self.notes_after_edit(changed_page);
+                if self.image_mode {
+                    self.save_generation += 1;
+                    return notes;
+                }
+                let split_sync = self.sync_split_viewer();
+                self.save_generation += 1;
+                let generation = self.save_generation;
+                let delay = crate::autosave_delay(AUTOSAVE_DELAY);
+                Task::batch([
+                    notes,
+                    split_sync,
+                    Task::perform(spawn(move || std::thread::sleep(delay)), move |_| {
+                        Message::AutosaveDue(generation)
+                    }),
+                ])
+            }
+            Request::Notice(notice) => {
+                self.notice = Some(notice);
+                Task::none()
+            }
+            Request::RedactionsApplied(count) if self.image_mode => {
+                self.notice = Some(crate::fl!("pages-redactions-applied", count = count));
+                Task::none()
+            }
+            Request::RedactionsApplied(count) => {
+                if self.save_failed || self.discarded || self.rename_in_progress() {
+                    return Task::none();
+                }
+                let generation = self.save_generation;
+                self.pending_redaction_notice =
+                    Some((generation, crate::fl!("pages-redactions-applied", count = count)));
+                self.write(generation, false)
+            }
+            Request::DragOut(out) => self.drag_out(out),
+            Request::PagesChanged {
+                reindex,
+                follow_thumbnail,
+                reload_outline,
+            } => {
+                if let Some((entry, new_of)) = reindex {
+                    self.reorder_bookmarks(entry, &new_of);
+                }
+                let State::Ready(viewer) = &self.state else {
+                    return Task::none();
+                };
+                let outline = if reload_outline {
+                    let viewer_generation = self.viewer_generation;
+                    let epoch = viewer.page_map();
+                    Task::perform(viewer.handle.outline(), move |result| {
+                        Message::OutlineLoaded(
+                            viewer_generation, epoch,
+                            flatten(result).unwrap_or_default(),
+                        )
+                    })
+                } else {
+                    Task::none()
+                };
+                let (offset, height) = self.thumbnails_view;
+                let split_sync = self.sync_split_viewer();
+                Task::batch([
+                    outline,
+                    split_sync,
+                    self.thumbnails_for(offset, height),
+                    if follow_thumbnail {
+                        self.follow_thumbnail()
+                    } else {
+                        Task::none()
+                    },
+                ])
+            }
+        }
+    }
+}

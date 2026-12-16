@@ -2,9 +2,8 @@ use super::*;
 use std::collections::BTreeMap;
 use stream::invalid;
 
-// Same limits and snapshot matching as the portable Anthropic adapter.
 fn max_tokens(model: &str) -> u64 {
-    let large = [
+    const LARGE: [&str; 10] = [
         "claude-fable-5-1",
         "claude-fable-5",
         "claude-opus-5-5",
@@ -16,7 +15,7 @@ fn max_tokens(model: &str) -> u64 {
         "claude-opus-4-6",
         "claude-sonnet-4-6",
     ];
-    if large.iter().any(|id| {
+    if LARGE.iter().any(|id| {
         model
             .strip_prefix(id)
             .is_some_and(|s| s.is_empty() || s.starts_with("-20"))
@@ -32,29 +31,32 @@ fn max_tokens(model: &str) -> u64 {
     }
 }
 
+fn image_block(bytes: &[u8]) -> Value {
+    json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":png_b64(bytes)}})
+}
+
 fn result(block: &ResultBlock) -> Value {
     let content: Vec<_> = block
         .content
         .iter()
         .map(|p| match p {
             Content::Text(text) => json!({"type":"text","text":text}),
-            Content::Png(bytes) => json!({
-                "type":"image",
-                "source":{"type":"base64","media_type":"image/png","data":STANDARD.encode(bytes)}
-            }),
+            Content::Png(bytes) => image_block(bytes),
         })
         .collect();
     json!({"type":"tool_result","tool_use_id":block.call.id,"is_error":block.failed,"content":content})
 }
+
 pub(super) fn request(chat: &Conversation, history: &[Message]) -> (String, Value) {
-    let mut messages = vec![];
-    for message in history {
-        messages.push(match message {
-            Message::User(text, images) if images.is_empty() => json!({"role":"user","content":text}),
+    let messages: Vec<_> = history
+        .iter()
+        .map(|message| match message {
+            Message::User(text, images) if images.is_empty() => {
+                json!({"role":"user","content":text})
+            }
             Message::User(text, images) => {
                 let mut content = vec![json!({"type":"text","text":text})];
-                content.extend(images.iter().map(|png| json!({"type":"image",
-                    "source":{"type":"base64","media_type":"image/png","data":STANDARD.encode(png)}})));
+                content.extend(images.iter().map(|png| image_block(png)));
                 json!({"role":"user","content":content})
             }
             Message::Results(results) => {
@@ -75,21 +77,21 @@ pub(super) fn request(chat: &Conversation, history: &[Message]) -> (String, Valu
                 json!({"role":"assistant","content":content})
             }
         })
-    }
+        .collect();
     let mut body = json!({
-        "messages":messages,
-        "cache_control":{"type":"ephemeral"},
-        "max_tokens":max_tokens(chat.choice.model.trim())
+        "messages": messages,
+        "cache_control": {"type": "ephemeral"},
+        "max_tokens": max_tokens(chat.choice.model.trim()),
     });
     if !chat.instructions.is_empty() {
-        body["system"] = json!(chat.instructions)
+        body["system"] = json!(chat.instructions);
     }
     if !chat.tools.is_empty() {
         body["tools"] = chat
             .tools
             .iter()
             .map(|t| json!({"name":t.name,"description":t.description,"input_schema":t.schema}))
-            .collect()
+            .collect();
     }
     ("/v1/messages".into(), body)
 }
@@ -100,7 +102,7 @@ pub(super) struct Blocks(BTreeMap<u64, (Value, String)>);
 fn append(field: &mut Value, delta: &Value) -> Result<(), Problem> {
     let s = delta.as_str().ok_or_else(invalid)?;
     if field.is_null() {
-        *field = json!("")
+        *field = json!("");
     }
     let Value::String(text) = field else {
         return Err(invalid());
@@ -134,6 +136,7 @@ impl Blocks {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+
     pub fn read(
         &mut self,
         v: &Value,
@@ -146,23 +149,23 @@ impl Blocks {
         if v["stop_reason"] == "refusal" || delta["stop_reason"] == "refusal" {
             return Err(Problem::Refused);
         }
-        let usage = if v["type"] == "message_start" {
+        let u = if v["type"] == "message_start" {
             &v["message"]["usage"]
         } else {
             &v["usage"]
         };
-        r.usage.input = usage["input_tokens"].as_u64().or(r.usage.input);
-        r.usage.cached = usage["cache_read_input_tokens"].as_u64().or(r.usage.cached);
-        r.usage.written = usage["cache_creation_input_tokens"]
-            .as_u64()
-            .or(r.usage.written);
-        r.usage.output = usage["output_tokens"].as_u64().or(r.usage.output);
+        r.usage.merge(
+            u["input_tokens"].as_u64(),
+            u["cache_read_input_tokens"].as_u64(),
+            u["cache_creation_input_tokens"].as_u64(),
+            u["output_tokens"].as_u64(),
+        );
         match v["type"].as_str() {
             Some("content_block_start") => {
                 let b = &v["content_block"];
                 r.push(&b["text"], false, emit);
                 if let Some(s) = b["thinking"].as_str().filter(|s| !s.is_empty()) {
-                    emit(Event::Reasoning(s.into()))
+                    emit(Event::Reasoning(s.into()));
                 }
                 if self.0.insert(index, (b.clone(), String::new())).is_some() {
                     return Err(invalid());
@@ -180,7 +183,7 @@ impl Blocks {
                     }
                     Some("signature_delta") => append(&mut b["signature"], &delta["signature"])?,
                     Some("input_json_delta") => {
-                        args.push_str(delta["partial_json"].as_str().ok_or_else(invalid)?)
+                        args.push_str(delta["partial_json"].as_str().ok_or_else(invalid)?);
                     }
                     _ => {}
                 }

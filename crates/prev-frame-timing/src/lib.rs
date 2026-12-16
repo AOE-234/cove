@@ -1,6 +1,6 @@
 //! Passive Mac document frame measurements. All producer state belongs to the UI
 //! thread. The sole handoff is a bounded try_send. Only the consumer touches disk.
-#[cfg(unix)]
+pub mod pictures;
 mod writer;
 
 use iced_core::{image, window::Id};
@@ -31,12 +31,12 @@ pub fn render_result_window<T: 'static>(messages: &[T]) -> Option<Id> {
     rest.iter().all(|m| filter(m) == Some(id)).then_some(id)
 }
 thread_local! {
-    /// Wish 191: how many messages of the batch being handled said which
+    /// How many messages of the batch being handled said which
     /// windows they change, and those windows.
     static REDRAW_SCOPE: RefCell<(usize, std::collections::BTreeSet<Id>)> =
         const { RefCell::new((0, std::collections::BTreeSet::new())) };
 }
-/// Wish 191: the message being handled changes what only `windows` show (a
+/// The message being handled changes what only `windows` show (a
 /// window drag's tick: the dragged window and the windows it showed
 /// something in). When every message of a batch says so, only those
 /// windows are rebuilt and redrawn after it, not every Cove window.
@@ -63,12 +63,12 @@ pub fn take_redraw_scope(handled: usize) -> Option<std::collections::BTreeSet<Id
 /// before drawing on its own: a little more than one 120 Hz frame.
 const DRIVE_GRACE: std::time::Duration = std::time::Duration::from_millis(14);
 thread_local! {
-    /// Wish 191: the windows the last scoped batch redrew, and until when
+    /// The windows the last scoped batch redrew, and until when
     /// the next one is expected to redraw them again.
     static DRIVEN: RefCell<Option<(Instant, std::collections::BTreeSet<Id>)>> =
         const { RefCell::new(None) };
 }
-/// Wish 191: when window `id` is being redrawn by a drag's ticks, the time
+/// When window `id` is being redrawn by a drag's ticks, the time
 /// by which the next tick should have redrawn it. A widget in it that asks
 /// for the next frame (the tab row's gap opening, waiting tabs firming up)
 /// waits for that tick instead of drawing the window again in between:
@@ -191,10 +191,6 @@ fn with(f: impl FnOnce(&mut Ui)) {
 }
 
 /// Called by the primary app only. Tests and headless tools do not opt in.
-#[cfg(not(unix))]
-pub fn start(_directory: PathBuf, _build: &'static str) {}
-
-#[cfg(unix)]
 pub fn start(directory: PathBuf, build: &'static str) {
     if std::env::var_os("PREV_DISABLE_FRAME_RECORDER").is_some() {
         return;
@@ -438,7 +434,7 @@ pub fn submitted() {
 mod tests {
     use super::*;
 
-    /// Wish 191: a batch of messages that all said which windows they
+    /// A batch of messages that all said which windows they
     /// change redraws only those; one message that did not, or a scope left
     /// over from another batch, means every window.
     #[test]

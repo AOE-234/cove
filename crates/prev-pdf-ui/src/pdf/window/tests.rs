@@ -1,0 +1,1129 @@
+use super::*;
+use crate::pdf::viewer::fixture;
+use prev_pdf::{engine::Bitmap, geometry::Size};
+
+pub(super) fn test_output<T>(task: iced::Task<T>) -> T {
+    use iced::futures::{StreamExt, executor::block_on};
+    let mut stream = iced_runtime::task::into_stream(task).expect("expected a task");
+    match block_on(stream.next()) {
+        Some(iced_runtime::Action::Output(message)) => message,
+        _ => panic!("expected a window message"),
+    }
+}
+
+pub(super) fn all_outputs<T: 'static>(task: iced::Task<T>) -> Vec<T> {
+    use iced::futures::{StreamExt, executor::block_on};
+    let Some(stream) = iced_runtime::task::into_stream(task) else {
+        return Vec::new();
+    };
+    block_on(stream.collect::<Vec<_>>())
+        .into_iter()
+        .filter_map(|action| match action {
+            iced_runtime::Action::Output(message) => Some(message),
+            _ => None,
+        })
+        .collect()
+}
+
+pub(in crate::pdf) fn open_test_pdf() -> (tempfile::TempDir, PdfWindow) {
+    let (dir, _, pdf) = open_pages("page.pdf", 1);
+    (dir, pdf)
+}
+
+pub(in crate::pdf) fn test_viewer(pdf: PdfWindow) -> Box<PdfViewer> {
+    let State::Ready(viewer) = pdf.state else {
+        panic!("expected a ready PDF")
+    };
+    viewer
+}
+
+fn open_fixture(bytes: Vec<u8>) -> (tempfile::TempDir, PdfWindow) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fixture.pdf");
+    std::fs::write(&path, bytes).unwrap();
+    let (mut pdf, task) = PdfWindow::open(path);
+    let _ = pdf.update(test_output(task));
+    (dir, pdf)
+}
+
+fn open_pages(name: &str, pages: usize) -> (tempfile::TempDir, std::path::PathBuf, PdfWindow) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(name);
+    write_n_page_pdf(&path, pages);
+    let (mut pdf, open) = PdfWindow::open(path.clone());
+    let _ = pdf.update(test_output(open));
+    (dir, path, pdf)
+}
+
+fn replace_pages(dir: &tempfile::TempDir, path: &Path, name: &str, pages: usize) {
+    let replacement = dir.path().join(name);
+    write_n_page_pdf(&replacement, pages);
+    std::fs::rename(replacement, path).unwrap();
+}
+
+fn write_n_page_pdf(path: &Path, pages: usize) {
+    let bitmap = Bitmap {
+        width: 1,
+        height: 1,
+        pixels: vec![255; 4],
+    };
+    let mut bytes = prev_pdf::image_page_document(&bitmap, Size::new(200.0, 300.0)).unwrap();
+    if pages > 1 {
+        let mut doc = MupdfEngine.open_bytes(&bytes).unwrap();
+        for at in 1..pages {
+            doc.insert_blank_page(at, Size::new(200.0, 300.0)).unwrap();
+        }
+        bytes = doc.save().unwrap();
+    }
+    std::fs::write(path, bytes).unwrap();
+}
+
+fn export_with(
+    pdf: &mut PdfWindow,
+    dir: &tempfile::TempDir,
+    choices: &[ExportMessage],
+    name: &str,
+) -> Vec<Message> {
+    let _ = pdf.update(Message::PageAction(PageAction::Export));
+    for choice in choices {
+        let _ = pdf.update(Message::Export(choice.clone()));
+    }
+    all_outputs(pdf.update(Message::Export(ExportMessage::Target(Ok(Some(
+        dir.path().join(name),
+    ))))))
+}
+
+fn deliver(pdf: &mut PdfWindow, messages: Vec<Message>) {
+    for message in messages {
+        let _ = pdf.update(message);
+    }
+}
+
+// --- Sacred save / export / live-reload safety tests (preserved verbatim) ---
+
+#[test]
+fn share_uses_pdf_and_image_save_acknowledgements() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut pdf, _) = PdfWindow::open(dir.path().join("paper.pdf"));
+    assert!(pdf.share_status().permits(true));
+    assert!(!pdf.share_status().permits(false));
+    // Acknowledged redactions use this same Changed request. Enqueuing
+    // a write and receiving a write error both leave its generation unpaid.
+    let _ = pdf.perform_request(Request::Changed);
+    assert!(!pdf.share_status().permits(true));
+    let _ = pdf.update(Message::Saved(1, 0, Err("write failed".into())));
+    assert!(!pdf.share_status().permits(true));
+    let _ = pdf.update(Message::Saved(1, 0, Ok(())));
+    assert!(pdf.share_status().permits(true));
+}
+
+#[test]
+fn redaction_notice_waits_for_saved_disk_write_and_never_fires_on_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut pdf, _) = PdfWindow::open(dir.path().join("redact.pdf"));
+    let _ = pdf.perform_request(Request::Changed);
+    let _ = pdf.perform_request(Request::RedactionsApplied(1));
+    assert!(
+        pdf.notice.is_none(),
+        "Applied redaction notice must wait until the validated save lands on disk"
+    );
+    // A save failure must clear the pending notice and show the error instead.
+    let _ = pdf.update(Message::Saved(1, 0, Err("disk full".into())));
+    assert_eq!(pdf.notice.as_deref(), Some("disk full"));
+    assert!(pdf.pending_redaction_notice.is_none());
+
+    // Reset save_failed and test the success path: notice appears only on Ok(()).
+    pdf.save_failed = false;
+    pdf.notice = None;
+    let _ = pdf.perform_request(Request::Changed);
+    let _ = pdf.perform_request(Request::RedactionsApplied(2));
+    assert!(pdf.notice.is_none());
+    let _ = pdf.update(Message::Saved(2, 0, Ok(())));
+    assert_eq!(
+        pdf.notice.as_deref(),
+        Some(crate::fl!("pages-redactions-applied", count = 2).as_str())
+    );
+}
+
+#[test]
+fn share_stays_off_after_any_whole_export_is_asked_for() {
+    let password = [
+        ExportMessage::Encrypt(true),
+        ExportMessage::Password("pass".into()),
+        ExportMessage::Confirm("pass".into()),
+    ];
+    let cases: [(&str, Vec<ExportMessage>, bool); 5] = [
+        ("plain", vec![], false),
+        ("password", password.to_vec(), false),
+        ("flatten", vec![ExportMessage::Flatten(true)], false),
+        ("reduce", vec![ExportMessage::Reduce(true)], false),
+        (
+            "selected pages",
+            vec![ExportMessage::SelectedOnly(true)],
+            true,
+        ),
+    ];
+    for (name, choices, shareable) in cases {
+        let (dir, mut pdf) = open_test_pdf();
+        // Never exported: Share is on.
+        assert!(pdf.share_status().permits(true), "{name}");
+        // Every edit written: the generations are equal throughout.
+        let _ = pdf.perform_request(Request::Changed);
+        let _ = pdf.update(Message::Saved(1, 0, Ok(())));
+        assert!(pdf.share_status().permits(true), "{name}");
+        let done = export_with(&mut pdf, &dir, &choices, "out.pdf");
+        assert_eq!(pdf.share_status().permits(true), shareable, "{name}");
+        assert!(dir.path().join("out.pdf").is_file(), "{name}");
+        deliver(&mut pdf, done);
+        let status = pdf.share_status();
+        assert_eq!((status.edited, status.saved), (1, 1), "{name}");
+        assert_eq!(status.permits(true), shareable, "{name}");
+        // Later edits, saves and exports never turn it back on.
+        let _ = pdf.perform_request(Request::Changed);
+        let _ = pdf.update(Message::Saved(2, 0, Ok(())));
+        let done = export_with(
+            &mut pdf,
+            &dir,
+            &[ExportMessage::SelectedOnly(true)],
+            "pages.pdf",
+        );
+        deliver(&mut pdf, done);
+        assert_eq!(pdf.share_status().permits(true), shareable, "{name}");
+    }
+}
+
+#[test]
+fn share_stays_off_after_a_whole_export_that_failed() {
+    let (dir, mut pdf) = open_test_pdf();
+    let missing = dir.path().join("missing-folder");
+    let _ = pdf.update(Message::PageAction(PageAction::Export));
+    let done = all_outputs(pdf.update(Message::Export(ExportMessage::Target(Ok(Some(
+        missing.join("out.pdf"),
+    ))))));
+    assert!(!missing.exists());
+    assert!(
+        done.iter()
+            .any(|message| matches!(message, Message::Export(ExportMessage::Done(Err(_))))),
+        "the export should report failing"
+    );
+    deliver(&mut pdf, done);
+    assert!(!pdf.share_status().permits(true));
+    // The automation tool notes its whole exports the same way.
+    let (_dir, mut pdf) = open_test_pdf();
+    pdf.note_whole_export();
+    assert!(!pdf.share_status().permits(true));
+    let _ = pdf.perform_request(Request::Changed);
+    let _ = pdf.update(Message::Saved(1, 0, Ok(())));
+    assert!(!pdf.share_status().permits(true));
+}
+
+#[test]
+fn pdf_live_reload_reloads_clean_external_replacement_preserving_page_and_zoom() {
+    let (dir, path, mut pdf) = open_pages("live.pdf", 3);
+    assert_eq!(pdf.viewer().unwrap().page_count(), 3);
+
+    // Move to page 2 (index 1) at explicit zoom 1.35.
+    let _ = pdf.viewer_update(PdfMessage::GoTo {
+        page: 1,
+        point: None,
+    });
+    let _ = pdf.viewer_update(PdfMessage::Zoom(Zoom::To(1.35)));
+    assert_eq!(pdf.viewer().unwrap().current, 1);
+    assert_eq!(pdf.viewer().unwrap().fit, Fit::Zoom(1.35));
+
+    // External program atomically replaces the PDF with a 4-page build.
+    replace_pages(&dir, &path, "live-new.pdf", 4);
+
+    let reload_task = pdf.update(Message::FileChangedOnDisk);
+    let opened_msg = test_output(reload_task);
+    let _ = pdf.update(opened_msg);
+
+    let viewer = pdf.viewer().unwrap();
+    assert_eq!(viewer.page_count(), 4);
+    assert_eq!(viewer.current, 1);
+    assert_eq!(viewer.fit, Fit::Zoom(1.35));
+    assert!(pdf.disk_identity_matches());
+}
+
+#[test]
+fn pdf_live_reload_protects_unsaved_edits_when_file_replaced_on_disk() {
+    let (dir, path, mut pdf) = open_pages("dirty.pdf", 2);
+    assert_eq!(pdf.viewer().unwrap().page_count(), 2);
+
+    // Simulate an un-saved edit queued in this window.
+    pdf.save_generation += 1;
+
+    replace_pages(&dir, &path, "dirty-new.pdf", 4);
+
+    let _ = pdf.update(Message::FileChangedOnDisk);
+    assert!(pdf.live_reload_pending.is_none());
+    assert_eq!(pdf.viewer().unwrap().page_count(), 2);
+    assert!(
+        pdf.shown_notice()
+            .is_some_and(|n| n.contains("changed on disk")),
+        "expected non-destructive dirty notice, got {:?}",
+        pdf.shown_notice()
+    );
+}
+
+// --- Consolidated non-saving window, bar, sidebar, and overlay tests ---
+
+#[test]
+fn reopened_pdf_redaction_confirm_loads_actual_mark_count_when_notes_unloaded() {
+    use prev_pdf::annotation::{Annotation, Kind};
+    use prev_pdf::geometry::Rect;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("reopened-redact.pdf");
+    write_n_page_pdf(&path, 1);
+    {
+        let mut doc = MupdfEngine.open(&path).unwrap();
+        doc.add_annotation(
+            0,
+            &Annotation::new(
+                "saved-redact-1",
+                Kind::Redact,
+                Rect::new(20., 20., 120., 60.),
+            ),
+            None,
+        )
+        .unwrap();
+        std::fs::write(&path, doc.save().unwrap()).unwrap();
+    }
+    let (mut pdf, open_task) = PdfWindow::open(path);
+    deliver(&mut pdf, all_outputs(open_task));
+    assert!(pdf.notes.is_empty() && pdf.notes_current_at.is_none());
+
+    let confirm = pdf.update(Message::PageAction(PageAction::Redact));
+    assert!(pdf.redact_confirm.is_none() && pdf.redact_confirm_pending.is_some());
+    deliver(&mut pdf, all_outputs(confirm));
+    assert!(
+        pdf.redact_confirm.map(|(_, c, _)| c) == Some(1)
+            && pdf.redaction_count() == 1
+            && !crate::fl!("pages-redact-body", count = 1).contains("0 marks")
+    );
+
+    assert!(
+        pdf.shortcut(Action::Undo).is_some() && pdf.redact_confirm.map(|(_, c, _)| c) == Some(1)
+    );
+    let _ = pdf.update(Message::Edit(EditMessage::Undo));
+    assert_eq!(pdf.redact_confirm.map(|(_, c, _)| c), Some(1));
+
+    let (stale_ticket, _, _) = pdf.redact_confirm.unwrap();
+    let _ = pdf.perform_request(Request::Changed);
+    assert!(pdf.redact_confirm.is_none());
+    assert!(all_outputs(pdf.update(Message::ApplyConfirmedRedactions(stale_ticket))).is_empty());
+    assert!(!pdf.original_kept && pdf.redact_confirm.is_none());
+
+    pdf.notes_current_at = None;
+    let pending = pdf.update(Message::PageAction(PageAction::Redact));
+    assert!(pdf.redact_confirm_pending.is_some());
+    let _ = pdf.shortcut(Action::Escape);
+    assert!(pdf.redact_confirm_pending.is_none());
+    deliver(&mut pdf, all_outputs(pending));
+    assert!(pdf.redact_confirm.is_none());
+
+    let old_gen = pdf.viewer_generation.saturating_sub(1);
+    let ticket = pdf.redact_confirm_ticket;
+    let _ = pdf.update(Message::RedactCountLoaded(
+        ticket,
+        old_gen,
+        0,
+        Ok(pdf.notes.clone()),
+    ));
+    assert!(pdf.redact_confirm.is_none());
+
+    let stale_edits = pdf.viewer().unwrap().edits_sent() + 1;
+    let cur = pdf.redact_confirm_ticket;
+    pdf.redact_confirm = Some((cur, 1, stale_edits));
+    let refresh = pdf.update(Message::ApplyConfirmedRedactions(cur));
+    assert!(!pdf.original_kept);
+    deliver(&mut pdf, all_outputs(refresh));
+    assert_eq!(pdf.redact_confirm.map(|(_, c, _)| c), Some(1));
+
+    let (_, _, mut plain) = open_pages("no-redactions.pdf", 1);
+    let plain_task = plain.update(Message::PageAction(PageAction::Redact));
+    deliver(&mut plain, all_outputs(plain_task));
+    assert!(
+        plain.redact_confirm.is_none()
+            && plain.notice.as_deref() == Some(crate::fl!("pages-no-redactions").as_str())
+    );
+}
+
+#[test]
+fn sidebar_search_page_move_hidden_thumbnails_and_note_filters() {
+    use iced::futures::executor::block_on;
+    use prev_pdf::annotation::{Kind, TextMarkup};
+
+    // 1. Context search switches once and restores prior sidebar + rail offset.
+    let (_d1, mut pdf) = open_fixture(fixture::form_fixture());
+    let _ = pdf.update(Message::ShowSidebar(Some(Sidebar::Thumbnails)));
+    pdf.thumbnails_view = (417., 240.);
+    pdf.search_focused = true;
+    let width = pdf.sidebar_width.value;
+    let q = |s: &str| Message::Viewer(PdfMessage::SearchChanged(s.into()));
+    let _ = pdf.update(q("  "));
+    assert_eq!(pdf.sidebar, Some(Sidebar::Thumbnails));
+    let _ = pdf.update(q("a"));
+    assert!(
+        pdf.sidebar == Some(Sidebar::Search)
+            && pdf.sidebar_width.value == width
+            && pdf.search_focused
+    );
+    let _ = pdf.update(Message::CloseResults);
+    assert_eq!(pdf.thumbnails_view, (417., 240.));
+    let _ = pdf.update(q("ab"));
+    assert_eq!(pdf.sidebar, Some(Sidebar::Thumbnails));
+    let _ = pdf.update(q(""));
+    let _ = pdf.update(Message::ShowSidebar(Some(Sidebar::Contents)));
+    pdf.results.rail_y = 122.;
+    let _ = pdf.shortcut(Action::ShowAllResults);
+    assert_eq!(pdf.sidebar, Some(Sidebar::Search));
+    let _ = pdf.update(Message::CloseResults);
+    assert!(pdf.sidebar == Some(Sidebar::Contents) && pdf.results.rail_y == 122.);
+
+    // 2. Undo/redo of page move keeps thumbnail scroll view and rejects stale outlines.
+    let kids = (3..15)
+        .map(|n| format!("{n} 0 R"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut objs = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        format!("<< /Type /Pages /Kids [{kids}] /Count 12 >>").into_bytes(),
+    ];
+    objs.extend((3..15).map(|n| {
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 {}] >>",
+            77 + n
+        )
+        .into_bytes()
+    }));
+    let (_d2, mut pdf) = open_fixture(fixture::assemble_pdf(&objs));
+    let _ = pdf.update(Message::ShowSidebar(Some(Sidebar::Thumbnails)));
+    let view = (800.0, 500.0);
+    pdf.thumbnails_view = view;
+    let original = pdf.viewer().unwrap().info.page_sizes.clone();
+    let epoch = pdf.viewer().unwrap().page_map();
+    let heading = OutlineItem {
+        title: "Old heading".into(),
+        target: Some(prev_pdf::engine::LinkTarget::Page {
+            index: 10,
+            point: None,
+        }),
+        children: vec![],
+    };
+    let _ = pdf.update(Message::OutlineLoaded(
+        pdf.viewer_generation,
+        epoch,
+        vec![heading.clone()],
+    ));
+    let moved = test_output(pdf.viewer_mut().unwrap().move_pages(&[10], 12));
+    let _ = pdf.update(Message::Viewer(moved));
+    assert_ne!(pdf.viewer().unwrap().page_map(), epoch);
+    let _ = pdf.update(Message::OutlineLoaded(
+        pdf.viewer_generation,
+        epoch,
+        vec![heading],
+    ));
+    assert!(
+        pdf.viewer().unwrap().info.outline.is_empty()
+            && pdf.viewer().unwrap().info.page_sizes != original
+            && pdf.thumbnails_view == view
+    );
+    let _ = pdf.update(Message::Viewer(PdfMessage::GoTo {
+        page: 0,
+        point: None,
+    }));
+    pdf.thumbnails_view = view;
+    let undo = test_output(pdf.shortcut(Action::Undo).unwrap());
+    let thumbs = all_outputs(pdf.update(undo));
+    assert!(
+        pdf.viewer().unwrap().current == 0
+            && pdf.viewer().unwrap().info.page_sizes == original
+            && pdf.thumbnails_view == view
+    );
+    assert!(thumbs.iter().any(|m| matches!(m, Message::Viewer(PdfMessage::Fresh(_, inner)) if matches!(inner.as_ref(), PdfMessage::DisplayReady(7.., Some(_))))));
+    let redo = test_output(pdf.shortcut(Action::Redo).unwrap());
+    let _ = pdf.update(redo);
+    assert!(pdf.thumbnails_view == view && pdf.viewer().unwrap().info.page_sizes != original);
+    let _ = pdf.update(Message::Viewer(PdfMessage::GoTo {
+        page: 11,
+        point: None,
+    }));
+    assert!(pdf.thumbnails_view.0 > view.0);
+
+    // 3. Hidden thumbnails clear multi-selection and cannot route page actions to hidden pages.
+    for sidebar in [None, Some(Sidebar::Notes)] {
+        for action in [PageAction::RotateRight, PageAction::Delete] {
+            let (_dir, _, mut pdf) = open_pages("pages.pdf", 4);
+            let _ = pdf.update(Message::ShowSidebar(Some(Sidebar::Thumbnails)));
+            pdf.viewer_mut().unwrap().selected_pages.extend([0, 1, 2]);
+            pdf.pages_focus = true;
+            let _ = pdf.update(Message::ShowSidebar(sidebar));
+            assert!(!pdf.pages_focus && pdf.viewer().unwrap().selected_pages.is_empty());
+            pdf.pages_focus = true;
+            assert!(iced_runtime::task::into_stream(pdf.shortcut(Action::Copy).unwrap()).is_none());
+            let _ = pdf.shortcut(Action::SelectAll);
+            assert_eq!(pdf.viewer().unwrap().target_pages(), vec![0]);
+            let _ = pdf.page_action(action);
+            let copy = flatten(block_on(pdf.viewer().unwrap().handle.print_copy())).unwrap();
+            let doc = MupdfEngine.open_bytes(&copy).unwrap();
+            if matches!(action, PageAction::Delete) {
+                assert_eq!(doc.page_count().unwrap(), 3);
+            } else {
+                assert_eq!(
+                    (doc.page_size(0).unwrap(), doc.page_size(1).unwrap()),
+                    (Size::new(300., 200.), Size::new(200., 300.))
+                );
+            }
+        }
+    }
+
+    // 4. NoteFilter matches each annotation category cleanly.
+    let (hl, note, text, ink) = (
+        Kind::Markup {
+            style: TextMarkup::Highlight,
+            quads: vec![],
+        },
+        Kind::Note,
+        Kind::FreeText,
+        Kind::Ink(vec![]),
+    );
+    assert!(NoteFilter::All.matches(&hl) && NoteFilter::All.matches(&ink));
+    assert!(NoteFilter::Highlights.matches(&hl) && !NoteFilter::Highlights.matches(&note));
+    assert!(
+        NoteFilter::NotesAndText.matches(&note)
+            && NoteFilter::NotesAndText.matches(&text)
+            && !NoteFilter::NotesAndText.matches(&hl)
+    );
+    assert!(
+        NoteFilter::DrawingsAndShapes.matches(&ink)
+            && !NoteFilter::DrawingsAndShapes.matches(&note)
+    );
+}
+
+fn markup_bar_button(pdf: &PdfWindow, action: Action) -> Message {
+    use iced::{
+        Event, Point, Size,
+        advanced::{clipboard, renderer::Headless},
+        futures::executor::block_on,
+        mouse,
+    };
+    use iced_runtime::user_interface::UserInterface;
+    let mut renderer = block_on(iced::Renderer::new(
+        ui::font::TEXT,
+        iced::Pixels(16.0),
+        Some("tiny-skia"),
+    ))
+    .unwrap();
+    let viewer = pdf.viewer().unwrap();
+    let size = Size::new(280.0, 520.0);
+    let mut menu = UserInterface::build(
+        pdf.test_marking_overflow(viewer, 1100.0),
+        size,
+        Default::default(),
+        &mut renderer,
+    );
+    for y in (12..480).step_by(12) {
+        let center = Point::new(size.width / 2.0, y as f32);
+        let mut msgs = vec![];
+        let _ = menu.update(
+            &[
+                Event::Mouse(mouse::Event::CursorMoved { position: center }),
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+            ],
+            mouse::Cursor::Available(center),
+            &mut renderer,
+            &mut clipboard::Null,
+            &mut msgs,
+        );
+        if matches!(msgs.as_slice(), [Message::ReadingShortcut(found)] if *found == action) {
+            return msgs.pop().unwrap();
+        }
+    }
+    panic!("no markup overflow button produced {action:?}");
+}
+
+#[test]
+fn typing_note_and_form_drafts_survive_document_undo_redo_and_shortcuts() {
+    use crate::pdf::{
+        markup::{Shape, Tool},
+        viewer::editing::{AgentEdit, FieldEdit, TextEdit},
+    };
+    use crate::shortcuts::ToolKey;
+    use iced::advanced::text::editor::{Action as TextAction, Edit as TextChange};
+    use iced::futures::executor::block_on;
+    use prev_pdf::{
+        annotation::{Annotation, Kind, TextMarkup},
+        geometry::Rect,
+    };
+
+    for form in [false, true] {
+        let (_dir, mut pdf) = open_fixture(fixture::form_fixture());
+        let mut earlier = Annotation::new("earlier", Kind::Note, Rect::new(20., 20., 50., 50.));
+        earlier.contents = "Earlier grade".into();
+        let draft = Annotation::new("draft", Kind::Note, Rect::new(80., 20., 110., 50.));
+        let expendable = Annotation::new("redo", Kind::Note, Rect::new(140., 20., 170., 50.));
+        for annotation in [earlier, draft.clone(), expendable] {
+            let t = pdf.update(Message::Edit(EditMessage::Agent(Box::new(
+                AgentEdit::Add {
+                    page: 0,
+                    annotation,
+                },
+            ))));
+            deliver(&mut pdf, all_outputs(t));
+        }
+        let undo = pdf.shortcut(Action::Undo).unwrap();
+        deliver(&mut pdf, all_outputs(undo));
+        let get_markup = |h: &DocumentHandle| flatten(block_on(h.markup(0))).unwrap();
+        let typing = if form {
+            let field = get_markup(pdf.document().unwrap())
+                .fields
+                .into_iter()
+                .find(|f| f.name == "name")
+                .unwrap();
+            pdf.viewer_mut().unwrap().edit.field = Some(FieldEdit {
+                page: 0,
+                value: field.value.clone(),
+                field,
+            });
+            EditMessage::FieldInput("Typed grade".into())
+        } else {
+            pdf.viewer_mut().unwrap().edit.text = Some(TextEdit {
+                page: 0,
+                annotation: draft,
+                content: iced::widget::text_editor::Content::new(),
+                runs: vec![],
+                fresh: true,
+                title: String::new(),
+                unwritten_box: false,
+            });
+            EditMessage::TextAction(TextAction::Edit(TextChange::Paste(Arc::new(
+                "Typed grade".into(),
+            ))))
+        };
+        let _ = pdf.update(Message::Edit(typing));
+        assert!(pdf.blocks_shortcut_input());
+        let before = pdf.viewer().unwrap().edit.tool;
+        let _ = pdf.shortcut(Action::Tool(ToolKey::Pen)).unwrap();
+        assert_eq!(pdf.viewer().unwrap().edit.tool, before);
+        let key = Key::Character("z".into());
+        for (action, mods) in [
+            (Action::Undo, Modifiers::LOGO),
+            (Action::Redo, Modifiers::LOGO | Modifiers::SHIFT),
+        ] {
+            let _ = pdf.update(Message::ReadingShortcut(action));
+            let kb = crate::shortcuts::lookup(&key, mods).unwrap();
+            assert_eq!(kb, action);
+            let _ = pdf.shortcut(kb).unwrap();
+            pdf.image_mode = true;
+            let btn = markup_bar_button(&pdf, action);
+            let _ = pdf.update(btn);
+            pdf.image_mode = false;
+            assert!(
+                pdf.viewer().unwrap().edit.field.is_some() == form
+                    && pdf.viewer().unwrap().edit.text.is_some() == !form
+            );
+        }
+        let direct = pdf.update(Message::Edit(if form {
+            EditMessage::Redo
+        } else {
+            EditMessage::Undo
+        }));
+        deliver(&mut pdf, all_outputs(direct));
+        assert!(
+            all_outputs(pdf.save_everything())
+                .iter()
+                .any(|m| matches!(m, Message::Saved(_, _, Ok(()))))
+        );
+        let (reopened, ready) = DocumentHandle::open(engine(), pdf.path.clone());
+        assert!(matches!(
+            flatten(block_on(ready)).unwrap(),
+            Opened::Ready(_)
+        ));
+        let markup = get_markup(&reopened);
+        assert!(
+            markup
+                .annotations
+                .iter()
+                .any(|a| a.id == "earlier" && a.contents == "Earlier grade")
+                && !markup.annotations.iter().any(|a| a.id == "redo")
+        );
+        if form {
+            assert!(
+                markup
+                    .fields
+                    .iter()
+                    .any(|f| f.name == "name" && f.value == "Typed grade")
+            );
+        } else {
+            assert!(
+                markup
+                    .annotations
+                    .iter()
+                    .any(|a| a.id == "draft" && a.contents == "Typed grade")
+            );
+        }
+    }
+
+    // Tool style shortcuts & stamp target validation.
+    let (_d2, mut pdf) = open_fixture(fixture::form_fixture());
+    for (key, tool) in [
+        (ToolKey::Underline, Tool::Highlight(TextMarkup::Underline)),
+        (ToolKey::Strike, Tool::Highlight(TextMarkup::StrikeOut)),
+        (ToolKey::Highlight, Tool::Highlight(TextMarkup::Highlight)),
+        (ToolKey::Draw(Shape::Arrow), Tool::Shape(Shape::Arrow)),
+        (ToolKey::Draw(Shape::Line), Tool::Shape(Shape::Line)),
+        (
+            ToolKey::Draw(Shape::Rectangle),
+            Tool::Shape(Shape::Rectangle),
+        ),
+        (ToolKey::Redact, Tool::Redact),
+    ] {
+        let _ = pdf.shortcut(Action::Tool(key)).unwrap();
+        assert_eq!(pdf.viewer().unwrap().edit.tool, tool);
+    }
+    let edits = pdf.viewer().unwrap().edits_sent();
+    let img = || {
+        Ok(crate::paste::Clip::Image(Bitmap {
+            width: 2,
+            height: 2,
+            pixels: vec![255; 16],
+        }))
+    };
+    for msg in [
+        Message::ImageStamp(0, edits, Ok(crate::paste::Clip::Text("grade".into()))),
+        Message::ImageStamp(1, edits, img()),
+        Message::ImageStamp(0, edits + 1, img()),
+    ] {
+        let _ = pdf.update(msg);
+    }
+    assert_eq!(pdf.viewer().unwrap().edits_sent(), edits);
+    let _ = pdf.update(Message::ImageStamp(0, edits, img()));
+    assert!(pdf.viewer().unwrap().edits_sent() > edits);
+}
+
+#[test]
+fn canvas_context_press_find_select_narrow_more_split_and_reload_guards() {
+    use crate::pdf::viewer::editing::{FieldEdit, TextEdit};
+    use iced::{
+        Event,
+        advanced::{Layout, Shell, clipboard, layout::Limits, renderer::Headless, widget::Tree},
+        futures::{StreamExt, executor::block_on},
+        keyboard, mouse,
+    };
+    use iced_runtime::user_interface::{Cache, UserInterface};
+    use prev_pdf::{
+        annotation::{Annotation, Field, FieldKind, Kind},
+        geometry::{Point, Rect},
+    };
+
+    let mut renderer = block_on(iced::Renderer::new(
+        ui::font::TEXT,
+        iced::Pixels(16.),
+        Some("tiny-skia"),
+    ))
+    .unwrap();
+
+    // 1. Secondary press opens page menu over page, field editor, and note editor alike.
+    let (_d1, mut pdf) = open_test_pdf();
+    let rect = Rect::new(40., 40., 150., 80.);
+    for editor in ["page", "field", "note"] {
+        let v = pdf.viewer_mut().unwrap();
+        (v.edit.field, v.edit.text) = (None, None);
+        let point = match editor {
+            "field" => {
+                v.edit.field = Some(FieldEdit {
+                    page: 0,
+                    value: "Student grade".into(),
+                    field: Field {
+                        id: 1,
+                        name: "Test".into(),
+                        kind: FieldKind::Text {
+                            multiline: false,
+                            password: false,
+                        },
+                        rect,
+                        value: "Student grade".into(),
+                        on_value: None,
+                        read_only: false,
+                        font_size: 12.0,
+                    },
+                });
+                Point::new(100., 60.)
+            }
+            "note" => {
+                let mut ann = Annotation::new("note", Kind::Note, Rect::new(10., 10., 25., 25.));
+                ann.contents = "Grade".into();
+                v.edit.text = Some(TextEdit {
+                    page: 0,
+                    annotation: ann,
+                    content: iced::widget::text_editor::Content::with_text("Grade"),
+                    runs: vec![],
+                    fresh: false,
+                    title: String::new(),
+                    unwritten_box: false,
+                });
+                Point::new(70., 50.)
+            }
+            _ => Point::new(100., 60.),
+        };
+        let v = pdf.viewer().unwrap();
+        let (x, y) = v.layout.to_document(0, point).unwrap();
+        let cursor = mouse::Cursor::Available(iced::Point::new(x - v.view.x, y - v.view.y));
+        for (button, mods) in [
+            (mouse::Button::Right, keyboard::Modifiers::empty()),
+            (mouse::Button::Left, keyboard::Modifiers::CTRL),
+        ] {
+            let mut body = pdf.canvas(v, None);
+            let mut tree = Tree::new(&body);
+            let size = iced::Size::new(700., 600.);
+            let node = body
+                .as_widget_mut()
+                .layout(&mut tree, &renderer, &Limits::new(size, size));
+            let mut msgs = vec![];
+            for ev in [
+                Event::Keyboard(keyboard::Event::ModifiersChanged(mods)),
+                Event::Mouse(mouse::Event::ButtonPressed(button)),
+            ] {
+                body.as_widget_mut().update(
+                    &mut tree,
+                    &ev,
+                    Layout::new(&node),
+                    cursor,
+                    &renderer,
+                    &mut clipboard::Null,
+                    &mut Shell::new(&mut msgs),
+                    &iced::Rectangle::with_size(size),
+                );
+            }
+            assert_eq!(
+                msgs.iter()
+                    .filter(|m| matches!(m, Message::ContextMenu { .. }))
+                    .count(),
+                1,
+                "{editor} {button:?}"
+            );
+            assert!(!msgs.iter().any(|m| matches!(
+                m,
+                Message::Viewer(PdfMessage::Press { .. } | PdfMessage::Panning(true))
+                    | Message::Edit(_)
+            )));
+        }
+    }
+
+    // 2. Find selects the existing query so typing replaces it; narrow toolbar keeps More button width.
+    let (_d2, mut pdf) = open_test_pdf();
+    let _ = pdf.update(Message::Viewer(PdfMessage::SearchChanged("glucose".into())));
+    let find_task = pdf.shortcut(Action::Find).unwrap();
+    let mut ui = UserInterface::build(
+        pdf.view(),
+        iced::Size::new(1200.0, 700.0),
+        Cache::default(),
+        &mut renderer,
+    );
+    let mut stream = iced_runtime::task::into_stream(find_task).unwrap();
+    while let Some(action) = block_on(stream.next()) {
+        if let iced_runtime::Action::Widget(mut op) = action {
+            ui.operate(&renderer, op.as_mut());
+            let _ = op.finish();
+        }
+    }
+    let typed = Event::Keyboard(keyboard::Event::KeyPressed {
+        key: Key::Character("x".into()),
+        modified_key: Key::Character("x".into()),
+        physical_key: keyboard::key::Physical::Code(keyboard::key::Code::KeyX),
+        location: keyboard::Location::Standard,
+        modifiers: Modifiers::empty(),
+        text: Some("x".into()),
+        repeat: false,
+    });
+    let mut msgs = Vec::new();
+    let _ = ui.update(
+        &[typed],
+        mouse::Cursor::Unavailable,
+        &mut renderer,
+        &mut clipboard::Null,
+        &mut msgs,
+    );
+    assert!(
+        msgs.iter()
+            .any(|m| matches!(m, Message::Viewer(PdfMessage::SearchChanged(q)) if q == "x"))
+    );
+
+    let narrowest = MIN_WINDOW.width - 2.0 * (component::FLOATING_MARGIN + 12.0);
+    let viewer = pdf.viewer().unwrap();
+    for width in [550.0, 500.0, narrowest] {
+        let mut toolbar = pdf.toolbar_at(viewer, width);
+        let mut tree = Tree::new(&toolbar);
+        let layout = toolbar.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &Limits::new(iced::Size::ZERO, iced::Size::new(width, 56.0)),
+        );
+        let controls = &layout.children()[1];
+        assert!(
+            controls.children()[0]
+                .children()
+                .last()
+                .unwrap()
+                .size()
+                .width
+                >= component::TOOL_WIDTH,
+            "{width}"
+        );
+    }
+
+    // 3. Reload respects a closed split and rejects stale outline/notes; split scrolls independently & export defers reload.
+    let (dir, path, mut pdf) = open_pages("live.pdf", 3);
+    let old = pdf.viewer_generation;
+    let _ = pdf.shortcut(Action::ToggleSplitView);
+    replace_pages(&dir, &path, "replacement.pdf", 4);
+    let reload = test_output(pdf.update(Message::FileChangedOnDisk));
+    let _ = pdf.shortcut(Action::ToggleSplitView);
+    assert!(!pdf.split_view_active());
+    pdf.pairing.paired = true;
+    pdf.reading.linked.enabled = true;
+    pdf.reading.pane = crate::ui::reading::controls::Pane::Second;
+    let _ = pdf.update(reload);
+    assert!(
+        pdf.viewer().unwrap().page_count() == 4
+            && !pdf.split_view_active()
+            && pdf.reading.linked.enabled
+            && pdf.reading.pane == crate::ui::reading::controls::Pane::Second
+    );
+    let _ = pdf.update(Message::OutlineLoaded(old, 0, vec![]));
+    let _ = pdf.update(Message::NotesLoaded(old, 0, vec![]));
+    assert!(!pdf.outline_loaded && pdf.notes_current_at.is_none());
+    let _ = pdf.update(Message::OutlineLoaded(pdf.viewer_generation, 0, vec![]));
+    let _ = pdf.update(Message::NotesLoaded(pdf.viewer_generation, 0, vec![]));
+    assert!(pdf.outline_loaded && pdf.notes_current_at == Some(0));
+
+    let (dir, _, mut pdf) = open_pages("split.pdf", 3);
+    assert!(!pdf.split_view_active());
+    let _ = pdf.shortcut(Action::ToggleSplitView);
+    assert!(pdf.split_view_active() && pdf.split_viewer.as_ref().unwrap().read_only);
+    let _ = pdf.update(Message::SplitViewer(PdfMessage::GoTo {
+        page: 2,
+        point: None,
+    }));
+    assert!(pdf.viewer().unwrap().current == 0 && pdf.split_viewer.as_ref().unwrap().current == 2);
+    let _ = pdf.update(Message::ShowSidebar(Some(Sidebar::Thumbnails)));
+    pdf.viewer_mut().unwrap().selected_pages.insert(1);
+    let _ = pdf.page_action(PageAction::Export);
+    assert!(pdf.export_dialog.is_some());
+    replace_pages(&dir, &pdf.path, "split-new.pdf", 5);
+    let _ = pdf.update(Message::FileChangedOnDisk);
+    assert!(
+        pdf.live_reload_pending.is_none()
+            && pdf.viewer().unwrap().page_count() == 3
+            && pdf.viewer().unwrap().selected_pages.contains(&1)
+    );
+    let _ = pdf.update(Message::DragDocumentTitle);
+    assert!(
+        !pdf.take_drag_started()
+            && pdf
+                .shown_notice()
+                .is_some_and(|n| n.contains("Finish saving edits"))
+    );
+    let _ = pdf.shortcut(Action::ToggleSplitView);
+    assert!(!pdf.split_view_active());
+}
+
+#[test]
+fn active_grade_and_typing_supersede_waiting_find_steps() {
+    use crate::pdf::viewer::{editing::FieldEdit, find_tests::pending_find};
+    use iced::widget::text_editor;
+    use prev_pdf::{
+        annotation::{Annotation, Kind},
+        geometry::Rect,
+    };
+
+    // 1. Opening an existing FreeText/Note (page or sidebar) cancels pending Find step.
+    for (kind, sidebar) in [
+        (Kind::FreeText, false),
+        (Kind::Note, false),
+        (Kind::Note, true),
+    ] {
+        let (_dir, _, mut pdf) = open_pages("notes.pdf", 3);
+        let v = pdf.viewer_mut().unwrap();
+        let _ = v.update(PdfMessage::SetMode(
+            crate::pdf::layout::ViewMode::SinglePage,
+        ));
+        let remaining = pending_find(v, 0, 1);
+        let _ = v.update(PdfMessage::NextMatch);
+        let before = v.view;
+        let mut grade = Annotation::new("grade", kind, Rect::new(40., 40., 150., 80.));
+        grade.contents = "Grade".into();
+        v.markup.entry(0).or_default().annotations.push(grade);
+        if sidebar {
+            let _ = pdf.update(Message::EditSidebarNote(0, "grade".into()));
+        } else {
+            let _ = pdf.edit_page_note(0, "grade");
+        }
+        let _ = pdf.update(Message::Edit(EditMessage::TextAction(
+            text_editor::Action::Edit(text_editor::Edit::Insert('9')),
+        )));
+        let v = pdf.viewer_mut().unwrap();
+        let typed = v.edit.text.as_ref().unwrap().content.text();
+        assert!(typed.contains('9'));
+        for msg in remaining {
+            let _ = v.update(msg);
+        }
+        assert!(v.current == 0 && v.view == before);
+        let edit = v.edit.text.as_ref().unwrap();
+        assert!(edit.page == 0 && edit.annotation.id == "grade" && edit.content.text() == typed);
+        let _ = v.update(PdfMessage::Editing(EditMessage::CommitText));
+        let _ = v.update(PdfMessage::NextMatch);
+        assert_eq!(v.current, 1);
+    }
+
+    // 2. Resuming typing/formatting/title/field input keeps grade in view; cursor-only still jumps.
+    let mut doc = MupdfEngine.open_bytes(&fixture::form_fixture()).unwrap();
+    for at in 1..=2 {
+        doc.insert_blank_page(at, Size::new(600., 800.)).unwrap();
+    }
+    let bytes = doc.save().unwrap();
+    for input in [
+        "body",
+        "title",
+        "title paste",
+        "field",
+        "format",
+        "cursor only",
+    ] {
+        let (_dir, mut pdf) = open_fixture(bytes.clone());
+        let v = pdf.viewer_mut().unwrap();
+        let _ = v.update(PdfMessage::SetMode(
+            crate::pdf::layout::ViewMode::SinglePage,
+        ));
+        let remaining = pending_find(v, 0, 1);
+        if input == "field" {
+            let field = flatten(iced::futures::executor::block_on(v.handle.markup(0)))
+                .unwrap()
+                .fields
+                .into_iter()
+                .find(|f| f.name == "name")
+                .unwrap();
+            v.edit.field = Some(FieldEdit {
+                page: 0,
+                value: field.value.clone(),
+                field,
+            });
+        } else {
+            let _ = pdf.update(Message::Edit(EditMessage::CreateContextText {
+                page: 0,
+                point: prev_pdf::geometry::Point::new(100., 140.),
+                note: input.starts_with("title"),
+            }));
+        }
+        if input == "format" {
+            for a in [
+                text_editor::Action::Edit(text_editor::Edit::Insert('9')),
+                text_editor::Action::SelectAll,
+            ] {
+                let _ = pdf.update(Message::Edit(EditMessage::TextAction(a)));
+            }
+        }
+        let _ = pdf.shortcut(Action::FindNext).unwrap();
+        assert_eq!(pdf.viewer().unwrap().current, 0);
+        let insert = text_editor::Action::Edit(text_editor::Edit::Insert('9'));
+        let edit = match input {
+            "format" => EditMessage::TextRun(prev_pdf::rich::RunChange::Bold),
+            "body" => EditMessage::TextAction(insert),
+            "title" => EditMessage::NoteTitleAction(insert),
+            "title paste" => EditMessage::NoteTitleAction(text_editor::Action::Edit(
+                text_editor::Edit::Paste(Arc::new("9\r\n".repeat(130))),
+            )),
+            "field" => EditMessage::FieldInput("9".into()),
+            _ => EditMessage::TextAction(text_editor::Action::Move(text_editor::Motion::Left)),
+        };
+        let _ = pdf.update(Message::Edit(edit));
+        for msg in remaining {
+            let _ = pdf.update(Message::Viewer(msg));
+        }
+        let v = pdf.viewer().unwrap();
+        if input == "cursor only" {
+            assert_eq!(v.current, 1);
+            continue;
+        }
+        match input {
+            "format" => assert!(
+                v.edit
+                    .text
+                    .as_ref()
+                    .unwrap()
+                    .runs
+                    .iter()
+                    .any(|r| r.text == "9" && r.bold)
+            ),
+            "body" => assert!(v.edit.text.as_ref().unwrap().content.text().contains('9')),
+            "title" => assert!(v.edit.text.as_ref().unwrap().title.contains('9')),
+            "title paste" => assert_eq!(v.edit.text.as_ref().unwrap().title, "9".repeat(120)),
+            _ => assert_eq!(v.edit.field.as_ref().unwrap().value, "9"),
+        }
+        assert_eq!(v.current, 0, "Find hid {input}");
+        let _ = pdf.shortcut(Action::FindNext).unwrap();
+        assert_eq!(pdf.viewer().unwrap().current, 1);
+    }
+}
+
+#[test]
+fn sequential_mark_changes_patch_only_their_pages_in_the_redaction_count() {
+    use crate::pdf::viewer::editing::AgentEdit;
+    use prev_pdf::{
+        annotation::{Annotation, Kind},
+        geometry::Rect,
+    };
+    let (_dir, _, mut pdf) = open_pages("count.pdf", 3);
+    pdf.markup_bar = true;
+    let initial = test_output(pdf.load_notes());
+    let _ = pdf.update(initial);
+    let mark = |page: usize| {
+        EditMessage::Agent(Box::new(AgentEdit::Add {
+            page,
+            annotation: Annotation::new(
+                format!("redact-{page}"),
+                Kind::Redact,
+                Rect::new(22., 25., 90., 47.),
+            ),
+        }))
+    };
+    // Send `edit`, hand back its reply, and collect what that asks for.
+    let step = |pdf: &mut PdfWindow, edit| {
+        let reply = test_output(pdf.update(Message::Viewer(PdfMessage::Editing(edit))));
+        let delay = std::time::Duration::from_millis(15);
+        all_outputs(crate::with_autosave_delay(delay, || pdf.update(reply)))
+    };
+    for (edit, pages) in [
+        (mark(2), vec![2]),
+        (mark(0), vec![0, 2]),
+        (EditMessage::Undo, vec![2]),
+        (EditMessage::Redo, vec![0, 2]),
+    ] {
+        let refresh = step(&mut pdf, edit);
+        assert_eq!(
+            pdf.notes_current_at,
+            Some(pdf.viewer().unwrap().edits_sent())
+        );
+        assert_eq!(pdf.redaction_count(), pages.len());
+        assert_eq!(
+            pdf.notes.iter().map(|(page, _)| *page).collect::<Vec<_>>(),
+            pages
+        );
+        assert!(
+            !refresh
+                .iter()
+                .any(|m| matches!(m, Message::NotesLoaded(..)))
+        );
+    }
+    // A skipped snapshot cannot be guessed from the next changed page.
+    pdf.notes_current_at = None;
+    let reload = step(&mut pdf, EditMessage::Undo)
+        .into_iter()
+        .find(|m| matches!(m, Message::NotesLoaded(..)))
+        .unwrap();
+    let _ = pdf.update(reload);
+    assert_eq!(pdf.redaction_count(), 1);
+}

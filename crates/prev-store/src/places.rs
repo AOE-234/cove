@@ -132,7 +132,9 @@ impl Places {
             .write(true)
             .truncate(false)
             .open(lock_path)?;
-        file.lock()?;
+        // The window thread can be here before the Close timer even starts.
+        // Leave the catalog intact if another process is still updating it.
+        file.try_lock().map_err(io::Error::from)?;
         Ok(Some(file))
     }
 

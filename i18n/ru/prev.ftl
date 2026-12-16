@@ -40,7 +40,6 @@ settings-default-app-no-bundle = Откройте prev из prev.app, чтобы
 settings-default-app-failed = Не удалось сделать prev приложением по умолчанию: { $error }
 settings-storage = Хранение
 settings-version = prev { $version } ({ $build })
-settings-version-development = prev { $version } (сборка для разработки, { $build })
 
 ## Markup toolbar
 
@@ -109,7 +108,6 @@ markup-kind-stamp = Штамп
 markup-kind-redaction = Зачернение
 markup-kind-shape = Фигура
 # Tooltips on a note being edited.
-markup-note-delete = Удалить заметку
 markup-note-done = Готово
 markup-note-placeholder = Введите заметку
 markup-notes-empty = Нет выделений и заметок
@@ -238,7 +236,6 @@ pdf-settings = Настройки
 
 # Search field.
 pdf-search = Поиск
-pdf-search-not-found = Не найдено
 pdf-searching = Поиск…
 # The match shown, of all matches found.
 pdf-search-match = { $current } из { $total }
@@ -328,9 +325,6 @@ pages-copied = { $count ->
 pages-copy-failed = Не удалось скопировать страницы: { $error }
 # Shown after an error prefix when reading files was interrupted.
 pages-reading-stopped = чтение прервано
-# Shown after a file name when an image dropped among the pages could
-# not be read.
-pages-image-unreadable = prev не может прочитать этот файл как изображение
 pages-read-failed = Не удалось прочитать файл: { $error }
 pages-at-least-one = В документе должна быть хотя бы одна страница.
 pages-crop-needs-area = Сначала выберите область инструментом прямоугольного выделения.
@@ -403,9 +397,6 @@ pages-export-stopped = экспорт прерван
 
 # Under the app name in a window with no file open.
 app-start-open = Открыть…
-app-changed-while-opening = Этот файл изменился во время открытия, поэтому это может быть не тот файл, который показывала миниатюра.
-# A window title in a development build; $title is the usual title.
-app-title-dev = { $title } (разработка)
 # $kind is one of the app-kind- names below.
 app-viewer-missing = { $kind }: этот просмотрщик ещё не готов.
 app-cannot-open = prev не может открывать файлы этого типа.
@@ -524,7 +515,6 @@ settings-input-language-note = Определяет, с какой сторон�
 settings-appearance-system = Как в системе
 settings-appearance-light = Светлое
 settings-appearance-dark = Тёмное
-settings-system-accent = Использовать акцентный цвет системы
 # $theme is the Omarchy theme's name.
 settings-omarchy-note = Цвета строятся на основе акцентного цвета темы «{ $theme }».
 settings-system-accent-note = Цвета строятся на основе акцентного цвета системы.
@@ -536,7 +526,7 @@ settings-animations = Анимация
 settings-animations-note = Выдвижные панели, плавное движение страниц и мягко появляющиеся меню и окна.
 settings-animations-reduced = Отключена, пока в системе включено уменьшение движения.
 settings-recent-previews = Показывать миниатюры недавних файлов
-settings-recent-previews-note = Маленькое изображение каждого недавнего PDF или картинки в стартовом окне, которое делает отдельный изолированный помощник. Если выключено, строки показывают плитку своего типа и недавние файлы не читаются.
+settings-recent-previews-note = Маленькое изображение каждого недавнего PDF или картинки в стартовом окне. Если выключено, строки показывают плитку своего типа и недавние файлы не читаются.
 settings-tone-light-only = Used in light mode.
 settings-corner-radius = Радиус скругления
 settings-corner-radius-note = Для диалогов и плавающей панели инструментов.
@@ -640,29 +630,12 @@ image-save-as-is = Сохранить как есть
 image-dimensions = { $width } × { $height }
 image-frame-position = кадр { $current } из { $total }
 image-position = { $current } из { $total }
-image-edited = изменено
 # Toolbar tooltips.
-image-sidebar = Боковая панель
-image-zoom-out = Уменьшить
-image-zoom-in = Увеличить
-image-zoom = { $percent }%
 image-fit = По размеру окна
-image-actual-size = Фактический размер
 image-undo = Отменить
 image-redo = Повторить
-image-rotate-left = Повернуть влево
-image-rotate-right = Повернуть вправо
-image-flip-horizontal = Отразить по горизонтали
-image-flip-vertical = Отразить по вертикали
-image-select = Прямоугольное выделение
-image-crop = Обрезать по выделению
-image-adjust-size-tool = Настроить размер
-image-adjust-color-tool = Настроить цвет
 # Tooltip and panel title.
 image-inspector = Инспектор
-image-markup = Разметка
-image-export = Экспорт
-image-settings = Настройки
 # Panel titles.
 image-adjust-color = Настройка цвета
 image-adjust-size = Настройка размера
@@ -728,20 +701,11 @@ markdown-draw-failed = Не удалось отрисовать документ
 # Under the export's size choices.
 markdown-export-size = Весь документ, { $width } × { $height } пикс.
 # Search results.
-markdown-not-found = Не найдено
 markdown-match = { $current } из { $total }
 # Placeholder of the search field.
 markdown-search = Поиск
-# Toolbar tooltips.
-markdown-smaller-text = Уменьшить текст
-markdown-larger-text = Увеличить текст
-markdown-zoom = { $percent }%
-markdown-actual-size = Фактический размер
-markdown-limit-width = Ограничить ширину текста
 # Tooltip and panel title.
 markdown-inspector = Инспектор
-markdown-export = Экспорт
-markdown-settings = Настройки
 # Inspector headings and labels.
 markdown-file = Файл
 markdown-document = Документ
@@ -852,7 +816,6 @@ menu-show-all = Показать все
 menu-quit = Завершить prev
 menu-file = Файл
 menu-open = Открыть…
-menu-open-recent = Открытие недавних
 menu-clear-recent = Очистить меню
 menu-close = Закрыть окно
 menu-export = Экспортировать…
@@ -900,17 +863,16 @@ menu-bring-all-to-front = Все окна — на передний план
 
 ## Outside control
 
-settings-outside-control = Внешнее управление
 # Settings tabs; Appearance and Storage use settings-appearance and
 # settings-storage.
 settings-tab-general = Общие
 settings-tab-agents = Агенты
 settings-allow-outside-control = Разрешить внешнее управление
-settings-allow-outside-control-note = ИИ-агенты, например Claude Code, могут читать и изменять ваши файлы в prev через prev --mcp. prev спрашивает перед каждым новым агентом.
-# $agents is a list of agent names, such as claude-code.
+settings-allow-outside-control-note = ИИ-агенты могут читать и изменять ваши файлы в prev через prev --mcp. prev спрашивает перед каждым новым агентом.
+# $agents is a list of agent names.
 settings-allowed-agents = Разрешено: { $agents }
 settings-forget-agents = Забыть
-# $agent is the agent's name, such as Claude Code.
+# $agent is the agent's name.
 agent-prompt-title = Разрешить агенту { $agent } управлять prev?
 agent-prompt-body = { $agent } просит доступ к внешнему управлению prev, чтобы читать ваши открытые файлы и изменять их. Внешнее управление можно отключить в настройках.
 agent-prompt-allow = Разрешить
@@ -924,8 +886,7 @@ settings-ask-signing = Подпишет файл
 settings-ask-redacting = Применит зачернение
 settings-ask-exporting = Экспортирует файл
 settings-ask-printing = Напечатает файл
-# The prompt before an agent's tool runs; $agent is the agent's name,
-# such as Claude Code.
+# The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = Разрешить агенту { $agent } прочитать этот файл?
 agent-ask-view = Разрешить агенту { $agent } изменить вид?
 agent-ask-markup = Разрешить агенту { $agent } добавить разметку в этот файл?
@@ -948,7 +909,7 @@ settings-assistant-remove = Удалить
 settings-assistant-add = Добавить модель
 # The menu entry for a server that speaks OpenAI's API.
 settings-assistant-compatible = Сервер, совместимый с OpenAI
-# $example is a model name, such as claude-sonnet-5-5.
+# $example is a model name.
 settings-assistant-model = Модель, например { $example }
 settings-assistant-key = Ключ API
 # $example is an address, such as http://localhost:11434.
@@ -1004,7 +965,7 @@ assistant-shortened = Чат был слишком длинным, чтобы { 
 assistant-no-model = Сначала добавьте модель в настройках.
 assistant-add-model = Ассистенту нужна модель: облачная модель с ключом API или локальная модель.
 assistant-open-settings = Добавить модель
-# $model is the model's name, such as claude-sonnet-5.
+# $model is the model's name.
 assistant-switched = Теперь вы общаетесь с моделью { $model }.
 assistant-add-another = Добавить модель…
 # A heading in the model menu for models on this computer; $provider is
@@ -1014,7 +975,7 @@ assistant-group-local = { $provider } на этом компьютере
 # as 192.168.4.61.
 assistant-group-remote = { $provider } по адресу { $host }
 # Why the assistant's model did not answer. $model is the model's name,
-# such as qwen3.8; $provider is who serves it, such as Anthropic or Ollama.
+# such as local-model; $provider is who serves it, such as Anthropic or Ollama.
 assistant-problem-context = Разговор больше не помещается в объём, который модель { $model } может прочитать за раз. Начните новый чат или выберите модель, которая читает больше.
 assistant-problem-key = Поставщик { $provider } отклонил ключ API. Проверьте его в настройках.
 assistant-problem-rate = Поставщик { $provider } просит снизить частоту запросов. Повторите попытку чуть позже.
@@ -1055,13 +1016,9 @@ app-start-menu-reveal = Show in Finder
 app-start-menu-remove = Remove from Recents
 app-start-no-match = No recent files match “{ $query }”
 app-start-clear-filter = Clear Search
-app-start-modified = Modified { $date }
 app-start-welcome = Welcome to Cove
 app-start-subtitle = Read and mark up PDFs, photos and Markdown.
-app-start-open-file = Open File…
 app-start-drop-here = Drop to open
 app-start-drop-kinds = PDFs, photos and Markdown
-app-start-key-open = Open
-app-start-key-settings = Settings
 app-start-cleared = No recent files
 app-start-yesterday = Yesterday

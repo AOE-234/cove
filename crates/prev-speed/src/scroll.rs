@@ -26,7 +26,7 @@ use prev::pdf::layout::{self, Area};
 use prev::pdf::viewer::{PdfMessage, PdfViewer};
 use prev::pdf::window::{Message, PdfWindow};
 
-/// A full-screen window on the reader's MacBook, in points, at 2×.
+/// A full-screen window on a 16-inch MacBook Pro, in points, at 2×.
 const WINDOW: (f32, f32) = (1728.0, 1117.0);
 const DEVICE_SCALE: f32 = 2.0;
 const FRAME: Duration = Duration::from_micros(8_333);
@@ -270,7 +270,6 @@ fn ms(duration: Duration) -> f64 {
 }
 
 /// Runs `steps` of scrolling, a frame each 8.3 ms in real time.
-#[cfg(target_os = "macos")]
 mod pacing;
 
 fn scroll(window: &mut Window, steps: &[f32], cursor: mouse::Cursor) -> Frames {
@@ -287,7 +286,6 @@ fn drive(
     delta: impl Fn(usize, f32) -> mouse::ScrollDelta,
 ) -> Frames {
     let mut last_x = window.window.viewer().map(|v| v.view.x);
-    #[cfg(target_os = "macos")]
     let mut replay = pacing::Replay::from_env();
     let mut frames = Frames::default();
     let mut last_y = window.window.viewer().map(|v| v.view.y);
@@ -316,9 +314,7 @@ fn drive(
                 delta: delta(index, dy),
             });
             let events = std::slice::from_ref(&event);
-            #[cfg(target_os = "macos")]
             let inputs = replay.as_mut().map(|input| input.events(dy, cursor));
-            #[cfg(target_os = "macos")]
             let events = inputs.as_deref().unwrap_or(events);
             let messages = window.events(events, cursor);
             events_time += begun.elapsed();
@@ -507,7 +503,6 @@ pub fn run(dir: &Path, only: Option<&str>) {
     }
 }
 
-#[cfg(target_os = "macos")]
 pub mod memory;
 
 pub(super) fn timings(samples: &[f64]) -> String {

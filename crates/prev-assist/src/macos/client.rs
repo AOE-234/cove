@@ -32,14 +32,11 @@ fn base(provider: Provider, address: Option<&str>) -> &str {
 pub(super) fn encode(value: &str) -> String {
     let mut out = String::new();
     for c in value.bytes() {
-        match c {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(c as char)
-            }
-            _ => {
-                use std::fmt::Write;
-                write!(out, "%{c:02X}").unwrap();
-            }
+        if c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.' | b'~') {
+            out.push(c as char);
+        } else {
+            use std::fmt::Write;
+            write!(out, "%{c:02X}").unwrap();
         }
     }
     out
@@ -68,43 +65,42 @@ impl Client {
         })
     }
 
-    pub(crate) fn probe(&self, url: &str, timeout: Duration) -> bool {
-        self.session
-            .send(
-                Request {
-                    url,
-                    body: None,
-                    headers: &self.headers,
-                    timeout,
-                },
-                &Turn {
-                    control: &Control::default(),
-                    generation: 0,
-                },
-                |_| Ok(()),
-            )
-            .is_ok()
-    }
-    pub(crate) fn json(&self, url: &str, body: Option<&Value>) -> Result<Value, Problem> {
-        let mut bytes = vec![];
+    fn oneshot(
+        &self,
+        url: &str,
+        body: Option<&Value>,
+        timeout: Duration,
+        on_chunk: impl FnMut(&[u8]) -> Result<(), Problem>,
+    ) -> Result<(), Problem> {
+        let control = Control::default();
         self.session.send(
             Request {
                 url,
                 body,
                 headers: &self.headers,
-                timeout: Duration::from_secs(10),
+                timeout,
             },
             &Turn {
-                control: &Control::default(),
+                control: &control,
                 generation: 0,
             },
-            |chunk| {
-                bytes.extend_from_slice(chunk);
-                Ok(())
-            },
-        )?;
+            on_chunk,
+        )
+    }
+
+    pub(crate) fn probe(&self, url: &str, timeout: Duration) -> bool {
+        self.oneshot(url, None, timeout, |_| Ok(())).is_ok()
+    }
+
+    pub(crate) fn json(&self, url: &str, body: Option<&Value>) -> Result<Value, Problem> {
+        let mut bytes = vec![];
+        self.oneshot(url, body, Duration::from_secs(10), |chunk| {
+            bytes.extend_from_slice(chunk);
+            Ok(())
+        })?;
         serde_json::from_slice(&bytes).map_err(|_| invalid())
     }
+
     pub(super) fn complete(
         &self,
         choice: &ModelChoice,
@@ -142,13 +138,11 @@ pub(crate) fn listed_models(
         _ => ("/models", "data", ""),
     };
     let url = format!("{}{path}", base(provider, address));
-    let mut next = url.clone();
-    let mut seen = HashSet::new();
-    let mut models = vec![];
+    let (mut next, mut seen, mut models) = (url.clone(), HashSet::new(), vec![]);
+    let gemini = provider == Provider::Gemini;
     loop {
         let page = client.json(&next, None)?;
         for row in page[collection].as_array().ok_or_else(invalid)? {
-            let gemini = provider == Provider::Gemini;
             if gemini
                 && !row["supportedGenerationMethods"]
                     .as_array()
@@ -179,10 +173,12 @@ pub(crate) fn listed_models(
             }]
             .as_u64()
             .and_then(|n| n.try_into().ok());
-            let date = row["created_at"].as_str().unwrap_or_default().to_owned();
-            let created = row["created"].as_u64().unwrap_or_default();
+            let key_sort = (
+                row["created_at"].as_str().unwrap_or_default().to_owned(),
+                row["created"].as_u64().unwrap_or_default(),
+            );
             models.push((
-                (date, created),
+                key_sort,
                 ModelInfo {
                     id,
                     name,

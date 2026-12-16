@@ -34,6 +34,7 @@ pub struct Settings {
     pub appearance: Appearance,
     #[serde(rename = "open-in-tabs", default = "default_true")]
     pub open_in_tabs: bool,
+    pub show_recent_previews: bool,
     /// The recent files layout on the Start page.
     #[serde(alias = "start_view", deserialize_with = "lenient_start_view")]
     pub start_view: StartView,
@@ -70,7 +71,7 @@ pub struct Settings {
     pub overlay_transparency: f32,
     /// Interface motion: panels, pages, menus and dialogs. Off, or the
     /// system's reduced motion setting, makes changes happen at once. On in
-    /// a new download (wish 272). A settings file that does not say is an
+    /// a new download. A settings file that does not say is an
     /// earlier user's, for whom it has always been off: it stays off.
     #[serde(default)]
     pub animations: bool,
@@ -401,6 +402,7 @@ impl Default for Settings {
         Self {
             appearance: Appearance::System,
             open_in_tabs: true,
+            show_recent_previews: true,
             start_view: StartView::Grid,
             language: SYSTEM_LANGUAGE.to_owned(),
             input_language: SYSTEM_LANGUAGE.to_owned(),
@@ -499,7 +501,7 @@ impl Settings {
     }
 
     pub fn uses_assistant_panel(&self) -> bool {
-        !cfg!(target_os = "macos") || self.assistant_mode == AssistantMode::SidePanel
+        self.assistant_mode == AssistantMode::SidePanel
     }
 }
 
@@ -720,12 +722,15 @@ impl Settings {
     /// `path` so it lists every setting, the storage paths included.
     pub fn load_or_create(path: &Path, legacy: Option<&Path>) -> Result<Self, LoadError> {
         if path.exists() {
-            let settings = Self::load_from(path)?;
+            let mut settings = Self::load_from(path)?;
             // Every setting shows in the file, so a file missing some, such
             // as one from before a setting existed, gets them. This also
             // pins the storage paths once.
             let text = std::fs::read_to_string(path).map_err(LoadError::Io)?;
             let present = toml::from_str::<toml::Table>(&text).map_err(LoadError::Parse)?;
+            if !present.contains_key("show-recent-previews") {
+                settings.import_preview_choice(path);
+            }
             let all = toml::Table::try_from(&settings)
                 .map_err(|error| LoadError::Io(io::Error::other(error)))?;
             if all.keys().any(|key| !present.contains_key(key)) {
@@ -733,12 +738,24 @@ impl Settings {
             }
             return Ok(settings);
         }
-        let settings = match legacy {
+        let mut settings = match legacy {
             Some(legacy) => Self::load_from(legacy)?,
             None => Self::default(),
         };
+        settings.import_preview_choice(path);
         settings.save_to(path).map_err(LoadError::Io)?;
         Ok(settings)
+    }
+
+    // The old Mac preference was a tiny regular file beside the settings.
+    // Once saved, the TOML value wins even if that file is still present.
+    fn import_preview_choice(&mut self, path: &Path) {
+        let switch = path.with_file_name("recent-previews");
+        self.show_recent_previews = match paths::read_regular(&switch, 16) {
+            Ok(bytes) => std::str::from_utf8(&bytes).is_ok_and(|s| s.trim() == "on"),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return,
+            Err(_) => false,
+        };
     }
 
     /// A missing file yields the defaults.
@@ -778,565 +795,10 @@ impl Settings {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn start_view_defaults_to_grid_and_persists_list() {
-        assert_eq!(
-            toml::from_str::<Settings>("").unwrap().start_view,
-            StartView::Grid
-        );
-        for value in ["\"gallery\"", "3", "{ mode = \"list\" }"] {
-            let settings = toml::from_str::<Settings>(&format!("start-view = {value}")).unwrap();
-            assert_eq!(settings.start_view, StartView::Grid);
-        }
-        let settings = Settings {
-            start_view: StartView::List,
-            ..Settings::default()
-        };
-        let text = toml::to_string(&settings).unwrap();
-        assert!(text.contains("start-view = \"list\""));
-        assert_eq!(
-            toml::from_str::<Settings>(&text).unwrap().start_view,
-            StartView::List
-        );
-    }
-
-    #[test]
-    fn assistant_mode_defaults_for_existing_settings_and_round_trips() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.toml");
-        std::fs::write(
-            &path,
-            r#"
-reading-assistant-app = "/Applications/Claude.app"
-assistant-model = "saved-model"
-"#,
-        )
-        .unwrap();
-        let mut settings = Settings::load_from(&path).unwrap();
-        assert_eq!(settings.assistant_mode, AssistantMode::ExternalApp);
-        for (mode, value) in [
-            (AssistantMode::SidePanel, "side-panel"),
-            (AssistantMode::ExternalApp, "external-app"),
-        ] {
-            settings.assistant_mode = mode;
-            settings.save_to(&path).unwrap();
-            let text = std::fs::read_to_string(&path).unwrap();
-            assert!(text.contains(&format!("assistant-mode = {value:?}")));
-            let read = Settings::load_from(&path).unwrap();
-            assert_eq!(read.assistant_mode, mode);
-            assert_eq!(
-                read.reading_assistant_app.as_deref(),
-                Some(Path::new("/Applications/Claude.app"))
-            );
-            assert_eq!(read.assistant_model.as_deref(), Some("saved-model"));
-        }
-    }
-
-    #[test]
-    fn choosing_pdf_margins_round_trips_without_changing_other_preferences() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.toml");
-        std::fs::write(&path, "open-in-tabs = false\n").unwrap();
-        let mut settings = Settings::load_from(&path).unwrap();
-        assert_eq!(settings.width_margins, WidthMargins::Small);
-        for choice in [
-            WidthMargins::Edge,
-            WidthMargins::Wide,
-            WidthMargins::ExtraWide,
-            WidthMargins::Small,
-        ] {
-            settings.width_margins = choice;
-            settings.save_to(&path).unwrap();
-            let read = Settings::load_from(&path).unwrap();
-            assert_eq!(read.width_margins, choice);
-            assert!(!read.open_in_tabs);
-        }
-    }
-
-    #[test]
-    fn missing_file_gives_defaults() {
-        let dir = tempfile::tempdir().unwrap();
-        let loaded = Settings::load_from(&dir.path().join("settings.toml")).unwrap();
-        assert_eq!(loaded, Settings::default());
-    }
-
-    #[test]
-    fn models_from_before_sharing_are_read_until_moved() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("prev.toml");
-        let text = "assistant-model = \"ollama-a\"\n\n[[assistant-models]]\nid = \"ollama-a\"\nprovider = \"ollama\"\nmodel = \"a\"\n";
-        std::fs::write(&path, text).unwrap();
-        let mut loaded = Settings::load_or_create(&path, None).unwrap();
-        assert_eq!(loaded.assistant_models.len(), 1);
-        assert!(
-            std::fs::read_to_string(&path)
-                .unwrap()
-                .contains("[[assistant-models]]")
-        );
-        loaded.assistant_models.clear();
-        loaded.save_to(&path).unwrap();
-        let saved = std::fs::read_to_string(&path).unwrap();
-        assert!(!saved.contains("assistant-models"));
-        assert!(saved.contains("assistant-model = \"ollama-a\""));
-    }
-
-    #[test]
-    fn asking_before_the_trash_is_on_by_default_and_turning_it_off_is_kept() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.toml");
-        // A settings file from before the setting existed keeps asking.
-        std::fs::write(&path, "appearance = \"dark\"\n").unwrap();
-        assert!(Settings::load_from(&path).unwrap().ask_before_trash);
-        assert!(Settings::default().ask_before_trash);
-        let settings = Settings {
-            ask_before_trash: false,
-            ..Settings::default()
-        };
-        settings.save_to(&path).unwrap();
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("ask-before-trash = false"), "{text}");
-        assert!(!Settings::load_from(&path).unwrap().ask_before_trash);
-    }
-
-    #[test]
-    fn round_trip() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("nested").join("settings.toml");
-        let settings = Settings {
-            appearance: Appearance::Dark,
-            system_accent: false,
-            colors: Some(ColorChoice::Cove),
-            auto_hide_toolbar: true,
-            signatures: PathBuf::from("/srv/signatures"),
-            allowed_agents: vec!["claude-code".to_owned()],
-            assistant_model: Some("ollama-qwen3.8".to_owned()),
-            ..Settings::default()
-        };
-        settings.save_to(&path).unwrap();
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("appearance = \"dark\""), "{text}");
-        assert!(!text.contains("system-accent ="), "{text}");
-        assert!(text.contains("auto-hide-toolbar = true"), "{text}");
-        assert!(text.contains("corner-radius = 20"), "{text}");
-        assert!(text.contains("animations = true"), "{text}");
-        assert!(text.contains("outside-control = true"), "{text}");
-        assert!(text.contains("[ask-before]"), "{text}");
-        assert!(text.contains("signing = true"), "{text}");
-        assert!(!text.contains("[[assistant-models]]"), "{text}");
-        assert_eq!(Settings::load_from(&path).unwrap(), settings);
-        assert!(
-            text.contains("allowed-agents = [\"claude-code\"]"),
-            "{text}"
-        );
-        assert!(text.contains("overlay-transparency = 25"), "{text}");
-        assert!(text.contains("signatures = \"/srv/signatures\""), "{text}");
-        assert!(text.contains("versions = "), "{text}");
-        assert!(text.contains("bookmarks = "), "{text}");
-        assert_eq!(Settings::load_from(&path).unwrap(), settings);
-    }
-
-    #[test]
-    fn printing_asks_in_settings_saved_before_it_could() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("prev.toml");
-        std::fs::write(&path, "[ask-before]\nsigning = false\nexporting = true\n").unwrap();
-        let ask = Settings::load_from(&path).unwrap().ask_before;
-        assert!(!ask.signing && ask.exporting && ask.printing);
-    }
-
-    /// Wish 272: only a download with no settings file yet starts with
-    /// Animations on, and the file it writes says so.
-    #[test]
-    fn a_new_download_starts_with_animations_on_and_keeps_the_choice() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("prev.toml");
-        let no_legacy = dir.path().join("prev").join("settings.toml");
-        assert!(!path.exists() && !no_legacy.exists());
-        let mut settings = Settings::load_or_create(&path, Some(&no_legacy)).unwrap();
-        assert!(settings.animations);
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("animations = true"), "{text}");
-        // The next start reads that file, and turning it off is kept.
-        settings = Settings::load_or_create(&path, Some(&no_legacy)).unwrap();
-        assert!(settings.animations);
-        settings.animations = false;
-        settings.save_to(&path).unwrap();
-        for _ in 0..2 {
-            let again = Settings::load_or_create(&path, Some(&no_legacy)).unwrap();
-            assert!(!again.animations);
-        }
-    }
-
-    /// Wish 272: whoever has a settings file already keeps what they had.
-    /// Saved off stays off, saved on stays on, and a file that does not say
-    /// (or the older file it was moved from) stays off, then and on every
-    /// later start.
-    #[test]
-    fn an_upgrade_never_turns_animations_on() {
-        for (text, expected) in [
-            ("", false),
-            ("appearance = \"dark\"\n", false),
-            ("appearance = \"dark\"\nanimations = false\n", false),
-            ("animations = true\n", true),
-        ] {
-            for legacy in [false, true] {
-                let dir = tempfile::tempdir().unwrap();
-                let path = dir.path().join("prev.toml");
-                let old = dir.path().join("settings.toml");
-                std::fs::write(if legacy { &old } else { &path }, text).unwrap();
-                for start in 1..=3 {
-                    let settings = Settings::load_or_create(&path, Some(&old)).unwrap();
-                    assert_eq!(
-                        settings.animations, expected,
-                        "{text:?} legacy={legacy}, start {start}"
-                    );
-                }
-                let saved = std::fs::read_to_string(&path).unwrap();
-                assert!(
-                    saved.contains(&format!("animations = {expected}")),
-                    "{saved}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn keys_are_kept_when_saving() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("prev.toml");
-        std::fs::write(
-            &path,
-            "animations = false\n\n[keys]\nexport = \"Ctrl+E\"\nfind-next = [\"Ctrl+G\", \"F3\"]\n\n[keys.macos]\nexport = \"Cmd+Shift+E\"\n",
-        )
-        .unwrap();
-        let settings = Settings::load_or_create(&path, None).unwrap();
-        assert_eq!(settings.keys["export"].as_str(), Some("Ctrl+E"));
-        assert!(!settings.animations);
-        settings.save_to(&path).unwrap();
-        let again = Settings::load_from(&path).unwrap();
-        assert_eq!(again.keys, settings.keys);
-        assert_eq!(again.keys["macos"]["export"].as_str(), Some("Cmd+Shift+E"));
-    }
-
-    #[test]
-    fn paths_under_home_use_a_tilde() {
-        let home = crate::paths::home().unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("prev.toml");
-        let versions = home.join("Archive").join("versions");
-        let settings = Settings {
-            versions: versions.clone(),
-            ..Settings::default()
-        };
-        settings.save_to(&path).unwrap();
-        let text = std::fs::read_to_string(&path).unwrap();
-        // Written from the tilde, with the system's own separators.
-        let table: toml::Table = toml::from_str(&text).unwrap();
-        let written = Path::new("~").join("Archive").join("versions");
-        assert_eq!(table["versions"].as_str(), written.to_str(), "{text}");
-        assert_eq!(Settings::load_from(&path).unwrap().versions, versions);
-    }
-
-    #[test]
-    fn a_new_file_takes_over_the_legacy_one_and_lists_everything() {
-        let dir = tempfile::tempdir().unwrap();
-        let legacy = dir.path().join("prev").join("settings.toml");
-        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
-        std::fs::write(&legacy, "appearance = \"dark\"\n").unwrap();
-        let path = dir.path().join("prev.toml");
-        let loaded = Settings::load_or_create(&path, Some(&legacy)).unwrap();
-        assert_eq!(loaded.appearance, Appearance::Dark);
-        let text = std::fs::read_to_string(&path).unwrap();
-        for key in ["appearance", "signatures", "versions", "bookmarks"] {
-            assert!(text.contains(key), "{key} missing from {text}");
-        }
-        // A file without the storage paths gets them, keeping the rest.
-        std::fs::write(&path, "appearance = \"dark\"\n").unwrap();
-        Settings::load_or_create(&path, None).unwrap();
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert!(
-            text.contains("appearance = \"dark\"") && text.contains("versions"),
-            "{text}"
-        );
-        // Once it exists, the new file wins.
-        std::fs::write(&legacy, "appearance = \"light\"\n").unwrap();
-        let again = Settings::load_or_create(&path, Some(&legacy)).unwrap();
-        assert_eq!(again.appearance, Appearance::Dark);
-    }
-
-    #[test]
-    fn partial_and_unknown_keys_load() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.toml");
-        std::fs::write(&path, "appearance = \"light\"\nfuture-option = 3\n").unwrap();
-        let loaded = Settings::load_from(&path).unwrap();
-        assert_eq!(loaded.appearance, Appearance::Light);
-        assert!(loaded.system_accent);
-        assert!(!loaded.auto_hide_toolbar);
-    }
-
-    #[test]
-    fn accent_color_round_trips_and_may_be_absent() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.toml");
-        Settings::default().save_to(&path).unwrap();
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert!(!text.contains("accent-color"), "{text}");
-        let settings = Settings {
-            accent_color: Some("#E53935".into()),
-            ..Settings::default()
-        };
-        settings.save_to(&path).unwrap();
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("accent-color = \"#E53935\""), "{text}");
-        assert_eq!(Settings::load_from(&path).unwrap(), settings);
-    }
-
-    #[test]
-    fn omarchy_palette_is_read_as_system_accent() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.toml");
-        std::fs::write(&path, "omarchy-palette = false\n").unwrap();
-        assert!(!Settings::load_from(&path).unwrap().system_accent);
-    }
-
-    #[test]
-    fn invalid_file_is_an_error() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.toml");
-        std::fs::write(&path, "appearance = \"sepia\"\n").unwrap();
-        assert!(matches!(
-            Settings::load_from(&path),
-            Err(LoadError::Parse(_))
-        ));
-    }
-
-    #[test]
-    fn language_follows_the_system_unless_chosen() {
-        let mut settings = Settings::default();
-        assert_eq!(settings.language, SYSTEM_LANGUAGE);
-        assert_eq!(settings.chosen_language(), None);
-        settings.language = "he".into();
-        assert_eq!(settings.chosen_language(), Some("he"));
-        settings.language = String::new();
-        assert_eq!(settings.chosen_language(), None);
-        let text = toml::to_string(&Settings::default()).unwrap();
-        assert!(text.contains("language = \"system\""), "{text}");
-    }
-
-    #[test]
-    fn input_language_follows_the_keyboard_unless_chosen() {
-        let mut settings = Settings::default();
-        assert_eq!(settings.chosen_input_language(), None);
-        settings.input_language = "ar".into();
-        assert_eq!(settings.chosen_input_language(), Some("ar"));
-        let text = toml::to_string(&Settings::default()).unwrap();
-        assert!(text.contains("input-language = \"system\""), "{text}");
-    }
-}
-
+mod color_tests;
 #[cfg(test)]
-mod reading_bar_tests {
-    use super::*;
-
-    #[test]
-    fn existing_settings_file_loads_unchanged() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("prev-dev.toml");
-        // Include every field written by the previous settings schema.
-        Settings::default().save_to(&path).unwrap();
-        let mut before = b"# Keep this comment and the file bytes\n".to_vec();
-        before.extend(std::fs::read(&path).unwrap());
-        std::fs::write(&path, &before).unwrap();
-        assert_eq!(
-            Settings::load_or_create(&path, None).unwrap().reading_bar,
-            None
-        );
-        assert_eq!(std::fs::read(&path).unwrap(), before);
-    }
-
-    #[test]
-    fn damaged_reading_bar_never_fails_loading() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("testing.toml");
-        for (value, expected) in [
-            ("reading-bar = 3", None),
-            ("reading-bar = \"x\"", None),
-            ("[reading-bar]\nleft = 5", None),
-            (
-                "[reading-bar]\nleft = 5\nright = [\"share\", 7, \"nonsense\", \"more\", \"share\"]",
-                Some(ReadingBar {
-                    left: vec![],
-                    right: ["share", "nonsense", "more", "share"]
-                        .map(str::to_owned)
-                        .to_vec(),
-                }),
-            ),
-        ] {
-            std::fs::write(&path, format!("appearance = \"dark\"\n{value}")).unwrap();
-            let settings = Settings::load_or_create(&path, None).unwrap();
-            assert_eq!(settings.appearance, Appearance::Dark);
-            assert_eq!(settings.reading_bar, expected);
-        }
-    }
-
-    #[test]
-    fn custom_layout_round_trips() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("testing.toml");
-        let custom = Settings {
-            reading_bar: Some(ReadingBar {
-                left: vec!["forward".into(), "back".into()],
-                right: vec!["bookmark".into(), "fit-width".into()],
-            }),
-            ..Settings::default()
-        };
-        custom.save_to(&path).unwrap();
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("[reading-bar]"));
-        assert_eq!(Settings::load_or_create(&path, None).unwrap(), custom);
-    }
-
-    #[test]
-    fn standard_layout_writes_no_key() {
-        let text = toml::to_string(&Settings::default()).unwrap();
-        assert!(!text.contains("reading-bar"));
-    }
-}
-
+mod markdown_preferences;
 #[cfg(test)]
-mod color_tests {
-    use super::*;
-
-    #[test]
-    fn color_choice_migrates_without_writing_the_old_switch() {
-        for (legacy, expected) in [
-            ("system-accent = true", ColorChoice::Cove),
-            ("system-accent = false", ColorChoice::Cove),
-            (
-                r##"system-accent = false
-accent-color = "#43A047""##,
-                ColorChoice::Custom,
-            ),
-            (
-                r##"system-accent = true
-accent-color = "#43A047""##,
-                ColorChoice::Cove,
-            ),
-        ] {
-            let mut settings: Settings = toml::from_str(legacy).unwrap();
-            assert_eq!(settings.color_choice(), expected);
-            let dir = tempfile::tempdir().unwrap();
-            let path = dir.path().join("settings.toml");
-            settings.save_to(&path).unwrap();
-            assert_eq!(Settings::load_from(&path).unwrap().color_choice(), expected);
-            let original_accent = settings.accent_color.clone();
-            for choice in [ColorChoice::Cove, ColorChoice::System, ColorChoice::Custom] {
-                settings.set_color_choice(choice);
-                let saved = toml::to_string(&settings).unwrap();
-                let reopened: Settings = toml::from_str(&saved).unwrap();
-                assert_eq!(reopened.color_choice(), choice);
-                assert_eq!(reopened.accent_color, original_accent);
-                assert!(!saved.contains("system-accent = "));
-            }
-        }
-    }
-
-    #[test]
-    fn unknown_colors_value_preserves_other_settings() {
-        for raw in [
-            r#"
-colors = "ocean"
-language = "fr"
-open-in-tabs = false
-"#,
-            r#"
-colors = 42
-language = "fr"
-open-in-tabs = false
-"#,
-        ] {
-            let mut settings: Settings = toml::from_str(raw).unwrap();
-            assert_eq!(settings.colors, None);
-            assert_eq!(settings.color_choice(), ColorChoice::Cove);
-            assert_eq!(settings.language, "fr");
-            assert!(!settings.open_in_tabs);
-
-            settings.animations = !settings.animations;
-            let saved = toml::to_string(&settings).unwrap();
-            let reopened: Settings = toml::from_str(&saved).unwrap();
-            assert_eq!(reopened.language, "fr");
-            assert!(!reopened.open_in_tabs);
-            assert_eq!(reopened.color_choice(), ColorChoice::Cove);
-        }
-    }
-}
-
+mod reading_bar_tests;
 #[cfg(test)]
-mod markdown_preferences {
-    use super::*;
-
-    #[test]
-    fn accepts_whole_points_and_ignores_unknown_values() {
-        let valid: Settings = toml::from_str(
-            "appearance = \"dark\"\nmarkdown-text-size = 17\nmarkdown-full-width = true",
-        )
-        .unwrap();
-        assert_eq!(valid.appearance, Appearance::Dark);
-        assert_eq!(valid.markdown_text_size, 17);
-        assert!(valid.markdown_full_width);
-        let encoded = toml::to_string(&valid).unwrap();
-        assert_eq!(toml::from_str::<Settings>(&encoded).unwrap(), valid);
-        for supplied in ["false", "\"large\"", "3", "100", "12.5", "[16]"] {
-            let invalid: Settings = toml::from_str(&format!(
-                "appearance = \"dark\"\nmarkdown-text-size = {supplied}\nmarkdown-full-width = \"unknown\"",
-            )).unwrap();
-            assert_eq!(invalid.appearance, Appearance::Dark);
-            assert_eq!(invalid.markdown_text_size, 16);
-            assert!(!invalid.markdown_full_width);
-        }
-    }
-
-    #[test]
-    fn reading_motion_defaults_and_round_trip() {
-        let mut prefs: Settings = toml::from_str("").unwrap();
-        assert!(prefs.laser_gravity);
-        assert_eq!(prefs.scroll_speed, ScrollSpeed::Normal);
-        assert_eq!(prefs.linked_scroll_mode, LinkedScrollMode::EqualDistance);
-        assert_eq!(prefs.edge_split_delay, EdgeSplitDelay::BriefHold);
-        for (name, value) in [
-            ("brief-hold", EdgeSplitDelay::BriefHold),
-            ("instant", EdgeSplitDelay::Instant),
-            ("off", EdgeSplitDelay::Off),
-        ] {
-            let raw = format!("edge-split-delay = \"{name}\"");
-            let setting: Settings = toml::from_str(&raw).unwrap();
-            assert_eq!(setting.edge_split_delay, value);
-            assert!(toml::to_string(&setting).unwrap().contains(&raw));
-        }
-        prefs.edge_split_delay = EdgeSplitDelay::Instant;
-        prefs.laser_gravity = false;
-        prefs.linked_scroll_mode = LinkedScrollMode::MatchPagePosition;
-        for speed in [ScrollSpeed::Slow, ScrollSpeed::Normal, ScrollSpeed::Fast] {
-            prefs.scroll_speed = speed;
-            let saved = toml::to_string(&prefs).unwrap();
-            assert_eq!(toml::from_str::<Settings>(&saved).unwrap(), prefs);
-            assert!(!saved.contains("view-lock"));
-        }
-    }
-
-    #[test]
-    fn migrates_legacy_laser_red_to_notability_red_and_preserves_other_colors() {
-        let legacy: Settings = toml::from_str("laser-color = [255, 45, 32]\n").unwrap();
-        assert_eq!(legacy.laser_color, [0xEA, 0x33, 0x23]);
-
-        let green: Settings = toml::from_str("laser-color = [40, 205, 65]\n").unwrap();
-        assert_eq!(green.laser_color, [0x28, 0xCD, 0x41]);
-
-        let default_settings: Settings = toml::from_str("").unwrap();
-        assert_eq!(default_settings.laser_color, [0xEA, 0x33, 0x23]);
-    }
-}
+mod tests;

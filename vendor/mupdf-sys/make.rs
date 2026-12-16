@@ -207,6 +207,8 @@ impl Make {
         // harfbuzz sometimes requires this
         if target.os == "windows" {
             self.build.flag("-Wa,-mbig-obj");
+        } else if target.os != "emscripten" {
+            self.build.flag_if_supported("-fvisibility=hidden");
         }
 
         self.libs()?;

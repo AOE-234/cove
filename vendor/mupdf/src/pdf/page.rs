@@ -463,6 +463,12 @@ impl PdfPage {
         }
     }
 
+    /// Whether MuPDF composites the page contents through an isolated group.
+    pub fn has_transparency(&self) -> bool {
+        // pdf_page_has_transparency only reads the live page's flag.
+        unsafe { pdf_page_has_transparency(context(), self.inner.as_ptr()) != 0 }
+    }
+
     pub fn annotations(&self) -> AnnotationIter<'_> {
         let next = unsafe { pdf_first_annot(context(), self.as_ptr().cast_mut()) };
         AnnotationIter {

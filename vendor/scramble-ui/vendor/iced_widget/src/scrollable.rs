@@ -383,7 +383,9 @@ pub fn wheel_distance(
             } else {
                 (x, y)
             };
-            Vector::new(-x, -y) * (60.0 * speed)
+            // Match the point scale used by the macOS wheel accelerator.
+            let points = if cfg!(target_os = "macos") { 15.0 } else { 60.0 };
+            Vector::new(-x, -y) * (points * speed)
         }
         mouse::ScrollDelta::Pixels { x, y } => Vector::new(-x, -y) * speed,
     }

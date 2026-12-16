@@ -48,7 +48,6 @@ fn opt_in_only_private_consumed_once_and_forgotten_even_after_interruption() {
     let text = fs::read_to_string(&path).unwrap();
     assert!(text.contains("packet.pdf"));
     assert!(!text.contains("private grading content"));
-    #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
@@ -112,7 +111,6 @@ fn bad_version_out_of_bounds_nonfinite_and_torn_records_fail_closed() {
     store.set_enabled(false).unwrap();
 }
 
-#[cfg(unix)]
 #[test]
 fn links_and_shared_permissions_cannot_be_opened_or_overwritten() {
     use std::os::unix::fs::{PermissionsExt, symlink};

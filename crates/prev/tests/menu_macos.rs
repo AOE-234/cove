@@ -1,21 +1,22 @@
 //! Inspect the actual native menu tree without installing it or opening a window.
 fn main() {
-    #[cfg(target_os = "macos")]
     macos::run();
 }
 
-#[cfg(target_os = "macos")]
 mod macos {
     use muda::{MenuItemKind, Submenu};
+    use objc2_app_kit::NSEventModifierFlags as Flags;
     use prev::image::window::CanvasBackdrop;
     use prev::menu_macos::{MenuState, build, sync_menu_state};
     use prev::pdf::PaperMode;
+    use prev::shortcuts::{self, Action, ToolKey};
+    use prev::ui::reading::controls::{Pane, Rate};
     use prev_store::settings::{SplitOrientation, WidthMargins};
 
     fn group(entries: Vec<MenuItemKind>, name: &str) -> Submenu {
         entries
             .into_iter()
-            .find_map(|entry| match entry {
+            .find_map(|e| match e {
                 MenuItemKind::Submenu(sub) if sub.text() == name => Some(sub),
                 _ => None,
             })
@@ -26,29 +27,51 @@ mod macos {
         let names: Vec<_> = menu
             .items()
             .into_iter()
-            .filter_map(|entry| match entry {
-                MenuItemKind::Submenu(sub) => Some(sub.text()),
-                MenuItemKind::MenuItem(item) => Some(item.text()),
-                MenuItemKind::Check(item) => Some(item.text()),
+            .filter_map(|e| match e {
+                MenuItemKind::Submenu(s) => Some(s.text()),
+                MenuItemKind::MenuItem(i) => Some(i.text()),
+                MenuItemKind::Check(i) => Some(i.text()),
                 _ => None,
             })
             .collect();
         assert_eq!(names, expected, "{}", menu.text());
     }
 
-    #[expect(unsafe_code, reason = "Inspect native AppKit shortcut equivalents on the main thread")]
-    fn equivalent(group: &Submenu, title: &str) -> (String, objc2_app_kit::NSEventModifierFlags) {
+    #[expect(
+        unsafe_code,
+        reason = "Inspect native AppKit shortcut equivalents on the main thread"
+    )]
+    fn equivalent(group: &Submenu, title: &str) -> (String, Flags) {
         use muda::ContextMenu;
-        use objc2_app_kit::NSMenu;
-        use objc2_foundation::NSString;
-        // SAFETY: muda owns this NSMenu for the borrowed submenu's lifetime.
-        // This headless integration test runs on the process main thread.
-        let menu = unsafe { &*group.ns_menu().cast::<NSMenu>() };
-        let item = menu.itemWithTitle(&NSString::from_str(title)).unwrap();
+        // SAFETY: muda owns this NSMenu for the borrowed submenu's lifetime on the main thread.
+        let menu = unsafe { &*group.ns_menu().cast::<objc2_app_kit::NSMenu>() };
+        let item = menu
+            .itemWithTitle(&objc2_foundation::NSString::from_str(title))
+            .unwrap();
         (
             item.keyEquivalent().to_string(),
             item.keyEquivalentModifierMask(),
         )
+    }
+
+    fn has_item(menu: &Submenu, title: &str, enabled: Option<bool>) -> bool {
+        menu.items().iter().any(|e| match e {
+            MenuItemKind::MenuItem(i) => {
+                i.text() == title && enabled.is_none_or(|on| i.is_enabled() == on)
+            }
+            _ => false,
+        })
+    }
+
+    fn has_check(menu: &Submenu, title: &str, checked: bool, enabled: Option<bool>) -> bool {
+        menu.items().iter().any(|e| match e {
+            MenuItemKind::Check(i) => {
+                i.text() == title
+                    && i.is_checked() == checked
+                    && enabled.is_none_or(|on| i.is_enabled() == on)
+            }
+            _ => false,
+        })
     }
 
     pub fn run() {
@@ -63,10 +86,13 @@ mod macos {
             &["Find", "Show All Results", "Find Next", "Find Previous"],
         );
         let (key, flags) = equivalent(&find, "Show All Results");
-        assert_eq!(key.to_lowercase(), "f");
-        assert!(flags.contains(Flags::Command | Flags::Shift));
-        let view = group(menu.items(), "View");
-        let tools = group(menu.items(), "Tools");
+        assert!(key.eq_ignore_ascii_case("f") && flags.contains(Flags::Command | Flags::Shift));
+
+        let (view, tools, go) = (
+            group(menu.items(), "View"),
+            group(menu.items(), "Tools"),
+            group(menu.items(), "Go"),
+        );
         let pdf = MenuState {
             has_window: true,
             zoom: true,
@@ -93,6 +119,34 @@ mod macos {
             backdrop: Some(CanvasBackdrop::Warm),
             ..Default::default()
         };
+
+        // 1. Bookmark title & enabled state flip cleanly while preserving its shortcut.
+        let add = MenuState {
+            bookmark: true,
+            ..pdf
+        };
+        let remove = MenuState {
+            bookmarked: true,
+            ..add
+        };
+        let shortcut = equivalent(&go, "Add Bookmark");
+        for (state, title) in [
+            (add, "Add Bookmark"),
+            (remove, "Remove Bookmark"),
+            (add, "Add Bookmark"),
+            (remove, "Remove Bookmark"),
+            (md, "Add Bookmark"),
+            (remove, "Remove Bookmark"),
+            (photo, "Add Bookmark"),
+        ] {
+            sync_menu_state(state);
+            assert_eq!(equivalent(&go, title), shortcut);
+            assert!(go.items().iter().any(|item| matches!(
+                item, MenuItemKind::MenuItem(i) if i.id().as_ref() == "bookmark" && i.text() == title && i.is_enabled() == state.bookmark
+            )));
+        }
+
+        // 2. Switching across PDF, Markdown, and Photo rebuilds format-specific submenus cleanly.
         for state in [pdf, md, photo, pdf, photo, md] {
             sync_menu_state(state);
             children(
@@ -109,22 +163,25 @@ mod macos {
                 &["Slow", "Normal", "Fast"],
             );
             let split = group(view.items(), "Split View Options");
-            assert!(view.items().iter().any(|item| matches!(
-                item, MenuItemKind::Check(i) if i.text() == "Split View" && i.is_checked() == state.split_active.is_some()
-            )));
-            if state == md {
-                children(
-                    &split,
+            assert!(has_check(
+                &view,
+                "Split View",
+                state.split_active.is_some(),
+                None
+            ));
+            children(
+                &split,
+                if state == md {
                     &[
                         "Side by Side",
                         "Top & Bottom",
-                        "Swap Sides",
+                        "Swap Panes",
                         "Link Scrolling",
-                    ],
-                );
-            } else {
-                children(&split, &["Side by Side", "Top & Bottom"]);
-            }
+                    ]
+                } else {
+                    &["Side by Side", "Top & Bottom"]
+                },
+            );
             assert!(!split.items()[0].as_check_menuitem_unchecked().is_checked());
             assert_eq!(
                 split.items()[1].as_check_menuitem_unchecked().is_checked(),
@@ -143,10 +200,13 @@ mod macos {
                     usize::from(present)
                 );
             }
+            if state != md {
+                assert!(has_item(&view, "Zoom In", None) && has_item(&view, "Zoom Out", None));
+            }
             if state == photo {
                 children(
                     &group(view.items(), "Image Display"),
-                    &["Zoom to Fit", "Actual Size", "Details"],
+                    &["Zoom to Fit", "Actual Size", "Inspector"],
                 );
                 children(
                     &group(view.items(), "Canvas Backdrop"),
@@ -172,6 +232,12 @@ mod macos {
                 let layout = group(view.items(), "Page Layout");
                 if state == md {
                     children(&layout, &["Text Size", "Reading Width", "Pointer"]);
+                    let ts = group(layout.items(), "Text Size");
+                    children(&ts, &["Larger Text", "Smaller Text", "Actual Size"]);
+                    for (title, ch) in [("Larger Text", "="), ("Smaller Text", "-")] {
+                        let (k, m) = equivalent(&ts, title);
+                        assert!(k == ch && m.contains(Flags::Command));
+                    }
                 } else {
                     children(
                         &layout,
@@ -184,23 +250,22 @@ mod macos {
                             "Page Margins",
                         ],
                     );
-                    children(
-                        &group(layout.items(), "Page Margins"),
-                        &["Edge to Edge", "Small", "Wide", "Extra Wide"],
-                    );
                     let margins = group(layout.items(), "Page Margins");
+                    children(&margins, &["Edge to Edge", "Small", "Wide", "Extra Wide"]);
                     for (choice, label) in [
                         (WidthMargins::Edge, "Edge to Edge"),
                         (WidthMargins::Wide, "Wide"),
                         (WidthMargins::ExtraWide, "Extra Wide"),
                         (WidthMargins::Small, "Small"),
                     ] {
-                        sync_menu_state(MenuState { margins: Some(choice), ..pdf });
+                        sync_menu_state(MenuState {
+                            margins: Some(choice),
+                            ..pdf
+                        });
                         for item in margins.items() {
-                            let check = item.as_check_menuitem_unchecked();
-                            let selected = check.text() == label;
-                            assert_eq!(check.is_enabled(), !selected);
-                            assert_eq!(check.is_checked(), selected);
+                            let c = item.as_check_menuitem_unchecked();
+                            let sel = c.text() == label;
+                            assert_eq!((c.is_enabled(), c.is_checked()), (!sel, sel));
                         }
                     }
                     children(
@@ -222,17 +287,18 @@ mod macos {
                 }
             }
         }
-        // The reading reference is reversible. Markdown source and
-        // preview retain their assigned sides during editing.
+
+        // 3. Swap Panes, Link Scrolling, and per-pane speed submenus across split orientations.
         for state in [pdf, photo, md] {
             sync_menu_state(MenuState {
                 split_active: Some(SplitOrientation::Vertical),
                 ..state
             });
-            let split = group(view.items(), "Split View Options");
-            assert!(split.items().iter().any(|item| matches!(
-                item, MenuItemKind::MenuItem(i) if i.text() == "Swap Sides" && i.is_enabled()
-            )));
+            assert!(has_item(
+                &group(view.items(), "Split View Options"),
+                "Swap Panes",
+                Some(true)
+            ));
         }
         sync_menu_state(MenuState {
             markdown_linkable: false,
@@ -243,9 +309,6 @@ mod macos {
             &["Side by Side", "Top & Bottom"],
         );
 
-        // Rebuild the real AppKit objects with the same path used by install().
-        use objc2_app_kit::NSEventModifierFlags as Flags;
-        use prev::ui::reading::controls::{Pane, Rate};
         for layout in [SplitOrientation::Horizontal, SplitOrientation::Vertical] {
             for mut chooser in [pdf, md, photo] {
                 chooser.split_active = Some(layout);
@@ -253,15 +316,15 @@ mod macos {
                 chooser.markdown_linkable = false;
                 sync_menu_state(chooser);
                 let split = group(view.items(), "Split View Options");
-                for (index, orientation) in [SplitOrientation::Vertical, SplitOrientation::Horizontal].iter().enumerate() {
+                for (idx, orient) in [SplitOrientation::Vertical, SplitOrientation::Horizontal]
+                    .iter()
+                    .enumerate()
+                {
                     let entries = split.items();
-                    let layout_item = entries[index].as_check_menuitem_unchecked();
-                    assert_eq!(layout_item.is_checked(), *orientation == layout);
-                    assert!(layout_item.is_enabled(), "the checked layout must toggle off");
+                    let item = entries[idx].as_check_menuitem_unchecked();
+                    assert!(item.is_checked() == (*orient == layout) && item.is_enabled());
                 }
-                assert!(split.items().iter().any(|item| matches!(
-                    item, MenuItemKind::Check(i) if i.text() == "Link Scrolling" && i.is_enabled() && !i.is_checked()
-                )));
+                assert!(has_check(&split, "Link Scrolling", false, Some(true)));
             }
             let mut pair = MenuState {
                 split_active: Some(layout),
@@ -273,14 +336,13 @@ mod macos {
             pair.reading.linked.rates = [Rate::Half, Rate::OneAndHalf];
             sync_menu_state(pair);
             let split = group(view.items(), "Split View Options");
-            let titles =
-                [Pane::First, Pane::Second].map(|pane| format!("{} speed", pane.name(layout)));
+            let titles = [Pane::First, Pane::Second].map(|p| format!("{} speed", p.name(layout)));
             children(
                 &split,
                 &[
                     "Side by Side",
                     "Top & Bottom",
-                    "Swap Sides",
+                    "Swap Panes",
                     "Link Scrolling",
                     "Same Distance",
                     "Keep Pages Aligned",
@@ -292,9 +354,8 @@ mod macos {
                 let speeds = group(split.items(), title);
                 children(&speeds, &["0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×"]);
                 for (i, entry) in speeds.items().iter().enumerate() {
-                    let item = entry.as_check_menuitem_unchecked();
-                    assert_eq!(item.is_checked(), i == chosen);
-                    assert_eq!(item.is_enabled(), i != chosen);
+                    let c = entry.as_check_menuitem_unchecked();
+                    assert_eq!((c.is_checked(), c.is_enabled()), (i == chosen, i != chosen));
                 }
             }
             pair.linked = false;
@@ -304,7 +365,7 @@ mod macos {
                 &[
                     "Side by Side",
                     "Top & Bottom",
-                    "Swap Sides",
+                    "Swap Panes",
                     "Link Scrolling",
                 ],
             );
@@ -312,23 +373,19 @@ mod macos {
             children(&split, &["Side by Side", "Top & Bottom"]);
         }
 
-        use prev::shortcuts::{self, Action, ToolKey};
+        // 4. Custom shortcuts apply to native menu key equivalents and tool hints.
         for (binding, expected) in [("j", ""), ("Shift+J", ""), ("Cmd+J", "j"), ("", "")] {
             let keys = toml::from_str(&format!("laser-pointer = '{binding}'\npen = 'Cmd+Shift+B'"))
                 .unwrap();
             assert!(shortcuts::configure(&keys).is_empty());
             let (updated, _, _) = build().unwrap();
-            let view = group(updated.items(), "View");
-            let (key, modifiers) = equivalent(&view, &prev::fl!("laser-pointer"));
+            let (key, mods) =
+                equivalent(&group(updated.items(), "View"), &prev::fl!("laser-pointer"));
             assert_eq!(key.to_lowercase(), expected);
-            if !key.is_empty() {
-                assert!(modifiers.contains(Flags::Command));
-            }
-            let tools = group(updated.items(), "Tools");
-            let labels = group(tools.items(), "Tool Shortcuts");
+            assert!(key.is_empty() || mods.contains(Flags::Command));
+            let labels = group(group(updated.items(), "Tools").items(), "Tool Shortcuts");
             let (key, mods) = equivalent(&labels, "Pen (Freehand)");
-            assert_eq!(key.to_lowercase(), "b");
-            assert!(mods.contains(Flags::Command | Flags::Shift));
+            assert!(key.eq_ignore_ascii_case("b") && mods.contains(Flags::Command | Flags::Shift));
             assert_eq!(
                 shortcuts::hint("Pen".into(), Action::Tool(ToolKey::Pen)),
                 "Pen  ⇧⌘B"

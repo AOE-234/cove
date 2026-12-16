@@ -1506,14 +1506,14 @@ async fn run_instance<P>(
                                     .collect();
 
                             let messages_handled = messages.len();
-                            // Only this batch's own messages count (wish 191).
+                            // Only this batch's own messages count.
                             let _ = prev_frame_timing::take_redraw_scope(0);
                             let actions = update(
                                 &mut program,
                                 &mut runtime,
                                 &mut messages,
                             );
-                            // Wish 191: messages that change only some
+                            // Messages that change only some
                             // windows (a window drag's tick) rebuild and
                             // redraw only those; the others keep their
                             // caches and are rebuilt when next needed.
@@ -2240,7 +2240,7 @@ fn system_information(
     }
 }
 
-/// Wish 191: with `PREV_TRACE_DRAG` set, each window's drawing and the
+/// With `PREV_TRACE_DRAG` set, each window's drawing and the
 /// windows asked to redraw after an update are timed on stderr, on the same
 /// wall-clock time line as Cove's drag trace. Off otherwise.
 fn trace_draw(what: std::fmt::Arguments<'_>) {
@@ -2256,7 +2256,7 @@ fn trace_draw(what: std::fmt::Arguments<'_>) {
     }
 }
 
-/// Wish 191: a window a drag's ticks are redrawing does not also draw itself
+/// A window a drag's ticks are redrawing does not also draw itself
 /// for a widget's next-frame request; it is drawn at the next tick, or on
 /// its own if that tick has not come in time.
 fn paced_redraw(

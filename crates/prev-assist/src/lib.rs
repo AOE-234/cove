@@ -1,13 +1,7 @@
 //! A conversation runs on its own worker. Events stream back to the panel,
 //! which executes tools and sends their results to the worker.
-#[cfg(target_os = "macos")]
 mod macos;
-#[cfg(target_os = "macos")]
 pub use macos::{Chat, test};
-#[cfg(not(target_os = "macos"))]
-mod portable;
-#[cfg(not(target_os = "macos"))]
-pub use portable::{Chat, test};
 
 mod models;
 
@@ -55,10 +49,6 @@ impl Provider {
         self == Provider::Ollama
     }
 
-    pub fn needs_address(self) -> bool {
-        matches!(self, Provider::Ollama | Provider::OpenAiCompatible)
-    }
-
     /// The address used when none is given.
     pub fn default_address(self) -> Option<&'static str> {
         match self {
@@ -99,7 +89,7 @@ pub const DEFAULT_CONTEXT: u32 = 32_768;
 const RATE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The longest reply asked of an Anthropic model we do not recognize, in
-/// tokens: within every current Claude model's limit.
+/// tokens: within every supported model's limit.
 const ANTHROPIC_REPLY: u64 = 8_192;
 
 /// The context sizes Settings offers.
@@ -162,11 +152,8 @@ pub mod keys {
 /// A model name to show as an example for each provider.
 pub fn example_model(provider: Provider) -> &'static str {
     match provider {
-        Provider::Anthropic => "claude-sonnet-5-5",
-        Provider::OpenAi => "gpt-5.6",
-        Provider::Gemini => "gemini-3.8-flash",
-        Provider::Ollama => "qwen3.8",
-        Provider::OpenAiCompatible => "local-model",
+        Provider::OpenAiCompatible | Provider::Ollama => "local-model",
+        _ => "model-id",
     }
 }
 
@@ -308,9 +295,6 @@ fn provider_message(body: &str) -> String {
 }
 
 enum Command {
-    #[cfg(not(target_os = "macos"))]
-    Say(String),
-    #[cfg(target_os = "macos")]
     Say(String, Vec<std::sync::Arc<[u8]>>),
     Results(Vec<ToolResult>),
     Model(ModelChoice, Option<String>),
@@ -404,11 +388,11 @@ mod tests {
             Problem::ContextTooSmall
         );
         assert_eq!(reply(401, "{}"), Problem::Key);
-        let limited = r#"{"error":{"message":"Rate limit reached for gpt-6.1-sol on requests per min (RPM): Limit 3, Used 3. Please try again in 20s.","type":"requests","code":"rate_limit_exceeded"}}"#;
+        let limited = r#"{"error":{"message":"Rate limit reached for example-model on requests per min (RPM): Limit 3, Used 3. Please try again in 20s.","type":"requests","code":"rate_limit_exceeded"}}"#;
         assert_eq!(
             reply(429, limited),
             Problem::RateLimited(
-                "Rate limit reached for gpt-6.1-sol on requests per min (RPM): Limit 3, Used 3. \
+                "Rate limit reached for example-model on requests per min (RPM): Limit 3, Used 3. \
                  Please try again in 20s."
                     .to_owned()
             )

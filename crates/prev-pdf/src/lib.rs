@@ -9,7 +9,9 @@ pub mod mupdf_engine;
 mod mupdf_pages;
 mod mupdf_visibility;
 
-pub use mupdf_pages::{PictureDocument, image_document, image_page_document, select_pages};
+pub use mupdf_pages::{
+    PictureDocument, image_document, image_page_document, markup_document, select_pages,
+};
 pub mod pages;
 pub mod preview;
 pub mod rich;

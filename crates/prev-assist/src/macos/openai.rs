@@ -2,7 +2,7 @@
 //! Only call_id (never the response item's id) pairs a result with its call.
 use super::*;
 use std::collections::{BTreeMap, HashSet};
-use stream::invalid;
+use stream::{Pending, finish_pending, invalid};
 
 fn output(b: &ResultBlock) -> Value {
     let content = if b.content.iter().all(|c| matches!(c, Content::Text(_))) {
@@ -12,10 +12,7 @@ fn output(b: &ResultBlock) -> Value {
             .iter()
             .map(|c| match c {
                 Content::Text(text) => json!({"type":"input_text","text":text}),
-                Content::Png(data) => json!({
-                    "type":"input_image",
-                    "image_url":format!("data:image/png;base64,{}",STANDARD.encode(data))
-                }),
+                Content::Png(data) => json!({"type":"input_image","image_url":png_url(data)}),
             })
             .collect()
     };
@@ -28,10 +25,12 @@ pub(super) fn request(chat: &Conversation, history: &[Message]) -> (String, Valu
         match m {
             Message::User(text, images) => {
                 let mut content = vec![json!({"type":"input_text","text":text})];
-                content.extend(images.iter().map(|png| json!({
-                    "type":"input_image","image_url":format!("data:image/png;base64,{}",STANDARD.encode(png))
-                })));
-                input.push(json!({"role":"user","content":content}))
+                content.extend(
+                    images
+                        .iter()
+                        .map(|png| json!({"type":"input_image","image_url":png_url(png)})),
+                );
+                input.push(json!({"role":"user","content":content}));
             }
             Message::Results(results) => input.extend(results.iter().map(output)),
             Message::Assistant(parts) => {
@@ -72,7 +71,7 @@ pub(super) fn request(chat: &Conversation, history: &[Message]) -> (String, Valu
 
 #[derive(Default)]
 pub(super) struct Items {
-    calls: BTreeMap<u64, local::Pending>,
+    calls: BTreeMap<u64, Pending>,
     streamed: HashSet<u64>,
     finished: HashSet<u64>,
 }
@@ -96,13 +95,13 @@ impl Items {
             Some("function_call") => {
                 let c = self.calls.entry(index).or_default();
                 if let Some(s) = item["call_id"].as_str() {
-                    c.id = s.into()
+                    c.id = s.into();
                 }
                 if let Some(s) = item["name"].as_str() {
-                    c.name = s.into()
+                    c.name = s.into();
                 }
                 if let Some(s) = item["arguments"].as_str().filter(|s| !s.is_empty()) {
-                    c.args = s.into()
+                    c.args = s.into();
                 }
             }
             Some("message") if done => {
@@ -111,7 +110,7 @@ impl Items {
                         return Err(Problem::Refused);
                     }
                     if !self.streamed.contains(&index) {
-                        r.push(&content["text"], false, emit)
+                        r.push(&content["text"], false, emit);
                     }
                 }
             }
@@ -119,7 +118,7 @@ impl Items {
                 if !self.streamed.contains(&index) {
                     for part in item["summary"].as_array().into_iter().flatten() {
                         if let Some(s) = part["text"].as_str() {
-                            emit(Event::Reasoning(s.into()))
+                            emit(Event::Reasoning(s.into()));
                         }
                     }
                 }
@@ -149,9 +148,12 @@ impl Items {
             self.item(idx as u64, item, true, r, emit)?;
         }
         let u = &response["usage"];
-        r.usage.input = u["input_tokens"].as_u64();
-        r.usage.cached = u["input_tokens_details"]["cached_tokens"].as_u64();
-        r.usage.output = u["output_tokens"].as_u64();
+        r.usage.merge(
+            u["input_tokens"].as_u64(),
+            u["input_tokens_details"]["cached_tokens"].as_u64(),
+            None,
+            u["output_tokens"].as_u64(),
+        );
         r.done = true;
         Ok(())
     }
@@ -174,37 +176,35 @@ impl Items {
             }
             "response.refusal.delta" | "response.refusal.done" => return Err(Problem::Refused),
             "response.output_item.added" | "response.output_item.done" => {
-                self.item(i, &v["item"], kind.ends_with(".done"), r, emit)?
+                self.item(i, &v["item"], kind.ends_with(".done"), r, emit)?;
             }
             "response.function_call_arguments.delta" | "response.function_call_arguments.done" => {
                 let c = self.calls.entry(i).or_default();
                 if let Some(id) = v["call_id"].as_str() {
-                    c.id = id.into()
+                    c.id = id.into();
                 }
                 if let Some(name) = v["name"].as_str() {
-                    c.name = name.into()
+                    c.name = name.into();
                 }
                 if let Some(s) = v["arguments"].as_str() {
-                    c.args = s.into()
+                    c.args = s.into();
                 } else if let Some(s) = v["delta"].as_str() {
-                    c.args.push_str(s)
+                    c.args.push_str(s);
                 }
             }
             "response.incomplete" => return Err(invalid()),
             "response.completed" => {
-                self.finish_response(v.get("response").unwrap_or(v), r, emit)?
+                self.finish_response(v.get("response").unwrap_or(v), r, emit)?;
             }
             "" if !streaming && (v["output"].is_array() || v["status"].is_string()) => {
-                self.finish_response(v, r, emit)?
+                self.finish_response(v, r, emit)?;
             }
             _ => {}
         }
         Ok(())
     }
+
     pub fn finish(self, r: &mut Reply) -> Result<(), Problem> {
-        for c in self.calls.into_values() {
-            r.parts.push(c.finish()?)
-        }
-        Ok(())
+        finish_pending(self.calls, r)
     }
 }

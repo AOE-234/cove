@@ -2,12 +2,24 @@
 //! argument encoding, image placement, and the end of a stream.
 use super::*;
 use std::collections::BTreeMap;
-use stream::invalid;
+use stream::{Pending, finish_pending, invalid};
+
+fn user_with_images(text: &str, images: Vec<String>, ollama: bool) -> Value {
+    if images.is_empty() {
+        json!({"role":"user","content":text})
+    } else if ollama {
+        json!({"role":"user","content":text,"images":images})
+    } else {
+        let mut content = vec![json!({"type":"text","text":text})];
+        content.extend(images.into_iter().map(|s| {
+            json!({"type":"image_url","image_url":{"url":format!("data:image/png;base64,{s}")}})
+        }));
+        json!({"role":"user","content":content})
+    }
+}
 
 fn assistant(parts: &[Part], ollama: bool) -> Value {
-    let mut text = String::new();
-    let mut reasoning = String::new();
-    let mut calls = vec![];
+    let (mut text, mut reasoning, mut calls) = (String::new(), String::new(), vec![]);
     for part in parts {
         match part {
             Part::Text(t) => text.push_str(t),
@@ -21,7 +33,7 @@ fn assistant(parts: &[Part], ollama: bool) -> Value {
                 let mut call =
                     json!({"type":"function","function":{"name":c.name,"arguments":args}});
                 if !c.id.is_empty() {
-                    call["id"] = json!(c.id)
+                    call["id"] = json!(c.id);
                 }
                 calls.push(call);
             }
@@ -34,10 +46,10 @@ fn assistant(parts: &[Part], ollama: bool) -> Value {
             "thinking"
         } else {
             "reasoning_content"
-        }] = json!(reasoning)
+        }] = json!(reasoning);
     }
     if !calls.is_empty() {
-        m["tool_calls"] = Value::Array(calls)
+        m["tool_calls"] = Value::Array(calls);
     }
     m
 }
@@ -51,16 +63,8 @@ pub(super) fn request(chat: &Conversation, history: &[Message], stream: bool) ->
     for m in history {
         match m {
             Message::User(text, images) => {
-                let images: Vec<_> = images.iter().map(|png| STANDARD.encode(png)).collect();
-                if images.is_empty() {
-                    messages.push(json!({"role":"user","content":text}));
-                } else if ollama {
-                    messages.push(json!({"role":"user","content":text,"images":images}));
-                } else {
-                    let mut content = vec![json!({"type":"text","text":text})];
-                    content.extend(images.iter().map(|s| json!({"type":"image_url","image_url":{"url":format!("data:image/png;base64,{s}")}})));
-                    messages.push(json!({"role":"user","content":content}));
-                }
+                let b64 = images.iter().map(|png| png_b64(png)).collect();
+                messages.push(user_with_images(text, b64, ollama));
             }
             Message::Assistant(parts) => messages.push(assistant(parts, ollama)),
             Message::Results(blocks) => {
@@ -68,31 +72,23 @@ pub(super) fn request(chat: &Conversation, history: &[Message], stream: bool) ->
                 for b in blocks {
                     for p in &b.content {
                         if let Content::Png(bytes) = p {
-                            images.push(STANDARD.encode(bytes))
+                            images.push(png_b64(bytes));
                         }
                     }
                     let mut result = json!({"role":"tool","content":b.text()});
                     if ollama {
-                        result["tool_name"] = json!(b.call.name)
+                        result["tool_name"] = json!(b.call.name);
                     } else {
-                        result["tool_call_id"] = json!(b.call.id)
+                        result["tool_call_id"] = json!(b.call.id);
                     }
                     messages.push(result);
                 }
                 if !images.is_empty() {
-                    let label = "The pictures the tools gave:";
-                    if ollama {
-                        messages.push(json!({"role":"user","content":label,"images":images}));
-                    } else {
-                        let mut content = vec![json!({"type":"text","text":label})];
-                        content.extend(images.iter().map(|s| {
-                            json!({
-                                "type": "image_url",
-                                "image_url": {"url":format!("data:image/png;base64,{s}")}
-                            })
-                        }));
-                        messages.push(json!({"role":"user","content":content}));
-                    }
+                    messages.push(user_with_images(
+                        "The pictures the tools gave:",
+                        images,
+                        ollama,
+                    ));
                 }
             }
         }
@@ -102,19 +98,14 @@ pub(super) fn request(chat: &Conversation, history: &[Message], stream: bool) ->
         body["tools"] = chat
             .tools
             .iter()
-            .map(|t| {
-                json!({
-                    "type":"function",
-                    "function":t.function()
-                })
-            })
+            .map(|t| json!({"type":"function","function":t.function()}))
             .collect();
     }
     if !ollama && stream {
         body["stream_options"] = json!({"include_usage": true});
     }
     if let Some(options) = chat.choice.request_params() {
-        body["options"] = options
+        body["options"] = options;
     }
     (
         if ollama {
@@ -142,37 +133,19 @@ pub(super) fn ollama(v: &Value, r: &mut Reply, emit: &dyn Fn(Event)) -> Result<(
     }
     if v["done"] == true {
         r.done = true;
-        r.usage.input = v["prompt_eval_count"].as_u64();
-        r.usage.output = v["eval_count"].as_u64();
+        r.usage.merge(
+            v["prompt_eval_count"].as_u64(),
+            None,
+            None,
+            v["eval_count"].as_u64(),
+        );
     }
     Ok(())
 }
 
 #[derive(Default)]
-pub(super) struct Pending {
-    pub id: String,
-    pub name: String,
-    pub args: String,
-}
-impl Pending {
-    pub fn finish(self) -> Result<Part, Problem> {
-        let id = self.id;
-        let args = if self.args.trim().is_empty() {
-            json!({})
-        } else {
-            serde_json::from_str(&self.args).map_err(|_| invalid())?
-        };
-        Ok(Part::Call(Call {
-            gemini_part: None,
-            id,
-            name: self.name,
-            args,
-        }))
-    }
-}
-
-#[derive(Default)]
 pub(super) struct Calls(BTreeMap<u64, Pending>);
+
 impl Calls {
     pub fn read(
         &mut self,
@@ -183,11 +156,12 @@ impl Calls {
     ) -> Result<(), Problem> {
         let choice = &v["choices"][0];
         let u = &v["usage"];
-        r.usage.input = u["prompt_tokens"].as_u64().or(r.usage.input);
-        r.usage.cached = u["prompt_tokens_details"]["cached_tokens"]
-            .as_u64()
-            .or(r.usage.cached);
-        r.usage.output = u["completion_tokens"].as_u64().or(r.usage.output);
+        r.usage.merge(
+            u["prompt_tokens"].as_u64(),
+            u["prompt_tokens_details"]["cached_tokens"].as_u64(),
+            None,
+            u["completion_tokens"].as_u64(),
+        );
         let m = if streaming {
             &choice["delta"]
         } else {
@@ -205,19 +179,21 @@ impl Calls {
         );
         r.push(&m["content"], false, emit);
         for (pos, t) in m["tool_calls"].as_array().into_iter().flatten().enumerate() {
-            let i = t["index"].as_u64().unwrap_or(pos as u64);
-            let call = self.0.entry(i).or_default();
+            let call = self
+                .0
+                .entry(t["index"].as_u64().unwrap_or(pos as u64))
+                .or_default();
             if let Some(id) = t["id"].as_str() {
-                call.id.push_str(id)
+                call.id.push_str(id);
             }
             let f = &t["function"];
             if let Some(name) = f["name"].as_str() {
-                call.name.push_str(name)
+                call.name.push_str(name);
             }
             if let Some(s) = f["arguments"].as_str() {
-                call.args.push_str(s)
+                call.args.push_str(s);
             } else if f["arguments"].is_object() {
-                call.args = f["arguments"].to_string()
+                call.args = f["arguments"].to_string();
             }
         }
         if choice["finish_reason"].is_string() || (!streaming && choice["message"].is_object()) {
@@ -228,10 +204,8 @@ impl Calls {
         }
         Ok(())
     }
+
     pub fn finish(self, r: &mut Reply) -> Result<(), Problem> {
-        for c in self.0.into_values() {
-            r.parts.push(c.finish()?)
-        }
-        Ok(())
+        finish_pending(self.0, r)
     }
 }

@@ -1,105 +1,91 @@
-//! Wish 181: a saved PDF keeps no earlier copy of anything changed or
+//! A saved PDF keeps no earlier copy of anything changed or
 //! removed. A grade typed over, a note's old words, a deleted note: none
 //! of it is left in the file, not in an earlier revision and not as an
 //! object nothing leads to, while undo after the save still brings a
-//! deleted note back. A signed form is appended to instead, so its
-//! signature stays valid. Each saved file is checked by qpdf and searched
-//! whole, every stream uncompressed, and as written.
+//! deleted note back. A signed or Reader-granted form is appended to
+//! instead, so its signature stays valid.
 
-use crate::common;
+use crate::common::{assemble_pdf, stream_object};
+use crate::harness::{
+    self, edit_doc, note, open_handle, pdftk_fields, qpdf_whole_file, save_handle, set_field,
+};
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::Arc;
+use std::path::Path;
 
 use futures::executor::block_on;
-use prev_pdf::annotation::{Annotation, Kind, Removed, new_id};
+use prev_pdf::annotation::Removed;
 use prev_pdf::engine::Engine;
-use prev_pdf::geometry::Rect;
 use prev_pdf::mupdf_engine::MupdfEngine;
-use prev_pdf::worker::{DocumentHandle, Edit, Opened, flatten};
+use prev_pdf::worker::{DocumentHandle, Edit, RemovalToken, flatten};
 
-fn open(dir: &tempfile::TempDir, name: &str, bytes: &[u8]) -> (DocumentHandle, PathBuf) {
-    let path = dir.path().join(name);
-    std::fs::write(&path, bytes).unwrap();
-    let (handle, opened) = DocumentHandle::open(Arc::new(MupdfEngine), path.clone());
-    match flatten(block_on(opened)).unwrap() {
-        Opened::Ready(_) => (handle, path),
-        Opened::NeedsPassword => panic!("fixture is not encrypted"),
-    }
-}
-
-fn save(handle: &DocumentHandle, path: &Path) {
-    let target = path.to_owned();
-    flatten(block_on(handle.save(Box::new(move |bytes| {
-        std::fs::write(&target, bytes).map_err(|error| error.to_string())
-    }))))
-    .unwrap();
-}
-
-/// A one-page form whose text field `grade` holds `grade`, with its look
-/// drawn; `extra` goes into the form's dictionary and `fields` adds to its
-/// field list.
-fn graded_with(grade: &str, extra: &str, fields: &str, more: &[Vec<u8>]) -> Vec<u8> {
+/// A one-page form holding `score` (`grade`) plus a second kept field,
+/// outline, attachment, web link, tag tree, and an unreferenced orphan object.
+fn rich_form(
+    grade: &str,
+    catalog_extra: &str,
+    acro_extra: &str,
+    fields_extra: &str,
+    more: &[Vec<u8>],
+) -> Vec<u8> {
     let mut objects = vec![
-        // 1
         format!(
-            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [6 0 R{fields}] \
-/DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv 5 0 R >> >>{extra} >> >>"
+            "<< /Type /Catalog /Pages 2 0 R /Outlines 10 0 R \
+/Names << /EmbeddedFiles << /Names [(rubric.txt) 12 0 R] >> >> \
+/StructTreeRoot 15 0 R /MarkInfo << /Marked true >> \
+/AcroForm << /Fields [6 0 R 8 0 R{fields_extra}] /DA (/Helv 12 Tf 0 g) \
+/DR << /Font << /Helv 5 0 R >> >>{acro_extra} >>{catalog_extra} >>"
         )
         .into_bytes(),
-        // 2
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
-        // 3
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
-/Resources << /Font << /F1 5 0 R >> >> /Annots [6 0 R] >>"
+/Resources << /Font << /F1 5 0 R >> >> /Annots [6 0 R 8 0 R 14 0 R] /StructParents 0 >>"
             .to_vec(),
-        // 4
-        common::stream_object("", b"BT /F1 24 Tf 72 700 Td (Essay) Tj ET\n"),
-        // 5
+        stream_object("", b"BT /F1 20 Tf 72 700 Td (Lab report) Tj ET\n"),
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
-        // 6: the grade
         format!(
             "<< /Type /Annot /Subtype /Widget /FT /Tx /T (grade) /V ({grade}) \
 /Rect [400 700 520 730] /DA (/Helv 16 Tf 0 g) /P 3 0 R /F 4 /AP << /N 7 0 R >> >>"
         )
         .into_bytes(),
-        // 7: the grade's look
-        common::stream_object(
-            "/Type /XObject /Subtype /Form /BBox [0 0 120 30] \
-/Resources << /Font << /Helv 5 0 R >> >>",
+        stream_object(
+            "/Type /XObject /Subtype /Form /BBox [0 0 120 30] /Resources << /Font << /Helv 5 0 R >> >>",
             format!("/Tx BMC BT /Helv 16 Tf 2 8 Td ({grade}) Tj ET EMC").as_bytes(),
         ),
+        b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (kept) /V (Keep-me-99) \
+/Rect [400 650 520 680] /DA (/Helv 14 Tf 0 g) /P 3 0 R /F 4 /AP << /N 9 0 R >> >>"
+            .to_vec(),
+        stream_object(
+            "/Type /XObject /Subtype /Form /BBox [0 0 120 30] /Resources << /Font << /Helv 5 0 R >> >>",
+            b"/Tx BMC BT /Helv 14 Tf 2 8 Td (Keep-me-99) Tj ET EMC",
+        ),
+        b"<< /Type /Outlines /First 11 0 R /Last 11 0 R /Count 1 >>".to_vec(),
+        b"<< /Title (Outline-Chapter-Q) /Parent 10 0 R /Dest [3 0 R /Fit] >>".to_vec(),
+        b"<< /Type /Filespec /F (rubric.txt) /UF (rubric.txt) /EF << /F 13 0 R >> >>".to_vec(),
+        stream_object("/Type /EmbeddedFile", b"Attached-rubric-Z"),
+        b"<< /Type /Annot /Subtype /Link /Rect [72 600 300 620] /Border [0 0 0] \
+/A << /S /URI /URI (https://example.invalid/Linked-rubric-L) >> >>"
+            .to_vec(),
+        b"<< /Type /StructTreeRoot /K << /S /Document /P 15 0 R /K [] /T (Tagged-tree-T) >> >>"
+            .to_vec(),
     ];
     objects.extend(more.iter().cloned());
-    common::assemble_pdf(&objects)
+    objects.push(b"<< /Unused (Orphan-junk-K) >>".to_vec());
+    assemble_pdf(&objects)
 }
 
-fn graded(grade: &str) -> Vec<u8> {
-    graded_with(grade, "", "", &[])
-}
-
-/// `bytes` with an update appended, as another app's quick save writes
-/// one: object 6 (the grade) replaced by one holding `grade`, the earlier
-/// one still in the file above it.
+/// Appends an incremental update replacing object 6 (`grade`), leaving the older value above it.
 fn with_update(bytes: &[u8], grade: &str) -> Vec<u8> {
     let text = String::from_utf8_lossy(bytes);
-    let start = text.rfind("startxref").unwrap();
-    let previous: usize = text[start + 9..]
-        .split_whitespace()
-        .next()
-        .unwrap()
-        .parse()
-        .unwrap();
-    let size: usize = {
-        let at = text.rfind("/Size").unwrap();
-        text[at + 5..]
+    let parse_after = |needle: &str| -> usize {
+        let at = text.rfind(needle).unwrap();
+        text[at + needle.len()..]
             .split_whitespace()
             .next()
             .unwrap()
             .parse()
             .unwrap()
     };
+    let (previous, size) = (parse_after("startxref"), parse_after("/Size"));
     let mut out = bytes.to_vec();
     let offset = out.len();
     out.extend_from_slice(
@@ -119,107 +105,12 @@ fn with_update(bytes: &[u8], grade: &str) -> Vec<u8> {
     out
 }
 
-/// The whole file at `path` as text, every stream and object stream
-/// uncompressed by qpdf, after qpdf finds it sound, with the bytes as
-/// written after it (an earlier revision, an object nothing leads to).
-fn whole_file(path: &Path) -> String {
-    let check = Command::new("qpdf")
-        .arg("--check")
-        .arg(path)
-        .output()
-        .expect("run qpdf");
-    assert!(
-        check.status.success(),
-        "qpdf --check: {}{}",
-        String::from_utf8_lossy(&check.stdout),
-        String::from_utf8_lossy(&check.stderr)
-    );
-    let out = Command::new("qpdf")
-        .args([
-            "--qdf",
-            "--object-streams=disable",
-            "--stream-data=uncompress",
-        ])
-        .arg(path)
-        .arg("-")
-        .output()
-        .expect("run qpdf");
-    assert!(out.status.success());
-    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
-    text.push_str(&String::from_utf8_lossy(&std::fs::read(path).unwrap()));
-    text
-}
-
-/// The form's fields as pdftk reads them: (name, value).
-fn pdftk_fields(path: &Path) -> Vec<(String, String)> {
-    let out = Command::new("pdftk")
-        .arg(path)
-        .args(["dump_data_fields_utf8"])
-        .output()
-        .expect("run pdftk");
-    assert!(
-        out.status.success(),
-        "pdftk could not read {}",
-        path.display()
-    );
-    String::from_utf8(out.stdout)
+fn revisions(path: &Path) -> usize {
+    std::fs::read(path)
         .unwrap()
-        .split("---")
-        .filter_map(|block| {
-            let mut name = None;
-            let mut value = String::new();
-            for line in block.lines() {
-                if let Some(rest) = line.strip_prefix("FieldName: ") {
-                    name = Some(rest.to_owned());
-                } else if let Some(rest) = line.strip_prefix("FieldValue: ") {
-                    value = rest.to_owned();
-                }
-            }
-            name.map(|name| (name, value))
-        })
-        .collect()
-}
-
-fn set_grade(handle: &DocumentHandle, value: &str) {
-    let id = flatten(block_on(handle.markup(0)))
-        .unwrap()
-        .fields
-        .into_iter()
-        .find(|field| field.name == "grade")
-        .expect("the grade field")
-        .id;
-    flatten(block_on(handle.edit(
-        0,
-        Edit::SetField {
-            id,
-            value: value.into(),
-        },
-    )))
-    .unwrap();
-}
-
-fn note(words: &str, y: f32) -> Annotation {
-    let mut note = Annotation::new(new_id(), Kind::Note, Rect::new(40.0, y, 60.0, y + 20.0));
-    note.contents = words.into();
-    note
-}
-
-fn add(handle: &DocumentHandle, annotation: &Annotation) {
-    flatten(block_on(
-        handle.edit(0, Edit::Add(annotation.clone(), None)),
-    ))
-    .unwrap();
-}
-
-fn remove(handle: &DocumentHandle, id: &str) -> Removed {
-    flatten(block_on(handle.edit(0, Edit::Remove(id.into()))))
-        .unwrap()
-        .removed
-        .expect("what undo needs")
-}
-
-fn restore(handle: &DocumentHandle, removed: Removed) {
-    flatten(block_on(handle.edit(0, Edit::Restore(removed)))).unwrap();
+        .windows(9)
+        .filter(|w| w == b"startxref")
+        .count()
 }
 
 fn notes(handle: &DocumentHandle) -> Vec<String> {
@@ -227,136 +118,185 @@ fn notes(handle: &DocumentHandle) -> Vec<String> {
         .unwrap()
         .annotations
         .into_iter()
+        .filter(|annotation| !annotation.contents.is_empty())
         .map(|annotation| annotation.contents)
         .collect();
     words.sort();
     words
 }
 
-/// A grade typed over and saved, twice: the file holds only the newest
-/// grade, as pdftk reads it and anywhere in its bytes.
-#[test]
-fn a_grade_typed_over_leaves_only_the_new_grade_in_the_file() {
-    let dir = tempfile::tempdir().unwrap();
-    let (handle, path) = open(&dir, "Ada.pdf", &graded("Grade-84"));
-    set_grade(&handle, "Grade-86");
-    save(&handle, &path);
-    let file = whole_file(&path);
-    assert!(file.contains("Grade-86"));
-    assert!(
-        !file.contains("Grade-84"),
-        "the old grade is still in the file"
-    );
-    set_grade(&handle, "Grade-88");
-    save(&handle, &path);
-    let file = whole_file(&path);
-    assert!(
-        !file.contains("Grade-84") && !file.contains("Grade-86"),
-        "an older grade is still in the file"
-    );
-    assert_eq!(
-        pdftk_fields(&path),
-        [("grade".to_owned(), "Grade-88".to_owned())]
-    );
+fn remove(handle: &DocumentHandle, id: &str) -> Removed {
+    edit_doc(handle, 0, Edit::Remove(id.into())).expect("what undo needs")
 }
 
-/// A file that arrives with an older grade left in an earlier revision
-/// (another app's quick save) holds only the current one once Cove saves
-/// any change to it.
+const STILL_USED: [&str; 5] = [
+    "Keep-me-99",
+    "Outline-Chapter-Q",
+    "Attached-rubric-Z",
+    "Linked-rubric-L",
+    "Tagged-tree-T",
+];
+
+fn assert_clean(path: &Path, present: &[&str], absent: &[&str], when: &str) {
+    let file = qpdf_whole_file(path);
+    for value in present {
+        assert!(file.contains(value), "{when}: missing {value:?}");
+    }
+    for value in absent {
+        assert!(!file.contains(value), "{when}: leaked old {value:?}");
+    }
+}
+
+/// Across an entire multi-save grading session, overwritten grades, reworded or
+/// deleted notes, and orphan junk leave no trace in the saved file while all
+/// still-used document structures survive and undo/redo works across saves.
+#[test]
+fn a_grading_session_leaves_only_current_values_and_undo_works_across_saves() {
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, _, path) = open_handle(
+        &dir,
+        "Student.pdf",
+        &rich_form("Score-A71", "", "", "", &[]),
+    );
+    assert!(qpdf_whole_file(&path).contains("Orphan-junk-K"));
+
+    // Save 1: grade overwritten and note added; orphan junk cleaned.
+    set_field(&handle, 0, "grade", "Score-B72");
+    let mut comment = note("Note-draft-alpha", 40.0);
+    edit_doc(&handle, 0, Edit::Add(comment.clone(), None));
+    save_handle(&handle, &path);
+    assert_clean(
+        &path,
+        &["Score-B72", "Note-draft-alpha"],
+        &["Score-A71", "Orphan-junk-K"],
+        "save 1",
+    );
+    assert_clean(&path, &STILL_USED, &[], "save 1");
+    assert_eq!(revisions(&path), 1);
+
+    // Save 2: grade typed over again and note reworded.
+    set_field(&handle, 0, "grade", "Score-C73");
+    let before = comment.clone();
+    comment.contents = "Note-final-omega".into();
+    edit_doc(&handle, 0, Edit::Update(comment.clone(), None));
+    save_handle(&handle, &path);
+    assert_clean(
+        &path,
+        &["Score-C73", "Note-final-omega"],
+        &["Score-A71", "Score-B72", "Note-draft-alpha"],
+        "save 2",
+    );
+    assert_clean(&path, &STILL_USED, &[], "save 2");
+    assert_eq!(revisions(&path), 1);
+    assert_eq!(
+        pdftk_fields(&path, false),
+        harness::owned_pairs(&[("grade", "Score-C73"), ("kept", "Keep-me-99")])
+    );
+
+    // Save 3: undo rewording and grade.
+    edit_doc(&handle, 0, Edit::Update(before, None));
+    set_field(&handle, 0, "grade", "Score-B72");
+    save_handle(&handle, &path);
+    assert_clean(
+        &path,
+        &["Score-B72", "Note-draft-alpha"],
+        &["Score-C73", "Note-final-omega"],
+        "save 3",
+    );
+
+    // Saves 4 & 5: delete via RemoveForUndo, edit grade, then restore 2 saves later.
+    let token = RemovalToken::default();
+    edit_doc(
+        &handle,
+        0,
+        Edit::RemoveForUndo(comment.id.clone(), token.clone()),
+    );
+    save_handle(&handle, &path);
+    assert_clean(&path, &[], &["Note-draft-alpha"], "save 4");
+    set_field(&handle, 0, "grade", "Score-D74");
+    save_handle(&handle, &path);
+    assert_clean(
+        &path,
+        &STILL_USED,
+        &["Note-draft-alpha", "Score-B72", "Score-C73"],
+        "save 5",
+    );
+    edit_doc(&handle, 0, Edit::RestoreAfterRemoval(token));
+    assert_eq!(notes(&handle), ["Note-draft-alpha"]);
+
+    // Saves 6 & 7: add second note, remove via Remove, save, restore both.
+    let second = note("Note-second-beta", 90.0);
+    edit_doc(&handle, 0, Edit::Add(second.clone(), None));
+    let undone = remove(&handle, &second.id);
+    save_handle(&handle, &path);
+    assert_clean(&path, &[], &["Note-second-beta"], "save 6");
+    edit_doc(&handle, 0, Edit::Restore(undone));
+    assert_eq!(notes(&handle), ["Note-draft-alpha", "Note-second-beta"]);
+    save_handle(&handle, &path);
+    assert_clean(
+        &path,
+        &["Note-draft-alpha", "Note-second-beta", "Score-D74"],
+        &["Score-A71", "Score-B72", "Score-C73"],
+        "save 7",
+    );
+    assert_clean(&path, &STILL_USED, &[], "save 7");
+    assert_eq!(revisions(&path), 1);
+
+    let (reopened, _, _) = open_handle(&dir, "Reopened.pdf", &std::fs::read(&path).unwrap());
+    assert_eq!(
+        harness::cove_fields(&reopened, 0),
+        harness::owned_pairs(&[("grade", "Score-D74"), ("kept", "Keep-me-99")])
+    );
+    assert_eq!(notes(&reopened), ["Note-draft-alpha", "Note-second-beta"]);
+}
+
+/// A file arriving with an older grade in an earlier incremental revision is
+/// cleaned by Cove's save.
 #[test]
 fn a_file_that_arrives_with_an_older_grade_inside_is_cleaned_by_a_save() {
     let dir = tempfile::tempdir().unwrap();
-    let arrived = with_update(&graded("Grade-61"), "Grade-62");
-    let (handle, path) = open(&dir, "Bo.pdf", &arrived);
-    assert!(
-        whole_file(&path).contains("Grade-61"),
-        "the fixture holds it"
-    );
-    add(&handle, &note("Checked", 40.0));
-    save(&handle, &path);
-    let file = whole_file(&path);
-    assert!(
-        !file.contains("Grade-61"),
-        "the older grade is still in the file"
-    );
+    let arrived = with_update(&harness::graded_form("Bo", "Grade-61", false), "Grade-62");
+    let (handle, _, path) = open_handle(&dir, "Bo.pdf", &arrived);
+    assert!(qpdf_whole_file(&path).contains("Grade-61"));
+    edit_doc(&handle, 0, Edit::Add(note("Checked", 40.0), None));
+    save_handle(&handle, &path);
+    assert_clean(&path, &["Grade-62"], &["Grade-61"], "cleaned revision");
     assert_eq!(
-        pdftk_fields(&path),
-        [("grade".to_owned(), "Grade-62".to_owned())]
+        pdftk_fields(&path, false),
+        harness::owned_pairs(&[("grade", "Grade-62")])
     );
 }
 
-/// A note's words changed: the old words are gone from the file.
-#[test]
-fn a_notes_old_words_leave_the_file() {
-    let dir = tempfile::tempdir().unwrap();
-    let (handle, path) = open(&dir, "Ada.pdf", &graded("Grade-90"));
-    let mut first = note("Draft-words-17", 40.0);
-    add(&handle, &first);
-    save(&handle, &path);
-    assert!(whole_file(&path).contains("Draft-words-17"));
-    first.contents = "Final-words-18".into();
-    flatten(block_on(handle.edit(0, Edit::Update(first, None)))).unwrap();
-    save(&handle, &path);
-    let file = whole_file(&path);
-    assert!(file.contains("Final-words-18"));
-    assert!(
-        !file.contains("Draft-words-17"),
-        "the old words are still in the file"
-    );
-}
-
-/// A note saved, deleted and saved again leaves nothing of it in the file;
-/// ⌘Z after that save brings it back, and saving keeps it.
-#[test]
-fn a_deleted_note_leaves_no_trace_and_undo_after_saving_brings_it_back() {
-    let dir = tempfile::tempdir().unwrap();
-    let (handle, path) = open(&dir, "Ada.pdf", &graded("Grade-90"));
-    let secret = note("Secret-note-55", 40.0);
-    add(&handle, &secret);
-    save(&handle, &path);
-    assert!(whole_file(&path).contains("Secret-note-55"));
-    let removed = remove(&handle, &secret.id);
-    save(&handle, &path);
-    assert!(
-        !whole_file(&path).contains("Secret-note-55"),
-        "the deleted note is still in the file"
-    );
-    restore(&handle, removed);
-    assert_eq!(notes(&handle), ["Secret-note-55"]);
-    save(&handle, &path);
-    assert!(whole_file(&path).contains("Secret-note-55"));
-    let (reopened, _) = open(&dir, "again.pdf", &std::fs::read(&path).unwrap());
-    assert_eq!(notes(&reopened), ["Secret-note-55"]);
-}
-
-/// A note added after a save that left a deleted one out does not take the
-/// deleted one's place: undoing the deletion brings back both, each with
-/// its own words, before and after saving.
+/// A note added after a save that left a deleted one out stays distinct when
+/// the deleted note is restored across saves.
 #[test]
 fn a_note_added_after_a_save_keeps_apart_from_a_deleted_one_brought_back() {
     let dir = tempfile::tempdir().unwrap();
-    let (handle, path) = open(&dir, "Ada.pdf", &graded("Grade-90"));
+    let (handle, _, path) = open_handle(
+        &dir,
+        "Ada.pdf",
+        &harness::graded_form("Ada", "Grade-90", false),
+    );
     let first = note("First-note-1", 40.0);
-    add(&handle, &first);
-    save(&handle, &path);
+    edit_doc(&handle, 0, Edit::Add(first.clone(), None));
+    save_handle(&handle, &path);
     let removed = remove(&handle, &first.id);
-    save(&handle, &path);
-    add(&handle, &note("Second-note-2", 80.0));
-    save(&handle, &path);
-    restore(&handle, removed);
+    save_handle(&handle, &path);
+    edit_doc(&handle, 0, Edit::Add(note("Second-note-2", 80.0), None));
+    save_handle(&handle, &path);
+    edit_doc(&handle, 0, Edit::Restore(removed));
     assert_eq!(notes(&handle), ["First-note-1", "Second-note-2"]);
-    save(&handle, &path);
-    let (reopened, _) = open(&dir, "again.pdf", &std::fs::read(&path).unwrap());
+    save_handle(&handle, &path);
+    let (reopened, _, _) = open_handle(&dir, "again.pdf", &std::fs::read(&path).unwrap());
     assert_eq!(notes(&reopened), ["First-note-1", "Second-note-2"]);
 }
 
-/// Carrying what a save left out to the document read back from it is not
-/// itself a change: with nothing else done, there is nothing to save.
+/// Carrying left-out undo objects to a reopened document does not mark it dirty.
 #[test]
 fn what_a_save_left_out_is_not_a_change_to_save() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("Ada.pdf");
-    std::fs::write(&path, graded("Grade-90")).unwrap();
+    std::fs::write(&path, harness::graded_form("Ada", "Grade-90", false)).unwrap();
     let mut document = MupdfEngine.open(&path).unwrap();
     let secret = note("Secret-note-55", 40.0);
     document.add_annotation(0, &secret, None).unwrap();
@@ -375,34 +315,60 @@ fn what_a_save_left_out_is_not_a_change_to_save() {
     );
 }
 
-/// A signed form is appended to, so the bytes its signature covers stay
-/// as they were and the signature stays valid.
+/// Signed forms (`/SigFlags`, filled `/FT /Sig` without `/SigFlags`, and
+/// `/Perms << /UR3 ... >>` Reader grants) are appended to so signed bytes stay intact.
 #[test]
-fn a_signed_form_is_appended_to_so_its_signature_holds() {
-    let dir = tempfile::tempdir().unwrap();
-    let signed = graded_with(
-        "Grade-70",
-        " /SigFlags 3",
-        " 8 0 R",
-        &[
-            // 8: a signed signature field
-            b"<< /Type /Annot /Subtype /Widget /FT /Sig /T (signature) /V 9 0 R \
+fn signed_and_granted_forms_are_appended_to() {
+    let sig_field = b"<< /Type /Annot /Subtype /Widget /FT /Sig /T (sign) /V 17 0 R \
 /Rect [0 0 0 0] /P 3 0 R /F 132 >>"
-                .to_vec(),
-            // 9: the signature
-            b"<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
+        .to_vec();
+    let sig_dict = b"<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
 /ByteRange [0 0 0 0] /Contents <00> >>"
-                .to_vec(),
-        ],
-    );
-    let (handle, path) = open(&dir, "Signed.pdf", &signed);
-    set_grade(&handle, "Grade-71");
-    save(&handle, &path);
-    let saved = std::fs::read(&path).unwrap();
-    assert!(saved.starts_with(&signed), "the signed bytes changed");
-    assert!(
-        pdftk_fields(&path)
-            .iter()
-            .any(|(name, value)| name == "grade" && value == "Grade-71")
-    );
+        .to_vec();
+    let ur3_dict = b"<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
+/ByteRange [0 0 0 0] /Contents <00> /Reference [] >>"
+        .to_vec();
+
+    let cases = [
+        (
+            "SigFlags.pdf",
+            rich_form(
+                "Grade-70",
+                "",
+                " /SigFlags 3",
+                " 16 0 R",
+                &[sig_field.clone(), sig_dict.clone()],
+            ),
+        ),
+        (
+            "SigFieldOnly.pdf",
+            rich_form("Grade-70", "", "", " 16 0 R", &[sig_field, sig_dict]),
+        ),
+        (
+            "Granted.pdf",
+            rich_form("Grade-70", " /Perms << /UR3 16 0 R >>", "", "", &[ur3_dict]),
+        ),
+    ];
+
+    for (name, received) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, _, path) = open_handle(&dir, name, &received);
+        set_field(&handle, 0, "grade", "Grade-71");
+        save_handle(&handle, &path);
+        let saved = std::fs::read(&path).unwrap();
+        assert!(saved.starts_with(&received), "{name}: signed bytes changed");
+        assert!(
+            pdftk_fields(&path, false)
+                .iter()
+                .any(|(field, value)| field == "grade" && value == "Grade-71"),
+            "{name}"
+        );
+        let (reopened, _, _) = open_handle(&dir, "Reopened.pdf", &saved);
+        assert!(
+            harness::cove_fields(&reopened, 0)
+                .iter()
+                .any(|(field, value)| field == "grade" && value == "Grade-71"),
+            "{name}"
+        );
+    }
 }

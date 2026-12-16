@@ -1,0 +1,472 @@
+use super::*;
+use prev_image::metadata::{ColorSpace, FlashMode, Label, Value};
+
+const PNG: Source = Source::Raster(prev_image::ImageFormat::Png);
+
+fn write_png(dir: &tempfile::TempDir, name: &str, w: u32, h: u32, rgba: [u8; 4]) -> PathBuf {
+    let path = dir.path().join(name);
+    image::RgbaImage::from_pixel(w, h, image::Rgba(rgba))
+        .save(&path)
+        .unwrap();
+    path
+}
+
+fn load_item(win: &mut ImageWindow, index: usize) {
+    let path = win.items[index].path.clone();
+    let source = win.items[index].source;
+    let _ = win.update(Message::Loaded(
+        index,
+        win.items[index].load,
+        load(&path, source),
+    ));
+}
+
+fn open_loaded(entries: Vec<(PathBuf, Source)>) -> ImageWindow {
+    let count = entries.len();
+    let (mut win, _) = ImageWindow::open(entries);
+    for index in 0..count {
+        load_item(&mut win, index);
+    }
+    win
+}
+
+#[test]
+fn words_camera_values() {
+    assert_eq!(meta_label(Label::ExposureTime), "Exposure time");
+    assert_eq!(meta_value(&Value::Seconds("1/200".into())), "1/200 s");
+    assert_eq!(meta_value(&Value::Orientation(6)), "Rotated 90° clockwise");
+    assert_eq!(meta_value(&Value::Orientation(9)), "Unknown (9)");
+    let flash = |fired, mode, red_eye| {
+        meta_value(&Value::Flash {
+            fired,
+            mode,
+            red_eye,
+        })
+    };
+    assert_eq!(flash(true, FlashMode::Auto, false), "Fired, auto");
+    assert_eq!(flash(false, FlashMode::Unknown, false), "Did not fire");
+    assert_eq!(
+        flash(true, FlashMode::On, true),
+        "Fired, forced on, red-eye reduction"
+    );
+    assert_eq!(meta_value(&Value::ColorSpace(ColorSpace::Srgb)), "sRGB");
+    assert_eq!(
+        meta_value(&Value::ColorSpace(ColorSpace::Other(7))),
+        "Other (7)"
+    );
+}
+
+#[test]
+fn photo_context_sharpen_is_undoable_and_redoable() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_png(&dir, "test.png", 8, 8, [150, 160, 170, 255]);
+    let mut win = open_loaded(vec![(path, PNG)]);
+    let _ = win.update(Message::Edit(Edit::Sharpen));
+    assert_eq!(win.color.sharpness, 0.5);
+    assert!(!win.item_matches_clean_disk_file(0));
+    let _ = win.update(Message::Edit(Edit::Undo));
+    assert_eq!(win.color.sharpness, 0.);
+    assert!(!win.edited());
+    assert!(win.item_matches_clean_disk_file(0));
+    assert!(
+        win.shown()
+            .unwrap()
+            .editor
+            .as_ref()
+            .unwrap()
+            .stack
+            .is_empty()
+    );
+    let _ = win.update(Message::Edit(Edit::Redo));
+    assert_eq!(win.color.sharpness, 0.5);
+}
+
+#[test]
+fn a_photo_save_failure_does_not_follow_the_selection_or_clear_on_a_neighbors_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = ["first.png", "second.png"].map(|name| write_png(&dir, name, 40, 20, [0, 0, 0, 0]));
+    let mut window = open_loaded(paths.into_iter().map(|p| (p, PNG)).collect());
+    let _ = window.update(Message::Edit(Edit::RotateRight));
+    let _ = window.update(Message::Saved(0, 1, Err("locked".into())));
+    let _ = window.select(1);
+    assert!(window.can_live_reload_current());
+    assert!(window.item_clean_under_markup(1));
+    let _ = window.update(Message::Saved(1, 1, Ok(())));
+    assert_eq!(window.save_state(), crate::saving::SaveState::Failed);
+}
+
+#[test]
+fn trash_refuses_a_replacement_after_the_photo_was_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.png");
+    std::fs::write(&path, b"first").unwrap();
+    let identity = prev_store::atomic::FileIdentity::of_path(&path).unwrap();
+    prev_store::atomic::write(&path, b"replacement").unwrap();
+    assert!(trash_file(&path, Some(&identity)).is_err());
+    assert!(trash_file(&path, None).is_err());
+    assert_eq!(std::fs::read(path).unwrap(), b"replacement");
+}
+
+#[test]
+fn photo_folder_navigation_preserves_zoom_and_trash_respects_safety_guards() {
+    let dir = tempfile::tempdir().unwrap();
+    let p1 = write_png(&dir, "cove-unit-a.png", 4, 4, [255, 0, 0, 255]);
+    let p2 = write_png(&dir, "cove-unit-b.png", 4, 4, [0, 255, 0, 255]);
+    let (mut win, _) = ImageWindow::open(vec![(p1, PNG), (p2.clone(), PNG)]);
+    win.fit = Fit::Zoom(1.75);
+    let _ = win.select(1);
+    assert_eq!(win.current, 1);
+    assert_eq!(
+        win.fit,
+        Fit::Zoom(1.75),
+        "folder browsing must preserve explicit user zoom"
+    );
+
+    // 1. Unloaded photo MUST refuse Trash (never act on previous last_shown frame).
+    let _ = win.update(Message::TrashCurrent);
+    assert!(p2.exists(), "unloaded photo must not be trashed");
+    assert_eq!(win.order.len(), 2);
+
+    // Decode p2 cleanly so it is live on screen with verified disk revision.
+    load_item(&mut win, 1);
+    assert!(win.item_matches_clean_disk_file(1));
+
+    // 2. Unsaved metadata caption (even with Inspector panel closed!) MUST block Trash & file URL.
+    win.panel = None;
+    win.inspector = Some(Inspector {
+        index: 1,
+        details: Details::default(),
+        writable_xmp: true,
+        versions: Vec::new(),
+        keywords: String::new(),
+        description: "Unsaved student caption".into(),
+    });
+    assert!(!win.item_matches_clean_disk_file(1));
+    let _ = win.update(Message::TrashCurrent);
+    assert!(p2.exists(), "unsaved caption must block Trash");
+    win.inspector = None;
+
+    // 3. Unexported GIF rotation (unwritable format) MUST block Trash & file URL.
+    let gif_path = write_png(&dir, "cove-unit.gif", 4, 4, [20, 40, 60, 255]);
+    let mut gif_win = open_loaded(vec![(
+        gif_path.clone(),
+        Source::Raster(prev_image::ImageFormat::Gif),
+    )]);
+    assert!(gif_win.item_matches_clean_disk_file(0));
+    let _ = gif_win.update(Message::Edit(Edit::RotateRight));
+    assert!(
+        !gif_win.item_matches_clean_disk_file(0),
+        "unexported GIF rotation must block Trash and file-url copy"
+    );
+    let _ = gif_win.update(Message::TrashCurrent);
+    assert!(gif_path.exists(), "unexported GIF edit must not be trashed");
+
+    // 3b. Exporting that rotated GIF to a separate PNG still leaves the
+    // original GIF unrotated on disk — Copy Image, Title Drag, and Trash
+    // must still refuse to hand off or delete the mismatched original.
+    let generation = gif_win
+        .item_shown(0)
+        .and_then(|s| s.editor.as_ref())
+        .map(|e| e.generation);
+    let exported_png = dir.path().join("cove-unit-exported.png");
+    gif_win.exported(0, generation, Ok(exported_png));
+    assert!(
+        !gif_win.item_matches_clean_disk_file(0),
+        "GIF exported to another path must still NOT match the original disk file"
+    );
+    let _ = gif_win.update(Message::TrashCurrent);
+    assert!(
+        gif_path.exists(),
+        "original GIF must not be trashed while edited pixels are shown"
+    );
+
+    // 4. External file replacement MUST block Trash & file URL copy.
+    let replacement = write_png(&dir, "cove-unit-b-replacement.png", 4, 4, [0, 0, 255, 255]);
+    std::fs::rename(&replacement, &p2).unwrap();
+    assert!(
+        !win.item_matches_clean_disk_file(1),
+        "replaced file must fail clean-disk check"
+    );
+    let _ = win.update(Message::TrashCurrent);
+    assert!(p2.exists(), "replaced file must never be trashed");
+
+    // 5. Re-decode verified clean file -> Trash moves ONLY this exact file safely,
+    // and cleanup deletes ONLY the exact URL returned by NSFileManager.
+    {
+        load_item(&mut win, 1);
+        assert!(win.item_matches_clean_disk_file(1));
+        let _ = win.update(Message::TrashCurrent);
+        assert!(!p2.exists(), "verified clean photo must move to Trash");
+        assert_eq!(win.order.len(), 1);
+        assert_eq!(win.current, 0);
+        assert!(!win.has_multiple());
+        let exact_trashed = win
+            .last_trashed_path
+            .take()
+            .expect("macOS trashItemAtURL must return the exact trashed URL");
+        assert!(
+            exact_trashed.exists(),
+            "exact trashed file must exist in Trash"
+        );
+        std::fs::remove_file(&exact_trashed).unwrap();
+    }
+}
+
+/// A picture moved to Trash and put back at its old
+/// path is no longer this tab's, so opening it again opens it afresh
+/// instead of selecting the gone item.
+#[test]
+fn a_picture_put_back_from_trash_is_no_longer_claimed_by_its_old_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let gone = write_png(&dir, "Gone.png", 4, 3, [90, 50, 70, 255]);
+    let kept = write_png(&dir, "Kept.png", 4, 3, [90, 50, 70, 255]);
+    let (mut win, _) = ImageWindow::open(vec![(gone.clone(), PNG), (kept.clone(), PNG)]);
+    load_item(&mut win, 0);
+    assert_eq!(win.index_of(&gone), Some(0));
+    let _ = win.update(Message::TrashCurrent);
+    let trashed = win.last_trashed_path.take().expect("moved to Trash");
+    assert_eq!(win.notice.as_deref(), Some("Moved “Gone.png” to the Trash"));
+    std::fs::rename(&trashed, &gone).unwrap();
+
+    assert!(!win.opened_paths().any(|path| path == gone));
+    assert_eq!(win.index_of(&gone), None);
+    assert_eq!(win.current_path(), kept);
+    assert_eq!(win.paths().collect::<Vec<_>>(), [kept.as_path()]);
+    // Choosing the gone item directly is refused, not a crash.
+    let _ = win.update(Message::Select(0));
+    assert_eq!(win.current_path(), kept);
+    let shown = win.shown_image();
+    assert!(shown.is_none_or(|image| image.index == 0 && image.count == 1));
+
+    // The other route: a neighbour renamed to the gone picture's name.
+    std::fs::remove_file(&gone).unwrap();
+    std::fs::rename(&kept, &gone).unwrap();
+    assert!(!win.opened_paths().any(|path| path == gone));
+    assert_eq!(win.index_of(&gone), None);
+}
+
+#[test]
+fn photo_and_svg_split_view_laser_and_live_file_watch_reload_safety() {
+    use prev_store::settings::{LaserTrailDuration, SplitOrientation};
+    let dir = tempfile::tempdir().unwrap();
+
+    // 1. Raster PNG: Split View (Vertical + Horizontal + resize + independent zoom),
+    //    Laser Pointer (toggle, Trail/Dot, duration, Escape, zero edit dirtying),
+    //    and Live File-Watch Reload (clean reloads, dirty/dialog strictly blocked).
+    let png_path = write_png(&dir, "sample-photo.png", 32, 24, [180, 90, 60, 255]);
+    let mut win = open_loaded(vec![(png_path.clone(), PNG)]);
+    assert_eq!(win.items[0].size, Some((32, 24)));
+
+    // Split View Vertical -> Horizontal -> resize -> independent split zoom -> close
+    assert!(!win.split_view_active());
+    let _ = win.update(Message::ToggleSplitOrientation(SplitOrientation::Vertical));
+    assert!(win.split_view_active());
+    assert_eq!(win.split_orientation(), SplitOrientation::Vertical);
+    let _ = win.update(Message::SetSplitOrientation(SplitOrientation::Horizontal));
+    assert_eq!(win.split_orientation(), SplitOrientation::Horizontal);
+    win.split_bounds.set(iced::Rectangle::new(
+        iced::Point::ORIGIN,
+        iced::Size::new(800.0, 600.0),
+    ));
+    let _ = win.update(Message::SplitResized(Drag::Started));
+    let _ = win.update(Message::SplitResized(Drag::Moved(60.0)));
+    let _ = win.update(Message::SplitResized(Drag::Ended));
+    assert!((win.split_ratio - 0.6).abs() < 0.01);
+    let _ = win.update(Message::SplitCanvas(CanvasEvent::ZoomBy {
+        factor: 2.0,
+        anchor: (100.0, 100.0),
+    }));
+    assert!(matches!(win.split_pane.as_ref().unwrap().fit, Fit::Zoom(_)));
+    let _ = win.update(Message::ToggleSplitOrientation(
+        SplitOrientation::Horizontal,
+    ));
+    assert!(
+        !win.split_view_active(),
+        "choosing this layout again closes it"
+    );
+    let _ = win.update(Message::ToggleSplitView);
+    assert!(win.split_view_active());
+    let _ = win.update(Message::ToggleSplitView);
+    assert!(!win.split_view_active());
+
+    // Laser Pointer works cleanly without marking the photo edited
+    assert!(!win.laser_active());
+    let _ = win.shortcut(Action::LaserPointer);
+    assert!(win.laser_active());
+    let _ = win.update(Message::Laser(laser::Event::SetDuration(
+        LaserTrailDuration::Long,
+    )));
+    assert_eq!(win.laser.duration, LaserTrailDuration::Long);
+    assert!(!win.edited(), "Laser Pointer must never dirty a photo");
+    let _ = win.shortcut(Action::Escape);
+    assert!(!win.laser_active());
+
+    // Clean external replacement triggers live reload and updates dimensions cleanly
+    let replacement = write_png(&dir, "sample-photo-v2.png", 64, 40, [40, 120, 180, 255]);
+    std::fs::rename(&replacement, &png_path).unwrap();
+    assert!(win.can_live_reload_current());
+    let reload_task = win.update(Message::FileChangedOnDisk);
+    assert!(win.live_reload_in_flight);
+    drop(reload_task);
+    let previous_load = win.items[0].load;
+    let old_handle = Handle::from_rgba(1, 1, vec![0; 4]);
+    win.last_shown = Some((old_handle.clone(), (1, 1)));
+    win.items[0].fitted_failed = Some((previous_load, None));
+    win.items[0].fitted = Some(Fitted {
+        handle: old_handle,
+        allocation: None,
+        target_px: 1,
+        revision: None,
+    });
+    let reloaded = load(&png_path, PNG);
+    let _ = win.update(Message::LiveReloaded(
+        0,
+        win.live_reload_generation,
+        reloaded,
+    ));
+    assert!(!win.live_reload_in_flight);
+    assert_eq!(win.items[0].size, Some((64, 40)));
+    assert!(
+        win.last_shown.is_none()
+            && win.items[0].fitted.is_none()
+            && win.items[0].fitted_failed.is_none()
+    );
+    win.shown_mut(0).unwrap().preview_running = true;
+    win.shown_mut(0).unwrap().frames_pending.insert(3);
+    let _ = win.update(Message::PreviewRendered(0, previous_load, 0, None));
+    let _ = win.update(Message::FrameAllocated(0, previous_load, 3, None));
+    let old = Arc::new(Frame {
+        width: 1,
+        height: 1,
+        pixels: vec![0; 4],
+        delay: Duration::ZERO,
+    });
+    let _ = win.update(Message::FullRendered(
+        0,
+        previous_load,
+        0,
+        old.clone(),
+        frame_handle(&old),
+    ));
+    let _ = win.update(Message::FullAllocated(0, previous_load, 0, old, None));
+    assert!(win.shown().unwrap().preview_running);
+    assert!(win.shown().unwrap().frames_pending.contains(&3));
+    assert_eq!(win.shown().unwrap().image.width, 64);
+    assert!(win.shown().unwrap().edited.is_none());
+    let failed = win.update(Message::PreviewRendered(0, win.items[0].load, 0, None));
+    assert!(!win.shown().unwrap().preview_running);
+    if let Some(mut stream) = iced_runtime::task::into_stream(failed) {
+        use iced::futures::StreamExt;
+        assert!(iced::futures::executor::block_on(stream.next()).is_none());
+    }
+
+    // Dirty rotation or crop mode or Export dialog strictly blocks live reload
+    let _ = win.update(Message::Edit(Edit::RotateRight));
+    assert!(
+        !win.can_live_reload_current(),
+        "dirty pixel edit must strictly block live file-watch reload"
+    );
+
+    // 2. Vector SVG: Split View, Laser Pointer, Clean Live Reload, and Disk Mismatch Safety
+    let svg_path = dir.path().join("diagram.svg");
+    std::fs::write(
+        &svg_path,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="#c45334"/></svg>"##,
+    )
+    .unwrap();
+    let mut svg_win = open_loaded(vec![(svg_path.clone(), Source::Svg)]);
+    assert!(svg_win.is_svg());
+    assert!(svg_win.item_matches_clean_disk_file(0));
+    let _ = svg_win.update(Message::ToggleSplitOrientation(
+        SplitOrientation::Horizontal,
+    ));
+    assert!(svg_win.split_view_active());
+    assert_eq!(svg_win.split_orientation(), SplitOrientation::Horizontal);
+    let _ = svg_win.split_canvas_event(CanvasEvent::ViewChanged {
+        x: 0.,
+        y: 0.,
+        width: 400.,
+        height: 300.,
+    });
+    let before = svg_win.shown().unwrap().render_pending.unwrap();
+    let _ = svg_win.split_canvas_event(CanvasEvent::ZoomBy {
+        factor: 8.,
+        anchor: (100., 80.),
+    });
+    assert!(svg_win.shown().unwrap().render_pending.unwrap() > before);
+    let _ = svg_win.shortcut(Action::LaserPointer);
+    assert!(svg_win.laser_active());
+
+    // Replace SVG on disk -> live reload updates dimensions seamlessly
+    let svg_v2 = dir.path().join("diagram-v2.svg");
+    std::fs::write(
+        &svg_v2,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160"><circle cx="120" cy="80" r="60" fill="#2a5865"/></svg>"##,
+    )
+    .unwrap();
+    std::fs::rename(&svg_v2, &svg_path).unwrap();
+    assert!(!svg_win.item_matches_clean_disk_file(0));
+    assert!(svg_win.can_live_reload_current());
+    let _ = svg_win.update(Message::FileChangedOnDisk);
+    assert!(svg_win.live_reload_in_flight);
+    let svg_reloaded = load(&svg_path, Source::Svg);
+    let _ = svg_win.update(Message::LiveReloaded(
+        0,
+        svg_win.live_reload_generation,
+        svg_reloaded,
+    ));
+    assert_eq!(svg_win.items[0].size, Some((240, 160)));
+    assert!(svg_win.item_matches_clean_disk_file(0));
+
+    // 3. Opening the native Export picker must defer background live reload
+    //    so a disk replacement while Save is open cannot invalidate `item.load`
+    //    and silently drop the accepted ExportTargetFor response.
+    let load_before_export = svg_win.items[0].load;
+    let _ = svg_win.update(Message::Export);
+    assert!(svg_win.export_dialog_open());
+    let _ = svg_win.update(Message::ExportChoose);
+    assert_eq!(svg_win.export_picker_open, 1);
+    assert!(
+        !svg_win.can_live_reload_current(),
+        "open native Export save picker must defer live reload"
+    );
+    let svg_v3 = dir.path().join("diagram-v3.svg");
+    std::fs::write(
+        &svg_v3,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><rect width="300" height="200" fill="#222222"/></svg>"##,
+    )
+    .unwrap();
+    std::fs::rename(&svg_v3, &svg_path).unwrap();
+    let _ = svg_win.update(Message::FileChangedOnDisk);
+    assert!(
+        !svg_win.live_reload_in_flight,
+        "watch tick must not start live reload while native Export picker is open"
+    );
+    assert_eq!(svg_win.items[0].load, load_before_export);
+    let out_png = dir.path().join("exported-from-svg.png");
+    let export_task = svg_win.update(Message::ExportTargetFor(
+        0,
+        load_before_export,
+        Ok(Some((out_png, Vec::new()))),
+    ));
+    assert_eq!(svg_win.export_picker_open, 0);
+    assert_eq!(
+        svg_win.exports_running, 1,
+        "accepted Save from native picker must start the export task"
+    );
+    assert!(
+        !svg_win.can_live_reload_current(),
+        "in-flight export must keep deferring live reload until completion"
+    );
+    drop(export_task);
+    let _ = svg_win.update(Message::Exported(
+        0,
+        None,
+        Ok(dir.path().join("exported-from-svg.png")),
+    ));
+    assert_eq!(svg_win.exports_running, 0);
+    assert!(
+        svg_win.can_live_reload_current(),
+        "live reload must resume cleanly once Export finishes"
+    );
+}

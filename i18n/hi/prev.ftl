@@ -48,7 +48,6 @@ settings-default-app-no-bundle = prev को डिफ़ॉल्ट बना�
 settings-default-app-failed = prev को डिफ़ॉल्ट नहीं बनाया जा सका: { $error }
 settings-storage = स्टोरेज
 settings-version = prev { $version } ({ $build })
-settings-version-development = prev { $version } (डेवलपमेंट बिल्ड, { $build })
 
 ## Markup toolbar
 
@@ -117,7 +116,6 @@ markup-kind-stamp = स्टैम्प
 markup-kind-redaction = रिडैक्शन
 markup-kind-shape = आकृति
 # Tooltips on a note being edited.
-markup-note-delete = नोट हटाएँ
 markup-note-done = हो गया
 markup-note-placeholder = नोट लिखें
 markup-notes-empty = कोई हाइलाइट या नोट नहीं
@@ -246,7 +244,6 @@ pdf-settings = सेटिंग्स
 
 # Search field.
 pdf-search = खोजें
-pdf-search-not-found = नहीं मिला
 pdf-searching = खोजा जा रहा है…
 # The match shown, of all matches found.
 pdf-search-match = { $total } में से { $current }
@@ -323,9 +320,6 @@ pages-copied = { $count ->
 pages-copy-failed = पृष्ठ कॉपी नहीं किए जा सके: { $error }
 # Shown after an error prefix when reading files was interrupted.
 pages-reading-stopped = पढ़ना रुक गया
-# Shown after a file name when an image dropped among the pages could
-# not be read.
-pages-image-unreadable = ऐसी छवि नहीं है जिसे prev पढ़ सके
 pages-read-failed = फ़ाइल पढ़ी नहीं जा सकी: { $error }
 pages-at-least-one = किसी दस्तावेज़ में कम से कम एक पृष्ठ होना चाहिए।
 pages-crop-needs-area = पहले आयताकार चयन टूल से कोई क्षेत्र चुनें।
@@ -390,9 +384,6 @@ pages-export-stopped = एक्सपोर्ट करना रुक गय
 
 # Under the app name in a window with no file open.
 app-start-open = खोलें…
-app-changed-while-opening = खुलते समय यह फ़ाइल बदल गई, इसलिए हो सकता है यह वह फ़ाइल न हो जो इसके पूर्वावलोकन में दिखी थी।
-# A window title in a development build; $title is the usual title.
-app-title-dev = { $title } (डेवलपमेंट)
 # $kind is one of the app-kind- names below.
 app-viewer-missing = { $kind }: यह व्यूअर अभी बनाया नहीं गया है।
 app-cannot-open = prev इस प्रकार की फ़ाइल नहीं खोल सकता।
@@ -506,7 +497,6 @@ settings-input-language-note = यह तय करता है कि खा�
 settings-appearance-system = सिस्टम
 settings-appearance-light = लाइट
 settings-appearance-dark = डार्क
-settings-system-accent = सिस्टम के एक्सेंट रंग का उपयोग करें
 # $theme is the Omarchy theme's name.
 settings-omarchy-note = रंग “{ $theme }” के एक्सेंट से बनाए जाते हैं।
 settings-system-accent-note = रंग सिस्टम के एक्सेंट रंग से बनाए जाते हैं।
@@ -518,7 +508,7 @@ settings-animations = एनिमेशन
 settings-animations-note = खिसकते बार और पैनल, आराम से सरकते पेज, और धीरे से उभरते मेनू और डायलॉग।
 settings-animations-reduced = जब सिस्टम कम गति माँगता है, तब बंद रहता है।
 settings-recent-previews = हाल की फ़ाइलों के पूर्वावलोकन दिखाएँ
-settings-recent-previews-note = प्रारंभ विंडो में हर हाल की PDF या छवि का एक छोटा चित्र, जिसे एक अलग, सीमित सहायक बनाता है। बंद होने पर, पंक्तियाँ अपने प्रकार की टाइल दिखाती हैं और कोई हाल की फ़ाइल नहीं पढ़ी जाती।
+settings-recent-previews-note = प्रारंभ विंडो में हर हाल की PDF या छवि का एक छोटा चित्र। बंद होने पर, पंक्तियाँ अपने प्रकार की टाइल दिखाती हैं और कोई हाल की फ़ाइल नहीं पढ़ी जाती।
 settings-tone-light-only = Used in light mode.
 settings-corner-radius = कोने की त्रिज्या
 settings-corner-radius-note = डायलॉग और तैरते टूलबार के लिए।
@@ -622,29 +612,12 @@ image-save-as-is = जैसा है वैसा सहेजें
 image-dimensions = { $width } × { $height }
 image-frame-position = फ़्रेम { $total } में से { $current }
 image-position = { $total } में से { $current }
-image-edited = संपादित
 # Toolbar tooltips.
-image-sidebar = साइडबार
-image-zoom-out = ज़ूम आउट करें
-image-zoom-in = ज़ूम इन करें
-image-zoom = { $percent }%
 image-fit = विंडो में फ़िट करें
-image-actual-size = वास्तविक आकार
 image-undo = पूर्ववत करें
 image-redo = फिर से करें
-image-rotate-left = बाएँ घुमाएँ
-image-rotate-right = दाएँ घुमाएँ
-image-flip-horizontal = क्षैतिज रूप से पलटें
-image-flip-vertical = लंबवत रूप से पलटें
-image-select = आयताकार चयन
-image-crop = चयन के अनुसार क्रॉप करें
-image-adjust-size-tool = आकार समायोजित करें
-image-adjust-color-tool = रंग समायोजित करें
 # Tooltip and panel title.
 image-inspector = इंस्पेक्टर
-image-markup = मार्कअप
-image-export = एक्सपोर्ट करें
-image-settings = सेटिंग्स
 # Panel titles.
 image-adjust-color = रंग समायोजित करें
 image-adjust-size = आकार समायोजित करें
@@ -707,20 +680,11 @@ markdown-draw-failed = दस्तावेज़ रेंडर नहीं 
 # Under the export's size choices.
 markdown-export-size = पूरा दस्तावेज़, { $width } × { $height } पिक्सेल
 # Search results.
-markdown-not-found = नहीं मिला
 markdown-match = { $total } में से { $current }
 # Placeholder of the search field.
 markdown-search = खोजें
-# Toolbar tooltips.
-markdown-smaller-text = छोटा टेक्स्ट
-markdown-larger-text = बड़ा टेक्स्ट
-markdown-zoom = { $percent }%
-markdown-actual-size = वास्तविक आकार
-markdown-limit-width = टेक्स्ट की चौड़ाई सीमित करें
 # Tooltip and panel title.
 markdown-inspector = इंस्पेक्टर
-markdown-export = एक्सपोर्ट करें
-markdown-settings = सेटिंग्स
 # Inspector headings and labels.
 markdown-file = फ़ाइल
 markdown-document = दस्तावेज़
@@ -831,7 +795,6 @@ menu-show-all = सभी दिखाएँ
 menu-quit = prev बंद करें
 menu-file = फ़ाइल
 menu-open = खोलें…
-menu-open-recent = हालिया खोलें
 menu-clear-recent = मेन्यू साफ़ करें
 menu-close = विंडो बंद करें
 menu-export = एक्सपोर्ट करें…
@@ -879,17 +842,16 @@ menu-bring-all-to-front = सभी को सामने लाएँ
 
 ## Outside control
 
-settings-outside-control = बाहरी नियंत्रण
 # Settings tabs; Appearance and Storage use settings-appearance and
 # settings-storage.
 settings-tab-general = सामान्य
 settings-tab-agents = एजेंट
 settings-allow-outside-control = बाहरी नियंत्रण की अनुमति दें
-settings-allow-outside-control-note = Claude Code जैसे AI एजेंट prev --mcp के ज़रिए prev में आपकी फ़ाइलें पढ़ और बदल सकते हैं। हर नए एजेंट से पहले prev पूछता है।
-# $agents is a list of agent names, such as claude-code.
+settings-allow-outside-control-note = AI एजेंट prev --mcp के ज़रिए prev में आपकी फ़ाइलें पढ़ और बदल सकते हैं। हर नए एजेंट से पहले prev पूछता है।
+# $agents is a list of agent names.
 settings-allowed-agents = अनुमति प्राप्त: { $agents }
 settings-forget-agents = भूल जाएँ
-# $agent is the agent's name, such as Claude Code.
+# $agent is the agent's name.
 agent-prompt-title = { $agent } को prev नियंत्रित करने की अनुमति दें?
 agent-prompt-body = { $agent } आपकी खुली फ़ाइलें पढ़ने और बदलने के लिए prev के बाहरी नियंत्रण का उपयोग करना चाहता है। आप सेटिंग्स में बाहरी नियंत्रण बंद कर सकते हैं।
 agent-prompt-allow = अनुमति दें
@@ -903,8 +865,7 @@ settings-ask-signing = फ़ाइल पर हस्ताक्षर कर
 settings-ask-redacting = रिडैक्शन लागू करना
 settings-ask-exporting = फ़ाइल एक्सपोर्ट करना
 settings-ask-printing = फ़ाइल प्रिंट करना
-# The prompt before an agent's tool runs; $agent is the agent's name,
-# such as Claude Code.
+# The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = { $agent } को यह फ़ाइल पढ़ने दें?
 agent-ask-view = { $agent } को दृश्य बदलने दें?
 agent-ask-markup = { $agent } को इस फ़ाइल पर मार्कअप करने दें?
@@ -927,7 +888,7 @@ settings-assistant-remove = हटाएँ
 settings-assistant-add = मॉडल जोड़ें
 # The menu entry for a server that speaks OpenAI's API.
 settings-assistant-compatible = OpenAI के साथ संगत सर्वर
-# $example is a model name, such as claude-sonnet-5-5.
+# $example is a model name.
 settings-assistant-model = मॉडल, जैसे { $example }
 settings-assistant-key = API कुंजी
 # $example is an address, such as http://localhost:11434.
@@ -983,7 +944,7 @@ assistant-shortened = चैट इतनी लंबी थी कि { $model
 assistant-no-model = पहले सेटिंग्स में एक मॉडल जोड़ें।
 assistant-add-model = असिस्टेंट को एक मॉडल चाहिए: अपनी API कुंजी के साथ क्लाउड मॉडल, या स्थानीय मॉडल।
 assistant-open-settings = मॉडल जोड़ें
-# $model is the model's name, such as claude-sonnet-5.
+# $model is the model's name.
 assistant-switched = अब { $model } से बात हो रही है।
 assistant-add-another = मॉडल जोड़ें…
 # A heading in the model menu for models on this computer; $provider is
@@ -993,7 +954,7 @@ assistant-group-local = इस कंप्यूटर पर { $provider }
 # as 192.168.4.61.
 assistant-group-remote = { $host } पर { $provider }
 # Why the assistant's model did not answer. $model is the model's name,
-# such as qwen3.8; $provider is who serves it, such as Anthropic or Ollama.
+# such as local-model; $provider is who serves it, such as Anthropic or Ollama.
 assistant-problem-context = बातचीत अब उससे बड़ी हो गई है जितना { $model } एक बार में पढ़ सकता है। नई चैट शुरू करें, या ऐसा मॉडल चुनें जो ज़्यादा पढ़ सके।
 assistant-problem-key = { $provider } ने API कुंजी अस्वीकार कर दी। इसे सेटिंग्स में जाँचें।
 assistant-problem-rate = { $provider } धीमा चलने को कह रहा है। थोड़ी देर में फिर से कोशिश करें।
@@ -1034,13 +995,9 @@ app-start-menu-reveal = Show in Finder
 app-start-menu-remove = Remove from Recents
 app-start-no-match = No recent files match “{ $query }”
 app-start-clear-filter = Clear Search
-app-start-modified = Modified { $date }
 app-start-welcome = Welcome to Cove
 app-start-subtitle = Read and mark up PDFs, photos and Markdown.
-app-start-open-file = Open File…
 app-start-drop-here = Drop to open
 app-start-drop-kinds = PDFs, photos and Markdown
-app-start-key-open = Open
-app-start-key-settings = Settings
 app-start-cleared = No recent files
 app-start-yesterday = Yesterday

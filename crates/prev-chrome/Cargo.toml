@@ -1,0 +1,52 @@
+[package]
+name = "prev-chrome"
+publish = false
+links = "prev_chrome"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["all-locales"]
+all-locales = []
+# Headless tests in the app also use the private pasteboard and simulated input.
+test-support = ["prev-store/isolated-test-folders"]
+
+[build-dependencies]
+flate2 = "1"
+
+[dependencies]
+prev-frame-timing = { path = "../prev-frame-timing" }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+iced = { version = "0.14", features = ["advanced", "canvas", "image-without-codecs", "lazy", "markdown"] }
+scramble-ui.workspace = true
+i18n-embed = { version = "0.16", features = ["desktop-requester", "fluent-system"] }
+i18n-embed-fl = "0.10"
+flate2 = "1"
+image = { version = "0.25", default-features = false, features = ["bmp", "ico", "jpeg", "png", "tiff", "webp"] }
+raw-window-handle = "0.6"
+serde = { version = "1", features = ["derive"] }
+tempfile = "3"
+tiff = { version = "0.11", default-features = false, features = ["lzw"] }
+toml = "1"
+unicode-segmentation = "1"
+prev-image.workspace = true
+prev-pdf.workspace = true
+prev-store.workspace = true
+libc = "0.2"
+futures-timer = "3"
+winit = { version = "0.30", default-features = false }
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSActionCell", "NSAlert", "NSAppearance", "NSApplication", "NSAttributedString", "NSBitmapImageRep", "NSButton", "NSButtonCell", "NSCell", "NSColor", "NSColorSpace", "NSControl", "NSDocumentController", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSFont", "NSFontDescriptor", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSMenu", "NSMenuItem", "NSPasteboard", "NSPasteboardItem", "NSPrintInfo", "NSPrintOperation", "NSPrintPanel", "NSPrinter", "NSResponder", "NSRunningApplication", "NSSharingService", "NSStringDrawing", "NSTextAttachment", "NSToolbar", "NSView", "NSWindow", "NSWorkspace", "block2", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSAttributedString", "NSBundle", "NSData", "NSError", "NSFileCoordinator", "NSFileManager", "NSURL", "NSDictionary", "NSGeometry", "NSObjCRuntime", "NSRange", "NSString", "NSUserDefaults", "NSValue", "block2"] }
+rfd = { version = "0.15", default-features = false }
+
+[dev-dependencies]
+iced_runtime = "0.14"
+prev-store = { workspace = true, features = ["isolated-test-folders"] }

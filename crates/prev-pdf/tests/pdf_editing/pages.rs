@@ -1,80 +1,89 @@
-//! Page operations, redaction and export.
+//! Page operations, redaction, image-to-PDF conversion, layered exports and snapshots.
 
-use crate::common;
+use crate::common::{self, assemble_pdf, stream_object};
+use crate::harness::{
+    display_of, edit_doc, export_handle, markup_of, note, open_handle, page_edit, page_text,
+    render_pixel, save_handle,
+};
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use futures::executor::block_on;
-use prev_pdf::annotation::{Annotation, Kind, new_id};
-use prev_pdf::engine::{Engine, ExportOptions, Reduce};
-use prev_pdf::geometry::{Rect, Size};
+use prev_pdf::annotation::{Annotation, FieldKind, Kind, Rgb, new_id};
+use prev_pdf::engine::{Bitmap, Engine, ExportOptions, LinkTarget, Reduce};
+use prev_pdf::geometry::{PixelRect, Rect, Size};
 use prev_pdf::mupdf_engine::MupdfEngine;
 use prev_pdf::pages;
-use prev_pdf::worker::{
-    DocumentHandle, DocumentInfo, Edit, Opened, PageEdit, PageOutcome, Restructured, flatten,
-};
-
-fn engine() -> Arc<dyn Engine> {
-    Arc::new(MupdfEngine)
-}
-
-fn open(dir: &tempfile::TempDir, bytes: &[u8]) -> (DocumentHandle, DocumentInfo, PathBuf) {
-    let path = dir.path().join("fixture.pdf");
-    std::fs::write(&path, bytes).unwrap();
-    let (handle, opened) = DocumentHandle::open(engine(), path.clone());
-    match flatten(block_on(opened)).unwrap() {
-        Opened::Ready(info) => (handle, info, path),
-        Opened::NeedsPassword => panic!("fixture is not encrypted"),
-    }
-}
-
-fn save(handle: &DocumentHandle, path: &Path) {
-    let target = path.to_owned();
-    flatten(block_on(handle.save(Box::new(move |bytes| {
-        std::fs::write(&target, bytes).map_err(|error| error.to_string())
-    }))))
-    .unwrap();
-}
-
-fn edit(handle: &DocumentHandle, edit: PageEdit) -> Restructured {
-    flatten(block_on(handle.pages(edit))).unwrap()
-}
-
-/// The first line of text on each page, which names the fixture's pages.
-fn page_names(handle: &DocumentHandle, count: usize) -> Vec<String> {
-    (0..count)
-        .map(|page| {
-            let display = flatten(block_on(handle.display(page))).unwrap();
-            let text = display.text().unwrap();
-            text.lines
-                .first()
-                .map(|line| line.chars.iter().map(|char| char.character).collect())
-                .unwrap_or_default()
-        })
-        .collect()
-}
+use prev_pdf::worker::{DocumentHandle, Edit, PageEdit, PageOutcome, flatten};
 
 const HELLO: &str = "Hello world";
 const TWO: &str = "Page two text";
 const ROTATED: &str = "Rotated page";
 
+fn page_names(handle: &DocumentHandle, count: usize) -> Vec<String> {
+    (0..count)
+        .map(|page| {
+            display_of(handle, page)
+                .text()
+                .unwrap()
+                .lines
+                .first()
+                .map(|line| line.chars.iter().map(|c| c.character).collect())
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+fn decoded_streams(path: &Path) -> Vec<Vec<u8>> {
+    let document = mupdf::pdf::PdfDocument::open(path.to_str().unwrap()).unwrap();
+    (1..document.xref_len().unwrap() as i32)
+        .filter_map(|number| {
+            let object = document.new_indirect(number, 0).ok()?;
+            object
+                .is_stream()
+                .ok()?
+                .then(|| object.read_stream().ok())?
+        })
+        .collect()
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+fn mark(rect: Rect) -> Annotation {
+    Annotation::new(new_id(), Kind::Redact, rect)
+}
+
+fn solid_bitmap(width: u32, height: u32, rgba: [u8; 4]) -> Bitmap {
+    Bitmap {
+        width,
+        height,
+        pixels: rgba.repeat((width * height) as usize),
+    }
+}
+
 #[test]
-fn rotating_turns_pages_and_turns_back() {
+fn page_rotate_remove_reorder_insert_and_crop_round_trip() {
     let dir = tempfile::tempdir().unwrap();
-    let (handle, info, _) = open(&dir, &common::navigation_fixture());
+    let nav = common::navigation_fixture();
+
+    // Rotate and turn back.
+    let (handle, info, path) = open_handle(&dir, "nav.pdf", &nav);
     assert_eq!(info.page_sizes[0], Size::new(612.0, 792.0));
-    let turned = edit(
+    let turned = page_edit(
         &handle,
         PageEdit::Rotate {
             pages: vec![0, 2],
             quarter_turns: 1,
         },
     );
-    assert_eq!(turned.info.page_sizes[0], Size::new(792.0, 612.0));
-    // The third page was already turned once; now it is upside down.
-    assert_eq!(turned.info.page_sizes[2], Size::new(612.0, 792.0));
-    let back = edit(
+    assert_eq!(
+        (turned.info.page_sizes[0], turned.info.page_sizes[2]),
+        (Size::new(792.0, 612.0), Size::new(612.0, 792.0))
+    );
+    let back = page_edit(
         &handle,
         PageEdit::Rotate {
             pages: vec![0, 2],
@@ -82,15 +91,16 @@ fn rotating_turns_pages_and_turns_back() {
         },
     );
     assert_eq!(back.info.page_sizes, info.page_sizes);
-}
 
-#[test]
-fn removed_pages_come_back_even_after_a_save() {
-    let dir = tempfile::tempdir().unwrap();
-    let (handle, _, path) = open(&dir, &common::navigation_fixture());
-    let removed = edit(&handle, PageEdit::Remove(vec![2, 0]));
-    assert_eq!(removed.info.page_sizes.len(), 1);
-    assert_eq!(page_names(&handle, 1), [TWO]);
+    // Removing the last remaining pages fails.
+    assert!(flatten(block_on(handle.pages(PageEdit::Remove(vec![0, 1, 2])))).is_err());
+
+    // Remove pages, save, restore, and verify links survive on disk.
+    let removed = page_edit(&handle, PageEdit::Remove(vec![2, 0]));
+    assert_eq!(
+        (removed.info.page_sizes.len(), page_names(&handle, 1)),
+        (1, vec![TWO.to_owned()])
+    );
     let PageOutcome::Removed(tokens) = removed.outcome else {
         panic!("no removal tokens");
     };
@@ -98,60 +108,57 @@ fn removed_pages_come_back_even_after_a_save() {
         tokens.iter().map(|(page, _)| *page).collect::<Vec<_>>(),
         [0, 2]
     );
-    save(&handle, &path);
+    save_handle(&handle, &path);
     assert_eq!(MupdfEngine.open(&path).unwrap().page_count().unwrap(), 1);
-    let restored = edit(&handle, PageEdit::Restore(tokens));
-    assert_eq!(restored.info.page_sizes.len(), 3);
-    assert_eq!(page_names(&handle, 3), [HELLO, TWO, ROTATED]);
-    save(&handle, &path);
+    let restored = page_edit(&handle, PageEdit::Restore(tokens));
+    assert_eq!(
+        (restored.info.page_sizes.len(), page_names(&handle, 3)),
+        (3, vec![HELLO.into(), TWO.into(), ROTATED.into()])
+    );
+    save_handle(&handle, &path);
     let reopened = MupdfEngine.open(&path).unwrap();
-    assert_eq!(reopened.page_count().unwrap(), 3);
-    // Links on the restored first page still work.
-    assert_eq!(reopened.links(0).unwrap().len(), 2);
-}
+    assert_eq!(
+        (
+            reopened.page_count().unwrap(),
+            reopened.links(0).unwrap().len()
+        ),
+        (3, 2)
+    );
 
-#[test]
-fn the_last_page_cannot_be_removed() {
-    let dir = tempfile::tempdir().unwrap();
-    let (handle, _, _) = open(&dir, &common::navigation_fixture());
-    assert!(flatten(block_on(handle.pages(PageEdit::Remove(vec![0, 1, 2])))).is_err());
-}
-
-#[test]
-fn reordering_and_undoing_it() {
-    let dir = tempfile::tempdir().unwrap();
-    let (handle, _, path) = open(&dir, &common::navigation_fixture());
+    // Reorder preserves positional labels and reverses cleanly.
+    let (handle, _, path) = open_handle(&dir, "reorder.pdf", &nav);
     let order = pages::moved_order(3, &[0], 3);
-    let reordered = edit(&handle, PageEdit::Reorder(order.clone()));
-    // Labels stay with positions.
+    let reordered = page_edit(&handle, PageEdit::Reorder(order.clone()));
     assert_eq!(
         reordered.info.page_labels,
         [Some("i".into()), Some("ii".into()), Some("1".into())]
     );
     assert_eq!(page_names(&handle, 3), [TWO, ROTATED, HELLO]);
-    save(&handle, &path);
-    let reopened = MupdfEngine.open(&path).unwrap();
-    assert_eq!(reopened.page_size(2).unwrap(), Size::new(612.0, 792.0));
-    edit(&handle, PageEdit::Reorder(pages::inverse(&order)));
+    save_handle(&handle, &path);
+    assert_eq!(
+        MupdfEngine.open(&path).unwrap().page_size(2).unwrap(),
+        Size::new(612.0, 792.0)
+    );
+    page_edit(&handle, PageEdit::Reorder(pages::inverse(&order)));
     assert_eq!(page_names(&handle, 3), [HELLO, TWO, ROTATED]);
-}
 
-#[test]
-fn inserting_blank_pages_and_other_documents() {
-    let dir = tempfile::tempdir().unwrap();
-    let (handle, _, path) = open(&dir, &common::navigation_fixture());
-    let blank = edit(
+    // Insert blank page and another document, then undo insertion.
+    let blank = page_edit(
         &handle,
         PageEdit::InsertBlank {
             at: 1,
             size: Size::new(300.0, 400.0),
         },
     );
-    assert_eq!(blank.outcome, PageOutcome::Inserted { at: 1, count: 1 });
-    assert_eq!(blank.info.page_sizes[1], Size::new(300.0, 400.0));
-    // A document without labels does not get any.
-    let (plain, _, _) = open(&tempfile::tempdir().unwrap(), &common::form_fixture());
-    let first = edit(
+    assert_eq!(
+        (blank.outcome, blank.info.page_sizes[1]),
+        (
+            PageOutcome::Inserted { at: 1, count: 1 },
+            Size::new(300.0, 400.0)
+        )
+    );
+    let (plain, _, _) = open_handle(&dir, "plain.pdf", &common::form_fixture());
+    let first = page_edit(
         &plain,
         PageEdit::InsertBlank {
             at: 0,
@@ -159,15 +166,14 @@ fn inserting_blank_pages_and_other_documents() {
         },
     );
     assert_eq!(first.info.page_labels, [None, None]);
-    let order = pages::moved_order(2, &[1], 0);
-    let moved = edit(&plain, PageEdit::Reorder(order));
+    let moved = page_edit(&plain, PageEdit::Reorder(pages::moved_order(2, &[1], 0)));
     assert_eq!(moved.info.page_labels, [None, None]);
-    let other = Arc::new(common::navigation_fixture());
-    let inserted = edit(
+
+    let inserted = page_edit(
         &handle,
         PageEdit::Insert {
             at: 4,
-            bytes: other,
+            bytes: Arc::new(nav.clone()),
         },
     );
     assert_eq!(inserted.outcome, PageOutcome::Inserted { at: 4, count: 3 });
@@ -175,80 +181,96 @@ fn inserting_blank_pages_and_other_documents() {
         page_names(&handle, 7),
         [HELLO, "", TWO, ROTATED, HELLO, TWO, ROTATED]
     );
-    // Undoing an insert is removing what it added.
-    let removed = edit(&handle, PageEdit::Remove((4..7).collect()));
-    assert_eq!(removed.info.page_sizes.len(), 4);
-    save(&handle, &path);
+    assert_eq!(
+        page_edit(&handle, PageEdit::Remove((4..7).collect()))
+            .info
+            .page_sizes
+            .len(),
+        4
+    );
+    save_handle(&handle, &path);
     assert_eq!(MupdfEngine.open(&path).unwrap().page_count().unwrap(), 4);
+
+    // Crop, undo crop after save, and crop a rotated page.
+    let (handle, _, path) = open_handle(&dir, "crop.pdf", &nav);
+    let cropped = page_edit(
+        &handle,
+        PageEdit::Crop {
+            pages: vec![0],
+            rect: Rect::new(50.0, 60.0, 350.0, 260.0),
+        },
+    );
+    let size = cropped.info.page_sizes[0];
+    assert!((size.width - 300.0).abs() < 0.5 && (size.height - 200.0).abs() < 0.5);
+    let first_line = &display_of(&handle, 0).text().unwrap().lines[0];
+    assert!(
+        (first_line.bounds.x0 - 22.0).abs() < 2.0,
+        "{:?}",
+        first_line.bounds
+    );
+    let PageOutcome::Cropped(before) = cropped.outcome else {
+        panic!("no crop to undo");
+    };
+    save_handle(&handle, &path);
+    assert_eq!(
+        page_edit(&handle, PageEdit::SetCrop(before))
+            .info
+            .page_sizes[0],
+        Size::new(612.0, 792.0)
+    );
+    let rotated = page_edit(
+        &handle,
+        PageEdit::Crop {
+            pages: vec![2],
+            rect: Rect::new(0.0, 0.0, 400.0, 100.0),
+        },
+    );
+    let size = rotated.info.page_sizes[2];
+    assert!((size.width - 400.0).abs() < 0.5 && (size.height - 100.0).abs() < 0.5);
 }
 
 #[test]
-fn extracted_pages_make_a_new_document() {
+fn extracted_and_copied_pages_keep_links_annotations_and_form_fields() {
     let dir = tempfile::tempdir().unwrap();
-    let (handle, _, _) = open(&dir, &common::navigation_fixture());
-    let bytes = flatten(block_on(handle.extract(vec![2, 0]))).unwrap();
-    let (extracted, _, _) = open(&tempfile::tempdir().unwrap(), &bytes);
+    let (nav_handle, _, _) = open_handle(&dir, "nav.pdf", &common::navigation_fixture());
+    let extracted_bytes = flatten(block_on(nav_handle.extract(vec![2, 0]))).unwrap();
+    let (extracted, _, extracted_path) = open_handle(&dir, "extracted.pdf", &extracted_bytes);
     assert_eq!(page_names(&extracted, 2), [ROTATED, HELLO]);
-    // The rotation and links come along.
-    let reopened = {
-        let path = dir.path().join("extracted.pdf");
-        std::fs::write(&path, &bytes).unwrap();
-        MupdfEngine.open(&path).unwrap()
-    };
+    let reopened = MupdfEngine.open(&extracted_path).unwrap();
     assert_eq!(reopened.page_size(0).unwrap(), Size::new(792.0, 612.0));
-    // The web link comes along; the one to a page left behind does not.
     let links = reopened.links(1).unwrap();
     assert_eq!(links.len(), 1);
-    assert!(matches!(
-        links[0].target,
-        prev_pdf::engine::LinkTarget::Uri(_)
-    ));
-}
+    assert!(matches!(links[0].target, LinkTarget::Uri(_)));
 
-#[test]
-fn copied_pages_keep_annotations_and_form_fields() {
-    use prev_pdf::annotation::FieldKind;
-    let dir = tempfile::tempdir().unwrap();
-    let (handle, _, _) = open(&dir, &common::form_fixture());
+    let (handle, _, _) = open_handle(&dir, "form.pdf", &common::form_fixture());
     let square = Annotation::new(
         new_id(),
         Kind::Square,
         Rect::new(300.0, 300.0, 400.0, 400.0),
     );
-    flatten(block_on(handle.edit(0, Edit::Add(square.clone(), None)))).unwrap();
+    edit_doc(&handle, 0, Edit::Add(square.clone(), None));
     let bytes = flatten(block_on(handle.extract(vec![0]))).unwrap();
-    let (copy, _, _) = open(&tempfile::tempdir().unwrap(), &bytes);
-    let markup = flatten(block_on(copy.markup(0))).unwrap();
-    assert!(
-        markup
-            .annotations
-            .iter()
-            .any(|annotation| annotation.id == square.id)
-    );
-    let mut names: Vec<&str> = markup
-        .fields
-        .iter()
-        .map(|field| field.name.as_str())
-        .collect();
+    let (copy, _, _) = open_handle(&dir, "copy.pdf", &bytes);
+    let markup = markup_of(&copy, 0);
+    assert!(markup.annotations.iter().any(|a| a.id == square.id));
+    let mut names: Vec<&str> = markup.fields.iter().map(|f| f.name.as_str()).collect();
     names.sort_unstable();
     assert_eq!(names, ["agree", "color", "name", "size", "size"]);
-    // The radio buttons are still one group: turning one on turns the
-    // other off.
     let radios: Vec<_> = markup
         .fields
         .iter()
-        .filter(|field| field.kind == FieldKind::Radio)
+        .filter(|f| f.kind == FieldKind::Radio)
         .cloned()
         .collect();
-    let on = |field: &prev_pdf::annotation::Field| field.on_value.clone().unwrap();
-    flatten(block_on(copy.edit(
+    let on = |f: &prev_pdf::annotation::Field| f.on_value.clone().unwrap();
+    edit_doc(
+        &copy,
         0,
         Edit::SetField {
             id: radios[0].id,
             value: on(&radios[0]),
         },
-    )))
-    .unwrap();
+    );
     let edited = flatten(block_on(copy.edit(
         0,
         Edit::SetField {
@@ -263,72 +285,35 @@ fn copied_pages_keep_annotations_and_form_fields() {
         .markup
         .fields
         .iter()
-        .filter(|field| field.kind == FieldKind::Radio)
-        .map(|field| field.is_on())
+        .filter(|f| f.kind == FieldKind::Radio)
+        .map(|f| f.is_on())
         .collect();
     assert_eq!(states, [false, true]);
-    // Pasting the page into its own document works too.
-    let inserted = edit(
+    let inserted = page_edit(
         &handle,
         PageEdit::Insert {
             at: 1,
             bytes: Arc::new(bytes),
         },
     );
-    assert_eq!(inserted.info.page_sizes.len(), 2);
-    let pasted = flatten(block_on(handle.markup(1))).unwrap();
-    assert_eq!(pasted.fields.len(), 5);
+    assert_eq!(
+        (
+            inserted.info.page_sizes.len(),
+            markup_of(&handle, 1).fields.len()
+        ),
+        (2, 5)
+    );
 }
 
-#[test]
-fn cropping_and_uncropping() {
-    let dir = tempfile::tempdir().unwrap();
-    let (handle, _, path) = open(&dir, &common::navigation_fixture());
-    let cropped = edit(
-        &handle,
-        PageEdit::Crop {
-            pages: vec![0],
-            rect: Rect::new(50.0, 60.0, 350.0, 260.0),
-        },
-    );
-    let size = cropped.info.page_sizes[0];
-    assert!((size.width - 300.0).abs() < 0.5 && (size.height - 200.0).abs() < 0.5);
-    // The text at the top of the page is still in view, moved with the crop.
-    let text = flatten(block_on(handle.display(0)))
-        .unwrap()
-        .text()
-        .unwrap();
-    let first = &text.lines[0];
-    assert!((first.bounds.x0 - 22.0).abs() < 2.0, "{:?}", first.bounds);
-    let PageOutcome::Cropped(before) = cropped.outcome else {
-        panic!("no crop to undo");
-    };
-    save(&handle, &path);
-    let undone = edit(&handle, PageEdit::SetCrop(before));
-    assert_eq!(undone.info.page_sizes[0], Size::new(612.0, 792.0));
-
-    // A rotated page crops to what is on screen.
-    let rotated = edit(
-        &handle,
-        PageEdit::Crop {
-            pages: vec![2],
-            rect: Rect::new(0.0, 0.0, 400.0, 100.0),
-        },
-    );
-    let size = rotated.info.page_sizes[2];
-    assert!((size.width - 400.0).abs() < 0.5 && (size.height - 100.0).abs() < 0.5);
-}
-
-/// A page with text to keep, text, an image and a drawing to redact.
 fn redaction_fixture() -> Vec<u8> {
     let red: Vec<u8> = [255u8, 0, 0].repeat(16 * 16);
-    common::assemble_pdf(&[
+    assemble_pdf(&[
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
 /Resources << /Font << /F1 5 0 R >> /XObject << /Im1 6 0 R >> >> >>"
             .to_vec(),
-        common::stream_object(
+        stream_object(
             "",
             b"BT /F1 18 Tf 72 700 Td (Visible text) Tj ET\n\
 BT /F1 18 Tf 72 600 Td (SECRET-1234) Tj ET\n\
@@ -336,7 +321,7 @@ q 200 0 0 100 72 400 cm /Im1 Do Q\n\
 0 0 1 rg 300 200 50 50 re f\n",
         ),
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
-        common::stream_object(
+        stream_object(
             "/Type /XObject /Subtype /Image /Width 16 /Height 16 \
 /ColorSpace /DeviceRGB /BitsPerComponent 8",
             &red,
@@ -344,102 +329,216 @@ q 200 0 0 100 72 400 cm /Im1 Do Q\n\
     ])
 }
 
-/// Every stream in the file, decoded.
-fn decoded_streams(path: &Path) -> Vec<Vec<u8>> {
-    let document = mupdf::pdf::PdfDocument::open(path.to_str().unwrap()).unwrap();
-    let count = document.xref_len().unwrap();
-    (1..count as i32)
-        .filter_map(|number| {
-            let object = document.new_indirect(number, 0).ok()?;
-            object
-                .is_stream()
-                .ok()?
-                .then(|| object.read_stream().ok())?
-        })
-        .collect()
-}
-
-fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack
-        .windows(needle.len())
-        .any(|window| window == needle)
-}
-
-fn mark(rect: Rect) -> Annotation {
-    Annotation::new(new_id(), Kind::Redact, rect)
-}
-
 #[test]
-fn redaction_removes_text_images_and_drawings_for_good() {
+fn redaction_removes_content_partial_images_and_custom_fills() {
+    use mupdf::pdf::{
+        PdfDocument, PdfRedactImageMethod, PdfRedactLineArtMethod, PdfRedactOptions,
+        PdfRedactTextMethod, PdfWriteOptions,
+    };
+    use mupdf::{Colorspace, Matrix, TextExtractOptions};
+
+    // 1. Applying redactions permanently strips text, images, and drawings while keeping visible text.
     let dir = tempfile::tempdir().unwrap();
-    let (handle, _, path) = open(&dir, &redaction_fixture());
-    // Page space has its origin at the top-left.
+    let (handle, _, path) = open_handle(&dir, "redact.pdf", &redaction_fixture());
     for rect in [
         Rect::new(60.0, 170.0, 250.0, 200.0),
         Rect::new(60.0, 280.0, 290.0, 400.0),
         Rect::new(290.0, 530.0, 360.0, 600.0),
     ] {
-        flatten(block_on(handle.edit(0, Edit::Add(mark(rect), None)))).unwrap();
+        edit_doc(&handle, 0, Edit::Add(mark(rect), None));
     }
-    let markup = flatten(block_on(handle.markup(0))).unwrap();
     assert_eq!(
-        markup
+        markup_of(&handle, 0)
             .annotations
             .iter()
-            .filter(|annotation| annotation.kind == Kind::Redact)
+            .filter(|a| a.kind == Kind::Redact)
             .count(),
         3
     );
-    // Marks alone hide nothing yet, and survive a save (written whole,
-    // its streams compressed, since wish 181).
-    save(&handle, &path);
+    save_handle(&handle, &path);
     assert!(
         decoded_streams(&path)
             .iter()
-            .any(|stream| contains(stream, b"SECRET-1234"))
+            .any(|s| contains(s, b"SECRET-1234"))
     );
 
-    let applied = edit(&handle, PageEdit::ApplyRedactions);
-    assert_eq!(applied.outcome, PageOutcome::Redacted(3));
-    save(&handle, &path);
-
+    assert_eq!(
+        page_edit(&handle, PageEdit::ApplyRedactions).outcome,
+        PageOutcome::Redacted(3)
+    );
+    save_handle(&handle, &path);
     let bytes = std::fs::read(&path).unwrap();
-    assert!(!contains(&bytes, b"SECRET"), "the file still has the text");
-    assert!(
-        !contains(&bytes, b"%%EOF\n%"),
-        "the file was appended to, not rewritten"
-    );
+    assert!(!contains(&bytes, b"SECRET") && !contains(&bytes, b"%%EOF\n%"));
     let streams = decoded_streams(&path);
     let red_run: Vec<u8> = [255u8, 0, 0].repeat(8);
     for stream in &streams {
-        assert!(!contains(stream, b"SECRET"), "a stream still has the text");
-        assert!(!contains(stream, &red_run), "the image's pixels survived");
-        assert!(!contains(stream, b"0 0 1 rg"), "the drawing survived");
+        assert!(!contains(stream, b"SECRET"));
+        assert!(!contains(stream, &red_run));
+        assert!(!contains(stream, b"0 0 1 rg"));
     }
-    assert!(
-        streams
-            .iter()
-            .any(|stream| contains(stream, b"Visible text")),
-        "text outside the marks was removed"
-    );
-    // The marks are gone; black boxes are drawn in their place.
+    assert!(streams.iter().any(|s| contains(s, b"Visible text")));
     let reopened = MupdfEngine.open(&path).unwrap();
     assert!(reopened.annotations(0).unwrap().is_empty());
-    let display = reopened.display(0).unwrap();
-    let text: String = display
-        .text()
+    assert_eq!(page_text(&*reopened.display(0).unwrap()), "Visible text");
+
+    // 2. Partial image redaction clears only covered pixels.
+    let red: Vec<u8> = [0xff, 0x00, 0x00].repeat(16);
+    let partial_pdf = assemble_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+          /Resources << /XObject << /Im1 5 0 R >> >> >>"
+            .to_vec(),
+        stream_object("", b"q 100 0 0 100 300 250 cm /Im1 Do Q\n"),
+        stream_object(
+            "/Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceRGB /BitsPerComponent 8",
+            &red,
+        ),
+    ]);
+    let doc = PdfDocument::from_bytes(&partial_pdf).unwrap();
+    {
+        let mut page = doc.load_pdf_page(0).unwrap();
+        page.add_redact_annotation(mupdf::Rect::new(290.0, 430.0, 352.0, 550.0))
+            .unwrap();
+        page.apply_redactions_with_options(PdfRedactOptions {
+            image_method: PdfRedactImageMethod::Pixels,
+            ..PdfRedactOptions::mupdf_default()
+        })
+        .unwrap();
+    }
+    let mut opts = PdfWriteOptions::default();
+    opts.set_garbage_level(4).set_decompress(true);
+    let mut out = Vec::new();
+    doc.write_to_with_options(&mut out, opts).unwrap();
+    let reopened = PdfDocument::from_bytes(&out).unwrap();
+    assert_eq!(
+        reopened.load_pdf_page(0).unwrap().images().unwrap().len(),
+        1
+    );
+    let pix = reopened
+        .load_page(0)
         .unwrap()
-        .lines
-        .iter()
-        .flat_map(|line| line.chars.iter().map(|char| char.character))
-        .collect();
-    assert_eq!(text, "Visible text");
+        .to_pixmap(&Matrix::IDENTITY, &Colorspace::device_rgb(), false, true)
+        .unwrap();
+    let is_red = |x: usize, y: usize| {
+        let i = y * pix.stride() as usize + x * pix.n() as usize;
+        let s = pix.samples();
+        s[i] > 200 && s[i + 1] < 60 && s[i + 2] < 60
+    };
+    assert!(!is_red(312, 490) && is_red(390, 490));
+
+    // 3. Redaction overlay streams (/IC, /RO) render chosen fills and Cove marks round-trip fills.
+    let fill_fixture = |fill: Option<f32>| {
+        let overlay = fill.map_or(String::new(), |c| format!("/IC [{c} {c} {c}] /RO 7 0 R"));
+        let mut objects = vec![
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> /Annots [6 0 R] >>".to_vec(),
+            stream_object("", b"0 1 0 rg 0 0 200 200 re f BT /F1 12 Tf 50 100 Td (SECRET) Tj 0 50 Td (Public) Tj ET"),
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+            format!("<< /Type /Annot /Subtype /Redact /Rect [45 97 110 115] {overlay} >>").into_bytes(),
+        ];
+        if let Some(c) = fill {
+            objects.push(stream_object(
+                "/Type /XObject /Subtype /Form /BBox [45 97 110 115] /Matrix [1 0 0 1 0 0]",
+                format!("q {c:.7} {c:.7} {c:.7} rg 45 97 65 18 re f Q").as_bytes(),
+            ));
+        }
+        assemble_pdf(&objects)
+    };
+    let sample_rgb = |pdf_bytes: &[u8]| -> (String, [u8; 3]) {
+        let saved = PdfDocument::from_bytes(pdf_bytes).unwrap();
+        let page = saved.load_page(0).unwrap();
+        let text = page.text(TextExtractOptions::default()).unwrap();
+        let pixels = page
+            .to_pixmap(&Matrix::IDENTITY, &Colorspace::device_rgb(), false, true)
+            .unwrap();
+        let offset = 90 * pixels.stride() as usize + 70 * pixels.n() as usize;
+        (
+            text,
+            pixels.samples()[offset..offset + 3].try_into().unwrap(),
+        )
+    };
+    for (fill, expected) in [(None, 0), (Some(43.0 / 255.0), 43), (Some(1.0), 255)] {
+        let doc = PdfDocument::from_bytes(&fill_fixture(fill)).unwrap();
+        {
+            let mut page = doc.load_pdf_page(0).unwrap();
+            assert!(
+                page.text(TextExtractOptions::default())
+                    .unwrap()
+                    .contains("SECRET")
+            );
+            page.redact_with_options(PdfRedactOptions {
+                black_boxes: true,
+                image_method: PdfRedactImageMethod::Pixels,
+                line_art: PdfRedactLineArtMethod::RemoveIfCovered,
+                text: PdfRedactTextMethod::Remove,
+            })
+            .unwrap();
+        }
+        let mut bytes = Vec::new();
+        let mut options = PdfWriteOptions::default();
+        options.set_garbage_level(4).set_decompress(true);
+        doc.write_to_with_options(&mut bytes, options).unwrap();
+        assert!(!contains(&bytes, b"SECRET"));
+        if fill.is_none() {
+            assert!(contains(
+                &bytes,
+                b" 0 g\n45 97 m\n110 97 l\n110 115 l\n45 115 l\nf\n"
+            ));
+        }
+        let (text, rgb) = sample_rgb(&bytes);
+        assert_eq!(text.trim(), "Public");
+        assert!(rgb.iter().all(|v| v.abs_diff(expected) <= 2), "{rgb:?}");
+    }
+
+    let base_doc = PdfDocument::from_bytes(&fill_fixture(None)).unwrap();
+    base_doc
+        .find_page(0)
+        .unwrap()
+        .dict_delete("Annots")
+        .unwrap();
+    let mut original = Vec::new();
+    base_doc
+        .write_to_with_options(&mut original, PdfWriteOptions::default())
+        .unwrap();
+    for (fill, expected) in [
+        (None, 0),
+        (Some(Rgb::from_rgb8(43, 43, 43)), 43),
+        (Some(Rgb::WHITE), 255),
+    ] {
+        let mut doc = MupdfEngine.open_bytes(&original).unwrap();
+        let mut m = Annotation::new("cove-mark", Kind::Redact, Rect::new(45., 85., 110., 103.));
+        m.style.fill = fill;
+        doc.add_annotation(0, &m, None).unwrap();
+        let saved_mark = doc.save().unwrap();
+        let pdf = PdfDocument::from_bytes(&saved_mark).unwrap();
+        let redaction = pdf
+            .load_pdf_page(0)
+            .unwrap()
+            .annotations()
+            .next()
+            .unwrap()
+            .object();
+        assert_eq!(
+            (
+                redaction.get_dict("IC").unwrap().is_some(),
+                redaction.get_dict("RO").unwrap().is_some()
+            ),
+            (fill.is_some(), fill.is_some())
+        );
+        let mut reopened = MupdfEngine.open_bytes(&saved_mark).unwrap();
+        assert_eq!(reopened.annotations(0).unwrap()[0].style.fill, fill);
+        assert_eq!(reopened.apply_redactions().unwrap(), 1);
+        let (text, rgb) = sample_rgb(&reopened.save().unwrap());
+        assert_eq!((text.trim(), rgb), ("Public", [expected; 3]));
+    }
 }
 
 #[test]
-fn exports_encrypt_and_reduce() {
+fn exports_encrypt_reduce_flatten_and_lift() {
     let dir = tempfile::tempdir().unwrap();
-    // A large gradient image on a four inch page.
+    // 1. Reduce downsamples large images cleanly while preserving the open file, and encryption locks copy.
     let size = 1000usize;
     let mut pixels = Vec::with_capacity(size * size * 3);
     for y in 0..size {
@@ -447,14 +546,14 @@ fn exports_encrypt_and_reduce() {
             pixels.extend_from_slice(&[(x * 255 / size) as u8, (y * 255 / size) as u8, 128]);
         }
     }
-    let bytes = common::assemble_pdf(&[
+    let img_pdf = assemble_pdf(&[
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 288 288] /Contents 4 0 R \
 /Resources << /XObject << /Im1 5 0 R >> >> >>"
             .to_vec(),
-        common::stream_object("", b"q 288 0 0 288 0 0 cm /Im1 Do Q\n"),
-        common::stream_object(
+        stream_object("", b"q 288 0 0 288 0 0 cm /Im1 Do Q\n"),
+        stream_object(
             &format!(
                 "/Type /XObject /Subtype /Image /Width {size} /Height {size} \
 /ColorSpace /DeviceRGB /BitsPerComponent 8"
@@ -462,219 +561,130 @@ fn exports_encrypt_and_reduce() {
             &pixels,
         ),
     ]);
-    let (handle, _, path) = open(&dir, &bytes);
-    let export = |options: ExportOptions, name: &str| {
-        let target = dir.path().join(name);
-        let destination = target.clone();
-        flatten(block_on(handle.export(
-            options,
-            Box::new(move |bytes| std::fs::write(&destination, bytes).map_err(|e| e.to_string())),
-        )))
-        .unwrap();
-        target
-    };
-
-    let plain = export(ExportOptions::default(), "plain.pdf");
-    let reduced = export(
+    let (handle, _, path) = open_handle(&dir, "img.pdf", &img_pdf);
+    let plain = dir.path().join("plain.pdf");
+    let reduced = dir.path().join("reduced.pdf");
+    let locked = dir.path().join("locked.pdf");
+    export_handle(&handle, ExportOptions::default(), &plain);
+    export_handle(
+        &handle,
         ExportOptions {
             reduce: Some(Reduce::DEFAULT),
-            ..ExportOptions::default()
+            ..Default::default()
         },
-        "reduced.pdf",
+        &reduced,
     );
-    let plain_size = std::fs::metadata(&plain).unwrap().len();
-    let reduced_size = std::fs::metadata(&reduced).unwrap().len();
     assert!(
-        reduced_size * 4 < plain_size,
-        "reduced {reduced_size} bytes, plain {plain_size}"
+        std::fs::metadata(&reduced).unwrap().len() * 4 < std::fs::metadata(&plain).unwrap().len()
     );
-    let document = mupdf::pdf::PdfDocument::open(reduced.to_str().unwrap()).unwrap();
-    let page = document.load_pdf_page(0).unwrap();
-    let image = &page.images().unwrap()[0];
-    // Four inches at 150 dpi.
-    assert_eq!((image.width, image.height), (600, 600));
-    // The open document keeps its images.
-    let original = mupdf::pdf::PdfDocument::open(path.to_str().unwrap()).unwrap();
+    let reduced_img = &mupdf::pdf::PdfDocument::open(reduced.to_str().unwrap())
+        .unwrap()
+        .load_pdf_page(0)
+        .unwrap()
+        .images()
+        .unwrap()[0];
+    assert_eq!((reduced_img.width, reduced_img.height), (600, 600));
     assert_eq!(
-        original.load_pdf_page(0).unwrap().images().unwrap()[0].width,
+        mupdf::pdf::PdfDocument::open(path.to_str().unwrap())
+            .unwrap()
+            .load_pdf_page(0)
+            .unwrap()
+            .images()
+            .unwrap()[0]
+            .width,
         1000
     );
-    let pixel = |path: &Path| {
-        let display = MupdfEngine.open(path).unwrap().display(0).unwrap();
-        let bitmap = display
-            .render(
-                1.0,
-                prev_pdf::geometry::PixelRect {
-                    x: 0,
-                    y: 0,
-                    width: 288,
-                    height: 288,
-                },
-            )
-            .unwrap();
-        let at = (144 * 288 + 216) * 4;
-        bitmap.pixels[at..at + 3].to_vec()
-    };
-    let (before, after) = (pixel(&plain), pixel(&reduced));
-    for (a, b) in before.iter().zip(&after) {
-        assert!(a.abs_diff(*b) < 12, "{before:?} became {after:?}");
-    }
+    let sample_px =
+        |p: &Path| render_pixel(&*MupdfEngine.open(p).unwrap().display(0).unwrap(), 216, 144);
+    let (before, after) = (sample_px(&plain), sample_px(&reduced));
+    assert!(
+        before[..3]
+            .iter()
+            .zip(&after[..3])
+            .all(|(a, b)| a.abs_diff(*b) < 12)
+    );
 
-    let locked = export(
+    export_handle(
+        &handle,
         ExportOptions {
             password: Some("open sesame".into()),
-            ..ExportOptions::default()
+            ..Default::default()
         },
-        "locked.pdf",
+        &locked,
     );
-    let mut document = MupdfEngine.open(&locked).unwrap();
-    assert!(!document.authenticate(""));
-    assert!(document.needs_password());
-    assert!(!document.authenticate("wrong"));
-    assert!(document.authenticate("open sesame"));
-    assert_eq!(document.page_count().unwrap(), 1);
+    let mut enc = MupdfEngine.open(&locked).unwrap();
+    assert!(!enc.authenticate("") && enc.needs_password() && !enc.authenticate("wrong"));
+    assert!(enc.authenticate("open sesame") && enc.page_count().unwrap() == 1);
     assert!(!contains(&std::fs::read(&locked).unwrap(), b"Im1 Do"));
-}
 
-#[test]
-fn flattened_exports_draw_annotations_into_the_page() {
-    let dir = tempfile::tempdir().unwrap();
-    let (handle, _, _) = open(&dir, &common::form_fixture());
-    let mut square = Annotation::new(
-        new_id(),
-        Kind::Square,
-        Rect::new(300.0, 300.0, 400.0, 400.0),
+    // 2. Flattened export draws annotations & form values into the page and hides unapplied redactions.
+    let (handle, _, _) = open_handle(&dir, "form.pdf", &common::form_fixture());
+    let mut square = Annotation::new(new_id(), Kind::Square, Rect::new(300., 300., 400., 400.));
+    square.style.fill = Some(Rgb::new(0.0, 0.0, 1.0));
+    edit_doc(&handle, 0, Edit::Add(square.clone(), None));
+    edit_doc(
+        &handle,
+        0,
+        Edit::Add(mark(Rect::new(72., 80., 300., 100.)), None),
     );
-    square.style.fill = Some(prev_pdf::annotation::Rgb::new(0.0, 0.0, 1.0));
-    flatten_add(&handle, square);
-    flatten_add(&handle, mark(Rect::new(72.0, 80.0, 300.0, 100.0)));
-    let markup = flatten_markup(&handle);
-    let name = markup
+    let name_id = markup_of(&handle, 0)
         .fields
         .iter()
-        .find(|field| field.name == "name")
+        .find(|f| f.name == "name")
         .unwrap()
         .id;
-    flatten_block(handle.edit(
+    edit_doc(
+        &handle,
         0,
         Edit::SetField {
-            id: name,
+            id: name_id,
             value: "Ada".into(),
         },
-    ));
-    let target = dir.path().join("flat.pdf");
-    let destination = target.clone();
-    flatten(block_on(handle.export(
+    );
+    let flat_path = dir.path().join("flat.pdf");
+    export_handle(
+        &handle,
         ExportOptions {
             flatten: true,
-            ..ExportOptions::default()
+            ..Default::default()
         },
-        Box::new(move |bytes| std::fs::write(&destination, bytes).map_err(|e| e.to_string())),
-    )))
-    .unwrap();
-    let flat = MupdfEngine.open(&target).unwrap();
-    assert!(
-        flat.annotations(0).unwrap().is_empty(),
-        "annotations remain"
+        &flat_path,
     );
-    assert!(flat.fields(0).unwrap().is_empty(), "form fields remain");
-    // The square is part of the page now, and so is the field's value.
+    let flat = MupdfEngine.open(&flat_path).unwrap();
+    assert!(flat.annotations(0).unwrap().is_empty() && flat.fields(0).unwrap().is_empty());
     let display = flat.display(0).unwrap();
-    let bitmap = display
-        .render(
-            1.0,
-            prev_pdf::geometry::PixelRect {
-                x: 0,
-                y: 0,
-                width: 612,
-                height: 792,
-            },
-        )
-        .unwrap();
-    let at = (350 * 612 + 350) * 4;
-    assert_eq!(&bitmap.pixels[at..at + 3], &[0, 0, 255]);
-    let text: String = display
-        .text()
-        .unwrap()
-        .lines
-        .iter()
-        .flat_map(|line| line.chars.iter().map(|char| char.character))
-        .collect();
-    assert!(text.contains("Ada"), "{text}");
-    // The unapplied redaction mark is not drawn: the text under it shows.
-    assert!(text.contains("Annotate this line"), "{text}");
-}
-
-fn flatten_add(handle: &DocumentHandle, annotation: Annotation) {
-    flatten_block(handle.edit(0, Edit::Add(annotation, None)));
-}
-
-fn flatten_markup(handle: &DocumentHandle) -> prev_pdf::worker::PageMarkup {
-    flatten(block_on(handle.markup(0))).unwrap()
-}
-
-fn flatten_block<T>(
-    receiver: futures::channel::oneshot::Receiver<prev_pdf::engine::Result<T>>,
-) -> T {
-    flatten(block_on(receiver)).unwrap()
-}
-
-#[test]
-fn lifting_an_annotation_splits_the_page() {
-    let dir = tempfile::tempdir().unwrap();
-    let (handle, _, _) = open(&dir, &common::navigation_fixture());
-    let mut square = Annotation::new(
-        new_id(),
-        Kind::Square,
-        Rect::new(300.0, 300.0, 400.0, 400.0),
+    assert_eq!(&render_pixel(&*display, 350, 350)[..3], &[0, 0, 255]);
+    let text = page_text(&*display);
+    assert!(
+        text.contains("Ada") && text.contains("Annotate this line"),
+        "{text}"
     );
-    square.style.fill = Some(prev_pdf::annotation::Rgb::new(0.0, 0.0, 1.0));
-    flatten(block_on(handle.edit(0, Edit::Add(square.clone(), None)))).unwrap();
+
+    // 3. Lifting an annotation splits it from the page without mutating the document.
+    let (handle, _, _) = open_handle(&dir, "lift.pdf", &common::navigation_fixture());
+    edit_doc(&handle, 0, Edit::Add(square.clone(), None));
     let lifted = flatten(block_on(handle.lift(0, square.id.clone()))).unwrap();
-    let pixel = |display: &std::sync::Arc<dyn prev_pdf::engine::PageDisplay>, x: i32, y: i32| {
-        let bitmap = display
-            .render(
-                1.0,
-                prev_pdf::geometry::PixelRect {
-                    x,
-                    y,
-                    width: 1,
-                    height: 1,
-                },
-            )
-            .unwrap();
-        [
-            bitmap.pixels[0],
-            bitmap.pixels[1],
-            bitmap.pixels[2],
-            bitmap.pixels[3],
-        ]
-    };
-    // Without it, the page shows through where the square was; the text
-    // at the top is still there.
-    assert_eq!(pixel(&lifted.without, 350, 350), [255, 255, 255, 255]);
-    let text = lifted.without.text().unwrap();
-    assert!(!text.lines.is_empty());
-    // Alone, the square is opaque blue on a transparent page.
-    assert_eq!(pixel(&lifted.alone, 350, 350), [0, 0, 255, 255]);
-    assert_eq!(pixel(&lifted.alone, 100, 100)[3], 0);
-    assert!(
-        lifted.alone.text().unwrap().lines.is_empty(),
-        "no page content"
+    assert_eq!(
+        render_pixel(&*lifted.without, 350, 350),
+        [255, 255, 255, 255]
     );
-    // The document itself is unchanged.
-    let markup = flatten(block_on(handle.markup(0))).unwrap();
+    assert!(!lifted.without.text().unwrap().lines.is_empty());
+    assert_eq!(render_pixel(&*lifted.alone, 350, 350), [0, 0, 255, 255]);
+    assert_eq!(render_pixel(&*lifted.alone, 100, 100)[3], 0);
+    assert!(lifted.alone.text().unwrap().lines.is_empty());
     assert!(
-        markup
+        markup_of(&handle, 0)
             .annotations
             .iter()
-            .any(|annotation| annotation.id == square.id)
+            .any(|a| a.id == square.id)
     );
 }
 
 #[test]
-fn images_become_pages_that_take_markup() {
-    // A 4 x 2 image, left half red and right half green, on a 40 x 20 page.
+fn images_pictures_and_selected_pages_build_valid_pdfs() {
+    let dir = tempfile::tempdir().unwrap();
+
+    // 1. Direct image document takes markup cleanly on its annotation layer.
     let mut pixels = Vec::new();
     for _ in 0..2 {
         for x in 0..4 {
@@ -685,173 +695,84 @@ fn images_become_pages_that_take_markup() {
             });
         }
     }
-    let image = prev_pdf::engine::Bitmap {
-        width: 4,
-        height: 2,
-        pixels,
-    };
-    let bytes = prev_pdf::image_document(&image, Size::new(40.0, 20.0)).unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let (handle, info, _) = open(&dir, &bytes);
+    let bytes = prev_pdf::image_document(
+        &Bitmap {
+            width: 4,
+            height: 2,
+            pixels,
+        },
+        Size::new(40.0, 20.0),
+    )
+    .unwrap();
+    let (handle, info, _) = open_handle(&dir, "img_markup.pdf", &bytes);
     assert_eq!(info.page_sizes, vec![Size::new(40.0, 20.0)]);
-    let pixel = |display: &Arc<dyn prev_pdf::engine::PageDisplay>, x: i32, y: i32| {
-        let bitmap = display
-            .render(
-                1.0,
-                prev_pdf::geometry::PixelRect {
-                    x,
-                    y,
-                    width: 1,
-                    height: 1,
-                },
-            )
-            .unwrap();
-        [
-            bitmap.pixels[0],
-            bitmap.pixels[1],
-            bitmap.pixels[2],
-            bitmap.pixels[3],
-        ]
-    };
-    let page = flatten(block_on(handle.display(0))).unwrap();
-    assert_eq!(pixel(&page, 5, 10), [255, 0, 0, 255]);
-    assert_eq!(pixel(&page, 35, 10), [0, 255, 0, 255]);
-    // The markup layer holds the annotations and nothing of the image.
-    let mut square = Annotation::new(new_id(), Kind::Square, Rect::new(2.0, 2.0, 12.0, 18.0));
-    square.style.fill = Some(prev_pdf::annotation::Rgb::new(0.0, 0.0, 1.0));
-    flatten(block_on(handle.edit(0, Edit::Add(square, None)))).unwrap();
+    let page = display_of(&handle, 0);
+    assert_eq!(render_pixel(&*page, 5, 10), [255, 0, 0, 255]);
+    assert_eq!(render_pixel(&*page, 35, 10), [0, 255, 0, 255]);
+    let mut square = Annotation::new(new_id(), Kind::Square, Rect::new(2., 2., 12., 18.));
+    square.style.fill = Some(Rgb::new(0.0, 0.0, 1.0));
+    edit_doc(&handle, 0, Edit::Add(square, None));
     let layer = flatten(block_on(handle.annotation_layer(0))).unwrap();
-    assert_eq!(pixel(&layer, 7, 10), [0, 0, 255, 255]);
-    assert_eq!(pixel(&layer, 35, 10)[3], 0);
-}
+    assert_eq!(render_pixel(&*layer, 7, 10), [0, 0, 255, 255]);
+    assert_eq!(render_pixel(&*layer, 35, 10)[3], 0);
 
-#[test]
-fn image_pages_fit_the_image_in_the_middle() {
-    // A red 2 x 1 image on a 40 x 40 page: 40 x 20, with white above and
-    // below.
-    let image = prev_pdf::engine::Bitmap {
-        width: 2,
-        height: 1,
-        pixels: [255, 0, 0, 255].repeat(2),
-    };
-    let bytes = prev_pdf::image_page_document(&image, Size::new(40.0, 40.0)).unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let (handle, info, _) = open(&dir, &bytes);
-    assert_eq!(info.page_sizes, vec![Size::new(40.0, 40.0)]);
-    let page = flatten(block_on(handle.display(0))).unwrap();
-    let pixel = |x: i32, y: i32| {
-        let bitmap = page
-            .render(
-                1.0,
-                prev_pdf::geometry::PixelRect {
-                    x,
-                    y,
-                    width: 1,
-                    height: 1,
-                },
-            )
+    // 2. Image page fits centered with white bands above and below.
+    let fit_bytes =
+        prev_pdf::image_page_document(&solid_bitmap(2, 1, [255, 0, 0, 255]), Size::new(40.0, 40.0))
             .unwrap();
-        bitmap.pixels[..3].to_vec()
-    };
-    assert_eq!(pixel(20, 5), [255, 255, 255]);
-    assert_eq!(pixel(20, 20), [255, 0, 0]);
-    assert_eq!(pixel(20, 35), [255, 255, 255]);
-}
+    let (handle, info, _) = open_handle(&dir, "img_fit.pdf", &fit_bytes);
+    assert_eq!(info.page_sizes, vec![Size::new(40.0, 40.0)]);
+    let page = display_of(&handle, 0);
+    for (y, expected) in [
+        (5, [255, 255, 255]),
+        (20, [255, 0, 0]),
+        (35, [255, 255, 255]),
+    ] {
+        assert_eq!(render_pixel(&*page, 20, y)[..3], expected);
+    }
 
-#[test]
-fn picture_documents_get_a_page_per_picture() {
-    // A red picture filling a 40 x 20 page, then a blue one in the top
-    // half of a 30 x 30 page, the page's bottom edge 15 points below it.
-    let picture = |color: [u8; 4]| prev_pdf::engine::Bitmap {
-        width: 2,
-        height: 2,
-        pixels: color.repeat(4),
-    };
-    let mut document = prev_pdf::PictureDocument::new();
-    document
-        .add(
-            &picture([255, 0, 0, 255]),
-            Size::new(40.0, 20.0),
-            Rect::new(0.0, 0.0, 40.0, 20.0),
-        )
-        .unwrap();
-    document
-        .add(
-            &picture([0, 0, 255, 255]),
-            Size::new(30.0, 30.0),
-            Rect::new(0.0, 15.0, 30.0, 30.0),
-        )
-        .unwrap();
-    let bytes = document.finish().unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let (handle, info, _) = open(&dir, &bytes);
+    // 3. PictureDocument builds multi-page PDFs and select_pages repeats collated copies.
+    let mut doc = prev_pdf::PictureDocument::new();
+    doc.add(
+        &solid_bitmap(2, 2, [255, 0, 0, 255]),
+        Size::new(40.0, 20.0),
+        Rect::new(0.0, 0.0, 40.0, 20.0),
+    )
+    .unwrap();
+    doc.add(
+        &solid_bitmap(2, 2, [0, 0, 255, 255]),
+        Size::new(30.0, 30.0),
+        Rect::new(0.0, 15.0, 30.0, 30.0),
+    )
+    .unwrap();
+    let multi = doc.finish().unwrap();
+    let (handle, info, _) = open_handle(&dir, "pics.pdf", &multi);
     assert_eq!(
         info.page_sizes,
         vec![Size::new(40.0, 20.0), Size::new(30.0, 30.0)]
     );
-    let pixel = |page: usize, x: i32, y: i32| {
-        let display = flatten(block_on(handle.display(page))).unwrap();
-        let bitmap = display
-            .render(
-                1.0,
-                prev_pdf::geometry::PixelRect {
-                    x,
-                    y,
-                    width: 1,
-                    height: 1,
-                },
-            )
-            .unwrap();
-        bitmap.pixels[..3].to_vec()
-    };
-    assert_eq!(pixel(0, 20, 10), [255, 0, 0]);
-    assert_eq!(pixel(1, 15, 5), [0, 0, 255]);
-    assert_eq!(pixel(1, 15, 25), [255, 255, 255]);
-}
-
-#[test]
-fn chosen_pages_repeat_for_copies() {
-    // Page 2 of a red, a blue page, then page 1: twice over, as two
-    // collated copies.
-    let picture = |color: [u8; 4]| prev_pdf::engine::Bitmap {
-        width: 1,
-        height: 1,
-        pixels: color.to_vec(),
-    };
-    let mut document = prev_pdf::PictureDocument::new();
-    for color in [[255, 0, 0, 255], [0, 0, 255, 255]] {
-        document
-            .add(
-                &picture(color),
-                Size::new(20.0, 20.0),
-                Rect::new(0.0, 0.0, 20.0, 20.0),
-            )
-            .unwrap();
+    for (page, x, y, expected) in [
+        (0, 20, 10, [255, 0, 0]),
+        (1, 15, 5, [0, 0, 255]),
+        (1, 15, 25, [255, 255, 255]),
+    ] {
+        assert_eq!(
+            render_pixel(&*display_of(&handle, page), x, y)[..3],
+            expected
+        );
     }
-    let bytes = prev_pdf::select_pages(&document.finish().unwrap(), &[1, 0, 1, 0]).unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let (handle, info, _) = open(&dir, &bytes);
+
+    let copies = prev_pdf::select_pages(&multi, &[1, 0, 1, 0]).unwrap();
+    let (handle, info, _) = open_handle(&dir, "copies.pdf", &copies);
     assert_eq!(info.page_sizes.len(), 4);
-    let red = |page: usize| {
-        let display = flatten(block_on(handle.display(page))).unwrap();
-        let rect = prev_pdf::geometry::PixelRect {
-            x: 10,
-            y: 10,
-            width: 1,
-            height: 1,
-        };
-        display.render(1.0, rect).unwrap().pixels[0] == 255
-    };
-    assert_eq!(
-        (0..4).map(red).collect::<Vec<_>>(),
-        [false, true, false, true]
-    );
+    let reds: Vec<bool> = (0..4)
+        .map(|p| render_pixel(&*display_of(&handle, p), 10, 5)[0] == 255)
+        .collect();
+    assert_eq!(reds, [false, true, false, true]);
 }
 
-/// A two-page worksheet with an answer layer hidden on page 1, and on
-/// page 2 a secret, a bookmark to it and a form field holding an answer.
 fn layered_worksheet() -> Vec<u8> {
-    common::assemble_pdf(&[
+    assemble_pdf(&[
         b"<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [7 0 R] /D << /BaseState /ON \
 /OFF [7 0 R] >> >> /Outlines 9 0 R /AcroForm << /Fields [11 0 R] >> >>"
             .to_vec(),
@@ -862,11 +783,11 @@ fn layered_worksheet() -> Vec<u8> {
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 240 200] /Resources << /Font << /F1 8 0 R \
 >> >> /Contents 6 0 R /Annots [11 0 R] >>"
             .to_vec(),
-        common::stream_object(
+        stream_object(
             "",
             b"BT /F1 16 Tf 12 160 Td (Page one) Tj ET\n/OC /Key BDC 1 0 0 rg 20 20 90 60 re f EMC",
         ),
-        common::stream_object("", b"BT /F1 16 Tf 12 160 Td (SECRET PAGE TWO) Tj ET"),
+        stream_object("", b"BT /F1 16 Tf 12 160 Td (SECRET PAGE TWO) Tj ET"),
         b"<< /Type /OCG /Name (Answer key) >>".to_vec(),
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
         b"<< /Type /Outlines /First 10 0 R /Last 10 0 R /Count 1 >>".to_vec(),
@@ -877,15 +798,15 @@ fn layered_worksheet() -> Vec<u8> {
     ])
 }
 
-/// Red pixels on `page` of the PDF `bytes`, drawn 240 by 200.
 fn red_on(bytes: &[u8], page: usize) -> usize {
-    let document = MupdfEngine.open_bytes(bytes).unwrap();
-    document
+    MupdfEngine
+        .open_bytes(bytes)
+        .unwrap()
         .display(page)
         .unwrap()
         .render(
             1.0,
-            prev_pdf::geometry::PixelRect {
+            PixelRect {
                 x: 0,
                 y: 0,
                 width: 240,
@@ -897,11 +818,10 @@ fn red_on(bytes: &[u8], page: usize) -> usize {
         .as_chunks::<4>()
         .0
         .iter()
-        .filter(|pixel| pixel[0] > 200 && pixel[1] < 64)
+        .filter(|px| px[0] > 200 && px[1] < 64)
         .count()
 }
 
-/// Every object in the PDF `bytes`, streams read out, as text.
 fn every_object(bytes: &[u8]) -> String {
     let document = mupdf::pdf::PdfDocument::from_bytes(bytes).unwrap();
     let mut all = String::new();
@@ -927,106 +847,83 @@ fn every_object(bytes: &[u8]) -> String {
     all
 }
 
-/// Pages picked from a document with layers, in any order and as often
-/// as asked (a printout's pages and copies, an export of some pages),
-/// keep a hidden layer hidden, and carry nothing of the pages left out,
-/// even what a bookmark or form field there pointed to.
 #[test]
-fn picked_pages_of_a_layered_document_keep_layers_and_leave_the_rest_out() {
+fn layered_selection_and_print_copy_keep_hidden_layers_and_drop_omitted_pages() {
     let original = layered_worksheet();
     assert_eq!(red_on(&original, 0), 0);
-    for pages in [&[0][..], &[0, 0], &[1, 0, 0]] {
-        let picked = prev_pdf::select_pages(&original, pages).unwrap();
-        let document = MupdfEngine.open_bytes(&picked).unwrap();
-        assert_eq!(document.page_count().unwrap(), pages.len());
-        for (at, &from) in pages.iter().enumerate() {
+    for selected in [&[0][..], &[0, 0], &[1, 0, 0]] {
+        let picked = prev_pdf::select_pages(&original, selected).unwrap();
+        let doc = MupdfEngine.open_bytes(&picked).unwrap();
+        assert_eq!(doc.page_count().unwrap(), selected.len());
+        for (at, &from) in selected.iter().enumerate() {
             if from == 0 {
-                assert_eq!(red_on(&picked, at), 0, "the answer showed for {pages:?}");
-                let display = document.display(at).unwrap();
-                assert!(!display.search("Page one").unwrap().is_empty());
+                assert_eq!(red_on(&picked, at), 0);
+                assert!(
+                    !doc.display(at)
+                        .unwrap()
+                        .search("Page one")
+                        .unwrap()
+                        .is_empty()
+                );
             }
         }
-        let inside = every_object(&picked);
-        if !pages.contains(&1) {
-            assert!(!inside.contains("SECRET PAGE TWO"), "{pages:?}: {inside}");
-            assert!(!inside.contains("ANSWER TWO"), "{pages:?}: {inside}");
+        if !selected.contains(&1) {
+            let inside = every_object(&picked);
+            assert!(!inside.contains("SECRET PAGE TWO") && !inside.contains("ANSWER TWO"));
         }
     }
-}
 
-/// What is printed after a page is taken out in the window: only the
-/// pages left, the hidden layer still hidden, and nothing of the page
-/// taken out, not even its form field's answer or its bookmark.
-#[test]
-fn a_print_copy_leaves_out_a_page_taken_out() {
     let dir = tempfile::tempdir().unwrap();
-    let (handle, _, _) = open(&dir, &layered_worksheet());
-    flatten(block_on(handle.pages(PageEdit::Remove(vec![1])))).unwrap();
+    let (handle, _, _) = open_handle(&dir, "layered.pdf", &original);
+    page_edit(&handle, PageEdit::Remove(vec![1]));
     let printed = flatten(block_on(handle.print_copy())).unwrap();
-    let document = MupdfEngine.open_bytes(&printed).unwrap();
-    assert_eq!(document.page_count().unwrap(), 1);
-    assert_eq!(red_on(&printed, 0), 0, "the answer showed");
+    assert_eq!(
+        (
+            MupdfEngine
+                .open_bytes(&printed)
+                .unwrap()
+                .page_count()
+                .unwrap(),
+            red_on(&printed, 0)
+        ),
+        (1, 0)
+    );
     let inside = every_object(&printed);
-    assert!(!inside.contains("SECRET PAGE TWO"), "{inside}");
-    assert!(!inside.contains("ANSWER TWO"), "{inside}");
+    assert!(!inside.contains("SECRET PAGE TWO") && !inside.contains("ANSWER TWO"));
 }
 
-/// A grade, then a whole export before the autosave, then a save: the
-/// copy and the original both hold the grade (review of 103a162, finding
-/// 1; the reviewer's test as written).
 #[test]
-fn exporting_before_autosave_preserves_the_edit_in_the_original() {
+fn export_before_autosave_signed_saves_and_rollback_safety() {
     let dir = tempfile::tempdir().unwrap();
-    let (handle, _, path) = open(&dir, &common::navigation_fixture());
-    let mut note = Annotation::new(new_id(), Kind::Note, Rect::new(10.0, 10.0, 35.0, 35.0));
-    note.contents = "Grade B".into();
-    flatten(block_on(handle.edit(0, Edit::Add(note, None)))).unwrap();
+
+    // 1. Export before autosave preserves the grade in both the exported copy and saved original.
+    let (handle, _, path) = open_handle(&dir, "grade.pdf", &common::navigation_fixture());
+    edit_doc(&handle, 0, Edit::Add(note("Grade B", 10.0), None));
     let copy = dir.path().join("exported.pdf");
-    let target = copy.clone();
-    flatten(block_on(handle.export(
-        ExportOptions::default(),
-        Box::new(move |bytes| std::fs::write(target, bytes).map_err(|e| e.to_string())),
-    )))
-    .unwrap();
+    export_handle(&handle, ExportOptions::default(), &copy);
+    save_handle(&handle, &path);
     for file in [&copy, &path] {
-        if file == &path {
-            let target = path.clone();
-            let before = std::fs::read(&path).unwrap();
-            flatten(block_on(handle.save(Box::new(move |bytes| {
-                eprintln!(
-                    "Original-file writer called, input length {}, output length {}, identical {}",
-                    before.len(),
-                    bytes.len(),
-                    before == bytes
-                );
-                std::fs::write(target, bytes).map_err(|e| e.to_string())
-            }))))
-            .unwrap();
-        }
         let doc = MupdfEngine.open(file).unwrap();
         assert!(
             doc.annotations(0)
                 .unwrap()
                 .iter()
-                .any(|note| note.contents == "Grade B"),
+                .any(|n| n.contents == "Grade B"),
             "missing grade in {file:?}"
         );
     }
-}
 
-#[test]
-fn normal_save_preserves_the_signed_pdf_bytes() {
-    let dir = tempfile::tempdir().unwrap();
+    // 2. Normal save preserves signed PDF prefix bytes (and passes pdfsig if installed).
     let signed = include_bytes!("../common/signed.pdf");
-    let (handle, _, path) = open(&dir, signed);
-    edit(
+    let (handle, _, path) = open_handle(&dir, "signed.pdf", signed);
+    page_edit(
         &handle,
         PageEdit::Rotate {
             pages: vec![0],
             quarter_turns: 1,
         },
     );
-    save(&handle, &path);
+    save_handle(&handle, &path);
     assert!(std::fs::read(&path).unwrap().starts_with(signed));
     assert_eq!(
         MupdfEngine.open(&path).unwrap().page_sizes().unwrap()[0],
@@ -1043,12 +940,9 @@ fn normal_save_preserves_the_signed_pdf_bytes() {
             "{report}"
         );
     }
-}
 
-#[test]
-fn a_bad_second_page_cannot_leave_the_first_rotated_or_cropped() {
-    let dir = tempfile::tempdir().unwrap();
-    let (handle, info, _) = open(&dir, &common::navigation_fixture());
+    // 3. Invalid multi-page edits and failed restores roll back cleanly without breaking retry.
+    let (handle, info, _) = open_handle(&dir, "rollback.pdf", &common::navigation_fixture());
     for change in [
         PageEdit::Rotate {
             pages: vec![0, 99],
@@ -1061,7 +955,7 @@ fn a_bad_second_page_cannot_leave_the_first_rotated_or_cropped() {
         PageEdit::Reorder(vec![0, 0, 2]),
     ] {
         assert!(flatten(block_on(handle.pages(change))).is_err());
-        let state = edit(
+        let state = page_edit(
             &handle,
             PageEdit::Rotate {
                 pages: vec![],
@@ -1071,21 +965,90 @@ fn a_bad_second_page_cannot_leave_the_first_rotated_or_cropped() {
         assert_eq!(state.info.page_sizes, info.page_sizes);
         assert_eq!(page_names(&handle, 3), [HELLO, TWO, ROTATED]);
     }
-}
-
-#[test]
-fn a_failed_restore_does_not_leave_a_partial_insert_or_break_retry() {
-    let dir = tempfile::tempdir().unwrap();
-    let (handle, _, _) = open(&dir, &common::navigation_fixture());
-    let removed = edit(&handle, PageEdit::Remove(vec![0, 2]));
-    let PageOutcome::Removed(tokens) = removed.outcome else {
+    let PageOutcome::Removed(tokens) = page_edit(&handle, PageEdit::Remove(vec![0, 2])).outcome
+    else {
         panic!("no removed pages");
     };
     let mut bad = tokens.clone();
     bad[1].0 = 99;
     assert!(flatten(block_on(handle.pages(PageEdit::Restore(bad)))).is_err());
     assert_eq!(page_names(&handle, 1), [TWO]);
-    let restored = edit(&handle, PageEdit::Restore(tokens));
-    assert_eq!(restored.info.page_sizes.len(), 3);
-    assert_eq!(page_names(&handle, 3), [HELLO, TWO, ROTATED]);
+    assert_eq!(
+        (
+            page_edit(&handle, PageEdit::Restore(tokens))
+                .info
+                .page_sizes
+                .len(),
+            page_names(&handle, 3)
+        ),
+        (3, vec![HELLO.into(), TWO.into(), ROTATED.into()])
+    );
+}
+
+#[test]
+fn opening_snapshot_protects_signed_original_and_rejects_short_reads() {
+    let signed = include_bytes!("../common/signed.pdf");
+    let area = PixelRect {
+        x: 0,
+        y: 0,
+        width: 200,
+        height: 300,
+    };
+    let expected = MupdfEngine
+        .open_bytes(signed)
+        .unwrap()
+        .display(0)
+        .unwrap()
+        .render(1.0, area)
+        .unwrap()
+        .pixels;
+    for change in ["replace", "shorten", "delete", "overwrite"] {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, _, path) = open_handle(&dir, "signed.pdf", signed);
+        let incoming = dir.path().join("other.pdf");
+        std::fs::write(&incoming, common::navigation_fixture()).unwrap();
+        match change {
+            "replace" => std::fs::rename(&incoming, &path).unwrap(),
+            "shorten" => std::fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_len(4096)
+                .unwrap(),
+            "delete" => std::fs::remove_file(&path).unwrap(),
+            _ => std::fs::write(&path, common::navigation_fixture()).unwrap(),
+        }
+        let outside = std::fs::read(&path).ok();
+        assert!(!block_on(handle.disk_matches_opened()).unwrap());
+        assert_eq!(
+            display_of(&handle, 0).render(1.0, area).unwrap().pixels,
+            expected,
+            "{change}"
+        );
+        page_edit(
+            &handle,
+            PageEdit::Rotate {
+                pages: vec![0],
+                quarter_turns: 1,
+            },
+        );
+        let recovered = dir.path().join("recovered.pdf");
+        save_handle(&handle, &recovered);
+        drop(handle);
+        assert!(
+            std::fs::read(&recovered).unwrap().starts_with(signed),
+            "{change}"
+        );
+        assert_eq!(
+            MupdfEngine.open(&recovered).unwrap().page_size(0).unwrap(),
+            Size::new(300., 200.)
+        );
+        assert_eq!(std::fs::read(path).ok(), outside);
+    }
+
+    let result = mupdf::pdf::PdfDocument::from_reader(&signed[..], signed.len() as u64 + 1);
+    assert!(matches!(
+        result,
+        Err(mupdf::Error::Io(err)) if err.kind() == std::io::ErrorKind::UnexpectedEof
+    ));
 }

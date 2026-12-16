@@ -1,0 +1,7 @@
+# Where prev's text lives, for i18n-embed and its fl! macro, which checks
+# every key against the fallback language when prev is compiled.
+fallback_language = "en"
+
+[fluent]
+domain = "prev"
+assets_dir = "../../i18n"

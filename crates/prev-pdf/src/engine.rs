@@ -141,7 +141,7 @@ pub trait Document {
     fn was_repaired(&self) -> bool;
     /// The document with its changes, written whole with only what it
     /// still uses, so no earlier copy of a changed or removed value (a
-    /// grade typed over, a deleted note) survives in the file (wish 181).
+    /// grade typed over, a deleted note) survives in the file.
     /// A signed document is appended to instead, keeping its signatures
     /// valid, unless pages were removed or something redacted.
     fn save(&mut self) -> Result<Vec<u8>>;
@@ -246,7 +246,7 @@ impl std::fmt::Debug for Lifted {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemovedPage {
     pub(crate) object: i32,
-    /// The form fields that went with it (wish 179), in the order they
+    /// The form fields that went with it, in the order they
     /// were taken off the form, to put back where they were.
     pub(crate) fields: Vec<DetachedField>,
     /// The page's own objects as they were, kept here only: a save leaves
@@ -257,7 +257,7 @@ pub struct RemovedPage {
 
 /// Objects written out as PDF text with their numbers (and a stream's
 /// bytes as stored), to put back after a save has left them out of the
-/// file: a removed page's, or those a save left out (wish 181).
+/// file: a removed page's, or those a save left out.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct KeptObjects(pub(crate) std::sync::Arc<Vec<KeptObject>>);
 
@@ -330,8 +330,47 @@ impl Reduce {
     };
 }
 
+/// Only an embedded image can ever become an image edit. A diagram is
+/// a read-only crop in page points, shared by Copy Image and Ask.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Figure {
+    Image(crate::sharpen::ImageId),
+    Diagram(Rect),
+}
+
+impl Figure {
+    pub fn pixels(
+        self,
+        page: &dyn PageDisplay,
+        edits: &[crate::sharpen::Enhancement],
+    ) -> Result<Bitmap> {
+        match self {
+            Self::Image(id) => {
+                let strength = edits.iter().find(|e| e.image == id).map(|e| e.strength);
+                page.figure_pixels(id, strength)
+            }
+            Self::Diagram(area) => page.diagram_pixels(area),
+        }
+    }
+}
+
 /// A parsed page, safe to share with render threads.
 pub trait PageDisplay: Send + Sync {
+    /// Does the page composite its contents as a transparency group? Changing
+    /// this changes pixels even far from a mark. Unknown disables tile reuse.
+    fn page_transparency(&self) -> Option<bool> {
+        None
+    }
+    /// Reuse the reader's text for panel titles even after the page display
+    /// was evicted. Don't extract a text layer on the interface thread.
+    fn figure_at(&self, point: Point, _text: Option<&TextLayout>) -> Option<Figure> {
+        self.image_at(point).map(Figure::Image)
+    }
+    fn diagram_pixels(&self, _area: Rect) -> Result<Bitmap> {
+        Err(Error::Engine(
+            "This page has no extractable diagram.".into(),
+        ))
+    }
     fn figure_pixels(
         &self,
         _image: crate::sharpen::ImageId,

@@ -41,7 +41,7 @@ fn run() -> Result<()> {
     })?;
 
     // The whole MuPDF folder, headers and third-party code included: a
-    // change to any of them rebuilds the library (wish 161). The build
+    // change to any of them rebuilds the library. The build
     // copies the folder into OUT_DIR and never writes into it.
     println!("cargo:rerun-if-changed=mupdf");
     println!("cargo:rerun-if-changed=wrapper");
@@ -68,7 +68,7 @@ fn run() -> Result<()> {
         patch_mupdf_sources(build_dir.as_ref())?;
 
         Build::new(&target).run(&target, build_dir)?;
-        build_wrapper().map_err(|e| format!("Unable to compile mupdf wrapper:\n  {e}"))?;
+        build_wrapper(&target).map_err(|e| format!("Unable to compile mupdf wrapper:\n  {e}"))?;
     }
 
     generate_bindings(&target, &out_dir.join("bindings.rs"), sysroot)
@@ -214,7 +214,7 @@ fn patch_mupdf_sources(build_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn build_wrapper() -> Result<()> {
+fn build_wrapper(target: &Target) -> Result<()> {
     let mut build = cc::Build::new();
     for entry in fs::read_dir("wrapper")? {
         let entry = entry?;
@@ -224,6 +224,9 @@ fn build_wrapper() -> Result<()> {
         }
     }
     build.include("mupdf/include").include("wrapper");
+    if target.os != "windows" && target.os != "emscripten" {
+        build.flag_if_supported("-fvisibility=hidden");
+    }
     build.try_compile("mupdf-wrapper")?;
     Ok(())
 }
@@ -415,6 +418,7 @@ impl Build {
         self.fz_enable("JS", js);
         self.fz_enable("BROTLI", brotli);
         self.fz_enable("DOCX_OUTPUT", docx_output);
+        self.fz_enable("HYPHEN", false);
 
         // gates which features get built
         self.make_bool("xps", xps);

@@ -14,13 +14,18 @@ pub const TEXT: Font = Font {
 pub const ICONS: Font = Font::with_name("Material Symbols Rounded");
 pub const ICONS_FILLED: Font = Font::with_name("Material Symbols Rounded Filled");
 
+pub(crate) const ICONS_OUTLINED_BYTES: &[u8] =
+    include_bytes!("../assets/fonts/MaterialSymbolsRounded.ttf");
+pub(crate) const ICONS_FILLED_BYTES: &[u8] =
+    include_bytes!("../assets/fonts/MaterialSymbolsRoundedFilled.ttf");
+
 /// Font files to load at startup.
 pub const FILES: [&[u8]; 4] = [
     include_bytes!("../assets/fonts/RobotoFlex.ttf"),
     // Bold text finds Roboto Flex only at a weight a face registers.
     include_bytes!("../assets/fonts/RobotoFlexBold.ttf"),
-    include_bytes!("../assets/fonts/MaterialSymbolsRounded.ttf"),
-    include_bytes!("../assets/fonts/MaterialSymbolsRoundedFilled.ttf"),
+    ICONS_OUTLINED_BYTES,
+    ICONS_FILLED_BYTES,
 ];
 
 pub fn files() -> impl Iterator<Item = Cow<'static, [u8]>> {

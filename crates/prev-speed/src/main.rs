@@ -2,32 +2,27 @@
 //! of the app and never installed.
 //!
 //! ```text
+//! prev-speed open-sample FILE         macOS open ms, sampled peak and retained heap MiB
 //! prev-speed fixtures DIR             make the test files
 //! prev-speed tiles DIR [ROUNDS]       time to all visible tiles sharp, by render threads
 //! prev-speed reading DIR [ROUNDS]    the same for screens further into an open document
 //! prev-speed text DIR [ROUNDS]        the same, with text extraction before or after the tiles
 //! prev-speed scroll DIR              trackpad scrolling through a whole PDF window, frame by frame
 //! prev-speed deep-zoom DIR          400–600% pans, Command-wheel zooms and jumps at 120 Hz
-//! prev-speed eraser DIR             object and circle eraser pointer work at 120 Hz
 //! prev-speed viewer DIR [ROUNDS]     through the viewer: open to sharp, and each page further on
 //! prev-speed paging DIR               tiles drawn paging down ten pages and back, by tile budget
-//! prev-speed heic DIR [ROUNDS]        HEIC decode time, by libheif threads
+//! prev-speed heic DIR [ROUNDS]        HEIC decode time (native on macOS)
 //! prev-speed outline DIR [ROUNDS]     open to first page, outline asked for before or after it
-//! prev-speed pinch DIR [THREADS] [SWINGS]  a pinch zoom swing, frame by frame
 //! prev-speed photo-fixtures DIR        make the photo test files (DIR/photos, DIR/folders)
-//! prev-speed photo-save DIR OUT       the same photo edits and exports through the photo window
-//! prev-speed photo-time DIR [ROUNDS]  time to a sharp photo and to all sidebar thumbnails
 //! prev-speed fonts                    time to read the system font list (once per process)
 //! prev-speed save DIR OUT             the same edits, saves and exports, written to OUT
 //! ```
 //!
-//! The screen is the reader's MacBook's: 3456 × 2234 pixels at 2× (1728 × 1117
+//! The screen is a 16-inch MacBook Pro's: 3456 × 2234 pixels at 2× (1728 × 1117
 //! points), a full-screen window whose page area is about 1728 × 1070.
 
-mod eraser;
 mod fixtures;
-mod photos;
-mod pinch;
+mod open_sample;
 mod scroll;
 mod viewer_bench;
 
@@ -65,17 +60,8 @@ fn main() {
             fixtures::write_photos(&dir().join("photos")).expect("write photo fixtures");
             fixtures::write_folders(&dir(), &dir().join("folders")).expect("write folders");
         }
-        Some("photo-save") => photos::save(
-            &dir().join("photos"),
-            &dir(),
-            &PathBuf::from(args.get(2).expect("an output folder")),
-        ),
         Some("deep-zoom") => scroll::deep_zoom(&dir()),
-        Some("eraser") => eraser::run(&dir()),
-        Some("photo-time") => photos::time(&dir().join("folders"), rounds(2, 3)),
-        Some("photo-release") => photos::release(&dir().join("release")),
         // Apple's photo engine exists only on the Mac.
-        #[cfg(target_os = "macos")]
         Some("imageio") => {
             for name in ["12mp", "24mp", "48mp"] {
                 for format in ["heic", "jpg"] {
@@ -95,8 +81,8 @@ fn main() {
                 }
             }
         }
-        #[cfg(target_os = "macos")]
         Some("metal-memory") => scroll::memory::run(&dir(), rounds(2, 384), rounds(3, 8)),
+        Some("open-sample") => open_sample::run(dir()),
         Some("tiles") => tiles(&dir(), rounds(2, 7)),
         Some("laser") => laser_bench(),
         Some("text") => text_order(&dir(), rounds(2, 9)),
@@ -163,12 +149,6 @@ fn main() {
         Some("outline") => outline(&dir(), rounds(2, 9)),
         Some("fonts") => fonts(),
         Some("markdown") => markdown_bench(rounds(2, 5)),
-        Some("pinch") => {
-            let threads = rounds(2, 14);
-            for file in ["packet-300.pdf", "scans-20.pdf"] {
-                pinch::run(&dir().join(file), threads, rounds(3, 5));
-            }
-        }
         Some("save") => save(
             &dir(),
             &PathBuf::from(args.get(2).expect("an output folder")),
@@ -230,7 +210,10 @@ flowchart LR
         for key in &keys {
             let t = Instant::now();
             let out = render_rich(key);
-            assert!(matches!(out, RichOutput::Ready { .. }), "rich render failed: {out:?}");
+            assert!(
+                matches!(out, RichOutput::Ready { .. }),
+                "rich render failed: {out:?}"
+            );
             let dt = ms(t.elapsed());
             match key.kind {
                 RichKind::Mermaid => dt_mermaid += dt,
@@ -604,41 +587,17 @@ fn paging(dir: &Path) {
 }
 
 fn heic(dir: &Path, rounds: usize) {
-    use prev_image::heif;
-    if !heif::is_available() {
-        println!("libheif is not available");
-        return;
-    }
-    let library = heif::library_default_threads();
-    let new = heif::decode_threads();
-    println!("libheif default threads: {library:?}; this build's: {new:?}");
-    let mut variants: Vec<(String, Option<usize>)> = vec![("library default (old)".into(), None)];
-    for threads in [8, 12, 16, 18] {
-        variants.push((format!("{threads} threads"), Some(threads)));
-    }
-    variants.push(("this build (new)".into(), new));
     for (name, _, _) in fixtures::PHOTOS {
         let bytes = std::fs::read(dir.join(format!("photo-{name}.heic"))).expect("read photo");
-        let reference = heif::decode_with_threads(&bytes, Some(0))
-            .expect("decode")
-            .frames
-            .remove(0)
-            .pixels;
-        let mut times = vec![Vec::new(); variants.len()];
-        let mut identical = true;
-        for round in 0..rounds {
-            for step in 0..variants.len() {
-                let index = (step + round) % variants.len();
-                let started = Instant::now();
-                let decoded = heif::decode_with_threads(&bytes, variants[index].1).expect("decode");
-                times[index].push(ms(started.elapsed()));
-                identical &= decoded.frames[0].pixels == reference;
-            }
+        let mut times = Vec::new();
+        for _ in 0..rounds {
+            let started = Instant::now();
+            let decoded =
+                prev_image::decode::decode(&bytes, prev_image::ImageFormat::Heif).expect("decode");
+            times.push(ms(started.elapsed()));
+            assert!(decoded.width() > 0);
         }
-        println!("{name} HEIC (pixels identical in every run: {identical}):");
-        for (index, (label, _)) in variants.iter().enumerate() {
-            println!("  {label:22} {}", summary(&times[index]));
-        }
+        println!("{name} HEIC (ImageIO): {}", summary(&times));
     }
 }
 
@@ -701,7 +660,7 @@ fn render_preview(pool: &RenderPool, display: Arc<dyn PageDisplay>) -> Bitmap {
 }
 
 fn laser_bench() {
-    // 5-second, 120 Hz, ~2,000 pt/s Long-trail figure-eight drag (Opus #128 spec: p99 <= 0.5 ms).
+    // 5-second, 120 Hz, ~2,000 pt/s Long-trail figure-eight drag (target: p99 <= 0.5 ms).
     let base = Instant::now();
     let mut trail: Vec<(iced::Point, Instant)> = Vec::new();
     let mut wake: Vec<(iced::Point, Instant)> = Vec::new();

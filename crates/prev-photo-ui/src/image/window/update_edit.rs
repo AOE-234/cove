@@ -1,0 +1,651 @@
+use super::*;
+
+impl ImageWindow {
+    pub(super) fn on_preview_rendered(
+        &mut self,
+        index: usize,
+        load: u64,
+        generation: u64,
+        handle: Option<Handle>,
+    ) -> Task<Message> {
+        if self.items.get(index).is_none_or(|item| item.load != load) {
+            return Task::none();
+        }
+        let Some(shown) = self.shown_mut(index) else {
+            return Task::none();
+        };
+        shown.preview_running = false;
+        let latest = shown.editor.as_ref().map_or(0, |editor| editor.generation);
+        let wanted = std::mem::take(&mut shown.preview_wanted);
+        let show = if generation == latest
+            && let Some(handle) = handle
+        {
+            allocate(handle, move |allocation| {
+                Message::PreviewAllocated(index, load, generation, allocation)
+            })
+        } else {
+            Task::none()
+        };
+        let next = if wanted {
+            self.render_preview(index)
+        } else {
+            Task::none()
+        };
+        Task::batch([show, next])
+    }
+
+    pub(super) fn on_saved(
+        &mut self,
+        index: usize,
+        generation: u64,
+        result: Result<(), String>,
+    ) -> Task<Message> {
+        let operations = self
+            .saves_running
+            .iter()
+            .position(|&(i, g, _)| (i, g) == (index, generation))
+            .map(|at| self.saves_running.remove(at).2);
+        if let Some(item) = self.items.get_mut(index) {
+            item.save_failed = result.is_err();
+        }
+        match result {
+            Ok(()) => {
+                if operations.is_some()
+                    && let Some(file) = self.shared_files.get_mut(&index)
+                {
+                    file.publish(());
+                }
+                let mut photo_saved = true;
+                if let Some(editor) = self
+                    .shown_mut(index)
+                    .and_then(|shown| shown.editor.as_mut())
+                {
+                    editor.saved(generation, operations);
+                    photo_saved = editor.is_saved();
+                }
+                // Only take down the failed-save notice when the photo
+                // that failed has now saved cleanly through its latest
+                // edit, never when a different photo saves.
+                if photo_saved
+                    && let Some(item) = self.items.get(index)
+                    && self
+                        .save_failed_notice
+                        .as_ref()
+                        .is_some_and(|(failed_path, _)| *failed_path == item.path)
+                    && let Some((_, failed)) = self.save_failed_notice.take()
+                    && self.notice.as_ref() == Some(&failed)
+                {
+                    self.notice = None;
+                }
+                // Written through: later edits wait the autosave's
+                // time again, as File > Share leaves the window open.
+                if self.unsaved().next().is_none() && self.pending_edits.is_empty() {
+                    self.flushing = false;
+                }
+                let refresh = self.refresh_inspector();
+                let later = self.shown_mut(index).and_then(|shown| {
+                    let editor = shown.editor.as_ref()?;
+                    (!editor.is_saved()
+                        && shown
+                            .edited
+                            .as_ref()
+                            .is_some_and(|_| shown.kept_generation == editor.generation))
+                    .then_some(editor.generation)
+                });
+                let save =
+                    later.map_or_else(Task::none, |generation| self.autosave(index, generation));
+                return Task::batch([refresh, save]);
+            }
+            Err(error) => {
+                self.save_failed_notice = self
+                    .items
+                    .get(index)
+                    .map(|item| (item.path.clone(), error.clone()));
+                self.notice = Some(error);
+            }
+        }
+        Task::none()
+    }
+
+    pub(super) fn on_toggle_panel(&mut self, panel: Panel) -> Task<Message> {
+        let edits = matches!(panel, Panel::AdjustSize | Panel::AdjustColor);
+        if edits && self.panel != Some(panel) && !self.editable() {
+            return Task::none();
+        }
+        self.panel = if self.panel == Some(panel) {
+            None
+        } else {
+            Some(panel)
+        };
+        match self.panel {
+            Some(Panel::AdjustColor) => {
+                self.color = self
+                    .shown()
+                    .and_then(|shown| shown.editor.as_ref())
+                    .map_or_else(ColorAdjust::default, |editor| editor.stack.current_color());
+                Task::none()
+            }
+            Some(Panel::AdjustSize) => {
+                let (width, height) = self.items[self.current].size.unwrap_or((0, 0));
+                self.size_input = (width.to_string(), height.to_string());
+                Task::none()
+            }
+            Some(Panel::Inspector) => self.refresh_inspector(),
+            None => Task::none(),
+        }
+    }
+
+    pub(super) fn on_version_restored(
+        &mut self,
+        index: usize,
+        load: u64,
+        result: Result<(), String>,
+    ) -> Task<Message> {
+        if self.restoring != Some((index, load)) {
+            return Task::none();
+        }
+        self.restoring = None;
+        self.metadata_running = self.metadata_running.saturating_sub(1);
+        if let Err(error) = result {
+            self.notice = Some(error);
+            return Task::none();
+        }
+        if let Some(item) = self.items.get_mut(index).filter(|item| item.load == load) {
+            item.metadata_revision += 1;
+            if let Some(file) = self.shared_files.get_mut(&index) {
+                file.publish(());
+            }
+            item.state = ItemState::Waiting;
+            item.reloading_after_revert = true;
+            item.early = None;
+            if index == self.current {
+                self.cancel_crop();
+            }
+        }
+        Task::batch([self.load_next(), self.refresh_inspector()])
+    }
+
+    // Editing.
+
+    pub(super) fn edit(&mut self, edit: Edit) -> Task<Message> {
+        self.edit_at(self.current, edit)
+    }
+
+    pub(super) fn photo_changed(&mut self, index: usize) {
+        // No pixels were edited. Leave live reload free to show the new file.
+        self.notice = Some(crate::fl!(
+            "image-save-failed",
+            path = self.items[index].path.display().to_string(),
+            error = "the file changed on disk"
+        ));
+    }
+
+    pub(in super::super) fn edit_at(&mut self, index: usize, edit: Edit) -> Task<Message> {
+        let is_current = index == self.current;
+        if index >= self.items.len() || !self.take_edit_access(index) {
+            return Task::none();
+        }
+        if matches!(
+            edit,
+            Edit::RotateLeft | Edit::RotateRight | Edit::FlipHorizontal | Edit::FlipVertical
+        ) && !self.item_decoded(index)
+        {
+            if !self.can_queue_turn(index) {
+                return Task::none();
+            }
+            let item = &self.items[index];
+            let Ok(identity) = prev_store::atomic::FileIdentity::of_path(&item.path) else {
+                self.photo_changed(index);
+                return Task::none();
+            };
+            // A fitted preview or an earlier full decode may already identify
+            // the picture the reader saw. Refuse a replacement in its place.
+            if item
+                .known_revision
+                .iter()
+                .chain(
+                    item.fitted
+                        .as_ref()
+                        .and_then(|fitted| fitted.revision.as_ref()),
+                )
+                .any(|revision| revision.snapshot().as_ref() != Some(&identity))
+            {
+                self.photo_changed(index);
+                return Task::none();
+            }
+            self.pending_edits.push((index, edit, identity));
+            return self.load_item_now(index);
+        }
+        if is_current {
+            match edit {
+                Edit::Color(adjust) => self.color = adjust,
+                Edit::ResetColor => self.color = ColorAdjust::default(),
+                _ => {}
+            }
+        }
+        if self.item_is_marked(index) {
+            self.notice = Some(crate::fl!("image-marked-no-edit"));
+            return Task::none();
+        }
+        if !self.item_editable(index) {
+            if is_current {
+                self.cancel_crop();
+            }
+            // A queued turn can predate the discovery that this is an animation.
+            if self
+                .item_shown(index)
+                .is_some_and(|shown| shown.image.frames.len() > 1)
+            {
+                self.notice = Some(crate::fl!("image-cannot-edit"));
+            }
+            return Task::none();
+        }
+        // Drop any pre-edit fitted neighbor copy so edited pixels always win.
+        self.items[index].fitted = None;
+        if is_current {
+            self.last_shown = None;
+        }
+        let selection = if is_current { self.selection } else { None };
+        let size_input = self.size_input.clone();
+        let Some(shown) = self.shown_mut(index) else {
+            return Task::none();
+        };
+        if shown.editor.is_none() {
+            let full = shown
+                .image
+                .full
+                .clone()
+                .expect("editable images have pixels");
+            let frame = Frame {
+                width: shown.image.width,
+                height: shown.image.height,
+                pixels: full.to_vec(),
+                delay: Duration::ZERO,
+            };
+            crate::memory_budget::incoming(crate::memory_budget::total());
+            shown.editor = Some(Editor::new(frame));
+        }
+        let editor = shown.editor.as_mut().expect("editor was just created");
+        let size = editor.output_size();
+        let push = |editor: &mut Editor, op| {
+            editor.change(|stack| {
+                stack.push(op);
+                true
+            })
+        };
+        let set_color = |editor: &mut Editor, adjust| {
+            editor.change(|stack| {
+                if stack.current_color() == adjust {
+                    return false;
+                }
+                stack.set_color(adjust);
+                true
+            })
+        };
+        let changed = match edit {
+            Edit::RotateLeft => push(editor, Operation::Rotate(3)),
+            Edit::RotateRight => push(editor, Operation::Rotate(1)),
+            Edit::FlipHorizontal => push(editor, Operation::FlipHorizontal),
+            Edit::FlipVertical => push(editor, Operation::FlipVertical),
+            Edit::Crop => {
+                match selection.and_then(|selection| editor::selection_to_crop(selection, size)) {
+                    Some(crop) => push(editor, Operation::Crop(crop)),
+                    None => {
+                        self.notice = Some(crate::fl!("image-crop-needs-selection"));
+                        return Task::none();
+                    }
+                }
+            }
+            Edit::Undo => editor.change(|stack| stack.undo()),
+            Edit::Redo => editor.change(|stack| stack.redo()),
+            Edit::Color(adjust) => {
+                // Sliders only preview; the full render waits for release.
+                return if set_color(editor, adjust) {
+                    self.render_preview(index)
+                } else {
+                    Task::none()
+                };
+            }
+            Edit::Sharpen => editor.change(|stack| stack.sharpen()),
+            Edit::ColorCommitted => true,
+            Edit::Apply(Operation::Color(adjust)) => set_color(editor, adjust),
+            Edit::Apply(operation) => push(editor, operation),
+            Edit::ResetColor => set_color(editor, ColorAdjust::default()),
+            Edit::ApplySize => {
+                let parsed = (
+                    size_input.0.trim().parse::<u32>(),
+                    size_input.1.trim().parse::<u32>(),
+                );
+                let (Ok(width), Ok(height)) = parsed else {
+                    self.notice = Some(crate::fl!("image-size-needed"));
+                    return Task::none();
+                };
+                if (width, height) == size
+                    || width == 0
+                    || height == 0
+                    || width > 65_535
+                    || height > 65_535
+                {
+                    return Task::none();
+                }
+                push(editor, Operation::Resize { width, height })
+            }
+        };
+        if !changed {
+            return Task::none();
+        }
+        let output = editor.output_size();
+        self.items[index].size = Some(output);
+        if is_current
+            && matches!(
+                edit,
+                Edit::Crop
+                    | Edit::RotateLeft
+                    | Edit::RotateRight
+                    | Edit::Undo
+                    | Edit::Redo
+                    | Edit::Apply(_)
+            )
+        {
+            self.selection = None;
+            self.selecting = false;
+        }
+        if is_current
+            && matches!(
+                edit,
+                Edit::Undo | Edit::Redo | Edit::Sharpen | Edit::Apply(Operation::Color(_))
+            )
+        {
+            self.color = self
+                .shown()
+                .and_then(|shown| shown.editor.as_ref())
+                .map_or_else(ColorAdjust::default, |editor| editor.stack.current_color());
+        }
+        Task::batch([
+            self.render_preview(index),
+            self.render_full(index),
+            if is_current {
+                self.schedule()
+            } else {
+                Task::none()
+            },
+        ])
+    }
+
+    pub(super) fn render_preview(&mut self, index: usize) -> Task<Message> {
+        let Some(load) = self.items.get(index).map(|i| i.load) else {
+            return Task::none();
+        };
+        let Some(shown) = self.shown_mut(index) else {
+            return Task::none();
+        };
+        let Some(editor) = &shown.editor else {
+            return Task::none();
+        };
+        if shown.preview_running {
+            shown.preview_wanted = true;
+            return Task::none();
+        }
+        shown.preview_running = true;
+        let generation = editor.generation;
+        let job = editor.render_preview();
+        Task::perform(spawn(move || frame_handle(&job())), move |result| {
+            Message::PreviewRendered(index, load, generation, result.ok())
+        })
+    }
+
+    pub(super) fn render_full(&mut self, index: usize) -> Task<Message> {
+        let Some(load) = self.items.get(index).map(|i| i.load) else {
+            return Task::none();
+        };
+        let Some(shown) = self.shown_mut(index) else {
+            return Task::none();
+        };
+        let Some(editor) = shown.editor.as_ref() else {
+            return Task::none();
+        };
+        let generation = editor.generation;
+        let job = editor.render_full();
+        shown.full_rendering = Some(generation);
+        Task::perform(
+            spawn(move || {
+                let frame = Arc::new(job());
+                let thumbnail = thumbnail_of(&frame);
+                (frame, thumbnail)
+            }),
+            move |result| match result {
+                Ok((frame, thumbnail)) => {
+                    Message::FullRendered(index, load, generation, frame, thumbnail)
+                }
+                Err(_) => Message::Saved(
+                    index,
+                    generation,
+                    Err(crate::fl!("image-rendering-stopped")),
+                ),
+            },
+        )
+    }
+
+    /// Keeps a finished full-size render as the edited image, which the
+    /// autosave writes.
+    pub(super) fn full_kept(
+        &mut self,
+        index: usize,
+        generation: u64,
+        frame: &Arc<Frame>,
+        thumbnail: Handle,
+    ) -> Task<Message> {
+        let Some(shown) = self.shown_mut(index) else {
+            return Task::none();
+        };
+        if shown.full_rendering == Some(generation) {
+            shown.full_rendering = None;
+        }
+        let latest = shown.editor.as_ref().map_or(0, |editor| editor.generation);
+        if generation != latest {
+            return Task::none();
+        }
+        shown.edited = Some(Arc::clone(frame));
+        shown.kept_generation = generation;
+        self.items[index].thumbnail = Some(thumbnail);
+        self.items[index].size = Some((frame.width, frame.height));
+        if self.flushing {
+            return self.autosave(index, generation);
+        }
+        Task::perform(
+            crate::bg::delay(crate::autosave_delay(AUTOSAVE_DELAY)),
+            move |_| Message::AutosaveDue(index, generation),
+        )
+    }
+
+    /// Swaps in a finished full-size render once it is on the GPU, so the
+    /// view never shows a frame without an image.
+    pub(super) fn full_rendered(
+        &mut self,
+        index: usize,
+        generation: u64,
+        frame: Arc<Frame>,
+        allocation: Option<Allocation>,
+    ) -> Task<Message> {
+        let Some(shown) = self.shown_mut(index) else {
+            return Task::none();
+        };
+        let latest = shown.editor.as_ref().map_or(0, |editor| editor.generation);
+        if generation != latest {
+            return Task::none();
+        }
+        let pixels = Bytes::from_owner(SharedPixels(frame.clone()));
+        let handle = allocation.as_ref().map_or_else(
+            || rgba_handle(frame.width, frame.height, pixels.clone()),
+            |allocation| allocation.handle().clone(),
+        );
+        shown.full_allocation = allocation;
+        shown.image.width = frame.width;
+        shown.image.height = frame.height;
+        shown.image.frames = vec![(handle, Duration::ZERO)];
+        shown.image.full = Some(pixels);
+        shown.levels.clear();
+        shown.levels_pending.clear();
+        shown.reduced = None;
+        shown.shown_generation = generation;
+        self.schedule()
+    }
+
+    pub(super) fn autosave(&mut self, index: usize, generation: u64) -> Task<Message> {
+        let Some(item) = self.items.get(index) else {
+            return Task::none();
+        };
+        let path = item.path.clone();
+        let Source::Raster(format) = item.source else {
+            return Task::none();
+        };
+        let ItemState::Loaded(shown) = &item.state else {
+            return Task::none();
+        };
+        let (Some(editor), Some(frame)) = (&shown.editor, &shown.edited) else {
+            return Task::none();
+        };
+        if editor.generation != generation
+            || editor.is_saved()
+            || self
+                .saves_running
+                .iter()
+                .any(|(running, ..)| *running == index)
+        {
+            return Task::none();
+        }
+        let Some(save_format) = SaveFormat::for_saving(format, false) else {
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            self.notice = Some(match crate::shortcuts::label(Action::Export) {
+                Some(keys) => crate::fl!("image-cannot-save-format", name = name, keys = keys),
+                None => crate::fl!("image-cannot-save-format-unbound", name = name),
+            });
+            return Task::none();
+        };
+        let Some(revision) = shown.image.revision.clone() else {
+            return Task::none();
+        };
+        if self
+            .shared_files
+            .get(&index)
+            .is_some_and(|file| !file.acquire())
+        {
+            return Task::none();
+        }
+        let keep_original = !editor.original_kept;
+        let frame = Arc::clone(frame);
+        self.saves_running
+            .push((index, generation, editor.stack.operations().to_vec()));
+        Task::perform(
+            spawn(move || {
+                editor::save_revision(&revision, &path, &frame, save_format, keep_original)
+            }),
+            move |result| {
+                Message::Saved(
+                    index,
+                    generation,
+                    result.unwrap_or_else(|_| Err(crate::fl!("image-saving-stopped"))),
+                )
+            },
+        )
+    }
+
+    pub(super) fn metadata_edit(
+        &mut self,
+        edit: impl FnOnce(Vec<u8>) -> Result<Vec<u8>, String> + Send + 'static,
+    ) -> Task<Message> {
+        if !self.take_edit_access(self.current) {
+            return Task::none();
+        }
+        if self
+            .restoring
+            .is_some_and(|(index, _)| index == self.current)
+        {
+            return Task::none();
+        }
+        if self.chrome.rename_target.is_some() {
+            return Task::none();
+        }
+        let index = self.current;
+        let load = self.items[index].load;
+        let path = self.items[index].path.clone();
+        let Some(revision) = self.shown().and_then(|shown| shown.image.revision.clone()) else {
+            return Task::none();
+        };
+        let keep_original = self
+            .shown()
+            .and_then(|shown| shown.editor.as_ref())
+            .is_none_or(|editor| !editor.original_kept);
+        // Closing and quitting wait for it.
+        self.metadata_running += 1;
+        Task::perform(
+            spawn(move || revision.write(&path, keep_original, edit)),
+            move |result| {
+                Message::MetadataSaved(
+                    load,
+                    result.unwrap_or_else(|_| Err(crate::fl!("image-saving-stopped"))),
+                )
+            },
+        )
+    }
+
+    pub(super) fn revert_version(&mut self, version: Version) -> Task<Message> {
+        if !self.can_revert() || !self.take_edit_access(self.current) {
+            return Task::none();
+        }
+        let index = self.current;
+        let item = &self.items[index];
+        let load = item.load;
+        let path = item.path.clone();
+        let Some(revision) = self.shown().and_then(|shown| shown.image.revision.clone()) else {
+            return Task::none();
+        };
+        self.restoring = Some((index, load));
+        self.metadata_running += 1;
+        Task::perform(
+            spawn(move || {
+                let store = VersionStore::default_location()
+                    .ok_or_else(|| crate::fl!("image-no-version-store"))?;
+                let bytes = store.contents(&path, &version).map_err(|error| {
+                    crate::fl!("image-revert-failed", error = error.to_string())
+                })?;
+                revision.write(&path, true, |_| Ok(bytes))
+            }),
+            move |result| {
+                Message::VersionRestored(
+                    index,
+                    load,
+                    result.unwrap_or_else(|_| Err(crate::fl!("image-reverting-stopped"))),
+                )
+            },
+        )
+    }
+
+    pub(super) fn refresh_inspector(&mut self) -> Task<Message> {
+        if self.panel != Some(Panel::Inspector) {
+            return Task::none();
+        }
+        let index = self.current;
+        let path = self.items[index].path.clone();
+        Task::perform(
+            spawn(move || {
+                let bytes = std::fs::read(&path).unwrap_or_default();
+                let versions = VersionStore::default_location()
+                    .map(|store| store.list(&path))
+                    .unwrap_or_default();
+                (
+                    metadata::read(&bytes),
+                    metadata::supports_xmp(&bytes),
+                    versions,
+                )
+            }),
+            move |result| {
+                let (details, writable, versions) = result.unwrap_or_default();
+                Message::InspectorLoaded(index, details, writable, versions)
+            },
+        )
+    }
+}

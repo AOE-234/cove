@@ -72,16 +72,10 @@ pub struct Reference {
 #[serde(remote = "FileIdentity", deny_unknown_fields)]
 struct Revision {
     len: u64,
-    #[cfg(unix)]
     dev: u64,
-    #[cfg(unix)]
     ino: u64,
-    #[cfg(unix)]
     mtime_sec: i64,
-    #[cfg(unix)]
     mtime_nsec: i64,
-    #[cfg(not(unix))]
-    modified: Option<std::time::SystemTime>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -192,7 +186,6 @@ impl Store {
         }
         let mut options = OpenOptions::new();
         options.read(true);
-        #[cfg(target_os = "macos")]
         {
             use std::os::unix::fs::OpenOptionsExt;
             options.custom_flags(0x0004 | 0x0100); // O_NONBLOCK | O_NOFOLLOW
@@ -271,7 +264,6 @@ impl Store {
             }
             fs::rename(&temp, path)?;
             self.expected = Some(written);
-            #[cfg(unix)]
             if let Ok(folder) = File::open(parent) {
                 let _ = folder.sync_all();
             }
@@ -287,11 +279,9 @@ impl Store {
 fn private_options() -> OpenOptions {
     let mut options = OpenOptions::new();
     options.write(true).read(true);
-    #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
-        #[cfg(target_os = "macos")]
         options.custom_flags(0x0004 | 0x0100);
     }
     options
@@ -306,7 +296,6 @@ fn identity(path: &Path) -> io::Result<Option<FileIdentity>> {
     if !metadata.is_file() {
         return Err(invalid());
     }
-    #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         if metadata.mode() & 0o077 != 0 || metadata.nlink() != 1 {

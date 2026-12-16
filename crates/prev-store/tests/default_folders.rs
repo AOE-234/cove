@@ -1,4 +1,4 @@
-//! Problem 51, second round: a test of prev-store on its own (this file,
+//! A test of prev-store on its own (this file,
 //! built apart from the library's own unit tests) must not default to the
 //! person's real prev folders either.
 

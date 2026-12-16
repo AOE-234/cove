@@ -44,7 +44,6 @@ settings-default-app-failed = Could not make Cove the default: { $error }
 settings-storage = Storage
 # The version at the foot of Settings.
 settings-version = Cove { $version } ({ $build })
-settings-version-development = Cove { $version } (dev build, { $build })
 
 ## Markup toolbar
 
@@ -114,7 +113,6 @@ markup-kind-stamp = Stamp
 markup-kind-redaction = Redaction
 markup-kind-shape = Shape
 # Tooltips on a note being edited.
-markup-note-delete = Delete note
 markup-note-done = Done
 markup-note-placeholder = Add a note…
 markup-note-save-hint = ⌘↩ to save
@@ -204,9 +202,9 @@ pdf-no-pages = The document has no pages.
 pdf-document-closed = the document closed
 pdf-keep-original-failed = could not keep the original version: { $error }
 pdf-save-failed = Could not save: { $error }
-# A save failed inside the PDF library (wish 197): its own words go to the log, not here.
+# A save failed inside the PDF library: its own words go to the log, not here.
 pdf-save-failed-internal = Could not save this file because of an internal problem with the PDF. Your changes are still in this window — export a copy to keep them.
-# A save failed because the file is locked in Finder (wish 197). The window writes nothing more after a failed save, so this does not ask to unlock it.
+# A save failed because the file is locked in Finder. The window writes nothing more after a failed save, so this does not ask to unlock it.
 pdf-save-failed-locked = Could not save this file because it is locked in Finder. Your changes are still in this window — export a copy to keep them.
 pdf-save-unwritten = Some changes could not be saved to this file. To keep them, export a copy.
 pdf-unsaved-title = Close without saving your changes?
@@ -259,7 +257,6 @@ pdf-settings = Settings
 
 # Search field.
 pdf-search = Search
-pdf-search-not-found = Not found
 pdf-searching = Searching…
 # While scanned pages are read for Find: which page, of how many scanned pages.
 pdf-searching-page = Searching page { $page } of { $pages }…
@@ -310,7 +307,7 @@ pdf-no-bookmarks-detail-unbound = Bookmarked pages show here.
 pdf-bookmark-page-badge = p. { $page }
 pdf-rename-bookmark = Rename bookmark
 reading-bookmarked = Remove Bookmark
-reading-remove-bookmark = Remove bookmark
+reading-remove-bookmark = Remove Bookmark
 pdf-remove-bookmark = Remove bookmark
 
 ## Page editing
@@ -343,9 +340,6 @@ pages-copied = { $count ->
 pages-copy-failed = Could not copy the pages: { $error }
 # Shown after an error prefix when reading files was interrupted.
 pages-reading-stopped = reading stopped
-# Shown after a file name when an image dropped among the pages could
-# not be read.
-pages-image-unreadable = not an image Cove can read
 pages-read-failed = Could not read the file: { $error }
 pages-insert-cancelled = Page insertion was cancelled because the document's pages changed.
 pages-insert-busy = Wait for the current page change to finish before dropping more pages.
@@ -418,11 +412,8 @@ app-start-open = Open…
 # The placeholder of that list's search field.
 # Shown when no recent file matches the search.
 app-preview-stale = This file changed after its preview was made. Click it again to open it as it is now.
-app-changed-while-opening = This file or its folder changed while it was opening, so it may not match the preview you clicked. Check that it is the file you meant.
 app-still-saving = This window is still saving its changes, so it stayed open. Try again in a moment.
 app-share-still-saving = This file is still being saved, so it was not shared. Try again in a moment.
-# A window title in a development build; $title is the usual title.
-app-title-dev = { $title } (dev)
 # $kind is one of the app-kind- names below.
 app-viewer-missing = { $kind }: this viewer is not built yet.
 app-cannot-open = Cove can't open this kind of file.
@@ -518,8 +509,8 @@ usage-help =
     Usage: prev [FILE]...
            prev --mcp
 
-    View and edit PDFs and images. Files open in windows of the running prev,
-    which starts if needed.
+    View and edit PDFs, Markdown files, photos and SVGs. Files open in windows
+    of the running prev, which starts if needed.
 
     Options:
       -h, --help     Show this help
@@ -546,7 +537,6 @@ settings-colors-cove = Cove
 settings-colors-system = System Accent
 settings-colors-custom = Custom
 settings-colors-cove-note = Cove's warm cream and coral, in light and dark.
-settings-system-accent = Use the system accent color
 # $theme is the Omarchy theme's name.
 settings-omarchy-note = Colors are built from the accent of “{ $theme }”.
 settings-system-accent-note = Colors are built from the system's accent color.
@@ -558,7 +548,7 @@ settings-animations = Animations
 settings-animations-note = Sliding bars and panels, gliding pages, and softly fading menus and dialogs.
 settings-animations-reduced = Off while the system asks for reduced motion.
 settings-recent-previews = Show previews of recent files
-settings-recent-previews-note = A small picture of each recent PDF, image or drawing in the start window. Previews are made safely in a separate process. When off, files show their type icon and no recent file is read.
+settings-recent-previews-note = Start shows a small preview of each recent PDF, photo, drawing or Markdown file. Turn this off to show file icons without reading files for previews.
 settings-tone-light-only = Used in light mode.
 settings-corner-radius = Corner radius
 settings-corner-radius-note = For dialogs and the floating toolbar.
@@ -574,7 +564,7 @@ settings-storage-apply = Apply
 settings-storage-choose = Choose…
 # $file is where the settings file is.
 settings-storage-note = Files already kept at an old place stay there; move them over to keep using them. Cove app settings are saved in { $file }.
-settings-previews-unknown = The saved preview setting could not be verified. { $error }
+settings-storage-note-no-path = Files already kept at an old place stay there; move them over to keep using them.
 settings-save-failed = Could not save settings: { $error }
 settings-no-location = No settings location: HOME is not set
 settings-full-path = Use a full path, such as ~/Documents/Cove.
@@ -623,7 +613,7 @@ export-stopped = exporting stopped
 ## Image window
 
 # Shown when the user tries to edit (crop, rotate, adjust) an image that has markup.
-image-marked-no-edit = Images with markup can't be edited. Export to keep the markup, or delete it and close the markup bar.
+image-marked-no-edit = To edit this image, remove its markup and close the markup bar. Export saves only visible marks.
 
 # Shown if a background task ends unexpectedly.
 image-loading-stopped = loading stopped
@@ -636,7 +626,7 @@ image-revert-failed = Could not revert: { $error }
 image-read-failed = Could not read { $path }: { $error }
 image-keep-original-failed = Could not keep the original version: { $error }
 image-save-failed = Could not save { $path }: { $error }
-# A photo's save failed because the file is locked in Finder (wish 208); the next save tries again.
+# A photo's save failed because the file is locked in Finder; the next save tries again.
 image-save-failed-locked = Could not save { $name } because it is locked in Finder. Unlock it there, then save again.
 image-markup-start-failed = Could not start the markup: { $error }
 image-cannot-edit = Animations and SVG drawings can't be edited.
@@ -670,31 +660,13 @@ image-save-as-is = Save as Is
 image-dimensions = { $width } × { $height }
 image-frame-position = frame { $current } of { $total }
 image-position = { $current } of { $total }
-image-edited = edited
 image-preparing = Preparing…
 # Toolbar tooltips.
-image-sidebar = Sidebar
-image-zoom-out = Zoom out
-image-zoom-in = Zoom in
-image-zoom = { $percent }%
 image-fit = Fit to window
-image-actual-size = Actual size
 image-undo = Undo
 image-redo = Redo
-image-rotate-left = Rotate left
-image-rotate-right = Rotate right
-image-flip-horizontal = Flip horizontal
-image-flip-vertical = Flip vertical
-image-select = Rectangular selection
-image-crop = Crop to selection
-image-adjust-size-tool = Adjust size
-image-adjust-color-tool = Adjust color
 # Tooltip and panel title.
 image-inspector = Inspector
-image-markup = Markup
-# Tooltip of the button whose menu exports or prints the image.
-image-export = Export
-image-settings = Settings
 # Panel titles.
 image-adjust-color = Adjust Color
 image-adjust-size = Adjust Size
@@ -742,6 +714,7 @@ image-size-mb = { $size } MB
 # Asked when closing a window whose markup was not exported. $count is
 # how many images have such markup.
 image-close-title = Close without exporting the markup?
+image-export-notes = Export saves note icons without the note text. Use Text to add the words to the image before closing.
 image-close-body = { $count ->
     [one] Markup on an image lasts only while its window is open. Export the image to keep it: the markup is drawn into the copy you save.
    *[other] Markup on images lasts only while their window is open. Export each image to keep it: the markup is drawn into the copy you save.
@@ -754,26 +727,16 @@ image-close-anyway = Close Anyway
 markdown-reading-stopped = reading stopped
 markdown-read-failed = Cove can't read this file
 markdown-draw-failed = Could not draw the document
-# A Markdown file's save failed because it is locked in Finder (wish 208); ⌘S tries again.
+# A Markdown file's save failed because it is locked in Finder; ⌘S tries again.
 markdown-save-failed-locked = Could not save this file because it is locked in Finder. Unlock it there, then save again.
 # Under the export's size choices.
 markdown-export-size = The whole document, { $width } × { $height } pixels
 # Search results.
-markdown-not-found = Not found
 markdown-match = { $current } of { $total }
 # Placeholder of the search field.
 markdown-search = Search
-# Toolbar tooltips.
-markdown-smaller-text = Smaller text
-markdown-larger-text = Larger text
-markdown-zoom = { $percent }%
-markdown-actual-size = Actual size
-markdown-limit-width = Limit text width
 # Tooltip and panel title.
 markdown-inspector = Inspector
-# Tooltip of the button whose menu exports or prints the document.
-markdown-export = Export
-markdown-settings = Settings
 # Inspector headings and labels.
 markdown-file = File
 markdown-document = Document
@@ -859,6 +822,7 @@ error-pdf-saved-lost-notes = the saved document was missing notes, so Cove kept 
 error-pdf-writes-stopped-failed = an earlier save of this file failed, so Cove does not try again: saving again could damage it. Your changes are still in this window; export a copy to keep them.
 error-image-read = cannot read the file: { $detail }
 error-image-invalid = the image is damaged or invalid: { $detail }
+error-image-too-large = this image is too large to open in Cove (over the 512 MB memory limit)
 # $library is a program name, such as libheif.
 error-image-missing-library = opening this format needs { $library }, which is not installed
 # $format is an image format name, such as HEIC.
@@ -887,7 +851,6 @@ menu-show-all = Show All
 menu-quit = Quit Cove
 menu-file = File
 menu-open = Open…
-menu-open-recent = Open Recent
 menu-clear-recent = Clear Menu
 menu-close = Close Window
 menu-export = Export…
@@ -925,6 +888,7 @@ menu-back = Back
 menu-forward = Forward
 menu-go-to-page = Go to Page…
 menu-bookmark = Add Bookmark
+menu-remove-bookmark = Remove Bookmark
 menu-tools = Tools
 menu-markup = Show Markup Toolbar
 menu-rotate-left = Rotate Left
@@ -938,7 +902,6 @@ menu-bring-all-to-front = Bring All to Front
 
 ## Outside control
 
-settings-outside-control = Outside control
 # Settings tabs; Appearance and Storage use settings-appearance and
 # settings-storage.
 settings-tab-general = General
@@ -948,10 +911,9 @@ settings-tab-assistant = Assistant
 settings-assistant-note = Clicking the Assistant button opens Cove’s built-in chat sidebar using your API key or a local model.
 settings-assistant-lead = The Assistant button opens:
 settings-assistant-external = Separate AI app
-settings-assistant-external-detail = Opens a Mac app you choose, such as ChatGPT or Claude.
-settings-assistant-panel-detail = Chat about this PDF in a panel inside Cove.
+settings-assistant-external-detail = Opens a Mac app you choose.
+settings-assistant-panel-detail = Chat about the open document in a panel inside Cove.
 settings-assistant-panel = Built-in side panel
-settings-assistant-external-note = Clicking the Assistant button opens the Mac app you pick below.
 settings-assistant-choose = Choose…
 settings-assistant-clear = Clear
 settings-assistant-none = No models yet. Add one below: a local model, such as Ollama's, stays on this computer; a cloud model needs an API key from its provider.
@@ -961,7 +923,7 @@ settings-assistant-remove = Remove
 settings-assistant-add = Add a model
 # The menu entry for a server that speaks OpenAI's API.
 settings-assistant-compatible = OpenAI-compatible server
-# $example is a model name, such as claude-sonnet-5-5.
+# $example is a model name.
 settings-assistant-model = Model, such as { $example }
 settings-assistant-key = API key
 # $example is an address, such as http://localhost:11434.
@@ -1002,11 +964,11 @@ settings-assistant-key-needed = This model needs an API key.
 # $error is what the keychain said.
 settings-assistant-key-failed = The key could not be kept in the keychain: { $error }
 settings-allow-outside-control = Allow outside control
-settings-allow-outside-control-note = AI agents such as Claude Code can read and change your files in Cove. Cove asks before each new agent.
-# $agents is a list of agent names, such as claude-code.
+settings-allow-outside-control-note = AI agents can read and change your files in Cove. Cove asks before each new agent.
+# $agents is a list of agent names.
 settings-allowed-agents = Allowed: { $agents }
 settings-forget-agents = Forget
-# $agent is the agent's name, such as Claude Code.
+# $agent is the agent's name.
 agent-prompt-title = Allow { $agent } to control Cove?
 agent-prompt-body = { $agent } asks to use Cove's outside control, to read your open files and change them. You can turn outside control off in Settings.
 agent-prompt-allow = Allow
@@ -1020,8 +982,7 @@ settings-ask-signing = Signs a file
 settings-ask-redacting = Applies redactions
 settings-ask-exporting = Exports a file
 settings-ask-printing = Prints a file
-# The prompt before an agent's tool runs; $agent is the agent's name,
-# such as Claude Code.
+# The prompt before an agent's tool runs; $agent is the agent's name.
 agent-ask-read = Let { $agent } read this file?
 agent-ask-view = Let { $agent } change the view?
 agent-ask-markup = Let { $agent } mark up this file?
@@ -1053,7 +1014,7 @@ assistant-shortened = The chat was too long for { $model } to read at once, so e
 assistant-no-model = Add a model in Settings first.
 assistant-add-model = The assistant needs a model: a cloud model with its API key, or a local model.
 assistant-open-settings = Add a model
-# $model is the model's name, such as claude-sonnet-5.
+# $model is the model's name.
 assistant-switched = Now talking to { $model }.
 assistant-add-another = Add a model…
 # A heading in the model menu for models on this computer; $provider is
@@ -1063,7 +1024,7 @@ assistant-group-local = { $provider } on this computer
 # as 192.168.4.61.
 assistant-group-remote = { $provider } at { $host }
 # Why the assistant's model did not answer. $model is the model's name,
-# such as qwen3.8; $provider is who serves it, such as Anthropic or Ollama.
+# such as local-model; $provider is who serves it, such as Anthropic or Ollama.
 assistant-problem-context = The conversation no longer fits in what { $model } can read at once. Start a new chat, or choose a model that can read more.
 assistant-problem-key = { $provider } turned down the API key. Check it in Settings.
 assistant-problem-rate = { $provider } asks to slow down. Try again in a moment.
@@ -1079,17 +1040,23 @@ assistant-problem-refused = { $model } declined to answer.
 assistant-problem-other = { $model } did not answer: { $message }
 
 pdf-look-up = Look Up “{ $text }”
+# The right-click Look Up row when the selection is too long to quote whole.
+pdf-look-up-plain = Look Up
+# The right-click submenu holding the view, sharing and printing commands.
+reading-view-share-print = View, Share and Print
+# The Markdown right-click row that searches the document for a long selection.
+markdown-search-document = Search This Document
+# The thumbnail right-click submenu holding Insert Blank Page and Insert from File.
+pages-insert-pages = Insert Pages
 pdf-search-web = Search with Google
 pdf-open-link = Open Link
 reading-page = Page
 reading-scrolling = Scrolling
 reading-one = One
-reading-two = Two side by side
 reading-one-page = One Page
 reading-two-pages = Two pages side by side
 reading-move-page = Move the page
-reading-bookmark = Bookmark This Page
-reading-pages = Page layout
+reading-bookmark = Add Bookmark
 reading-more-marks = More marking tools
 reading-pen = Pen
 reading-text = Text
@@ -1098,7 +1065,6 @@ reading-page-tools = Page Tools
 reading-choose-app = Choose application…
 reading-invalid-app = Choose a Mac application.
 reading-launch-error = Could not open the Assistant application. { $error }
-reading-assistant-app = Reading bar Assistant
 reading-no-app = No app chosen
 reading-built-in-assistant = Built-in assistant panel
 reading-other-toolbars = Toggle auto-hide for other toolbars
@@ -1138,42 +1104,32 @@ rename-bookmarks-failed = Renamed, but could not update bookmarks: { $error }
 toolbar-customize = Customize Toolbar…
 toolbar-customize-title = Customize Toolbar
 toolbar-customize-title-full-screen = Customize Wide Toolbar
-toolbar-customize-hint = Drag tools onto the bar, or drag them off it here.
 toolbar-customize-full-screen-hint = Shared by wide windows and full screen.
-toolbar-customize-drop-hint = Release to take it off the bar.
-toolbar-customize-overflow-hint = Tools that don't fit are in ⋯.
-toolbar-customize-empty = Every tool is on the bar. Drag one here to take it off.
 toolbar-customize-tool-tip = Drag to move it, or drag it off the bar to remove it.
-toolbar-customize-tile-tip = Drag it to the bar, or click to add it.
 toolbar-reset = Reset to Default
-toolbar-reset-tip = Put the toolbar back to its standard arrangement.
-toolbar-reset-standard-tip = The toolbar is already in its standard arrangement.
-toolbar-reset-full-screen-tip = Put the wide toolbar back to its standard arrangement.
-toolbar-reset-full-screen-standard-tip = The wide toolbar is already in its standard arrangement.
 toolbar-done = Done
 toolbar-item-sidebar = Sidebar
 toolbar-item-back = Back
 toolbar-item-forward = Forward
 toolbar-item-assistant = Assistant
-toolbar-item-fit-width = Fit width
-toolbar-item-fit-page = Fit page
-toolbar-item-rotate-right = Rotate right
-toolbar-item-mark-up = Mark up
+toolbar-item-fit-width = Fit Width
+toolbar-item-fit-page = Fit Page
+toolbar-item-rotate-right = Rotate Right
+toolbar-item-mark-up = Mark Up
 toolbar-item-info = Info
 toolbar-item-share = Share
 toolbar-item-bookmark = Bookmark
-toolbar-item-notes = Notes
 toolbar-item-add-note = Add Note
 reading-add-note = Add Note
 reading-note-stop = Stop Adding Notes
 toolbar-item-undo = Undo
 toolbar-item-redo = Redo
-toolbar-item-rotate-left = Rotate left
-toolbar-item-zoom-out = Zoom out
-toolbar-item-zoom-in = Zoom in
-toolbar-item-one-page = One page
+toolbar-item-rotate-left = Rotate Left
+toolbar-item-zoom-out = Zoom Out
+toolbar-item-zoom-in = Zoom In
+toolbar-item-one-page = One Page
 toolbar-item-split = Split View
-toolbar-item-two-pages = Two pages
+toolbar-item-two-pages = Two Pages
 
 reading-tools = Tools
 reading-search-clear = Clear Search
@@ -1187,7 +1143,6 @@ tips-section-pages = Pages and files
 tips-look-up = Look up any word
 tips-look-up-body = Middle-click a word with a mouse, or Force Click it on a trackpad, to see its definition right on the page. You can also select text, right-click it and choose Look Up.
 tips-tool-letters = Tool letters
-tips-tool-letters-body = Press a letter to switch tools: V Select, M Move, N Note, L Laser. In Markup: P Pen, H Highlight, T Text, S Shape, E Circle Eraser, X Stroke Eraser, R Redact.
 tips-peek = Peek at a link
 tips-peek-body = Force Click a link to another page of this document to preview that page without losing your place. Click the preview to go there.
 tips-back = Go back after a link
@@ -1213,24 +1168,19 @@ tips-reading-locks-body = Open ⋯ → Reading Locks. Click a lock to stop zoomi
 tips-shortcuts = Change a shortcut
 tips-shortcuts-body = Open Settings → Shortcuts and click a key to change it. If another action uses that key, pick a suggestion, choose Custom… or leave it blank. Cancel keeps both shortcuts as they were.
 tips-split = Compare two views
-tips-split-body = Choose ⋯ → Split View and pick a layout. Use the same document twice or choose another file. Choose Close Split View to return to one pane.
 tips-context = Search in context
-tips-context-body = Choose Show All Results to see matches with nearby text. Click a result to jump to that page.
 tips-figure = Read a blurry figure
-tips-figure-body = Right-click a figure and choose Sharpen Image. Choose Restore Original Image to undo the change or Save Enhanced Copy… to keep a separate file.
 tips-ask = Ask about a passage
-tips-ask-body = Choose an assistant in Settings → Assistant. Use the Assistant button to open it while you read.
 # Final wording for the split, search, figure and assistant changes. Switch
 # each corresponding tip when its commands are present in the reader.
-tips-split-controls-body = Click Split View to compare two documents. Use the scroll bars beside the center divider to move each pane. To split by dragging, hold a tab or file at a window edge until the split areas appear. Click Split View again to close it.
-tips-context-sections-body = Open Context Search to see matches under their section titles when available. Click a result, then use Back to return to where you were.
+tips-split-controls-body = Click Split View to compare two documents. Use the scroll bars beside the center divider to move each pane. To split by dragging, hold a tab or file at a window edge until the split areas appear. Click the active layout in Split View Options or press the Split View shortcut to close it.
+tips-context-sections-body = Choose Show All Results to see matches under their section titles when available. Click a result, then use Back to return to where you were.
 tips-figure-edit-body = Right-click a figure and choose Sharpen Image. Press ⌘Z to undo it. Choose Copy Image to paste just the figure elsewhere.
 tips-ask-selection-body = Select text, right-click and choose Ask Assistant or the name of your AI app. Review the question before you send it.
 tips-replaced-file = Keep both versions of a file
 tips-replaced-file-body = If Cove detects that another app has replaced the PDF, it stops saving to that file. Choose Export a Copy to keep your edits.
 
 # Document tabs
-menu-new-window = New Window
 menu-reopen-closed-tab = Reopen Closed Tab
 settings-restore-session = Reopen windows and tabs after quitting
 settings-restore-session-note = Cove keeps file paths and reading positions on this Mac. Opening a file directly skips the previous session.
@@ -1238,20 +1188,17 @@ settings-forget-session = Forget Session and Turn Off
 settings-session-error = Cove couldn’t update the saved session. Check that the settings folder is writable and try again.
 session-file-unavailable = Cove couldn’t reopen a file. It may have moved, changed or become unavailable.
 session-opening = Reopening…
-menu-new-tab = Open in New Tab…
 menu-close-tab = Close Tab
 menu-close-other-tabs = Close Other Tabs
 menu-close-whole-window = Close Window
 menu-previous-tab = Show Previous Tab
 menu-next-tab = Show Next Tab
 menu-merge-all-windows = Merge All Windows
-tab-open-tooltip = Open in New Tab  { $shortcut }
 tab-save-failed = Cove couldn't save the edits in this file. Open this tab to choose what to do.
 tab-drag-out-hint = Drag out to open in a new window
 settings-open-files-in = Open files in
 settings-open-files-tabs = Tabs
 settings-open-files-windows = New windows
-
 
 reading-go-to-note-page = Go to Page { $page }
 reading-edit-note = Edit Note
@@ -1263,7 +1210,7 @@ markup-note-title-placeholder = Title (optional)
 notes-delete = Delete { $kind }
 pdf-context-add-note = Add Note
 pdf-context-add-text = Add Text
-pdf-context-bookmark = Bookmark Page
+pdf-context-bookmark = Add Bookmark
 pdf-context-remove-bookmark = Remove Bookmark
 pdf-context-share = Share…
 pdf-context-delete-pages = { $count ->
@@ -1285,9 +1232,6 @@ bookmarks-count = { $count ->
     [one] 1 bookmark
    *[other] { $count } bookmarks
 }
-markup-notes-count = { $count ->
-    [one] 1 item
-   *[other] { $count } items
 }
 bookmarks-clear-title = { $count ->
     [one] Clear 1 bookmark?
@@ -1299,7 +1243,6 @@ notes-clear-title = Clear all { $count } notes?
 notes-clear-markups-title = Clear all { $count } notes and markups?
 notes-clear-detail = This removes { $breakdown } from “{ $file }”. Undo (⌘Z) brings them all back.
 notes-clear-confirm = Clear All
-notes-new-folder = New Folder
 notes-folder-default = New Folder
 notes-folder-rename = Rename Folder
 notes-folder-delete-action = Delete Folder
@@ -1313,18 +1256,15 @@ share-customize = Customize Share Menu…
 share-app-failed = Couldn't open “{ $file }” in { $app }: { $error }
 share-web-app-notice = { $app } is open, and “{ $file }” is selected in Finder. Drag it into { $app } to attach it.
 settings-share-menu = Share menu
-settings-share-note = Apps added here appear in Share, below AirDrop, Mail and Messages. Cove saves your edits first, then hands the PDF to the app.
+settings-share-note = Apps added here appear in Share, below AirDrop, Mail and Messages. Cove saves your edits first, then hands the file to the app.
 settings-share-customize = Customize Share Menu…
-settings-share-web = Web app: opens { $app } and selects the PDF in Finder to drag in.
+settings-share-web = Web app: opens { $app } and selects the file in Finder to drag in.
 # The same, short enough for one line in its fixed 40-point row; the row's
 # title already names the app.
-settings-share-web-short = Web app: drag in the PDF from Finder
-settings-share-browser = Opens the PDF in a browser tab.
+settings-share-web-short = Web app: drag in the file from Finder
+settings-share-browser = Opens the file in a browser tab.
 settings-share-missing = Not found
-settings-share-remove = Remove
-settings-share-add = Add App…
 settings-share-picker = Choose apps for the Share menu
-settings-share-picker-hint = Web apps made with Chrome or Safari are in the Applications folder inside your home folder.
 app-start-filter = Search recents…
 app-start-heading = Recents
 app-start-view-grid = Show as Grid
@@ -1341,30 +1281,24 @@ app-start-type-other = File
 app-start-drop-cue = Drop files anywhere to open
 app-start-clear = Clear Recents…
 app-start-clear-title = Clear recent files?
-app-start-clear-body = This empties Cove’s recent files and File › Open Recent. Your files aren’t touched.
+app-start-clear-body = This empties Cove’s recent files on the Start screen and in the File menu. Your files aren’t touched.
 app-start-clear-confirm = Clear
 app-start-menu-open = Open
 app-start-menu-reveal = Show in Finder
 app-start-menu-remove = Remove from Recents
 app-start-no-match = No recent files match “{ $query }”
 app-start-clear-filter = Clear Search
-app-start-modified = Modified { $date }
 app-start-welcome = Welcome to Cove
 app-start-subtitle = Read and mark up PDFs, Markdown files, photos and SVGs.
-app-start-open-file = Open File…
 app-start-drop-here = Drop to open
-app-start-drop-kinds = PDFs, photos and Markdown
-app-start-key-open = Open
-app-start-key-settings = Settings
+app-start-drop-kinds = PDFs, Markdown files, photos and SVGs
 app-start-cleared = No recent files
 app-start-yesterday = Yesterday
 
-markup-options = { $tool } options
 markup-section-color = Color
 markup-section-thickness = Thickness
 markup-section-style = Style
 markup-section-size = Size
-markup-section-eraser = Eraser
 markup-section-redact-fill = Fill after applying
 markup-section-tools = Tools
 markup-section-tool-settings = Tool settings
@@ -1382,7 +1316,7 @@ markup-eraser-small = Small
 markup-eraser-medium = Medium
 markup-eraser-large = Large
 markup-note-color-hint = New notes use this color.
-markup-note-color = Note color
+markup-note-color = Note Color
 markup-redact-black = Black
 markup-redact-charcoal = Charcoal
 markup-redact-white = White
@@ -1394,26 +1328,17 @@ markup-more-shapes = More Shapes
 markup-more-actions = Actions
 markup-more-hidden = Hidden tools
 markup-no-color = No color
-markup-customize-menu = Customize Markup Toolbar…
-markup-customize-title = Customize Markup Toolbar
-markup-customize-hint = Drag items into the markup bar above, or drag them back here to remove them.
 markup-customize-drop-remove = Release to remove “{ $item }” from the bar.
-markup-customize-overflow = Tools that don’t fit are in ⋯.
-markup-in-bar = In the bar. Drag it within the bar to move it.
-markup-drag-into-bar = Drag into the bar
 markup-default-set = …or drag the default set into the bar.
 markup-all-tools-on-bar = All tools are on the toolbar.
-markup-all-settings-on-bar = All tool settings are on the toolbar.
-markup-setting-tiles = Tool settings
-markup-quick-colors = Quick colors
-markup-pin-pen-color = Pen color
-markup-pin-pen-thickness = Pen thickness
-markup-pin-eraser-mode = Eraser mode
-markup-pin-highlight-color = Highlight color
-markup-pin-highlight-style = Highlight style
-markup-pin-text-color = Text color
-markup-pin-text-size = Text size
-markup-pin-redact-fill = Redact fill
+markup-pin-pen-color = Pen Color
+markup-pin-pen-thickness = Pen Thickness
+markup-pin-eraser-mode = Eraser Mode
+markup-pin-highlight-color = Highlight Color
+markup-pin-highlight-style = Highlight Style
+markup-pin-text-color = Text Color
+markup-pin-text-size = Text Size
+markup-pin-redact-fill = Redact Fill
 markup-setting-value = { $setting }: { $value }
 markup-text-size-smaller = Smaller text
 markup-text-size-larger = Larger text
@@ -1427,21 +1352,19 @@ reading-word-count = { $count } words
 reading-text-size = Text Size
 reading-text-size-tip = Text Size (pt)
 reading-point-unit = pt
-reading-smaller-text-tip = Smaller Text  ⌘−
-reading-larger-text-tip = Larger Text  ⌘+
 reading-no-matches = No matches
 reading-clear-search = Clear Search
 reading-width-label = Reading Width
 reading-width-focused = Focused
 reading-width-full = Full
 reading-more = More
-reading-copy-markdown = Copy Markdown
+reading-copy-markdown = Copy All as Markdown
 reading-copy-all-markdown = Copy All as Markdown
 reading-export-image = Export Image…
 reading-cove-tips = Cove Tips
 reading-markdown-tips = Use the Outline to jump to a heading, or search with ⌘F. Change text size with ⌘− and ⌘+. Open ⋯ → Reading Locks to keep your place.
 reading-photo-tips = Use the arrow keys to browse the filmstrip. Choose ⋯ → Image Tools to crop, rotate or flip a photo. Open Reading Locks in ⋯ to keep your place.
-reading-svg-tips = Switch the Background to Warm, White, Dark or Checkerboard to check transparency. Use ⋯ to copy a PNG or the SVG source. Open Reading Locks there to keep your place.
+reading-svg-tips = Switch Canvas Backdrop to Warm, White, Dark or Checkerboard to check transparency. Use ⋯ to copy a PNG or the SVG source. Open Reading Locks there to keep your place.
 reading-copy-code = Copy Code
 reading-rename-confirm = Rename
 menu-save = Save
@@ -1460,7 +1383,6 @@ reading-rename-file = Rename…
 reading-reveal-file = Show in Finder
 reading-copy = Copy
 reading-copied = Copied
-reading-backdrop = Background
 reading-backdrop-warm = Warm
 reading-backdrop-light = White
 reading-backdrop-dark = Dark
@@ -1481,7 +1403,6 @@ reading-crop-start = Drag across the photo to choose an area
 reading-crop-adjust = Drag the corners to adjust
 reading-crop-apply = Apply Crop
 reading-rotate-flip = Rotate and Flip
-reading-copy-svg = Copy SVG Source
 reading-copy-image = Copy Image
 reading-print = Print…
 reading-share = Share…
@@ -1490,14 +1411,14 @@ reading-crop = Crop
 reading-adjust-color = Adjust Color…
 reading-resize = Resize…
 reading-markup = Markup
-reading-inspector = Inspector
-reading-image-details = Details
+reading-image-details = Inspector
 reading-rotate-left = Rotate Left
 reading-rotate-right = Rotate Right
 reading-flip-horizontal = Flip Horizontal
 reading-flip-vertical = Flip Vertical
 reading-cancel = Cancel
 reading-save = Save
+reading-save-copy = Save Copy…
 reading-play = Play
 reading-pause = Pause
 reading-zoom-in = Zoom In
@@ -1512,15 +1433,12 @@ reading-larger-text = Larger Text
 reading-smaller-text = Smaller Text
 
 color-picker-eyedropper = Pick a color from the screen
-color-picker-hex = Hex color
 color-picker-recent = Recent
 color-picker-replace = Replace a Swatch…
 color-picker-replace-hint = Click a swatch to put this color in its place.
 color-picker-restore = Restore Default Swatches
 color-picker-custom = Custom color…
 settings-accent-tuned = Cove fine-tunes this color slightly so text stays easy to read.
-app-start-open-tip = Open a file
-markup-options-tip = { $tool } Options
 # Hover help on the active markup tool: its current setting, and that a
 # second click opens its options.
 markup-adjust-tip = { $tool } · { $setting } · click again for options
@@ -1535,18 +1453,15 @@ markup-extra-text-style = Use this font for the text box.
 markup-clear-all = Clear All Markups…
 notes-edit = Edit Note…
 notes-change-color = Change Color
-notes-jump = Jump to Page
 notes-copy = Copy Text
 notes-delete-note = Delete Note
-notes-color-changed = Change Note Color
 share-customize-title = Customize Share Menu
-share-customize-hint = Drag to reorder. Switch off anything you never use.
+share-customize-hint = Use the arrows to reorder. Switch off anything you never use.
 share-add-app = Add App…
 share-remove-app = Remove from Share Menu
 share-restore = Restore Defaults
 reading-back = Back
 reading-forward = Forward
-reading-pan = Pan
 markdown-edit = Edit Markdown
 markdown-editing = Editing
 markdown-saved = Saved
@@ -1580,8 +1495,6 @@ laser-short = Short
 laser-medium = Medium
 laser-long = Long
 laser-turn-off = Turn Off Laser
-menu-split-view = Split View
-pdf-split-close = Close Split View
 pdf-live-reload-dirty = This PDF changed on disk. Your edits are kept — Export a copy or reopen to see the updated file.
 laser-trail = Trail
 laser-trail-hint = Fades behind the pointer
@@ -1589,7 +1502,6 @@ laser-dot = Dot
 laser-dot-hint = Just the dot, no tail
 laser-edge-bounce = Edge Bounce
 laser-hint = Pointing only. Never changes your file.
-laser-close = Turn off Laser Pointer
 
 # The same catalog arranges the reading and markup controls.
 toolbar-unified-hint = Drag between rows to move. Drag from here to add, or back here to remove. Tab selects a tool.
@@ -1616,16 +1528,7 @@ toolbar-update-favorite = Update
 toolbar-shared-markup = Markup and favorites are shared across views.
 toolbar-favorite-keys = Press ⌥Return to edit a selected favorite or create a new one.
 
-menu-compare-tabs = Compare Recent Tabs
 menu-link-scrolling = Link Scrolling
-pair-link = Link scroll
-pair-unlink = Unlink
-pair-done = Done
-pair-link-tip = Align the pages first, then link their scrolling
-pair-done-tip = Keep both tabs open and show only the active PDF
-pair-drop-left = View on Left
-pair-drop-right = View on Right
-pair-continuous = Use continuous scrolling in both PDFs to link them.
 
 settings-width-margins = Page Margins
 settings-width-edge = Edge to Edge
@@ -1634,7 +1537,6 @@ settings-width-wide = Wide
 settings-width-extra-wide = Extra Wide
 settings-width-hint = Used for Fit Width and when you zoom out until the page fits.
 
-menu-paper = PDF Paper
 menu-paper-original = Original
 menu-paper-night = Night
 menu-paper-hearth = Hearth

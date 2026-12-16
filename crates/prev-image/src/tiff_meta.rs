@@ -73,7 +73,25 @@ fn strips<'a>(tiff: &'a [u8], exif: &exif::Exif) -> Option<Vec<&'a [u8]>> {
 pub fn carry(original: &[u8], encoded: &[u8]) -> Option<Vec<u8>> {
     let reader = Reader::new();
     let source = reader.read_raw(original.to_vec()).ok()?;
-    let target = reader.read_raw(encoded.to_vec()).ok()?;
+    write(encoded, source.fields(), source.little_endian())
+}
+
+/// Native RAW development outputs RGB, not the sensor layout or its tags.
+pub fn with_profile(encoded: &[u8], profile: Vec<u8>) -> Option<Vec<u8>> {
+    let field = Field {
+        tag: Tag(Context::Tiff, 34675), // InterColorProfile
+        ifd_num: In::PRIMARY,
+        value: Value::Undefined(profile, 0),
+    };
+    write(encoded, std::iter::once(&field), true)
+}
+
+fn write<'a>(
+    encoded: &[u8],
+    fields: impl Iterator<Item = &'a Field>,
+    little_endian: bool,
+) -> Option<Vec<u8>> {
+    let target = Reader::new().read_raw(encoded.to_vec()).ok()?;
     let strips = strips(encoded, &target)?;
     let mut writer = Writer::new();
     for field in target.fields().filter(|field| field.ifd_num == In::PRIMARY) {
@@ -87,14 +105,14 @@ pub fn carry(original: &[u8], encoded: &[u8]) -> Option<Vec<u8>> {
         value: Value::Short(vec![1]),
     };
     writer.push_field(&upright);
-    for field in source.fields().filter(|field| field.ifd_num == In::PRIMARY) {
+    for field in fields.filter(|field| field.ifd_num == In::PRIMARY) {
         if !is_layout(field.tag) {
             writer.push_field(field);
         }
     }
     writer.set_strips(&strips, In::PRIMARY);
     let mut out = std::io::Cursor::new(Vec::new());
-    writer.write(&mut out, source.little_endian()).ok()?;
+    writer.write(&mut out, little_endian).ok()?;
     Some(out.into_inner())
 }
 
