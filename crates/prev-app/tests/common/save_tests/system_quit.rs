@@ -38,14 +38,11 @@ fn clean_pdf_replies_yes_on_settle() {
     assert_eq!(std::fs::read(&path).unwrap(), old);
 }
 
-#[test]
-fn waits_for_grade_still_being_typed() {
+fn type_grade(d: &mut Driver, id: window::Id) {
     use iced::widget::text_editor::{Action as TextAction, Edit};
     use prev::pdf::{markup::Tool, viewer::PdfMessage};
     use prev_pdf::geometry::Point;
 
-    let (_dir, path) = form_in_folder();
-    let (mut d, id) = Driver::new().with_file(&path);
     let doc = d.prev.doc(id);
     d.send_edit(doc, EditMessage::SetTool(Tool::TextBox));
     let (x, y) = d
@@ -63,9 +60,7 @@ fn waits_for_grade_still_being_typed() {
         },
     );
     d.send_viewer(doc, PdfMessage::Release { x, y });
-    wait_for(&mut d, "grade text box", |d| {
-        d.viewer(id).edit.text.is_some()
-    });
+    wait_for(d, "grade text box", |d| d.viewer(id).edit.text.is_some());
     for ch in "Grade A".chars() {
         d.send_edit(
             doc,
@@ -73,6 +68,14 @@ fn waits_for_grade_still_being_typed() {
         );
     }
     assert_eq!(d.prev.save_state(doc), SaveState::Owed);
+}
+
+#[test]
+fn waits_for_grade_still_being_typed() {
+    let (_dir, path) = form_in_folder();
+    let (mut d, id) = Driver::new().with_file(&path);
+    type_grade(&mut d, id);
+    let doc = d.prev.doc(id);
     let release = d.block_pdf_worker(id, LIMIT);
     system_quit(&mut d);
     d.run_for(Duration::from_millis(30));
@@ -619,5 +622,193 @@ fn photo_stroke_reopens_pixel_exact_after_export_or_close_with_another_file_open
         }
         assert!(std::fs::read(&other).unwrap() == untouched);
         assert!(d.prev.windows.contains_key(&second));
+    }
+}
+
+#[cfg(feature = "public-updates")]
+mod update_311 {
+    use super::*;
+    use prev::app::updates::{Event, State};
+
+    fn restart(d: &mut Driver, root: &Path) {
+        d.prev.updates.fixture(root);
+        d.send(Message::Updates(Event::Act));
+    }
+
+    #[test]
+    fn typed_grade_and_late_edit_both_reach_disk_before_restart() {
+        let (dir, a) = form_in_folder();
+        let (_other, b) = form_in_folder();
+        let original = std::fs::read(&b).unwrap();
+        let (mut d, w) = Driver::new().with_file(&a);
+        d.open(&b);
+        type_grade(&mut d, w);
+        let release = d.block_pdf_worker(w, LIMIT);
+        restart(&mut d, dir.path());
+        d.run_for(Duration::from_millis(25));
+        assert!(d.prev.updates.handoffs.is_empty() && !d.exited);
+        assert_eq!(d.prev.save_state(d.prev.doc(w)), SaveState::Saving);
+        assert!(notes_on_disk(&a).is_empty());
+        release();
+        wait_for(&mut d, "grade and exit", |d| d.exited);
+        assert_eq!(d.prev.updates.handoffs, [true]);
+        assert_eq!(notes_on_disk(&a), ["Grade A"]);
+        assert!(notes_on_disk(&b).is_empty());
+        assert_eq!(std::fs::read(&b).unwrap(), original);
+
+        let (mut d, wa) = Driver::new().with_file(&a);
+        let wb = d.open(&b);
+        let release = d.block_pdf_worker(wb, LIMIT);
+        d.edit(wb, note("Pending"));
+        restart(&mut d, dir.path());
+        wait_for(&mut d, "first pass", |d| {
+            !d.prev.closing.contains_key(&d.prev.doc(wa))
+        });
+        d.edit(wa, fill(&a, "Late"));
+        release();
+        wait_for(&mut d, "late edit", |d| d.exited);
+        assert_eq!(field_on_disk(&a, "name").value, "Late");
+        assert_eq!(notes_on_disk(&b), ["Pending"]);
+        assert_eq!(d.prev.updates.handoffs, [true]);
+    }
+
+    #[test]
+    fn pending_grade_and_form_hold_restart_and_quit_until_both_files_are_safe() {
+        for relaunch in [true, false] {
+            let (dir, a) = form_in_folder();
+            let (_other, b) = form_in_folder();
+            let before = std::fs::read(&b).unwrap();
+            let (mut d, wa) = Driver::new().with_file(&a);
+            let wb = d.open(&b);
+            d.edit(wa, note("Grade A"));
+            click_field(&mut d, wa, "name");
+            type_text(&mut d, wa, "Ada");
+            let release = d.block_pdf_worker(wa, LIMIT);
+            d.prev.updates.fixture(dir.path());
+            if relaunch {
+                d.send(Message::Updates(Event::Act));
+            } else {
+                d.quit(wb);
+            }
+            d.run_for(Duration::from_millis(30));
+            assert_eq!(d.prev.save_state(d.prev.doc(wa)), SaveState::Saving);
+            assert!(d.prev.updates.handoffs.is_empty() && !d.exited);
+            release();
+            wait_for(&mut d, "safe exit", |d| d.exited);
+            assert_eq!(d.prev.updates.handoffs, [relaunch]);
+            assert_eq!(notes_on_disk(&a), ["Grade A"]);
+            assert_eq!(field_on_disk(&a, "name").value, "Ada");
+            assert!(notes_on_disk(&b).is_empty());
+            assert_eq!(std::fs::read(&b).unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn changed_file_timeout_and_layout_error_leave_offer_ready() {
+        for reason in ["changed", "timeout", "layout"] {
+            let (dir, a) = form_in_folder();
+            let (mut d, w) = Driver::new().with_file(&a);
+            d.edit(w, note("Grade A"));
+            let release = d.block_pdf_worker(w, LIMIT);
+            if reason == "changed" {
+                replace_on_disk(&a, &form_pdf());
+            }
+            restart(&mut d, dir.path());
+            if reason == "timeout" {
+                d.send(Message::SystemQuitWaitOver(d.prev.system_quit_ticket));
+            }
+            if reason == "layout" {
+                std::fs::create_dir(d.prev.updates.restart_path().unwrap()).unwrap();
+            }
+            release();
+            wait_for(&mut d, "cancel", |d| !d.prev.quit_in_progress());
+            assert!(!d.exited && !d.prev.updates.restart && d.prev.updates.handoffs.is_empty());
+            assert!(matches!(d.prev.updates.state, State::Ready(..)));
+            if reason == "layout" {
+                assert!(d.prev.updates.problem.is_some());
+            }
+            if reason == "changed" {
+                assert!(notes_on_disk(&a).is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn opt_out_drops_stage_ignores_old_completion_and_suppresses_actions() {
+        let (dir, a) = form_in_folder();
+        let (mut d, w) = Driver::new().with_file(&a);
+        d.prev.updates.fixture(dir.path());
+        let State::Ready(_, stage) = &d.prev.updates.state else {
+            unreachable!()
+        };
+        let path = stage.dir.clone();
+        d.send(Message::Updates(Event::Enable(false)));
+        assert!(!path.exists());
+        for event in [
+            Event::Act,
+            Event::Timer(1),
+            Event::Finished(0, State::Failed),
+        ] {
+            d.send(Message::Updates(event));
+            assert!(matches!(d.prev.updates.state, State::Idle));
+        }
+        d.quit_and_wait(w, LIMIT);
+        assert!(d.prev.updates.handoffs.is_empty());
+        let mut second = Driver::new();
+        second.prev.updates.fixture(dir.path());
+        assert!(!second.prev.updates.enabled);
+    }
+
+    #[test]
+    fn unexported_photo_and_closed_window_writes_veto_restart() {
+        let (dir, p) = png_in_folder(500, 400);
+        let (mut d, w) = Driver::new().with_file(&p);
+        d.open_photo_markup(w, Some("Grade A"), LIMIT);
+        restart(&mut d, dir.path());
+        assert!(!d.prev.updates.restart && d.prev.updates.handoffs.is_empty());
+        let output = dir.path().join("export.png");
+        d.export_photo_png(w, &output);
+        wait_for(&mut d, "exported image", |_| ::image::open(&output).is_ok());
+        assert_ne!(
+            ::image::open(output).unwrap().to_rgba8(),
+            ::image::open(p).unwrap().to_rgba8()
+        );
+
+        let (dir, a) = form_in_folder();
+        let (_other, b) = form_in_folder();
+        let (mut d, w) = Driver::new().with_file(&a);
+        d.open(&b);
+        let release = d.block_pdf_worker(w, LIMIT);
+        d.edit(w, note("Closed"));
+        d.send(Message::WindowClosed(w));
+        restart(&mut d, dir.path());
+        assert!(d.prev.updates.handoffs.is_empty());
+        release();
+        wait_for(&mut d, "last write", |d| d.exited);
+        assert_eq!(d.prev.updates.handoffs, [true]);
+        assert_eq!(notes_on_disk(&a), ["Closed"]);
+    }
+
+    #[test]
+    fn markdown_edit_is_never_discarded_on_restart() {
+        use iced::widget::text_editor;
+        use markdown::Message as M;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("notes.md");
+        std::fs::write(&file, "exam").unwrap();
+        let mut d = Driver::new();
+        let (_, doc) = d.open_markdown(&file, LIMIT);
+        d.send_markdown(doc, M::ToggleEdit);
+        d.send_markdown(
+            doc,
+            M::EditAction(text_editor::Action::Edit(text_editor::Edit::Insert('!'))),
+        );
+        d.send_markdown(doc, M::SaveEdit);
+        restart(&mut d, dir.path());
+        assert!(d.prev.updates.handoffs.is_empty());
+        wait_for(&mut d, "markdown saved", |_| {
+            std::fs::read_to_string(&file).unwrap().contains('!')
+        });
+        assert_eq!(std::fs::read_to_string(&file).unwrap().len(), 5);
     }
 }

@@ -203,6 +203,14 @@ impl Prev {
                 front = existing_selection.or(Some(doc));
             }
         }
+        #[cfg(feature = "public-updates")]
+        if launch && self.updates.restore.is_some() {
+            self.updates.opening = true;
+            if !self.updates.extra.is_empty() {
+                let extra = std::mem::take(&mut self.updates.extra);
+                tasks.push(self.open_paths(extra));
+            }
+        }
         if let Some(doc) = front {
             tasks.push(self.focus_opened_doc(doc));
             if launch {

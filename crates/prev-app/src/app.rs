@@ -37,6 +37,8 @@ pub mod paired;
 pub mod reading_assistant;
 pub mod reading_places;
 pub mod session;
+#[cfg(feature = "public-updates")]
+pub mod updates;
 pub mod settings_view;
 pub mod shortcut_editor;
 pub mod tab_move;
@@ -229,6 +231,8 @@ pub struct ShareDrag {
 }
 
 pub struct Prev {
+    #[cfg(feature = "public-updates")]
+    pub updates: updates::Updates,
     pub session: session::Session,
     pub places: prev_store::places::Places,
     pub dirty_places: BTreeMap<DocId, reading_places::PendingPlace>,

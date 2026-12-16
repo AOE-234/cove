@@ -255,6 +255,7 @@ impl PdfWindow {
             ),
         );
         more.finish(
+            Message::Reading,
             items,
             (!self.image_mode).then_some(Message::Tips(true)),
             Message::OpenSettings,

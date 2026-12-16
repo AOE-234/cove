@@ -582,6 +582,8 @@ impl Content {
 #[derive(Debug, Clone)]
 pub enum Message {
     MarkupSettingsWritten(std::thread::ThreadId),
+    #[cfg(feature = "public-updates")]
+    Updates(updates::Event),
     RestoreSession(bool),
     SessionChecked(u64, Vec<Option<FileKind>>),
     ReadingPlaceDue(DocId, u64),

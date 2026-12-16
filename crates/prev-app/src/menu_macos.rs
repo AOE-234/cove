@@ -202,6 +202,11 @@ pub fn set_handler(handler: impl Fn(Action) + Send + 'static) {
         winit::platform::macos::flush_document_scroll();
         let id = event.id.as_ref();
         let name = id.split_once(':').map_or(id, |(name, _)| name);
+        #[cfg(feature = "public-updates")]
+        if name == "updates" {
+            crate::post(crate::External::Updates(crate::app::updates::Event::Act));
+            return;
+        }
         let Some(action) = menu_action(name)
         else {
             return;
@@ -518,3 +523,13 @@ pub use state_sync::{MenuState, set_close_tab_label, set_document_edited, sync_m
 mod reading_bar_menu_tests;
 #[cfg(test)]
 mod shortcut_tests;
+
+#[cfg(feature = "public-updates")]
+pub fn update_item(title: &str, enabled: bool) {
+    ITEMS.with_borrow(|items| {
+        if let Some(item) = items.get("updates") {
+            if item.text() != title { item.set_text(title); }
+            if item.is_enabled() != enabled { item.set_enabled(enabled); }
+        }
+    });
+}

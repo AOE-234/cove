@@ -12,6 +12,7 @@ repository.workspace = true
 workspace = true
 
 [features]
+public-updates = []
 default = ["all-locales"]
 all-locales = []
 # Headless tests in the app also use the private pasteboard and simulated input.

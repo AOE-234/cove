@@ -46,6 +46,8 @@ pub enum External {
     /// The Move to Trash warning with this number was answered: whether
     /// to move the files, and whether "Don't ask again" was ticked.
     TrashAnswered(u64, bool, bool),
+    #[cfg(feature = "public-updates")]
+    Updates(app::updates::Event),
     SystemQuitRequested,
     /// A menu bar item was chosen.
     Menu(prev::shortcuts::Action),

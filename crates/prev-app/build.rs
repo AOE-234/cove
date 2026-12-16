@@ -83,6 +83,26 @@ fn built_date() -> String {
 }
 
 fn main() {
+    if std::env::var_os("CARGO_FEATURE_PUBLIC_UPDATES").is_some() {
+        println!("cargo:rerun-if-changed=updater");
+        let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+        assert!(
+            std::process::Command::new("/usr/bin/swiftc")
+                .args([
+                    "-O",
+                    "-target",
+                    "arm64-apple-macos15",
+                    "updater/Update.swift",
+                    "updater/Swap.swift",
+                    "updater/main.swift",
+                    "-o"
+                ])
+                .arg(out.join("cove-update"))
+                .status()
+                .expect("Swift compiler")
+                .success()
+        );
+    }
     // Integration tests link the library without cfg(test). Mirror the dev
     // dependency's test-support feature without a dependency on ourselves.
     println!("cargo::rustc-check-cfg=cfg(headless)");

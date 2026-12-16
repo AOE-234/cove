@@ -77,6 +77,23 @@ mod macos {
     pub fn run() {
         prev::i18n::set_language(Some("en"));
         let (menu, _, _) = build().unwrap();
+        let app = group(menu.items(), "Cove");
+        #[cfg(feature = "public-updates")]
+        {
+            let entries = app.items();
+            assert!(matches!(&entries[0], MenuItemKind::Predefined(_)));
+            assert!(
+                matches!(&entries[1], MenuItemKind::MenuItem(i) if i.text()=="Check for Updates…")
+            );
+            assert!(matches!(&entries[2], MenuItemKind::Predefined(_)));
+            assert!(
+                matches!(&entries[3], MenuItemKind::MenuItem(i) if i.id().as_ref()=="settings")
+            );
+            prev::menu_macos::update_item("Checking for Updates…", false);
+            assert!(has_item(&app, "Checking for Updates…", Some(false)));
+        }
+        #[cfg(not(feature = "public-updates"))]
+        assert!(!has_item(&app, "Check for Updates…", None));
         for name in ["File", "Edit", "View", "Tools", "Window", "Help"] {
             group(menu.items(), name);
         }

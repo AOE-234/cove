@@ -4196,3 +4196,47 @@ mod reading_controls;
 mod search_text;
 mod travel;
 mod window_drag;
+
+#[cfg(feature = "public-updates")]
+#[test]
+#[ignore = "writes the requested update pictures to PREV_WISH_SHOTS_OUT"]
+fn update_311_pictures() {
+    use prev::app::updates::State;
+    let root = tempfile::tempdir().unwrap();
+    let out = PathBuf::from(std::env::var_os("PREV_WISH_SHOTS_OUT").unwrap());
+    ui::motion::set_reduced(true);
+    load_ui_fonts();
+    for dark in [false, true] {
+        let shade = if dark { "dark" } else { "light" };
+        let theme = cove_theme(dark);
+        let mut pdf = fixture(1000.);
+        pdf.prev.updates.fixture(root.path());
+        pdf.send_pdf(P::Overflow(Some(pdf_window::Bar::Main)));
+        pdf.settle(vec![]);
+        assert!(label_bounds(&mut pdf, "Restart to Update").is_some());
+        render_with_theme(&mut pdf, theme.clone(), &out, &format!("more-{shade}.png"));
+        let mut settings = open_settings_tab(start_app(960., false), settings_view::SettingsTab::General);
+        settings.prev.theme = theme.clone();
+        settings.prev.updates.fixture(root.path());
+        let ready = settings.prev.updates.state.clone();
+        for (name, state) in [("idle", State::Idle), ("checking", State::Checking), ("ready", ready), ("failed", State::Failed)] {
+            settings.prev.updates.state = state;
+            settings.settle(vec![]);
+            assert!(label_bounds(&mut settings, "Updates").is_some());
+            render_with_theme(&mut settings, theme.clone(), &out, &format!("{name}-{shade}.png"));
+        }
+    }
+}
+
+#[cfg(not(feature = "public-updates"))]
+#[test]
+fn update_311_local_build_has_no_check_or_restart_action() {
+    let mut settings = open_settings_tab(start_app(960., false), settings_view::SettingsTab::General);
+    let labels = laid_out_labels(&mut settings);
+    assert!(labels.iter().any(|(text, _)| text == "Local build"));
+    assert!(!labels.iter().any(|(text, _)| text == "Check Now"));
+    let mut pdf = fixture(1000.);
+    pdf.send_pdf(P::Overflow(Some(pdf_window::Bar::Main)));
+    pdf.settle(vec![]);
+    assert!(label_bounds(&mut pdf, "Restart to Update").is_none());
+}

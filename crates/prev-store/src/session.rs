@@ -311,3 +311,46 @@ fn invalid() -> io::Error {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(feature = "public-updates")]
+pub mod restart {
+    use super::*;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+
+    pub fn prepare(root: &Path) -> io::Result<()> {
+        paths::refuse_real_folder_in_tests(root);
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(root)?;
+        let meta = root.symlink_metadata()?;
+        if !meta.is_dir() || meta.permissions().mode() & 0o077 != 0 {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
+    pub fn helper(path: &Path, bytes: &[u8]) -> io::Result<()> {
+        crate::atomic::write_create_new(path, bytes)?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+    }
+
+    pub fn save(path: &Path, windows: Vec<Window>) -> io::Result<()> {
+        Store::new(Some(path.to_owned())).write(true, windows)
+    }
+
+    pub fn read(path: &Path) -> io::Result<Vec<Window>> {
+        let data = paths::read_regular(path, MAX_BYTES)?;
+        let record: Record = toml::from_str(std::str::from_utf8(&data).map_err(|_| invalid())?)
+            .map_err(|_| invalid())?;
+        if !record.valid() {
+            return Err(invalid());
+        }
+        Ok(record.windows)
+    }
+
+    pub fn restored(path: &Path) -> io::Result<()> {
+        paths::refuse_real_folder_in_tests(path);
+        fs::remove_file(path)
+    }
+}

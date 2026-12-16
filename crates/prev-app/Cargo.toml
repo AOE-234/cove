@@ -11,6 +11,7 @@ repository.workspace = true
 workspace = true
 
 [features]
+public-updates = ["prev-chrome/public-updates", "prev-store/public-updates"]
 default = ["all-locales"]
 all-locales = ["prev-chrome/all-locales"]
 mcp = ["dep:rmcp", "dep:tokio", "dep:interprocess"]
