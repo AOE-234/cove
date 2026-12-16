@@ -4,6 +4,7 @@ use crate::app::save_tests::{
 };
 use crate::app::session_tests::{paths, reopen, three_tabs};
 use prev::pdf::viewer::{PdfMessage, Zoom};
+use crate::app::tab_open::OpenFrom;
 use std::fs;
 use std::time::Duration;
 
@@ -125,6 +126,38 @@ fn clean_quit_restores_both_groups_order_focus_geometry_and_each_pdf_place_lazil
         assert_eq!(d.prev.save_state(doc), SaveState::Saved);
     }
     assert!(d.prev.session.sleeping.is_empty() && fs::read(&files[1]).unwrap() == bytes);
+}
+
+#[test]
+fn a_pdf_dropped_into_a_markdown_window_restores_both_and_keeps_its_grade() {
+    let dir = tempfile::tempdir().unwrap();
+    let (notes, exam) = (dir.path().join("Notes.md"), dir.path().join("Exam.pdf"));
+    fs::write(&notes, "# Notes\n").unwrap();
+    fs::write(&exam, form_pdf()).unwrap();
+    let mut d = Driver::new();
+    let store = enable(&mut d, dir.path());
+    let task = d.prev.open_document(notes.clone());
+    d.add(task);
+    loaded(&mut d);
+    let window = owner(&d, &notes);
+    let task = d.prev.open_from(vec![exam.clone()], OpenFrom::Strip(window));
+    d.add(task);
+    loaded(&mut d);
+    assert_eq!(owner(&d, &exam), window);
+    assert!(d.run_until(LIMIT, |d| d.pdf(window).is_some_and(|pdf| pdf.viewer().is_some())));
+    d.edit(window, fill(&exam, "97"));
+    quit(&mut d, window);
+    assert_eq!(field_on_disk(&exam, "name").value, "97");
+    drop(d);
+
+    let mut d = launch(&store, vec![]);
+    assert!(d.run_until(LIMIT, |d| {
+        !d.prev.session.checking() && d.prev.windows.len() == 2 && d.prev.session.opening.is_empty()
+    }));
+    assert_ne!(owner(&d, &exam), owner(&d, &notes));
+    assert_eq!(d.prev.title(owner(&d, &exam)), "Exam.pdf");
+    assert_eq!(field_on_disk(&exam, "name").value, "97");
+    assert_eq!(fs::read_to_string(&notes).unwrap(), "# Notes\n");
 }
 
 #[test]

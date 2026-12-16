@@ -341,6 +341,7 @@ impl Prev {
         let groups = windows
             .into_iter()
             .filter_map(|(_, window)| self.snapshot_window(window))
+            .flat_map(by_format)
             .collect();
         if self.session.store.finish(groups).is_err() {
             // A layout failure must never enter the document recovery flow
@@ -402,4 +403,38 @@ impl Prev {
             intent: Intent::Reopen(slot),
         })
     }
+}
+
+/// A dropped file can share a window with another format, but a saved window
+/// holds PDFs or other documents, not both, so such a window is saved as one
+/// window per kind, with the active tab's kind in front.
+fn by_format(window: saved::Window) -> Vec<saved::Window> {
+    let is_pdf = |tab: &saved::Tab| matches!(tab.view, View::Pdf { .. });
+    let front_pdf = is_pdf(&window.tabs[window.active]);
+    if window.tabs.iter().all(|tab| is_pdf(tab) == front_pdf) {
+        return vec![window];
+    }
+    let (mut front, mut back, mut active) = (Vec::new(), Vec::new(), 0);
+    for (index, tab) in window.tabs.into_iter().enumerate() {
+        if is_pdf(&tab) != front_pdf {
+            back.push(tab);
+            continue;
+        }
+        if index == window.active {
+            active = front.len();
+        }
+        front.push(tab);
+    }
+    vec![
+        saved::Window {
+            frame: window.frame,
+            active: 0,
+            tabs: back,
+        },
+        saved::Window {
+            frame: window.frame,
+            active,
+            tabs: front,
+        },
+    ]
 }
