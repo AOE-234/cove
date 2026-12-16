@@ -2,9 +2,9 @@
 
 All notable changes to **Cove** are listed here. Cove is built on [prev](https://github.com/scrambletoolsllc/prev) (v2.4.2) and [MuPDF](https://mupdf.com).
 
-## 0.14.22 (2026-12-16)
+## 0.14.23 (2026-12-16)
 
-This release brings together the changes from 0.14.12 through 0.14.22.
+This release brings together the changes since 0.14.11.
 
 ### Read at your own pace
 
@@ -25,6 +25,7 @@ This release brings together the changes from 0.14.12 through 0.14.22.
 - **Right-click either PDF pane in Split View.** The first click opens that pane’s menu. Copy and Paste sit together, and you can right-click a drawn PDF diagram to copy it.
 - Hover to open a submenu or move straight to a different one. Highlight, Underline, and Strikethrough are centered in their buttons. Switching Laser Pointer on or off no longer makes the More menu flicker.
 - When you drag a file from Finder, the green plus follows the pointer and clears as soon as you leave a valid drop area.
+- Drop a file on **Open in New Tab** and it opens as a tab in that window, even when it is a different kind of file.
 - **About Cove** shows the version and build in a more compact layout, with the license listed once.
 
 ### A smaller Mac app

@@ -1125,3 +1125,69 @@ fn ui_invariant_mixed_pdf_first_control_click_opens_figure_and_plain_click_only_
         }
     }
 }
+
+#[test]
+fn ui_invariant_rectangle_after_pen_panel_erase_and_undo() {
+    use prev::pdf::markup::{Shape, Tool};
+    use prev_pdf::{annotation::Kind, engine::Engine, mupdf_engine::MupdfEngine};
+
+    let mut app = named_fixture(900., "Grade.pdf");
+    app.prev.settings_path = Some(app._dir.path().join("settings.toml"));
+    add(&mut app, "Second.pdf", &[(612, 792); 8]);
+    let point = iced::Point::new;
+    let stroke = |app: &mut App, points: [(f32, f32); 4]| {
+        move_pointer(app, points[0].into());
+        app.mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        for p in &points[1..] {
+            move_pointer(app, (*p).into());
+        }
+        app.mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        finish(app);
+    };
+    app.send_pdf(P::ToggleMarkupBar);
+    for (x, y) in [(218., 106.), (218., 106.), (248., 175.), (388., 269.)] {
+        toolbar_click(&mut app, point(x, y));
+    }
+    press_key(&mut app, keyboard::key::Named::Escape);
+    assert_eq!(app.viewer().edit.tools.pen_color, [0, 122, 255]);
+    assert_eq!(app.viewer().edit.tools.pen_width, 4.);
+    stroke(
+        &mut app,
+        [(400., 390.), (440., 421.), (485., 360.), (530., 305.)],
+    );
+    let count = |a: &App| a.viewer().markup.get(&0).map_or(0, |m| m.annotations.len());
+    assert_eq!(count(&app), 1);
+    toolbar_click(&mut app, point(285., 106.));
+    stroke(
+        &mut app,
+        [(414., 365.), (430., 389.), (440., 421.), (460., 450.)],
+    );
+    assert_eq!(count(&app), 0);
+    app.settle(vec![Event::Keyboard(keyboard::Event::ModifiersChanged(
+        Modifiers::LOGO,
+    ))]);
+    app.shortcut(Action::Undo);
+    finish(&mut app);
+    assert_eq!(count(&app), 1);
+    toolbar_click(&mut app, point(487., 106.));
+    toolbar_click(&mut app, point(527., 154.));
+    assert_eq!(app.viewer().edit.tool, Tool::Shape(Shape::Rectangle));
+    let rect = [(610., 301.), (655., 334.), (700., 380.), (757., 417.)];
+    // Undo's Command key is still down. Even with Shape selected, this pans.
+    stroke(&mut app, rect);
+    assert_eq!(count(&app), 1);
+    app.settle(vec![Event::Keyboard(keyboard::Event::ModifiersChanged(
+        Modifiers::empty(),
+    ))]);
+    stroke(&mut app, rect);
+    assert_eq!(count(&app), 2);
+
+    let saved = app.saved_and_reopened();
+    let page = MupdfEngine
+        .open(saved.pdf().path())
+        .unwrap()
+        .annotations(0)
+        .unwrap();
+    assert_eq!(page.len(), 2);
+    assert!(page.iter().any(|a| a.kind == Kind::Square));
+}

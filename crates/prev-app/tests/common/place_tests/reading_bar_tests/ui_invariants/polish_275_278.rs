@@ -316,6 +316,7 @@ fn plus_only_inside_starts_ring_and_on_other_formats_targets() {
 
 #[test]
 fn ui_invariant_finder_badge_precedes_queued_moves_in_each_window() {
+    super::split_drops::hold_finder_drag();
     const VIEW: usize = 27_503;
     let blank = iced::Point::new(210., 180.);
     for (kind, mut app) in [

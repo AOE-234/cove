@@ -109,6 +109,20 @@ pub enum OpenFrom {
     Strip(window::Id),
 }
 
+/// Ordinary requests and file groups respect the window's format. An explicit
+/// single-file drop can share a window across formats, just like a split.
+#[derive(Clone, Copy)]
+pub enum TabTarget {
+    Matching(Option<window::Id>),
+    Dropped(window::Id),
+}
+
+impl From<Option<window::Id>> for TabTarget {
+    fn from(window: Option<window::Id>) -> Self {
+        Self::Matching(window)
+    }
+}
+
 enum Incoming {
     File(PathBuf, Result<Option<FileKind>, String>),
     Photos(Vec<(usize, PathBuf, Source)>),
@@ -162,8 +176,13 @@ impl Prev {
     }
 
     pub(super) fn tab_target(&self, id: window::Id, kind: Kind) -> bool {
-        self.windows.get(&id).is_some_and(|window| {
-            window.kind == kind
+        self.tab_window(id)
+            .is_some_and(|window| window.kind == kind)
+    }
+
+    fn tab_window(&self, id: window::Id) -> Option<&Window> {
+        self.windows.get(&id).filter(|window| {
+            window.kind != Kind::Single
                 && self.keyboard_layer(id, window) == KeyboardLayer::Reader
                 && !window.closing_native
                 && !self
@@ -223,10 +242,7 @@ impl Prev {
         let prefer_tabs = !matches!(from, OpenFrom::NewWindow)
             && (self.settings.open_in_tabs || matches!(from, OpenFrom::NewTab(_)));
         let target = |kind| {
-            if let Some(id) = strip {
-                return self.tab_target(id, kind).then_some(id);
-            }
-            if start.is_some() || !prefer_tabs {
+            if strip.is_some() || start.is_some() || !prefer_tabs {
                 return None;
             }
             source
@@ -334,29 +350,6 @@ impl Prev {
             // The probe already resolved aliases and the on-disk spelling.
             let existing =
                 showing(&self.windows, &path).or_else(|| self.session.sleeping_owner(&path));
-            let window_kind = existing.and_then(|doc| self.locate(doc)).map_or_else(
-                || match kind {
-                    Ok(Some(FileKind::Pdf)) => Kind::Reading,
-                    Ok(Some(FileKind::Image(_) | FileKind::Svg | FileKind::Markdown)) => {
-                        Kind::Viewer
-                    }
-                    _ => Kind::Single,
-                },
-                |(id, _)| self.windows[&id].kind,
-            );
-            if batch
-                .strip
-                .is_some_and(|id| window_kind == Kind::Single || !self.tab_target(id, window_kind))
-            {
-                // A file whose window kind doesn't belong in the dropped tab strip
-                // (e.g. a PDF dropped onto a Markdown/Photo tab strip) still opens
-                // in its own matching window instead of being silently dropped.
-                match window_kind {
-                    Kind::Reading => batch.reading.target = self.recent_tab_target(Kind::Reading),
-                    Kind::Viewer => batch.viewer.target = self.recent_tab_target(Kind::Viewer),
-                    Kind::Single => {}
-                }
-            }
             if let Some(info) = &metadata
                 && prev::recents_macos::note_probed_file(&path, info)
             {
@@ -379,7 +372,7 @@ impl Prev {
                 if batch.strip.is_some()
                     && !self.closing.contains_key(&doc)
                     && let Some((id, _)) = self.locate(doc)
-                    && self.tab_target(id, window_kind)
+                    && self.tab_window(id).is_some()
                     && let Ok(Some(kind)) = kind
                     && let Some(Tab {
                         content: Content::Document(d),
@@ -482,7 +475,16 @@ impl Prev {
                 first.get_or_insert((doc, true));
                 continue;
             }
-            let target = group.as_ref().and_then(|group| group.target);
+            // Recheck after probing. An explicit drop chooses the window, even
+            // across formats. Ordinary opens still group by the front tab's kind.
+            let target = match batch.strip {
+                Some(id) if batch.requested_count == 1 && self.tab_window(id).is_some() => {
+                    TabTarget::Dropped(id)
+                }
+                Some(id) if self.tab_target(id, entry.kind()) => TabTarget::Matching(Some(id)),
+                Some(_) => TabTarget::Matching(self.recent_tab_target(entry.kind())),
+                None => TabTarget::Matching(group.as_ref().and_then(|group| group.target)),
+            };
             let windows_before = self.windows.len();
             let (doc, task) = match entry {
                 Incoming::File(path, kind) => self.open_file_in(path, kind, target),
@@ -750,12 +752,18 @@ impl Prev {
     pub(super) fn insert_document(
         &mut self,
         content: Content,
-        target: Option<window::Id>,
+        target: impl Into<TabTarget>,
     ) -> (DocId, Task<Message>) {
-        let Some(id) = target.filter(|&id| self.tab_target(id, Kind::of(&content))) else {
-            return self.open_window_with_doc(content);
-        };
-        self.insert_tab(content, id)
+        let kind = Kind::of(&content);
+        match target.into() {
+            TabTarget::Matching(Some(id)) if self.tab_target(id, kind) => {
+                self.insert_tab(content, id)
+            }
+            TabTarget::Dropped(id) if kind != Kind::Single && self.tab_window(id).is_some() => {
+                self.insert_tab(content, id)
+            }
+            _ => self.open_window_with_doc(content),
+        }
     }
 
     /// The caller has validated the destination, including an explicit cross-format split.

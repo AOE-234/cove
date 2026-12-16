@@ -28,7 +28,7 @@ impl Prev {
     pub fn open_images_in(
         &mut self,
         files: Vec<(PathBuf, Source)>,
-        target: Option<window::Id>,
+        target: impl Into<tab_open::TabTarget>,
     ) -> (DocId, Task<Message>) {
         let path = files[0].0.clone();
         let (images, loading) = self.prepare_images(files);
@@ -161,7 +161,7 @@ impl Prev {
         &mut self,
         path: PathBuf,
         kind: Result<Option<FileKind>, String>,
-        target: Option<window::Id>,
+        target: impl Into<tab_open::TabTarget>,
     ) -> (DocId, Task<Message>) {
         if matches!(kind, Ok(Some(FileKind::Pdf))) {
             let (pdf, opening) = self.prepare_pdf(&path);

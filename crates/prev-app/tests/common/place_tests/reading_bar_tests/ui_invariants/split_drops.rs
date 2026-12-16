@@ -72,6 +72,10 @@ pub(super) fn hover(app: &mut App, at: iced::Point) {
 pub(super) fn drop_file(app: &mut App, at: iced::Point) {
     let path = app._dir.path().join("Incoming.pdf");
     numbered_packet(&path, &[(430, 610); 2]);
+    drop_path(app, at, &path);
+}
+
+fn drop_path(app: &mut App, at: iced::Point, path: &std::path::Path) {
     send(
         app,
         DragEvent::Dropped {
@@ -79,7 +83,7 @@ pub(super) fn drop_file(app: &mut App, at: iced::Point) {
             x: at.x.into(),
             y: at.y.into(),
             mime: prev::dnd::URI_LIST_MIME.into(),
-            data: prev::drag::uri_list(&path),
+            data: prev::drag::uri_list(path),
             action: prev::drag::Action::Copy,
         },
     );
@@ -657,4 +661,58 @@ fn ui_invariant_wave_b_finder_drop_and_edge_drag_settings() {
             app.settle(vec![Event::Mouse(mouse::Event::CursorLeft)]);
         }
     }
+}
+
+#[test]
+fn ui_invariant_finder_pdf_opens_in_the_markdown_card_window() {
+    hold_finder_drag();
+    let mut app = markdown_app(900.);
+    let notes = app.doc();
+    let origin = iced::Point::new(940., 140.);
+    app.deliver(vec![
+        Message::Moved(app.id, Some(origin)),
+        Message::ScaleFactor(app.id, 2.),
+    ]);
+    prepare(&mut app, Size::new(900., 700.));
+    // Finder reports window-local points, even on the 2x display.
+    let local = |x, y| iced::Point::new(x - origin.x, y - origin.y);
+    let blank = local(1150., 320.);
+    let card = local(1390., 470.);
+    enter(&mut app, blank);
+    assert!(!prev::dnd::surface_badge_at(SURFACE, blank));
+    assert!(prev::dnd::surface_badge_at(SURFACE, card));
+    hover(&mut app, card);
+    assert!(prev::dnd::surface_takes_drop(SURFACE));
+    drop_file(&mut app, card);
+    assert_eq!(app.prev.windows.len(), 1);
+    assert_eq!(app.window().tabs.len(), 2);
+    assert_eq!(app.window().tabs[0].id, notes);
+    assert!(app.pdf().path().ends_with("Incoming.pdf"));
+    assert_eq!(app.viewer().page_count(), 2);
+
+    // A normal open from the PDF still groups Markdown separately. An
+    // explicit drop on its Open card must not follow that other window.
+    let other = app._dir.path().join("Other.md");
+    std::fs::write(&other, "# Separate notes").unwrap();
+    let task = app.prev.open_from(
+        vec![other.clone()],
+        prev::app::tab_open::OpenFrom::Window(app.id),
+    );
+    app.absorb(task);
+    finish(&mut app);
+    assert_eq!(app.prev.windows.len(), 2);
+    let owner = app.prev.tab_showing(&other).unwrap();
+    let pdf = app.doc();
+    let _ = reading_image(&mut app, false);
+    let open = pdf_window::drop_card_bounds(app.pdf().drop_area())
+        .1
+        .center();
+    enter(&mut app, open);
+    drop_path(&mut app, open, &other);
+    assert_eq!(app.prev.windows.len(), 2);
+    assert_eq!(app.window().tabs.len(), 3);
+    assert_eq!(app.window().tabs[1].id, pdf);
+    assert_ne!(app.doc(), owner);
+    let active = app.doc();
+    assert_eq!(app.prev.markdown_mut(active).unwrap().path(), other);
 }
