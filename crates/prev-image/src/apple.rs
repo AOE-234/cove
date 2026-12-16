@@ -678,7 +678,16 @@ mod tests {
             })
             .save(&png)
             .unwrap();
-            assert!(sips(&png, name, &path), "encode {name}");
+            if !sips(&png, name, &path) {
+                // The public build machines run macOS 15, whose sips cannot
+                // write AVIF. Every other Mac must encode both formats.
+                assert!(
+                    name == "avif" && std::env::var_os("CI").is_some(),
+                    "encode {name}"
+                );
+                eprintln!("Display P3 {name} check skipped: this sips cannot write {name}");
+                continue;
+            }
             let original = std::fs::read(&path).unwrap();
             let decoded = crate::decode::decode_file(&path, kind).unwrap();
             assert_eq!((decoded.width(), decoded.height()), (2048, 1024));
