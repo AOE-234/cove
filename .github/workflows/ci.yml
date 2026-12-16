@@ -26,13 +26,13 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Install PDF and HEIC test tools
-        run: brew install qpdf poppler libheif pdftk-java
+      - name: Install build tools and PDF and HEIC test utilities
+        run: brew install cmake ninja qpdf poppler libheif pdftk-java
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Check workspace tests
+      - name: Test all workspace packages
         env:
           LIBCLANG_PATH: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib
           RUST_TEST_THREADS: "4"

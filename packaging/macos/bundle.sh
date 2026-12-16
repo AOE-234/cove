@@ -14,7 +14,7 @@
 # PREV_PRODUCTION=1 makes a release build, as in CI; without it the app
 # is the development build, with its own settings and data.
 #
-# PREV_SIGN_IDENTITY signs the app, the libraries it carries and the
+# PREV_SIGN_IDENTITY signs the app and the
 # disk image with that identity, the hardened runtime and a secure
 # timestamp, as notarization asks, from the keychain PREV_SIGN_KEYCHAIN
 # when given, unlocked with PREV_SIGN_KEYCHAIN_PASSWORD.
@@ -44,6 +44,7 @@ case $arch in
     *) echo "unknown architecture: $arch" >&2; exit 2 ;;
 esac
 
+network_usage=$(cat "$root/packaging/macos/local-network.txt")
 read -r version build _ < "$root/crates/prev/COVE_VERSION"
 if [ -n "${PREV_PRODUCTION:-}" ]; then
     name=Cove; id=io.github.aoe234.cove
@@ -75,7 +76,7 @@ fi
 
 app="$out/$name.app"
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$app/Contents/MacOS/prev"
 
 icons="$root/packaging/macos/icon"
@@ -100,7 +101,7 @@ cat > "$app/Contents/Info.plist" <<EOF
     <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSHumanReadableCopyright</key><string>AGPL-3.0-or-later</string>
-    <key>NSLocalNetworkUsageDescription</key><string>Used when the macOS print panel searches for network printers, or if you connect the optional Assistant to a model server on your local network.</string>
+    <key>NSLocalNetworkUsageDescription</key><string>$network_usage</string>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>
@@ -115,7 +116,18 @@ cat > "$app/Contents/Info.plist" <<EOF
             <key>LSHandlerRank</key><string>Alternate</string>
             <key>LSItemContentTypes</key>
             <array>
-                <string>public.image</string>
+                <string>public.png</string>
+                <string>public.jpeg</string>
+                <string>com.compuserve.gif</string>
+                <string>org.webmproject.webp</string>
+                <string>public.avif</string>
+                <string>public.heic</string>
+                <string>public.heif</string>
+                <string>public.heics</string>
+                <string>public.tiff</string>
+                <string>com.microsoft.bmp</string>
+                <string>com.microsoft.ico</string>
+                <string>public.jpeg-2000</string>
                 <string>public.camera-raw-image</string>
                 <string>public.svg-image</string>
             </array>
@@ -145,38 +157,10 @@ cat > "$app/Contents/Info.plist" <<EOF
 EOF
 plutil -lint "$app/Contents/Info.plist" >/dev/null
 
-# HEIC and AVIF: the decode-only libheif build-libheif.sh makes, when it
-# has been built for this kind of Mac (the release does); else, for a
-# build on this Mac only, Homebrew's, with the libraries it needs.
 licenses="$app/Contents/Resources/licenses"
 mkdir -p "$licenses"
 cp "$root/LICENSE" "$licenses/LICENSE-COVE-AGPL-3.0.txt"
 cp "$root/docs/THIRD-PARTY.md" "$licenses/THIRD-PARTY.md"
-libheif="$target/libheif/$arch"
-if [ -e "$libheif/lib/libheif.1.dylib" ]; then
-    cp "$libheif/lib/libheif.1.dylib" "$app/Contents/Frameworks/"
-    cp "$libheif"/{COPYING-*,LICENSE-*,PATENTS-*} "$licenses/"
-elif [ -n "${PREV_PRODUCTION:-}" ]; then
-    echo "Run packaging/macos/build-libheif.sh --arch $arch before packaging Cove." >&2
-    exit 1
-else
-    for prefix in /opt/homebrew /usr/local; do
-        heif="$prefix/lib/libheif.1.dylib"
-        [ -e "$heif" ] && lipo "$heif" -verify_arch "$arch" 2>/dev/null || continue
-        cp -L "$heif" "$app/Contents/Frameworks/"
-        for dependency in $(otool -L "$heif" | awk 'NR > 1 {print $1}' | grep "^$prefix/"); do
-            base=$(basename "$dependency")
-            cp -L "$dependency" "$app/Contents/Frameworks/$base"
-            install_name_tool -change "$dependency" "@loader_path/$base" \
-                "$app/Contents/Frameworks/libheif.1.dylib"
-        done
-        break
-    done
-fi
-if [ -e "$app/Contents/Frameworks/libheif.1.dylib" ]; then
-    install_name_tool -id @executable_path/../Frameworks/libheif.1.dylib \
-        "$app/Contents/Frameworks/libheif.1.dylib"
-fi
 
 # Extended attributes would break the signature's seal.
 xattr -cr "$app"
@@ -189,10 +173,6 @@ if [ -n "${PREV_SIGN_KEYCHAIN:-}" ]; then
     security unlock-keychain -p "${PREV_SIGN_KEYCHAIN_PASSWORD:-}" "$PREV_SIGN_KEYCHAIN"
     sign+=(--keychain "$PREV_SIGN_KEYCHAIN")
 fi
-for library in "$app"/Contents/Frameworks/*.dylib; do
-    [ -e "$library" ] || continue
-    codesign "${sign[@]}" "$library"
-done
 codesign "${sign[@]}" "$app"
 codesign --verify --strict --deep "$app"
 

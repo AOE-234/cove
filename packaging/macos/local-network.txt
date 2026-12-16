@@ -1,0 +1,1 @@
+Used when the macOS print panel searches for network printers, or if you connect the optional Assistant to a model server on your local network.

@@ -81,7 +81,6 @@ jobs:
           PREV_SIGN_IDENTITY: '-'
           PREV_PRODUCTION: '1'
         run: |
-          packaging/macos/build-libheif.sh --arch arm64
           packaging/macos/bundle.sh --arch arm64 --dmg --out "$RUNNER_TEMP/cove-release"
           cd "$RUNNER_TEMP/cove-release"
           image="Cove-${TAG#v}-arm64.dmg"
@@ -92,6 +91,7 @@ jobs:
           test -n "$build"
           test "$(plutil -extract CFBundleShortVersionString raw -o - "$plist")" = "${TAG#v}"
           test "$(plutil -extract CFBundleVersion raw -o - "$plist")" = "$build"
+          test "$(lipo -archs Cove.app/Contents/MacOS/prev)" = arm64
           codesign --verify --strict --deep Cove.app
           codesign --verify --strict "$image"
           hdiutil verify "$image"
