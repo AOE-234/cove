@@ -498,7 +498,31 @@ impl Prev {
                 region(KeyboardLayer::Prompt, dialog(prompt).into())
             ],
         );
-        ui::drag_region::scope(bar_draggable, bar_height, root)
+        // Canvas and tab bounds are measured during draw. Finder can ask
+        // for the operation before Cove processes even the first drag event.
+        ui::drag_region::scope(bar_draggable, bar_height, root, move || {
+            if let Some(surface) = window.surface {
+                if window.settings_open
+                    || self.drag_origin.is_some()
+                    || self
+                        .combine_dialog
+                        .as_ref()
+                        .is_some_and(|d| d.window == Some(id))
+                {
+                    prev::dnd::clear_file_badge(surface);
+                } else {
+                    let delay = self.settings.edge_split_delay;
+                    window.track_file_badge(
+                        surface,
+                        delay.duration().is_some()
+                            && !self.window_busy(id)
+                            && !self.quit_in_progress(),
+                        delay == settings::EdgeSplitDelay::Instant,
+                        self.control,
+                    );
+                }
+            }
+        })
     }
 
     pub(super) fn keyboard_layer(&self, id: window::Id, window: &Window) -> KeyboardLayer {

@@ -130,15 +130,17 @@ impl Editing {
                 FavoriteFont::Courier => Font::Courier,
             };
         }
+        self.pen_color_chosen |= self.tools.pen_color != tools.pen_color;
         self.tools = tools;
     }
 
     pub fn pen_style(&self) -> Style {
-        if self.image_mode {
-            return self.style;
-        }
         Style {
-            color: Some(Rgb::from_channels(self.tools.pen_color)),
+            color: Some(if self.image_mode && !self.pen_color_chosen {
+                super::RED
+            } else {
+                Rgb::from_channels(self.tools.pen_color)
+            }),
             line_width: self.tools.pen_width,
             ..Style::default()
         }
@@ -167,6 +169,7 @@ impl PdfViewer {
         setting: ToolSetting,
         activate: bool,
     ) -> Task<PdfMessage> {
+        self.edit.pen_color_chosen |= matches!(setting, ToolSetting::PenColor(_));
         let mut tools = self.edit.tools;
         setting.apply(&mut tools);
         if tools != self.edit.tools {

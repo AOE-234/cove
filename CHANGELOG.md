@@ -2,9 +2,9 @@
 
 All notable changes to **Cove** are listed here. Cove is built on [prev](https://github.com/scrambletoolsllc/prev) (v2.4.2) and [MuPDF](https://mupdf.com).
 
-## 0.14.21 (2026-12-16)
+## 0.14.22 (2026-12-16)
 
-This release brings together the changes from 0.14.12 through 0.14.21.
+This release brings together the changes from 0.14.12 through 0.14.22.
 
 ### Read at your own pace
 
@@ -15,6 +15,7 @@ This release brings together the changes from 0.14.12 through 0.14.21.
 ### Mark up PDFs and photos
 
 - **See your edits sooner.** Change the pen color or thickness, erase a stroke, or undo a mark without waiting for the whole page to redraw. Drawing on a photo and redoing a stroke are faster too.
+- **Pick a pen color and thickness for photos** and your next stroke uses them.
 - **Open the saved PDF in macOS Preview** and colored pen strokes and rectangles appear in the colors you chose. Cove also fixes a case where closing a PDF right after a second highlight could lose that highlight.
 - Dragging a small mark or cropping a photo picks the nearest handle. A note preview stays open while you move the pointer onto it.
 - **Photo exports keep note icons but leave out the words.** Cove warns you when closing or exporting a marked photo with notes. Use **Text** to put the words on the photo before you export it. PDF notes still keep their text.

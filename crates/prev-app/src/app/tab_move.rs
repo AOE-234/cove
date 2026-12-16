@@ -810,6 +810,7 @@ impl Prev {
         prev_frame_timing::remove(id);
         forget_paced_window(id);
         if let Some(surface) = window.surface {
+            prev::dnd::clear_file_badge(surface);
             prev::dnd::set_surface_blocked(surface, false);
         }
         window::close(id)

@@ -298,3 +298,39 @@ fn pasteboard_file_url_priority_legacy_filenames_and_surface_isolation() {
     assert_eq!(dragging_info_for(1002).file_count, 2);
     clear_surface_drag(1002);
 }
+
+#[test]
+fn finder_entry_and_updates_use_visible_cards_before_queued_events() {
+    let surface = 27501;
+    let card = iced::Rectangle::new(iced::Point::new(334., 297.), iced::Size::new(232., 128.));
+    let blank = iced::Point::new(210., 180.);
+    let target = iced::Point::new(450., 330.);
+    set_file_badge(surface, move |at, _| card.contains(at));
+    set_surface_takes_drop(surface, false);
+    set_surface_drag(
+        surface,
+        DragPayloadInfo {
+            file_count: 1,
+            is_single_image: false,
+        },
+    );
+    let copy = NSDragOperation::Copy;
+    let plain = NSDragOperation::Generic;
+    let feedback = |phase, at| {
+        shown_operation(
+            phase,
+            true,
+            surface_badge_at(surface, at),
+            copy,
+            copy | plain,
+        )
+    };
+    assert_eq!(feedback(Phase::Entered, blank), plain);
+    assert_eq!(feedback(Phase::Updated, target), copy);
+    set_surface_takes_drop(surface, true); // Now the app handles the move onto the card.
+    assert_eq!(feedback(Phase::Updated, blank), plain);
+    set_surface_takes_drop(surface, false);
+    clear_surface_drag(surface);
+    assert!(!surface_badge_at(surface, target));
+    clear_file_badge(surface);
+}

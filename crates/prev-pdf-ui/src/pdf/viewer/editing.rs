@@ -197,6 +197,8 @@ pub struct Editing {
     /// a context-menu note, a paste or an edit in a different document.
     pub(crate) favorite_text: Option<String>,
     pub tools: MarkupTools,
+    // Keep the original photo ink until a pen colour is chosen.
+    pen_color_chosen: bool,
     pub(crate) image_mode: bool,
     pub selected: Option<(usize, String)>,
     pub(super) drag: Option<Drag>,
@@ -396,6 +398,7 @@ impl Default for Editing {
             },
             favorite_text: None,
             tools: MarkupTools::default(),
+            pen_color_chosen: false,
             image_mode: false,
             selected: None,
             drag: None,

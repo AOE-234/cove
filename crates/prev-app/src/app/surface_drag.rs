@@ -1,48 +1,59 @@
 use super::*;
 
+/// Native modifier state is sampled at each use. Synthetic drags supply
+/// their own modifiers, independent of the user's keyboard. During a native
+/// drag the cached key event can predate Command joining Control for a
+/// screenshot. AppKit has the current chord.
+fn sidebar_held(control: bool) -> bool {
+    if cfg!(headless) {
+        control
+    } else {
+        prev::dnd::control_held()
+    }
+}
+
 impl Window {
     /// Snapshot what AppKit can hit during the next Finder update. The queued
     /// event still chooses and validates the actual destination on release.
-    fn track_file_badge(
+    pub(super) fn track_file_badge(
         &self,
         surface: usize,
-        info: prev::dnd::DragPayloadInfo,
         may_split: bool,
         instant: bool,
-        to_panel: bool,
+        control: bool,
     ) {
         let size = self.size;
         let strip = self.strip.bounds.get();
         let vacant = self.choosing().map(|_| self.companion_bounds.get());
         let paired = self.comparison_state.is_some();
-        let edges = (may_split && info.file_count == 1)
-            .then(|| self.split_targets(info.is_single_image))
-            .flatten();
+        let edges = may_split.then(|| self.split_targets(false)).flatten();
         let held = self.file_split.map(|hold| hold.edge);
         let card = self.card_bounds();
         let Content::Document(document) = &self.active_tab().content else {
-            prev::dnd::set_file_badge(surface, move |at| start::inside_drop_ring(size, at));
+            prev::dnd::set_file_badge(surface, move |at, _| start::inside_drop_ring(size, at));
             return;
         };
+        let markup = document
+            .pdf
+            .as_ref()
+            .is_some_and(|pdf| pdf.markup_bar_shown());
         let pdf = document.pdf.as_ref().map(|pdf| {
             let canvas = pdf.drop_area();
             let (add, open) = pdf_window::drop_card_bounds(canvas);
             let pages = pdf.pages_drop_hit();
-            let stamp = info.is_single_image && pdf.markup_bar_shown();
             let ready = pdf.viewer().is_some() && !pdf.rename_in_progress();
-            move |at: iced::Point| {
+            move |at: iced::Point, stamp: bool| {
                 ready
                     && (pages(at.x, at.y)
-                        || canvas.contains(at)
-                            && (stamp || to_panel || add.contains(at) || open.contains(at)))
+                        || canvas.contains(at) && (stamp || add.contains(at) || open.contains(at)))
             }
         });
         let image = document
             .images
             .as_ref()
-            .filter(|photo| info.is_single_image && !to_panel && photo.markup_ready_shown())
+            .filter(|photo| photo.markup_ready_shown())
             .map(|photo| photo.drop_area());
-        prev::dnd::set_file_badge(surface, move |at| {
+        prev::dnd::set_file_badge(surface, move |at, info| {
             if !(0.0..=size.width).contains(&at.x)
                 || !(0.0..=size.height).contains(&at.y)
                 || strip.is_some_and(|bar| bar.contains(at))
@@ -52,13 +63,23 @@ impl Window {
             if vacant.is_some_and(|pane| pane.contains(at)) {
                 return true;
             }
-            if let Some(edge) = edges.and_then(|edges| edges.into_iter().find(|e| e.takes(at))) {
+            let to_panel = sidebar_held(control);
+            let stamp = info.is_single_image && markup;
+            if info.file_count == 1
+                && !stamp
+                && !to_panel
+                && let Some(edge) = edges.and_then(|edges| edges.into_iter().find(|e| e.takes(at)))
+            {
                 return instant || (held == Some(edge) && prev::dnd::surface_takes_drop(surface));
             }
             match &pdf {
-                Some(hit) => hit(at),
+                Some(hit) => hit(at, stamp || to_panel),
                 None => {
-                    !paired && (card.contains(at) || image.is_some_and(|area| area.contains(at)))
+                    !paired
+                        && (card.contains(at)
+                            || !to_panel
+                                && info.is_single_image
+                                && image.is_some_and(|area| area.contains(at)))
                 }
             }
         });
@@ -137,12 +158,7 @@ impl Prev {
             }
             return Task::none();
         };
-        // Native modifier state is sampled once per event. Synthetic drags
-        // supply their own modifiers, independent of the user's keyboard.
-        // During a native drag the cached key event can predate Command
-        // joining Control for a screenshot. AppKit has the current chord.
-        let to_panel =
-            (cfg!(headless) && self.control) || (!cfg!(headless) && prev::dnd::control_held());
+        let to_panel = sidebar_held(self.control);
         // Cove's page payload has no Finder file count. It can only offer
         // insertion, never the file opener or a split.
         let pages = self
@@ -407,15 +423,6 @@ impl Prev {
                     surface,
                     takes(window.drag_accepted, pdf.as_deref(), at),
                 );
-                if window.drag_accepted && drag_info.file_count > 0 && self.drag_origin.is_none() {
-                    window.track_file_badge(
-                        surface,
-                        drag_info,
-                        may_split,
-                        self.settings.edge_split_delay == settings::EdgeSplitDelay::Instant,
-                        to_panel,
-                    );
-                }
                 return Task::batch([Some(wake), task].into_iter().flatten());
             }
             DragEvent::Left { .. } => unreachable!("handled before routing the drag"),

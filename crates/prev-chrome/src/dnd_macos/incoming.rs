@@ -264,7 +264,13 @@ pub(super) fn sidebar_modifiers(flags: NSEventModifierFlags) -> bool {
 /// takes those as copies, since it reads what is dropped either way.
 fn operation(info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
     let allowed = info.draggingSourceOperationMask();
-    let moving = move_held() || PREFER_MOVE.load(Ordering::Relaxed);
+    // Finder owns the keyboard during an external drag. Cove's last key
+    // event may still have Command down after switching to Finder.
+    let moving = if info.draggingSource().is_none() {
+        move_modifiers(NSEvent::modifierFlags_class())
+    } else {
+        move_held() || PREFER_MOVE.load(Ordering::Relaxed)
+    };
     [
         (moving, NSDragOperation::Move),
         (true, NSDragOperation::Copy),
@@ -314,7 +320,7 @@ pub(super) fn over_window(
             shown_operation(
                 phase,
                 accepted,
-                surface_takes_drop(surface),
+                surface_badge_at(surface, iced::Point::new(x as f32, y as f32)),
                 operation(info),
                 info.draggingSourceOperationMask(),
             )
@@ -340,12 +346,7 @@ pub(super) fn over_window(
             // Only probe `payload_info` once per drag surface (`Phase::Entered`
             // or lazy first `Updated` when `CHOSEN` was empty) so 120 Hz mouse
             // updates never re-query `NSPasteboard` or `NSURL::filePathURL()`.
-            let already_probed = SURFACE_DRAGS
-                .read()
-                .unwrap_or_else(|poison| poison.into_inner())
-                .as_ref()
-                .is_some_and(|map| map.contains_key(&surface));
-            if has_chosen && !already_probed {
+            if has_chosen && surface_drag(surface).is_none() {
                 let chosen = CHOSEN.with(|slot| slot.borrow().clone());
                 set_surface_drag(surface, payload_info(&pasteboard, chosen.as_deref()));
             }

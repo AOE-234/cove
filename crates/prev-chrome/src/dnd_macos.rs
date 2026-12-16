@@ -109,19 +109,21 @@ pub fn dragging_file_count() -> usize {
 /// Active drag payload summary for `surface` (per-window so exiting another
 /// window or performing a drop never wipes out queued Entered/Moved events).
 pub fn dragging_info_for(surface: usize) -> DragPayloadInfo {
+    surface_drag(surface).unwrap_or_else(|| DragPayloadInfo {
+        file_count: dragging_file_count(),
+        is_single_image: false,
+    })
+}
+
+fn surface_drag(surface: usize) -> Option<DragPayloadInfo> {
     SURFACE_DRAGS
         .read()
         .unwrap_or_else(|poison| poison.into_inner())
         .as_ref()
         .and_then(|map| map.get(&surface).copied())
-        .unwrap_or_else(|| DragPayloadInfo {
-            file_count: dragging_file_count(),
-            is_single_image: false,
-        })
 }
 
-fn set_surface_drag(surface: usize, info: DragPayloadInfo) {
-    clear_file_badge(surface);
+pub fn set_surface_drag(surface: usize, info: DragPayloadInfo) {
     DRAGGING_FILE_COUNT.store(info.file_count, Ordering::Relaxed);
     let mut guard = SURFACE_DRAGS
         .write()
@@ -132,7 +134,6 @@ fn set_surface_drag(surface: usize, info: DragPayloadInfo) {
 /// Clears cached drag metadata for `surface` once the app finishes handling
 /// `DragEvent::Dropped` or `DragEvent::Left`.
 pub fn clear_surface_drag(surface: usize) {
-    clear_file_badge(surface);
     let remaining = {
         let mut guard = SURFACE_DRAGS
             .write()
@@ -186,24 +187,32 @@ pub fn surface_takes_drop(surface: usize) -> bool {
 // Both Iced's update and AppKit's draggingUpdated run on the main thread.
 // AppKit must answer before Iced handles the queued move. Keep only a hit
 // test of the visible file targets here, never a window or a document.
-type FileBadge = Box<dyn Fn(iced::Point) -> bool>;
+type FileBadge = Box<dyn Fn(iced::Point, DragPayloadInfo) -> bool>;
 thread_local! {
     static FILE_BADGES: RefCell<HashMap<usize, FileBadge>> = RefCell::new(HashMap::new());
 }
 
-pub fn set_file_badge(surface: usize, hit: impl Fn(iced::Point) -> bool + 'static) {
+pub fn set_file_badge(
+    surface: usize,
+    hit: impl Fn(iced::Point, DragPayloadInfo) -> bool + 'static,
+) {
     FILE_BADGES.with_borrow_mut(|badges| badges.insert(surface, Box::new(hit)));
 }
 
-fn clear_file_badge(surface: usize) {
+pub fn clear_file_badge(surface: usize) {
     FILE_BADGES.with_borrow_mut(|badges| badges.remove(&surface));
 }
 
 pub fn surface_badge_at(surface: usize, at: iced::Point) -> bool {
+    // The view outlives individual drags. Never reuse a different surface's
+    // file count or apply file targets to Cove's page drags.
+    let Some(info) = surface_drag(surface).filter(|info| info.file_count > 0) else {
+        return surface_takes_drop(surface);
+    };
     FILE_BADGES.with_borrow(|badges| {
         badges
             .get(&surface)
-            .map_or_else(|| surface_takes_drop(surface), |hit| hit(at))
+            .map_or_else(|| surface_takes_drop(surface), |hit| hit(at, info))
     })
 }
 

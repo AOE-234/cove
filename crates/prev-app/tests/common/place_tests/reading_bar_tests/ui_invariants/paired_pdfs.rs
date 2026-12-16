@@ -492,6 +492,7 @@ fn ui_invariant_wave_one_linked_distance_speed_locks_and_independent_ends() {
 #[test]
 fn ui_invariant_and_224_split_menu_blank_split_and_companion_flows() {
     use prev::dnd::{DragEvent, URI_LIST_MIME};
+    super::split_drops::hold_finder_drag();
 
     // 1. Split menu preserves active PDF across swap & link.
     let mut app = named_fixture(1120., "Key.pdf");
@@ -1068,5 +1069,59 @@ fn ui_invariant_first_right_click_in_other_pdf_opens_the_clicked_figure() {
         assert_eq!(label_bounds(&mut app, "Copy Image").is_some(), doc == map);
         assert_eq!(app.viewer().edits_sent(), 0);
         app.send_pdf(P::ContextClose);
+    }
+}
+
+#[test]
+fn ui_invariant_mixed_pdf_first_control_click_opens_figure_and_plain_click_only_activates() {
+    use prev::pdf::{markup::Tool, viewer::editing::EditMessage};
+    for mut app in [markdown_app(900.), photo_app(900.)] {
+        let owner = app.doc();
+        let path = app._dir.path().join("Plots.pdf");
+        std::fs::write(&path, super::diagram_selection::flow_map()).unwrap();
+        app.shortcut(Action::ToggleSplitView);
+        let ticket = app.window().choosing().unwrap().ticket;
+        app.send(Message::Choose(
+            ticket,
+            paired::Choice::Files(Ok(vec![path])),
+        ));
+        finish(&mut app);
+        let map = app.window().pair().unwrap().other(owner).unwrap();
+        app.send(Message::Pdf(map, P::Edit(EditMessage::SetTool(Tool::Draw))));
+        for control in [true, false] {
+            assert_eq!(app.doc(), owner);
+            let _ = reading_image(&mut app, false);
+            let (bounds, _, offset) = app
+                .scrollers()
+                .into_iter()
+                .find(|(r, _, _)| r.x > 400. && r.height > 350.)
+                .unwrap();
+            let (x, y) = viewer(&app, map)
+                .layout
+                .to_document(0, Point::new(260., 165.))
+                .unwrap();
+            let at = iced::Point::new(bounds.x + x - offset.x, bounds.y + y - offset.y);
+            assert!(bounds.contains(at));
+            let mods = if control {
+                Modifiers::CTRL
+            } else {
+                Modifiers::empty()
+            };
+            app.settle(vec![Event::Keyboard(keyboard::Event::ModifiersChanged(
+                mods,
+            ))]);
+            app.send(Message::Modifiers(app.id, mods));
+            toolbar_click(&mut app, at);
+            finish(&mut app);
+            assert_eq!(app.doc(), map);
+            assert_eq!(app.pdf().context_open(), control);
+            assert_eq!(label_bounds(&mut app, "Copy Image").is_some(), control);
+            assert_eq!(app.viewer().edits_sent(), 0);
+            if control {
+                app.send_pdf(P::ContextClose);
+                app.send(Message::Strip(app.id, tabs::StripMessage::Select(owner)));
+                finish(&mut app);
+            }
+        }
     }
 }

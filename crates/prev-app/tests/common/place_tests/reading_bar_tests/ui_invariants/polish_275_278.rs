@@ -4,7 +4,7 @@
 //! app's real view.
 
 use super::hover_until_tip;
-use super::split_drops::prepare;
+use super::split_drops::{prepare, send_on};
 use super::*;
 use prev::dnd::{DragEvent, DragPayloadInfo};
 use prev_store::settings::StartView;
@@ -16,13 +16,7 @@ const SURFACE: usize = 27_802;
 const LONG: &str = "Waterways_and_Wetlands_Lab_Review_Three_Deliverables_Weather_Charts_Comments_and_Final_Evaluation_Section_2_Revised.pdf";
 
 fn send_drag(app: &mut App, event: DragEvent) {
-    let info = DragPayloadInfo {
-        file_count: 1,
-        is_single_image: false,
-    };
-    let task = app.prev.handle_surface_drag(event, SURFACE, info);
-    app.absorb(task);
-    app.settle(vec![]);
+    send_on(app, SURFACE, event);
 }
 
 fn enter(app: &mut App, at: iced::Point) {
@@ -317,5 +311,76 @@ fn plus_only_inside_starts_ring_and_on_other_formats_targets() {
             !prev::dnd::surface_takes_drop(SURFACE),
             "{format}: gone with the drag"
         );
+    }
+}
+
+#[test]
+fn ui_invariant_finder_badge_precedes_queued_moves_in_each_window() {
+    const VIEW: usize = 27_503;
+    let blank = iced::Point::new(210., 180.);
+    for (kind, mut app) in [
+        ("Markdown", markdown_app(900.)),
+        ("Photo", photo_app(900.)),
+        ("PDF", fixture(900.)),
+        ("Start", start_app(900., false)),
+    ] {
+        app.prev.windows.get_mut(&app.id).unwrap().surface = Some(VIEW);
+        app.frame(TITLE_BAR, Size::new(900., 700.), false);
+        let _ = reading_image(&mut app, false);
+        let (from, to) = match kind {
+            "Start" => (iced::Point::new(5., 300.), blank),
+            "PDF" => (
+                blank,
+                pdf_window::drop_card_bounds(app.pdf().drop_area())
+                    .1
+                    .center(),
+            ),
+            _ => (blank, iced::Point::new(450., 330.)),
+        };
+        let badge = |at| prev::dnd::surface_badge_at(VIEW, at);
+        prev::dnd::set_surface_drag(
+            VIEW,
+            DragPayloadInfo {
+                file_count: 1,
+                is_single_image: false,
+            },
+        );
+        let send = |app: &mut App, event| {
+            let task = app.prev.handle_drag(event);
+            app.absorb(task);
+            app.settle(vec![]);
+        };
+        // Both native callbacks can run before Cove processes even Entered.
+        assert!(!badge(from) && badge(to), "{kind}: first jump");
+        send(
+            &mut app,
+            DragEvent::Entered {
+                surface: VIEW,
+                accepted: true,
+                x: from.x.into(),
+                y: from.y.into(),
+            },
+        );
+        for i in 1..=24 {
+            let at = from + (to - from) * (i as f32 / 24.);
+            let before = badge(at);
+            send(
+                &mut app,
+                DragEvent::Moved {
+                    surface: VIEW,
+                    x: at.x.into(),
+                    y: at.y.into(),
+                },
+            );
+            assert_eq!(
+                before,
+                prev::dnd::surface_takes_drop(VIEW),
+                "{kind}: move {i}"
+            );
+        }
+        assert!(badge(to) && !badge(from), "{kind}: jump off");
+        send(&mut app, DragEvent::Left { surface: VIEW });
+        assert!(!badge(to), "{kind}: exited");
+        prev::dnd::clear_file_badge(VIEW);
     }
 }

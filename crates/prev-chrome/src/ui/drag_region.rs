@@ -100,10 +100,12 @@ pub fn scope<'a, M: 'a>(
     draggable: bool,
     bar_height: f32,
     content: impl Into<Element<'a, M>>,
+    after_draw: impl Fn() + 'a,
 ) -> Element<'a, M> {
     Element::new(Scope {
         draggable,
         bar_height,
+        after_draw,
         content: content.into(),
     })
 }
@@ -146,13 +148,14 @@ where
     }
 }
 
-struct Scope<'a, M, Theme, Renderer> {
+struct Scope<'a, M, Theme, Renderer, F> {
+    after_draw: F,
     draggable: bool,
     bar_height: f32,
     content: Element<'a, M, Theme, Renderer>,
 }
 
-impl<M, Theme, Renderer> Widget<M, Theme, Renderer> for Scope<'_, M, Theme, Renderer>
+impl<M, Theme, Renderer, F: Fn()> Widget<M, Theme, Renderer> for Scope<'_, M, Theme, Renderer, F>
 where
     Renderer: renderer::Renderer,
 {
@@ -188,6 +191,7 @@ where
             cursor,
             viewport,
         );
+        (self.after_draw)();
         let collected = ACTIVE.with(|slot| std::mem::replace(&mut *slot.borrow_mut(), prev));
         if let Some(collector) = collected {
             let plan = Plan {

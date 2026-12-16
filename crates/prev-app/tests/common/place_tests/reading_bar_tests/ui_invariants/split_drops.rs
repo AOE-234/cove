@@ -7,13 +7,42 @@ use prev_store::settings::EdgeSplitDelay::{BriefHold, Instant as Immediate, Off}
 pub(super) const SURFACE: usize = 26263;
 
 pub(super) fn send(app: &mut App, event: DragEvent) {
+    send_on(app, SURFACE, event);
+}
+
+thread_local! {
+    static FINDER_DRAG: std::cell::RefCell<Option<std::sync::MutexGuard<'static, ()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Finder drag state is process-wide, so tests that fake a Finder drag run one
+/// at a time. The hold ends with the test's own thread.
+pub(super) fn hold_finder_drag() {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    FINDER_DRAG.with(|held| {
+        let mut held = held.borrow_mut();
+        if held.is_none() {
+            *held = Some(LOCK.lock().unwrap_or_else(|poison| poison.into_inner()));
+        }
+    });
+}
+
+/// Delivers a one-file Finder drag event, then draws so the next native
+/// callback sees the badge the view publishes.
+pub(super) fn send_on(app: &mut App, surface: usize, event: DragEvent) {
+    hold_finder_drag();
     let info = DragPayloadInfo {
         file_count: 1,
         is_single_image: false,
     };
-    let task = app.prev.handle_surface_drag(event, SURFACE, info);
+    if matches!(event, DragEvent::Entered { .. }) {
+        prev::dnd::set_surface_drag(surface, info);
+    }
+    let task = app.prev.handle_surface_drag(event, surface, info);
     app.absorb(task);
     app.settle(vec![]);
+    let theme = app.prev.theme.clone();
+    app.probe(|probe| probe.draw(&theme, theme.palette().text));
 }
 
 pub(super) fn enter(app: &mut App, at: iced::Point) {

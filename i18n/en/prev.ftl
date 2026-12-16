@@ -714,7 +714,7 @@ image-size-mb = { $size } MB
 # Asked when closing a window whose markup was not exported. $count is
 # how many images have such markup.
 image-close-title = Close without exporting the markup?
-image-export-notes = Export saves note icons without the note text. Use Text to add the words to the image before closing.
+image-export-notes = Export saves note icons without the note text. Use Text to add the words to the image.
 image-close-body = { $count ->
     [one] Markup on an image lasts only while its window is open. Export the image to keep it: the markup is drawn into the copy you save.
    *[other] Markup on images lasts only while their window is open. Export each image to keep it: the markup is drawn into the copy you save.

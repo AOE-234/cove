@@ -528,20 +528,24 @@ impl Prev {
         } else {
             container(text("Opening…")).center(Fill).into()
         };
-        let page = ui::bound::Bound::new(other, page)
-            .block_keyboard(true)
-            .observe(move |event, cursor, bounds| {
-                (cursor.is_over(bounds)
-                    && match event {
-                        // A PDF opens its menu under the first right-click.
-                        Event::Mouse(iced::mouse::Event::ButtonPressed(button)) => {
-                            d.pdf.is_none() || *button != iced::mouse::Button::Right
-                        }
-                        Event::Touch(iced::touch::Event::FingerPressed { .. }) => true,
-                        _ => false,
-                    })
-                .then(|| (send(PaneAction::Activate), true))
-            });
+        let page = ui::bound::Bound::new(other, page);
+        let page = if d.pdf.is_some() {
+            page.viewport_only()
+        } else {
+            page.block_keyboard(true)
+        };
+        let page = page.observe(move |event, cursor, bounds| {
+            (cursor.is_over(bounds)
+                && match event {
+                    // Only a secondary press may reach the inactive PDF canvas.
+                    Event::Mouse(iced::mouse::Event::ButtonPressed(button)) => {
+                        d.pdf.is_none() || !bar::context_menu::secondary(*button, self.modifiers)
+                    }
+                    Event::Touch(iced::touch::Event::FingerPressed { .. }) => true,
+                    _ => false,
+                })
+            .then(|| (send(PaneAction::Activate), true))
+        });
         Some(Companion {
             link: pair.scroll.enabled.then_some(bar::split::ScrollLink {
                 scroll: pair.scroll,
