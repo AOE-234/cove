@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.11-arm64.dmg">Download Cove for Mac (.dmg)</a></strong><br />
-  <sub>v0.14.11 · Apple Silicon (M1 or newer) · macOS 15+</sub><br />
+  <strong><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.21-arm64.dmg">Download Cove for Mac (.dmg)</a></strong><br />
+  <sub>v0.14.21 · Apple Silicon (M1 or newer) · macOS 15+</sub><br />
   <sub>GitHub builds current releases automatically from the public code in this project.</sub>
 </p>
 
@@ -29,7 +29,7 @@
 
 Cove doesn’t yet have the Developer ID that comes with Apple’s $99 annual membership, so your Mac asks you to [approve it once](https://support.apple.com/en-us/102445).
 
-1. Open the downloaded **Cove-0.14.11-arm64.dmg** file, drag **Cove.app** into **Applications**, and open it. Click **Done** on the warning.
+1. Open the downloaded **Cove-0.14.21-arm64.dmg** file, drag **Cove.app** into **Applications**, and open it. Click **Done** on the warning.
 2. Open **System Settings → Privacy & Security**, scroll to **Security**, and click **Open Anyway** beside Cove.
 3. Click **Open** and enter your Mac login password if asked. After that, your Mac remembers Cove.
 
@@ -55,7 +55,7 @@ Your documents stay on your Mac as you read and edit. Cove has no accounts, no t
 
 - **Assistant.** Opening the optional Assistant’s settings can contact a service on your Mac or online, even before you finish setup. When you chat, your chosen service receives the file name, selected text, and other document content.
 - **Links.** Drop a link to an image or PDF into Cove and it downloads the file from that website. Links you click and web searches open in your usual browser or app.
-- **Mac features.** macOS handles printing, sharing, and Look Up. Optional automation stays on your Mac through a private local connection and never opens a network port.
+- **Mac features.** macOS handles printing, sharing, and Look Up. The download does not include the optional tool for letting other apps control Cove.
 
 </details>
 
@@ -64,18 +64,18 @@ Your documents stay on your Mac as you read and edit. Cove has no accounts, no t
 <details>
 <summary>Check the download in Terminal (optional)</summary>
 
-Save the [SHA-256 checksum file](https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.11-arm64.dmg.sha256) in the same folder as the disk image (usually Downloads), open Terminal, and move to that folder (for example, `cd ~/Downloads`).
+Save the [SHA-256 checksum file](https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.21-arm64.dmg.sha256) in the same folder as the disk image (usually Downloads), open Terminal, and move to that folder (for example, `cd ~/Downloads`).
 
 1. Check that the file matches the published checksum using the tool built into macOS:
 
    ```bash
-   shasum -a 256 -c Cove-0.14.11-arm64.dmg.sha256
+   shasum -a 256 -c Cove-0.14.21-arm64.dmg.sha256
    ```
 
 2. Optional: if you have the [GitHub CLI](https://cli.github.com/) installed and signed in (`gh auth login`), check the [signed GitHub build record](https://cli.github.com/manual/gh_attestation_verify):
 
    ```bash
-   gh attestation verify Cove-0.14.11-arm64.dmg -R AOE-234/cove
+   gh attestation verify Cove-0.14.21-arm64.dmg -R AOE-234/cove
    ```
 
 Starting with `v0.12.1`, each release includes a signed build record from GitHub Actions and a checksum. The earlier `v0.11.0` download was built locally and does not exactly match its public tag.
@@ -89,8 +89,8 @@ Starting with `v0.12.1`, each release includes a signed build record from GitHub
 ## Why switch from Preview, Skim, or PDF Expert
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/more-menu-dark.png" />
-  <img src="docs/screenshots/more-menu-light.png" alt="Cove Split View with linked scrolling set to 1.5× on the left and 0.5× on the right." width="1152" />
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/split-view-dark.png" />
+  <img src="docs/screenshots/split-view-light.png" alt="Two pages of a coastal survey open side by side in Cove." width="1152" />
 </picture>
 
 ### What Apple Preview lacks
@@ -112,16 +112,14 @@ Starting with `v0.12.1`, each release includes a signed build record from GitHub
 
 ---
 
-## What's new in 0.14.11
+## What's new in 0.14.21
 
-- **Find a passage while Cove reads scanned pages.** Step through matches as soon as they’re available. Your current match stays selected as new ones appear.
-- **Right-click what you want to change.** Select text to highlight it, or right-click a sticky note to move it to a folder. You can cut across a corner on the way to a submenu without closing it.
-- **Get around long PDFs.** Spin the mouse wheel quickly to cover more ground. Drag a page near the top or bottom of the Pages sidebar to scroll faster. For more space beside the page, try **Wide** or **Extra Wide** in Fit Width.
-- **Compare two places in one file.** Drag the title to an edge of its own window with edge splitting enabled. You can also drag a Cove window with several tabs onto another window.
-- **Browse photos sooner.** In tests with 40 photos, the filmstrip filled about 2× to 4× faster than in 0.14.9. Rotate and Flip take effect even if you click before the photo finishes loading, and a quick click from a thumbnail to Rotate turns the photo you picked.
-- **Edit busy pages more easily.** A small wobble as you click leaves a note in place. On a test page with about 1,000 marks, Cove processed each Eraser movement 6× to 15× faster.
-
-See the [release notes](CHANGELOG.md) for the measurements, motion settings, and fixes for large photos and SVG drawings.
+- **Read a few lines or cross a long PDF.** The mouse wheel starts gently and picks up speed only when you keep spinning quickly.
+- **Mark up pages faster.** Pen settings, erasing, and drawing on photos respond sooner. Colored PDF pen strokes and rectangles also appear in color in macOS Preview.
+- **Right-click either PDF pane** to open its menu immediately. Move the pointer over a different submenu to open it. When dragging from Finder, the green plus follows the pointer.
+- **Keep your place.** Bookmarks follow moved pages, and the Go menu tells you whether you’re adding or removing a bookmark.
+- **Check photo notes before exporting.** Cove warns you that the image will include the icons without the note text. Use **Text** to put the words directly on the photo.
+- **A smaller Mac-only app** uses macOS to open HEIC and AVIF photos. See the [release notes](CHANGELOG.md) for the list of image formats that are no longer supported.
 
 ---
 
@@ -147,7 +145,7 @@ See the [release notes](CHANGELOG.md) for the measurements, motion settings, and
 
 ## Changelog
 
-See [`CHANGELOG.md`](CHANGELOG.md) for the full 0.14.11 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
+See [`CHANGELOG.md`](CHANGELOG.md) for the full 0.14.21 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
 
 ---
 
@@ -167,17 +165,16 @@ Requirements on macOS:
 - Rust toolchain (stable; workspace `rust-version` is declared as `1.99` in `Cargo.toml`, tested with Rust `1.100.1`)
 - Xcode Command Line Tools (`xcode-select --install`)
 - For the test suite: `brew install qpdf poppler libheif pdftk-java`
-- For the self-contained `.dmg`: CMake and Ninja (plus NASM on Intel Macs for `libheif`). Clone into a path without spaces before running `packaging/macos/bundle.sh`.
+- Use a folder path without spaces when running the disk image packaging script.
 
 ```bash
 # Run the test suite
-cargo test --workspace --locked
+cargo test --workspace --locked --no-fail-fast
 
 # Build a release binary
 cargo build --release --locked -p prev
 
 # Build a self-contained Apple Silicon Cove.app and .dmg
-packaging/macos/build-libheif.sh --arch arm64
 PREV_PRODUCTION=1 packaging/macos/bundle.sh --arch arm64 --dmg
 ```
 
@@ -193,7 +190,6 @@ Cove is built on:
 - **[prev](https://github.com/scrambletoolsllc/prev)** by **Scramble Tools LLC**: macOS-focused fork building on its document architecture, viewer core, and original SVG icons.
 - **[MuPDF](https://mupdf.com)** by **Artifex Software**: PDF rendering, text extraction, and annotation engine (`AGPL-3.0-or-later`).
 - **[iced](https://iced.rs)** and **[scramble-ui](https://github.com/scrambletools/scramble-ui)**: Rust GUI framework and component library.
-- **decode-only [libheif](https://github.com/strukturag/libheif)** (with `libde265` and `libaom`): bundled for HEIC and AVIF photos (licenses in `Contents/Resources/licenses/` inside the app bundle).
-- **Fonts & Icons:** [Roboto Flex](https://github.com/googlefonts/roboto-flex) (OFL-1.1), [Dancing Script](https://github.com/googlefonts/DancingScript) (OFL-1.1), and [Material Symbols Rounded](https://github.com/google/material-design-icons) (Apache-2.0). macOS toolbar icons are loaded dynamically from AppKit at runtime; see [`crates/prev/src/ui/reading_icons/PROVENANCE.txt`](crates/prev/src/ui/reading_icons/PROVENANCE.txt).
+- **Fonts & Icons:** [Roboto Flex](https://github.com/googlefonts/roboto-flex) (OFL-1.1), [Dancing Script](https://github.com/googlefonts/DancingScript) (OFL-1.1), and [Material Symbols Rounded](https://github.com/google/material-design-icons) (Apache-2.0). macOS toolbar icons are loaded dynamically from AppKit at runtime; see [`crates/prev-chrome/src/ui/reading_icons/PROVENANCE.txt`](crates/prev-chrome/src/ui/reading_icons/PROVENANCE.txt).
 
 Full third-party notices and crate licenses are listed in [`docs/THIRD-PARTY.md`](docs/THIRD-PARTY.md).

@@ -2,6 +2,34 @@
 
 All notable changes to **Cove** are listed here. Cove is built on [prev](https://github.com/scrambletoolsllc/prev) (v2.4.2) and [MuPDF](https://mupdf.com).
 
+## 0.14.21 (2026-12-16)
+
+This release brings together the changes from 0.14.12 through 0.14.21.
+
+### Read at your own pace
+
+- **Move a few lines or cross a long document.** Ordinary mouse-wheel turns and short flicks stay at reading speed. Keep spinning quickly and Cove gradually moves farther with each turn. The fastest sustained scroll reaches 12 times the normal distance per turn.
+- **Keep bookmarks with their pages.** Moving pages updates bookmarks across tabs. The Go menu shows **Add Bookmark** on an unmarked page and **Remove Bookmark** on a bookmarked page.
+- Large PDFs and Markdown files use less memory when opening. Zoomed SVG drawings stay sharper on large displays.
+
+### Mark up PDFs and photos
+
+- **See your edits sooner.** Change the pen color or thickness, erase a stroke, or undo a mark without waiting for the whole page to redraw. Drawing on a photo and redoing a stroke are faster too.
+- **Open the saved PDF in macOS Preview** and colored pen strokes and rectangles appear in the colors you chose. Cove also fixes a case where closing a PDF right after a second highlight could lose that highlight.
+- Dragging a small mark or cropping a photo picks the nearest handle. A note preview stays open while you move the pointer onto it.
+- **Photo exports keep note icons but leave out the words.** Cove warns you when closing or exporting a marked photo with notes. Use **Text** to put the words on the photo before you export it. PDF notes still keep their text.
+
+### Find the right command
+
+- **Right-click either PDF pane in Split View.** The first click opens that pane’s menu. Copy and Paste sit together, and you can right-click a drawn PDF diagram to copy it.
+- Hover to open a submenu or move straight to a different one. Highlight, Underline, and Strikethrough are centered in their buttons. Switching Laser Pointer on or off no longer makes the More menu flicker.
+- When you drag a file from Finder, the green plus follows the pointer and clears as soon as you leave a valid drop area.
+- **About Cove** shows the version and build in a more compact layout, with the license listed once.
+
+### A smaller Mac app
+
+Cove now uses macOS to open HEIC and AVIF photos. The Mac-only app has fewer components to download. It no longer opens TGA, portable anymap (PBM, PGM, PPM, PNM), QOI, Radiance HDR, or OpenEXR files. If you use those formats, keep another viewer available or convert a copy to PNG or TIFF.
+
 ## 0.14.11 (2026-12-15)
 
 This release includes the changes from 0.14.5 through 0.14.11.

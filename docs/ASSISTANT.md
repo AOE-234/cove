@@ -1,14 +1,13 @@
 # The assistant and AI agents
 
-prev's features are open to language models in two ways, with one set of
-tools: outside agents control prev through the
-Model Context Protocol (MCP), and the assistant panel inside prev chats
-with a model added in Settings. The [guide](https://prev.run/guide.html#assistant)
-describes both for users; this document covers how they work.
+The optional Assistant panel works with a model you choose in Settings.
+The downloadable Mac app includes the panel. Outside control through the
+Model Context Protocol (MCP) requires a separate build with
+`cargo build --release --locked -p prev --features mcp`.
 
 ## How it fits together
 
-- **The tool registry** (`crates/prev/src/app/tools.rs` and
+- **The tool registry** (`crates/prev-app/src/app/tools.rs` and
   `tools/`): each tool has a name, a kind (read, view, mark up, edit,
   sign, redact or export), an input schema made with `schemars`, a
   description the model reads, and a function that runs it against a
@@ -17,18 +16,15 @@ describes both for users; this document covers how they work.
   tool acts on the window it names, or the one in front.
 - **Outside control.** An agent starts `prev --mcp`, which serves MCP
   over standard input and output with `rmcp` and relays each call to the
-  running prev over a control channel of its own (`control.sock`, a
-  named pipe on Windows), private to the user and beside the
+  running prev over a control channel of its own (`control.sock`), private to the user and beside the
   single-instance socket, starting prev when it is not running. Nothing
   listens on the network. The first time an agent connects, prev asks
   whether to let it in; Settings turns outside control off. A call held
   for the user's answer tells the agent so as MCP progress.
 - **The assistant panel.** `crates/prev-assist` talks to the model
-  through rig-core, pinned and known to that crate alone: Anthropic,
-  OpenAI (its Responses API), Google, Ollama, and any
-  OpenAI-compatible server (Chat Completions). A chat runs on its own
-  thread with a tokio runtime; prev sends it what the user says and the
-  tool definitions, and gets back the reply and the reasoning as they
+  through macOS networking. It supports Anthropic, OpenAI, Google,
+  Ollama, and servers with a compatible API. Cove sends the conversation
+  and tool definitions to the chosen service. It receives the reply and the reasoning as they
   stream, and the tool calls to run, which go through the same registry
   and approvals as an agent's, one at a time, on the panel's window
   unless a call names another. The model is told which window and file
@@ -62,16 +58,13 @@ describes both for users; this document covers how they work.
   says. A cloud model's context is not counted, as it differs from model
   to model and is mostly far more than a chat needs.
 - **Tests.** The tools are tested against sample PDFs and images without
-  a model, and a scripted MCP session tests the server end to end.
+  a model, and the optional MCP build has a scripted end-to-end test.
   `prev-assist` plays back each provider's streaming format from a local
   server (`tests/recorded.rs`), so CI covers them without keys; a live
   test talks to a local Ollama, and one checks the keychain, both run by
   hand. With `PREV_ASSIST_LOG` naming a file, the panel adds a line of
   JSON to it for each request: its sizes, its tokens and how many came
   from the cache, its time and the tools it called.
-  `scripts/assistant-bench/bench.sh` asks a build the questions of a
-  scenario on a headless sway of its own and compares the logs, to see
-  what a change does to them.
 
 ## Use cases
 

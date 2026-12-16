@@ -13,9 +13,9 @@ per language, in [Project Fluent](https://projectfluent.org)'s format.
    language's name in itself (such as Deutsch or עברית); the Settings
    language list shows it.
 3. Try it: choose the language in Settings, or run
-   `PREV_LANG=he cargo run -- some.pdf`, which wins over Settings. By
+   `PREV_LANG=he cargo run -p prev -- some.pdf`, which wins over Settings. By
    default prev follows the system's language.
-4. Run `cargo test -p prev i18n`, which checks that the file loads and
+4. Run `cargo test -p prev-chrome i18n`, which checks that the file loads and
    matches the English one.
 
 A language can be translated a part at a time: messages it does not have

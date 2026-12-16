@@ -161,7 +161,7 @@
     .num {flex:none; width:25px; white-space:nowrap; font:italic 22px/1 Georgia,serif; color:var(--accent)}
     .caption p {margin:0}
     .stories article:not(.wide) .visual {aspect-ratio:1.25; grid-template-rows:minmax(0,1fr) auto; gap:16px}
-    .stories article:last-child .visual {grid-template-rows:minmax(0,1fr)}
+    .stories article:not(.wide) .visual:not(:has(.segments)) {grid-template-rows:minmax(0,1fr)}
     .stage {container-type:size; align-self:stretch; display:grid; place-items:center; min-width:0}
     .stage .shot {width:fit-content; max-width:100cqw}
     .stage img {width:auto; max-height:100cqh}
@@ -226,10 +226,6 @@
       .segments {gap:2px}
       h1 {font-size:clamp(33px,3.9vw,42px)}
       .eyebrow {gap:8px; font-size:13px}
-    }
-    @media (min-width:831px) and (max-width:975px), (max-width:435px) {
-      .segments:has(button:nth-child(4)) {display:grid; grid-template-columns:1fr 1fr; width:100%}
-      .stories article:has(.segments button:nth-child(4)) .visual {aspect-ratio:1.04}
     }
     @media (max-width:830px) {
       html {scroll-padding-top:112px}
@@ -301,7 +297,6 @@
       .visual {padding:12px}
       .stories {row-gap:34px}
       .stories article:not(.wide) .visual {aspect-ratio:1.14}
-      .stories article:has(.segments button:nth-child(4)) .visual {aspect-ratio:1}
       .segments {font-size:13px}
       .segments button {padding:8px; min-height:40px}
       .wide .caption {gap:12px}
@@ -358,11 +353,11 @@
     <section class="hero">
       <div class="wrap hero-grid">
         <div>
-          <p class="eyebrow"><a href="#changelog">v0.14.11</a> · Free &amp; open source for Mac</p>
+          <p class="eyebrow"><a href="#changelog">v0.14.21</a> · Free &amp; open source for Mac</p>
           <h1>The free Mac Preview alternative with <span><span class="keep">tabs,</span> <span class="keep">Split View</span>, and markup.</span></h1>
           <p class="lead">Read two PDFs side by side, sharpen blurry diagrams, and erase just part of a pen stroke. You can edit Markdown and browse photos, too.</p>
           <div class="download-links">
-            <a id="get" class="button" href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.11-arm64.dmg">
+            <a id="get" class="button" href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.21-arm64.dmg">
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
               Download for Mac (.dmg)
             </a>
@@ -385,7 +380,7 @@
             <img fetchpriority="high" class="light" src="screenshots/cove-reading-bar-hero.png" width="2400" height="1400" alt="Cove PDF window showing Coastal survey.pdf with the reading bar, page thumbnails sidebar, and an interactive form field.">
             <img fetchpriority="high" class="dark" src="screenshots/cove-reading-bar-hero-dark.png" width="2400" height="1400" alt="Cove PDF window showing Coastal survey.pdf with the reading bar, page thumbnails sidebar, and an interactive form field.">
           </button>
-          <figcaption>Cove 0.14.11 reading bar, page thumbnails, and interactive PDF forms.</figcaption>
+          <figcaption>Cove 0.14.21 reading bar, page thumbnails, and interactive PDF forms.</figcaption>
         </figure>
       </div>
     </section>
@@ -394,7 +389,7 @@
         <h2><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 4h14q2 0 2 2v9q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM12 17v4m-4 0h8M9 10l2 2 4-4"/></svg> Opening Cove the first time</h2>
         <p>Cove doesn’t yet have the Developer ID that comes with Apple’s $99 annual membership, so your Mac asks you to <a href="https://support.apple.com/en-us/102445">approve it once</a>.</p>
         <ol>
-          <li>Open the downloaded <strong>Cove-0.14.11-arm64.dmg</strong> file, drag <strong>Cove.app</strong> into <strong>Applications</strong>, and open it. Click <strong>Done</strong> on the warning.</li>
+          <li>Open the downloaded <strong>Cove-0.14.21-arm64.dmg</strong> file, drag <strong>Cove.app</strong> into <strong>Applications</strong>, and open it. Click <strong>Done</strong> on the warning.</li>
           <li>Open <strong>System Settings → Privacy &amp; Security</strong>, scroll to <strong>Security</strong>, and click <strong class="keep">Open Anyway</strong> beside Cove.</li>
           <li>Click <strong>Open</strong> and enter your Mac login password if asked. After that, your Mac remembers Cove.</li>
         </ol>
@@ -412,141 +407,136 @@
           <summary>When does Cove use the internet?</summary>
           <p><strong>Assistant.</strong> Opening the optional Assistant’s settings can contact a service on your Mac or online, even before you finish setup. When you chat, your chosen service receives the file name, selected text, and other document content.</p>
           <p><strong>Links.</strong> Drop a link to an image or PDF into Cove and it downloads the file from that website. Links you click and web searches open in your usual browser or app.</p>
-          <p><strong>Mac features.</strong> macOS handles printing, sharing, and Look Up. Optional automation stays on your Mac through a private local connection and never opens a network port.</p>
+          <p><strong>Mac features.</strong> macOS handles printing, sharing, and Look Up. The download does not include the optional tool for letting other apps control Cove.</p>
         </details>
         <details>
           <summary>Verify the download in Terminal (optional)</summary>
-          <p>To verify the file with tools already built into macOS, save the <a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.11-arm64.dmg.sha256">SHA-256 checksum file</a> in the same folder as the download (usually Downloads), open Terminal, run <code>cd ~/Downloads</code>, and check it with:</p>
-          <div class="command"><code>shasum -a 256 -c Cove-0.14.11-arm64.dmg.sha256</code><button class="copy" aria-live="polite">Copy</button></div>
+          <p>To verify the file with tools already built into macOS, save the <a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-0.14.21-arm64.dmg.sha256">SHA-256 checksum file</a> in the same folder as the download (usually Downloads), open Terminal, run <code>cd ~/Downloads</code>, and check it with:</p>
+          <div class="command"><code>shasum -a 256 -c Cove-0.14.21-arm64.dmg.sha256</code><button class="copy" aria-live="polite">Copy</button></div>
           <p>If you have the <a href="https://cli.github.com/">GitHub CLI</a> installed and signed in (<code>gh auth login</code>), you can also check the <a href="https://cli.github.com/manual/gh_attestation_verify">signed GitHub build record</a> from that folder:</p>
-          <div class="command"><code>gh attestation verify Cove-0.14.11-arm64.dmg -R AOE-234/cove</code><button class="copy" aria-live="polite">Copy</button></div>
+          <div class="command"><code>gh attestation verify Cove-0.14.21-arm64.dmg -R AOE-234/cove</code><button class="copy" aria-live="polite">Copy</button></div>
         </details>
       </div>
     </section>
 
     <section class="wrap section" id="why-cove">
-      <h2>What Apple Preview leaves out</h2>
+      <h2>A closer look at Cove</h2>
       <p>Select any screenshot to see the details at full size.</p>
       <div class="stories">
         <article class="wide">
           <div class="visual pair">
             <button class="shot" title="Enlarge screenshot">
-              <img loading="lazy" decoding="async" class="light" src="screenshots/split-view-light.png" width="2400" height="1400" alt="The Survey overview and Method pages of Coastal survey.pdf open side by side.">
-              <img loading="lazy" decoding="async" class="dark" src="screenshots/split-view-dark.png" width="2400" height="1400" alt="The Survey overview and Method pages of Coastal survey.pdf open side by side.">
+              <img loading="lazy" decoding="async" class="light" src="screenshots/split-view-light.png" width="2400" height="1400" alt="The overview and method pages of a coastal survey open side by side.">
+              <img loading="lazy" decoding="async" class="dark" src="screenshots/split-view-dark.png" width="2400" height="1400" alt="The overview and method pages of a coastal survey open side by side.">
             </button>
             <button class="shot" title="Enlarge screenshot">
-              <img loading="lazy" decoding="async" class="light" src="screenshots/more-menu-light.png" width="2304" height="1556" alt="The More menu showing 1.5× and 0.5× linked pane scroll speeds.">
-              <img loading="lazy" decoding="async" class="dark" src="screenshots/more-menu-dark.png" width="2304" height="1556" alt="The More menu showing 1.5× and 0.5× linked pane scroll speeds.">
+              <img loading="lazy" decoding="async" class="light" src="screenshots/two-card-drop-light.png" width="2000" height="1360" alt="A file dragged from Finder over the choices Add to This PDF and Open in New Tab.">
+              <img loading="lazy" decoding="async" class="dark" src="screenshots/two-card-drop-dark.png" width="2000" height="1360" alt="A file dragged from Finder over the choices Add to This PDF and Open in New Tab.">
             </button>
           </div>
           <div class="caption">
-            <h3><span class="num" aria-hidden="true">01</span>Split View with independent scroll speeds</h3>
-            <p>Press <kbd>⌘\</kbd> or drag a document title, tab, or Cove window to an edge to compare two files or two places in one PDF. Link scrolling and set each pane’s speed from 0.5× to 2×.</p>
+            <h3><span class="num" aria-hidden="true">01</span>Compare two pages without losing your place</h3>
+            <p>Drag a tab to an edge to compare two files or two parts of one PDF. Link scrolling and set each pane’s speed from 0.5× to 2×. When you drop a file from Finder, choose whether to add its pages or open it in a new tab.</p>
           </div>
         </article>
         <article class="wide">
-          <div class="visual">
+          <div class="visual pair">
             <button class="shot" title="Enlarge screenshot">
-              <img loading="lazy" decoding="async" src="screenshots/pdf-image-sharpen-compare.png" width="3528" height="834" alt="Side-by-side comparison of an embedded PDF diagram labeled Original on the left and Sharpen Image 4× on the right, with much crisper lines and labels.">
+              <img loading="lazy" decoding="async" class="light" src="screenshots/start-recents-light.png" width="1920" height="1360" alt="The Recents screen with a PDF, a Markdown file, and a photo.">
+              <img loading="lazy" decoding="async" class="dark" src="screenshots/start-recents-dark.png" width="1920" height="1360" alt="The Recents screen with a PDF, a Markdown file, and a photo.">
+            </button>
+            <button class="shot" title="Enlarge screenshot">
+              <img loading="lazy" decoding="async" class="light" src="screenshots/bar-windowed-900-light.png" width="1920" height="1360" alt="Three bookmarks beside a PDF in a narrow window.">
+              <img loading="lazy" decoding="async" class="dark" src="screenshots/bar-windowed-900-dark.png" width="1920" height="1360" alt="Three bookmarks beside a PDF in a narrow window.">
             </button>
           </div>
           <div class="caption">
-            <h3><span class="num" aria-hidden="true">02</span>Sharpen blurry PDF diagrams up to 4×</h3>
-            <p>Right-click a figure and choose <strong>Sharpen Image</strong> to see finer lines without changing the file. Restore the original in one click or choose <strong>Save Enhanced Copy…</strong> to save a checked PDF copy.</p>
+            <h3><span class="num" aria-hidden="true">02</span>Pick up where you left off</h3>
+            <p>Find a recent file by name or filter the list by type. Open a PDF and jump to a bookmarked page from the sidebar. Bookmarks follow the pages when you rearrange them.</p>
           </div>
         </article>
         <article>
           <div class="visual">
             <div class="stage">
               <button class="shot" title="Enlarge screenshot">
-                <img loading="lazy" decoding="async" class="light" src="screenshots/markup-strip-light.png" width="2000" height="1360" alt="Cove PDF Markup toolbar showing the Eraser popover with Circle Eraser, Stroke Eraser, and the Also erase highlights toggle.">
-                <img loading="lazy" decoding="async" class="dark" src="screenshots/markup-strip-dark.png" width="2000" height="1360" alt="Cove PDF Markup toolbar showing the Eraser popover with Circle Eraser, Stroke Eraser, and the Also erase highlights toggle.">
+                <img loading="lazy" decoding="async" class="light" src="screenshots/pen-dropdown-light.png" width="2000" height="1360" alt="Pen colors and thickness settings above the survey page.">
+                <img loading="lazy" decoding="async" class="dark" src="screenshots/pen-dropdown-dark.png" width="2000" height="1360" alt="Pen colors and thickness settings above the survey page.">
               </button>
               <button class="shot" hidden title="Enlarge screenshot">
-                <img loading="lazy" decoding="async" class="light" src="screenshots/laser-pointer-light.png" width="2000" height="1360" alt="Cove PDF window showing the reading-side Laser Pointer trail and the top-bar Laser Options menu.">
-                <img loading="lazy" decoding="async" class="dark" src="screenshots/laser-pointer-dark.png" width="2000" height="1360" alt="Cove PDF window showing the reading-side Laser Pointer trail and the top-bar Laser Options menu.">
+                <img loading="lazy" decoding="async" class="light" src="screenshots/markup-strip-light.png" width="2000" height="1360" alt="The two erasers, size choices, and the option to erase highlights.">
+                <img loading="lazy" decoding="async" class="dark" src="screenshots/markup-strip-dark.png" width="2000" height="1360" alt="The two erasers, size choices, and the option to erase highlights.">
+              </button>
+              <button class="shot" hidden title="Enlarge screenshot">
+                <img loading="lazy" decoding="async" class="light" src="screenshots/laser-pointer-light.png" width="2000" height="1360" alt="A red pointer trail and controls for its color, size, and length.">
+                <img loading="lazy" decoding="async" class="dark" src="screenshots/laser-pointer-dark.png" width="2000" height="1360" alt="A red pointer trail and controls for its color, size, and length.">
               </button>
             </div>
-            <div class="segments" role="group" aria-label="Markup and pointing">
-              <button aria-pressed="true">Erasers</button>
+            <div class="segments" role="group" aria-label="Trim a stroke or erase the whole line">
+              <button aria-pressed="true">Pen</button>
+              <button aria-pressed="false">Erasers</button>
               <button aria-pressed="false">Laser Pointer</button>
             </div>
           </div>
           <div class="caption">
             <h3><span class="num" aria-hidden="true">03</span>Trim a stroke or erase the whole line</h3>
-            <p>Use Circle Eraser <kbd>E</kbd> for part of a stroke or Stroke Eraser <kbd>X</kbd> for all of it. Highlights, notes, ink and forms save inside the PDF, while Laser Pointer <kbd>L</kbd> leaves no marks.</p>
+            <p>Pick a pen color and thickness. Use Circle Eraser <kbd>E</kbd> for part of a stroke or Stroke Eraser <kbd>X</kbd> for all of it. Laser Pointer <kbd>L</kbd> leaves no marks.</p>
           </div>
         </article>
         <article>
           <div class="visual">
             <div class="stage">
               <button class="shot" title="Enlarge screenshot">
-                <img loading="lazy" decoding="async" class="light" src="screenshots/selection-menu-light.png" width="2200" height="1400" alt="Right-click menu over selected PDF text with Copy, Look Up, Highlight, Underline, and Strikethrough.">
-                <img loading="lazy" decoding="async" class="dark" src="screenshots/selection-menu-dark.png" width="2200" height="1400" alt="Right-click menu over selected PDF text with Copy, Look Up, Highlight, Underline, and Strikethrough.">
+                <img loading="lazy" decoding="async" class="light" src="screenshots/selection-pill-light.png" width="2080" height="1360" alt="A small toolbar beside the selected words in Shoreline Survey Notes.">
+                <img loading="lazy" decoding="async" class="dark" src="screenshots/selection-pill-dark.png" width="2080" height="1360" alt="A small toolbar beside the selected words in Shoreline Survey Notes.">
               </button>
-              <button class="shot" hidden title="Enlarge screenshot">
-                <img loading="lazy" decoding="async" class="light" src="screenshots/settings-shortcuts-light.png" width="1920" height="1728" alt="Cove Settings window on the Shortcuts tab showing a filter box and shortcut keys for markup and grading tools.">
-                <img loading="lazy" decoding="async" class="dark" src="screenshots/settings-shortcuts-dark.png" width="1920" height="1728" alt="Cove Settings window on the Shortcuts tab showing a filter box and shortcut keys for markup and grading tools.">
-              </button>
-              <button class="shot" hidden title="Enlarge screenshot">
-                <img loading="lazy" decoding="async" class="light" src="screenshots/search-results-sidebar-light.png" width="2280" height="1400" alt="Cove PDF window with the Search Results sidebar open on Page 14, showing matches for “tide” grouped by page.">
-                <img loading="lazy" decoding="async" class="dark" src="screenshots/search-results-sidebar-dark.png" width="2280" height="1400" alt="Cove PDF window with the Search Results sidebar open on Page 14, showing matches for “tide” grouped by page.">
-              </button>
-            </div>
-            <div class="segments" role="group" aria-label="Right-click menu, shortcuts, and search">
-              <button aria-pressed="true">Right-click</button>
-              <button aria-pressed="false">Shortcuts</button>
-              <button aria-pressed="false">Find</button>
             </div>
           </div>
           <div class="caption">
-            <h3><span class="num" aria-hidden="true">04</span>Mark text with a right-click</h3>
-            <p>Select text and right-click to highlight it or look up a word. Customize 105 actions in <strong>Settings ▸ Shortcuts</strong>. Press <kbd>⇧⌘F</kbd> to see search results by page.</p>
+            <h3><span class="num" aria-hidden="true">04</span>Work with the words you select</h3>
+            <p>Select a passage in Markdown to bring up tools beside it. In a PDF, right-click selected text to look up a word, highlight a line, or underline it.</p>
           </div>
         </article>
         <article>
           <div class="visual">
             <div class="stage">
               <button class="shot" title="Enlarge screenshot">
-                <img loading="lazy" decoding="async" class="light" src="screenshots/markdown-edit-split-light.png" width="2160" height="1440" alt="Cove Markdown window in Split view with source on the left and a rendered table, quote, and checklist on the right.">
-                <img loading="lazy" decoding="async" class="dark" src="screenshots/markdown-edit-split-dark.png" width="2160" height="1440" alt="Cove Markdown window in Split view with source on the left and a rendered table, quote, and checklist on the right.">
+                <img loading="lazy" decoding="async" class="light" src="screenshots/markdown-edit-split-light.png" width="2160" height="1440" alt="Markdown source beside a formatted table and checklist.">
+                <img loading="lazy" decoding="async" class="dark" src="screenshots/markdown-edit-split-dark.png" width="2160" height="1440" alt="Markdown source beside a formatted table and checklist.">
               </button>
               <button class="shot" hidden title="Enlarge screenshot">
-                <img loading="lazy" decoding="async" class="light" src="screenshots/markdown-mermaid-math-light.png" width="2080" height="1440" alt="Cove Markdown window showing rendered LaTeX math, a literal $25 amount, and an offline Mermaid flowchart.">
-                <img loading="lazy" decoding="async" class="dark" src="screenshots/markdown-mermaid-math-dark.png" width="2080" height="1440" alt="Cove Markdown window showing rendered LaTeX math, a literal $25 amount, and an offline Mermaid flowchart.">
-              </button>
-              <button class="shot" hidden title="Enlarge screenshot">
-                <img loading="lazy" decoding="async" class="light" src="screenshots/photo-filmstrip-light.png" width="2080" height="1560" alt="Cove photo viewer showing an image beside a filmstrip of neighboring photos in the same folder.">
-                <img loading="lazy" decoding="async" class="dark" src="screenshots/photo-filmstrip-dark.png" width="2080" height="1560" alt="Cove photo viewer showing an image beside a filmstrip of neighboring photos in the same folder.">
-              </button>
-              <button class="shot" hidden title="Enlarge screenshot">
-                <img loading="lazy" decoding="async" src="screenshots/svg-dark-backdrop-dark.png" width="2080" height="880" alt="Cove SVG viewer displaying a white vector logo on a dark checkerboard backdrop with the four-option background switcher.">
+                <img loading="lazy" decoding="async" class="light" src="screenshots/markdown-mermaid-math-light.png" width="2080" height="1440" alt="A math formula and a four-step flowchart rendered in Markdown.">
+                <img loading="lazy" decoding="async" class="dark" src="screenshots/markdown-mermaid-math-dark.png" width="2080" height="1440" alt="A math formula and a four-step flowchart rendered in Markdown.">
               </button>
             </div>
-            <div class="segments" role="group" aria-label="Markdown, photos and SVGs">
-              <button aria-pressed="true">Markdown</button>
-              <button aria-pressed="false">Mermaid &amp; math</button>
-              <button aria-pressed="false">Photos</button>
+            <div class="segments" role="group" aria-label="See your Markdown as you write">
+              <button aria-pressed="true">Split view</button>
+              <button aria-pressed="false">Diagrams &amp; math</button>
+            </div>
+          </div>
+          <div class="caption">
+            <h3><span class="num" aria-hidden="true">05</span>See your Markdown as you write</h3>
+            <p>Edit on the left and check the result on the right. Preview tables, checklists, Mermaid diagrams, and LaTeX formulas offline.</p>
+          </div>
+        </article>
+        <article>
+          <div class="visual">
+            <div class="stage">
+              <button class="shot" title="Enlarge screenshot">
+                <img loading="lazy" decoding="async" class="light" src="screenshots/photo-filmstrip-light.png" width="2080" height="1560" alt="A shoreline image beside a filmstrip of photos from the same folder.">
+                <img loading="lazy" decoding="async" class="dark" src="screenshots/photo-filmstrip-dark.png" width="2080" height="1560" alt="A shoreline image beside a filmstrip of photos from the same folder.">
+              </button>
+              <button class="shot" hidden title="Enlarge screenshot">
+                <img loading="lazy" decoding="async" src="screenshots/svg-dark-backdrop-dark.png" width="2080" height="880" alt="A white SVG logo over a dark checkerboard.">
+              </button>
+            </div>
+            <div class="segments" role="group" aria-label="Browse photos and inspect SVGs">
+              <button aria-pressed="true">Photos</button>
               <button aria-pressed="false">SVG</button>
             </div>
           </div>
           <div class="caption">
-            <h3><span class="num" aria-hidden="true">05</span>Edit Markdown and browse photos and SVGs</h3>
-            <p>Preview Markdown as you type in Split view, with offline Mermaid diagrams and LaTeX math. Step through photo folders with arrow keys or inspect SVGs on four backdrops.</p>
-          </div>
-        </article>
-        <article>
-          <div class="visual">
-            <div class="stage">
-              <button class="shot" title="Enlarge screenshot">
-                <img loading="lazy" decoding="async" class="light" src="screenshots/reading-locks-light.png" width="2240" height="1400" alt="Cove More menu showing the Reading Locks submenu with Lock Zoom enabled, Lock Horizontal Scroll, and Lock Vertical Scroll.">
-                <img loading="lazy" decoding="async" class="dark" src="screenshots/reading-locks-dark.png" width="2240" height="1400" alt="Cove More menu showing the Reading Locks submenu with Lock Zoom enabled, Lock Horizontal Scroll, and Lock Vertical Scroll.">
-              </button>
-            </div>
-          </div>
-          <div class="caption">
-            <h3><span class="num" aria-hidden="true">06</span>Keep your place and protect your edits</h3>
-            <p>Hold <kbd>⌘</kbd> and scroll to zoom under your pointer, or freeze zoom and scrolling with Reading Locks. Cove checks each saved PDF before replacing your original. If another app has replaced the file, Cove stops the save.</p>
+            <h3><span class="num" aria-hidden="true">06</span>Browse photos and inspect SVGs</h3>
+            <p>Use the arrow keys to step through a folder of photos. Check a transparent SVG against four backdrops, then export a copy in the format you need.</p>
           </div>
         </article>
       </div>
@@ -636,13 +626,13 @@
         </div>
       </section>
       <section class="panel" id="changelog">
-        <h2>What’s new in 0.14.11</h2>
+        <h2>What’s new in 0.14.21</h2>
         <ul>
-          <li>Right-click a selection to see the tools you can use on it. Move diagonally into a submenu without losing it.</li>
-          <li>Step through Find results while Cove reads scanned pages in the background.</li>
-          <li>Spin the mouse wheel to travel farther, or turn it one click at a time for small moves. Choose Wide or Extra Wide for more room beside a PDF in Fit Width.</li>
-          <li>Drag a document’s title to an edge of its own window to compare two places in the same file.</li>
-          <li>In tests with 40 photos, the filmstrip filled about 2× to 4× faster. You can rotate or flip a photo while it loads, and quick clicks from a thumbnail to Rotate stay on the photo you chose.</li>
+          <li>Turn the mouse wheel a few clicks to read line by line. Keep spinning quickly to move through a long PDF.</li>
+          <li>Change pen color and thickness, erase a stroke, or draw on a photo with less waiting. Colored PDF pen strokes and rectangles now look right in macOS Preview.</li>
+          <li>Right-click either PDF pane in Split View to open its menu on the first click. Move the pointer over a different submenu to open it.</li>
+          <li>Watch the green plus as you drag from Finder. It disappears when you leave a valid drop area.</li>
+          <li>Photo exports keep note icons but leave out the words. Cove warns you before closing or exporting. Use <strong>Text</strong> to put the words on the photo.</li>
         </ul>
         <div class="links">
           <a href="https://github.com/AOE-234/cove/blob/main/CHANGELOG.md">Read the full changelog</a>
