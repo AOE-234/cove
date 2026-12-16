@@ -56,6 +56,17 @@ fn laser(dark: bool) -> ([u8; 3], [u8; 3]) {
     }
 }
 
+fn switch_bounds(app: &mut App, label: &str, edge_drag: bool) -> Option<Rectangle> {
+    let mut bounds = label_bounds(app, label)?;
+    if edge_drag {
+        // The label operation returns content coordinates even after scrolling.
+        let point = iced::Point::new(480., 370.);
+        let (_, _, scroll) = app.scrollers().into_iter().rev().find(|(view,_,_)| view.contains(point))?;
+        bounds.y -= scroll.y;
+    }
+    Some(bounds)
+}
+
 fn check_switch(
     app: &mut App,
     rows: &[&[&str]],
@@ -69,11 +80,12 @@ fn check_switch(
     let image = image_of(app, &cove(dark));
     let (track, pill) = laser(dark);
     for (row, labels) in rows.iter().enumerate() {
-        let middle = label_bounds(app, labels[0])
+        let edge_drag = labels[0] == "Brief hold";
+        let middle = switch_bounds(app, labels[0], edge_drag)
             .unwrap_or_else(|| panic!("{scene}: {}", labels[0]))
             .center_y();
         for &label in *labels {
-            let bounds = label_bounds(app, label).unwrap_or_else(|| panic!("{scene}: {label}"));
+            let bounds = switch_bounds(app, label, edge_drag).unwrap_or_else(|| panic!("{scene}: {label}"));
             assert!(
                 (bounds.center_y() - middle).abs() <= 0.5,
                 "{scene}: {label}'s row"
@@ -127,7 +139,8 @@ fn check_switch(
 fn press_through(app: &mut App, rows: &[&[&str]], width: f32, dark: bool, scene: &str) {
     let labels: Vec<_> = rows.iter().flat_map(|row| row.iter()).collect();
     for label in labels.into_iter().rev() {
-        toolbar_click_label(app, label);
+        let bounds = switch_bounds(app, label, rows[0][0] == "Brief hold").unwrap();
+        toolbar_click(app, bounds.center());
         finish(app);
         check_switch(
             app,
@@ -171,6 +184,14 @@ fn ui_invariant_settings_and_export_switches_and_dimmed_tones() {
         for (tab, switches) in pages {
             let mut app = settings_over(fixture(960.), 960., tab);
             for labels in switches {
+                // Updates can put the Edge-Drag row below the Settings footer.
+                // Scroll it into view before testing every choice and its pixels.
+                if labels[0] == "Brief hold" {
+                    let y = label_bounds(&mut app, labels[0]).unwrap().center_y();
+                    if y > 450. {
+                        wheel_at(&mut app, iced::Point::new(480., 370.), 370. - y);
+                    }
+                }
                 if !(dark && labels[0] == "Warm Cream") {
                     press_through(&mut app, &[labels], 472., dark, "Settings");
                 }
