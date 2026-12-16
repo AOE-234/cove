@@ -1,7 +1,7 @@
 {
-  "source_commit": "4734f10ada5612992de27ae23b0f004397e29e34",
+  "source_commit": "7dc7856a3369150c9656d0594c96b5f5684a2798",
   "ui_commit": "9ba3171f65a14479e2d2511d73a82c76565b7dd2",
-  "generated_at": "2026-12-16T11:21:32.876816+00:00",
+  "generated_at": "2026-12-16T12:05:45.949365+00:00",
   "screenshots": {
     "bar-windowed-900-dark.png": {
       "sha256": "af1f2890d3fc67eb8f7d050049d5caec578936b416c49719c815b8f9e6183394",
