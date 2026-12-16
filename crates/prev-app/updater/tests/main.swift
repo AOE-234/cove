@@ -126,9 +126,12 @@ health = { launch in
 try transaction().perform()
 check(try inspect(app)==old && launches==[second,first],"open returned but no proof, rollback")
 launches=[]
+func prove(_ launch:Launch, nonce:String) {
+    let proof = Confirmation(nonce:nonce,version:after.version,build:after.build,pid:getpid())
+    try! JSONEncoder().encode(proof).write(to:stage.appendingPathComponent("launch-ok-"+launch.nonce))
+}
 health = { launch in
-    let wrong = Confirmation(nonce:"wrong",version:after.version,build:after.build,pid:getpid())
-    try! JSONEncoder().encode(wrong).write(to:stage.appendingPathComponent("launch-ok-"+launch.nonce))
+    prove(launch,nonce:"wrong")
     return confirmed(launch,at:stage,hash:Data(),alive:{_,_ in true},seconds:0,grace:0)
 }
 try transaction().perform()
@@ -139,8 +142,7 @@ let layout=stage.appendingPathComponent("relaunch.toml")
 try Data("windows".utf8).write(to:layout)
 health = { launch in
     try! files.removeItem(at:layout)
-    let proof = Confirmation(nonce:launch.nonce,version:after.version,build:after.build,pid:getpid())
-    try! JSONEncoder().encode(proof).write(to:stage.appendingPathComponent("launch-ok-"+launch.nonce))
+    prove(launch,nonce:launch.nonce)
     return confirmed(launch,at:stage,hash:Data(),alive:{_,_ in false},seconds:0,grace:0)
 }
 try transaction().perform()
@@ -148,8 +150,7 @@ check(try inspect(app)==old && launches==[second,first],"early exit rolls back")
 check(try Data(contentsOf:layout)==Data("windows".utf8),"rollback preserves the one-time restore")
 launches=[]
 health = { launch in
-    let proof = Confirmation(nonce:launch.nonce,version:after.version,build:after.build,pid:getpid())
-    try! JSONEncoder().encode(proof).write(to:stage.appendingPathComponent("launch-ok-"+launch.nonce))
+    prove(launch,nonce:launch.nonce)
     return confirmed(launch,at:stage,hash:Data(),alive:{pid,_ in pid==getpid()},seconds:0,grace:0)
 }
 try transaction().perform()

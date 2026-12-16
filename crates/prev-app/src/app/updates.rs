@@ -88,10 +88,8 @@ impl Stage {
                 ["offline"] => result = State::Offline,
                 ["ready", v, ticket] => {
                     stage.ticket = ticket.to_string();
-                    if child.wait()?.success() {
-                        return Ok(State::Ready(v.to_string(), Arc::new(stage)));
-                    }
-                    return Ok(State::Failed);
+                    result = State::Ready(v.to_string(), Arc::new(stage));
+                    break;
                 }
                 _ => result = State::Failed,
             }

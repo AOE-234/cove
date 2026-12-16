@@ -227,7 +227,7 @@ func stageRelease(stage: URL, running: Version, old: Identity, keys: [Data], ena
                   archiveName: String, inspect: (URL, String) throws -> Identity,
                   fetch: (String, Int) throws -> Data) throws -> Ticket? {
     guard enabled() else { throw Failure.disabled }
-    let data = try fetch("https://github.com/AOE-234/cove/releases/latest/download/cove-update.json", 8192)
+    let data = try fetch(releases + "/latest/download/cove-update.json", 8192)
     let sig = try fetch(releases + "/latest/download/cove-update.json.sig", 64)
     let m = try Manifest.verified(data, sig, keys: keys)
     if m.release == running { return nil }

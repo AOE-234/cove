@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 @main
@@ -27,10 +26,6 @@ struct Checks {
     _ = try verifyPackage(bytes, archive: zip, tag: "v0.14.24")
     refuses { _ = try verifyPackage(bytes, archive: zip + Data([0]), tag: "v0.14.24") }
     refuses { _ = try verifyPackage(bytes, archive: zip, tag: "v0.14.25") }
-    let key = Curve25519.Signing.PrivateKey()
-    let signature = try key.signature(for: bytes)
-    check(key.publicKey.isValidSignature(signature, for: bytes))
-    print(
-      "PASS version ceiling, daily reservation, workflow manifest, ZIP, tag, throwaway signature")
+    print("PASS version ceiling, daily reservation, workflow manifest, ZIP and tag")
   }
 }

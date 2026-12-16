@@ -73,18 +73,11 @@ func sign(_ bytes: Data) throws -> Data {
 }
 
 func reserve(_ directory: URL, day: String) throws {
-  let path = directory.appendingPathComponent("overnight-" + day)
-  guard files.createFileIfAbsent(path) else { throw Refusal.alreadySignedToday }
+  let fd = open(directory.appendingPathComponent("overnight-" + day).path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+  guard fd >= 0 else { throw Refusal.alreadySignedToday }
+  close(fd)
 }
 private let files = FileManager.default
-extension FileManager {
-  func createFileIfAbsent(_ url: URL) -> Bool {
-    let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
-    guard fd >= 0 else { return false }
-    close(fd)
-    return true
-  }
-}
 
 #if !SIGNER_TEST
   @main

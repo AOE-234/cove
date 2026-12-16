@@ -261,25 +261,15 @@ impl Prev {
                         tasks.push(self.trash_before_quit());
                         self.finish_quit();
                         self.reply_to_system_quit(true);
-                    } else if !self.system_quit_check_queued {
-                        // A clean window can still have a text-input message
-                        // behind the quit or save result in Iced's batch.
-                        self.system_quit_check_queued = true;
-                        tasks.push(Task::done(Message::SystemQuitReady(
-                            self.system_quit_ticket,
-                        )));
+                    } else {
+                        self.queue_quit_check(&mut tasks);
                     }
                 }
             } else if self.pending_saves == 0 {
                 // Include late input queued just behind the save result before handing off.
                 #[cfg(feature = "public-updates")]
                 if !confirm_system_quit && matches!(self.updates.state, updates::State::Ready(..)) {
-                    if !self.system_quit_check_queued {
-                        self.system_quit_check_queued = true;
-                        tasks.push(Task::done(Message::SystemQuitReady(
-                            self.system_quit_ticket,
-                        )));
-                    }
+                    self.queue_quit_check(&mut tasks);
                     return Task::batch(tasks);
                 }
                 if !self.finish_quit() {
@@ -424,6 +414,15 @@ impl Prev {
         self.quitting || self.system_terminating
     }
 
+    /// A clean window can still have a text-input message behind the quit
+    /// or save result in Iced's batch, so recheck once after it.
+    fn queue_quit_check(&mut self, tasks: &mut Vec<Task<Message>>) {
+        if !self.system_quit_check_queued {
+            self.system_quit_check_queued = true;
+            tasks.push(Task::done(Message::SystemQuitReady(self.system_quit_ticket)));
+        }
+    }
+
     fn finish_quit(&mut self) -> bool {
         let result = self.finish_session();
         #[cfg(feature = "public-updates")]
@@ -431,9 +430,7 @@ impl Prev {
         if result.is_err() {
             #[cfg(feature = "public-updates")]
             if self.updates.restart && !self.system_terminating {
-                if let Some(path) = self.updates.restart_path()
-                    && path.is_file()
-                {
+                if let Some(path) = self.updates.restart_path() {
                     let _ = prev_store::session::restart::restored(&path);
                 }
                 self.cancel_quit();
@@ -454,7 +451,6 @@ impl Prev {
         #[cfg(feature = "public-updates")]
         {
             self.updates.restart = false;
-            self.system_quit_check_queued = false;
         }
         self.quitting = false;
         self.closing.clear();

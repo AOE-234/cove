@@ -56,12 +56,12 @@ fn laser(dark: bool) -> ([u8; 3], [u8; 3]) {
     }
 }
 
-fn switch_bounds(app: &mut App, label: &str, edge_drag: bool) -> Option<Rectangle> {
+/// The label operation returns content coordinates even after scrolling.
+fn switch_bounds(app: &mut App, label: &str) -> Option<Rectangle> {
     let mut bounds = label_bounds(app, label)?;
-    if edge_drag {
-        // The label operation returns content coordinates even after scrolling.
-        let point = iced::Point::new(480., 370.);
-        let (_, _, scroll) = app.scrollers().into_iter().rev().find(|(view,_,_)| view.contains(point))?;
+    let point = iced::Point::new(480., 370.);
+    let scrolled = app.scrollers().into_iter().rev().find(|(view, _, _)| view.contains(point));
+    if let Some((_, _, scroll)) = scrolled {
         bounds.y -= scroll.y;
     }
     Some(bounds)
@@ -80,12 +80,11 @@ fn check_switch(
     let image = image_of(app, &cove(dark));
     let (track, pill) = laser(dark);
     for (row, labels) in rows.iter().enumerate() {
-        let edge_drag = labels[0] == "Brief hold";
-        let middle = switch_bounds(app, labels[0], edge_drag)
+        let middle = switch_bounds(app, labels[0])
             .unwrap_or_else(|| panic!("{scene}: {}", labels[0]))
             .center_y();
         for &label in *labels {
-            let bounds = switch_bounds(app, label, edge_drag).unwrap_or_else(|| panic!("{scene}: {label}"));
+            let bounds = switch_bounds(app, label).unwrap_or_else(|| panic!("{scene}: {label}"));
             assert!(
                 (bounds.center_y() - middle).abs() <= 0.5,
                 "{scene}: {label}'s row"
@@ -139,7 +138,7 @@ fn check_switch(
 fn press_through(app: &mut App, rows: &[&[&str]], width: f32, dark: bool, scene: &str) {
     let labels: Vec<_> = rows.iter().flat_map(|row| row.iter()).collect();
     for label in labels.into_iter().rev() {
-        let bounds = switch_bounds(app, label, rows[0][0] == "Brief hold").unwrap();
+        let bounds = switch_bounds(app, label).unwrap();
         toolbar_click(app, bounds.center());
         finish(app);
         check_switch(
