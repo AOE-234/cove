@@ -437,7 +437,7 @@ impl Prev {
             add = add.push(field_row(
                 prev::fl!(
                     "settings-assistant-model",
-                    example = prev_assist::example_model(provider)
+                    example = "model-id"
                 ),
                 &form.typed,
                 |input| {

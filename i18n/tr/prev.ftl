@@ -839,7 +839,7 @@ menu-bring-all-to-front = Tümünü Öne Getir
 settings-tab-general = Genel
 settings-tab-agents = Ajanlar
 settings-allow-outside-control = Dışarıdan denetime izin ver
-settings-allow-outside-control-note = yapay zekâ ajanları, prev --mcp aracılığıyla prev'deki dosyalarınızı okuyup değiştirebilir. prev her yeni ajandan önce sorar.
+settings-allow-outside-control-note = Yapay zekâ ajanları, prev --mcp aracılığıyla prev'deki dosyalarınızı okuyup değiştirebilir. prev her yeni ajandan önce sorar.
 # $agents is a list of agent names.
 settings-allowed-agents = İzin verilenler: { $agents }
 settings-forget-agents = Unut

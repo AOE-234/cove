@@ -700,7 +700,7 @@ menu-bring-all-to-front = Tuo kaikki eteen
 settings-tab-general = Yleiset
 settings-tab-agents = Agentit
 settings-allow-outside-control = Salli ulkoinen ohjaus
-settings-allow-outside-control-note = Tekoälyagentit,, voivat lukea ja muuttaa tiedostojasi previssä komennon prev --mcp kautta. prev kysyy ennen jokaista uutta agenttia.
+settings-allow-outside-control-note = Tekoälyagentit voivat lukea ja muuttaa tiedostojasi previssä komennon prev --mcp kautta. prev kysyy ennen jokaista uutta agenttia.
 # $agents is a list of agent names.
 settings-allowed-agents = Sallitut: { $agents }
 settings-forget-agents = Unohda

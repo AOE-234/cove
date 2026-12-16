@@ -152,8 +152,11 @@ pub mod keys {
 /// A model name to show as an example for each provider.
 pub fn example_model(provider: Provider) -> &'static str {
     match provider {
-        Provider::OpenAiCompatible | Provider::Ollama => "local-model",
-        _ => "model-id",
+        Provider::Anthropic => "claude-sonnet-5-5",
+        Provider::OpenAi => "gpt-5.6",
+        Provider::Gemini => "gemini-3.8-flash",
+        Provider::Ollama => "qwen3.8",
+        Provider::OpenAiCompatible => "local-model",
     }
 }
 
