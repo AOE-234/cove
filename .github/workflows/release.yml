@@ -25,6 +25,7 @@ jobs:
   release:
     if: ${{ !github.event.deleted }}
     runs-on: macos-15
+    environment: ${{ startsWith(github.ref, 'refs/tags/') && 'release' || 'practice' }}
     permissions:
       contents: write
       id-token: write
@@ -74,13 +75,37 @@ jobs:
         run: |
           mkdir -p /private/tmp/cove-ci-tmp
           TMPDIR=/private/tmp/cove-ci-tmp cargo test --workspace --locked --no-fail-fast
+          cargo test --locked -p prev-app --features public-updates --test save_safety update_311
+          cargo test --locked -p prev --features public-updates --test menu_macos
+          ruby crates/prev-app/updater/tests/run.rb
+          ruby tools/tests/release.rb
           cargo clean --profile dev
 
-      - name: Package and check the ad-hoc signed disk image
+      - name: Build the public app and check the packages
         env:
-          PREV_SIGN_IDENTITY: '-'
           PREV_PRODUCTION: '1'
+          COVE_PUBLIC_UPDATES: '1'
+          COVE_UPDATE_KEYS: ${{ vars.COVE_UPDATE_KEYS }}
+          CERTIFICATE: ${{ secrets.COVE_SIGNING_P12 }}
+          PASSWORD: ${{ secrets.COVE_SIGNING_PASSWORD }}
         run: |
+          set -euo pipefail
+          ruby -rbase64 -e 'keys = ENV.fetch("COVE_UPDATE_KEYS").split(","); abort unless keys.uniq.size == 2 && keys.size == 2 && keys.all? { |k| Base64.strict_decode64(k).size == 32 }'
+          export PREV_SIGN_IDENTITY=-
+          signer=practice
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            export PREV_SIGN_KEYCHAIN="$RUNNER_TEMP/cove.keychain-db"
+            export PREV_SIGN_KEYCHAIN_PASSWORD="$(openssl rand -hex 32)"
+            trap 'security delete-keychain "$PREV_SIGN_KEYCHAIN"; rm -f "$RUNNER_TEMP/signing.p12"' EXIT
+            security create-keychain -p "$PREV_SIGN_KEYCHAIN_PASSWORD" "$PREV_SIGN_KEYCHAIN"
+            security unlock-keychain -p "$PREV_SIGN_KEYCHAIN_PASSWORD" "$PREV_SIGN_KEYCHAIN"
+            printf '%s' "$CERTIFICATE" | base64 -D > "$RUNNER_TEMP/signing.p12"
+            security import "$RUNNER_TEMP/signing.p12" -k "$PREV_SIGN_KEYCHAIN" -P "$PASSWORD" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$PREV_SIGN_KEYCHAIN_PASSWORD" "$PREV_SIGN_KEYCHAIN" >/dev/null
+            export PREV_SIGN_IDENTITY='Cove Release Signing'
+            signer=$(security find-certificate -c "$PREV_SIGN_IDENTITY" -p "$PREV_SIGN_KEYCHAIN" | openssl x509 -outform DER | shasum -a 256 | cut -d' ' -f1)
+          fi
+          unset CERTIFICATE PASSWORD
           packaging/macos/bundle.sh --arch arm64 --dmg --out "$RUNNER_TEMP/cove-release"
           cd "$RUNNER_TEMP/cove-release"
           image="Cove-${TAG#v}-arm64.dmg"
@@ -92,18 +117,32 @@ jobs:
           test "$(plutil -extract CFBundleShortVersionString raw -o - "$plist")" = "${TAG#v}"
           test "$(plutil -extract CFBundleVersion raw -o - "$plist")" = "$build"
           test "$(lipo -archs Cove.app/Contents/MacOS/prev)" = arm64
+          LC_ALL=C grep -aFq 'https://github.com/AOE-234/cove/releases/latest/download/cove-update.json' Cove.app/Contents/MacOS/prev
           codesign --verify --strict --deep Cove.app
           codesign --verify --strict "$image"
           hdiutil verify "$image"
           shasum -a 256 "$image" > "$image.sha256"
           shasum -a 256 -c "$image.sha256"
+          test "$(plutil -extract CoveBuildKind raw -o - "$plist")" = public
+          zip="Cove-$version-arm64.zip"
+          ditto -c -k --keepParent Cove.app "$zip"
+          unzip -tq "$zip"
+          jq -n --arg version "$version" --arg build "$build" --arg tag "$TAG" --arg zip "$zip" \
+            --arg signer "$signer" --arg sha256 "$(shasum -a 256 "$zip" | cut -d' ' -f1)" \
+            --argjson length "$(stat -f %z "$zip")" --argjson expires "$(date -v+90d +%s)" \
+            '{channel:"stable",version:$version,build:$build,minimum:"15.0",arch:"arm64",tag:$tag,zip:$zip,
+              length:$length,sha256:$sha256,bundle:"io.github.aoe234.cove",signer:$signer,expires:$expires}' > cove-update.json
           echo "IMAGE=$image" >> "$GITHUB_ENV"
+          echo "ZIP=$zip" >> "$GITHUB_ENV"
 
-      - name: Attest the disk image built from this tag
+      - name: Attest the final image, update package and manifest
         if: ${{ startsWith(github.ref, 'refs/tags/') }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: ${{ runner.temp }}/cove-release/${{ env.IMAGE }}
+          subject-path: |
+            ${{ runner.temp }}/cove-release/${{ env.IMAGE }}
+            ${{ runner.temp }}/cove-release/${{ env.ZIP }}
+            ${{ runner.temp }}/cove-release/cove-update.json
 
       - name: Attach verified files to the tagged release
         if: ${{ startsWith(github.ref, 'refs/tags/') }}
@@ -115,14 +154,15 @@ jobs:
           commit=$(printf '%s\n' "$remote" | tail -1 | cut -f1)
           test "$commit" = "$(git rev-parse HEAD)"
           cd "$RUNNER_TEMP/cove-release"
-          if ! assets=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets); then
-            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --draft --title "$TAG" --notes "" "$IMAGE" "$IMAGE.sha256"
+          if ! assets=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets,isDraft); then
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --draft --title "$TAG" --notes "" "$IMAGE" "$IMAGE.sha256" "$ZIP" cove-update.json
             exit 0
           fi
 
-          # Check both names before adding either. Preserve all existing bytes on a collision.
+          # Preserve all existing bytes on a collision.
+          jq -e '.isDraft' <<< "$assets" >/dev/null
           missing=()
-          for file in "$IMAGE" "$IMAGE.sha256"; do
+          for file in "$IMAGE" "$IMAGE.sha256" "$ZIP" cove-update.json; do
             existing=$(jq -r --arg file "$file" '.assets[] | select(.name == $file) | (.digest // "unknown")' <<< "$assets")
             if [[ -z "$existing" ]]; then
               missing+=("$file")
