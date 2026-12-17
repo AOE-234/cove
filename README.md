@@ -48,7 +48,7 @@ xattr -dr com.apple.quarantine /Applications/Cove.app
 
 ### Privacy
 
-Your documents stay on your Mac as you read and edit. Cove has no accounts, no tracking, and no automatic uploads. It doesn’t send crash reports or check for updates on its own.
+Your documents stay on your Mac as you read and edit. Cove has no accounts, no tracking, and no automatic uploads. Cove doesn't send crash reports. By default, public builds check GitHub Releases for newer versions without sending your documents or usage data, and you can turn this off in Settings → General.
 
 <details>
 <summary>When does Cove use the internet?</summary>

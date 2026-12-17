@@ -6,7 +6,7 @@ impl Prev {
         let customizing = self.customizing_window();
         let confirm_system_quit = matches!(
             &message, Message::SystemQuitReady(ticket)
-                if self.system_terminating && *ticket == self.system_quit_ticket
+                if self.quit_in_progress() && *ticket == self.system_quit_ticket
         );
         // Cove's own save of a file the Move to Trash warning is asking
         // about: the warning then knows the file as written.
@@ -138,7 +138,10 @@ impl Prev {
         };
         self.sync_pairing();
         let task = Task::batch([task, self.fit_pictures()]);
-        prev::menu_macos::sync_menu_state(self.menu_state());
+        let menu = self.menu_state();
+        prev::menu_macos::sync_menu_state(menu);
+        #[cfg(feature = "public-updates")]
+        self.sync_updates(menu.dialog_open);
         prev::share_macos::set_prefs(
             &self.settings.share_apps,
             &self.settings.share_order,

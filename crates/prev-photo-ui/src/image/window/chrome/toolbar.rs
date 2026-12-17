@@ -499,6 +499,7 @@ impl ImageWindow {
             crate::fl!("reading-export")
         };
         more.finish(
+            Message::Reading,
             menu.push(more.export_print(
                 (export, ready.then_some(Message::Export)),
                 (crate::fl!("reading-print"), ready.then_some(Message::Print)),

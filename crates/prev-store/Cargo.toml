@@ -23,6 +23,7 @@ tempfile = "3"
 prev-store = { path = ".", features = ["isolated-test-folders"] }
 
 [features]
+public-updates = []
 # Test builds only: settings, version history, signatures, bookmarks, recents
 # and caches go to a folder of the tests' own under the temporary folder,
 # never the person's real prev folders (see `paths::ISOLATED_FOR_TESTS`).

@@ -159,11 +159,7 @@ fn frame(window: &Window) -> Option<Frame> {
 }
 
 impl Prev {
-    pub fn open_at_launch(
-        &mut self,
-        paths: Vec<PathBuf>,
-        path: Option<PathBuf>,
-    ) -> Task<Message> {
+    pub fn open_at_launch(&mut self, paths: Vec<PathBuf>, path: Option<PathBuf>) -> Task<Message> {
         self.session.store = saved::Store::new(path);
         let windows = match self.session.store.begin() {
             Ok(windows) => windows,
@@ -172,6 +168,23 @@ impl Prev {
                 vec![]
             }
         };
+        #[cfg(feature = "public-updates")]
+        if let Some(file) = &self.updates.restore {
+            match saved::restart::read(file) {
+                Ok(groups) if !groups.is_empty() => {
+                    self.updates.extra = paths;
+                    return self.session.check(Request {
+                        windows: groups,
+                        intent: Intent::Launch,
+                    });
+                }
+                Ok(_) => {
+                    let _ = saved::restart::restored(file);
+                    self.updates.restore = None;
+                }
+                Err(_) => self.session.error = Some(prev::fl!("settings-session-error")),
+            }
+        }
         if !paths.is_empty() || windows.is_empty() {
             return self.open_paths(paths);
         }
@@ -321,10 +334,14 @@ impl Prev {
 
     /// Called only on the two accepted Quit paths, after the final recheck
     /// for edits. No pending save is ever treated as a restore operation.
-    pub(super) fn finish_session(&mut self) {
+    pub(super) fn finish_session(&mut self) -> std::io::Result<()> {
         self.session.pending = None;
-        if !self.session.enabled() {
-            return;
+        #[cfg(feature = "public-updates")]
+        let restart = self.updates.restart_path();
+        #[cfg(not(feature = "public-updates"))]
+        let restart: Option<PathBuf> = None;
+        if !self.session.enabled() && restart.is_none() {
+            return Ok(());
         }
         let mut windows = self
             .windows
@@ -343,11 +360,12 @@ impl Prev {
             .filter_map(|(_, window)| self.snapshot_window(window))
             .flat_map(by_format)
             .collect();
-        if self.session.store.finish(groups).is_err() {
-            // A layout failure must never enter the document recovery flow
-            // or block an already-authorized quit.
-            eprintln!("Cove could not save the window layout.");
+        #[cfg(feature = "public-updates")]
+        if let Some(path) = restart {
+            saved::restart::save(&path, groups)?;
+            return self.session.store.finish(vec![]);
         }
+        self.session.store.finish(groups)
     }
 
     /// One entry per completed close. Closing an entire window preserves

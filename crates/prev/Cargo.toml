@@ -10,6 +10,7 @@ repository.workspace = true
 workspace = true
 
 [features]
+public-updates = ["prev-app/public-updates"]
 default = ["all-locales"]
 all-locales = ["prev-app/all-locales"]
 mcp = ["prev-app/mcp"]

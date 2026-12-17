@@ -65,6 +65,17 @@ impl Prev {
             _ => {}
         }
         match message {
+            #[cfg(feature = "public-updates")]
+            Message::Updates(event) | Message::External(External::Updates(event)) => {
+                self.update_cove(event)
+            }
+            #[cfg(feature = "public-updates")]
+            Message::Pdf(id, pdf_window::Message::Reading(ReadingControl::UpdateCove))
+            | Message::Image(id, image_window::Message::Reading(ReadingControl::UpdateCove))
+            | Message::Markdown(id, markdown::Message::Reading(ReadingControl::UpdateCove)) => {
+                self.dismiss_reading_menu(id);
+                self.update_cove(updates::Event::Act)
+            }
             Message::NoticeExpired(id, notice) => {
                 self.expire_notice(id, &notice);
                 Task::none()
@@ -173,6 +184,13 @@ impl Prev {
             }
             Message::EscapeCaptured(id) => self.on_escape_captured(id),
             Message::External(External::SystemQuitRequested) => self.system_quit_requested(),
+            #[cfg(feature = "public-updates")]
+            Message::External(External::OpenPaths(paths))
+                if self.updates.restore.is_some() && self.session.checking() =>
+            {
+                self.updates.extra.extend(paths);
+                Task::none()
+            }
             Message::External(External::OpenPaths(paths)) => self.open_paths(paths),
             // AppKit's live submenus post their own commands. Recheck at
             // delivery because a sheet may now cover the original reader.

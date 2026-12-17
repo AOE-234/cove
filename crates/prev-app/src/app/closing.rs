@@ -259,22 +259,23 @@ impl Prev {
                 if self.pending_saves == 0 {
                     if confirm_system_quit {
                         tasks.push(self.trash_before_quit());
-                        self.finish_session();
+                        self.finish_quit();
                         self.reply_to_system_quit(true);
-                    } else if !self.system_quit_check_queued {
-                        // A clean window can still have a text-input message
-                        // behind the quit or save result in Iced's batch.
-                        self.system_quit_check_queued = true;
-                        tasks.push(Task::done(Message::SystemQuitReady(
-                            self.system_quit_ticket,
-                        )));
+                    } else {
+                        self.queue_quit_check(&mut tasks);
                     }
                 }
             } else if self.pending_saves == 0 {
-                // Files confirmed for the Trash as Cove quit move now,
-                // their edits written.
+                // Include late input queued just behind the save result before handing off.
+                #[cfg(feature = "public-updates")]
+                if !confirm_system_quit && matches!(self.updates.state, updates::State::Ready(..)) {
+                    self.queue_quit_check(&mut tasks);
+                    return Task::batch(tasks);
+                }
+                if !self.finish_quit() {
+                    return Task::batch(tasks);
+                }
                 tasks.push(self.trash_before_quit());
-                self.finish_session();
                 self.quitting = false;
                 tasks.push(quit());
             }
@@ -413,7 +414,44 @@ impl Prev {
         self.quitting || self.system_terminating
     }
 
+    /// A clean window can still have a text-input message behind the quit
+    /// or save result in Iced's batch, so recheck once after it.
+    fn queue_quit_check(&mut self, tasks: &mut Vec<Task<Message>>) {
+        if !self.system_quit_check_queued {
+            self.system_quit_check_queued = true;
+            tasks.push(Task::done(Message::SystemQuitReady(self.system_quit_ticket)));
+        }
+    }
+
+    fn finish_quit(&mut self) -> bool {
+        let result = self.finish_session();
+        #[cfg(feature = "public-updates")]
+        let result = result.and_then(|()| self.updates.accepted());
+        if result.is_err() {
+            #[cfg(feature = "public-updates")]
+            if self.updates.restart && !self.system_terminating {
+                if let Some(path) = self.updates.restart_path() {
+                    let _ = prev_store::session::restart::restored(&path);
+                }
+                self.cancel_quit();
+                self.updates.problem =
+                    Some("Couldn’t prepare your windows for restart. Cove stayed open.");
+                self.settings_tab = settings_view::SettingsTab::General;
+                if let Some(window) = self.windows.values_mut().next() {
+                    window.settings_open = true;
+                }
+                return false;
+            }
+            eprintln!("Cove could not save the window layout or prepare the update.");
+        }
+        true
+    }
+
     pub(super) fn cancel_quit(&mut self) {
+        #[cfg(feature = "public-updates")]
+        {
+            self.updates.restart = false;
+        }
         self.quitting = false;
         self.closing.clear();
         if self.system_terminating {
@@ -439,6 +477,10 @@ impl Prev {
         }
         if self.system_terminating {
             return Task::none();
+        }
+        #[cfg(feature = "public-updates")]
+        {
+            self.updates.restart = false;
         }
         self.system_terminating = true;
         self.quitting = false;
@@ -481,6 +523,7 @@ impl Prev {
         // timer. Cancel only this Quit attempt, never the outstanding write.
         self.close_waits += 1;
         let ticket = self.close_waits;
+        self.system_quit_check_queued = false;
         self.system_quit_ticket = ticket;
         let limit = Task::perform(prev::bg::delay(CLOSE_WAIT), move |_| {
             Message::SystemQuitWaitOver(ticket)

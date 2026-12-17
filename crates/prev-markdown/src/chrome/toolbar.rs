@@ -686,6 +686,7 @@ impl MarkdownWindow {
             |p| self.more_panel(p),
         );
         more.finish(
+            Message::Reading,
             items
                 .push(self.reading.locks_row(Message::Reading, false))
                 .push(more.divider())

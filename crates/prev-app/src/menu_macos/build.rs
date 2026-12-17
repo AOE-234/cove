@@ -87,6 +87,8 @@ pub fn build() -> muda::Result<(Menu, Submenu, Submenu)> {
         true,
         &[
             &PredefinedMenuItem::about(Some(&fl!("menu-about")), Some(about)),
+            #[cfg(feature = "public-updates")]
+            &item("updates", "Check for Updates…".into(), &mut items),
             &separator(),
             &item("settings", fl!("menu-settings"), &mut items),
             &separator(),

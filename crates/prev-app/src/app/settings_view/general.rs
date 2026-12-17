@@ -116,6 +116,8 @@ impl Prev {
             )
         };
         let content = column![
+            component::section("Updates"),
+            self.update_settings(),
             component::section(prev::fl!("settings-open-files-in")),
             choice_row([
                 open_in(prev::fl!("settings-open-files-tabs"), true),
@@ -148,5 +150,33 @@ impl Prev {
         ]
         .spacing(12);
         content.push(self.share_settings(_id))
+    }
+}
+
+impl Prev {
+    #[cfg(not(feature = "public-updates"))]
+    fn update_settings(&self) -> Element<'_, Message> {
+        ui::styled("Local build", Type::BodyMedium)
+            .style(style::on_surface_variant)
+            .into()
+    }
+
+    #[cfg(feature = "public-updates")]
+    fn update_settings(&self) -> Element<'_, Message> {
+        use crate::app::updates::Event;
+        let u = &self.updates;
+        let action = ui::button(Kind::Text, u.button())
+            .on_press_maybe((u.enabled && !u.busy()).then_some(Message::Updates(Event::Act)));
+        column![
+            switch_row(
+                "Automatically check for updates".into(),
+                u.status(),
+                u.enabled,
+                |on| Message::Updates(Event::Enable(on))
+            ),
+            action,
+        ]
+        .spacing(4)
+        .into()
     }
 }

@@ -127,6 +127,7 @@ impl<'a, O> More<'a, O> {
 
     pub fn finish<M: Clone + 'a>(
         &self,
+        _send: fn(Control) -> M,
         items: Column<'a, M>,
         tips: Option<M>,
         settings: M,
@@ -140,6 +141,15 @@ impl<'a, O> More<'a, O> {
                 Some(settings),
                 "Change how Cove looks and works.",
             ),
+        };
+        #[cfg(feature = "public-updates")]
+        let items = match UPDATE_ROW.with_borrow(Clone::clone) {
+            Some((title, trailing, help)) => {
+                let hint = text(trailing).size(12).style(|theme| text::Style { color: Some(bar::accent(theme)) });
+                let button = menu_row(ui::icon(Icon::Refresh, 15), title.into(), hint, false);
+                items.push(self.commands.help(button.on_press(_send(Control::UpdateCove)), help))
+            }
+            None => items,
         };
         let items = items.push(self.divider()).push(footer);
         match self.frame {
@@ -261,4 +271,11 @@ impl ReaderShell {
             escape,
         )
     }
+}
+
+#[cfg(feature = "public-updates")]
+pub type UpdateRow = (&'static str, String, &'static str);
+#[cfg(feature = "public-updates")]
+thread_local! {
+    pub static UPDATE_ROW: std::cell::RefCell<Option<UpdateRow>> = const { std::cell::RefCell::new(None) };
 }

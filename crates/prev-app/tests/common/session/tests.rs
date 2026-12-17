@@ -684,3 +684,47 @@ fn session_lifecycle_corrupt_store_rapid_quit_fullscreen_and_pair_wake() {
         );
     }
 }
+
+#[cfg(feature = "public-updates")]
+#[test]
+fn update_311_two_windows_one_time_restore_with_history_off_and_finder_open() {
+    use prev::app::updates::Event;
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, mut d, first, files) = three_tabs();
+    let other = dir.path().join("other.pdf");
+    let finder = dir.path().join("finder.pdf");
+    fs::write(&other, form_pdf()).unwrap();
+    fs::write(&finder, form_pdf()).unwrap();
+    d.open(&other);
+    select(&mut d, &files[1]);
+    let doc = d.prev.doc(first);
+    d.send_viewer(doc, PdfMessage::Zoom(Zoom::To(1.7)));
+    let place = d.pdf(first).unwrap().session_place();
+    d.prev.updates.fixture(dir.path());
+    assert!(!d.prev.session.enabled());
+    d.send(Message::Updates(Event::Act));
+    assert!(d.run_until(LIMIT, |d| d.exited));
+    let file = d.prev.updates.restart_path().unwrap();
+    assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    let session = dir.path().join("session.toml");
+    let mut second = Driver::new();
+    second.prev.updates.restore = Some(file.clone());
+    let open = second.prev.open_at_launch(vec![], Some(session.clone()));
+    second.add(open);
+    second.send(Message::External(External::OpenPaths(vec![finder.clone()])));
+    assert!(file.exists());
+    loaded(&mut second);
+    assert!(!file.exists() && !second.prev.session.enabled());
+    assert_ne!(owner(&second, &other), owner(&second, &files[1]));
+    assert!(second.prev.tab_showing(&finder).is_some());
+    select(&mut second, &files[1]);
+    let w = owner(&second, &files[1]);
+    assert_eq!(second.pdf(w).unwrap().session_place(), place);
+    for path in files {
+        select(&mut second, &path);
+    }
+    quit(&mut second, w);
+    let mut third = launch(&session, vec![]);
+    loaded(&mut third);
+    assert!(third.prev.tab_showing(&other).is_none());
+}

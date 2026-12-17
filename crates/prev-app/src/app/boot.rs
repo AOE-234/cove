@@ -33,6 +33,8 @@ impl Prev {
         prev_store::paths::set_locations(settings.locations());
         prev::i18n::set_language(settings.chosen_language());
         let mut prev = Self::with_settings(settings, settings_path, settings_error);
+        #[cfg(feature = "public-updates")]
+        let timer = prev.updates.start();
         prev.places = prev_store::places::Places::new(prev_store::places::Places::default_path());
         prev.settings_unreadable = loaded_failed;
         let models = prev.load_models();
@@ -66,6 +68,8 @@ impl Prev {
             Task::batch([
                 task,
                 recents_refresh,
+                #[cfg(feature = "public-updates")]
+                timer,
                 system,
                 motion,
                 read_system_accent(),
@@ -83,6 +87,8 @@ impl Prev {
         settings_error: Option<String>,
     ) -> Self {
         let prev = Self {
+            #[cfg(feature = "public-updates")]
+            updates: Default::default(),
             session: session::Session::default(),
             drag_origin: None,
             title_press: None,

@@ -328,6 +328,8 @@ pub fn sync_menu_state(state: MenuState) {
             }
         }
         for (&id, item) in items {
+            #[cfg(feature = "public-updates")]
+            if id == "updates" { continue; }
             let enabled = state.enabled_for(id);
             if item.is_enabled() != enabled {
                 item.set_enabled(enabled);

@@ -66,11 +66,18 @@ fi
 # Strip build-host paths from binaries so public release artifacts stay reproducible and private.
 export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=$root=/cove --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=${RUSTUP_HOME:-$HOME/.rustup}=/rustup --remap-path-prefix=$HOME=/home"
 export CFLAGS="${CFLAGS:+$CFLAGS }-ffile-prefix-map=$root=/cove -ffile-prefix-map=${CARGO_HOME:-$HOME/.cargo}=/cargo -ffile-prefix-map=$HOME=/home"
+features=()
+kind=local
+if [[ ${COVE_PUBLIC_UPDATES:-} == 1 ]]; then
+    [[ ${PREV_PRODUCTION:-} == 1 && "$arch" == arm64 && -n ${COVE_UPDATE_KEYS:-} ]]
+    features=(--features public-updates)
+    kind=public
+fi
 if [ "$arch" = "$(uname -m)" ]; then
-    cargo build --release --locked -p prev --manifest-path "$root/Cargo.toml"
+    cargo build --release --locked -p prev ${features[@]+"${features[@]}"} --manifest-path "$root/Cargo.toml"
     binary="$target/release/prev"
 else
-    cargo build --release --locked -p prev --manifest-path "$root/Cargo.toml" --target "$triple"
+    cargo build --release --locked -p prev ${features[@]+"${features[@]}"} --manifest-path "$root/Cargo.toml" --target "$triple"
     binary="$target/$triple/release/prev"
 fi
 
@@ -88,6 +95,7 @@ cat > "$app/Contents/Info.plist" <<EOF
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>CoveBuildKind</key><string>$kind</string>
     <key>CFBundleName</key><string>$name</string>
     <key>CFBundleDisplayName</key><string>$name</string>
     <key>CFBundleIdentifier</key><string>$id</string>
@@ -166,7 +174,9 @@ cp "$root/docs/THIRD-PARTY.md" "$licenses/THIRD-PARTY.md"
 xattr -cr "$app"
 identity=${PREV_SIGN_IDENTITY:--}
 sign=(--force --sign "$identity")
-if [ "$identity" != - ]; then
+if [[ "$identity" == 'Cove Release Signing' ]]; then
+    sign+=(--timestamp=none)
+elif [ "$identity" != - ]; then
     sign+=(--options runtime --timestamp)
 fi
 if [ -n "${PREV_SIGN_KEYCHAIN:-}" ]; then
@@ -225,7 +235,9 @@ if $dmg; then
     rm -f "$image"
     hdiutil create -volname "$name" -srcfolder "$stage" -ov -format UDZO "$image" >/dev/null
     image_sign=(--force --sign "$identity")
-    if [ "$identity" != - ]; then
+    if [[ "$identity" == 'Cove Release Signing' ]]; then
+        image_sign+=(--timestamp=none)
+    elif [ "$identity" != - ]; then
         image_sign+=(--timestamp)
     fi
     if [ -n "${PREV_SIGN_KEYCHAIN:-}" ]; then

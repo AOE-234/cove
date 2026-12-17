@@ -73,6 +73,8 @@ pub mod choices {
         Hover(Panel),
         Leave(Panel),
         SplitOptions(bool),
+        #[cfg(feature = "public-updates")]
+        UpdateCove,
         Blocked,
     }
 }
@@ -248,6 +250,8 @@ impl Control {
             Unlock => "Unlock All",
             Show(panel) | Hover(panel) | Leave(panel) => panel.label(),
             SplitOptions(_) => "Split View Options",
+            #[cfg(feature = "public-updates")]
+            UpdateCove => "Restart to Update",
             Blocked => "",
         }
     }
@@ -302,6 +306,8 @@ impl Reading {
             Vertical => self.locks.vertical ^= true,
             Unlock => self.locks = ViewLocks::default(),
             SplitOptions(open) => self.split_options = open,
+            #[cfg(feature = "public-updates")]
+            UpdateCove => {}
             Blocked => {}
         }
         Task::none()
