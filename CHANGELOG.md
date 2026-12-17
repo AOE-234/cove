@@ -19,7 +19,7 @@ All notable changes to **Cove** are listed here. Cove is built on [prev](https:/
 
 ### Read without losing sight of the page
 
-- **Jump through a PDF at high zoom.** A quick preview keeps the page visible while the details sharpen. Filling in a grade no longer flashes the page white, and copies of the same form field refresh together in Split View.
+- **Jump through a PDF at high zoom.** A quick preview keeps the page visible while the details sharpen. Filling in a PDF form no longer flashes the page white, and copies of the same form field refresh together in Split View.
 - **Choose how much space surrounds a PDF.** Medium is the new default margin. In Fit Width, pages sit evenly between the sidebar and the scroll bar.
 - **Feel the end of a document.** Scroll past either end of a PDF, Markdown file, or Settings with the trackpad and the view stretches and springs back. A mouse wheel stops at the edge. Reduce Motion turns off the stretch.
 
